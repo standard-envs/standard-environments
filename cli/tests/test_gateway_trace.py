@@ -107,15 +107,84 @@ def test_subject_matches_the_list_not_a_prefix(login, monkeypatch) -> None:  # n
             ),
             _page(row),
             _page(row),
+            httpx.Response(401),
         ]
     )
     mock_platform(monkeypatch, script)
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
 
-    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters()))
+    found = _gateway_trace.follow(login, _gateway_trace.Filters())
+    lines = [next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
 
     assert [line["call_id"] for line in lines] == ["c1"]
     records = [seen for seen in script.seen if seen.url.path.endswith("/records")]
     assert len(records) == 2
+
+
+def test_a_closed_stream_reconnects(login, monkeypatch) -> None:  # noqa: F811
+    """A stream that ends on its own waits and opens again, instead of stopping."""
+    row = _record("c1", "2026-12-11T00:00:01Z")
+    waits: list[float] = []
+    monkeypatch.setattr(_gateway_trace.time, "sleep", waits.append)
+    script = _Script(
+        [
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(row),
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(row),
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(row),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    with pytest.raises(_gateway_trace.TraceRefused):
+        list(_gateway_trace.follow(login, _gateway_trace.Filters()))
+
+    assert waits[:2] == [2.0, 2.0]
+    records = [seen for seen in script.seen if seen.url.path.endswith("/records")]
+    assert [request.url.params["order"] for request in records[:2]] == ["desc", "asc"]
+
+
+def test_a_reconnect_reads_forward_from_the_watermark(login, monkeypatch) -> None:  # noqa: F811
+    """The second ready reads calls after the first window, not a new tail page."""
+    first = _record("c1", "2026-12-11T00:00:40Z")
+    later = _record("c2", "2026-12-11T00:01:30Z")
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
+    script = _Script(
+        [
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(first),
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(later),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters())
+    lines = [next(found), next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert [line["call_id"] for line in lines] == ["c1", "c2"]
+    refetch = script.seen[3]
+    assert refetch.url.params["order"] == "asc"
+    assert refetch.url.params["created_after"] == "2026-12-11T00:00:30Z"
+
+
+def test_a_bad_since_exits_2(login, monkeypatch) -> None:  # noqa: F811
+    """A `--since` that is neither a time nor a duration is a refusal, exit 2."""
+    mock_platform(monkeypatch, _Script([]))
+
+    result = runner.invoke(app, ["trace", "ls", "--since", "yesterday"])
+
+    assert result.exit_code == 2
+    assert "ISO-8601" in result.stderr
+    assert "Traceback" not in result.stderr + result.stdout
 
 
 def test_sse_parser_frames() -> None:
@@ -157,12 +226,18 @@ def test_stream_subscribes_before_snapshot(login, monkeypatch) -> None:  # noqa:
         """Record which route was hit, and end the stream after one frame."""
         order.append(request.url.path.removeprefix(PREFIX))
         if request.url.path.endswith("/live/stream"):
+            if order.count("/live/stream") > 1:
+                return httpx.Response(401)
             return _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n')
         return _page(row)
 
     mock_platform(monkeypatch, answer)
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
 
-    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters(tail=20)))
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=20))
+    lines = [next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
 
     assert order[0] == "/live/stream"
     assert order[0] == "/live/stream" and "/records" not in order[0]
@@ -183,11 +258,16 @@ def test_stream_dedups_the_overlap_window(login, monkeypatch) -> None:  # noqa: 
             ),
             _page(second, first),
             _page(first, second),
+            httpx.Response(401),
         ]
     )
     mock_platform(monkeypatch, script)
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
 
-    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters(tail=20)))
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=20))
+    lines = [next(found), next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
 
     assert [line["call_id"] for line in lines] == ["c1", "c2"]
     refetch = script.seen[2]
@@ -202,11 +282,16 @@ def test_snapshot_reads_one_page(login, monkeypatch) -> None:  # noqa: F811
         [
             _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
             _page(row, cursor="older"),
+            httpx.Response(401),
         ]
     )
     mock_platform(monkeypatch, script)
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
 
-    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters(tail=7)))
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=7))
+    lines = [next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
 
     assert [line["call_id"] for line in lines] == ["c1"]
     records = [seen for seen in script.seen if seen.url.path.endswith("/records")]
@@ -227,11 +312,16 @@ def test_wake_pages_until_the_cursor_ends(login, monkeypatch) -> None:  # noqa: 
             _page(),
             _page(rows[0], cursor="page-2"),
             _page(rows[1]),
+            httpx.Response(401),
         ]
     )
     mock_platform(monkeypatch, script)
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
 
-    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters(tail=1)))
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=1))
+    lines = [next(found), next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
 
     assert [line["call_id"] for line in lines] == ["c1", "c2"]
     assert script.seen[3].url.params["cursor"] == "page-2"
@@ -259,13 +349,17 @@ def test_stream_backs_off_after_503_then_recovers(login, monkeypatch) -> None:  
             httpx.Response(503),
             _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
             _page(row),
+            httpx.Response(401),
         ]
     )
     mock_platform(monkeypatch, script)
 
-    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters()))
+    found = _gateway_trace.follow(login, _gateway_trace.Filters())
+    lines = [next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
 
-    assert waits == [2.0]
+    assert waits == [2.0, 2.0]
     assert [line["call_id"] for line in lines] == ["c1"]
 
 
@@ -296,13 +390,15 @@ def test_this_key_sends_the_prefix_and_never_the_secret(login, monkeypatch) -> N
             httpx.Response(200, json={"record": True}),
             _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
             _page(),
+            httpx.Response(401),
         ]
     )
     mock_platform(monkeypatch, script)
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
 
     result = runner.invoke(app, ["trace", "live", "--this-key"])
 
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 2, result.output
     records = next(r for r in script.seen if r.url.path.endswith("/records"))
     assert records.url.params["se_key_prefix"] == "0123456789ab"
     assert SECRET not in str(records.url)
@@ -317,13 +413,15 @@ def test_live_warns_when_recording_is_off(login, monkeypatch) -> None:  # noqa: 
             httpx.Response(200, json={"record": False}),
             _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
             _page(),
+            httpx.Response(401),
         ]
     )
     mock_platform(monkeypatch, script)
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
 
     result = runner.invoke(app, ["trace", "live"])
 
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 2, result.output
     assert "se trace recording on" in result.stderr
 
 
@@ -335,13 +433,15 @@ def test_live_json_prints_one_object_per_call(login, monkeypatch) -> None:  # no
             httpx.Response(200, json={"record": True}),
             _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
             _page(row),
+            httpx.Response(401),
         ]
     )
     mock_platform(monkeypatch, script)
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
 
     result = runner.invoke(app, ["trace", "live", "--json"])
 
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 2, result.output
     assert json.loads(result.stdout)["call_id"] == "c1"
 
 

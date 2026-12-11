@@ -941,15 +941,25 @@ def _trace_filters(
 
     from ge_cli import _gateway_trace
 
-    login = _push.load_login()
+    try:
+        login = _push.load_login()
+    except _push.PushRefused as exc:
+        _trace_error(exc)
     prefix = key_prefix
     if this_key:
         prefix = _gateway_trace.parse_se_key_prefix(login.key)
         if prefix is None:
-            raise _gateway_trace.TraceRefused(
-                "the stored key has no SE key prefix; drop --this-key"
+            _trace_error(
+                _gateway_trace.TraceRefused(
+                    "the stored key has no SE key prefix; drop --this-key"
+                )
             )
-    started = _gateway_trace.parse_since(since, datetime.now(UTC)) if since else None
+    try:
+        started = (
+            _gateway_trace.parse_since(since, datetime.now(UTC)) if since else None
+        )
+    except _gateway_trace.TraceRefused as exc:
+        _trace_error(exc)
     return login, _gateway_trace.Filters(
         se_key_prefix=prefix,
         key_kind=key_kind,
@@ -1111,7 +1121,10 @@ def trace_recording(
     """Show or change whether your gateway calls are recorded."""
     from ge_cli import _gateway_trace
 
-    login = _push.load_login()
+    try:
+        login = _push.load_login()
+    except _push.PushRefused as exc:
+        _trace_error(exc)
 
     def run(http: httpx.Client) -> None:
         """Read the switch, or write it for `on` and `off`."""
@@ -1134,7 +1147,10 @@ def trace_delete(
     """Delete your saved gateway call records, or show whether that is pending."""
     from ge_cli import _gateway_trace
 
-    login = _push.load_login()
+    try:
+        login = _push.load_login()
+    except _push.PushRefused as exc:
+        _trace_error(exc)
 
     def run(http: httpx.Client) -> None:
         """Read the request, or send one once the caller confirms."""

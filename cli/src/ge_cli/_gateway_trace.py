@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, TextIO
@@ -262,7 +262,14 @@ def _follow(
     window = _Window()
     wait = _BACKOFF_START
     subject = f"gateway_calls:{user}"
+
+    def _reset() -> None:
+        """A `ready` means this connection is live, so the next drop waits 2s."""
+        nonlocal wait
+        wait = _BACKOFF_START
+
     while True:
+        refused: httpx.Response | None = None
         try:
             with client.stream(
                 "GET",
@@ -272,24 +279,54 @@ def _follow(
                 timeout=_STREAM_TIMEOUT,
             ) as response:
                 _refuse(response)
-                ready = False
-                for name, data in iter_sse_events(response.iter_lines()):
-                    if name == "ready":
-                        ready = True
-                        wait = _BACKOFF_START
-                        yield from _snapshot(login, client, filters, window)
-                    elif ready and (
-                        name == "resync"
-                        or (name == "message" and _names(data, subject))
-                    ):
-                        yield from _wake(login, client, filters, window)
-        except httpx.HTTPError:
-            pass
-        else:
+                yield from _read(
+                    login, client, filters, window, response, subject, _reset
+                )
+        except GeneratorExit:
             return
+        except _Dropped:
+            pass
+        except httpx.HTTPError as exc:
+            if isinstance(exc, httpx.HTTPStatusError):
+                refused = exc.response
+        if refused is not None and refused.status_code not in _TRANSIENT:
+            _refuse(refused)
         # polling-allowed: retry _follow failure-only SSE reconnect backoff
         time.sleep(wait)
         wait = min(wait * 2, _BACKOFF_MAX)
+
+
+class _Dropped(Exception):
+    """The SSE body ended, or its close raised, so the loop opens it again."""
+
+
+def _read(
+    login: Login,
+    client: httpx.Client,
+    filters: Filters,
+    window: _Window,
+    response: httpx.Response,
+    subject: str,
+    reset: Callable[[], None],
+) -> Iterator[dict]:
+    """Yield one connection. A finished body and a read error are both a drop."""
+    try:
+        ready = False
+        for name, data in iter_sse_events(response.iter_lines()):
+            if name == "ready":
+                ready = True
+                reset()
+                if window.watermark is None:
+                    yield from _snapshot(login, client, filters, window)
+                else:
+                    yield from _wake(login, client, filters, window)
+            elif ready and (
+                name == "resync" or (name == "message" and _names(data, subject))
+            ):
+                yield from _wake(login, client, filters, window)
+        raise _Dropped
+    except httpx.HTTPError:
+        raise _Dropped from None
 
 
 def _snapshot(
@@ -355,7 +392,8 @@ def _refuse(response: httpx.Response) -> None:
     """Raise unless *response* succeeded. A 200 body stays unread for a stream."""
     if response.status_code == 200:
         return
-    response.read()
+    if response.status_code not in _TRANSIENT:
+        response.read()
     if response.status_code in _TRANSIENT:
         raise httpx.HTTPStatusError(
             str(response.status_code), request=response.request, response=response
