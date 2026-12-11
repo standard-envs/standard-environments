@@ -21,7 +21,8 @@ jobs:
         with:
           persist-credentials: false
       # Review (PR 3885): test_published_metadata.py holds the exact core pin.
-      # Code rule 14 requires principal approval for a separate release check.
+      # The runbook directs operators to tag a merged commit. Code rule 14
+      # reserves separate pin and ancestry checks for the principal.
       - name: Check the tag against both package versions
         if: github.event_name == 'push'
         run: |
@@ -44,8 +45,11 @@ jobs:
           enable-cache: false
       - name: Build both distributions
         run: |
-          uv build --no-sources --package ge-cli-core --out-dir dist
-          uv build --no-sources --package ge-cli --out-dir dist
+          build_constraints=images/batch-runner/build-backends/hatchling.txt
+          uv build --no-sources --package ge-cli-core --out-dir dist \
+            --build-constraints "$build_constraints" --require-build-hashes
+          uv build --no-sources --package ge-cli --out-dir dist \
+            --build-constraints "$build_constraints" --require-build-hashes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-distributions

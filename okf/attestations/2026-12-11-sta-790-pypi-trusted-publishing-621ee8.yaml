@@ -19,3 +19,24 @@
   status: pass
   method: "Read the release paragraphs against pypi-publish.yml, GitHub concurrency documentation and the pinned setup-uv action metadata. The config tests failed on the previous workflow and passed after the changes. Hosted concurrency, publishing and approval were not exercised."
   details: "Same-ref runs share a concurrency group and the release build disables the hosted runner shared uv cache."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-790-pypi-trusted-publishing"
+  at: "2026-12-11T12:54:32.719931Z"
+  kind: reread
+  status: pass
+  method: "Read the updated release paragraphs against pypi-publish.yml and the shared Hatchling constraints. Ran both uv 0.13.5 builds with a fresh cache and installed the resulting wheels. A separate build using an incorrect Hatchling hash failed before producing artifacts. Hosted publishing was not exercised."
+  details: "Both release builds require the hashes in the existing Hatchling build dependency lock."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-790-pypi-trusted-publishing"
+  at: "2026-12-11T12:54:32.719931Z"
+  kind: reread
+  status: pass
+  method: "Read the updated release paragraphs against pypi-publish.yml and the shared Hatchling constraints. Ran both uv 0.13.5 builds with a fresh cache and installed the resulting wheels. A separate build using an incorrect Hatchling hash failed before producing artifacts. Hosted publishing was not exercised."
+  details: "Both release builds require the hashes in the existing Hatchling build dependency lock."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-790-pypi-trusted-publishing"
+  at: "2026-12-11T13:47:33.157544Z"
+  kind: reread
+  status: pass
+  method: "Read the resolved status and Trusted Publishing section against the merged STA-789 ADR, workflow, and Hatchling lock. Compared the rebase conflict against main to preserve its trace and Harbor text. This attests the release decision and conflict resolution."
+  details: "Reconciles the CLI publishing decision with STA-789 and the trace and Harbor material on main."

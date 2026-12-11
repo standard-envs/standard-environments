@@ -35,6 +35,7 @@ sources:
   - "packages/ge-cli-core/src/ge_cli_core/gateway_protocol.py"
   - "packages/ge-core/src/ge_core/harbor/langgraph_project.py"
   - ".github/workflows/pypi-publish.yml"
+  - "images/batch-runner/build-backends/hatchling.txt"
 related:
   - "okf/architectures/harbor-harness-matrix.md"
   - "okf/runbooks/cli-pypi-release.md"
@@ -206,8 +207,10 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   Harbor 0.28.0 was published on 2026-12-03 and reaches the 14-day cutoff on 2026-12-17.
 - **Trusted Publishing (STA-790).** A `cli-v<version>` tag must match both
   package versions. The workflow uses `uv build --no-sources` to build both
-  packages once with a fresh uv cache. GitHub serializes workflow runs for the
-  same ref and lets the active run finish. TestPyPI receives the artifact first.
+  packages once with a fresh uv cache. Both builds require hashes for Hatchling
+  and its build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
+  GitHub serializes workflow runs for the same ref and lets the active run
+  finish. TestPyPI receives the artifact first.
   Approval in the `pypi` environment releases that same artifact to PyPI.
   Manual dispatch builds only.
   Before registering the PyPI publishers or pushing the first CLI tag, the

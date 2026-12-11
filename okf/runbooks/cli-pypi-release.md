@@ -9,6 +9,7 @@ sources:
   - ".github/workflows/pypi-publish.yml"
   - "cli/pyproject.toml"
   - "packages/ge-cli-core/pyproject.toml"
+  - "images/batch-runner/build-backends/hatchling.txt"
 related:
   - "okf/adrs/adr-0030-cli-pypi-packaging.md"
 links:
@@ -25,7 +26,8 @@ artifact, and publishes those files to TestPyPI. After approval, PyPI gets the
 same artifact. **Run workflow** in GitHub Actions builds and saves the artifact
 for inspection. A `cli-v*` tag push starts publication.
 GitHub keeps the active run for a ref and can replace a queued run for that ref.
-Each build uses a fresh uv cache on the runner.
+Each build uses a fresh uv cache on the runner and requires hashes for its
+build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
 
 ## One-time setup
 
