@@ -13,6 +13,7 @@ tags:
 timestamp: "2026-10-07T13:56:00Z"
 status: stable
 sources:
+  - "packages/ge-core/src/ge_core/adapters/_vault_auth.py"
   - "okf/research/sandbox-providers-and-byok.md"
   - "web/src/lib/credential-catalog.ts"
 verified:
@@ -81,6 +82,13 @@ data key that Cloud KMS wraps (KMS encrypts at most 64 KiB, and a redaction
 capture may be 1 MiB). Both layers bind the `kms:<hex>` reference as additional
 authenticated data, so an object copied under another name never opens. Batch Secret Manager transport and Cloud Run
 deployment secrets are separate integrations.
+
+On Compute Engine, the vault's GCS and KMS HTTP sessions each have their own
+credential. Requests sharing a cold or stale credential wait for one metadata
+refresh, then send their HTTP requests in parallel. A 401 triggers the SDK's
+refresh and retry. Requests rejected with the same token can reuse a successful
+replacement. A refresh failure propagates, and the next preparation retries
+before it can send another request with that credential.
 
 `ge-ingest credentials migrate-store --from file|kms --to file|kms [--dry-run]`
 moves the vault between backends: it copies every secret under the same hex,

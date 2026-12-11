@@ -19,9 +19,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import google.auth
+from google.auth.credentials import Credentials
 from google.auth.transport.requests import AuthorizedSession
 
 from ge_cloud_run_identity import CloudRunIdentityTokenProvider
+from ge_core.adapters._vault_auth import coalesce_vault_gce_refresh
 from ge_core.adapters.api_key_identity import ApiKeyIdentity
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
@@ -275,6 +277,15 @@ def build_job_queue(settings: Settings) -> JobQueue:
             raise _not_built("queue", "GE_QUEUE__BACKEND", settings.queue.backend)
 
 
+def _vault_credentials(project: str) -> Credentials:
+    """Read ADC scoped and billed to the vault project."""
+    credentials, _ = google.auth.default(
+        scopes=("https://www.googleapis.com/auth/cloud-platform",),
+        quota_project_id=project,
+    )
+    return credentials
+
+
 def build_secret_store(settings: Settings) -> EnumerableSecretStore:
     """Where credential plaintext lives (SPEC 8.4j, R14): mode-0600 files on this
     host, or KMS-encrypted objects in the vault bucket."""
@@ -287,25 +298,21 @@ def build_secret_store(settings: Settings) -> EnumerableSecretStore:
             from ge_core.gcp_batch.objects import GcsNamedObjectStore
 
             vault = settings.secrets
-            credentials, _ = google.auth.default(
-                scopes=("https://www.googleapis.com/auth/cloud-platform",),
-                quota_project_id=vault.kms_project,
+            project = vault.kms_project
+            pool_size = settings.storage.http_pool_size
+            kms = AuthorizedSession(_vault_credentials(project))
+            kms.mount("https://", HTTPAdapter(pool_maxsize=pool_size))
+            gcs = gcs_client(
+                credentials=_vault_credentials(project),
+                project=project,
+                http_pool_size=pool_size,
             )
-            # Decrypts run together on the shared storage pool, so the KMS session keeps
-            # as many connections as the vault bucket's client.
-            kms = AuthorizedSession(credentials)
-            kms.mount(
-                "https://", HTTPAdapter(pool_maxsize=settings.storage.http_pool_size)
-            )
-            # Review note: a KMS failure raises PermissionError or RuntimeError, never
-            # SecretNotFound, so a failed token refresh fails closed. Refreshes that
-            # overlap fetch a token twice at worst, like the vault bucket's client.
+            coalesce_vault_gce_refresh(kms)
+            coalesce_vault_gce_refresh(gcs._http)
             return KmsSecretStore(
                 key=str(vault.kms_key),
                 objects=GcsNamedObjectStore(
-                    str(vault.vault_bucket),
-                    project=vault.kms_project,
-                    http_pool_size=settings.storage.http_pool_size,
+                    str(vault.vault_bucket), project=project, client=gcs
                 ),
                 session=kms,
             )
