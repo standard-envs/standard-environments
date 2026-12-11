@@ -149,6 +149,8 @@ The Catalog lists both SKUs for the region `global` (read 2026-12-08), so the ad
 `GLOBAL_REGION` and every other part keeps its shape's region. `_launch_rates` loads the `global`
 rows only for a launch with an address, and then keeps the newest row per SKU, source and region.
 `part_of` names the two SKUs `address`, so the daily sync and the bill export learn their prices.
+The export's `location.region` is a VM region or null, so `_refresh_prices` stores an `address`
+SKU under `GLOBAL_REGION`: the bill export then prices the address when the Catalog row is absent.
 
 The address is the one optional part. With no price row the attempt is priced without it, and a
 missing core, RAM, disk or GPU price still leaves it unpriced. The estimate charges the list price

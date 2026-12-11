@@ -23,7 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import ComputeBillLine, ComputeMonthClose, ComputePrice
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.cost_classes import COST_CLASS_VERSION, BillLineFacts, classify
-from ge_core.metering.pricing import learned_price, prices_sku, same_price
+from ge_core.metering.pricing import (
+    ADDRESS_PART,
+    GLOBAL_REGION,
+    learned_price,
+    part_of,
+    prices_sku,
+    same_price,
+)
 from ge_core.metering.usage import IMPORT_LOCK, PriceSource, next_month
 
 logger = logging.getLogger(__name__)
@@ -177,7 +184,9 @@ async def _refresh_prices(
         sku, micros, used = row["sku"], row["cost_micros"], row["usage_amount"]
         if micros <= 0 or used <= 0 or not prices_sku(sku):
             continue  # free, rounded away, or a SKU no estimate prices
-        key = (sku, row["sku_id"], row["region"], row["usage_unit"], row["usage_date"])
+        # An address is priced under `global` whatever region the export names.
+        region = GLOBAL_REGION if part_of(sku) == ADDRESS_PART else row["region"]
+        key = (sku, row["sku_id"], region, row["usage_unit"], row["usage_date"])
         cost, amount = totals.get(key, (Decimal(0), Decimal(0)))
         totals[key] = (cost + Decimal(micros) / 1_000_000, amount + used)
     for (sku, sku_id, region, unit, day), (cost, amount) in sorted(

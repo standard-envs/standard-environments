@@ -12,6 +12,13 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import ComputePrice
 from ge_core.adapters.price_catalog import CatalogPrice
+from ge_core.metering.pricing import (
+    ADDRESS_SKU,
+    SPOT_ADDRESS_SKU,
+    AttemptShape,
+    PriceRow,
+    rate_micros,
+)
 from ge_core.metering.usage import PriceSource
 from ge_worker import billing_job
 from ge_worker.billing_sync import _refresh_prices
@@ -224,6 +231,122 @@ async def test_refresh_prices_isolates_bill_export_from_catalog() -> None:
     row = session.added[0]
     assert isinstance(row, ComputePrice)
     assert row.source is PriceSource.BILL_EXPORT
+
+
+def _bill_row(
+    sku: str, region: str | None, micros: int, used: str, unit: str = "hour"
+) -> dict[str, Any]:
+    """One non-restatement bill line as `_refresh_prices` reads it."""
+    return {
+        "sku": sku,
+        "sku_id": "IP1",
+        "region": region,
+        "usage_unit": unit,
+        "usage_date": TODAY,
+        "cost_micros": micros,
+        "usage_amount": Decimal(used),
+    }
+
+
+async def test_refresh_prices_stores_an_address_sku_as_global() -> None:
+    """With no Catalog row, an External IP line from any region is stored as
+    `global`, and that one row prices the address."""
+    session = _FakeSession(latest_bill_price=None)
+    await _refresh_prices(
+        session,  # type: ignore[arg-type]
+        [
+            _bill_row(ADDRESS_SKU, "us-east1", 5_000, "1"),
+            _bill_row(SPOT_ADDRESS_SKU, "us-east1", 2_500, "1"),
+            _bill_row("N2 Instance Core running in Americas", "us-east1", 31_610, "1"),
+            _bill_row(
+                "N2 Instance Ram running in Americas",
+                "us-east1",
+                4_237,
+                "1",
+                "gibibyte hour",
+            ),
+        ],
+    )
+
+    by_sku = {row.sku: row for row in session.added}
+    address, spot, cores, ram = (
+        by_sku[ADDRESS_SKU],
+        by_sku[SPOT_ADDRESS_SKU],
+        by_sku["N2 Instance Core running in Americas"],
+        by_sku["N2 Instance Ram running in Americas"],
+    )
+    assert (address.region, address.source, address.unit_price) == (
+        "global",
+        PriceSource.BILL_EXPORT,
+        Decimal("0.005"),
+    )
+    assert (spot.region, spot.unit_price) == ("global", Decimal("0.0025"))
+    assert cores.region == "us-east1"
+    # $0.005 an hour is 5,000 micro-dollars an hour, so per second it is
+    # 5,000 / 3,600. The host without an address row is 4 x 0.03161 dollars
+    # an hour, 126,440 / 3,600 micro-dollars a second.
+    shape = AttemptShape(
+        lane="gcpbatch",
+        machine_type="n2-standard-4",
+        region="us-east1",
+        provisioning_model="STANDARD",
+        vcpus=Decimal(4),
+        memory_mib=16384,
+        external_ip=True,
+    )
+    memory = PriceRow(
+        ram.price_id,
+        ram.sku,
+        ram.region,
+        ram.unit,
+        ram.unit_price,
+        ram.effective_from,
+        ram.source,
+    )
+    host = PriceRow(
+        cores.price_id,
+        cores.sku,
+        cores.region,
+        cores.unit,
+        cores.unit_price,
+        cores.effective_from,
+        cores.source,
+    )
+    held = PriceRow(
+        address.price_id,
+        address.sku,
+        address.region,
+        address.unit,
+        address.unit_price,
+        address.effective_from,
+        address.source,
+    )
+    priced = rate_micros(shape, [host, memory, held], TODAY)
+    without = rate_micros(shape, [host, memory], TODAY)
+    # 16 GiB at $0.004237 a GiB-hour is 67,792 micro-dollars an hour, and 4 cores
+    # at $0.03161 add 126,440. The address adds its own 5,000, and `rate_micros`
+    # returns the sum per second.
+    host_only = (Decimal(126_440) + Decimal(67_792)) / Decimal(3600)
+    assert without == host_only
+    assert priced == host_only + Decimal(5_000) / Decimal(3600)
+
+
+async def test_refresh_prices_combines_an_address_across_regions() -> None:
+    """One day's address lines from every region become one global price,
+    their combined cost over their combined usage."""
+    session = _FakeSession(latest_bill_price=None)
+    await _refresh_prices(
+        session,  # type: ignore[arg-type]
+        [
+            _bill_row(ADDRESS_SKU, "us-east1", 10_000, "2"),
+            _bill_row(ADDRESS_SKU, "europe-west1", 5_000, "1"),
+        ],
+    )
+
+    assert len(session.added) == 1
+    row = session.added[0]
+    assert row.region == "global"
+    assert row.unit_price == Decimal("0.005")
 
 
 async def test_run_pass_syncs_catalog_before_bill_import_and_allocation(
