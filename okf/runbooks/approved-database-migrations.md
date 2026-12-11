@@ -58,7 +58,7 @@ supersedes: []
 
 A merge only builds its images. Publishing a GitHub release runs `Release`, and
 `Migrate database` follows it for the tag's commit (ADR-0028; a release's run is skipped
-while `DEPLOY_PAUSED` is `true`, and refuses a commit that is not on `main`). Its `pending` job starts the migrate
+while `DEPLOY_PAUSED` is `true`, and nothing retries it after the pause). Its `pending` job starts the migrate
 job when `services/api/migrations/versions/` (whose scripts name the schema head) or
 `services/zero/publication.json` changed since the last successful `task=database-migration`
 deployment in `production`, or when the newest such

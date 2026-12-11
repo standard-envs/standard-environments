@@ -108,3 +108,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both for merge, ships with and deploy after zero-display-sync.md's schema-change sentence moved from merge to release; no hit describes how a change reaches production. Not reread in full."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:11:35.974508Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: re-read ADR-0028 decision 4 and the consequences, main-vm.md's Automatic builds and releases paragraph, pause and rollback paragraph and Tracing a release, and the migrations runbook's release sequence, against migrate-database.yml after its on-main step was dropped (Code rule 14) and require-migration-head.sh's compare check. Earlier records that cite the on-main step describe the prior head. Not reread elsewhere."
+  details: "Migrate no longer checks the release commit is on main; a commit off main fails on its own (no Build, so no sidecar; a migration on it is refused as not behind main). A release published while paused is cut again after unpausing."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:11:35.974508Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: re-read ADR-0028 decision 4 and the consequences, main-vm.md's Automatic builds and releases paragraph, pause and rollback paragraph and Tracing a release, and the migrations runbook's release sequence, against migrate-database.yml after its on-main step was dropped (Code rule 14) and require-migration-head.sh's compare check. Earlier records that cite the on-main step describe the prior head. Not reread elsewhere."
+  details: "Migrate no longer checks the release commit is on main; a commit off main fails on its own (no Build, so no sidecar; a migration on it is refused as not behind main). A release published while paused is cut again after unpausing."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:11:35.974508Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: re-read ADR-0028 decision 4 and the consequences, main-vm.md's Automatic builds and releases paragraph, pause and rollback paragraph and Tracing a release, and the migrations runbook's release sequence, against migrate-database.yml after its on-main step was dropped (Code rule 14) and require-migration-head.sh's compare check. Earlier records that cite the on-main step describe the prior head. Not reread elsewhere."
+  details: "Migrate no longer checks the release commit is on main; a commit off main fails on its own (no Build, so no sidecar; a migration on it is refused as not behind main). A release published while paused is cut again after unpausing."

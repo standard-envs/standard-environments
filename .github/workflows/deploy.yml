@@ -25,10 +25,8 @@ permissions:
 
 jobs:
   pending:
-    # A Migrate dispatched while DEPLOY_PAUSED is the owner migrating during a pause
-    # (the laptop runs production until cutover), so Deploy stays paused as asked; only
-    # a release's Migrate, which decided before a later pause, deploys through it. A Migrate
-    # paused before deciding skips `pending` and so concludes `skipped`, not `success`.
+    # A Migrate dispatched while paused is the owner migrating, so Deploy stays paused; a release's
+    # Migrate that decided before a later pause deploys through it, and one paused first is skipped.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success'

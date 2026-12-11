@@ -67,6 +67,7 @@ def _commit(repo: Path, *paths: str) -> str:
 
 
 def test_a_docs_and_workflow_only_change_does_not_deploy(repo: Path) -> None:
+    """Docs and workflow files ride no image, so a release of them deploys nothing."""
     mod = _load()
     base = _git(repo, "rev-parse", "HEAD")
     head = _commit(repo, "okf/runbooks/x.md", ".github/workflows/ci.yml")
@@ -90,6 +91,7 @@ def test_a_docs_and_workflow_only_change_does_not_deploy(repo: Path) -> None:
     ],
 )
 def test_a_change_the_images_carry_deploys(repo: Path, path: str) -> None:
+    """Any path an image is built from makes the release deploy."""
     mod = _load()
     base = _git(repo, "rev-parse", "HEAD")
     head = _commit(repo, path)
@@ -107,8 +109,8 @@ def test_main_vm_runtime_files_roll_out_through_a_deploy(repo: Path) -> None:
 
 
 def test_with_no_production_deployment_on_record_it_deploys(repo: Path) -> None:
+    """With no successful production deployment on record, everything is new."""
     mod = _load()
-
     head = _git(repo, "rev-parse", "HEAD")
 
     assert mod.pending_decision("", head, cwd=repo)[0] is True

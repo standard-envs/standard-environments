@@ -40,14 +40,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # This run's own ref is main, but a release tag can name any commit.
-      - name: Require the release's commit on main
-        if: github.event_name == 'workflow_run'
-        env:
-          SHA: ${{ steps.commit.outputs.sha }}
-        run: |
-          set -euo pipefail
-          git merge-base --is-ancestor "$SHA" origin/main || { echo "${SHA} is not on main" >&2; exit 1; }
       - name: Decide whether main has a migration the last applied run has not seen
         id: check
         env:

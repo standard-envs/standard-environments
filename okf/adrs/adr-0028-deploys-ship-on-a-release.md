@@ -66,12 +66,12 @@ chooses a batch.
    `refs/heads/main`, and the `database-migration-dev` environment admits only the
    `main` branch, while a release run's ref is its tag. Through `workflow_run`, Migrate
    still runs on `main` with the owner's actor, so neither changes.
-4. **Migrate checks the release's commit is on `main`**, since its own ref no longer
-   says so: a tag can name any commit. It carries over the guarantee the old trigger
-   gave (`branches: [main]` on a Build that ran only for `main` pushes), so it refuses
-   no run the old trigger admitted. A commit `main` has moved past still migrates when
-   no newer migration landed (`require-migration-head.sh`); otherwise it is
-   refused and the release names a newer commit.
+4. **No new check that the commit is on `main`.** Migrate's ref no longer says so, since a
+   tag can name any commit, but such a commit fails on its own: Build runs only for `main`
+   pushes, so Deploy finds no sidecar for it, and a migration on it is refused as not
+   behind `main` (`require-migration-head.sh`). A commit `main` has moved past still
+   migrates when no newer migration landed; otherwise it is refused and the release names
+   a newer commit.
 5. **Nothing checks that the commit was built.** A release of a commit whose `build` job
    did not succeed fails on its own in Deploy, which rebuilds the release images but
    cannot find that commit's egress sidecar. No new gate is added for it.
