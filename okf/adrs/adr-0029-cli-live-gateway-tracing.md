@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0027: CLI Live Gateway Tracing"
+title: "ADR-0029: CLI Live Gateway Tracing"
 description: "Reuse SE API keys, GET /live/stream change wakes, and owner-scoped gateway_call_records reads for zero-polling CLI live tracing."
 resource: "services/api/src/ge_api/services/gateway_calls.py"
 tags: [adr, gateway, live-events, cli, tracing]
@@ -20,7 +20,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-296"
 ---
 
-# ADR-0027: CLI Live Gateway Tracing
+# ADR-0029: CLI Live Gateway Tracing
 
 ## Status
 Accepted for [STA-774](https://linear.app/standard-environments/issue/STA-774) (parent [STA-296](https://linear.app/standard-environments/issue/STA-296)).

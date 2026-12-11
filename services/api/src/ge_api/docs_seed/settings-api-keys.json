@@ -61,5 +61,5 @@
     {"key": "settings-api-keys-revoke", "block_id": "settings-api-keys-your-keys"},
     {"key": "settings-api-keys-call-records", "block_id": "settings-api-keys-call-records"}
   ],
-  "source_refs": ["okf/adrs/adr-0013-self-service-api-keys.md", "okf/adrs/adr-0027-cli-live-gateway-tracing.md", "okf/architectures/live-events.md", "okf/architectures/organizations.md", "okf/architectures/platform-gateway.md"]
+  "source_refs": ["okf/adrs/adr-0013-self-service-api-keys.md", "okf/adrs/adr-0029-cli-live-gateway-tracing.md", "okf/architectures/live-events.md", "okf/architectures/organizations.md", "okf/architectures/platform-gateway.md"]
 }
