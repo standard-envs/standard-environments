@@ -29,7 +29,7 @@ from ge_api.services.se_key_access import (
     drain_asks_by_subject,
 )
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
-from ge_core.scrubber import scrub
+from ge_cli_core.scrubber import scrub
 from ge_worker.call_record_config import bucket_name_for_subscription
 
 logger = logging.getLogger(__name__)

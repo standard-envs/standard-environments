@@ -18,6 +18,7 @@ from ge_cli_core.harbor.safe_read import (
     open_confined_text,
     read_confined_text,
 )
+from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.harbor.step_agents import agent_skipped
 from ge_core.harbor.trajectory_metrics import (
@@ -28,7 +29,6 @@ from ge_core.harbor.trajectory_metrics import (
     trajectory_metrics,
 )
 from ge_core.models.model_providers import effort_log_field
-from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath, TaskPath
 
 #: One trajectory or session file (it can be a single line) read whole; never a

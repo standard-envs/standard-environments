@@ -25,6 +25,7 @@ from ge_api.services import image_compose
 from ge_api.services.image_compose import ComposeCancelled, record_composition
 from ge_api.services.image_spec import SPEC_SCHEMA, BuildSpec, resolve_catalog_component
 from ge_api.services.worker_wakes import WorkerWakesUnavailable
+from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.live.native_tail import MAX_SOURCE_BYTES
 from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
@@ -35,7 +36,6 @@ from ge_core.models.catalog import (
     SecurityReviewState,
 )
 from ge_core.ports.runner import RunStatus
-from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
 
 IMAGE_BUILD_KIND = "image_build"

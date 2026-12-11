@@ -30,10 +30,10 @@ from ge_api.services.repo_sources import (
     load_repo_source_by_id,
     read_sets,
 )
+from ge_cli_core.secret_scan import DEFAULT_KEY_PREFIX
 from ge_core.github_app import GithubApp, GithubAppConfig
 from ge_core.ports.storage import ObjectStorage
 from ge_core.repo_tasks import GITHUB_READS_IN_FLIGHT
-from ge_core.secret_scan import DEFAULT_KEY_PREFIX
 
 
 class RepoImportActivities:

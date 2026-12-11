@@ -57,6 +57,7 @@ from ge_cli_core.harbor.scaffold import (
     build_task_scaffold,
     scaffold_directories,
 )
+from ge_cli_core.secret_scan import task_toml_refusal
 from ge_core.bundle import (
     DIGEST_FILES,
     MAX_TREE_ENTRIES,
@@ -88,7 +89,6 @@ from ge_core.models.review import SEALED_STATES
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.secret_scan import task_toml_refusal
 from ge_core.storage_stream import CorruptObject, TooLarge, read_entry
 from ge_core.task_tree import ManifestTree
 

@@ -9,8 +9,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import IO
 
+from ge_cli_core.scrubber import scrub_structure
 from ge_core.native_trace import mask_text
-from ge_core.scrubber import scrub_structure
 
 #: ATIF is optional: cap its parsing and structural copies, never native retention.
 MAX_ATIF_BYTES = 8 * 1024 * 1024

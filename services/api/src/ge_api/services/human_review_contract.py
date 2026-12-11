@@ -2,8 +2,8 @@
 
 from pathlib import PurePosixPath
 
+from ge_cli_core.scrubber import scrub
 from ge_core.ports.runner import RunStatus
-from ge_core.scrubber import scrub
 
 #: Run outcomes preparation never makes a candidate, whatever artifacts they left;
 #: a purged run (`purged_at`) never becomes one either.

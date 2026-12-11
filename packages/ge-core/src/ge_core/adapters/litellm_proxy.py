@@ -18,6 +18,12 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, SecretStr
 
+from ge_cli_core.scrubber import (
+    CredentialTooShort,
+    is_sensitive_key,
+    require_credential_shape,
+)
+from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
@@ -38,12 +44,6 @@ from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,
     ModelPrice,
 )
-from ge_core.scrubber import (
-    CredentialTooShort,
-    is_sensitive_key,
-    require_credential_shape,
-)
-from ge_core.scrubber import scrub as shape_scrub
 
 logger = logging.getLogger(__name__)
 #: The model_info fields a sync must land for admission to stay fresh (420).

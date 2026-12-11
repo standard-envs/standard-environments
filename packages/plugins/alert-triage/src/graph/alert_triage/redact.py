@@ -8,7 +8,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from ge_core.linear_shapes import LinearShape, linear_shape
+from ge_cli_core.linear_shapes import LinearShape, linear_shape
 
 
 def _shapes(policy: dict[str, Any]) -> list[tuple[str, re.Pattern[str] | LinearShape]]:
@@ -17,7 +17,7 @@ def _shapes(policy: dict[str, Any]) -> list[tuple[str, re.Pattern[str] | LinearS
 
 
 # General-environments' own list, so the two never differ.
-KEY_POLICY = json.loads(files("ge_core").joinpath("sensitive-key-policy.json").read_text("utf-8"))
+KEY_POLICY = json.loads(files("ge_cli_core").joinpath("sensitive-key-policy.json").read_text("utf-8"))
 # Review note (#18): signed cloud URLs (X-Goog-Signature) have no row; 30 days of the
 # project's Cloud Logging held none on 2026-11-06, and nothing else the agent reads carries one.
 LOCAL = json.loads(Path(__file__).with_name("redaction-shapes.json").read_text("utf-8"))

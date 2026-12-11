@@ -15,9 +15,9 @@ from ge_api.services.trial_artifacts import (
     read_artifact,
     read_sealed_trajectory,
 )
+from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
-from ge_core.scrubber import scrub, scrub_structure
 
 
 def _trial(root):
@@ -412,7 +412,7 @@ def test_combined_json_masks_credentials_across_old_chunk_boundaries(
 ):
     """Whole-value masking preserves credentials that straddle former hard cuts."""
     from ge_api.services import trial_artifacts
-    from ge_core.scrubber import scrub, scrub_structure
+    from ge_cli_core.scrubber import scrub, scrub_structure
 
     secret = "sk-" + "aB3xY9" * 8
     document = {
@@ -518,7 +518,7 @@ async def test_direct_trajectory_download_masks_boundary_credentials(
 ):
     """Direct step and original-root downloads preserve whole-value scrub context."""
     from ge_api.services import trial_artifacts
-    from ge_core.scrubber import scrub, scrub_structure
+    from ge_cli_core.scrubber import scrub, scrub_structure
 
     root = tmp_path / "source"
     _trial(root)
@@ -1683,7 +1683,7 @@ def test_atif_duplicate_key_tracking_counts_canonical_key_spelling(monkeypatch):
 def test_a_streamed_atif_skips_lengths_without_open_candidates(monkeypatch):
     """A value after structural overflow streams without a second scan."""
     from ge_api.services import trial_artifacts
-    from ge_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber
 
     credential = json.dumps({"scope": {"refresh_token": "saved", "account": "acct"}})
     scrubber = Scrubber([credential])
@@ -1824,7 +1824,7 @@ def test_a_streamed_trajectory_checks_only_a_matching_container_length(monkeypat
 def test_a_streamed_trajectory_matches_wide_siblings_once(monkeypatch):
     """A wide sibling list checks each saved JSON candidate exactly once."""
     from ge_api.services import trial_artifacts
-    from ge_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber
 
     small = {"abc": "xy"}
     small_secret = json.dumps(small) + (" " * 40)
@@ -2097,7 +2097,7 @@ def test_metrics_reader_returns_explicit_source_metadata(tmp_path):
 def test_prepared_step_scopes_reuse_general_reader(tmp_path, scope, count):
     """Prepared playback preserves the existing root and per-step artifact contracts."""
     from ge_api.services.trial_display import extract_playback
-    from ge_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber
 
     _trial(tmp_path)
     resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
@@ -2112,7 +2112,7 @@ def test_combined_download_masks_a_registered_json_credential_whole():
     """TM-03: a saved JSON credential held as an object in a parsed trace is masked
     whole, as `scrub_structure` masks it, so its non-secret leaves go with it."""
     from ge_api.services import trial_artifacts
-    from ge_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber
 
     credential = {"access_token": "Qx7vR2mT9pLw4ZbN8cYh3KdF", "account_id": "acct-77"}
     document = {"steps": [{"observation": credential}]}

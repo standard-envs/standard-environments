@@ -14,6 +14,7 @@ from live_stop_support import FIXTURES, STOPS, stopped_log, stored_fold, unstamp
 
 import ge_core.live.native_tail as native_tail_module
 import ge_core.live.watcher as watcher_module
+from ge_cli_core.scrubber import Scrubber
 from ge_core.live.native_tail import CodexNativeTailer
 from ge_core.live.publisher import LiveTrialPublisher
 from ge_core.live.watcher import TrialWatcher
@@ -23,7 +24,6 @@ from ge_core.live_trajectory import (
     read_meta,
     read_steps,
 )
-from ge_core.scrubber import Scrubber
 
 JOB_ID = UUID("11111111-2222-4333-8444-555555555555")
 FIXTURE = Path(__file__).parent / "data" / "codex_live"

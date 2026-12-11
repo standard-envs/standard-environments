@@ -179,7 +179,7 @@ Verifier error/detail sidecars are scrubbed before their first write. Exact
 values for the platform-supported Anthropic, OpenAI/Codex, and Google judge
 environment variables are picked up automatically; provider/JWT shapes and
 credential-bearing JSON keys are also masked with the same markers as
-`ge_core.scrubber`.
+`ge_cli_core.scrubber`.
 
 For another LiteLLM provider or a custom judge variable, mount a mode-0600 JSON
 array containing the exact credential values and either set

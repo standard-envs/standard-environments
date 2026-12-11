@@ -20,6 +20,9 @@ sources:
   - "packages/ge-core/src/ge_core/repo_manifest.py"
   - "packages/ge-cli-core/pyproject.toml"
   - "packages/ge-core/src/ge_core/harbor/source_identity.py"
+  - "packages/ge-cli-core/src/ge_cli_core/scrubber.py"
+  - "packages/ge-cli-core/src/ge_cli_core/secret_scan.py"
+  - "packages/ge-core/src/ge_core/harbor/langgraph_project.py"
 related:
   - "okf/architectures/harbor-harness-matrix.md"
 links:
@@ -28,6 +31,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-778"
   - "https://linear.app/standard-environments/issue/STA-786"
   - "https://linear.app/standard-environments/issue/STA-793"
+  - "https://linear.app/standard-environments/issue/STA-787"
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
@@ -37,8 +41,9 @@ links:
 Accepted for the import boundary only, agreed on
 [STA-296](https://linear.app/standard-environments/issue/STA-296) (the 2026-12-04 plan) and built
 in [STA-778](https://linear.app/standard-environments/issue/STA-778). The first `ge-cli-core`
-slice is built in [STA-786](https://linear.app/standard-environments/issue/STA-786) and the second
-in [STA-793](https://linear.app/standard-environments/issue/STA-793), both on the D1
+slice is built in [STA-786](https://linear.app/standard-environments/issue/STA-786), the second
+in [STA-793](https://linear.app/standard-environments/issue/STA-793) and the third in
+[STA-787](https://linear.app/standard-environments/issue/STA-787), all on the D1
 recommendation; the user's answer on D1 is still pending on STA-296. The later steps under
 "Planned, not decided" wait on the open decisions listed there.
 
@@ -111,15 +116,26 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     `git mv` to `ge_cli_core.harbor`. Every importer now imports from `ge_cli_core`.
   - `test_boundary.py` lists all 13 modules. The OpenAPI schema and every custom-agent source
     hash are unchanged, because no hashed closure path moved.
+- **`ge-cli-core`, third slice (STA-787).** The credential scrubber and secret scan.
+  - `bounded_tar`, `linear_shapes`, `scrubber`, `scrub_cuts`, `file_scrub` and `secret_scan`, with
+    `sensitive-key-policy.json` and `secret-filename-policy.json`, moved by `git mv` to the package
+    root. The modules read both policies from `files("ge_cli_core")`, and every importer imports
+    from `ge_cli_core`.
+  - The web app's `credential-patterns.mjs`, the web image and the verifier image's self-check
+    read the policies at their new path.
+  - `langgraph_project.stage_project` copies `linear_shapes.py` and the key policy into the
+    staged graph's `ge_cli_core/` folder, and the alert-triage graph imports them from there.
+  - `test_boundary.py` lists all 19 modules, refuses `pydantic` too, and reads both policies
+    from `ge_cli_core`'s own files.
 
 ## Planned, not decided
 
 The STA-769 research plans these as later PRs. Each waits on a decision still open on STA-296:
 
-- **D1, move style.** The first two slices are built on the recommendation while the user's answer is
+- **D1, move style.** The first three slices are built on the recommendation while the user's answer is
   pending: delete each old path and rewrite its importers, keeping `X as X` re-exports only where
   a module stays and gives some symbols away. The alternative is a re-export at every old path.
-  Still to move: the scrubber and secret scan, then the provider registry and harness manifest, after which `se`
+  Still to move: the provider registry and harness manifest, after which `se`
   depends on `ge-cli-core` alone.
 - **D2, Harbor.** How a PyPI user gets Harbor: an optional extra pinned to upstream Harbor once
   it is 14 days old, or the fork published.
@@ -147,3 +163,7 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
 - Every custom agent's source hash moved once with STA-786, because `harbor/source_identity.py`
   is itself hashed. The closure's 38 paths and the other 37 files' digests did not change. The
   registry key includes those hashes, so a new image's first read builds a new registry row.
+- They moved once more with STA-787: `scrubber.py` and `benchmark_agents/artifacts.py` now import
+  `ge_cli_core`. The other 36 closure files and every closure path did not change.
+- `secret_scan.scan_rules` hashes the module's own code, so it changed with STA-787 too. Each
+  stored upload's scan verdict is keyed by it, so each stored digest is scanned again once.

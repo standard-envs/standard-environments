@@ -384,7 +384,7 @@ def test_hint_tail_is_the_four_characters_a_hint_kept(
     stored: str, tail: str | None
 ) -> None:
     """The last four a hint shows match a provider's masked key; others are None."""
-    from ge_core.scrubber import hint, hint_tail
+    from ge_cli_core.scrubber import hint, hint_tail
 
     assert hint_tail(stored) == tail
     assert hint_tail(hint("sk-proj-" + "x" * 40 + "yW8A")) == "yW8A"

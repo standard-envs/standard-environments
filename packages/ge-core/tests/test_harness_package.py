@@ -6,7 +6,7 @@ import tarfile
 
 import pytest
 
-from ge_core.bounded_tar import MAX_TAR_HEADER_BYTES, MAX_TAR_HEADER_CHAIN
+from ge_cli_core.bounded_tar import MAX_TAR_HEADER_BYTES, MAX_TAR_HEADER_CHAIN
 from ge_core.harness_package import manifest, pack, safe_path, unpack
 
 

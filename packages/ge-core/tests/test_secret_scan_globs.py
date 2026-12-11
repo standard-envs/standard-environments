@@ -8,8 +8,8 @@ import io
 import pytest
 from secret_scan_support import PLATFORM, tar_of
 
-from ge_core import secret_scan
-from ge_core.secret_scan import (
+from ge_cli_core import secret_scan
+from ge_cli_core.secret_scan import (
     scan_archive_file,
 )
 

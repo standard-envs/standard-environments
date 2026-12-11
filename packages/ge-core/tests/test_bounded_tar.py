@@ -7,7 +7,11 @@ import tarfile
 
 import pytest
 
-from ge_core.bounded_tar import MAX_TAR_HEADER_CHAIN, BoundedTarInfo, TarHeadersTooLarge
+from ge_cli_core.bounded_tar import (
+    MAX_TAR_HEADER_CHAIN,
+    BoundedTarInfo,
+    TarHeadersTooLarge,
+)
 
 
 def _chained(headers: int) -> bytes:

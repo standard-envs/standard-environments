@@ -182,8 +182,8 @@ def _stage_web(context: Path) -> None:
 _WEB_INPUTS = (
     "web",
     "services/zero/src",
-    "packages/ge-core/src/ge_core/sensitive-key-policy.json",
-    "packages/ge-core/src/ge_core/secret-filename-policy.json",
+    "packages/ge-cli-core/src/ge_cli_core/sensitive-key-policy.json",
+    "packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json",
     "packages/plugins/run-analysis/tests/fixtures",
     ".nvmrc",
     "images/web/fetch_node.py",

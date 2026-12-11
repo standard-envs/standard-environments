@@ -16,9 +16,9 @@ from test_upload_session_decisions import MemoryUploads
 from ge_api.db.tables import ContentScan
 from ge_api.services import upload_secrets as scan
 from ge_api.services.bundle_stream import StreamedBundle
+from ge_cli_core.secret_scan import AllowWorkSpent, Findings, platform_key, scan_rules
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, digest_bytes
 from ge_core.ports.storage import StoredObject
-from ge_core.secret_scan import AllowWorkSpent, Findings, platform_key, scan_rules
 
 PREFIX = "synthetic"
 RULES = scan_rules(platform_key(PREFIX))

@@ -961,7 +961,7 @@ failed create leaves the old row serving.
 
 A failed management call raises `LiteLlmProxyError` whose message names only the path and the
 status (`LiteLLM /model/update returned HTTP 500`). The gateway's response body rides along as
-`detail` for logs only, capped at 300 characters. `ge_core.scrubber` first masks, by exact value,
+`detail` for logs only, capped at 300 characters. `ge_cli_core.scrubber` first masks, by exact value,
 the master key and every string the request sent under a credential-named key (a self-hosted
 upstream key has no known shape), then masks credential shapes; when any sent value scrub could not mask (too short or
 too uniform) still appears, no text is kept. One helper, `_gateway_text`, applies this to both the error detail and the

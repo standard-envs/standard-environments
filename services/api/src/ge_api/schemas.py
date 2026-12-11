@@ -72,6 +72,8 @@ from ge_api.services.evaluation_config import (
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
+from ge_cli_core.scrubber import without_stray_whitespace
+from ge_cli_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
 from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
@@ -150,8 +152,6 @@ from ge_core.ports.model_gateway import (
 from ge_core.ports.runner import RunStatus
 from ge_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_core.retry_policy import SystemErrorKind
-from ge_core.scrubber import without_stray_whitespace
-from ge_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
 
 #: A launch option value as Harbor's flag kinds take it (str, int, bool, enum).
 LaunchOptionValue = str | int | bool
@@ -4065,7 +4065,7 @@ class UserCredentialCreate(BaseModel):
         default=None, min_length=1, max_length=120, pattern=SAVED_KEY_NAME_PATTERN
     )
     #: The token, key, or `auth.json` blob. Refused under 8 characters -- see
-    #: `ge_core.scrubber` for why that is an artifact-integrity rule rather
+    #: `ge_cli_core.scrubber` for why that is an artifact-integrity rule rather
     #: than a password-strength one.
     secret: CredentialSecret
     #: When the provider says it stops working, if known (a sign-in's own expiry wins).

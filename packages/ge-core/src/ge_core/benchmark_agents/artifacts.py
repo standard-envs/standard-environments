@@ -13,13 +13,13 @@ from typing import Any
 from harbor.agents.agent_auth_resolution import PROVIDERS
 from harbor.models.trajectories.trajectory import Trajectory
 
-from ge_core.benchmark_agents.exec_env import aws_identity_key_names
-from ge_core.scrubber import (
+from ge_cli_core.scrubber import (
     Scrubber,
     has_credential_shape,
     is_sensitive_key,
     scrub_structure,
 )
+from ge_core.benchmark_agents.exec_env import aws_identity_key_names
 
 
 def credential_env_names() -> frozenset[str]:

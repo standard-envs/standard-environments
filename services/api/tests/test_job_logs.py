@@ -13,10 +13,10 @@ from fastapi import FastAPI
 from ge_api.deps import get_current_user, get_services, get_session
 from ge_api.routers.jobs import router
 from ge_api.services.job_logs import MAX_LOG_BYTES, local_log, retained_log
+from ge_cli_core.scrubber import scrub
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.models.credential import CredentialKind
-from ge_core.scrubber import scrub
 
 
 @pytest.fixture(autouse=True)
@@ -373,7 +373,7 @@ async def test_log_route_masks_opaque_owner_credentials_or_refuses(
 
 @pytest.mark.anyio
 async def test_remote_log_uses_registered_opaque_scrubber(tmp_path):
-    from ge_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber
 
     opaque = "vendoropaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
     storage = LocalFileStorage(tmp_path / "cas")
@@ -440,7 +440,7 @@ async def test_each_remote_log_read_goes_to_storage_and_masks_with_its_scrubber(
     import json
 
     from ge_api.services import job_logs
-    from ge_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber
 
     source = LocalFileStorage(tmp_path / "cas")
     output = tmp_path / "output"
@@ -1462,7 +1462,7 @@ async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
 
 @pytest.mark.anyio
 async def test_job_logs_include_retained_trial_traceback_for_local_and_cloud(tmp_path):
-    from ge_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber
 
     secret = "originalOpaqueToken-" + "aB7cD9eF2" * 5
     output = tmp_path / "output"
@@ -1599,7 +1599,7 @@ async def test_excess_companion_files_keep_bounded_diagnostics(
     tmp_path, monkeypatch, with_root
 ):
     from ge_api.services import job_logs
-    from ge_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber
 
     monkeypatch.setattr(job_logs, "MAX_LOG_FILES", 3)
     secret = "originalOpaqueToken-" + "aB7cD9eF2" * 5

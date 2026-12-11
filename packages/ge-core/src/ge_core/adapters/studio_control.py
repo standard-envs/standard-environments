@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ge_cli_core.scrubber import scrub
 from ge_core.adapters.self_hosted_probe import (
     _PG_INTEGER_MAX,
     EndpointTransport,
@@ -21,7 +22,6 @@ from ge_core.models.load_settings import (
     load_request_fields,
     reported_load_settings,
 )
-from ge_core.scrubber import scrub
 
 __all__ = [
     "STUDIO_LOAD_TIMEOUT_SECONDS",

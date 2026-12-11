@@ -40,6 +40,7 @@ from ge_api.services.relay_slots import (
     allocate_slot,
     release_slot,
 )
+from ge_cli_core.scrubber import require_credential_shape
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyClient,
     LiteLlmProxyError,
@@ -102,7 +103,6 @@ from ge_core.relay.connector_config import (
     ConnectorTarget,
     render_frpc_toml,
 )
-from ge_core.scrubber import require_credential_shape
 
 logger = logging.getLogger(__name__)
 

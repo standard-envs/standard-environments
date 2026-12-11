@@ -15,7 +15,7 @@ from ge_api.services import upload_secrets
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.bundles import archive_dir
 from ge_api.testing import as_user
-from ge_core import secret_scan
+from ge_cli_core import secret_scan
 from ge_core.layer_manifest import LayerEntry
 from ge_core.storage_stream import SMALL_OBJECT_BYTES
 

@@ -15,6 +15,8 @@ from uuid import UUID
 
 from ge_cli_core.harbor.reward_errors import JUDGE_KINDS
 from ge_cli_core.harbor.task_instruction import resolve_instruction_path
+from ge_cli_core.scrubber import scrub as shape_scrub
+from ge_cli_core.scrubber import scrub_structure
 from ge_core.codex_projection import LIVE_PAUSED
 from ge_core.live.cost import estimate_live_cost
 from ge_core.live.native_tail import (
@@ -50,8 +52,6 @@ from ge_core.native_projection_registry import (
     agent_log_name,
     live_profile_for,
 )
-from ge_core.scrubber import scrub as shape_scrub
-from ge_core.scrubber import scrub_structure
 
 Scrub = Callable[[str], str]
 _MAX_LABEL_BYTES = 1024

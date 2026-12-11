@@ -77,6 +77,7 @@ from ge_api.services.plugin_runs import (
     refuse_keyless_own_picks,
 )
 from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION
+from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference
 from ge_core.harbor.harness_registry import HarnessRegistryView
@@ -105,7 +106,6 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.model_gateway import CatalogFreshness
 from ge_core.ports.runner import RunStatus
-from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_judge import (
     JUDGE_SELECTOR,
     harness_judges,

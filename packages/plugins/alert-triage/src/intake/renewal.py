@@ -7,8 +7,8 @@ import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 
+from ge_cli_core.scrubber import scrub
 from ge_core.plugin_trigger import RenewResult, StateEntry, TriggerContext
-from ge_core.scrubber import scrub
 
 from .gmail.consent import ConsentError
 from .gmail.mailbox import gmail_client

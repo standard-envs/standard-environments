@@ -22,6 +22,18 @@ from pathlib import Path
 
 import pytest
 
+from ge_cli_core.scrubber import (
+    MIN_CREDENTIAL_LENGTH,
+    CredentialTooShort,
+    Scrubber,
+    credential_shape_in,
+    fingerprint,
+    hint,
+    is_sensitive_key,
+    scrub,
+    scrub_keyed_value,
+    scrub_structure,
+)
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.credentials.grok_session import GROK_ISSUER
 from ge_core.models.credential import (
@@ -34,18 +46,6 @@ from ge_core.models.credential import (
 )
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.secrets import ReservedSecretStore, SecretNotFound, SecretStore
-from ge_core.scrubber import (
-    MIN_CREDENTIAL_LENGTH,
-    CredentialTooShort,
-    Scrubber,
-    credential_shape_in,
-    fingerprint,
-    hint,
-    is_sensitive_key,
-    scrub,
-    scrub_keyed_value,
-    scrub_structure,
-)
 
 
 def _hold_reserved_write(root, ref, secret, conn) -> None:
@@ -547,7 +547,7 @@ def test_registered_composites_are_masked_beyond_four_encoding_layers() -> None:
 def test_reusable_scrubber_caches_encoded_forms_for_smaller_artifacts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import ge_core.scrubber as scrubber_module
+    import ge_cli_core.scrubber as scrubber_module
 
     calls = 0
     original = scrubber_module._encoded_secret_forms
@@ -947,7 +947,7 @@ def test_a_refresh_token_is_masked_by_its_key_not_its_shape() -> None:
     """
     import json
 
-    from ge_core.scrubber import scrub
+    from ge_cli_core.scrubber import scrub
 
     blob = json.dumps(
         {"tokens": {"access_token": _REAL_JWT, "refresh_token": _REFRESH}}
@@ -966,7 +966,7 @@ def test_key_redaction_survives_whitespace_and_nesting() -> None:
     """
     import json
 
-    from ge_core.scrubber import scrub
+    from ge_cli_core.scrubber import scrub
 
     nested = json.dumps(
         {"result": {"stdout": {"tokens": {"refresh_token": _REFRESH}}}}, indent=2
@@ -1007,7 +1007,7 @@ def test_key_policy_decodes_unicode_escapes_and_covers_provider_aliases() -> Non
 
 
 def test_key_normalization_is_ascii_only_for_literal_and_escaped_unicode() -> None:
-    from ge_core.scrubber import is_sensitive_key
+    from ge_cli_core.scrubber import is_sensitive_key
 
     # This is the same explicit contract asserted in the JavaScript suite:
     # JSON escapes decode, ASCII A-Z folds, and non-ASCII characters delimit.
@@ -1026,7 +1026,7 @@ def test_key_redaction_does_not_eat_ordinary_prose() -> None:
     a rubric describing an auth flow -- must survive intact. Only a value bound
     to the key by JSON syntax is a secret.
     """
-    from ge_core.scrubber import scrub
+    from ge_cli_core.scrubber import scrub
 
     prose = "The API returns a refresh_token which you exchange for an access token."
     assert scrub(prose) == prose
@@ -1034,7 +1034,7 @@ def test_key_redaction_does_not_eat_ordinary_prose() -> None:
 
 def test_structured_key_redaction_replaces_strings_but_not_numbers() -> None:
     """The structured ingest path keeps JSON keys and numeric values intact."""
-    from ge_core.scrubber import scrub_keyed_value
+    from ge_cli_core.scrubber import scrub_keyed_value
 
     assert scrub_keyed_value("refresh_token", _REFRESH) == "[redacted:keyed-secret]"
     assert scrub_keyed_value("account_id", "acct_884412_not_a_real_one") == (

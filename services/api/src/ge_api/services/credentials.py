@@ -78,6 +78,12 @@ from ge_api.services.user_cli_models import (
     record_listing,
     request_sign_in_listings,
 )
+from ge_cli_core.scrubber import (
+    CredentialTooShort,
+    fingerprint,
+    hint,
+    require_credential_shape,
+)
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
 from ge_core.cli_listing import listing_provider_id, model_to_json
 from ge_core.config import Settings
@@ -140,12 +146,6 @@ from ge_core.ports.secrets import (
     SecretStore,
 )
 from ge_core.run_plugins import JUDGE_ROLE, role_route_id
-from ge_core.scrubber import (
-    CredentialTooShort,
-    fingerprint,
-    hint,
-    require_credential_shape,
-)
 
 logger = logging.getLogger(__name__)
 

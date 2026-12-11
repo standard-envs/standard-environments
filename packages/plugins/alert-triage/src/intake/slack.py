@@ -7,7 +7,7 @@ import logging
 
 import httpx
 
-from ge_core.scrubber import scrub
+from ge_cli_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 

@@ -46,7 +46,7 @@ from ge_api.services.trial_artifacts import (
     run_file_pages,
     trajectory_parts,
 )
-from ge_core import file_scrub
+from ge_cli_core import file_scrub
 from ge_core.native_projection_registry import agent_log_name
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore

@@ -65,6 +65,11 @@ from ge_api.services.credentials import (
     store_credential_display,
 )
 from ge_api.services.task_qa_expiry import mark_expiring_sessions
+from ge_cli_core.scrubber import (
+    CredentialTooShort,
+    fingerprint,
+    without_stray_whitespace,
+)
 from ge_core.credentials.oauth_refresh import codex_auth_expiry
 from ge_core.models.credential import (
     CredentialKind,
@@ -72,11 +77,6 @@ from ge_core.models.credential import (
     CredentialShapeRejected,
 )
 from ge_core.ports.secrets import SecretStore
-from ge_core.scrubber import (
-    CredentialTooShort,
-    fingerprint,
-    without_stray_whitespace,
-)
 
 __all__ = [
     "Discovered",

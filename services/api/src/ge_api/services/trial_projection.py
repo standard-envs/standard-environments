@@ -13,7 +13,7 @@ anyone writing that down.
   operator's username and directory layout to every authenticated caller.
 * `harbor_payload` is the whole `TrialResult`, which embeds that same URI plus
   `config.trials_dir` and the full agent configuration. The scrubber
-  (`ge_core.scrubber`) masks *credentials* by shape; it does not touch paths,
+  (`ge_cli_core.scrubber`) masks *credentials* by shape; it does not touch paths,
   usernames, or configuration, and was never meant to.
 * `submitted_by` names the person who ran it. A benchmark result is a fact
   about a task and an agent; who happened to run it is not part of the result,

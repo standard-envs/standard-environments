@@ -24,6 +24,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ge_cli_core.file_scrub import READ_BYTES, scrubbed_text_chunks
+from ge_cli_core.scrubber import scrub
 from ge_cli_core.trace_layout import (
     MAX_CODEX_META_LINE_BYTES,
     TraceGroupLayout,
@@ -33,7 +35,6 @@ from ge_cli_core.trace_layout import (
 )
 from ge_core import plugin_atif
 from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES
-from ge_core.file_scrub import READ_BYTES, scrubbed_text_chunks
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.layer_manifest import (
     MAX_LAYER_MANIFEST_BYTES,
@@ -56,7 +57,6 @@ from ge_core.plugin_exec import (
     _stop as _stop_sandbox,
 )
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 

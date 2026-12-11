@@ -70,6 +70,13 @@ from ge_api.services.upload_secrets import (
     record_verdicts,
 )
 from ge_api.services.visibility import set_visibility
+from ge_cli_core.secret_scan import (
+    ARCHIVE_SUFFIXES,
+    DEFAULT_KEY_PREFIX,
+    LeakScan,
+    platform_key,
+    scan_rules,
+)
 from ge_core.bundle import (
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_BUNDLE_ENTRIES,
@@ -102,13 +109,6 @@ from ge_core.repo_tasks import (
     at_or_under,
     folder_files,
     task_folders,
-)
-from ge_core.secret_scan import (
-    ARCHIVE_SUFFIXES,
-    DEFAULT_KEY_PREFIX,
-    LeakScan,
-    platform_key,
-    scan_rules,
 )
 from ge_core.storage_stream import TooLarge
 

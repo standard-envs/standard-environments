@@ -26,12 +26,12 @@ from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild, TraceGro
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.pass_timing import pass_count, pass_lap, timed_row
 from ge_api.services.run_group_retries import automatic_retry_due
+from ge_cli_core.scrubber import scrub
 from ge_core.config import RunnerEnvironment, TemporalSettings
 from ge_core.gcp_batch.client import CANCELLATION_IN_PROGRESS, LIVE_STATES, RUNNING
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.lanes import task_queue_for
 from ge_core.ports.runner import RunStatus
-from ge_core.scrubber import scrub
 from ge_core.task_qa import task_qa_workflow_id
 from ge_core.trace_convert import trace_conversion_workflow_id
 from ge_worker import orphan_reconcile

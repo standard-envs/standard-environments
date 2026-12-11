@@ -9,8 +9,8 @@ from collections.abc import Iterator
 from functools import cache
 from typing import Any
 
-from ge_core.linear_shapes import linear_shape
-from ge_core.scrubber import SHAPES, is_sensitive_key, json_pair
+from ge_cli_core.linear_shapes import linear_shape
+from ge_cli_core.scrubber import SHAPES, is_sensitive_key, json_pair
 
 __all__ = ["before_open_match"]
 

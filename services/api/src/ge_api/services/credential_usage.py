@@ -23,6 +23,7 @@ from ge_api.services.credentials import (
     read_current_secret,
     refresh_subscription_credential_if_due,
 )
+from ge_cli_core.scrubber import hint_tail
 from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
@@ -40,7 +41,6 @@ from ge_core.credentials.usage import (
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.secrets import SecretNotFound, SecretStore
-from ge_core.scrubber import hint_tail
 
 #: How many provider calls one click runs at once. The vault holds a handful.
 USAGE_FANOUT = 4

@@ -12,7 +12,7 @@ related:
 depends_on: []
 sources:
   - resource: "packages/ge-core/src/ge_core/trace_convert.py"
-  - resource: "packages/ge-core/src/ge_core/secret-filename-policy.json"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json"
   - resource: "cli/src/ge_cli/_trace_discovery.py"
   - resource: "cli/src/ge_cli/_traces.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
@@ -241,11 +241,11 @@ refuses bare root Codex, Antigravity, Cursor, or Harbor files (stream-scanning J
 lines across the file with the server's 1 MiB `MAX_CODEX_META_LINE_BYTES` per-line limit)
 so directory-dependent
 formats are never uploaded as Claude Code, refuses credential filenames (`isSecretFileName`
-from `packages/ge-core/src/ge_core/secret-filename-policy.json`, shared with
-`ge_core.secret_scan.secret_name`, and token-bearing paths under `redactSecrets`) and
+from `packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json`, shared with
+`ge_cli_core.secret_scan.secret_name`, and token-bearing paths under `redactSecrets`) and
 binary or non-UTF-8 files before any bytes are sent, masks each file sequentially
 using `redactSecrets` (`web/src/lib/credential-patterns.mjs`, reading the same
-`packages/ge-core/src/ge_core/sensitive-key-policy.json` registry as Python and the CLI,
+`packages/ge-cli-core/src/ge_cli_core/sensitive-key-policy.json` registry as Python and the CLI,
 including `github-fine-grained-token` and `google-oauth`)
 before hashing the masked UTF-8 bytes with Web Crypto SHA-256 and staging those masked
 bytes for upload (browser masking covers known secret shapes and sensitive JSON keys

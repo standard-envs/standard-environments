@@ -19,8 +19,8 @@ from ge_api.db.tables import (
 from ge_api.services import display_preparation, trial_display
 from ge_api.services.job_logs import scrubber_for_materials
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
+from ge_cli_core.scrubber import Scrubber
 from ge_core.ports.identity import Principal, Role
-from ge_core.scrubber import Scrubber
 
 RUNNER = "user_runner"
 

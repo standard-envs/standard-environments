@@ -29,9 +29,9 @@ from ge_api.db.tables import (
     JobSubmission,
 )
 from ge_api.services.results import _scrubbed
+from ge_cli_core.scrubber import Scrubber
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.runner import RunStatus
-from ge_core.scrubber import Scrubber
 
 
 @pytest.fixture

@@ -29,9 +29,9 @@ from ge_api.services.authoring import (
     _validate_secret_references,
     is_rubric_toml_path,
 )
+from ge_cli_core.secret_scan import MAX_TASK_TOML_BYTES
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
 from ge_core.ports.identity import Principal, Role
-from ge_core.secret_scan import MAX_TASK_TOML_BYTES
 
 DIGEST = "sha256:" + "ab" * 32
 WHEN = datetime(2026, 1, 2, tzinfo=UTC)

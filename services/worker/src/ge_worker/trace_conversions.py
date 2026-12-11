@@ -22,10 +22,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.live_changes import notify_trace_folder
+from ge_cli_core.scrubber import scrub
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.plugin_exec import FINISH_RESERVE_SEC, STAGE_RESERVE_SEC
-from ge_core.scrubber import scrub
 from ge_core.trace_convert import (
     TRACE_CONVERT_ORDER_ENV,
     ConvertedLane,

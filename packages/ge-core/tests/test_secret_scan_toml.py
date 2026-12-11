@@ -10,7 +10,7 @@ import tomllib
 import pytest
 from secret_scan_support import grows_linearly
 
-from ge_core import secret_scan
+from ge_cli_core import secret_scan
 
 
 def test_task_toml_findings_are_capped_as_the_document_is_walked(
@@ -49,7 +49,7 @@ def test_a_deeply_dotted_task_toml_is_refused_unparsed(
 def test_a_long_uppercase_key_is_checked_in_linear_time() -> None:
     """A 32K uppercase key once took seconds to normalize while holding the GIL; it
     is now normalized in linear time."""
-    from ge_core import scrubber
+    from ge_cli_core import scrubber
 
     key = "A" * 32 * 1024
 
@@ -75,7 +75,7 @@ def test_a_key_of_punctuation_and_api_key_is_sensitive() -> None:
 def test_a_key_nested_in_escapes_is_unescaped_in_linear_time() -> None:
     """Each `\\u005c` layer once cost a full pass over the key; a 256 KiB key of
     them decodes in one."""
-    from ge_core import scrubber
+    from ge_cli_core import scrubber
 
     layers = secret_scan.MAX_TASK_TOML_BYTES // 5
 
@@ -89,7 +89,7 @@ def test_a_key_nested_in_escapes_is_unescaped_in_linear_time() -> None:
 
 def test_unescaping_in_one_pass_matches_repeated_passes() -> None:
     """The one-pass decoder reaches what decoding until nothing changes reached."""
-    from ge_core import scrubber
+    from ge_cli_core import scrubber
 
     def repeated(key: str) -> str:
         """Decode every escape, pass after pass, until a pass changes nothing."""

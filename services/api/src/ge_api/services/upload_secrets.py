@@ -14,10 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import ContentScan
 from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
-from ge_core.config import get_settings
-from ge_core.layer_manifest import LayerEntry
-from ge_core.ports.storage import ObjectStorage
-from ge_core.secret_scan import (
+from ge_cli_core.secret_scan import (
     ARCHIVE_SUFFIXES,
     AllowWorkSpent,
     Findings,
@@ -32,6 +29,9 @@ from ge_core.secret_scan import (
     task_toml_refusal,
     toml_secrets,
 )
+from ge_core.config import get_settings
+from ge_core.layer_manifest import LayerEntry
+from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import STREAM_CHUNK_BYTES, run_blocking
 
 

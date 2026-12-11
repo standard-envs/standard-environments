@@ -51,6 +51,7 @@ from ge_api.services.run_outputs import (
     LiveRelayStore,
     phase_output_digests,
 )
+from ge_cli_core.scrubber import Scrubber, nested_secrets, scrub
 from ge_core.adapters.factory import build_object_storage, gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.config import Settings, StorageBackend
@@ -68,7 +69,6 @@ from ge_core.models.credential import CredentialRole
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import Scrubber, nested_secrets, scrub
 from ge_core.storage_stream import CorruptObject, TooLarge, read_exactly
 
 logger = logging.getLogger(__name__)

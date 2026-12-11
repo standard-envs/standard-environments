@@ -23,10 +23,10 @@ from ge_api.db.tables import (
 from ge_api.services import trial_artifacts
 from ge_api.services import trial_display as display
 from ge_api.services.trace_metrics import source_revision
+from ge_cli_core.scrubber import Scrubber
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
-from ge_core.scrubber import Scrubber
 
 VIEWER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 FINISHED = datetime(2026, 12, 1, tzinfo=UTC)

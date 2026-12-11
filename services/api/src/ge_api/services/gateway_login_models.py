@@ -23,11 +23,11 @@ from ge_api.services.gateway_cleanup_selection import (
     cleanup_selected,
     cleanup_version,
 )
+from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.ports.gateway_cleanup import CleanupRequest, CleanupVersion
 from ge_core.ports.gateway_route import GatewayRouteLifecycle, LoginModelRegistration
-from ge_core.scrubber import scrub as shape_scrub
 
 __all__ = [
     "ensure_login_model",

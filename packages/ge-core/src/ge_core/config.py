@@ -809,7 +809,7 @@ class SecretsSettings(BaseModel):
     #: Unset means "under `data_dir`" -- read it through `Settings.secrets_root`
     #: so moving `data_dir` moves the secret tree with it.
     root: Path | None = None
-    #: Salt for `ge_core.scrubber.fingerprint`. Stored fingerprints are how a
+    #: Salt for `ge_cli_core.scrubber.fingerprint`. Stored fingerprints are how a
     #: duplicate registration is detected and how a past trial names its
     #: credential, so **changing this invalidates every stored fingerprint** --
     #: existing credentials keep working, but their fingerprints stop matching

@@ -17,9 +17,9 @@ from ge_api.db.tables import RepoBlobObject
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.bundle_stream import stream_into
 from ge_api.services.prompt_discovery import BlobTooLarge, WorkspaceRefused
+from ge_cli_core.secret_scan import LeakScan
 from ge_core.github_app import GithubApp, GithubFileMissing, TreeEntry
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.secret_scan import LeakScan
 from ge_core.storage_stream import (
     SMALL_OBJECT_BYTES,
     CorruptObject,

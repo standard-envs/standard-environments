@@ -189,7 +189,7 @@ see the [two-VM boundary](two-vm-gcp-batch.md) and the
 [threat model](security-threat-model.md) for controls and outstanding risks.
 
 Saving a secret, new or edited, first removes the whitespace a paste adds
-(`without_stray_whitespace` in `ge_core/scrubber.py`): all of it from a single token, only
+(`without_stray_whitespace` in `ge_cli_core/scrubber.py`): all of it from a single token, only
 the ends of a JSON sign-in blob. Every way in uses it: the credential and self-hosted
 endpoint request schemas through `CredentialSecret` in `schemas.py`, and the CLI import
 through `discover()`, ahead of its dedupe fingerprint. A line break left in a key reaches

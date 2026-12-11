@@ -26,6 +26,7 @@ from ge_api.services.regrade import (
     resolve_regrade_roots,
 )
 from ge_api.services.replacement_recheck import ask_recheck
+from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -35,7 +36,6 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.harbor.regrade_policy import SOURCE_AGENT_OUTCOME_UNKNOWN
 from ge_core.models.trial import RewardStatus
-from ge_core.scrubber import scrub as shape_scrub
 
 
 async def fail_stored_attempt(

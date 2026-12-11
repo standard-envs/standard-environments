@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import IO, Any, Protocol, TypeVar
 
-from ge_core.bounded_tar import BoundedTarInfo
+from ge_cli_core.bounded_tar import BoundedTarInfo
 from ge_core.bundle import (
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_BUNDLE_ENTRIES,

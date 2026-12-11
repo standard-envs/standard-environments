@@ -19,6 +19,7 @@ from live_stop_support import STOPS, stopped_log, stored_fold, unstamped
 import ge_core.live.native_tail as native_tail_module
 import ge_core.live.publisher as publisher_module
 import ge_core.live_trajectory as live_trajectory_module
+from ge_cli_core.scrubber import Scrubber
 from ge_core.live.native_tail import CodexNativeTailer, TailLimitError
 from ge_core.live.publisher import LiveTrialPublisher
 from ge_core.live_trajectory import (
@@ -30,7 +31,6 @@ from ge_core.live_trajectory import (
     read_steps,
     write_meta,
 )
-from ge_core.scrubber import Scrubber
 
 pytestmark = pytest.mark.usefixtures("private_umask")
 

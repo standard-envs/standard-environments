@@ -254,6 +254,8 @@ from ge_api.services.trial_records import save_trial_records
 from ge_api.services.worker_wakes import WorkerWakesUnavailable, worker_wakes
 from ge_api.services.workos_invitations import WorkOSInvitations
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
+from ge_cli_core.scrubber import Scrubber, nested_secrets
+from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.adapters.cheaperinference_catalog import (
     PRICE_MAX_AGE,
     cheaperinference_price_is_fresh,
@@ -407,8 +409,6 @@ from ge_core.runner_images import (
     runner_policy_key,
 )
 from ge_core.runner_publications import RunnerPublicationConfigurationError
-from ge_core.scrubber import Scrubber, nested_secrets
-from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_judge import (
     JUDGE_SELECTOR,
     UnroutableTaskJudge,

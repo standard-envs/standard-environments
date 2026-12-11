@@ -18,9 +18,9 @@ from ge_api.services.repo_blobs import (
     fetch_verified_blob,
     kept_blobs,
 )
+from ge_cli_core.secret_scan import LeakScan
 from ge_core.github_app import GithubFileMissing, TreeEntry
 from ge_core.ports.storage import StoredObject
-from ge_core.secret_scan import LeakScan
 
 DIGEST = "sha256:" + "ab" * 32
 

@@ -22,11 +22,11 @@ from ge_api.services.plugin_slack import (
     signature_matches,
 )
 from ge_api.settings import ApiSettings
+from ge_cli_core.scrubber import scrub
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.plugin_trigger import lazy_worker_token
 from ge_core.run_plugins import PluginManifestError, plugin, plugins_root
-from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 

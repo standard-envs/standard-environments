@@ -52,6 +52,7 @@ from ge_api.services.task_tree import (
 )
 from ge_api.services.upload_secrets import check_written_files
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
+from ge_cli_core.scrubber import scrub
 from ge_core.bundle import skill_reference_parts
 from ge_core.github_app import GithubApp
 from ge_core.harbor.verifier_details import is_grader_path
@@ -65,7 +66,6 @@ from ge_core.run_plugins import (
     plugins_root,
     publish_skill,
 )
-from ge_core.scrubber import scrub
 from ge_core.skill_refinement import (
     Candidate,
     Packet,
