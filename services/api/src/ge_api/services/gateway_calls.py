@@ -132,7 +132,8 @@ def _decode_cursor(
 def encode_record_cursor(
     created_at: datetime, object_name: str, *, order: GatewayCallOrder
 ) -> str:
-    """Encode a record page boundary `(created_at, object_name, order)` as a cursor."""
+    """Encode a record page boundary `(created_at, object_name, order)` as a cursor;
+    valid only when replayed with the same filter parameters that produced it."""
     t = _utc(created_at).isoformat()
     return _encode_cursor(v=_CURSOR_VERSION, o=order, t=t, k=object_name)
 
@@ -157,7 +158,8 @@ def encode_session_cursor(
     *,
     snapshot_at: datetime | None = None,
 ) -> str:
-    """Encode a snapshot-pinned grouped-session boundary preserving NULL keys."""
+    """Encode a snapshot-pinned grouped-session boundary preserving NULL keys;
+    valid only when replayed with the same filter parameters that produced it."""
     snap = _utc(snapshot_at or last_created_at).isoformat()
     t = _utc(last_created_at).isoformat()
     return _encode_cursor(
