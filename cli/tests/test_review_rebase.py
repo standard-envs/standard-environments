@@ -216,6 +216,29 @@ def test_selected_directory_includes_only_existing_test_files(tmp_path, monkeypa
     ]
 
 
+def test_a_failed_listing_says_why_before_the_receipt_is_refused(monkeypatch, capsys):
+    """A listing refused because the checkout moved reaches the user, not only the
+    refusal that follows it."""
+    path = Path(__file__).parents[2] / "scripts" / "review_receipt.py"
+    spec = importlib.util.spec_from_file_location("review_receipt_listing", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    said = (
+        "pre-push: the checkout changed while the gate read it (?? x); re-run the push"
+    )
+
+    def listing(command, **_kwargs):
+        """Fail the way the classifier does when the checkout moved."""
+        raise subprocess.CalledProcessError(1, command, stderr=said)
+
+    monkeypatch.setattr(module.subprocess, "run", listing)
+    with pytest.raises(subprocess.CalledProcessError):
+        module._selected_tests("sha", Path("manifest"), Path("classifier"))
+
+    assert said in capsys.readouterr().err
+
+
 @pytest.fixture
 def stacked_review(rebased_review, monkeypatch):
     """Mock reviewed and pushed commit series whose whole diffs no longer match."""

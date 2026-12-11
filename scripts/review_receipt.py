@@ -679,12 +679,17 @@ def _selected_tests(
     # its reviewed head, and the rebased exception starts after that hook is updated.
     if manifest is None or classifier is None:
         return set()
-    result = subprocess.run(
-        [sys.executable, str(classifier), "--selected-tests", sha, str(manifest)],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, str(classifier), "--selected-tests", sha, str(manifest)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.CalledProcessError as failed:
+        # `_covers` hides this as a missing receipt, so the reason is shown here.
+        sys.stderr.write(failed.stderr)
+        raise
     selected = json.loads(result.stdout)
     if not isinstance(selected, list) or not all(
         isinstance(path, str) for path in selected

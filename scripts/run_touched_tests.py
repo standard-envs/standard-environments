@@ -1945,22 +1945,36 @@ def install_polling_parser(targets: list[str]) -> None:
         ensure_parser_installed(Path(PARSER_PACKAGE))
 
 
-def _tree_is_represented(sha: str) -> bool:
+def _checkout_moved(sha: str) -> str:
+    """What stops this checkout being the clean tree at *sha*: its HEAD or its
+    `git status` entries, or "" when it is that tree."""
     head = _git_output(["git", "rev-parse", "HEAD"]).decode().strip()
     if head != sha:
-        return False
+        return f"HEAD is {head}, not {sha}"
     status = _git_output(
         ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"]
     )
-    return not status
+    # Review finding shown invalid: a rename's second entry is its old path, and both
+    # are named; the list is whole because a cap with no incident behind it is refused.
+    entries = [os.fsdecode(entry) for entry in status.split(b"\0") if entry]
+    return f"git status lists {', '.join(entries)}" if entries else ""
 
 
 @contextmanager
 def _pushed_tree(sha: str) -> Iterator[Path]:
     """The tree a gate tests: this checkout when it is *sha* and clean, else a detached
     worktree of *sha* the gate temp folder owns and removes."""
-    if _tree_is_represented(sha):
+    if not _checkout_moved(sha):
         yield Path.cwd()
+        if moved := _checkout_moved(sha):
+            # Reached only when the block returned; a failed gate raises and keeps its
+            # own error. Review finding shown invalid: merge_check returns codes here,
+            # but its commit comes from commit-tree and is never HEAD, so never reused.
+            # Also invalid: a step that rewrites a file fails here, as the user ruled.
+            raise SystemExit(
+                f"pre-push: the checkout changed while the gate read it ({moved}); "
+                "re-run the push"
+            )
         return
     use_gate_temp_dir()
     with gate_temp_dir("ge-prepush-tree-") as parent:
