@@ -79,11 +79,15 @@ and the trace folder listing (STA-174). Its layout paragraph names a Harbor tria
 to the trial's `trajectory.json` (STA-425).
 Its command table includes the MCP and trace commands; its options explain that
 `--skip-run` still runs the quality check unless `--skip-quality` is passed, and
-list the run, grading and trust-judge options. The API keys guide's CLI example
-prints the signed-in user ID. The Credentials guide says each role can list its
-own keys while contributors and admins can create them. The Harnesses guide says
-init updates a supported manifest or creates `se.toml`, while pull requires a
-new destination that can be validated and pushed.
+list the run, grading and trust-judge options. Its Live gateway tracing section
+(STA-784) explains `se trace live`, `ls`, `sessions`, `recording` and `delete`:
+calls print after they are indexed, sessions group on `Session-Id`, `Thread-Id` or
+`X-Claude-Code-Session-Id`, and recording and deletion use the stored key.
+The API keys guide's CLI example prints the signed-in user ID. The Credentials
+guide says each role can list its own keys while contributors and admins can
+create them. The Harnesses guide says init updates a supported manifest or
+creates `se.toml`, while pull requires a new destination that can be validated
+and pushed.
 The Custom benchmarks guide's See more entry says that under a picked term a tile hides only when none of its measures has figures, and otherwise the tile says so in one line (2026-12-04, STA-334).
 The Custom benchmarks guide's public-site paragraph says the Benchmarks page keeps the rows it has received in the visitor's browser so a return visit to a benchmark's results draws them from that copy at once and then brings them up to date from the live results, and loads as before when a browser cannot keep them (2026-12-11, STA-461).
 The Read a trial guide's failure table explains when provider rejections and exhausted

@@ -13,6 +13,7 @@ sources:
   - "cli/src/ge_cli/main.py"
   - "cli/src/ge_cli/_registry.py"
   - "cli/src/ge_cli/_push.py"
+  - "cli/src/ge_cli/_gateway_trace.py"
   - "packages/ge-cli-core/src/ge_cli_core/task_layout.py"
   - "packages/ge-cli-core/src/ge_cli_core/gate.py"
   - "packages/ge-cli-core/src/ge_cli_core/task_path.py"
@@ -37,6 +38,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-793"
   - "https://linear.app/standard-environments/issue/STA-787"
   - "https://linear.app/standard-environments/issue/STA-788"
+  - "https://linear.app/standard-environments/issue/STA-784"
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
@@ -51,6 +53,8 @@ in [STA-793](https://linear.app/standard-environments/issue/STA-793), and the th
 [STA-787](https://linear.app/standard-environments/issue/STA-787). The provider registry
 moved in [STA-788](https://linear.app/standard-environments/issue/STA-788). These moves
 follow the D1 recommendation. The remaining decisions are open on STA-296.
+[STA-784](https://linear.app/standard-environments/issue/STA-784) adds `se trace` as a base
+group under that boundary.
 
 ## Context
 
@@ -139,6 +143,9 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   shared enum descriptions and keeps the same credential values. The boundary test imports
   the registry without Harbor, the platform, or Pydantic. This slice declares the
   pinned Pydantic dependency for the remaining shared models.
+- **Live gateway tracing.** `se trace` is a base group, registered in `main.py` on every
+  install. Each command imports `ge_cli._gateway_trace` in its body. That module imports
+  `httpx` and `ge_cli._push` only, so `se --help` still loads neither Harbor nor GCP.
 
 ## Planned, not decided
 
@@ -179,3 +186,4 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
   `ge_cli_core`. The other 36 closure files and every closure path did not change.
 - `secret_scan.scan_rules` hashes the module's own code, so it changed with STA-787 too. Each
   stored upload's scan verdict is keyed by it, so each stored digest is scanned again once.
+- `se trace` is listed on every install. Its commands load `_gateway_trace` only when run.
