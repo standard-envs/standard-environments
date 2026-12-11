@@ -357,14 +357,14 @@ def _snapshot(
 ) -> Iterator[dict]:
     """The first window: one newest page, shown oldest first."""
     page = page_records(login, client, filters)
-    window.snapshotted = True
     rows = page["items"]
+    cursor = page.get("next_cursor")
+    held = _excluded(login, client, filters, rows, cursor) if rows and cursor else set()
+    window.snapshotted = True
+    window.held = held
     yield from window.take(rows, anchor=True)
     if window.watermark is None and filters.tail == 0:
         window.watermark = _http_date(response)
-    cursor = page.get("next_cursor")
-    if rows and cursor:
-        window.held = _excluded(login, client, filters, rows, cursor)
 
 
 def _excluded(
@@ -372,7 +372,7 @@ def _excluded(
     client: httpx.Client,
     filters: Filters,
     shown: list[dict],
-    cursor: str,
+    cursor: str | None,
 ) -> set[str]:
     """Ids inside the overlap that the tail page left out, so a wake skips them."""
     oldest = min(_instant(row["created_at"]) for row in shown)
