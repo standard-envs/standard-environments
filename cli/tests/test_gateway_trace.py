@@ -506,6 +506,33 @@ def test_a_row_indexed_after_the_snapshot_is_printed(login, monkeypatch) -> None
     assert [line["call_id"] for line in lines] == ["new", "late"]
 
 
+def test_the_floored_overlap_is_held(login, monkeypatch) -> None:  # noqa: F811
+    """A row in the second the wake floors into is held, so it does not reprint."""
+    newest = _record("new", "2026-12-11T00:00:40.400Z")
+    sliver = _record("sliver", "2026-12-11T00:00:30.100Z")
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
+    script = _Script(
+        [
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+                f'data: ["gateway_calls:{USER}"]\n\n',
+            ),
+            _page(newest, cursor="older"),
+            _page(sliver),
+            _page(sliver, newest),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=1))
+    lines = [next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert [line["call_id"] for line in lines] == ["new"]
+
+
 def test_a_failed_overlap_lookup_retries_the_snapshot(login, monkeypatch) -> None:  # noqa: F811
     """A 503 while collecting excluded ids leaves the snapshot unstarted."""
     newest = _record("new", "2026-12-11T00:00:40Z")

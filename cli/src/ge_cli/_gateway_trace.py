@@ -386,7 +386,8 @@ def _excluded(
 ) -> set[str]:
     """Ids inside the overlap that the tail page left out, so a wake skips them."""
     oldest = min(_instant(row["created_at"]) for row in shown)
-    bound = oldest - _OVERLAP
+    # Same whole second _stamp sends, so the slice below the exact overlap is held too.
+    bound = (oldest - _OVERLAP).replace(microsecond=0)
     held: set[str] = set()
     while cursor:
         page = fetch_records(login, client, filters, cursor=cursor, order="desc")
