@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent2/sta-565-f2-about-cli"
+  at: "2026-12-11T13:01:15.397780Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because landing/src/pages/about.astro changed (one sentence of How it runs) and its /about/ test changed two asserts. Searched the note for /about/ (line 285 lists the page by name only) and for 'free to use', 'validity gate' and 'own Docker' (no match); the note never repeats About's text. The rest of the runbook was not re-read."
+  details: "About no longer says the se CLI, the task format and the validity gate are free to use on your own Docker; the sentence now keeps only access and hosted-run billing. No note text changes."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "agent2/sta-565-f2-about-cli"
+  at: "2026-12-11T13:01:16.728045Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because landing/tests/landing-build.test.mjs changed. The ADR cites that file for its llms.txt test; this diff changes two asserts in the /about/ test only and leaves the llms.txt test untouched. Searched the ADR for about, free, CLI, validity gate and harbor run: only line 12 (the source path) and lines 30-31 (agents reading the public site) match, neither about About's wording. The rest of the ADR was not re-read."
+  details: "No ADR text changes; landing/public/llms.txt is unchanged and never repeated About's sentence."
