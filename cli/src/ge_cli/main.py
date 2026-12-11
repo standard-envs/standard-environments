@@ -1061,9 +1061,13 @@ def trace_ls(
     )
 
     def run(http: httpx.Client) -> None:
-        """Print every matching record."""
-        for row in _gateway_trace.iter_records(login, http, shown):
+        """Print one page, and the cursor a later page would start from."""
+        page = _gateway_trace.page_records(login, http, shown)
+        for row in page["items"]:
             typer.echo(_gateway_trace.render(row, as_json=as_json))
+        cursor_next = page.get("next_cursor")
+        if cursor_next:
+            typer.echo(f"next cursor: {cursor_next}", err=True)
 
     _traced(login, run)
 

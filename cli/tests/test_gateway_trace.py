@@ -76,6 +76,48 @@ def _sse(*frames: str) -> httpx.Response:
     return httpx.Response(200, text="".join(frames))
 
 
+def test_success_does_not_buffer_the_stream() -> None:
+    """A 200 is accepted before its body is read, so an open stream stays open."""
+    request = httpx.Request("GET", "https://ge.test/live/stream")
+    response = httpx.Response(200, request=request)
+    reads = 0
+
+    def read() -> bytes:
+        """Count a full-body read the live stream must not make."""
+        nonlocal reads
+        reads += 1
+        return b""
+
+    response.read = read  # type: ignore[method-assign]
+
+    _gateway_trace._refuse(response)
+
+    assert reads == 0
+
+
+def test_subject_matches_the_list_not_a_prefix(login, monkeypatch) -> None:  # noqa: F811
+    """A wake fires when the subject's list contains this user, not a longer id."""
+    row = _record("c1", "2026-12-11T00:00:01Z")
+    script = _Script(
+        [
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+                f'data: ["gateway_calls:{USER}0"]\n\n',
+                f'data: ["gateway_calls:{USER}"]\n\n',
+            ),
+            _page(row),
+            _page(row),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters()))
+
+    assert [line["call_id"] for line in lines] == ["c1"]
+    records = [seen for seen in script.seen if seen.url.path.endswith("/records")]
+    assert len(records) == 2
+
+
 def test_sse_parser_frames() -> None:
     """Events dispatch on the blank line, joining multi-line data and skipping
     comments."""
@@ -153,14 +195,38 @@ def test_stream_dedups_the_overlap_window(login, monkeypatch) -> None:  # noqa: 
     assert refetch.url.params["created_after"] == "2026-12-11T00:00:40Z"
 
 
-def test_stream_pages_until_the_cursor_ends(login, monkeypatch) -> None:  # noqa: F811
+def test_snapshot_reads_one_page(login, monkeypatch) -> None:  # noqa: F811
+    """The first window asks for one page of `--tail` rows and stops there."""
+    row = _record("c1", "2026-12-11T00:00:01Z")
+    script = _Script(
+        [
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(row, cursor="older"),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters(tail=7)))
+
+    assert [line["call_id"] for line in lines] == ["c1"]
+    records = [seen for seen in script.seen if seen.url.path.endswith("/records")]
+    assert len(records) == 1
+    assert records[0].url.params["limit"] == "7"
+    assert records[0].url.params["order"] == "desc"
+
+
+def test_wake_pages_until_the_cursor_ends(login, monkeypatch) -> None:  # noqa: F811
     """A wake follows `next_cursor` until a page names none."""
     rows = [_record(f"c{i}", f"2026-12-11T00:00:{i:02d}Z") for i in (1, 2)]
     script = _Script(
         [
-            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
-            _page(rows[1], cursor="page-2"),
-            _page(rows[0]),
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+                f'data: ["gateway_calls:{USER}"]\n\n',
+            ),
+            _page(),
+            _page(rows[0], cursor="page-2"),
+            _page(rows[1]),
         ]
     )
     mock_platform(monkeypatch, script)
@@ -168,7 +234,7 @@ def test_stream_pages_until_the_cursor_ends(login, monkeypatch) -> None:  # noqa
     lines = list(_gateway_trace.follow(login, _gateway_trace.Filters(tail=1)))
 
     assert [line["call_id"] for line in lines] == ["c1", "c2"]
-    assert script.seen[2].url.params["cursor"] == "page-2"
+    assert script.seen[3].url.params["cursor"] == "page-2"
 
 
 def test_stream_stops_on_401_without_retrying(login, monkeypatch) -> None:  # noqa: F811
@@ -279,13 +345,13 @@ def test_live_json_prints_one_object_per_call(login, monkeypatch) -> None:  # no
     assert json.loads(result.stdout)["call_id"] == "c1"
 
 
-def test_ls_sends_filters_and_pages(login, monkeypatch) -> None:  # noqa: F811
-    """`se trace ls` carries every filter and follows the cursor."""
+def test_ls_sends_filters_and_one_page(login, monkeypatch) -> None:  # noqa: F811
+    """`se trace ls` carries every filter and prints one page plus its cursor."""
     rows = [
         _record("c1", "2026-12-11T00:00:02Z"),
         _record("c2", "2026-12-11T00:00:01Z"),
     ]
-    script = _Script([_page(rows[0], cursor="next"), _page(rows[1])])
+    script = _Script([_page(rows[0], cursor="next")])
     mock_platform(monkeypatch, script)
 
     result = runner.invoke(
@@ -313,9 +379,9 @@ def test_ls_sends_filters_and_pages(login, monkeypatch) -> None:  # noqa: F811
 
     assert result.exit_code == 0, result.output
     assert [json.loads(line)["call_id"] for line in result.stdout.splitlines()] == [
-        "c1",
-        "c2",
+        "c1"
     ]
+    assert "next cursor: next" in result.stderr
     first = script.seen[0].url.params
     assert first["key_kind"] == "se"
     assert first["session"] == "sess-1"
@@ -324,7 +390,7 @@ def test_ls_sends_filters_and_pages(login, monkeypatch) -> None:  # noqa: F811
     assert first["status"] == "success"
     assert first["limit"] == "1"
     assert "started_after" in first
-    assert script.seen[1].url.params["cursor"] == "next"
+    assert len(script.seen) == 1
 
 
 def test_sessions_lists_groups(login, monkeypatch) -> None:  # noqa: F811

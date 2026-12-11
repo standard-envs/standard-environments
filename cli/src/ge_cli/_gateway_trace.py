@@ -183,21 +183,15 @@ def fetch_sessions(
     return _get(login, client, "/settings/gateway-calls/sessions", params)
 
 
-def iter_records(
-    login: Login, client: httpx.Client, filters: Filters
-) -> Iterator[dict]:
-    """Every record matching *filters*, following `next_cursor` to the end."""
-    cursor = filters.cursor
-    limit = str(filters.limit if filters.limit is not None else filters.tail)
-    while True:
-        extra = {"order": "desc", "limit": limit}
-        if cursor:
-            extra["cursor"] = cursor
-        page = fetch_records(login, client, filters, **extra)
-        yield from page["items"]
-        cursor = page.get("next_cursor")
-        if not cursor:
-            return
+def page_records(login: Login, client: httpx.Client, filters: Filters) -> dict:
+    """One page of records, newest first, sized by the limit or the tail."""
+    extra = {
+        "order": "desc",
+        "limit": str(filters.limit if filters.limit is not None else filters.tail),
+    }
+    if filters.cursor:
+        extra["cursor"] = filters.cursor
+    return fetch_records(login, client, filters, **extra)
 
 
 def follow(
@@ -284,7 +278,8 @@ def _follow(
                         wait = _BACKOFF_START
                         yield from _snapshot(login, client, filters, window)
                     elif ready and (
-                        name == "resync" or (name == "message" and subject in data)
+                        name == "resync"
+                        or (name == "message" and _names(data, subject))
                     ):
                         yield from _wake(login, client, filters, window)
         except httpx.HTTPError:
@@ -299,8 +294,9 @@ def _follow(
 def _snapshot(
     login: Login, client: httpx.Client, filters: Filters, window: _Window
 ) -> Iterator[dict]:
-    """The first window: the newest page, shown oldest first."""
-    yield from window.take(list(iter_records(login, client, filters)), anchor=True)
+    """The first window: one newest page, shown oldest first."""
+    page = page_records(login, client, filters)
+    yield from window.take(page["items"], anchor=True)
 
 
 def _wake(
@@ -345,11 +341,20 @@ def _send(
     return response.json()
 
 
+def _names(data: str, subject: str) -> bool:
+    """Whether *data* is a subject list that contains *subject* itself."""
+    try:
+        parsed = json.loads(data)
+    except ValueError:
+        return False
+    return isinstance(parsed, list) and subject in parsed
+
+
 def _refuse(response: httpx.Response) -> None:
-    """Raise unless *response* succeeded; a stream must be read to see its status."""
-    response.read()
+    """Raise unless *response* succeeded. A 200 body stays unread for a stream."""
     if response.status_code == 200:
         return
+    response.read()
     if response.status_code in _TRANSIENT:
         raise httpx.HTTPStatusError(
             str(response.status_code), request=response.request, response=response
