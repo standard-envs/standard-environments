@@ -8,7 +8,8 @@ import pytest
 from secret_scan_support import BLOB_TOKENS, grows_linearly
 
 from ge_core import scrubber
-from ge_core.scrubber import Scrubber, scrub, scrub_structure
+from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
+from ge_core.scrubber import Scrubber, nested_secrets, scrub, scrub_structure
 
 
 def test_canonical_json_length_counts_strings_without_serializing(monkeypatch):
@@ -415,3 +416,54 @@ def test_every_encoded_form_is_within_the_depth_its_backslashes_allow(secret) ->
             scrub(f"x {form} y", [secret]),
         ):
             assert masked.startswith("x [redacted:") and masked.endswith("] y")
+
+
+def _codex_base64_copy(auth: str) -> str:
+    """The base64 copy of a Codex sign-in that `env_for` hands a run."""
+    env = env_for(
+        CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, auth
+    ).env
+    return env["CODEX_AUTH_JSON_B64"]
+
+
+@pytest.mark.parametrize(
+    "mask",
+    [
+        lambda auth, text: Scrubber([auth, *nested_secrets(auth)])(text),
+        lambda auth, text: scrub(text, [auth]),
+    ],
+    ids=["scrubber", "scrub"],
+)
+def test_a_sign_in_file_is_masked_in_the_base64_copy_a_run_is_handed(mask) -> None:
+    """A task that prints its environment shows the base64 copy of its sign-in, which
+    decodes to the whole file; registering the file masks that copy too."""
+    _, _, auth = _materials()
+    copy = _codex_base64_copy(auth)
+    printed = f"CODEX_AUTH_JSON_B64={copy}\n"
+
+    for text in (printed, json.dumps({"stdout": printed})):
+        masked = mask(auth, text)
+        assert copy not in masked
+        assert "CODEX_AUTH_JSON_B64=[redacted:" in masked
+
+
+def test_a_window_cut_inside_a_sign_in_files_base64_copy_holds_it_back() -> None:
+    """A streamed window never splits the base64 copy, at its end or its start."""
+    _, _, auth = _materials()
+    copy = _codex_base64_copy(auth)
+    run = Scrubber([auth])
+    # A window is at least as long as a form it holds back (1 MiB as streamed).
+    pad = "~" * len(copy)
+    head = pad + copy[: len(copy) // 2]
+    tail = copy[len(copy) // 2 :] + pad
+
+    assert run.straddle(head, len(head)) == len(pad)
+    assert run.cut_head(tail) == len(copy) - len(copy) // 2
+
+
+def test_a_plain_key_gets_no_base64_form() -> None:
+    """Only a sign-in file is handed out in base64, so a plain key adds no form."""
+    shaped, opaque, _ = _materials()
+    for key in (shaped, opaque):
+        forms = scrubber._encoded_secret_forms(key, max_length=1 << 12)
+        assert forms == (key,)

@@ -3656,7 +3656,8 @@ Before, they were masked by token patterns only, so a key with no known prefix w
 as written. When a genuine vault or database outage stops that scrubber from being built, those
 routes answer 503 rather than serve unmasked text. Trial records are copied under it
 too, and `file_scrub.SCRUB_VERSION` 2 marked the older pattern-only copies stale (3 since
-2026-11-21, for copies whose forced 16 MiB cut could split a shape match); a copy whose
+2026-11-21, for copies whose forced 16 MiB cut could split a shape match; 4 since 2026-12-10,
+STA-673, for copies made before a sign-in file's base64 copy was masked); a copy whose
 scrubber an outage stops (the vault or database unreachable) keeps its incomplete record, so
 the next refresh retries it. Since 2026-12-01 (STA-115), `save_trial_records` no longer
 marks rows `trial_records.refused` on missing or revoked credentials, and
@@ -3693,7 +3694,9 @@ faster (28.5 ms against 30.7 at 800 forms on 256 KiB), so it runs.
 The masking is the same, longest form first, except that a form found only in text an earlier
 mask wrote (a secret holding part of `[redacted:`) is no longer tried. A key with a non-ASCII
 character is also matched as JSON spells it in ASCII (`\uXXXX`, hex in either case) and as
-its UTF-8 bytes read in a binary file. A buffer that is all the start of one registered key
+its UTF-8 bytes read in a binary file. A saved sign-in file (the text of a JSON object or
+array) is also matched as its standard base64, the copy `env_for` hands a Codex run as
+`CODEX_AUTH_JSON_B64` (STA-673); a plain key gets no base64 form. A buffer that is all the start of one registered key
 waits for the key's end instead of being cut at the 16 MiB limit. A saved key that is itself a
 JSON object or array, standing as a value inside a JSON file, is replaced by a JSON string
 (`_mask_json_text`), so a grading report or trajectory that embeds it still parses. On Local Docker and GCP Batch, an individual trajectory JSON download stream preserves the ATIF envelope, recognized tool-definition and per-call record containers, recognized JSON Schema containers under either function-tool parameters field, tool-result structures and per-step metrics after the document exceeds the longest registered composite credential length. Nested credentials in those records and schemas remain masked. Draft 7 dependency property-name arrays keep their list shape; non-boolean scalar values where schema maps require schemas are masked. An unrecognized schema keyword before overflow makes the schema fail closed as a whole; a scalar extension value first seen after overflow is masked in place. Other in-span containers stream unless they match a saved login; buffered objects with repeated keys and over-bound non-structural candidates are replaced whole with `[redacted:credential]`, with their remaining contents discarded. After an ATIF structural container exceeds the span, repeated values are replaced while distinct keys’ canonical JSON spellings alone still fit within the span; once those spellings rule out a saved-login match, the remaining object streams with ordinary scalar and nested-credential scrubbing. A container within the hold span whose canonical value equals a saved login is likewise masked whole as the parsed routes mask it (`_composite_events`). The matcher parses each event once, counts every open container's canonical length as it streams, and canonicalises only a container whose length equals a saved login's. It indexes buffered ranges from each candidate's opening event and removes nested matches from the suffix, so a wide array does not revisit earlier siblings; string lengths are counted without building canonical text. For a grading-only regrade, on every lane, `run_scrubber` joins the

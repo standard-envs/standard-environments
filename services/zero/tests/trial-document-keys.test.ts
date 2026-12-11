@@ -37,7 +37,7 @@ function replica(): {db: Database; delegate: QueryDelegate} {
   db.exec('CREATE TABLE "trialDisplay" ("trialId" TEXT, "artifactPath" TEXT, "revision" TEXT, "sourceRevision" TEXT, "projectorVersion" REAL, "scrubVersion" REAL, "scrubFingerprint" TEXT, "scrubOwnerId" TEXT, "scrubGeneration" REAL, "state" TEXT, "metadata" TEXT, "chunkCount" REAL, "totalBytes" REAL, "reason" TEXT, "updatedAt" REAL, PRIMARY KEY ("trialId", "artifactPath"))');
   db.exec('CREATE TABLE "trialKeys" ("trialId" TEXT, "key" TEXT, PRIMARY KEY ("trialId", "key"))');
   db.exec('CREATE TABLE "scrubOwners" ("userId" TEXT PRIMARY KEY, "displayName" TEXT, "role" TEXT, "displayScrubGeneration" REAL, "permissionsGeneration" REAL)');
-  for (const id of EVERY) db.prepare('INSERT INTO "trialDisplay" VALUES (?, ?, ?, ?, 2, 2, ?, NULL, 0, ?, ?, 1, 1, NULL, 1)').run(id, PATH, 'r', 's', 'f', 'ready', '{}');
+  for (const id of EVERY) db.prepare('INSERT INTO "trialDisplay" VALUES (?, ?, ?, ?, 2, 3, ?, NULL, 0, ?, ?, 1, 1, NULL, 1)').run(id, PATH, 'r', 's', 'f', 'ready', '{}');
   for (const [id, keys] of Object.entries(HELD)) for (const key of keys) db.prepare('INSERT INTO "trialKeys" VALUES (?, ?)').run(id, key);
   return {db, delegate: new QueryDelegate(silent, db, schema)};
 }

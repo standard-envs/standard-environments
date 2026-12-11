@@ -142,7 +142,7 @@ test('a trial document opens by the trial\'s stored keys and its supported versi
   requireScalar(ast, 'trial_id', '=', taskId);
   requireScalar(ast, 'projector_version', '=', 2);
   requireScalar(ast, 'state', '=', 'ready');
-  requireScalar(ast, 'scrub_version', '=', 2);
+  requireScalar(ast, 'scrub_version', '=', 3);
   requireScalar(ast, 'artifact_path', '=', 'agent/trajectory.json');
   requireScalar(requireExists(ast, 'trial_keys', ['trial_id'], ['trial_id']), 'key', 'IN', KEYS);
   // Credential generations no longer hide ready trial displays (STA-115).

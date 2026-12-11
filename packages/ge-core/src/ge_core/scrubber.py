@@ -33,6 +33,7 @@ are one-way.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -519,7 +520,8 @@ def _upper_hex(escape: re.Match[str]) -> str:
 def _encoded_secret_forms(
     secret: str, *, max_length: int, max_depth: int | None = None
 ) -> tuple[str, ...]:
-    """Raw and repeatedly JSON-encoded forms within the bounds, longest first.
+    """Raw and repeatedly JSON-encoded forms within the bounds, longest first, and a
+    sign-in file's base64 copy.
 
     Agent/shell adapters commonly add one encoding layer and Harbor adds
     another. Matching only the raw credential leaves a composite auth.json
@@ -550,6 +552,11 @@ def _encoded_secret_forms(
         # one case, so a per-digit mix is in no file an encoder wrote, and text
         # re-spelled on purpose is outside what exact matching can see.
         layer |= {_UNICODE_ESCAPE.sub(_upper_hex, form) for form in layer} - forms
+    # `env_for` hands a run a sign-in file in base64 too; that copy has no JSON escapes.
+    if _json_container_text(secret):
+        copy = base64.b64encode(secret.encode("utf-8", "surrogatepass")).decode()
+        if len(copy) <= max_length:
+            forms.add(copy)
     # A binary file is scrubbed as its bytes read in latin-1, where a non-ASCII key's
     # UTF-8 bytes are other characters; that reading of each form is a form too.
     forms |= {
