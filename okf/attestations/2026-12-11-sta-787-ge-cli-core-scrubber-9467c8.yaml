@@ -1,0 +1,252 @@
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/agents/README.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/runbooks/incident-response.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:31:24.929751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because a source it covers changed an import line from ge_core.<module> to ge_cli_core.<module> for a module STA-787 moved by git mv (scrubber, secret_scan, file_scrub, linear_shapes, scrub_cuts, bounded_tar), or, for images/verifier/Dockerfile and README, the sensitive-key policy path. Searched each note for those module names, both policy file names, 'source hash', 'source_sha256' and 'closure': no hit names a ge_core path, and the hash and closure sentences (harbor-harness-matrix, agents/README) still hold; the one-time hash change is recorded in harness-library.md and ADR-0030. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): the scrubber, secret scan and both JSON policies moved from ge_core to ge_cli_core unchanged apart from their import lines."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:32:05.186595Z"
+  kind: reread
+  status: pass
+  method: "Read the changed policy-path citations (trace-data's resource and its policy sentences, main-vm's web build list) against packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json and sensitive-key-policy.json, moved by git mv unchanged: web/src/lib/credential-patterns.mjs:10-11 imports both from there, secret_scan.secret_name (:49) reads the filename policy, and scripts/build_hosted_image.py _WEB_INPUTS and images/web/Dockerfile:20-21 copy both; test_staged_paths_exist_and_the_web_dockerfile_copies_only_them passes. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-787): both credential policies moved from ge_core to ge_cli_core; the citations name the new paths."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:32:05.186595Z"
+  kind: reread
+  status: pass
+  method: "Read the changed policy-path citations (trace-data's resource and its policy sentences, main-vm's web build list) against packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json and sensitive-key-policy.json, moved by git mv unchanged: web/src/lib/credential-patterns.mjs:10-11 imports both from there, secret_scan.secret_name (:49) reads the filename policy, and scripts/build_hosted_image.py _WEB_INPUTS and images/web/Dockerfile:20-21 copy both; test_staged_paths_exist_and_the_web_dockerfile_copies_only_them passes. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-787): both credential policies moved from ge_core to ge_cli_core; the citations name the new paths."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:32:07.387218Z"
+  kind: reread
+  status: pass
+  method: "Read each changed sentence against the moved module it names, moved by git mv with only its imports and policy read repointed: ge_cli_core.file_scrub (plugin_exec.py:31 and trial_records.py:49 import it), scrubber.without_stray_whitespace (:161) and scrub (:796; litellm_proxy.py:21-26 and image_build.py:28 import it), and secret_scan (upload_secrets.py:17 and cli/src/ge_cli/_push.py import it). platform-gateway's dated history line was left as written. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-787): scrubber, secret_scan and file_scrub moved from ge_core to ge_cli_core unchanged; the citations name the new modules."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:32:07.387218Z"
+  kind: reread
+  status: pass
+  method: "Read each changed sentence against the moved module it names, moved by git mv with only its imports and policy read repointed: ge_cli_core.file_scrub (plugin_exec.py:31 and trial_records.py:49 import it), scrubber.without_stray_whitespace (:161) and scrub (:796; litellm_proxy.py:21-26 and image_build.py:28 import it), and secret_scan (upload_secrets.py:17 and cli/src/ge_cli/_push.py import it). platform-gateway's dated history line was left as written. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-787): scrubber, secret_scan and file_scrub moved from ge_core to ge_cli_core unchanged; the citations name the new modules."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:32:07.387218Z"
+  kind: reread
+  status: pass
+  method: "Read each changed sentence against the moved module it names, moved by git mv with only its imports and policy read repointed: ge_cli_core.file_scrub (plugin_exec.py:31 and trial_records.py:49 import it), scrubber.without_stray_whitespace (:161) and scrub (:796; litellm_proxy.py:21-26 and image_build.py:28 import it), and secret_scan (upload_secrets.py:17 and cli/src/ge_cli/_push.py import it). platform-gateway's dated history line was left as written. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-787): scrubber, secret_scan and file_scrub moved from ge_core to ge_cli_core unchanged; the citations name the new modules."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:32:07.387218Z"
+  kind: reread
+  status: pass
+  method: "Read each changed sentence against the moved module it names, moved by git mv with only its imports and policy read repointed: ge_cli_core.file_scrub (plugin_exec.py:31 and trial_records.py:49 import it), scrubber.without_stray_whitespace (:161) and scrub (:796; litellm_proxy.py:21-26 and image_build.py:28 import it), and secret_scan (upload_secrets.py:17 and cli/src/ge_cli/_push.py import it). platform-gateway's dated history line was left as written. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-787): scrubber, secret_scan and file_scrub moved from ge_core to ge_cli_core unchanged; the citations name the new modules."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:32:07.387218Z"
+  kind: reread
+  status: pass
+  method: "Read each changed sentence against the moved module it names, moved by git mv with only its imports and policy read repointed: ge_cli_core.file_scrub (plugin_exec.py:31 and trial_records.py:49 import it), scrubber.without_stray_whitespace (:161) and scrub (:796; litellm_proxy.py:21-26 and image_build.py:28 import it), and secret_scan (upload_secrets.py:17 and cli/src/ge_cli/_push.py import it). platform-gateway's dated history line was left as written. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-787): scrubber, secret_scan and file_scrub moved from ge_core to ge_cli_core unchanged; the citations name the new modules."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:32:07.387218Z"
+  kind: reread
+  status: pass
+  method: "Read each changed sentence against the moved module it names, moved by git mv with only its imports and policy read repointed: ge_cli_core.file_scrub (plugin_exec.py:31 and trial_records.py:49 import it), scrubber.without_stray_whitespace (:161) and scrub (:796; litellm_proxy.py:21-26 and image_build.py:28 import it), and secret_scan (upload_secrets.py:17 and cli/src/ge_cli/_push.py import it). platform-gateway's dated history line was left as written. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-787): scrubber, secret_scan and file_scrub moved from ge_core to ge_cli_core unchanged; the citations name the new modules."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:32:09.581869Z"
+  kind: reread
+  status: pass
+  method: "Read the masking and staging sentences against packages/plugins/alert-triage/src/graph/alert_triage/redact.py:11,20 (imports ge_cli_core.linear_shapes, reads sensitive-key-policy.json from files('ge_cli_core')) and ge_core/harbor/langgraph_project.py (GE_CLI_CORE_FILES copied into the staged graph's ge_cli_core/ folder); test_graph_staging.py and test_langgraph_project.py pass. The rest of the note was not re-read."
+  details: "ge-cli-core (STA-787): the graph reads linear_shapes and the key policy from ge_cli_core, and the staging copies them into ge_cli_core/."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:32:11.827694Z"
+  kind: reread
+  status: pass
+  method: "Read the closure sentence against harbor/source_identity.py: _COMMON_SOURCE_PATHS keeps scrubber.py, linear_shapes.py and sensitive-key-policy.json, which package_roots() now resolves under ge-cli-core. Measured all 12 binding hashes on the base and on this branch: all changed, and per file only scrubber.py and benchmark_agents/artifacts.py differ out of 38, both by their ge_cli_core import lines. The rest of the note was not re-read."
+  details: "ge-cli-core (STA-787): the closure's scrubber and linear_shapes files moved to ge-cli-core with their paths kept; every hash moved once."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:32:14.080185Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Status, sources, third-slice, D1 and Consequences text against the branch: the six modules and two policies live under packages/ge-cli-core/src/ge_cli_core, test_boundary.py lists 19 modules with pydantic refused and reads both policies, langgraph_project stages ge_cli_core/, the verifier Dockerfile self-check reads files('ge_cli_core'), the measured hash change (2 of 38 closure files) and secret_scan.scan_rules hashing _SOURCE (:284-291) keyed by upload_secrets.py:204. The unchanged sections were not re-read."
+  details: "ge-cli-core third slice (STA-787) recorded, with its one-time source-hash and scan_rules changes."
