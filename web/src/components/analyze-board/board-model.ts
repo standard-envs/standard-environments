@@ -107,7 +107,7 @@ export function labelFor(c: { model: string; effort: string | null; effort_label
 }
 
 /** An effort as the board names it: a known level as is, a default by the level it ran at (`shown`, else the shared label), any other as thinking. */
-export function effortName(effort: string | null, shown?: string | null): string {
+function effortName(effort: string | null, shown?: string | null): string {
   if (!effort) return "";
   if (EFFORTS.includes(effort)) return effort;
   if (effort === PROVIDER_DEFAULT) return shown ?? DEFAULT_EFFORT_LABEL;
@@ -132,6 +132,8 @@ export interface Model {
   shared: number | null;
   tasks: string[];
   label: Record<string, string>;
+  /** Precomputed two-line upright bar labels (`[model, harness · reasoning · tie-breakers]`) per run group. */
+  uprightLabel: Record<string, readonly [string, string]>;
   byLabel: Record<string, string>;
   reg: Record<string, BoardMetric>;
   cell: (key: string, id: string, task: string) => Cell | undefined;
@@ -170,6 +172,51 @@ function sharedStart(names: readonly string[]): string {
 /** A board's text with its rows' noun: a model board's rows are model groups where Standard's are run groups. */
 export function say(m: Model, text: string): string {
   return m.d.group.kind === "model" ? text.replace(/\b([Rr])un group/g, (_, r: string) => `${r === "R" ? "M" : "m"}odel group`) : text;
+}
+
+/** Precompute each run group's two-line upright bar label (`[model, meta]`) in linear time over *ids*. */
+function buildUprightLabels(ids: readonly string[], cfg: Record<string, BoardConfiguration>): Record<string, readonly [string, string]> {
+  const shortModels = new Map<string, Set<string>>();
+  for (const id of ids) {
+    const short = modelShort(cfg[id].model);
+    const set = shortModels.get(short) ?? new Set<string>();
+    set.add(cfg[id].model);
+    shortModels.set(short, set);
+  }
+  const line1 = new Map(ids.map((id) => {
+    const m = cfg[id].model, s = modelShort(m);
+    return [id, (shortModels.get(s)?.size ?? 0) > 1 ? m : s] as const;
+  }));
+  const meta = new Map(ids.map((id) => [id, [cfg[id].harness, effortName(cfg[id].effort, cfg[id].effort_label)].filter(Boolean)]));
+  let buckets = new Map<string, string[]>();
+  for (const id of ids) {
+    const key = `${line1.get(id)}\0${meta.get(id)!.join(" · ")}`;
+    const group = buckets.get(key) ?? [];
+    group.push(id);
+    buckets.set(key, group);
+  }
+  const parts: ((id: string) => string | null | undefined)[] = [
+    (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].name ?? null,
+    (id) => (cfg[id].effort === PROVIDER_DEFAULT ? "not requested" : "requested"), (id) => id,
+  ];
+  for (const part of parts) {
+    const next = new Map<string, string[]>();
+    for (const [key, same] of buckets) {
+      if (same.length < 2) continue;
+      if (new Set(same.map(part)).size < 2) { next.set(key, same); continue; }
+      for (const id of same) {
+        const val = part(id);
+        if (val) meta.get(id)!.push(val);
+        const nextKey = `${key}\0${val ?? ""}`;
+        const group = next.get(nextKey) ?? [];
+        group.push(id);
+        next.set(nextKey, group);
+      }
+    }
+    buckets = next;
+    if (!buckets.size) break;
+  }
+  return Object.fromEntries(ids.map((id) => [id, [line1.get(id)!, meta.get(id)!.join(" · ")] as const]));
 }
 
 /** Index one stored board document; duplicate labels gain the agent's name. */
@@ -218,10 +265,11 @@ export function buildModel(d: Board): Model {
   // Review finding (PR 1418, Standard rows lose their saved names) does not hold: only a model group's
   // row carries `name` (`_selection` in analyze_stats.py), so Standard rows read as they did before.
   const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].model, (id) => cfg[id].name ?? null, (id) => (cfg[id].effort === PROVIDER_DEFAULT ? "not requested" : "requested"), (id) => id]));
+  const uprightLabel = buildUprightLabels(ids, cfg);
   /** Run group *id*'s mean reward, or -1 when it has none, for sorting. */
   const reward = (id: string) => cfgIdx.get(`reward|${id}`)?.mean ?? -1;
   return {
-    d, ids, cfg, tasks, label,
+    d, ids, cfg, tasks, label, uprightLabel,
     complete: ids.filter((id) => cfg[id].complete),
     compared: d.compared?.configs ?? ids.filter((id) => cfg[id].compared ?? cfg[id].complete),
     shared: d.compared?.tasks ?? null,

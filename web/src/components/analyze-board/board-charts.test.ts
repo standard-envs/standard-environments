@@ -1230,7 +1230,7 @@ it("grows the upright chart for a name too long for the row, so the plot keeps i
   const [a, b] = stored.configurations.map((c) => c.key);
   const v = withTerm([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
   /** The term's upright chart with run group *a*'s model named *model*. */
-  const named = (model: string) => termBars({ ...v, m: { ...v.m, cfg: { ...v.m.cfg, [a]: { ...v.m.cfg[a], model } } } });
+  const named = (model: string) => termBars({ ...v, m: buildModel({ ...v.m.d, configurations: v.m.d.configurations.map((c) => (c.key === a ? { ...c, model } : c)) }) });
   // A short model name fits the 472 px row.
   expect(named("opus-5-5").h).toBe(472);
   // An 80 character model name grows the chart so 200 px of plot stay above its two-line rotated label.
@@ -1444,4 +1444,32 @@ it("keeps upright two-line bar labels distinct via id fallback when every metada
   expect(first).not.toBe(second);
   expect(first).toContain(a.key);
   expect(second).toContain(twin.key);
+});
+
+it("precomputes upright bar label parts once per board instead of scanning every config per bar", () => {
+  const [base] = stored.configurations;
+  const configs = Array.from({ length: 40 }, (_, i) => ({
+    ...base,
+    key: `cfg-${i}`,
+    id: `cfg-${i}`,
+    model: i === 0 ? "openai/alpha-1" : i === 1 ? "anthropic/alpha-1" : `vendor-${i}/model-${i}`,
+    provider: i === 2 ? "p1" : i === 3 ? "p2" : base.provider,
+  }));
+  const v = patched({ configurations: configs });
+  let modelReads = 0;
+  const countedCfg = Object.fromEntries(Object.entries(v.m.cfg).map(([k, cfg]) => [k, new Proxy(cfg, {
+    get(target, prop, receiver) {
+      if (prop === "model") modelReads += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  })]));
+  const countedView = { ...v, m: { ...v.m, cfg: countedCfg } };
+  const rows = configs.map((c, i) => ({ config: c.key, value: i + 1 }));
+  const built = ranked(countedView, rows, "cost_usd", { unit: "usd", upright: wide });
+  const xAxis = built.opt.xAxis as { data: string[]; axisLabel: { formatter: (n: string) => string } };
+  const labels = xAxis.data.map((n) => xAxis.axisLabel.formatter(n));
+  expect(new Set(labels).size).toBe(configs.length);
+  expect(labels.some((l) => l.includes("openai/alpha-1"))).toBe(true);
+  expect(labels.some((l) => l.includes("anthropic/alpha-1"))).toBe(true);
+  expect(modelReads).toBeLessThanOrEqual(configs.length);
 });

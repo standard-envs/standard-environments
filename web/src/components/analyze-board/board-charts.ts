@@ -1,7 +1,6 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
-import { PROVIDER_DEFAULT } from "@/lib/effort-label";
-import { allEqual, bad, effortName, failedBy, fmt, fp, gapN, meta, modelShort, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
+import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
 import { alpha, PALETTE, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
@@ -101,37 +100,10 @@ function uprightRich(v: View): Option {
     meta: { color: v.T.muted, fontFamily: v.T.font, fontSize: 10.5, align: "right" },
   };
 }
-/** Two-line upright label lines for run group *id*: model name on line 1, harness and reasoning (plus any collision breaker) on line 2. */
-function uprightParts(v: View, id: string): [string, string] {
-  const modelLine = (k: string) => {
-    const m = v.m.cfg[k].model, s = modelShort(m);
-    return v.m.ids.some((other) => other !== k && modelShort(v.m.cfg[other].model) === s && v.m.cfg[other].model !== m) ? m : s;
-  };
-  const c = v.m.cfg[id], line1 = modelLine(id);
-  const metaParts = [c.harness, effortName(c.effort, c.effort_label)].filter(Boolean);
-  const baseKey = (k: string) => { const x = v.m.cfg[k]; return [modelLine(k), x.harness, effortName(x.effort, x.effort_label)].join("|"); };
-  let left = v.m.ids.filter((other) => baseKey(other) === baseKey(id));
-  if (left.length > 1) {
-    const steps: ((k: string) => string | null | undefined)[] = [
-      (k) => v.m.cfg[k].provider, (k) => v.m.cfg[k].harness_version, (k) => v.m.cfg[k].name ?? null,
-      (k) => (v.m.cfg[k].effort === PROVIDER_DEFAULT ? "not requested" : "requested"),
-    ];
-    for (const part of steps) {
-      if (new Set(left.map(part)).size > 1) {
-        const val = part(id);
-        if (val) metaParts.push(val);
-        left = left.filter((k) => part(k) === val);
-        if (left.length <= 1) break;
-      }
-    }
-    if (left.length > 1) metaParts.push(id);
-  }
-  return [line1, metaParts.join(" · ")];
-}
 /** Two-line ECharts rich-text markup for an upright bar's x-axis label. */
 function uprightMarkup(v: View, id: string | undefined): string {
   if (!id) return "";
-  const [line1, line2] = uprightParts(v, id);
+  const [line1, line2] = v.m.uprightLabel[id];
   const primary = !v.lineup.length || hot(v, id) ? "name" : "dim";
   return line2 ? `${richSpan(primary, line1)}\n${richSpan("meta", line2)}` : richSpan(primary, line1);
 }
@@ -343,7 +315,7 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
     // A negative bar hangs below the line with its lower corners rounded and its value under it.
     bars.data = bars.data.map((d) => ({ ...d, itemStyle: { ...d.itemStyle, borderRadius: d.value < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
       ...(d.value < 0 ? { label: { position: "bottom" } } : {}) }));
-    const chars = ids.map((id) => { const [a, b] = uprightParts(v, id); return Math.max(a.length, Math.ceil(b.length * 0.88)); });
+    const chars = ids.map((id) => { const [a, b] = v.m.uprightLabel[id]; return Math.max(a.length, Math.ceil(b.length * 0.88)); });
     const fit = o.upright(ids.length, chars);
     // The row's height, or taller when the longest two-line name would leave the plot under its least height.
     const names = NAME_MARGIN + nameReach(Math.max(0, ...chars)).down + 13;
