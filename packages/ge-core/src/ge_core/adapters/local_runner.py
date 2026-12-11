@@ -94,6 +94,7 @@ from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
+from ge_core.harbor.source_identity import package_roots
 from ge_core.harbor.task_env import (
     SERVICE_CHANNEL_NAMES,
     job_required_host_vars,
@@ -878,13 +879,12 @@ class LocalHarborRunner:
         state_root.mkdir(mode=0o700)
         os.chmod(plugin_root, 0o700)
         os.chmod(state_root, 0o700)
-        # Expose only our package, preserving the configured Harbor interpreter
+        # Expose only our packages, preserving the configured Harbor interpreter
         # and its dependencies without adding the runner's site-packages path.
         # Review (PR 1256): Harbor's LiteLLM dependency supplies pydantic-settings;
         # all three adapters load in the pinned Harbor-only dependency closure.
-        (plugin_root / "ge_core").symlink_to(
-            source_path.parent, target_is_directory=True
-        )
+        for package in package_roots():
+            (plugin_root / package.name).symlink_to(package, target_is_directory=True)
 
         plugin_path = plugin_root / f"{_PLUGIN_MODULE}.py"
         self._write_private_file(plugin_path, source)

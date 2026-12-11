@@ -102,6 +102,23 @@ def _resolved_source_path(roots: tuple[Path, ...], declared: str) -> Path:
     raise ValueError(_INVALID_SOURCE_PATH)
 
 
+def package_roots(source_root: Path | None = None) -> tuple[Path, ...]:
+    """Our package roots in lookup order: ge_core's, or `source_root` in its place, then
+    ge-cli-core's; every reader of first-party files by path takes them from here."""
+    return (
+        source_root.resolve()
+        if source_root is not None
+        else Path(__file__).resolve().parents[1],
+        Path(str(resources.files("ge_cli_core"))).resolve(),
+    )
+
+
+def custom_agent_source_files(paths: list[str]) -> dict[str, bytes]:
+    """Read closure files from the roots their hash reads, for the adapter viewer."""
+    roots = package_roots()
+    return {path: _resolved_source_path(roots, path).read_bytes() for path in paths}
+
+
 def custom_agent_source_paths(binding: CustomAgentBinding) -> tuple[str, ...]:
     """Return the canonical behavior closure, keeping direct entrypoints first."""
     declared_paths = binding.direct_source_paths
@@ -116,12 +133,7 @@ def custom_agent_source_sha256(
     binding: CustomAgentBinding, *, source_root: Path | None = None
 ) -> str:
     """Hash the explicit package-owned behavior closure for one binding."""
-    roots = (
-        source_root.resolve()
-        if source_root is not None
-        else Path(__file__).resolve().parents[1],
-        Path(str(resources.files("ge_cli_core"))).resolve(),
-    )
+    roots = package_roots(source_root)
     source_paths = sorted(custom_agent_source_paths(binding))
     files = {
         relative: hashlib.sha256(
@@ -234,7 +246,9 @@ __all__ = [
     "SOURCE_COMMAND",
     "begin_direct_port_source",
     "current_harbor_source",
+    "custom_agent_source_files",
     "custom_agent_source_paths",
     "custom_agent_source_sha256",
     "finish_direct_port_source",
+    "package_roots",
 ]

@@ -10,7 +10,7 @@ the real one.
 
 So it lives here rather than in either caller. `ge-cli` declares no dependency
 on the services and `services/worker` declares none on `ge-cli`, which makes
-`ge-core` the only place both can reach -- and the right one anyway, since this
+`ge-cli-core` the only place both can reach -- and the right one anyway, since this
 is an interpretation of Harbor's data model rather than of ours.
 """
 

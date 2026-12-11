@@ -22,6 +22,7 @@ from ge_core.harbor.source_identity import (
     _resolved_source_path,
     custom_agent_source_paths,
     custom_agent_source_sha256,
+    package_roots,
 )
 from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
 
@@ -32,7 +33,7 @@ _DECLARATION_NAMES = frozenset(
     {"CUSTOM_AGENT_BINDINGS", "CustomAgentBinding", "ModelAPIOperation"}
 )
 #: Packages a closure path may name a file in, searched in this order.
-_PACKAGES = ("ge_core", "ge_cli_core")
+_PACKAGES = tuple(root.name for root in package_roots())
 
 
 def _owner(path: str) -> str | None:
