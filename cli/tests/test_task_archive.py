@@ -1,0 +1,255 @@
+"""Tests for standalone safe streaming extraction of task archives."""
+
+from __future__ import annotations
+
+import gzip
+import io
+import os
+import stat
+import tarfile
+from pathlib import Path
+
+import httpx
+import pytest
+
+from ge_cli import _push, _task_archive
+
+URL = "https://ge.test/api/ge"
+LOGIN = _push.Login(url=URL, key="ge-sk-0123456789ab." + "s" * 32)
+TASK_ID = "eaa8e795-7d16-4670-99c9-a1c378b141aa"
+TASK_TOML = b'schema_version = "1.4"\n[task]\nname = "acme/widget"\n'
+
+
+def _tar_gz(
+    entries: list[tuple[str, bytes, bytes, int, str]],
+) -> bytes:
+    """Build custom tar.gz bytes from `(name, body, type, mode, linkname)` tuples."""
+    buf = io.BytesIO()
+    with (
+        gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as archive,
+    ):
+        for name, body, kind, mode, linkname in entries:
+            info = tarfile.TarInfo("placeholder" if "\x00" in name else name)
+            if "\x00" in name:
+                info.pax_headers = {"path": name}
+            info.type = kind
+            info.mode = mode
+            info.uid = 1000
+            info.gid = 1000
+            info.uname = "alice"
+            info.gname = "staff"
+            info.mtime = 1700000000
+            info.linkname = linkname
+            if kind == tarfile.REGTYPE:
+                info.size = len(body)
+                archive.addfile(info, io.BytesIO(body))
+            else:
+                info.size = 0
+                archive.addfile(info)
+    return buf.getvalue()
+
+
+def _valid_archive(
+    extra: list[tuple[str, bytes, bytes, int, str]] | None = None,
+) -> bytes:
+    """Build a valid task tar.gz with binary bytes, executable script, and task.toml."""
+    entries: list[tuple[str, bytes, bytes, int, str]] = [
+        ("assets", b"", tarfile.DIRTYPE, 0o2777, ""),
+        ("assets/binary.dat", b"\x00\xff\x80\x01", tarfile.REGTYPE, 0o666, ""),
+        ("solution", b"", tarfile.DIRTYPE, 0o755, ""),
+        ("solution/solve.sh", b"#!/bin/sh\nexit 0\n", tarfile.REGTYPE, 0o4755, ""),
+        ("task.toml", TASK_TOML, tarfile.REGTYPE, 0o644, ""),
+    ]
+    if extra:
+        entries.extend(extra)
+    return _tar_gz(entries)
+
+
+def _client(
+    payload: bytes, status: int = 200, *, calls: list[httpx.Request] | None = None
+) -> httpx.Client:
+    """Return a mock HTTP client serving *payload* on `/tasks/{id}/archive`."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve the mock archive response."""
+        if calls is not None:
+            calls.append(request)
+        if status != 200:
+            return httpx.Response(status, json={"detail": f"status {status}"})
+        return httpx.Response(
+            200,
+            content=payload,
+            headers={"content-type": "application/gzip"},
+        )
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_pull_archive_extracts_binary_and_executable_and_preserves_existing(
+    tmp_path: Path,
+) -> None:
+    """Extraction restores binary bytes and modes, and refuses existing paths."""
+    dest = tmp_path / "widget"
+    with _client(_valid_archive()) as client:
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+
+    assert (dest / "assets" / "binary.dat").read_bytes() == b"\x00\xff\x80\x01"
+    assert stat.S_IMODE((dest / "assets" / "binary.dat").stat().st_mode) == 0o644
+    assert stat.S_IMODE((dest / "solution" / "solve.sh").stat().st_mode) == 0o755
+    assert stat.S_IMODE((dest / "assets").stat().st_mode) == 0o755
+    assert [p.name for p in tmp_path.iterdir()] == ["widget"]
+
+    # Pre-existing directory or dangling symlink fails before any HTTP request.
+    calls: list[httpx.Request] = []
+    dangling = tmp_path / "dangling"
+    dangling.symlink_to(tmp_path / "missing-target")
+    with _client(_valid_archive(), calls=calls) as client:
+        with pytest.raises(_push.PushRefused, match="exists"):
+            _task_archive.pull_archive(
+                LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+            )
+        with pytest.raises(_push.PushRefused, match="exists"):
+            _task_archive.pull_archive(
+                LOGIN, client, TASK_ID, dangling, expected_task_name="acme/widget"
+            )
+    assert calls == []
+    assert (dest / "assets" / "binary.dat").read_bytes() == b"\x00\xff\x80\x01"
+    assert dangling.is_symlink()
+
+
+def test_pull_archive_refuses_empty_directory_without_clobbering(
+    tmp_path: Path,
+) -> None:
+    """An existing empty destination directory is never clobbered."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    calls: list[httpx.Request] = []
+    with (
+        _client(_valid_archive(), calls=calls) as client,
+        pytest.raises(_push.PushRefused, match="exists"),
+    ):
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, empty, expected_task_name="acme/widget"
+        )
+    assert calls == []
+    assert empty.is_dir() and list(empty.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "linkname"),
+    [
+        ("../escape.txt", tarfile.REGTYPE, ""),
+        ("a/../b.txt", tarfile.REGTYPE, ""),
+        ("/etc/passwd", tarfile.REGTYPE, ""),
+        ("./task.toml", tarfile.REGTYPE, ""),
+        ("a//b.txt", tarfile.REGTYPE, ""),
+        ("a\\b.txt", tarfile.REGTYPE, ""),
+        ("C:foo.txt", tarfile.REGTYPE, ""),
+        ("bad\x00name.txt", tarfile.REGTYPE, ""),
+        ("link.sh", tarfile.SYMTYPE, "solution/solve.sh"),
+        ("hard.sh", tarfile.LNKTYPE, "solution/solve.sh"),
+        ("pipe", tarfile.FIFOTYPE, ""),
+        ("devchr", tarfile.CHRTYPE, ""),
+        ("devblk", tarfile.BLKTYPE, ""),
+    ],
+)
+def test_pull_archive_refuses_unsafe_members_and_cleans_staging(
+    tmp_path: Path, name: str, kind: bytes, linkname: str
+) -> None:
+    """Traversal, non-canonical, link, and device entries fail with clean staging."""
+    payload = _valid_archive([(name, b"bad", kind, 0o644, linkname)])
+    dest = tmp_path / "out"
+    with _client(payload) as client, pytest.raises(_push.PushRefused):
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert not os.path.lexists(dest)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [("task.toml", TASK_TOML, tarfile.REGTYPE, 0o644, "")],
+        [("TASK.TOML", TASK_TOML, tarfile.REGTYPE, 0o644, "")],
+        [("Assets", b"", tarfile.DIRTYPE, 0o755, "")],
+        [
+            ("Caf\xe9.txt", b"a", tarfile.REGTYPE, 0o644, ""),
+            ("Cafe\u0301.txt", b"b", tarfile.REGTYPE, 0o644, ""),
+        ],
+        [
+            ("collide", b"file", tarfile.REGTYPE, 0o644, ""),
+            ("collide/child.txt", b"child", tarfile.REGTYPE, 0o644, ""),
+        ],
+        [
+            ("collide/child.txt", b"child", tarfile.REGTYPE, 0o644, ""),
+            ("collide", b"file", tarfile.REGTYPE, 0o644, ""),
+        ],
+    ],
+)
+def test_pull_archive_refuses_duplicates_and_path_conflicts(
+    tmp_path: Path, extra: list[tuple[str, bytes, bytes, int, str]]
+) -> None:
+    """Duplicate paths, case/NFC aliases, and file-vs-dir conflicts are rejected."""
+    payload = _valid_archive(extra)
+    dest = tmp_path / "out"
+    with _client(payload) as client, pytest.raises(_push.PushRefused):
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert not os.path.lexists(dest)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_pull_archive_refuses_truncated_gzip_trailer_and_cleans_staging(
+    tmp_path: Path,
+) -> None:
+    """A gzip stream missing its trailer fails verification cleanly."""
+    valid = _valid_archive()
+    # Chop last 4 bytes (ISIZE trailer) so tar EOF is intact while gzip is truncated.
+    truncated = valid[:-4]
+    dest = tmp_path / "out"
+    with (
+        _client(truncated) as client,
+        pytest.raises(_push.PushRefused, match="archive"),
+    ):
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert not os.path.lexists(dest)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_pull_archive_refuses_mismatched_task_toml_identity(tmp_path: Path) -> None:
+    """Publishing aborts if extracted task.toml identity differs from selected task."""
+    dest = tmp_path / "out"
+    with (
+        _client(_valid_archive()) as client,
+        pytest.raises(_push.PushRefused, match="task.toml"),
+    ):
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="other/name"
+        )
+    assert not os.path.lexists(dest)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("status", [401, 404, 409, 503])
+def test_pull_archive_surfaces_http_errors_and_cleans_staging(
+    tmp_path: Path, status: int
+) -> None:
+    """Non-200 archive responses raise PushRefused and remove only owned staging."""
+    sibling = tmp_path / "keep.txt"
+    sibling.write_text("keep")
+    dest = tmp_path / "out"
+    with (
+        _client(b"", status=status) as client,
+        pytest.raises(_push.PushRefused, match=f"status {status}"),
+    ):
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert [p.name for p in tmp_path.iterdir()] == ["keep.txt"]
