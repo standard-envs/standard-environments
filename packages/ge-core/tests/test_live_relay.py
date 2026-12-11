@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 
-from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectMissing
 from ge_core.live_relay import (
     _BATCH_NAME,
     LOG_TAIL_BYTES,
@@ -616,12 +616,58 @@ async def test_a_full_page_that_starts_unreadable_stalls_instead_of_raising(
     assert reader.stalled_at == "00000001.jsonl"
 
 
+class _MemoryNamedObjectStore:
+    """In-memory `NamedObjectStore` matching `LocalNamedObjectStore` ordering across
+    `prefix`, `after`, and `limit` for fast `live_relay.py` cap tests."""
+
+    def __init__(self) -> None:
+        """Start an empty in-memory object map."""
+        self._objects: dict[str, bytes] = {}
+
+    async def read(self, name: str) -> bytes:
+        """Return full object bytes or raise `NamedObjectMissing`."""
+        try:
+            return self._objects[name]
+        except KeyError as exc:
+            raise NamedObjectMissing(name) from exc
+
+    async def read_prefix(self, name: str, max_bytes: int) -> bytes:
+        """Return at most *max_bytes* of the stored object."""
+        return (await self.read(name))[:max_bytes]
+
+    async def write(self, name: str, data: bytes) -> None:
+        """Store *data* under *name*."""
+        self._objects[name] = data
+
+    async def exists(self, name: str) -> bool:
+        """Whether *name* exists in the store."""
+        return name in self._objects
+
+    async def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
+        """Yield sorted keys under *prefix* after *after*, bounded by *limit*."""
+        for yielded, name in enumerate(
+            sorted(k for k in self._objects if k.startswith(prefix) and k > after)
+        ):
+            if limit is not None and yielded >= limit:
+                return
+            yield name
+
+    async def delete_prefix(self, prefix: str) -> int:
+        """Delete every object under *prefix* and return the deleted count."""
+        keys = [k for k in self._objects if k.startswith(prefix)]
+        for key in keys:
+            del self._objects[key]
+        return len(keys)
+
+
 async def test_a_boundary_past_the_name_listing_cap_is_still_found(
     tmp_path: Path,
 ) -> None:
-    """PR 464 review r3: discovery listed at most MAX_DISCOVERY_NAMES names, so a
-    boundary after 4,096 dead batches was missed. The push now records it."""
-    store = LocalNamedObjectStore(tmp_path / "bucket")
+    """PR 464 review r3: `live_relay.MAX_DISCOVERY_NAMES` caps discovery at 4,096
+    names, so a boundary past that cap must still be found via `restart.json`."""
+    store = _MemoryNamedObjectStore()
     prefix = live_prefix(JOB_ID, PHASE)
     dead = 4_200
     for step in range(1, dead + 1):  # the bytes the push copies from steps.jsonl

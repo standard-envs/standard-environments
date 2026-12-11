@@ -22,10 +22,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from ge_core.ports.runner import RunHandle, RuntimeState
 from ge_core.process_identity import process_start_identity
+
+if TYPE_CHECKING:
+    from ge_core.ports.runner import RunHandle, RuntimeState
 
 _SYSTEM_POPEN = subprocess.Popen
 LAUNCH_INTENT_TIMEOUT_SECONDS = 30.0
@@ -501,6 +504,8 @@ def runtime_state(
     path: Path, *, launch_intent_timeout_seconds: float = LAUNCH_INTENT_TIMEOUT_SECONDS
 ) -> RuntimeState:
     """Prove the recorded group active/inactive, or fail closed as unknown."""
+    from ge_core.ports.runner import RuntimeState
+
     staged_publication = any(path.parent.glob(f".{path.name}.*.tmp"))
     if not path.exists() and not path.is_symlink():
         # An interrupted first publication may belong to a child that crossed

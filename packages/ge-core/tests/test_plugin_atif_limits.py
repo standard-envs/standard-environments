@@ -12,7 +12,13 @@ import pytest
 
 from ge_core import plugin_atif, plugin_exec, plugin_session
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.pinned_clis import PluginRun, pinned_cli
+
+# Pre-load Harbor's LiteLLM module at collection so the one-time import is not
+# charged to the first conversion test that resolves a model name.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
 
 
 @pytest.mark.parametrize(

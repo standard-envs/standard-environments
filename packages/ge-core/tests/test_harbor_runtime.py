@@ -217,3 +217,21 @@ def test_mismatched_start_identity_is_unknown_and_never_signalled(
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=5)
+
+
+def test_importing_harbor_runtime_defers_ports_runner() -> None:
+    """`ge_core.harbor_runtime` stays lightweight so child startup skips `ports`."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, ge_core.harbor_runtime; "
+                "assert 'ge_core.ports.runner' not in sys.modules"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
