@@ -722,7 +722,7 @@ test("with no listing named the page opens the list, reading only the cards", ()
   assert.equal(root.querySelector('[role="status"]').textContent, "Results are unavailable right now.");
 });
 
-test("the socket carries no credentials, keeps nothing, and a drop never falls back to HTTP", t => {
+test("the socket carries no credentials, keeps the public rows in IndexedDB, and a drop never falls back to HTTP", t => {
   const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
   const root = document.querySelector("main");
   const { FakeZero, made } = fakeZero();
@@ -732,7 +732,7 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   /** Click the button with this label. */
   const press = label => [...root.querySelectorAll("button")].find(node => node.textContent === label).click();
   assert.deepEqual(Object.keys(zero.options).sort(), ["disconnectTimeoutMs", "kvStore", "schema", "server"]);
-  assert.equal(zero.options.kvStore, "mem");
+  assert.equal(zero.options.kvStore, "idb");
   assert.equal(zero.options.disconnectTimeoutMs, 10_000);
   const [documents] = zero.views;
   assert.equal(documents.query.args.listing, LISTING);
@@ -750,6 +750,42 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   assert.doesNotMatch(root.textContent, /Loading graded runs/);
   press("Hide all graded runs");
   assert.equal(runs.destroyed, true);
+});
+
+test("a return visit draws cached leaderboard rows before the socket completes, then replaces them on complete", /** Fails if non-complete cached rows are ignored or the complete answer does not replace them. */ () => {
+  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  const { FakeZero, made } = fakeZero();
+  startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero });
+  const [zero] = made;
+  const [documents] = zero.views;
+  zero.onState({ name: "connecting" });
+  documents.fire(parts(), "cached");
+  assert.equal(root.querySelector(".benchmarkResults").hidden, false);
+  assert.deepEqual(cells(table(root, "Leaderboard")), [["1", "model-acodex / 1.0.0 · high", "0.7500", "1", "2/2", "2.4K2,400", "2:00", "$0.50", "50.00%"]]);
+  const updated = parts();
+  part(updated, "leaderboard").content.rows[0].mean_score = 0.875;
+  zero.onState({ name: "connected" });
+  documents.fire(updated, "complete");
+  assert.deepEqual(cells(table(root, "Leaderboard")), [["1", "model-acodex / 1.0.0 · high", "0.8750", "1", "2/2", "2.4K2,400", "2:00", "$0.50", "50.00%"]]);
+  assert.equal(root.querySelector('[role="status"]').hidden, true);
+});
+
+test("a cached listing the server then answers empty stops showing and reports it is not listed", /** Fails if cached rows stay on screen after the server confirms the listing is gone. */ () => {
+  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  const { FakeZero, made } = fakeZero();
+  startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero });
+  const [zero] = made;
+  const [documents] = zero.views;
+  zero.onState({ name: "connecting" });
+  documents.fire(parts(), "cached");
+  assert.equal(root.querySelector(".benchmarkResults").hidden, false);
+  assert.equal(table(root, "Leaderboard").querySelectorAll("tbody tr").length, 1);
+  zero.onState({ name: "connected" });
+  documents.fire([], "complete");
+  assert.equal(root.querySelector(".benchmarkResults").hidden, true);
+  assert.equal(root.querySelector('[role="status"]').textContent, "This benchmark is not listed right now.");
 });
 
 test("See more's measures are each read through one bytask view, asked once per measure and kept, their chunks handed as one part once complete", /** Fails if a switch drops a view still read, a measure is asked twice, a partial result is handed, or the chunks are not joined. */ async () => {

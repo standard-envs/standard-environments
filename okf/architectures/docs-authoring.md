@@ -76,6 +76,7 @@ and the trace folder listing (STA-174). Its layout paragraph names a Harbor tria
 `agent/trajectory.json` or a step's `steps/<step>/agent/trajectory.json` as uploading
 to the trial's `trajectory.json` (STA-425).
 The Custom benchmarks guide's See more entry says that under a picked term a tile hides only when none of its measures has figures, and otherwise the tile says so in one line (2026-12-04, STA-334).
+The Custom benchmarks guide's public-site paragraph says the Benchmarks page keeps the rows it has received in the visitor's browser so a return visit to a benchmark's results draws them from that copy at once and then brings them up to date from the live results, and loads as before when a browser cannot keep them (2026-12-11, STA-461).
 The Read a trial guide's failure table explains when provider rejections and exhausted
 budgets count as zero and names the current one-machine Harbor grading gap (STA-345).
 Its budget evidence paragraph names readable Batch sidecars, the source-trial, task-digest
