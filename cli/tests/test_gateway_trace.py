@@ -415,6 +415,7 @@ def test_a_full_tail_stays_out_of_the_next_wake(login, monkeypatch) -> None:  # 
                 f'data: ["gateway_calls:{USER}"]\n\n',
             ),
             _page(newest, cursor="older"),
+            _page(older),
             _page(older, newest),
             httpx.Response(401),
         ]
@@ -429,13 +430,40 @@ def test_a_full_tail_stays_out_of_the_next_wake(login, monkeypatch) -> None:  # 
     assert [line["call_id"] for line in lines] == ["new"]
 
 
+def test_a_row_indexed_after_the_snapshot_is_printed(login, monkeypatch) -> None:  # noqa: F811
+    """A call indexed after the snapshot prints, even with an earlier time."""
+    newest = _record("new", "2026-12-11T00:00:40Z")
+    late = _record("late", "2026-12-11T00:00:39Z")
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
+    script = _Script(
+        [
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+                f'data: ["gateway_calls:{USER}"]\n\n',
+            ),
+            _page(newest, cursor="older"),
+            _page(),
+            _page(late),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=1))
+    lines = [next(found), next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert [line["call_id"] for line in lines] == ["new", "late"]
+
+
 def test_snapshot_reads_one_page(login, monkeypatch) -> None:  # noqa: F811
     """The first window asks for one page of `--tail` rows and stops there."""
     row = _record("c1", "2026-12-11T00:00:01Z")
     script = _Script(
         [
             _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
-            _page(row, cursor="older"),
+            _page(row),
             httpx.Response(401),
         ]
     )

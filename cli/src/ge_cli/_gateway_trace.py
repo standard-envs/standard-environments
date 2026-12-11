@@ -119,7 +119,7 @@ class _Window:
 
     seen: dict[str, datetime] = field(default_factory=dict)
     watermark: datetime | None = None
-    covered: datetime | None = None
+    held: set[str] = field(default_factory=set)
     snapshotted: bool = False
 
     def take(self, rows: list[dict], *, anchor: bool) -> list[dict]:
@@ -129,9 +129,7 @@ class _Window:
         fresh = []
         for row in sorted(rows, key=lambda item: item["created_at"]):
             created = _instant(row["created_at"])
-            if row["call_id"] in self.seen or (
-                self.covered is not None and created < self.covered
-            ):
+            if row["call_id"] in self.seen or row["call_id"] in self.held:
                 continue
             self.seen[row["call_id"]] = created
             fresh.append(row)
@@ -364,9 +362,30 @@ def _snapshot(
     yield from window.take(rows, anchor=True)
     if window.watermark is None and filters.tail == 0:
         window.watermark = _http_date(response)
-    if rows and page.get("next_cursor"):
-        # The page is full, so older rows inside the overlap were left out on purpose.
-        window.covered = min(_instant(row["created_at"]) for row in rows)
+    cursor = page.get("next_cursor")
+    if rows and cursor:
+        window.held = _excluded(login, client, filters, rows, cursor)
+
+
+def _excluded(
+    login: Login,
+    client: httpx.Client,
+    filters: Filters,
+    shown: list[dict],
+    cursor: str,
+) -> set[str]:
+    """Ids inside the overlap that the tail page left out, so a wake skips them."""
+    oldest = min(_instant(row["created_at"]) for row in shown)
+    bound = oldest - _OVERLAP
+    held: set[str] = set()
+    while cursor:
+        page = fetch_records(login, client, filters, cursor=cursor, order="desc")
+        for row in page["items"]:
+            if _instant(row["created_at"]) < bound:
+                return held
+            held.add(row["call_id"])
+        cursor = page.get("next_cursor") or ""
+    return held
 
 
 def _wake(
