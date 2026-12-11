@@ -368,6 +368,7 @@ def test_octet_length_and_json_text_bytes_match_postgresql_utf8_bytes() -> None:
                 ),
                 99,
             ),
+            sa.func.coalesce(DocComment.quote, sa.null(), "fallback"),
             sa.func.coalesce(DocComment.quote, DocComment.author_name),
         ),
         [comment],
@@ -380,6 +381,7 @@ def test_octet_length_and_json_text_bytes_match_postgresql_utf8_bytes() -> None:
             r'"Fred said \"Hi.\"\n\t\r\b\f\\\u0001/josé 😀"',
             0,
             99,
+            "fallback",
             None,
         )
     ]
@@ -720,6 +722,18 @@ def test_passes_refuses_exists() -> None:
         sa.select(sa.cast(DocRevision.slug, sa.VARCHAR(2))),
         sa.select(sa.cast(DocRevision.slug, sa.Integer)),
         sa.select(sa.func.coalesce(DocRevision.slug, sa.func.upper(DocRevision.slug))),
+        sa.select(sa.func.coalesce(DocRevision.position, DocRevision.slug)),
+        sa.select(sa.func.coalesce(DocPage.updated_at, DocPage.updated_at)),
+        sa.select(sa.func.coalesce(DocPage.id, GUIDE)),
+        sa.select(sa.func.coalesce(DocComment.public, True)),
+        sa.select(sa.literal(1) + sa.literal(2) + DocRevision.slug),
+        sa.select(sa.literal(1) + sa.literal(2) + DocPage.updated_at),
+        sa.select(
+            sa.literal(1)
+            + sa.func.octet_length(DocRevision.slug)
+            + sa.func.to_json(DocRevision.slug)
+        ),
+        sa.select(sa.literal(1) + sa.literal(2) + sa.literal(1.5)),
         sa.select(DocRevision).where(
             sa.tuple_(DocRevision.parent_id, DocRevision.position).not_in([(GUIDE, 99)])
         ),
@@ -775,6 +789,14 @@ def test_passes_refuses_exists() -> None:
         "cast text to bounded varchar",
         "cast text to integer",
         "coalesce with invalid trailing arg",
+        "coalesce mixed int and text",
+        "coalesce on datetime",
+        "coalesce on uuid",
+        "coalesce on bool",
+        "add clauselist with text",
+        "add clauselist with datetime",
+        "add clauselist with to_json",
+        "add clauselist with float",
         "tuple comparison",
         "count of a column",
         "another aggregate",

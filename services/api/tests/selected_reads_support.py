@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from operator import itemgetter
-from typing import Any
+from typing import Any, NoReturn
 
 import sqlalchemy as sa
 
@@ -20,7 +20,15 @@ from custom_benchmarks_unit_support import Result, Scalars, Session
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm.evaluator import UnevaluatableError, _EvaluatorCompiler
 from sqlalchemy.sql import operators, visitors
-from sqlalchemy.sql.elements import CollectionAggregate, False_, Null, True_
+from sqlalchemy.sql.elements import (
+    BinaryExpression,
+    CollectionAggregate,
+    ExpressionClauseList,
+    False_,
+    Grouping,
+    Null,
+    True_,
+)
 from sqlalchemy.sql.selectable import Exists
 
 _TEXT_TYPES = (
@@ -31,11 +39,89 @@ _TEXT_TYPES = (
     sa.VARCHAR,
     sa.TEXT,
 )
+_REFUSED_EXISTS_ATTRS = (
+    "_distinct",
+    "_group_by_clauses",
+    "_having_criteria",
+    "_limit_clause",
+    "_offset_clause",
+    "_fetch_clause",
+    "_order_by_clauses",
+    "_independent_ctes",
+)
+
+
+def _refuse(clause: Any) -> NoReturn:
+    """Raise `UnevaluatableError` for a clause the judge cannot match to PostgreSQL."""
+    raise UnevaluatableError(f"cannot judge {clause}")
 
 
 def _is_text_type(sql_type: Any) -> bool:
     """Whether *sql_type* is variable-length text, excluding padded CHAR and enums."""
     return type(sql_type) in _TEXT_TYPES
+
+
+def _has_clause(value: Any) -> bool:
+    """Whether a Select clause slot is populated without calling bool() on elements."""
+    return bool(value) if isinstance(value, (bool, tuple, list)) else value is not None
+
+
+def _is_text_to_json(expr: Any) -> bool:
+    """Whether *expr* is `to_json(arg)` on a text-family expression."""
+    if not (isinstance(expr, sa.Function) and expr.name == "to_json"):
+        return False
+    args = list(expr.clauses)
+    return len(args) == 1 and _sql_type_family(args[0]) == "text"
+
+
+def _sql_type_family(expr: Any) -> str | None:
+    """SQL type family for *expr*: 'text', 'int', None for NULL, or 'unknown'."""
+    while isinstance(expr, (sa.Label, Grouping)):
+        expr = expr.element
+    if isinstance(expr, Null):
+        return None
+    if isinstance(expr, sa.Cast):
+        target = expr.type
+        unbounded_text = (
+            _is_text_type(target) and getattr(target, "length", None) is None
+        )
+        inner = expr.clause
+        if unbounded_text and (
+            _is_text_to_json(inner) or _sql_type_family(inner) == "text"
+        ):
+            return "text"
+        return "unknown"
+    if isinstance(expr, sa.Function):
+        args = list(expr.clauses)
+        if expr.name == "octet_length" and len(args) == 1:
+            return "int" if _sql_type_family(args[0]) == "text" else "unknown"
+        if expr.name == "lower" and len(args) == 1:
+            return "text" if _sql_type_family(args[0]) == "text" else "unknown"
+        if expr.name == "coalesce" and args:
+            families = [_sql_type_family(arg) for arg in args]
+            if "unknown" in families:
+                return "unknown"
+            known = {family for family in families if family is not None}
+            return "unknown" if len(known) > 1 else next(iter(known), None)
+        return "unknown"
+    if (
+        isinstance(expr, (ExpressionClauseList, BinaryExpression))
+        and expr.operator is operators.add
+    ):
+        children = (
+            list(expr.clauses)
+            if isinstance(expr, ExpressionClauseList)
+            else [expr.left, expr.right]
+        )
+        if children and all(_sql_type_family(child) == "int" for child in children):
+            return "int"
+        return "unknown"
+    sql_type = getattr(expr, "type", None)
+    if _is_text_type(sql_type):
+        return "text"
+    if isinstance(sql_type, sa.Integer):
+        return "int"
+    return "unknown"
 
 
 def _safe_exists_column(column: Any, allowed: set[Any]) -> bool:
@@ -108,8 +194,8 @@ class _Judge(_EvaluatorCompiler):
             text = self.process(args[0])
             return lambda rows: None if (found := text(rows)) is None else found.lower()
         if clause.name == "octet_length" and len(args) == 1:
-            if not _is_text_type(getattr(args[0], "type", None)):
-                raise UnevaluatableError(f"cannot judge {clause}")
+            if _sql_type_family(args[0]) != "text":
+                _refuse(clause)
             text = self.process(args[0])
 
             def byte_length(rows: dict[Any, Any]) -> int | None:
@@ -118,13 +204,13 @@ class _Judge(_EvaluatorCompiler):
                 if found is None:
                     return None
                 if not isinstance(found, str):
-                    raise UnevaluatableError(f"cannot judge {clause}")
+                    _refuse(clause)
                 return len(found.encode("utf-8"))
 
             return byte_length
         if clause.name == "to_json" and len(args) == 1:
-            if not _is_text_type(getattr(args[0], "type", None)):
-                raise UnevaluatableError(f"cannot judge {clause}")
+            if _sql_type_family(args[0]) != "text":
+                _refuse(clause)
             text = self.process(args[0])
 
             def json_text(rows: dict[Any, Any]) -> str | None:
@@ -133,11 +219,13 @@ class _Judge(_EvaluatorCompiler):
                 if found is None:
                     return None
                 if not isinstance(found, str):
-                    raise UnevaluatableError(f"cannot judge {clause}")
+                    _refuse(clause)
                 return json.dumps(found, ensure_ascii=False)
 
             return json_text
         if clause.name == "coalesce" and args:
+            if _sql_type_family(clause) == "unknown":
+                _refuse(clause)
             parts = [self.process(arg) for arg in args]
 
             def first_non_null(rows: dict[Any, Any]) -> Any:
@@ -149,18 +237,13 @@ class _Judge(_EvaluatorCompiler):
                 return None
 
             return first_non_null
-        raise UnevaluatableError(f"cannot judge {clause}")
+        _refuse(clause)
 
     def visit_cast(self, clause: Any) -> Any:
         """Identity cast to unbounded text for text or `to_json(text)` values only."""
-        target = clause.type
-        if not _is_text_type(target) or getattr(target, "length", None) is not None:
-            raise UnevaluatableError(f"cannot judge {clause}")
-        inner = clause.clause
-        is_to_json = isinstance(inner, sa.Function) and inner.name == "to_json"
-        if not is_to_json and not _is_text_type(getattr(inner, "type", None)):
-            raise UnevaluatableError(f"cannot judge {clause}")
-        return self.process(inner)
+        if _sql_type_family(clause) != "text":
+            _refuse(clause)
+        return self.process(clause.clause)
 
     def visit_unary(self, clause: Any) -> Any:
         """Correlated single-table EXISTS, or SQLAlchemy's unary handling (NOT)."""
@@ -171,21 +254,16 @@ class _Judge(_EvaluatorCompiler):
     def _visit_exists(self, clause: Exists) -> Any:
         """Correlated single-table EXISTS over stored rows; everything else raises."""
         if self.stored is None or not isinstance(clause.element, sa.ScalarSelect):
-            raise UnevaluatableError(f"cannot judge {clause}")
+            _refuse(clause)
         subquery = clause.element.element
         if (
             not isinstance(subquery, sa.Select)
             or subquery.whereclause is None
-            or subquery._distinct
-            or subquery._group_by_clauses
-            or subquery._having_criteria
-            or subquery._limit_clause is not None
-            or subquery._offset_clause is not None
-            or subquery._fetch_clause is not None
-            or subquery._order_by_clauses
-            or subquery._independent_ctes
+            or any(
+                _has_clause(getattr(subquery, attr)) for attr in _REFUSED_EXISTS_ATTRS
+            )
         ):
-            raise UnevaluatableError(f"cannot judge {clause}")
+            _refuse(clause)
 
         def is_correlated(source: Any) -> bool:
             """Whether *source* binds to an outer table under the subquery's rules."""
@@ -201,25 +279,25 @@ class _Judge(_EvaluatorCompiler):
         correlated = [source for source in froms if is_correlated(source)]
         inner = [source for source in froms if not is_correlated(source)]
         if len(inner) != 1 or not correlated:
-            raise UnevaluatableError(f"cannot judge {clause}")
+            _refuse(clause)
         inner_source = inner[0]
         inner_table = (
             inner_source.element if isinstance(inner_source, sa.Alias) else inner_source
         )
         if not isinstance(inner_table, sa.Table):
-            raise UnevaluatableError(f"cannot judge {clause}")
+            _refuse(clause)
         where_tables = {
             getattr(node, "table", None)
             for node in visitors.iterate(subquery.whereclause)
             if getattr(node, "__visit_name__", None) == "column"
         }
         if not (where_tables & set(correlated)):
-            raise UnevaluatableError(f"cannot judge {clause}")
+            _refuse(clause)
         allowed = {*correlated, inner_source}
         if not subquery._raw_columns or not all(
             _safe_exists_column(column, allowed) for column in subquery._raw_columns
         ):
-            raise UnevaluatableError(f"cannot judge {clause}")
+            _refuse(clause)
         inner_keeps = _Judge(allowed, self.now).process(subquery.whereclause)
         candidates = [
             row for row in self.stored if type(row).__table__ in {inner_table}
@@ -230,9 +308,9 @@ class _Judge(_EvaluatorCompiler):
         )
 
     def visit_add_clauselist_op(self, _operator: Any, parts: Any, clause: Any) -> Any:
-        """Sum parts left-to-right, returning NULL when any part is NULL."""
-        if not parts:
-            raise UnevaluatableError(f"cannot judge {clause}")
+        """Sum integer parts left-to-right, returning NULL when any part is NULL."""
+        if not parts or _sql_type_family(clause) != "int":
+            _refuse(clause)
 
         def total(rows: dict[Any, Any]) -> Any:
             """The sum of all parts over one row."""
