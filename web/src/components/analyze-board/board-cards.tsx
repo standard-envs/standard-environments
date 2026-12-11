@@ -3,8 +3,9 @@ import type { BoardJudge } from "@/data/analyze-board";
 import type { DocsTargetKey } from "@/lib/docs-targets";
 import {
   frontierScatter, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes,
-  pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality, type Built, type Fit, type View,
+  pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality,
 } from "./board-charts";
+import type { Built, Fit, View } from "./chart-primitives";
 import { CoverBars, PassBars, TaskBars } from "./board-bars";
 import { bad, failedBy, fewN, fmt, INFO, meta, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";

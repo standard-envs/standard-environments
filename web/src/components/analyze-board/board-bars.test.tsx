@@ -3,7 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
 import { CoverBars, PassBars, TaskBars } from "./board-bars";
-import type { Built, View } from "./board-charts";
+import type { Built, View } from "./chart-primitives";
 import stored from "./fixtures/stored-board.json";
 
 const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", bg: "#fff", grey: "#999", dot: "#333", font: "sans-serif", mono: "monospace" };

@@ -1,10 +1,10 @@
 import { Fragment, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
-import { ROW_GAP, rowFit, type Built, type View } from "./board-charts";
 import { barsWrapper, useRowWidth } from "./board-bars";
-import { overallScores, sectorPie, sectorSlices, termScores, type SectorAxis } from "./board-sector-charts";
+import { overallScores, termScores } from "./board-sector-charts";
 import { bad, fmt, say, signed } from "./board-model";
 import { chip, Table } from "./board-ui";
+import { ROW_GAP, rowFit, sectorPie, sectorSlices, type Built, type SectorAxis, type View } from "./chart-primitives";
 import { type ChartHub, EChart } from "./echart";
 
 type Axis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];

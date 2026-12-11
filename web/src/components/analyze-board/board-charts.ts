@@ -1,32 +1,16 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
-import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
-import { alpha, PALETTE, type Theme } from "./board-theme";
+import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy } from "./board-model";
+import { alpha, PALETTE } from "./board-theme";
+import {
+  base, empty, esc, hot, tooltip, uprightBarOption,
+  type Built, type Fit, type KeyItem, type Option, type Params, type View,
+} from "./chart-primitives";
 
-/** A chart option; the library's own type is too narrow for custom series callbacks. */
-export type Option = Record<string, unknown>;
-/** One entry of the key under a chart: a mark its legend does not name, and what that mark means. */
-export interface KeyItem { mark: "dashed" | "hollow"; text: string }
-/** A built chart: its height in pixels, its option, and anything left off a log axis. */
-/** A drawn chart; `missing` lists lineup run groups it has no value for, which the card names, and
-    `listed` a long list the card opens from a one-line count, and `w` the least width it needs, which a narrower card scrolls. */
-export interface Built { h: number; w?: number; fit?: RowFit; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
-/** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
-export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
-
-/** Whether run group *id* is in the lineup, which draws it heavier and labelled; colour alone does not say so. */
-const hot = (v: View, id: string) => v.lineup.includes(id);
-
-export interface Params {
-  dataIndex: number; data: unknown; value: unknown; seriesName?: string; seriesType?: string; seriesId?: string;
-  marker?: string; axisValue?: string; componentType?: string;
-}
 type Item = { value: number[]; cfg?: string; task?: string; n?: number; name?: string };
 type Row = { config: string; value: number | null | undefined; low?: number | null; high?: number | null; extra?: [string, string][]; note?: string };
 
 const DARK_LABEL = "#10202c";
-/** Escape text for tooltip HTML, which ECharts inserts as markup, so a name users choose stays text. */
-export const esc = (text: unknown) => String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** The data item ECharts hands a formatter, as the chart built it. */
 const item = (p: Params) => p.data as Item;
 /** A chart's height for *n* run group rows, never under 160 px. */
@@ -42,24 +26,6 @@ const one = (v: View) => v.lineup.length === 1;
 /** The lineup or every run group, as a card's All / Lineup switch says. */
 export const scopeIds = (v: View, scope: string) => (scope === "lineup" ? [...v.lineup] : [...v.m.ids]);
 
-/** Options every chart shares: animation, text and the tooltip frame. */
-export function base(v: View): Option {
-  return {
-    animationDuration: 300, animationDurationUpdate: 300, textStyle: { fontFamily: v.T.font, color: v.T.ink, fontSize: 12 },
-    tooltip: {
-      trigger: "item", confine: true, backgroundColor: v.T.panel, borderColor: v.T.rule, borderWidth: 1, padding: [8, 10],
-      textStyle: { color: v.T.ink, fontSize: 12, fontFamily: v.T.font },
-      extraCssText: "box-shadow:0 6px 20px rgba(0,0,0,.25);border-radius:8px;max-width:340px;white-space:normal;",
-    },
-  };
-}
-/** The shared tooltip frame with a chart's own settings on top. */
-export const tooltip = (v: View, extra: Option) => ({ ...(base(v).tooltip as Option), ...extra });
-/** A chart that only says why it has nothing to draw. */
-export const empty = (v: View, text: string, h = 160): Built => {
-  const said = say(v.m, text);
-  return { h, empty: said, opt: { ...base(v), graphic: { type: "text", left: "center", top: "middle", style: { text: said, fill: v.T.muted, fontSize: 13, fontFamily: v.T.font, width: 520, overflow: "break", align: "center" } } } };
-};
 /** How many task rows a task chart shows at once; RandomBench's 254 tasks drew a 7,780 px heatmap (2026-11-02). */
 const TASK_WINDOW = 30;
 /** A slider that pages a long category axis *TASK_WINDOW* rows at a time, or none when it fits. */
@@ -89,71 +55,6 @@ function nameMarkup(v: View, id: string | undefined): string {
   if (!id) return "";
   const k = PALETTE.indexOf(v.colorOf(id) ?? ""), swatch = k < 0 ? "{g|}" : `{s${k}|}`, style = hot(v, id) ? "b" : "n";
   return `${swatch}{${style}|${v.m.label[id]}}`;
-}
-/** *text* as an ECharts rich-text span in *style*, escaping braces and line breaks. */
-const richSpan = (style: string, text: string) => `{${style}|${text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
-/** Rich-text styles for two-line upright labels: model name above muted harness and reasoning. */
-function uprightRich(v: View): Option {
-  return {
-    name: { color: v.T.ink, fontFamily: v.T.font, fontSize: 12, fontWeight: 600, align: "right" },
-    dim: { color: v.T.muted, fontFamily: v.T.font, fontSize: 12, fontWeight: 400, align: "right" },
-    meta: { color: v.T.muted, fontFamily: v.T.font, fontSize: 10.5, align: "right" },
-  };
-}
-/** Two-line ECharts rich-text markup for an upright bar's x-axis label. */
-function uprightMarkup(v: View, id: string | undefined): string {
-  if (!id) return "";
-  const [line1, line2] = v.m.uprightLabel[id];
-  const primary = !v.lineup.length || hot(v, id) ? "name" : "dim";
-  return line2 ? `${richSpan(primary, line1)}\n${richSpan("meta", line2)}` : richSpan(primary, line1);
-}
-/** Compact costs and counts at 3, 2 and 1 significant figures, matching the public landing bars. */
-const FIGURES = [3, 2, 1].map((digits) => ({
-  cost: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumSignificantDigits: digits }),
-  count: new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: digits }),
-}));
-let cachedPen: { fn: unknown; ctx: CanvasRenderingContext2D | null } | undefined;
-/** A shared 2D canvas context for measuring upright bar text, or null when canvas is unavailable. */
-function measurePen(): CanvasRenderingContext2D | null {
-  if (typeof document === "undefined" || typeof HTMLCanvasElement === "undefined") return null;
-  const fn = HTMLCanvasElement.prototype.getContext;
-  if (cachedPen?.fn === fn) return cachedPen.ctx;
-  let ctx: CanvasRenderingContext2D | null = null;
-  try { ctx = document.createElement("canvas").getContext("2d"); } catch { ctx = null; }
-  cachedPen = { fn, ctx };
-  return ctx;
-}
-/** Pixel width of a two-line upright label in its rendered fonts (`600 12px` name, `400 10.5px` meta), or char estimate without canvas. */
-function uprightWidthPx(line1: string, line2: string, font: string): number {
-  const pen = measurePen();
-  if (!pen) return Math.max(line1.length, Math.ceil(line2.length * 0.88)) * NAME_CHAR;
-  pen.font = `600 12px ${font}`;
-  const w1 = pen.measureText(line1).width;
-  if (!line2) return w1;
-  pen.font = `400 10.5px ${font}`;
-  return Math.max(w1, pen.measureText(line2).width);
-}
-/** The first of *labels* fitting within *room* px in 600 12px *font*, else the most compact candidate. */
-export function fitted(labels: string[], room: number, font: string): string {
-  const pen = measurePen();
-  if (pen) pen.font = `600 12px ${font}`;
-  return labels.find((label) => (pen ? pen.measureText(label).width : label.length * NAME_CHAR) <= room) ?? labels.at(-1)!;
-}
-/** Candidate upright bar labels for *value* in *unit*, ordered from most precise to most compact. */
-function uprightLabels(unit: string, value: number): string[] {
-  const compact = () => FIGURES.map((f) => f.count.format(value));
-  if (unit === "usd") return value === 0 ? ["$0"] : [...FIGURES.map((f) => f.cost.format(value)), ...(value > 0 && value < 0.01 ? ["<1¢"] : [])];
-  if (unit === "tokens") return compact();
-  if (unit === "fraction" || unit === "reward") return Math.abs(value) >= 100 ? [fmt(unit, value), ...compact()] : [fmt(unit, value), value.toFixed(2), value.toFixed(1)];
-  if (unit === "percent") return [fmt(unit, value), `${Math.round(value * 100)}%`];
-  if (unit === "seconds") {
-    if (value >= 5400) return [fmt(unit, value), `${Number((value / 3600).toFixed(1))}h`, `${Math.round(value / 3600)}h`];
-    if (value >= 90) return [fmt(unit, value), `${Number((value / 60).toFixed(1))}m`, `${Math.round(value / 60)}m`];
-    return [fmt(unit, value), `${Math.round(value)}s`];
-  }
-  if (unit === "tokens_per_second") return [fmt(unit, value), `${Math.round(value)}/s`, `${Math.round(value)}`, ...compact()];
-  if (unit === "ratio") return [fmt(unit, value), `${Math.round(value)}×`, ...compact().map((s) => `${s}×`)];
-  return [fmt(unit, value), ...compact()];
 }
 
 /** The what/why note under a tooltip. */
@@ -223,69 +124,9 @@ export function logScale(v: View, key: string, values: (number | null | undefine
 /** A fraction's interval end held to 0 to 1, as the board shows it; a missing end stays missing. */
 const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
 
-/** The composition card's row height, its bars' chart and its ring's largest size: a layout size that limits no data,
-    keeping the card on one 1440x900 screen with the lineup collapsed. */
-const UPRIGHT_HEIGHT = 472;
-/** The ring's least size beside the bars: a layout size that limits no data. */
-const RING_MIN = 320;
-/** The ring's share of the row beside the bars at any run group count, as the public page's `RING_SHARE`. Measured live
-    there on 2026-11-17, 13 models drew a 352 px ring in a 1254 px row; this share gives that row a 351 px ring as bars join. */
-const RING_SHARE = 0.28;
-/** The gap between the ring and the bars beside it, in pixels. */
-export const ROW_GAP = 40;
-/** A run group's slot under upright bars, least and most: layout sizes that limit no data, since past the least the bars
-    scroll sideways in their own frame. */
-// Review finding (a canvas per run group grows past canvas limits at about a thousand) does not hold: no board has
-// come near it, Code rule 12 allows no cap or window without a measured incident, and the ranked charts grow per run group
-// the same way (46 px a row).
-const SLOT_MIN = 40, SLOT_MAX = 64;
-/** The upright plot's left and right sides together, in pixels. */
-const BARS_PAD = 16;
-/** The upright plot's least height under the means, in pixels: a layout size that limits no data, since a longer name
-    makes the chart taller instead. */
-const PLOT_MIN = 200;
-/** How far each upright name leans off vertical, in degrees: it reads up and a little to the right, ending at its swatch. */
-const NAME_LEAN = 20;
-/** About the px one character of a 12 px upright name takes, the px its gap and swatch add, and its line's px across. */
-const NAME_CHAR = 7, NAME_PAD = 6 + 9, NAME_LINE = 14;
-/** The px between the axis and the row of swatches. */
-const NAME_MARGIN = 10;
-/** How far a leaning name of *chars* characters reaches left of its tick and down from its swatch, in pixels. */
-function nameReach(chars: number) {
-  const lean = (NAME_LEAN * Math.PI) / 180, len = chars * NAME_CHAR + NAME_PAD;
-  return { left: Math.sin(lean) * len + Math.cos(lean) * NAME_LINE / 2, down: Math.cos(lean) * len + Math.sin(lean) * NAME_LINE / 2 };
-}
-
-/** How the composition card's row is laid out: ring beside the bars or over them, each slot's bar and gap, the px the names
-    lean past the bars' left side, the bars' chart and frame widths, the ring's size, and whether the bars scroll. */
-export interface RowFit { beside: boolean; slot: number; bar: number; gap: number; lean: number; chart: number; bars: number; ring: number; scrolls: boolean }
-/** The row for *n* bars named *chars* long, or a *notice* in their place, in *width* px. A ring (when *ringed*) sized by the width
-    alone sits left of them once the row holds twice its least size and the gap, else over them; the bars thin to fit, then scroll. */
-export function rowFit(n: number, width: number, { ringed = true, chars = [], notice = false }: { ringed?: boolean; chars?: number[]; notice?: boolean } = {}): RowFit {
-  // With neither bars nor a notice the ring stands alone, as wide as the row allows, as on the public page.
-  const beside = ringed && (n > 0 || notice) && width >= 2 * RING_MIN + ROW_GAP;
-  // Review finding (the 320 px ring floor wants a dated incident under Code rule 12) does not hold: main's ring beside the
-  // bars had the same floor, since its bars got the row less `RING_MIN` and the gap, and only a long name's lean took the
-  // ring under it, to 280 px. It is a layout size that limits no data: the ring draws every slice at any size.
-  const sized = Math.min(UPRIGHT_HEIGHT, Math.max(RING_MIN, Math.round(width * RING_SHARE)));
-  const room = beside ? width - sized - ROW_GAP : width;
-  /** How far the first names, a *slot* px slot apart, lean past the plot's left side. */
-  const reach = (slot: number) => Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => nameReach(c).left - slot * (i + 0.5))) - BARS_PAD / 2));
-  /** The bars' width in *slot* px slots, the names' lean included, which comes out of the bars' room in every layout. */
-  const chartOf = (slot: number) => n * slot + BARS_PAD + reach(slot);
-  // The widest slot whose bars fit the room, never under 40 px. A slot 1 px wider adds *n* px and saves at most *n* px of
-  // lean, so the bars never narrow as slots widen, and the first fit, searching down, is the widest.
-  let slot = SLOT_MAX;
-  while (n && slot > SLOT_MIN && chartOf(slot) > room) slot--;
-  const lean = reach(slot);
-  const bar = Math.round(slot * 0.75), chart = n ? n * slot + BARS_PAD + lean : 0, bars = Math.min(chart, room);
-  const ring = !ringed ? 0 : beside ? sized : Math.min(UPRIGHT_HEIGHT, width);
-  return { beside, slot, bar, gap: slot - bar, lean, chart, bars, ring, scrolls: chart > bars };
-}
-
 /** One value per run group: linear bars (upright when *upright* is given) or dots with intervals. *upright* stands the
     bars up at the fit it gives for their count, best first, each whole name hanging under its bar; dots stay as they are. */
-export function ranked(v: View, input: Row[], key: string, o: { unit?: string; dir?: string; ci?: boolean; label?: string; max?: number; upright?: (n: number, chars: number[]) => RowFit } = {}): Built {
+export function ranked(v: View, input: Row[], key: string, o: { unit?: string; dir?: string; ci?: boolean; label?: string; max?: number; upright?: Fit } = {}): Built {
   const unit = o.unit ?? unitOf(v, key);
   const rows = sortBest(input.filter((r) => !bad(r.value)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
   const ids = rows.map((r) => r.config);
@@ -306,6 +147,11 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
     ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(end(r.low))} to ${fv(end(r.high))}`] as [string, string]] : []),
     ...(o.upright && r.note && !r.extra?.some(([k]) => k === "Tasks with a retry") ? [["Coverage", r.note] as [string, string]] : []),
     ...(r.extra ?? [])], key);
+  if (o.upright && !o.ci) {
+    return uprightBarOption(v, rows.map((r) => ({ config: r.config, value: r.value! })), {
+      unit, bounded, fit: o.upright, missing, xAxisTooltip: groupNames(v).tooltip, tip: (i) => tipFor(rows[i]),
+    });
+  }
   const series: Option[] = [];
   if (o.ci) series.push({
     type: "custom", silent: true, z: 1, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [end(r.low) ?? null, end(r.high) ?? null, i]),
@@ -329,35 +175,6 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
     label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11,
       formatter: (p: Params) => fv(p.value as number) + (rows[p.dataIndex].note ? ` · ${rows[p.dataIndex].note}` : "") },
   });
-  if (o.upright && !o.ci) {
-    const [bars] = series as { label: Option; data: { value: number; itemStyle: Option }[] }[];
-    // A negative bar hangs below the line with its lower corners rounded and its value under it.
-    bars.data = bars.data.map((d) => ({ ...d, itemStyle: { ...d.itemStyle, borderRadius: d.value < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
-      ...(d.value < 0 ? { label: { position: "bottom" } } : {}) }));
-    const chars = ids.map((id) => { const [a, b] = v.m.uprightLabel[id]; return uprightWidthPx(a, b, v.T.font) / NAME_CHAR; });
-    const fit = o.upright(ids.length, chars);
-    // The row's height, or taller when the longest two-line name would leave the plot under its least height.
-    const names = NAME_MARGIN + nameReach(Math.max(0, ...chars)).down + 13;
-    const nonNegative = rows.every((r) => r.value! >= 0);
-    return { h: Math.max(UPRIGHT_HEIGHT, Math.ceil(26 + PLOT_MIN + names)), w: fit.chart, fit, missing, opt: { ...base(v),
-      // The plot starts past the names' lean, and the names stay inside the canvas: the bottom gives way to them.
-      grid: { left: BARS_PAD / 2 + fit.lean, right: BARS_PAD / 2, top: 26, bottom: 0, outerBoundsMode: "auto" },
-      // Leaning to read up, each label prints model name above muted harness and reasoning.
-      xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v), axisTick: { show: false },
-        axisLine: { onZero: false, lineStyle: { color: v.T.rule } },
-        axisLabel: { interval: 0, rotate: 90 - NAME_LEAN, lineHeight: 13, margin: NAME_MARGIN, overflow: "none", formatter: (name: string) => uprightMarkup(v, v.m.byLabel[name]), rich: uprightRich(v) } },
-      // A 0 to 1 measure keeps its axis at 0 to 1 with a line every 0.25; any other non-negative measure starts linearly at 0.
-      yAxis: { type: "value", min: bounded || nonNegative ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? 0.25 : undefined,
-        axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: v.T.rule, type: "dotted" } } },
-      // Unscrolled bars sit in a frame as narrow as they are, so their card takes its own width: beside the ring, against the
-      // card's right edge, it opens left over the ring's side; stacked and centred in the row, it centres on the bars.
-      tooltip: tooltip(v, { formatter: (p: Params) => tipFor(rows[p.dataIndex]), ...(fit.scrolls ? {} : { confine: false, extraCssText: `${(base(v).tooltip as Option).extraCssText}width:max-content;`,
-        position: (pt: number[], _p: unknown, _d: unknown, _r: unknown, size: { contentSize: number[]; viewSize: number[] }) =>
-          [fit.beside ? pt[0] - size.contentSize[0] - 12 : (size.viewSize[0] - size.contentSize[0]) / 2, pt[1] - size.contentSize[1] / 2] }) }),
-      series: [{ ...bars, barWidth: fit.bar,
-        label: { ...bars.label, position: "top", distance: 4, fontSize: 12, fontWeight: 600,
-          formatter: (p: Params) => fitted(uprightLabels(unit, p.value as number), fit.slot, v.T.mono) } }] } };
-  }
   const right = o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (!bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : "") + (r.note ? ` · ${r.note}` : ""))) : null;
   // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
   const below = rows.some((r) => r.value! < 0 || (o.ci && (end(r.low) ?? 0) < 0));
@@ -414,9 +231,6 @@ export function retriedTotals(v: View, key: string, scope: string, fit: Fit): Bu
   });
   return ranked(v, rows, key, { upright: fit, unit, dir: "lower", label: `${whatWhy(v.m, key).label}, retried attempts, one round` });
 }
-
-/** Fits upright bars of *n* run groups whose names are *chars* long. */
-export type Fit = (n: number, chars: number[]) => RowFit;
 
 /** How far run groups *ids* differ on each task they measured *key* on, in task order; one value has no gap. A measure
     spanning ten times or more compares by ratio, unless a value is 0 (a $0 run), which has no ratio. */

@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { rowFit } from "./board-charts";
+import { rowFit } from "./chart-primitives";
 import { type ChartHub, EChart } from "./echart";
 
 // A stand-in for each chart ECharts would draw: its handlers and the actions sent to it.

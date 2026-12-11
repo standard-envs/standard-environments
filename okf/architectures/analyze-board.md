@@ -2351,9 +2351,13 @@ that previously drew log dot plots, horizontal boxplots or horizontal bars (`c-r
 `c-tenth`, `t-spread`, `b-rank`, `r-fail`) now draw landing-style upright linear-from-0 bars via
 `Card.upright` and `BarsRow` (`ranked(..., { upright: fit })`, with `BoxplotChart` removed from
 `echart.tsx`), keeping `$0` self-hosted runs on the axis rather than skipping them. Upright bars
-fit their top value labels to each slot width (`fitted()` stepping compact precision down to fit
+fit their top value labels to each slot width (`fitted()` and `uprightLabels()` in `chart-primitives.ts`, stepping compact precision down to fit
 40 px slots, with exact values on hover) and print two-line rotated labels (`model` above muted
-`harness · reasoning`). `t-spread` draws each run group's median wall time per trial as an upright
+`harness · reasoning`) via `chart-primitives.uprightBarOption`. Since 2026-12-11 (STA-801), layout (`rowFit`, `ROW_GAP`),
+label fitting (`fitted`, `uprightLabels`), the upright bar option (`uprightBarOption`), and the sector ring
+(`sectorSlices`, `sectorPie`) live together in `web/src/components/analyze-board/chart-primitives.ts` while `board-theme.ts`
+stays in place for `landing/`'s palette test; dead legacy chart exports in `observability-charts.tsx` and `observability-label.tsx`
+were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. `t-spread` draws each run group's median wall time per trial as an upright
 bar with Highest/Upper quartile/Lower quartile/Lowest spread lines in the hover tooltip. Per round
 still sums each task's mean over counted attempts (`usage.rounds`) with "Tasks summed" on hover,
 and Retries per round still shows only when some run group retried (`retried_tasks > 0`).
@@ -2493,7 +2497,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the measure switch since 2026-12-01, STA-109, which removed the run group by sector table).** Its
   title is its only text about its figures: the card registry's `why` is optional and the frame
   draws no empty `sub` line, so this card has neither. The chips use `chip(on, { tight, muted })`, with less
-  padding than the board's other chips; `muted` keeps a thin term's chip text grey, pressed or not. One function sizes the row, `board-charts.rowFit(n,
+  padding than the board's other chips; `muted` keeps a thin term's chip text grey, pressed or not. One function sizes the row, `chart-primitives.rowFit(n,
   width, { ringed, chars, notice })` (2026-11-14, the owner's fourth round: bars against the right edge, a ring
   that grows into the space they leave, room for 20 run groups). `SectorMix` measures the
   row's width with a `ResizeObserver` before paint and lays it out from the fit: ring and
@@ -2523,8 +2527,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   mean of task means over the board (`overallScores`). A term bar's hover names its scored tasks for reward or tasks
   measured otherwise, and its 95% interval where the cell stores one. The sector table, the card naming one sector under
   the ring and the slice pick are gone; a thin term's bar values print in the muted colour (`termScores`), as its chip is greyed. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
-  slices sum to the board's tasks (`board-sector-charts.sectorSlices`), and that total sits in the
-  ring's middle. `board-sector-charts.sectorPie(v, axis, size, definitions)` draws the ring from 56%
+  slices sum to the board's tasks (`chart-primitives.sectorSlices`), and that total sits in the
+  ring's middle. `chart-primitives.sectorPie(v, axis, size, definitions)` draws the ring from 56%
   to 88% of its radius, starting at 90 degrees, `size` pixels square, the `ring` `rowFit`
   gives `SectorRing`. Each slice carries its share as an inside label, printed in whichever
   of the theme's text colour and the darker of its page (`--bg`, `Theme.bg`) and panel colours
