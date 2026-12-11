@@ -829,7 +829,12 @@ def test_allow_accepts_checked_fixture_paths_and_says_so(tmp_path, monkeypatch, 
 def test_a_digest_owned_by_someone_else_is_refused(tmp_path, monkeypatch, login):
     """Bytes another user already uploaded never count as landing in your My tasks."""
     make_task(tmp_path / "t")
-    theirs = {"task_id": "id-x", "org": "acme", "name": "widget", "version": 1}
+    theirs = {
+        "task_id": "eaa8e795-7d16-4670-99c9-a1c378b141aa",
+        "org": "acme",
+        "name": "widget",
+        "version": 1,
+    }
     theirs |= {"state": "draft", "visibility": "private", "contributor_id": "someone"}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -840,6 +845,7 @@ def test_a_digest_owned_by_someone_else_is_refused(tmp_path, monkeypatch, login)
     result = runner.invoke(app, ["push", str(tmp_path / "t")])
     assert result.exit_code == 1
     assert "another user" in result.output
+    assert "se task fork eaa8e795-7d16-4670-99c9-a1c378b141aa" in result.output
 
 
 def test_pack_stops_at_the_upload_limit(tmp_path, monkeypatch):

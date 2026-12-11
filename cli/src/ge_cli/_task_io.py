@@ -1,8 +1,11 @@
-"""Task discovery (`se task ls`) and checkout (`se task pull`) over the SE API."""
+"""Task discovery, checkout, and private forks over the SE API."""
 
 from __future__ import annotations
 
+import os
 import re
+import shlex
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -23,6 +26,7 @@ _LS_ITEM_FIELDS = (
     "provenance",
 )
 _DETAIL_FIELDS = ("task_id", "org", "name", "version")
+_FORK_FIELDS = (*_DETAIL_FIELDS, "visibility")
 
 
 def _expect_task_dict(
@@ -51,6 +55,27 @@ class PullResult:
     version: int
     destination: Path
     owned: bool
+
+
+@dataclass(frozen=True)
+class ForkDetails:
+    """The platform's acknowledgement of a created private fork."""
+
+    task_id: str
+    qualified_name: str
+    version: int
+    visibility: str
+
+
+@dataclass(frozen=True)
+class ForkResult:
+    """The created fork and its published local checkout."""
+
+    fork: ForkDetails
+    destination: Path
+
+
+_CHECK_FOR_FORK = "Check My tasks or run `se task ls --scope mine` before trying again."
 
 
 def _parse_task_ref(
@@ -176,6 +201,17 @@ def _resolve_org_name(
     raise _push.PushRefused(f"no visible version {version} of {org}/{name}")
 
 
+def _resolve_task_id(
+    login: _push.Login, client: httpx.Client, ref: str, *, version: int | None
+) -> str:
+    """Resolve a task reference to its immutable version UUID."""
+    task_uuid, org_name = _parse_task_ref(ref, version=version)
+    if task_uuid is not None:
+        return task_uuid
+    assert org_name is not None
+    return _resolve_org_name(login, client, *org_name, version=version)
+
+
 def list_tasks(
     login: _push.Login,
     client: httpx.Client,
@@ -218,12 +254,7 @@ def pull_task(
     version: int | None = None,
 ) -> PullResult:
     """Resolve `<ref>` to an exact task version and extract its archive safely."""
-    task_uuid, org_name = _parse_task_ref(ref, version=version)
-    if task_uuid is None:
-        assert org_name is not None
-        task_uuid = _resolve_org_name(
-            login, client, org_name[0], org_name[1], version=version
-        )
+    task_uuid = _resolve_task_id(login, client, ref, version=version)
     response = client.get(
         f"{login.url}/tasks/{quote(task_uuid, safe='')}", headers=login.headers
     )
@@ -260,3 +291,98 @@ def pull_task(
         destination=published,
         owned=owned,
     )
+
+
+def _raise_fork_refusal(response: httpx.Response) -> None:
+    """Describe a refused or unconfirmed fork write using the API detail."""
+    detail = _push._detail(response)
+    if response.is_server_error:
+        raise _push.PushRefused(
+            f"could not confirm the fork: {detail}. {_CHECK_FOR_FORK}"
+        )
+    hints = {
+        404: " Choose a visible version you can run.",
+        409: " Choose another version that can be forked.",
+    }
+    raise _push.PushRefused(
+        f"task fork refused: {detail}.{hints.get(response.status_code, '')}"
+    )
+
+
+def _fork_recovery(task_id: str, attempted: Path | None) -> str:
+    """Suggest a vacant path without requiring Windows shell quoting."""
+    command = f"se task pull {task_id}"
+    fallback = Path(task_id)
+    candidates = (fallback,) if os.name == "nt" else (attempted, fallback)
+    for path in candidates:
+        if path is None:
+            continue
+        try:
+            _task_archive.resolve_new_destination(path)
+        except (ValueError, OSError):
+            continue
+        return (
+            "Download the existing fork with this command\n"
+            f"{command} {shlex.quote(str(path))}"
+        )
+    return f"Choose a vacant path and pass it to `{command}` as the destination."
+
+
+def fork_task(
+    login: _push.Login,
+    client: httpx.Client,
+    ref: str,
+    destination: Path | None = None,
+    *,
+    version: int | None = None,
+    on_created: Callable[[ForkDetails], None] | None = None,
+) -> ForkResult:
+    """Create one private fork, report its identity, then check out its archive."""
+    target = (
+        _task_archive.resolve_new_destination(destination)
+        if destination is not None
+        else None
+    )
+    source_id = _resolve_task_id(login, client, ref, version=version)
+    try:
+        response = client.post(
+            f"{login.url}/forks",
+            headers=login.headers,
+            json={"task_ids": [source_id]},
+            follow_redirects=False,
+        )
+    except httpx.HTTPError as exc:
+        raise _push.PushRefused(
+            f"could not confirm the fork: {exc}. {_CHECK_FOR_FORK}"
+        ) from exc
+    if response.status_code != 201:
+        _raise_fork_refusal(response)
+
+    invalid = "platform acknowledged the fork without usable metadata"
+    try:
+        row = _expect_task_dict(response.json()["forks"][0], _FORK_FIELDS, invalid)
+        name = str(row["name"])
+        fork = ForkDetails(
+            task_id=str(UUID(str(row["task_id"]))),
+            qualified_name=f"{row['org']}/{name}",
+            version=int(row["version"]),
+            visibility=str(row["visibility"]),
+        )
+    except (IndexError, KeyError, TypeError, ValueError) as exc:
+        raise _push.PushRefused(f"{invalid}. {_CHECK_FOR_FORK}") from exc
+    if on_created is not None:
+        on_created(fork)
+
+    try:
+        if target is None:
+            target = Path.cwd() / _safe_leaf_dir(name)
+        published = _task_archive.pull_archive(
+            login, client, fork.task_id, target, expected_task_name=fork.qualified_name
+        )
+    except (httpx.HTTPError, ValueError, OSError) as exc:
+        raise _push.PushRefused(
+            f"fork {fork.qualified_name} v{fork.version} ({fork.task_id}) was created, "
+            f"but checkout failed: {exc}\n"
+            f"{_fork_recovery(fork.task_id, target)}"
+        ) from exc
+    return ForkResult(fork=fork, destination=published)

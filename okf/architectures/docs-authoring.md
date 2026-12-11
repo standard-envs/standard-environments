@@ -286,6 +286,9 @@ Its sign-in table names that file for Codex and a separate grok login for Grok, 
 load is shown after its reservation expires and that the owner or a queued run can start a new load.
 The CLI guide's Set up says `se` is not published and
 runs from a checkout with the Python `cli/pyproject.toml` declares.
+The CLI and Validate and push guides cover `se task fork` (STA-783), including exact
+source versions, the vacant checkout path, recovery after an acknowledged or
+uncertain write, and keeping the assigned identity when pushing private edits.
 The Run setup guide describes admin refresh of a harness release card, the startup sync and the single refresh on an admitted unknown pick. It also describes when a launch through a saved API key uses a
 stored OpenRouter price and when it refreshes the list before refusing. Tasks in
 one launch share the list for each key and still check that key for each task.
