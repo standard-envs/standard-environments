@@ -27,8 +27,8 @@ from ge_core.models.saved_key_routes import (
     saved_key_route,
 )
 
-# Pre-load the callbacks' LiteLLM module at collection so the one-time import is
-# not charged to the first record test's phase.
+# Pre-load Harbor's LiteLLM module at collection so the one-time import, which
+# `ge_callbacks` also needs, is not charged to the first record test's phase.
 with local_litellm_model_cost_map():
     import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
 
