@@ -284,7 +284,7 @@ The hook runs no repository-wide suite: it refuses the push with exit 2 when `GE
 
 The `lint` job also installs `mise.toml`'s Terraform pin (1.16.4, with
 `TERRAFORM=terraform` since its runner has no mise) and runs the mocked LiteLLM GCP
-module tests after a backend-free initialization; with tests paused, the `contracts-terraform` target
+module tests after a backend-free, `-lockfile=readonly` initialization (`init -backend=false -input=false -lockfile=readonly`, never writing lock files); with tests paused, the `contracts-terraform` target
 runs the same two commands through `mise.lock`'s Terraform (never PATH's) when the
 tree has that module, plus the merge-base freshness comparison. The dependency
 policy fails any `required_version` that differs from that pin. Those tests enforce the

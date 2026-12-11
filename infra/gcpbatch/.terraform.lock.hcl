@@ -5,7 +5,10 @@ provider "registry.terraform.io/hashicorp/google" {
   version     = "7.33.0"
   constraints = "7.33.0"
   hashes = [
+    "h1:AtuVYxtxBEHMS9o/9HR2bg9Z/Ta4MLckXhSOwX8PWFs=",
     "h1:Juvz+QyHaKLTVv/pVo6vnA9V5ZqiFgCJ4FpqGLNl3DY=",
+    "h1:WlBY8kcNdigkLEwc0D0SLvVMQfs51qvDBb7DWGzl14I=",
+    "h1:dhBC1+O26B2aGgLweoQrCZBPk7g9v733izTktDxM0RA=",
     "zh:10620bf55734d05701852dbbd55aa151860cbaf672001222c29ee93ec02d062e",
     "zh:1ca1a3829a1fdbbce17a540d2be63b1529e46debdb8dbf0057facc992110ff38",
     "zh:5f3a1b7b1feeafd4d4677b3936a1f6a66a02bf9844b6949e876ee64d0573a73a",

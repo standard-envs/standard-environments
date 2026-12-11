@@ -301,7 +301,7 @@ jobs:
           uv run ge-okf impact okf/ --policy okf/coverage-policy.json --base "$OKF_BASE"
       - name: Test LiteLLM GCP Terraform
         run: |
-          terraform -chdir=infra/litellm/gcp init -backend=false -input=false
+          terraform -chdir=infra/litellm/gcp init -backend=false -input=false -lockfile=readonly
           terraform -chdir=infra/litellm/gcp test -no-color
       - name: Static checks for selected surfaces
         if: needs.plan.outputs.lint_targets != ''

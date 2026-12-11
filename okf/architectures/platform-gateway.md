@@ -828,8 +828,10 @@ image digests against Artifact Registry, not the digest Docker reports locally
 after a cross-registry push.
 
 `versions.tf` pins `google` 7.33.0 and `random` 3.7.2, and the committed
-`.terraform.lock.hcl` carries the `h1` hashes for both `darwin_arm64` and
-`linux_amd64`, so `terraform init` on a Linux dev box leaves the tree clean.
+`.terraform.lock.hcl` carries `h1` hashes for the four platforms required by the
+Terraform contract ([pre-push reviews](../runbooks/pre-push-reviews.md)), so
+`init -lockfile=readonly` and `terraform test` leave the tree clean on both macOS
+and Linux.
 
 ## Catalog search and single-provider reads (ticket 169)
 

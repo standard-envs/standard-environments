@@ -1,0 +1,39 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agy/tf-lock-readonly-contracts"
+  at: "2026-12-09T13:30:36.238411Z"
+  kind: reread
+  status: pass
+  method: "Read the contracts-terraform paragraph against Makefile:52-59 and cli/tests/test_ci_gate.py; other sections not re-read."
+  details: "Added -lockfile=readonly to contracts-terraform init and documented the four-platform providers lock command for provider bumps."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "agy/tf-lock-readonly-contracts"
+  at: "2026-12-09T13:30:38.358857Z"
+  kind: reread
+  status: pass
+  method: "Read the CI Terraform paragraph against .github/workflows/ci.yml:302-305 and Makefile:52-59; other sections not re-read."
+  details: "Updated CI lint Terraform init description to note -lockfile=readonly."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agy/tf-lock-readonly-contracts"
+  at: "2026-12-09T13:30:40.526784Z"
+  kind: reread
+  status: pass
+  method: "Read lines 830-833 against infra/litellm/gcp/.terraform.lock.hcl and pre-push-reviews.md; other sections not re-read."
+  details: "Updated lockfile description to reference all four locked platforms via pre-push-reviews.md."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "agy/tf-lock-readonly-contracts"
+  at: "2026-12-09T13:30:42.676189Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for lock.hcl, lockfile, init -backend, and providers lock; line 282 already passes -lockfile=readonly, and adding platform h1 hashes to infra/cloud-sql-backups/.terraform.lock.hcl requires no prose change; rest of note not read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agy/tf-lock-readonly-contracts"
+  at: "2026-12-09T13:30:44.852896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for lock.hcl, lockfile, init -backend, and providers lock; zero matches, and adding platform h1 hashes to infra/control-plane/dev/.terraform.lock.hcl changes no prose; rest of notes not read."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "agy/tf-lock-readonly-contracts"
+  at: "2026-12-09T13:30:44.852896Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for lock.hcl, lockfile, init -backend, and providers lock; zero matches, and adding platform h1 hashes to infra/control-plane/dev/.terraform.lock.hcl changes no prose; rest of notes not read."

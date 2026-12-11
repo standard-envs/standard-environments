@@ -774,10 +774,16 @@ check Deploy's `terraform` job runs after the merge ([main VM runbook](main-vm.m
 problem it finds, such as a file read the selection below cannot follow, fails the push instead
 of Deploy; Deploy still runs it too. The tree's own script, called by relative path, judges
 each tree by that tree's rules, never by a newer Makefile's. The target
-then runs `init -backend=false` and `test` in each root `infra/terraform-roots.toml` names
+then runs `init -backend=false -input=false -lockfile=readonly` and `test -no-color` in each root `infra/terraform-roots.toml` names
 that holds a `.tftest.hcl` or `.tftest.json` file beside its `.tf` files or in `tests/`, in
 registry order, as `scripts/terraform_roots.py tested` lists them; a root whose `tests/` holds
 only fixtures is left out, because `terraform test` passes a root with no test file without running a test.
+Because the contract initializes with `-lockfile=readonly`, it never writes `.terraform.lock.hcl` files
+(and fails `terraform test` if the host platform's `h1:` hash is missing); a provider bump runs
+`terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 -platform=darwin_arm64`
+in the updated root so all four platforms stay checked in.
+<!-- Review finding (local) shown invalid: on linux_arm64 with a missing h1 hash, `init -lockfile=readonly`
+     warns and exits 0 (zh matches), and `terraform test` fails on the cached-package checksum mismatch. -->
 The independent Cloud SQL backup root (STA-359) is included for its mock
 provider plan tests even though it is exempt from Deploy; these tests
 neither contact GCP nor apply infrastructure.
