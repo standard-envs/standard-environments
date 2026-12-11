@@ -4,6 +4,16 @@ version = "0.1.0"
 description = "The `se` CLI: a thin wrapper over `harbor` that adds the ge profile, the validity gate, and platform I/O."
 readme = "README.md"
 requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Standard Environments" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+keywords = ["harbor", "evaluation", "tasks", "cli"]
 # Deliberately light. harbor and rewardkit are invoked as subprocesses, not
 # imported, so the CLI does not pin their dependency trees -- which is what
 # lets `se` wrap whatever harbor the contributor already has installed.
@@ -12,16 +22,25 @@ dependencies = [
     "httpx==0.28.1",
     # The contracts the CLI shares with the platform, so the gate the CLI runs on a
     # laptop is the one the worker runs (SPEC 3.4), with no ge-core (ADR-0030).
-    "ge-cli-core",
+    "ge-cli-core==0.1.0",
 ]
 
 [project.scripts]
 se = "ge_cli.main:app"
 ge = "ge_cli.main:app"
 
+[project.urls]
+Homepage = "https://standardenvs.com/"
+Documentation = "https://dev.standardenvs.com/docs/cli"
+Repository = "https://github.com/davidbzyk/general-environments"
+Issues = "https://github.com/davidbzyk/general-environments/issues"
+
 [build-system]
 requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "README.md", "LICENSE"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ge_cli"]

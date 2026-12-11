@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary"
-description: "se --help imports no package ge-cli-core alone lacks, such as Harbor or GCP, and se registry and se okf are offered only where their packages are installed; ge-cli depends on ge-cli-core and no longer on ge-core; the rest of the PyPI path waits on open decisions."
+description: "se --help imports no package ge-cli-core alone lacks, such as Harbor or GCP, and se registry and se okf are offered only where their packages are installed; ge-cli depends on ge-cli-core and no longer on ge-core; the distributions are prepared for PyPI using recommendations still open on STA-296."
 resource: "cli/src/ge_cli/main.py"
 tags:
   - adr
@@ -47,6 +47,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-784"
   - "https://linear.app/standard-environments/issue/STA-785"
   - "https://linear.app/standard-environments/issue/STA-802"
+  - "https://linear.app/standard-environments/issue/STA-789"
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
@@ -61,9 +62,9 @@ in [STA-793](https://linear.app/standard-environments/issue/STA-793), and the th
 [STA-787](https://linear.app/standard-environments/issue/STA-787). The provider registry
 moved in [STA-788](https://linear.app/standard-environments/issue/STA-788), and the CLI's cutover
 to `ge-cli-core` alone is [STA-802](https://linear.app/standard-environments/issue/STA-802). These moves
-follow the D1 recommendation. The remaining decisions are open on STA-296.
-[STA-784](https://linear.app/standard-environments/issue/STA-784) adds `se trace` as a base
-group under that boundary.
+follow the D1 recommendation. [STA-784](https://linear.app/standard-environments/issue/STA-784)
+adds `se trace` as a base group under that boundary. STA-789 prepares the distribution metadata
+on the D2–D5 recommendations; those decisions and publishing remain open on STA-296.
 
 ## Context
 
@@ -192,6 +193,13 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     always fails its Harbor check. The fork prints upstream's version, so only the declared
     fork commit, which a checkout still checks, can tell them apart.
   - `se task init` without Harbor in its own Python environment says to install that release.
+- **Distribution preparation (STA-789).** Both packages declare Apache-2.0 using an SPDX
+  expression, include the license and readme in their source distributions, and omit tests and
+  examples. `ge-cli` pins the matching `ge-cli-core` release and its third-party dependencies.
+  This implements the D3 recommendation while the licence decision remains open. D4 recommends
+  retaining source comments; D5 recommends the metadata invariant test. The D2 recommendation
+  is an optional Harbor extra once the upstream release is old enough. There is no extra yet:
+  Harbor 0.28.0 was published on 2026-12-03 and reaches the 14-day cutoff on 2026-12-17.
 
 ## Planned, not decided
 
@@ -202,7 +210,8 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
   a module stays and gives some symbols away. The alternative is a re-export at every old path.
 - **D2, Harbor.** How a PyPI user gets Harbor: an optional extra pinned to upstream Harbor once
   it is 14 days old, or the fork published.
-- **D3, licence.** The licence for the published packages.
+- **D3, licence.** Apache-2.0 is the recommendation used in the prepared distributions;
+  the licence for publication remains open.
 - **D6, names and publishing.** The package names and Trusted Publishing on TestPyPI and then
   PyPI, released on a tag.
 
