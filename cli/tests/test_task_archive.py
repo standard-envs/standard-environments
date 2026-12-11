@@ -189,6 +189,14 @@ def test_pull_archive_refuses_unsafe_members_and_cleans_staging(
             ("collide/child.txt", b"child", tarfile.REGTYPE, 0o644, ""),
             ("collide", b"file", tarfile.REGTYPE, 0o644, ""),
         ],
+        [
+            ("foo/a.txt", b"a", tarfile.REGTYPE, 0o644, ""),
+            ("FOO/b.txt", b"b", tarfile.REGTYPE, 0o644, ""),
+        ],
+        [
+            ("foo/a.txt", b"a", tarfile.REGTYPE, 0o644, ""),
+            ("FOO", b"", tarfile.DIRTYPE, 0o755, ""),
+        ],
     ],
 )
 def test_pull_archive_refuses_duplicates_and_path_conflicts(
@@ -338,3 +346,23 @@ def test_publish_no_clobber_uses_os_rename_on_windows(
     dest.mkdir()
     with pytest.raises(_push.PushRefused, match="exists"):
         _task_archive._publish_no_clobber(src, dest, dest)
+
+
+def test_pull_archive_allows_exact_repeated_directory_ancestors(
+    tmp_path: Path,
+) -> None:
+    """Multiple files sharing the exact same ancestor spelling extract cleanly."""
+    payload = _valid_archive(
+        [
+            ("shared/one.txt", b"1", tarfile.REGTYPE, 0o644, ""),
+            ("shared", b"", tarfile.DIRTYPE, 0o755, ""),
+            ("shared/two.txt", b"2", tarfile.REGTYPE, 0o644, ""),
+        ]
+    )
+    dest = tmp_path / "widget"
+    with _client(payload) as client:
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert (dest / "shared" / "one.txt").read_bytes() == b"1"
+    assert (dest / "shared" / "two.txt").read_bytes() == b"2"

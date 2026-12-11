@@ -95,8 +95,7 @@ def _extract_archive(archive_path: Path, content_dir: Path) -> None:
     seen_exact: set[str] = set()
     seen_folded: set[str] = set()
     files_folded: set[str] = set()
-    dirs_folded: set[str] = set()
-    implicit_dirs_folded: set[str] = set()
+    dir_canonical_by_folded: dict[str, str] = {}
     explicit_dirs: list[Path] = []
     try:
         with (
@@ -127,22 +126,39 @@ def _extract_archive(archive_path: Path, content_dir: Path) -> None:
                             f"conflicting duplicate archive path: {canonical!r}"
                         )
                     ancestors = [
-                        unicodedata.normalize("NFC", str(parent)).casefold()
+                        (
+                            str(parent),
+                            unicodedata.normalize("NFC", str(parent)).casefold(),
+                        )
                         for parent in posix.parents
                         if str(parent) != "."
                     ]
-                    if any(anc in files_folded for anc in ancestors):
-                        raise _push.PushRefused(
-                            f"archive path collides with regular file: {canonical!r}"
-                        )
-                    implicit_dirs_folded.update(ancestors)
+                    for anc_canonical, anc_folded in ancestors:
+                        if anc_folded in files_folded:
+                            raise _push.PushRefused(
+                                f"archive path collides with regular file: "
+                                f"{canonical!r}"
+                            )
+                        prev = dir_canonical_by_folded.get(anc_folded)
+                        if prev is not None and prev != anc_canonical:
+                            raise _push.PushRefused(
+                                f"conflicting directory alias: "
+                                f"{anc_canonical!r} vs {prev!r}"
+                            )
+                        dir_canonical_by_folded[anc_folded] = anc_canonical
                     target = content_dir / posix
                     if is_dir:
-                        dirs_folded.add(folded)
+                        prev = dir_canonical_by_folded.get(folded)
+                        if prev is not None and prev != canonical:
+                            raise _push.PushRefused(
+                                f"conflicting directory alias: {canonical!r} vs "
+                                f"{prev!r}"
+                            )
+                        dir_canonical_by_folded[folded] = canonical
                         _mkdir_parents(content_dir, posix)
                         explicit_dirs.append(target)
                     else:
-                        if folded in dirs_folded or folded in implicit_dirs_folded:
+                        if folded in dir_canonical_by_folded:
                             raise _push.PushRefused(
                                 f"archive file collides with directory: {canonical!r}"
                             )

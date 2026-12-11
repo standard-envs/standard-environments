@@ -132,7 +132,8 @@ def test_task_pull_resolves_historical_version_and_prints_fork_hint(
     assert "acme/demo" in result.output and "v2" in result.output
     assert TASK_UUID in result.output
     assert str(dest) in result.output
-    assert "se task fork acme/demo" in result.output
+    assert f"https://ge.test/tasks/{TASK_UUID}" in result.output
+    assert "se task fork" not in result.output
     assert (dest / "assets" / "data.bin").read_bytes() == b"\x00\x01\xff"
     assert stat.S_IMODE((dest / "solution" / "solve.sh").stat().st_mode) == 0o755
 
@@ -175,7 +176,7 @@ def test_task_pull_by_uuid_skips_versions_and_uses_default_leaf_destination(
     assert result.exit_code == 0, result.output
     assert not any("/versions" in p for p in paths)
     assert (tmp_path / "my-task" / "task.toml").is_file()
-    assert "se task fork" not in result.output
+    assert "fork it" not in result.output
 
 
 def test_task_pull_refuses_uuid_with_version_and_bad_refs(

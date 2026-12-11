@@ -433,8 +433,8 @@ def task_pull(
     if not pulled.owned:
         typer.echo(
             f"Note: {pulled.qualified_name} belongs to another author; "
-            f"to edit and push your own version, run "
-            f"`{COMMAND} task fork {pulled.qualified_name}` first."
+            f"fork it on the task page ({login.task_link(pulled.task_id)}) "
+            "and pull your fork before editing and pushing."
         )
 
 
