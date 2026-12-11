@@ -474,6 +474,17 @@ export function useZeroApiKeys(enabled: boolean): ZeroApiKey[] | { zeroReadRevok
   return useZeroRows<ZeroApiKey>("apiKeys", openApiKeys, pickApiKey, enabled, { emptyIsAnswer: true, read: "apiKeys.own" });
 }
 
+/** The token owner's durable call-record deletion status. */
+export type ZeroGatewayCallDeletion = { userId: string; pending: boolean; generation: number };
+/** Open only the token owner's request. */
+const openGatewayCallDeletion = (zero: Zero<Schema>) => zero.materialize(queries.gatewayCallDeletions.own({}), { ttl: 60 }) as FileView;
+/** The status row as published. */
+const pickGatewayCallDeletion = (row: ZeroGatewayCallDeletion): ZeroGatewayCallDeletion => row;
+/** Read the caller's request, including a complete empty answer, with REST fallback on disconnect. */
+export function useZeroGatewayCallDeletion(userId: string): ZeroGatewayCallDeletion[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows(userId, openGatewayCallDeletion, pickGatewayCallDeletion, !!userId, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "gatewayCallDeletions.own" });
+}
+
 /** One named member of an org, with the published account name and role the page shows. */
 export type ZeroOrgMember = { org: string; userId: string; role: string; user?: { displayName?: string | null } | null };
 /** One fresh GitHub App grant on an installation: a GitHub-only member, or a login the viewer may link. */

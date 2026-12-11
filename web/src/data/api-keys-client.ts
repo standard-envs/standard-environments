@@ -131,3 +131,20 @@ export async function saveRecordGatewayCalls(record: boolean): Promise<boolean> 
   });
   return gatewayCallsSchema.parse(payload).record;
 }
+
+/** The exact durable request generation; null means the caller has never requested deletion. */
+const gatewayCallDeletionSchema = z.union([
+  z.object({ requested: z.literal(false), pending: z.literal(false), generation: z.null() }),
+  z.object({ requested: z.literal(true), pending: z.boolean(), generation: z.number().int() }),
+]);
+export type GatewayCallDeletionStatus = z.infer<typeof gatewayCallDeletionSchema>;
+
+/** Read the caller's latest durable call-record deletion request. */
+export async function fetchGatewayCallDeletion(signal?: AbortSignal): Promise<GatewayCallDeletionStatus> {
+  return gatewayCallDeletionSchema.parse(await settingsRequest("/gateway-calls/deletion", { signal }));
+}
+
+/** Ask to delete saved records through now, returning the generation committed by this request. */
+export async function requestGatewayCallDeletion(): Promise<GatewayCallDeletionStatus> {
+  return gatewayCallDeletionSchema.parse(await settingsRequest("/gateway-calls/deletion", { method: "POST" }));
+}

@@ -13,15 +13,16 @@ from ge_api.db.tables.gateway_routes import GatewayCallDeletion
 
 async def request_call_deletion(
     session: AsyncSession, user_id: str, cutoff: datetime
-) -> None:
-    """Ask to remove records through the cutoff without undoing an account deletion."""
+) -> int:
+    """Return the removal request's generation without undoing a tombstone."""
     statement = insert(GatewayCallDeletion).values(user_id=user_id, cutoff=cutoff)
-    await session.execute(
+    result = await session.execute(
         statement.on_conflict_do_update(
             index_elements=[GatewayCallDeletion.user_id],
             set_={
                 "cutoff": sa.func.greatest(GatewayCallDeletion.cutoff, cutoff),
                 "pending": True,
             },
-        )
+        ).returning(GatewayCallDeletion.generation)
     )
+    return int(result.scalar_one())

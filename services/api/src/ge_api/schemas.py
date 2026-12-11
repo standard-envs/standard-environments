@@ -2431,10 +2431,11 @@ class GatewayCallsSetting(BaseModel):
 
 
 class GatewayCallDeletionStatus(BaseModel):
-    """Whether the caller asked to delete records and that work still waits."""
+    """The caller's deletion status and generation, null before the first request."""
 
     requested: bool
     pending: bool
+    generation: int | None
 
 
 class GatewayCallRecordRead(ORMModel):

@@ -556,6 +556,7 @@ writes send neither subject.
 | `trace_folder` | trace folder id | the REST read from `REST_READS` (2026-12-04, STA-284): `readable_trace_folders`, the trace routes' owner-or-sharee rule, with admins and devs refused. Sent by `notify_trace_folder` when the owner creates, renames, shares, unshares or deletes the folder or deletes a group in it. No code adds a group or moves its status yet; the upload finalize route and the conversion worker that will must send it. See `trace-data.md` |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
+| `gateway_call_deletion` | user id | that user: changes to their call-record deletion status, including completion or requeue, when the Settings page falls back from Zero |
 | `credentials`, `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages; `useRepoImports` subscribes to `repo_imports` only on REST fallback while Zero streams live progress (`okf/architectures/zero-display-sync.md`); since 2026-11-21 no web page subscribes to `skill2env`, which the API still sends |
 | `gateway_calls` | user id | that user alone (`self` kind, no admin bypass; STA-774 / ADR-0029): statement-level `AFTER INSERT`, `AFTER UPDATE` and `AFTER DELETE` triggers on `gateway_call_records` (`20261211_gateway_call_records_live`) send `gateway_calls:<user_id>` once per affected owner per statement so live tailing clients re-read `GET /settings/gateway-calls/records` without polling |
 | `trace_folders` | user id | that user: a trace folder of theirs created, renamed, deleted, shared to them or unshared from them (2026-12-04, STA-284), queued with `trace_folder` by `notify_trace_folder` for the owner and every sharee |
@@ -569,6 +570,11 @@ writes send neither subject.
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, a dataset's rounds header was built or deleted, or a held score mark was written on that header (a public job scored in a run still going); `notify_leaderboard_pages` also sends a dataset's subject when a name, analysis link, effort level or round id its leaderboard reads changed |
 | `comparison_definition` | owner UUID, optionally followed by recipient account | the public dataset form uses `open_id`. The recipient form uses the same exact account check as `user:<id>`. |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+`20261210_live_gateway_call_deletion` notifies the row's owner on insert/delete and when
+its generation changes on update. GET and POST expose that generation, so the Settings page
+can keep a newer answer even when a REST response races the worker or replica. The subject
+carries no record data and follows the same `self` rule as `user_runs`.
 
 `20261127_live_lane_readiness` sends `lane_readiness:<deployment>` at commit from
 `runner_preparation_policies` and `runner_contract_checks`. A check sends the notice when

@@ -159,6 +159,8 @@ Incidental clicks on the workspace
 wrapper do not select a target. A control that opens a guide itself carries `data-docs-opens-guide`,
 and following skips its clicks and focus, so the guide it selects is not replaced by the target around it;
 the Credentials row's "How to call models" button and the API keys "How to use a key" button carry it.
+The API keys deletion control registers `settings-api-keys-call-records-deletion` on
+`/settings?section=api-keys`; following selects its passage and revealing focuses the control region without submitting a deletion.
 A reveal may open a safe list route and wait
 for its visible control; hidden controls remain pending until they become visible. Run
 setup falls back to Evaluations (`/tasks`), including from the benchmark builder, and the

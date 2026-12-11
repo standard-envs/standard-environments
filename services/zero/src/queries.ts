@@ -276,7 +276,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
-  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'repoSources.imports': repoImportsArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
+  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'gatewayCallDeletions.own': viewerArgs, 'repoSources.own': viewerArgs, 'repoSources.imports': repoImportsArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
   'billingOrganizations.usable': viewerArgs, 'billingOrganizations.detail': billingOrganizationArgs, 'billingOrganizations.received': viewerArgs,
   'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
   'agentVerdicts.list': agentVerdictArgs, 'agentPickCards.own': viewerArgs,
@@ -778,6 +778,10 @@ export const queries = defineQueries({
     generation: defineQuery(viewerArgs, ({ctx}) => zql.scrubOwners.where('userId', ctx.userId).one()),
     // The viewer's own profile row and call-record switch; the account is the token's, never one a client names.
     profile: defineQuery(viewerArgs, ({ctx}) => zql.accountProfile.where('userId', ctx.userId).one()),
+  },
+  gatewayCallDeletions: {
+    // The token account's request; an empty list means that owner never asked.
+    own: defineQuery(viewerArgs, ({ctx}) => zql.gatewayCallDeletions.where('userId', ctx.userId)),
   },
   apiKeys: {
     // The viewer's own keys, newest first as REST lists them; the hash and salt are in no published column.

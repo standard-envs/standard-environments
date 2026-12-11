@@ -233,6 +233,21 @@ def test_the_guide_keeps_calls_only_while_recording_is_on() -> None:
     assert "Stop recording" in _prose([_block("settings-api-keys-call-records-switch")])
 
 
+def test_the_call_records_guide_describes_the_deletion_action() -> None:
+    """The guide explains confirmation, live status and unchanged retention."""
+    deletion = _prose([_block("settings-api-keys-call-records-deletion")])
+    for phrase in (
+        "Delete saved call records",
+        "confirm",
+        "pending",
+        "without reloading",
+        "error",
+        "seven days",
+        "No automatic retention period is set by default",
+    ):
+        assert phrase in deletion
+
+
 def test_the_guide_names_no_key_prefix() -> None:
     """A deployment sets its own key prefix, so the guide leaves the default out."""
     section = _section("settings-api-keys-call-models")

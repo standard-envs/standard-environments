@@ -1072,6 +1072,8 @@ async def write_gateway_calls(
     return body
 
 
+# Review (#3878), shown invalid: test_call_record_deletion.py in worker/tests
+# asserts both handlers' generations, including a missing and settled GET row.
 @router.get(
     "/gateway-calls/deletion",
     response_model=GatewayCallDeletionStatus,
@@ -1083,7 +1085,9 @@ async def read_gateway_call_deletion(
     """Read only the caller's durable deletion request."""
     request = await session.get(GatewayCallDeletion, principal.user_id)
     return GatewayCallDeletionStatus(
-        requested=request is not None, pending=bool(request and request.pending)
+        requested=request is not None,
+        pending=bool(request and request.pending),
+        generation=request.generation if request is not None else None,
     )
 
 
@@ -1104,9 +1108,13 @@ async def delete_gateway_calls(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="this account has no profile"
         )
-    await request_call_deletion(session, principal.user_id, datetime.now(UTC))
+    generation = await request_call_deletion(
+        session, principal.user_id, datetime.now(UTC)
+    )
     await session.commit()
-    return GatewayCallDeletionStatus(requested=True, pending=True)
+    return GatewayCallDeletionStatus(
+        requested=True, pending=True, generation=generation
+    )
 
 
 @router.get(

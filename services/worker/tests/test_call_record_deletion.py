@@ -311,14 +311,17 @@ async def test_request_deletion_is_durable_and_cannot_hide_an_account_tombstone(
     from ge_api.services.gateway_call_deletion import request_call_deletion
 
     session = Mock()
-    session.execute = AsyncMock()
-    await request_call_deletion(session, "owner", NOW)
+    output = Mock()
+    output.scalar_one.return_value = 7
+    session.execute = AsyncMock(return_value=output)
+    assert await request_call_deletion(session, "owner", NOW) == 7
     statement = str(session.execute.await_args.args[0]).lower()
     assert "insert into gateway_call_deletions" in statement
     assert "on conflict" in statement
     assert "pending" in statement
     assert "account_deleted =" not in statement
     assert "cutoff = greatest(gateway_call_deletions.cutoff, " in statement
+    assert "returning gateway_call_deletions.generation" in statement
 
 
 async def test_missing_bucket_keeps_the_request_pending() -> None:
@@ -383,7 +386,7 @@ async def test_request_endpoint_records_caller_and_returns_pending(
 
     from ge_api.routers import settings
 
-    saved = AsyncMock()
+    saved = AsyncMock(return_value=7)
     monkeypatch.setattr(settings, "request_call_deletion", saved)
     session = Mock()
     session.scalar = AsyncMock(return_value="owner")
@@ -391,7 +394,9 @@ async def test_request_endpoint_records_caller_and_returns_pending(
     result = await settings.delete_gateway_calls(
         SimpleNamespace(user_id="owner"), session
     )
+    assert result.requested is True
     assert result.pending is True
+    assert result.generation == 7
     assert saved.await_args.args[:2] == (session, "owner")
     session.commit.assert_awaited_once()
 
@@ -406,10 +411,16 @@ async def test_status_endpoint_shows_pending_until_worker_finishes() -> None:
     from ge_api.routers.settings import read_gateway_call_deletion
 
     session = Mock()
-    session.get = AsyncMock(return_value=SimpleNamespace(pending=True))
+    session.get = AsyncMock(return_value=SimpleNamespace(pending=True, generation=0))
     result = await read_gateway_call_deletion(SimpleNamespace(user_id="owner"), session)
-    assert result.pending is True
+    assert (result.requested, result.pending, result.generation) == (True, True, 0)
     session.get.assert_awaited_once_with(GatewayCallDeletion, "owner")
+    session.get.return_value = SimpleNamespace(pending=False, generation=1)
+    result = await read_gateway_call_deletion(SimpleNamespace(user_id="owner"), session)
+    assert (result.requested, result.pending, result.generation) == (True, False, 1)
+    session.get.return_value = None
+    result = await read_gateway_call_deletion(SimpleNamespace(user_id="owner"), session)
+    assert (result.requested, result.pending, result.generation) == (False, False, None)
 
 
 def test_index_insert_also_guards_a_users_deletion_cutoff() -> None:
