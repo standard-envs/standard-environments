@@ -39,6 +39,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-787"
   - "https://linear.app/standard-environments/issue/STA-788"
   - "https://linear.app/standard-environments/issue/STA-784"
+  - "https://linear.app/standard-environments/issue/STA-785"
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
@@ -146,6 +147,13 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
 - **Live gateway tracing.** `se trace` is a base group, registered in `main.py` on every
   install. Each command imports `ge_cli._gateway_trace` in its body. That module imports
   `httpx` and `ge_cli._push` only, so `se --help` still loads neither Harbor nor GCP.
+  [STA-785](https://linear.app/standard-environments/issue/STA-785) adds `se trace env`,
+  `exec` and `trial` to that module. `env` and `exec` read the caller's saved key from
+  `GET /settings/credentials` and keep the platform's `<your SE key>` placeholder, or the
+  stored key in the child's environment only. `trial` follows `GET /trials/{id}/stream`
+  and resumes with `Last-Event-ID`. They copy three values the module cannot import: the
+  reasoning levels, the model-segment pattern and the key placeholder. A test pins each
+  to its owner (`ge-core`, the gateway runtime and the API), so a change there fails it.
 
 ## Planned, not decided
 

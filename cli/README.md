@@ -29,6 +29,9 @@ commands also use Harbor.
 | `se trace sessions` | List your calls grouped by key and session | — |
 | `se trace recording [status\|on\|off]` | Show or change whether your calls are recorded | — |
 | `se trace delete [--status\|--yes]` | Delete your saved gateway call records | — |
+| `se trace env --saved-key <name> [--model <id>] [--effort <level>] [--session <id>] [--reveal-key]` | Print the shell lines that route a tool through a saved key, with a placeholder for your SE key | — |
+| `se trace exec --saved-key <name> [--model <id>] [--effort <level>] [--session <id>] -- <cmd>...` | Run a command with those variables and your SE key set, and exit with its status | — |
+| `se trace trial <trial_id> [--json]` | Follow a hosted trial's steps as they happen; exit 0 on complete, 1 otherwise | — |
 | `se push <dir>...` | Upload Harbor's publishable files of task dirs, or folders of them, to your private My tasks; refuses symlinks and credential-shaped content, including inside shipped archives | — |
 | `se push --allow <glob> <dir>...` | Ship reported paths you checked hold no real credential (a repo's test fixtures); each one is printed | — |
 | `se push --repo <github-url> <dir>...` | Once a task has uploaded, say whether that GitHub repository is connected in Settings > Repositories, which lets Import evals refresh the tasks from its newest commit; it never connects one itself | — |
@@ -96,6 +99,22 @@ cursor. `--json` prints one JSON object per line.
 Recording is on until `se trace recording off`. `se trace live` warns when it
 is off. `se trace delete --yes` removes the records kept up to that request;
 `--status` shows whether one is pending.
+
+`se trace env` and `se trace exec` send a tool's calls through one of your saved
+keys, so `se trace live` can show them. `--saved-key` names a live saved API key
+the gateway serves; a missing, revoked, expired or unserved key is refused with
+the reason. `--model` and `--effort` (`none`, `minimal`, `low`, `medium`,
+`high`, `xhigh` or `max`) pin a model and a reasoning level in the route, ahead
+of any `/v1`. `env` prints `export` lines with `<your SE key>` in place of the
+key; `--reveal-key` prints the stored key instead. `exec` sets the key in the
+child's environment only, warns on stderr when recording is off, and exits with
+the child's status. `--session <id>` prints the `Session-Id` header a custom tool
+must send, because an environment variable cannot set a header.
+
+`se trace trial <trial_id>` follows a hosted trial's steps from its live stream
+and reconnects from the last step it printed after a dropped connection. It exits
+0 when the trial completes and 1 when it fails, is cancelled or has no live
+preview; `--json` prints each event as one JSON object per line.
 
 ## The validity gate
 

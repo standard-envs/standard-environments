@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import email.utils
 import json
+import os
 import re
+import shlex
+import subprocess
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, TextIO
+from urllib.parse import quote
 
 import httpx
 
@@ -30,6 +34,14 @@ _STREAM_TIMEOUT = httpx.Timeout(30.0, read=45.0)
 _TRANSIENT = frozenset({408, 429, 500, 502, 503, 504})
 _DURATION = re.compile(r"^(\d+)([smhd])$")
 _DURATION_UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+#: Levels `/k/<name>/[<model>/]<level>` may end in; a test pins them to ge-core's.
+REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+#: One segment of a model name the gateway routes; a test pins it to the runtime's.
+MODEL_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]*")
+#: What the platform writes where the SE key goes; a test pins it to the API's.
+KEY_PLACEHOLDER = "<your SE key>"
+#: The event that ends a trial stream, with the exit status it gives the command.
+_TRIAL_ENDS = {"complete": 0, "failed": 1, "cancelled": 1, "unsupported": 1}
 
 
 class TraceRefused(PushRefused):
@@ -283,6 +295,169 @@ def render_session(row: dict, *, as_json: bool) -> str:
         f"{'' if cost is None else f'${cost:.4f}'}  "
         f"{row.get('started_at') or '-'} -> {row.get('ended_at') or '-'}"
     )
+
+
+def resolve_gateway_env(
+    login: Login,
+    client: httpx.Client,
+    name: str,
+    *,
+    model: str | None = None,
+    effort: str | None = None,
+) -> dict[str, str]:
+    """A live saved key's gateway variables, routed to *model* and *effort*."""
+    route = _route(model, effort)
+    rows = _get(login, client, "/settings/credentials", {"include_revoked": "true"})
+    named = [row for row in rows if row["label"] == name]
+    found = next((row for row in named if row["gateway_env"]), None)
+    if found is None:
+        raise TraceRefused(_unroutable(name, named))
+    here = re.compile(rf"/k/{re.escape(name)}(?=/|$)")
+    return {
+        variable: here.sub(lambda match: match.group(0) + route, value)
+        for variable, value in found["gateway_env"].items()
+    }
+
+
+def with_key(env: dict[str, str], key: str) -> dict[str, str]:
+    """*env* with *key* where the platform wrote its placeholder."""
+    return {
+        name: key if value == KEY_PLACEHOLDER else value for name, value in env.items()
+    }
+
+
+def export_lines(env: dict[str, str], session: str | None = None) -> list[str]:
+    """A shell's `export` line per variable, then the session hint as a comment."""
+    lines = [f"export {name}={shlex.quote(value)}" for name, value in env.items()]
+    return [*lines, f"# {session_hint(session)}"] if session else lines
+
+
+def session_hint(session: str) -> str:
+    """The header a custom tool sends so its calls group into *session*."""
+    if not session.isprintable():
+        raise TraceRefused("--session: use printable characters only")
+    return f"send the header {shlex.quote(f'Session-Id: {session}')} on each call"
+
+
+def exec_env(
+    login: Login,
+    client: httpx.Client,
+    name: str,
+    *,
+    model: str | None,
+    effort: str | None,
+    session: str | None,
+    sink: TextIO,
+) -> dict[str, str]:
+    """A child's gateway variables with the stored key; notices go to *sink*."""
+    hint = session_hint(session) if session else None
+    env = with_key(
+        resolve_gateway_env(login, client, name, model=model, effort=effort), login.key
+    )
+    if hint:
+        print(hint, file=sink)
+    if not recording_status(login, client):
+        _warn(sink)
+    return env
+
+
+def run_child(command: list[str], env: dict[str, str]) -> int:
+    """Run *command* with *env* added to this process's, and return its exit status."""
+    try:
+        code = subprocess.run(
+            command, env={**os.environ, **env}, check=False
+        ).returncode
+    except OSError as exc:
+        raise TraceRefused(f"{command[0]}: {exc.strerror}") from exc
+    return code if code >= 0 else 128 - code
+
+
+def stream_trial(
+    login: Login,
+    client: httpx.Client,
+    trial_id: str,
+    emit: Callable[[str, dict], None],
+) -> int:
+    """Pass each frame of a trial's live stream to *emit*; return the exit status."""
+    url = f"{login.url}/trials/{quote(trial_id, safe='')}/stream"
+    cursor, wait = 0, _BACKOFF_START
+    while True:
+        headers = {
+            **login.headers,
+            **({"Last-Event-ID": str(cursor)} if cursor else {}),
+        }
+        try:
+            with client.stream(
+                "GET", url, headers=headers, timeout=_STREAM_TIMEOUT
+            ) as response:
+                _refuse(response)
+                for event, data in iter_sse_events(response.iter_lines()):
+                    wait = _BACKOFF_START
+                    body = _frame_body(data)
+                    emit(event, body)
+                    if event in _TRIAL_ENDS:
+                        return _TRIAL_ENDS[event]
+                    if event == "reset":
+                        cursor = 0
+                    elif event == "step" and isinstance(body.get("step_id"), int):
+                        cursor = body["step_id"]
+        except httpx.HTTPError:
+            pass
+        # polling-allowed: retry stream_trial failure-only SSE reconnect backoff
+        time.sleep(wait)
+        wait = min(wait * 2, _BACKOFF_MAX)
+
+
+def render_trial_event(event: str, body: dict, *, as_json: bool) -> str:
+    """One trial stream frame as NDJSON, or a line (a step may take several)."""
+    if as_json:
+        return json.dumps({"event": event, "data": body}, separators=(",", ":"))
+    if event == "step":
+        calls = [
+            f"  tool: {call.get('function_name')}"
+            for call in body.get("tool_calls") or []
+        ]
+        source, message = body.get("source") or "-", body.get("message") or ""
+        head = f"step {body.get('step_id')} {source}: {message}"
+        return "\n".join([head, *calls])
+    if event == "state":
+        return f"state {body.get('state')}"
+    if event == "reset":
+        return f"reset: {body.get('reason')}"
+    return f"{event}: {body['detail']}" if body.get("detail") else event
+
+
+def _route(model: str | None, effort: str | None) -> str:
+    """The `/<model>/<level>` URL part, refusing a name the gateway would not parse."""
+    if effort is not None and effort not in REASONING_LEVELS:
+        raise TraceRefused(
+            f"--effort {effort}: say one of {', '.join(REASONING_LEVELS)}"
+        )
+    segments = model.split("/") if model else []
+    if not all(MODEL_SEGMENT.fullmatch(segment) for segment in segments) or (
+        effort is None and segments and segments[-1] in REASONING_LEVELS
+    ):
+        raise TraceRefused(f"--model {model}: not a name the gateway routes")
+    return "".join(f"/{part}" for part in [*segments, *([effort] if effort else [])])
+
+
+def _unroutable(name: str, named: list[dict]) -> str:
+    """Why saved key *name* has no gateway variables, from the rows it names."""
+    if not named:
+        return f"no saved key named {name!r}"
+    return named[0]["unusable_reason"] or (
+        f"saved key {name!r} has no gateway route: its provider has none, "
+        "or this platform has no gateway"
+    )
+
+
+def _frame_body(data: str) -> dict:
+    """A frame's JSON object, or an empty one when the frame carries none."""
+    try:
+        parsed = json.loads(data)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _follow(

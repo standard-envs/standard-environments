@@ -1190,6 +1190,114 @@ def trace_delete(
     _traced(run)
 
 
+_SAVED_KEY = typer.Option(..., "--saved-key", help="The saved key to route through.")
+_ROUTE_MODEL = typer.Option(None, "--model", help="Pin this model in the route.")
+_ROUTE_EFFORT = typer.Option(None, "--effort", help="Pin a reasoning level.")
+_ROUTE_SESSION = typer.Option(None, "--session", help="Session id for custom tools.")
+
+
+def _trace_login() -> _push.Login:
+    """The stored login, or exit 2 telling the caller to run `se auth`."""
+    try:
+        return _push.load_login()
+    except _push.PushRefused as exc:
+        _trace_error(exc)
+        raise
+
+
+@trace_app.command("env")
+def trace_env(
+    saved_key: str = _SAVED_KEY,
+    model: str | None = _ROUTE_MODEL,
+    effort: str | None = _ROUTE_EFFORT,
+    session: str | None = _ROUTE_SESSION,
+    reveal_key: bool = typer.Option(
+        False, "--reveal-key", help="Print your SE key, not a placeholder."
+    ),
+) -> None:
+    """Print the shell lines that route a tool through a saved key."""
+    from ge_cli import _gateway_trace
+
+    login = _trace_login()
+
+    def run(http: httpx.Client) -> None:
+        """Resolve the saved key's variables and print them."""
+        env = _gateway_trace.resolve_gateway_env(
+            login, http, saved_key, model=model, effort=effort
+        )
+        if reveal_key:
+            env = _gateway_trace.with_key(env, login.key)
+        for line in _gateway_trace.export_lines(env, session):
+            typer.echo(line)
+
+    _traced(login, run)
+
+
+@trace_app.command("exec")
+def trace_exec(
+    saved_key: str = _SAVED_KEY,
+    model: str | None = _ROUTE_MODEL,
+    effort: str | None = _ROUTE_EFFORT,
+    session: str | None = _ROUTE_SESSION,
+    command: list[str] = typer.Argument(None, help="The command to run, after `--`."),
+) -> None:
+    """Run a command with a saved key's gateway variables and your SE key set."""
+    from ge_cli import _gateway_trace
+
+    if not command:
+        _trace_error(_gateway_trace.TraceRefused("give a command to run after `--`"))
+    login = _trace_login()
+    env: dict[str, str] = {}
+
+    def run(http: httpx.Client) -> None:
+        """Resolve the child's variables, warning when calls would go unrecorded."""
+        env.update(
+            _gateway_trace.exec_env(
+                login,
+                http,
+                saved_key,
+                model=model,
+                effort=effort,
+                session=session,
+                sink=typer.get_text_stream("stderr"),
+            )
+        )
+
+    _traced(login, run)
+    try:
+        status = _gateway_trace.run_child(command, env)
+    except _gateway_trace.TraceRefused as exc:
+        _trace_error(exc)
+    raise typer.Exit(code=status)
+
+
+@trace_app.command("trial")
+def trace_trial(
+    trial_id: str = typer.Argument(..., help="The trial to follow."),
+    as_json: bool = _JSON,
+) -> None:
+    """Follow a hosted trial's steps as they happen; exit 1 unless it completes."""
+    from ge_cli import _gateway_trace
+
+    login = _trace_login()
+    status = 0
+
+    def run(http: httpx.Client) -> None:
+        """Print each frame of the trial's stream until it closes."""
+        nonlocal status
+        status = _gateway_trace.stream_trial(
+            login,
+            http,
+            trial_id,
+            lambda event, body: typer.echo(
+                _gateway_trace.render_trial_event(event, body, as_json=as_json)
+            ),
+        )
+
+    _traced(login, run)
+    raise typer.Exit(code=status)
+
+
 @traces_app.command("push")
 def traces_push(
     paths: list[Path] = typer.Argument(..., help="Trace files or session directories."),
