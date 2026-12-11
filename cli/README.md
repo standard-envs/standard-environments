@@ -89,7 +89,9 @@ group calls into a session. `X-Session-Id` does not group them. Filter with
 duration like `15m`). `se trace live` prints the last `--tail` calls first (20
 by default) and keeps going; `se trace ls` and `se trace sessions` print one
 page. When another page remains, the next cursor is printed on stderr; pass
-it back with `--cursor`. `--json` prints one JSON object per line.
+it back with `--cursor` and the same filters. A duration also prints the
+`--since` instant to repeat, because a fresh duration would not match the
+cursor. `--json` prints one JSON object per line.
 
 Recording is on until `se trace recording off`. `se trace live` warns when it
 is off. `se trace delete --yes` removes the records kept up to that request;

@@ -769,6 +769,7 @@ def test_ls_sends_filters_and_one_page(login, monkeypatch) -> None:  # noqa: F81
     ]
     assert "next cursor: next" in result.stderr
     first = script.seen[0].url.params
+    assert f"next page: --since {first['started_after']}" in result.stderr
     assert first["key_kind"] == "se"
     assert first["session"] == "sess-1"
     assert first["saved_key"] == "anthropic"

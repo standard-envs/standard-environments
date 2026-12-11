@@ -1085,6 +1085,11 @@ def trace_ls(
         cursor_next = page.get("next_cursor")
         if cursor_next:
             typer.echo(f"next cursor: {cursor_next}", err=True)
+            if since and _gateway_trace._DURATION.match(since) and filters.since:
+                typer.echo(
+                    f"next page: --since {_gateway_trace._stamp(filters.since)}",
+                    err=True,
+                )
 
     _traced(run)
 
