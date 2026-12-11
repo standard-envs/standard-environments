@@ -187,6 +187,19 @@ def test_a_bad_since_exits_2(login, monkeypatch) -> None:  # noqa: F811
     assert "Traceback" not in result.stderr + result.stdout
 
 
+def test_rows_print_in_time_order() -> None:
+    """A whole-second timestamp prints before a later fraction of that second."""
+    window = _gateway_trace._Window()
+    rows = [
+        _record("fraction", "2026-12-11T00:00:05.500000Z"),
+        _record("whole", "2026-12-11T00:00:05Z"),
+    ]
+
+    taken = window.take(rows, anchor=True)
+
+    assert [row["call_id"] for row in taken] == ["whole", "fraction"]
+
+
 def test_a_string_cost_renders() -> None:
     """A cost the API sends as a string still prints, with no traceback."""
     row = _record("c1", "2026-12-11T00:00:01Z", cost_usd="0.5")

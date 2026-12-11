@@ -127,7 +127,7 @@ class _Window:
         if anchor and rows:
             self.watermark = max(_instant(row["created_at"]) for row in rows)
         fresh = []
-        for row in sorted(rows, key=lambda item: item["created_at"]):
+        for row in sorted(rows, key=lambda item: _instant(item["created_at"])):
             created = _instant(row["created_at"])
             if row["call_id"] in self.seen or row["call_id"] in self.held:
                 continue
