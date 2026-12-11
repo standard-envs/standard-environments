@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-748-drop-last-launch-organization-id"
+  at: "2026-12-11T02:45:46.738615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed (one sentence removed: account_profile_rows.last_launch_organization_id unused and unpublished). Searched both for last_launch, account_profile, viewer.profile and accountProfile: no hits; their zero-display-sync links concern campaign keys and Zero comparison, not the profile row. Not re-read in full."
+  details: "STA-748 drops account_profile_rows.last_launch_organization_id; nothing these notes state changes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-748-drop-last-launch-organization-id"
+  at: "2026-12-11T02:45:46.738615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed (one sentence removed: account_profile_rows.last_launch_organization_id unused and unpublished). Searched both for last_launch, account_profile, viewer.profile and accountProfile: no hits; their zero-display-sync links concern campaign keys and Zero comparison, not the profile row. Not re-read in full."
+  details: "STA-748 drops account_profile_rows.last_launch_organization_id; nothing these notes state changes."
