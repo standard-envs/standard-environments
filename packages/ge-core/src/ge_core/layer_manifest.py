@@ -60,7 +60,8 @@ def digest_bytes(data: bytes) -> str:
     return f"sha256:{hashlib.sha256(data).hexdigest()}"
 
 
-#: Largest encoded layer manifest any reader or writer accepts (32 MiB).
+#: 2026-12-03 Codex review (`two-vm-gcp-batch.md`): decoding a 29 MB manifest
+#: whole held ~600 MiB on the shared worker, so layer manifests cap at 32 MiB.
 MAX_LAYER_MANIFEST_BYTES = 32 * 1024 * 1024
 #: Upper bound on the encoded bytes one entry adds beyond its quoted path
 #: (digest, mode, size, keys, braces) with the document envelope absorbed.

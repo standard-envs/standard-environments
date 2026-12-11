@@ -1,0 +1,14 @@
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "agy/t2-layer-manifest-cap"
+  at: "2026-12-11T07:30:36.579409Z"
+  kind: reread
+  status: pass
+  method: "Read the Layer manifests section (lines 79-95) against packages/ge-core/src/ge_core/layer_manifest.py (MAX_LAYER_MANIFEST_BYTES, read_layer_manifest) and packages/ge-core/src/ge_core/harbor/batch_evidence.py (MAX_PHASE_MANIFEST_BYTES); rest of note not re-read."
+  details: "Documented MAX_LAYER_MANIFEST_BYTES (32 MiB, dated to 2026-12-03 Codex review measurement) and MAX_PHASE_MANIFEST_BYTES aliasing it."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agy/t2-layer-manifest-cap"
+  at: "2026-12-11T07:30:37.955045Z"
+  kind: reread
+  status: pass
+  method: "Read lines 140 and 963-975 against packages/ge-core/src/ge_core/harbor/batch_evidence.py (MAX_PHASE_MANIFEST_BYTES = MAX_LAYER_MANIFEST_BYTES) and packages/ge-core/src/ge_core/layer_manifest.py (MAX_LAYER_MANIFEST_BYTES); rest of note not re-read."
+  details: "Confirmed MAX_PHASE_MANIFEST_BYTES remains 32 MiB by aliasing layer_manifest.MAX_LAYER_MANIFEST_BYTES, preserving the 2026-12-03 measurement note."
