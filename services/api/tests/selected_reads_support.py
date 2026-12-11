@@ -3,6 +3,7 @@ or writes, so a harmless reorder of reads breaks no test."""
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import datetime
@@ -18,8 +19,39 @@ import sqlalchemy as sa
 from custom_benchmarks_unit_support import Result, Scalars, Session
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm.evaluator import UnevaluatableError, _EvaluatorCompiler
-from sqlalchemy.sql import operators
-from sqlalchemy.sql.elements import CollectionAggregate
+from sqlalchemy.sql import operators, visitors
+from sqlalchemy.sql.elements import CollectionAggregate, False_, Null, True_
+from sqlalchemy.sql.selectable import Exists
+
+_TEXT_TYPES = (
+    sa.String,
+    sa.Text,
+    sa.Unicode,
+    sa.UnicodeText,
+    sa.VARCHAR,
+    sa.TEXT,
+)
+
+
+def _is_text_type(sql_type: Any) -> bool:
+    """Whether *sql_type* is variable-length text, excluding padded CHAR and enums."""
+    return type(sql_type) in _TEXT_TYPES
+
+
+def _safe_exists_column(column: Any, allowed: set[Any]) -> bool:
+    """Whether *column* is a non-aggregate projection safe to ignore in EXISTS."""
+    if isinstance(column, (sa.BindParameter, True_, False_, Null)):
+        return True
+    if isinstance(column, sa.ColumnClause) and column.is_literal:
+        return column.name in ("*", "1")
+    if isinstance(column, sa.ColumnElement) and column.__visit_name__ == "column":
+        return getattr(column, "table", None) in allowed
+    entity = sa.inspect(column, raiseerr=False)
+    if getattr(entity, "is_mapper", False) or getattr(
+        entity, "is_aliased_class", False
+    ):
+        return entity.selectable in allowed
+    return column in allowed
 
 
 def bound(statement: Any) -> list[Any]:
@@ -32,11 +64,17 @@ class _Judge(_EvaluatorCompiler):
     """SQLAlchemy's own evaluator over rows keyed by the table or alias each was read
     from, so a column reads its own table's row; a clause it cannot judge raises."""
 
-    def __init__(self, tables: Iterable[Any], now: datetime | None) -> None:
+    def __init__(
+        self,
+        tables: Iterable[Any],
+        now: datetime | None,
+        stored: Sequence[Any] | None = None,
+    ) -> None:
         """Judge columns of *tables* only, with `now()` fixed at *now*."""
         super().__init__()
         self.tables = set(tables)
         self.now = now
+        self.stored = stored
 
     def visit_column(self, clause: Any) -> Any:
         """The column's value in the row read from its table."""
@@ -62,13 +100,151 @@ class _Judge(_EvaluatorCompiler):
         raise UnevaluatableError(f"cannot judge {clause}")
 
     def visit_function(self, clause: Any) -> Any:
-        """`now()` by the test's clock, and `lower()`."""
-        if clause.name == "now" and self.now is not None:
+        """`now()`, `lower()`, `octet_length()`, `to_json(text)` and `coalesce()`."""
+        args = list(clause.clauses)
+        if clause.name == "now" and self.now is not None and not args:
             return lambda _rows: self.now
-        if clause.name != "lower":
+        if clause.name == "lower" and len(args) == 1:
+            text = self.process(args[0])
+            return lambda rows: None if (found := text(rows)) is None else found.lower()
+        if clause.name == "octet_length" and len(args) == 1:
+            if not _is_text_type(getattr(args[0], "type", None)):
+                raise UnevaluatableError(f"cannot judge {clause}")
+            text = self.process(args[0])
+
+            def byte_length(rows: dict[Any, Any]) -> int | None:
+                """UTF-8 byte length of the string, or NULL when input is NULL."""
+                found = text(rows)
+                if found is None:
+                    return None
+                if not isinstance(found, str):
+                    raise UnevaluatableError(f"cannot judge {clause}")
+                return len(found.encode("utf-8"))
+
+            return byte_length
+        if clause.name == "to_json" and len(args) == 1:
+            if not _is_text_type(getattr(args[0], "type", None)):
+                raise UnevaluatableError(f"cannot judge {clause}")
+            text = self.process(args[0])
+
+            def json_text(rows: dict[Any, Any]) -> str | None:
+                """PostgreSQL `to_json(text)` encoding, strict on NULL."""
+                found = text(rows)
+                if found is None:
+                    return None
+                if not isinstance(found, str):
+                    raise UnevaluatableError(f"cannot judge {clause}")
+                return json.dumps(found, ensure_ascii=False)
+
+            return json_text
+        if clause.name == "coalesce" and args:
+            parts = [self.process(arg) for arg in args]
+
+            def first_non_null(rows: dict[Any, Any]) -> Any:
+                """First argument that is not None, else None."""
+                for part in parts:
+                    value = part(rows)
+                    if value is not None:
+                        return value
+                return None
+
+            return first_non_null
+        raise UnevaluatableError(f"cannot judge {clause}")
+
+    def visit_cast(self, clause: Any) -> Any:
+        """Identity cast to unbounded text for text or `to_json(text)` values only."""
+        target = clause.type
+        if not _is_text_type(target) or getattr(target, "length", None) is not None:
             raise UnevaluatableError(f"cannot judge {clause}")
-        (text,) = map(self.process, clause.clauses)
-        return lambda rows: None if (found := text(rows)) is None else found.lower()
+        inner = clause.clause
+        is_to_json = isinstance(inner, sa.Function) and inner.name == "to_json"
+        if not is_to_json and not _is_text_type(getattr(inner, "type", None)):
+            raise UnevaluatableError(f"cannot judge {clause}")
+        return self.process(inner)
+
+    def visit_unary(self, clause: Any) -> Any:
+        """Correlated single-table EXISTS, or SQLAlchemy's unary handling (NOT)."""
+        if isinstance(clause, Exists):
+            return self._visit_exists(clause)
+        return super().visit_unary(clause)
+
+    def _visit_exists(self, clause: Exists) -> Any:
+        """Correlated single-table EXISTS over stored rows; everything else raises."""
+        if self.stored is None or not isinstance(clause.element, sa.ScalarSelect):
+            raise UnevaluatableError(f"cannot judge {clause}")
+        subquery = clause.element.element
+        if (
+            not isinstance(subquery, sa.Select)
+            or subquery.whereclause is None
+            or subquery._distinct
+            or subquery._group_by_clauses
+            or subquery._having_criteria
+            or subquery._limit_clause is not None
+            or subquery._offset_clause is not None
+            or subquery._fetch_clause is not None
+            or subquery._order_by_clauses
+            or subquery._independent_ctes
+        ):
+            raise UnevaluatableError(f"cannot judge {clause}")
+
+        def is_correlated(source: Any) -> bool:
+            """Whether *source* binds to an outer table under the subquery's rules."""
+            if source not in self.tables:
+                return False
+            if subquery._correlate_except is not None:
+                return source not in subquery._correlate_except
+            if subquery._correlate:
+                return source in subquery._correlate
+            return bool(subquery._auto_correlate)
+
+        froms = subquery.get_final_froms()
+        correlated = [source for source in froms if is_correlated(source)]
+        inner = [source for source in froms if not is_correlated(source)]
+        if len(inner) != 1 or not correlated:
+            raise UnevaluatableError(f"cannot judge {clause}")
+        inner_source = inner[0]
+        inner_table = (
+            inner_source.element if isinstance(inner_source, sa.Alias) else inner_source
+        )
+        if not isinstance(inner_table, sa.Table):
+            raise UnevaluatableError(f"cannot judge {clause}")
+        where_tables = {
+            getattr(node, "table", None)
+            for node in visitors.iterate(subquery.whereclause)
+            if getattr(node, "__visit_name__", None) == "column"
+        }
+        if not (where_tables & set(correlated)):
+            raise UnevaluatableError(f"cannot judge {clause}")
+        allowed = {*correlated, inner_source}
+        if not subquery._raw_columns or not all(
+            _safe_exists_column(column, allowed) for column in subquery._raw_columns
+        ):
+            raise UnevaluatableError(f"cannot judge {clause}")
+        inner_keeps = _Judge(allowed, self.now).process(subquery.whereclause)
+        candidates = [
+            row for row in self.stored if type(row).__table__ in {inner_table}
+        ]
+        return lambda rows: any(
+            bool(inner_keeps(rows | {inner_source: candidate}))
+            for candidate in candidates
+        )
+
+    def visit_add_clauselist_op(self, _operator: Any, parts: Any, clause: Any) -> Any:
+        """Sum parts left-to-right, returning NULL when any part is NULL."""
+        if not parts:
+            raise UnevaluatableError(f"cannot judge {clause}")
+
+        def total(rows: dict[Any, Any]) -> Any:
+            """The sum of all parts over one row."""
+            values = [part(rows) for part in parts]
+            if any(value is None for value in values):
+                return None
+            acc = values[0]
+            for value in values[1:]:
+                acc = acc + value
+            return acc
+
+        return total
 
     def visit_binary(self, clause: Any) -> Any:
         """`= ANY(array)` by the list it binds; other list comparisons fail."""
@@ -210,7 +386,7 @@ def selected_rows(
     ):
         raise UnevaluatableError(f"cannot judge {statement}")
     tables, rows = _joined(sources[0], stored, now)
-    judge = _Judge(tables, now)
+    judge = _Judge(tables, now, stored=stored)
     if statement.whereclause is not None:
         keeps = judge.process(statement.whereclause)
         rows = [row for row in rows if keeps(row)]
