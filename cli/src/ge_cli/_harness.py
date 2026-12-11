@@ -14,7 +14,7 @@ import typer
 
 # CLI commands deliberately share this internal login and error-handling module.
 from ge_cli import COMMAND, _push
-from ge_core.harness_package import (
+from ge_cli_core.harness_package import (
     HarnessManifest,
     is_exact_commit,
     local_files,
@@ -24,7 +24,7 @@ from ge_core.harness_package import (
     scan_source,
     unpack,
 )
-from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH, manifest_candidates
+from ge_cli_core.repo_manifest import DEFAULT_MANIFEST_PATH, manifest_candidates
 
 app = typer.Typer(
     help="Explore, modify and upload harness source.", no_args_is_help=True

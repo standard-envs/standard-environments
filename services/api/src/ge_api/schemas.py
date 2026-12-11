@@ -72,6 +72,7 @@ from ge_api.services.evaluation_config import (
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
+from ge_cli_core.human_review import MachineResultRole
 from ge_cli_core.models.job_env import (
     is_claude_judge_model,
     is_codex_judge_model,
@@ -90,6 +91,7 @@ from ge_cli_core.models.model_shapes import (
     is_cheaperinference_judge_route,
     is_self_hosted_judge_route,
 )
+from ge_cli_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_cli_core.scrubber import without_stray_whitespace
 from ge_cli_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
 from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
@@ -101,7 +103,6 @@ from ge_core.harbor.team_environment import (
     TEAM_AGENT_ADMITTED_KWARGS,
     TEAM_AGENT_NAME,
 )
-from ge_core.human_review import MachineResultRole
 from ge_core.models.agent_roster import (
     AgentAvailability,
     HarnessRoutingClass,
@@ -150,7 +151,6 @@ from ge_core.ports.model_gateway import (
     ModelTarget,
 )
 from ge_core.ports.runner import RunStatus
-from ge_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_core.retry_policy import SystemErrorKind
 
 #: A launch option value as Harbor's flag kinds take it (str, int, bool, enum).

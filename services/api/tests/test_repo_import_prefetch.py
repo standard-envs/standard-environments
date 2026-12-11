@@ -32,12 +32,12 @@ from ge_api.services.repo_imports import (
     trust_folder,
 )
 from ge_api.services.repo_sources import ManifestReport
+from ge_cli_core.repo_manifest import DEFAULT_MANIFEST_PATH
 from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES
 from ge_core.github_app import GithubInstallationGone, TreeEntry
 from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Role
 from ge_core.ports.storage import StoredObject
-from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH
 from ge_core.repo_tasks import POINTER_SUFFIX, StorePointer
 
 IMPORT_ID = UUID("00000000-0000-4000-8000-0000000000a1")

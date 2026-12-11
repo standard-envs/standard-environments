@@ -30,6 +30,9 @@ from ge_cli._harness import app as harness_app
 from ge_cli._mcp import app as mcp_app
 from ge_cli._profile import Finding
 from ge_cli_core.harbor.pin import (
+    HARBOR_PINNED_VERSION,
+    HarborPin,
+    PinNotDeclared,
     PinUnreadable,
     harbor_pin,
     installed_harbor_commit,
@@ -1623,9 +1626,14 @@ def _check_harbor_version() -> Finding:
     or a version mismatch that hides the commit, sends someone to fix half the
     problem and re-run.
     """
+    standalone = False
     try:
         declared = harbor_pin()
         pin = pinned_harbor_version()
+    except PinNotDeclared:
+        # A standalone `se` has no ge-core pin, so it checks the supported release.
+        standalone, pin = True, HARBOR_PINNED_VERSION
+        declared = HarborPin.parse(f"harbor=={pin}")
     except PinUnreadable as exc:
         return Finding("harbor", False, f"cannot read the pin: {exc}")
 
@@ -1675,6 +1683,14 @@ def _check_harbor_version() -> Finding:
                 f"the binary at {path} is {on_path_commit or 'not a git install'}"
             )
 
+    if problems and standalone:
+        return Finding(
+            "harbor",
+            False,
+            f"se supports {declared.identity}, but "
+            + "; ".join(problems)
+            + f". Install Harbor {pin} as the harbor on PATH",
+        )
     if problems:
         return Finding(
             "harbor",

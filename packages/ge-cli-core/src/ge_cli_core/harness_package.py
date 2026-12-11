@@ -20,7 +20,7 @@ import pathspec
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ge_cli_core.bounded_tar import BoundedTarInfo
-from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH, manifest_candidates
+from ge_cli_core.repo_manifest import DEFAULT_MANIFEST_PATH, manifest_candidates
 
 MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024

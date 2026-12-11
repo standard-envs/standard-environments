@@ -15,7 +15,7 @@ Use this workflow whenever updating starter guides in `services/api/src/ge_api/d
 Never write limits, CLI commands, file paths, or UI labels from memory. Verify each claim against its source of truth:
 
 - **OKF backing notes**: the guide's current `"source_refs"` entries and any relevant notes under `okf/` (`okf/architectures/*.md`, `okf/datasets/*.md`, `okf/runbooks/*.md`, `okf/adrs/*.md`, `okf/research/*.md`, `okf/schemas/*.md`; keep `"source_refs"` updated with the backing `okf/` paths)
-- **Task & Harness contracts / limits**: `packages/ge-core/src/ge_core/harness_package.py`, `packages/ge-core/src/ge_core/repo_tasks.py`
+- **Task & Harness contracts / limits**: `packages/ge-cli-core/src/ge_cli_core/harness_package.py`, `packages/ge-core/src/ge_core/repo_tasks.py`
 - **API & Settings limits**: `services/api/src/ge_api/services/api_keys.py`, `services/api/src/ge_api/routers/settings.py`, `services/api/src/ge_api/routers/orgs.py`, `packages/ge-core/src/ge_core/credentials/usage.py`
 - **CLI subcommands & scaffold outputs**: `cli/src/ge_cli/`
 - **UI labels, tabs & lazy-loaded sections**: `web/src/app/(app)/`

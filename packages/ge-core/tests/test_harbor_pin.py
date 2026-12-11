@@ -163,6 +163,43 @@ def test_pinned_harbor_version_fails_loudly_when_harbor_is_absent(
         pinned_harbor_version()
 
 
+def test_a_missing_platform_distribution_reads_as_no_declared_pin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without `ge-core` metadata, as in a standalone `se`, the pin is undeclared."""
+    from importlib.metadata import PackageNotFoundError
+
+    from ge_cli_core.harbor.pin import PinNotDeclared
+
+    def absent(name: str) -> list[str]:
+        """Report the platform distribution missing."""
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr(pin_module, "requires", absent)
+
+    with pytest.raises(PinNotDeclared, match="ge-core is not installed") as raised:
+        pin_module.harbor_pin()
+    assert isinstance(raised.value, PinUnreadable)
+
+
+def test_the_missing_harbor_message_says_what_to_install(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The refusal names the supported release, not a platform dependency."""
+    from importlib.metadata import PackageNotFoundError
+
+    def absent(name: str) -> str:
+        """Report Harbor missing."""
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr(pin_module, "version", absent)
+
+    with pytest.raises(PinUnreadable) as raised:
+        pinned_harbor_version()
+    assert f"install Harbor {pin_module.HARBOR_PINNED_VERSION}" in str(raised.value)
+    assert "ge-core" not in str(raised.value)
+
+
 def test_pinned_harbor_version_reports_the_installed_release(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

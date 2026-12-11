@@ -4,7 +4,13 @@ version = "0.1.0"
 description = "The contracts the se CLI shares with the general-environments platform."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["pydantic==2.14.4"]
+dependencies = [
+    "packaging==26.3",
+    "pathspec==1.1.1",
+    "pydantic==2.14.4",
+    # The forced cut in `scrub_cuts` imports it for a line too long to scrub whole.
+    "regex==2026.7.19",
+]
 
 [build-system]
 requires = ["hatchling==1.33.0"]

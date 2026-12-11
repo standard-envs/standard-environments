@@ -13,7 +13,7 @@ from pathlib import PurePosixPath
 from typing import Protocol
 
 from ge_api.services.human_review_contract import ReviewArtifactError
-from ge_core.human_review import ReviewDescriptor
+from ge_cli_core.human_review import ReviewDescriptor
 
 
 class _ReviewEvidence(Protocol):

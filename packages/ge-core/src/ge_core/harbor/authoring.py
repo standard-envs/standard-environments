@@ -8,7 +8,7 @@ import tomlkit
 from harbor.models.task.config import TaskConfig
 from pydantic import ValidationError
 
-from ge_core.human_review import validate_human_review_metadata
+from ge_cli_core.human_review import validate_human_review_metadata
 
 
 class AuthoringCompileError(ValueError):

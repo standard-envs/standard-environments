@@ -22,13 +22,13 @@ from ge_api.services.repo_imports import (
     pick_set,
 )
 from ge_api.services.repo_sources import ManifestReport
-from ge_core.github_app import TreeEntry
-from ge_core.ports.identity import Principal, Role
-from ge_core.repo_manifest import (
+from ge_cli_core.repo_manifest import (
     DEFAULT_MANIFEST_PATH,
     MAX_MANIFEST_BYTES,
     parse_manifest,
 )
+from ge_core.github_app import TreeEntry
+from ge_core.ports.identity import Principal, Role
 from ge_core.repo_tasks import POINTER_SUFFIX, FolderFiles
 
 COMMIT = "a" * 40

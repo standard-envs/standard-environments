@@ -6,7 +6,7 @@ import httpx
 from typer.testing import CliRunner
 
 from ge_cli import _mcp, _push
-from ge_core.harness_package import pack, unpack
+from ge_cli_core.harness_package import pack, unpack
 
 
 def test_push_and_pull_round_trip(tmp_path, monkeypatch):

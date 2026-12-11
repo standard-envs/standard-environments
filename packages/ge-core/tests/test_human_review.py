@@ -7,7 +7,7 @@ import pytest
 import tomlkit
 from pydantic import ValidationError
 
-from ge_core.human_review import (
+from ge_cli_core.human_review import (
     EffectiveHumanReview,
     ReviewDescriptor,
     ReviewSettings,
@@ -15,7 +15,7 @@ from ge_core.human_review import (
     resolve_machine_result_role,
     validate_human_review_metadata,
 )
-from ge_core.repo_manifest import ManifestInvalid, parse_manifest
+from ge_cli_core.repo_manifest import ManifestInvalid, parse_manifest
 
 DESCRIPTOR = {
     "version": 1,

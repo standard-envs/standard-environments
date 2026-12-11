@@ -33,10 +33,10 @@ from ge_api.services.repo_sources import (
     eval_sets,
     manifest_at,
 )
+from ge_cli_core.repo_manifest import Prompts, RepoManifest
 from ge_core.bundle import SKILL_FILE
 from ge_core.github_app import GithubApp, GithubFileMissing, TreeEntry
 from ge_core.ports.identity import Principal
-from ge_core.repo_manifest import Prompts, RepoManifest
 
 
 class WorkspaceNotFound(LookupError):

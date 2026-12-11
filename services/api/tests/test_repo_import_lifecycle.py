@@ -19,8 +19,8 @@ from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask, RepoSour
 from ge_api.services import repo_imports as imports
 from ge_api.services.human_review_bindings import ReviewBinding, review_binding
 from ge_api.services.repo_sources import ManifestReport
+from ge_cli_core.repo_manifest import DEFAULT_GATE_EVIDENCE, RepoManifest
 from ge_core.github_app import GithubFileMissing, TreeEntry
-from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, RepoManifest
 
 NOW = datetime(2026, 12, 8, 9, tzinfo=UTC)
 COMMIT = "a" * 40

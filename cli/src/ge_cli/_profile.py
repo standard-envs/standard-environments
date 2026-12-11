@@ -20,12 +20,12 @@ from pathlib import Path
 from ge_cli import COMMAND
 from ge_cli_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
 from ge_cli_core.harbor.task_instruction import has_required_instruction, read_task_toml
+from ge_cli_core.human_review import validate_human_review_metadata
 from ge_cli_core.task_layout import (
     declared_step_names,
     is_step_name,
     step_verifier_separate,
 )
-from ge_core.human_review import validate_human_review_metadata
 
 PROFILE_VERSION = "1"
 

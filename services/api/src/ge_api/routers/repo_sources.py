@@ -63,6 +63,7 @@ from ge_api.services.repo_sources import (
     load_repo_source,
     read_sets,
 )
+from ge_cli_core.repo_manifest import RepoManifest, canonical_manifest_path
 from ge_core.github_app import (
     GithubAuthorizationFailed,
     GithubInstallationGone,
@@ -72,7 +73,6 @@ from ge_core.github_app import (
     install_state,
     install_url,
 )
-from ge_core.repo_manifest import RepoManifest, canonical_manifest_path
 
 router = APIRouter(prefix="/repo-sources", tags=["repo-sources"])
 

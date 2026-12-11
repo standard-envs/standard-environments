@@ -27,6 +27,7 @@ from ge_cli_core.credential_channel import (
     RoleCredentialChannel,
     read_role_credential_channel,
 )
+from ge_cli_core.gate import GateRung
 from ge_cli_core.harbor.reward_errors import collect_reward_errors
 from ge_cli_core.harbor.safe_read import (
     ConfinedReadRefusedError,
@@ -44,7 +45,6 @@ from ge_cli_core.models.job_env import (
     refused_job_env_selector_names,
     with_default_judge_effort,
 )
-from ge_core.models.task import GateRung
 
 HARBOR = "harbor"
 REWARDKIT = "ge-rewardkit"

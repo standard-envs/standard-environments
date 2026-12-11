@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary"
-description: "se --help imports no package ge-cli-core alone lacks, such as Harbor or GCP, and se registry and se okf are offered only where their packages are installed; ge-cli-core holds the provider registry and earlier shared contracts; the rest of the PyPI path waits on open decisions."
+description: "se --help imports no package ge-cli-core alone lacks, such as Harbor or GCP, and se registry and se okf are offered only where their packages are installed; ge-cli depends on ge-cli-core and no longer on ge-core; the rest of the PyPI path waits on open decisions."
 resource: "cli/src/ge_cli/main.py"
 tags:
   - adr
@@ -18,7 +18,13 @@ sources:
   - "packages/ge-cli-core/src/ge_cli_core/gate.py"
   - "packages/ge-cli-core/src/ge_cli_core/task_path.py"
   - "packages/ge-core/src/ge_core/bundle.py"
-  - "packages/ge-core/src/ge_core/repo_manifest.py"
+  - "packages/ge-cli-core/src/ge_cli_core/repo_manifest.py"
+  - "packages/ge-cli-core/src/ge_cli_core/harness_package.py"
+  - "packages/ge-cli-core/src/ge_cli_core/human_review.py"
+  - "packages/ge-cli-core/src/ge_cli_core/harbor/publishable_files.py"
+  - "packages/ge-cli-core/src/ge_cli_core/harbor/pin.py"
+  - "services/api/src/ge_api/services/bundles.py"
+  - "cli/pyproject.toml"
   - "packages/ge-cli-core/pyproject.toml"
   - "packages/ge-core/src/ge_core/harbor/source_identity.py"
   - "packages/ge-cli-core/src/ge_cli_core/scrubber.py"
@@ -40,6 +46,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-788"
   - "https://linear.app/standard-environments/issue/STA-784"
   - "https://linear.app/standard-environments/issue/STA-785"
+  - "https://linear.app/standard-environments/issue/STA-802"
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
@@ -52,7 +59,8 @@ in [STA-778](https://linear.app/standard-environments/issue/STA-778). The first 
 slice is built in [STA-786](https://linear.app/standard-environments/issue/STA-786), the second
 in [STA-793](https://linear.app/standard-environments/issue/STA-793), and the third in
 [STA-787](https://linear.app/standard-environments/issue/STA-787). The provider registry
-moved in [STA-788](https://linear.app/standard-environments/issue/STA-788). These moves
+moved in [STA-788](https://linear.app/standard-environments/issue/STA-788), and the CLI's cutover
+to `ge-cli-core` alone is [STA-802](https://linear.app/standard-environments/issue/STA-802). These moves
 follow the D1 recommendation. The remaining decisions are open on STA-296.
 [STA-784](https://linear.app/standard-environments/issue/STA-784) adds `se trace` as a base
 group under that boundary.
@@ -87,25 +95,24 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   - `main.py` adds a group only when `importlib.util.find_spec` finds its package. `find_spec`
     locates the package without importing it.
   - A monorepo checkout lists both, after `models`.
-  - An install with neither package lists neither group. That is `se` once it depends on
-    `ge-cli-core` alone (planned PR 2d). Until then, `ge-cli` requires `ge-core`, which brings
-    `ge_cloud_run_identity`, so an install with `ge-core` still lists `registry` and can
-    run it.
+  - An install with neither package lists neither group. Since STA-802 that is every install
+    of the `ge-cli` wheel outside the monorepo, because it no longer requires `ge-core`.
   - The next such group is a new row, not another special case.
 - **The test that holds the boundary.** `cli/tests/test_import_boundary.py` runs `se --help` in
-  a fresh interpreter that marks those packages unimportable, as they will be once `se` depends
-  on `ge-cli-core` alone. It checks that help still runs, that none of them loads, and that
-  neither group is listed.
+  a fresh interpreter that marks those packages and `ge_core` unimportable, as they are where `se`
+  is installed alone. It imports every `ge_cli` module but `_registry` and `_gateway_smoke`, and
+  checks that help still runs, that none of them loads, and that neither group is listed.
 - **`ge-cli-core`, first slice (STA-786).** A workspace package, `packages/ge-cli-core`, for
   Python 3.12 and up, with no dependency beyond the standard library.
   - It holds `credential_channel`, `task_layout`, `trace_layout`, `harbor/scoring` and
     `harbor/pin`, moved by `git mv`. The old `ge_core` paths are gone and every importer imports
     from `ge_cli_core`. `ge_core.harbor` still re-exports `main_score`.
-  - `ge-core` depends on it. `ge-cli` depends on it beside `ge-core` until PR 2d.
+  - `ge-core` depends on it, and `ge-cli` depends on it instead of `ge-core` (STA-802).
   - `pin.py` still reads the Harbor pin from `ge-core`'s installed metadata.
   - `packages/ge-cli-core/tests/test_boundary.py` imports every module in a fresh interpreter
     with `ge_core`, `harbor`, `google` and `ge_api` unimportable. It fails on any module outside
-    the standard library, and on a module added or lost from its list.
+    the standard library and the package's declared dependencies, and on a module added or lost
+    from its list.
   - A custom agent's source closure keeps package-relative paths. `source_identity` reads each
     under `ge_core` first, then `ge_cli_core`, so a moved file keeps its path in the hash.
   - `source_identity.package_roots()` names those two roots, and every reader of our files by path
@@ -142,7 +149,7 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   protocol values live in shared leaves. The platform re-exports those same objects
   at their existing credential and gateway route paths. The API schema carries the
   shared enum descriptions and keeps the same credential values. The boundary test imports
-  the registry without Harbor, the platform, or Pydantic. This slice declares the
+  the registry without Harbor or the platform. This slice declares the
   pinned Pydantic dependency for the remaining shared models.
 - **Live gateway tracing.** `se trace` is a base group, registered in `main.py` on every
   install. Each command imports `ge_cli._gateway_trace` in its body. That module imports
@@ -154,6 +161,35 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   and resumes with `Last-Event-ID`. They copy three values the module cannot import: the
   reasoning levels, the model-segment pattern and the key placeholder. A test pins each
   to its owner (`ge-core`, the gateway runtime and the API), so a change there fails it.
+- **`ge-cli-core`, CLI cutover (STA-802).** `human_review`, `harness_package` and `repo_manifest`
+  moved by `git mv` to the package root, and every importer imports from `ge_cli_core`.
+  - `ge-cli-core` declares `packaging==26.3`, `pathspec==1.1.1`, `pydantic==2.14.4` and
+    `regex==2026.7.19`, the versions `uv.lock` already held. `regex` is for the forced cut in
+    `scrub_cuts`, which `se traces push` reaches on a line over 16 MiB with no newline.
+  - `ge-cli` declares `typer`, `httpx==0.28.1` and `ge-cli-core`, and no longer `ge-core`. The two
+    wheels install with no `ge-core` and no Harbor.
+  - `ge_cli_core.harbor.publishable_files.collect_publishable_files` selects files as the pinned
+    Harbor's (`1bf9a50b`) `Packager.collect_files` does, without importing Harbor:
+    - `task.toml`, `instruction.md`, `README.md` and `trajectory.json` at the root;
+    - then `environment/`, `tests/`, `solution/` and `steps/`, applying inherited `.harborignore`
+      rules in the test and solution folders (to a link's in-task target too);
+    - keeping a link as an entry and never descending through it;
+    - then filtering by `.gitignore` or Harbor's default ignores, sorted by path.
+    `se push` uses it and adds `.gitignore`. `packages/ge-cli-core/tests/test_publishable_files.py`
+    compares it with Harbor's own selector on every kind of entry.
+  - The API's digest collector, `bundles.collect_hashed_files`, is left as it is. It already
+    differs from Harbor's selector in four ways:
+    - it skips a root `trajectory.json`;
+    - it reads no `.harborignore`;
+    - it keeps a link only when it resolves to a file, leaving out a broken link and a linked
+      folder, which Harbor keeps as entries;
+    - it takes a root file only when it is a regular file.
+    Moving it to the shared selector would change the stored digest of every task with one of
+    those entries, so it stays as the record of digest identity.
+  - Without `ge-core` metadata, `harbor_pin()` raises `PinNotDeclared`, a `PinUnreadable`.
+    `se doctor` then checks the `harbor` on PATH against `HARBOR_PINNED_VERSION`, the release the
+    scaffold stamp assumes. A checkout still checks the declared fork commit.
+  - `se task init` without Harbor in its own Python environment says to install that release.
 
 ## Planned, not decided
 
@@ -162,8 +198,6 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
 - **D1, move style.** The first four slices are built on the recommendation while the user's answer is
   pending: delete each old path and rewrite its importers, keeping `X as X` re-exports only where
   a module stays and gives some symbols away. The alternative is a re-export at every old path.
-  Still to move: the harness package, repository manifest, and human-review models,
-  after which `se` depends on `ge-cli-core` alone.
 - **D2, Harbor.** How a PyPI user gets Harbor: an optional extra pinned to upstream Harbor once
   it is 14 days old, or the fork published.
 - **D3, licence.** The licence for the published packages.
@@ -195,3 +229,9 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
 - `secret_scan.scan_rules` hashes the module's own code, so it changed with STA-787 too. Each
   stored upload's scan verdict is keyed by it, so each stored digest is scanned again once.
 - `se trace` is listed on every install. Its commands load `_gateway_trace` only when run.
+- Every custom agent's source hash moved once more with STA-802, because `harbor/pin.py` is in
+  every closure and gained `PinNotDeclared`. The closure's paths and its other files did not change.
+- A standalone `se` still cannot run a gate rung that carries judge credentials. When a
+  `--judge` selector or `--judge-env-file` gives the verifier channel anything, `se task validate`
+  and `se push --trust` launch `python -m ge_core.harbor_process`. Without `ge-core` that fails
+  with `No module named ge_core`. It is left out of STA-802 and followed up under STA-296.

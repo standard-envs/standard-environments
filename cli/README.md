@@ -4,11 +4,12 @@ A **thin wrapper over `harbor`** (SPEC §4), not a replacement for it. `se` owns
 four things — the ge task profile, the submission validity gate, our grading
 entry point, and platform I/O — and leaves task execution to Harbor.
 
-Task initialization uses ge-core's reviewed snapshot of the pinned Harbor
+Task initialization uses `ge-cli-core`'s reviewed snapshot of the pinned Harbor
 scaffold, so CLI and API authoring write identical files. Task execution remains
 a subprocess, and each ge task stays runnable by stock `harbor run`. Publishing
-a task lazily imports Harbor's Packager; the monorepo-only `se registry`
-commands also use Harbor.
+a task selects files by the pinned Harbor publisher's rules, held in `ge-cli-core`
+without importing Harbor; the monorepo-only `se registry` commands use Harbor.
+`se` depends on `ge-cli-core`, Typer and HTTPX, not on `ge-core`.
 
 ## Commands
 
@@ -209,7 +210,10 @@ uv run se doctor              # confirm harbor, ge-rewardkit, and docker are vis
 ```
 
 The checkout's `uv sync` installs the pinned Harbor fork through `ge-core`; use
-`uv run se doctor` to check the installed Harbor version and executable.
+`uv run se doctor` to check the installed Harbor version and executable. Where
+`ge-core` is not installed, `se doctor` checks the `harbor` on PATH against the
+supported release, and `se task init` needs that release installed in `se`'s own
+Python environment.
 `se grade` requires `ge-rewardkit` on PATH — the case inside the verifier image
 — and does not fall back to plain Rewardkit, whose judge failure boundary is
 unsafe.

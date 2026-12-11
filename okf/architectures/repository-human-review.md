@@ -4,7 +4,7 @@ title: "Repository-declared human preference"
 description: "Import and launch bindings, benchmark-wide task reviews in rounds, personal decisions and event-driven readiness."
 status: draft
 sources:
-  - resource: "packages/ge-core/src/ge_core/human_review.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/human_review.py"
   - resource: "services/api/src/ge_api/services/human_review_bindings.py"
   - resource: "services/api/src/ge_api/services/human_reviews.py"
   - resource: "services/api/src/ge_api/services/human_review_access.py"
@@ -13,7 +13,7 @@ sources:
   - resource: "services/api/src/ge_api/db/tables/human_reviews.py"
   - resource: "services/worker/src/ge_worker/human_reviews.py"
 covers:
-  - "packages/ge-core/src/ge_core/human_review.py"
+  - "packages/ge-cli-core/src/ge_cli_core/human_review.py"
   - "services/api/src/ge_api/*human_review*"
   - "services/api/src/ge_api/services/human_review*"
   - "services/api/src/ge_api/db/tables/human_reviews.py"

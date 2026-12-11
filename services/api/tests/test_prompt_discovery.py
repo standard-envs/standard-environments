@@ -32,7 +32,7 @@ async def _task_configs(storage: ObjectStorage, digests) -> dict[str, int]:
 def test_prompts_from_picks_runs_picked_skill_files_as_skill_folders() -> None:
     """Normalize picked skill files to executable skill folders."""
     from ge_api.services.prompt_discovery import prompts_from_picks
-    from ge_core.repo_manifest import Prompts
+    from ge_cli_core.repo_manifest import Prompts
 
     assert prompts_from_picks([SKILLS], [ORCHESTRATOR, TEMPLATE]) == Prompts(
         skills=[SKILLS, "src/plugin/skills/review-orchestrator"],
@@ -174,7 +174,7 @@ async def test_a_kept_tree_is_stored_once_only_for_a_found_report() -> None:
         keep_import_tree,
     )
     from ge_api.services.repo_sources import ManifestReport
-    from ge_core.repo_manifest import parse_manifest
+    from ge_cli_core.repo_manifest import parse_manifest
 
     manifest = parse_manifest(VALID_MANIFEST)
     tree = [_tree_entry("skills/a/SKILL.md")]

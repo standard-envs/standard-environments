@@ -16,6 +16,9 @@ from ge_api.adapters.harbor_roster import class_load_failure, native_agent_defin
 from ge_api.services import harness_upstream
 from ge_api.services.agent_catalog import discovery_blocker, list_agent_catalog
 from ge_api.services.harness_workers import source_thread
+from ge_cli_core.harness_package import is_exact_commit as is_exact_commit
+from ge_cli_core.harness_package import repository_name as repository_name
+from ge_cli_core.harness_package import safe_path
 from ge_core.harbor.custom_agent_loader import custom_agent_binding
 from ge_core.harbor.harness_sources import (
     HARBOR_IMPLEMENTATIONS,
@@ -29,9 +32,6 @@ from ge_core.harbor.source_identity import (
     custom_agent_source_paths,
     custom_agent_source_sha256,
 )
-from ge_core.harness_package import is_exact_commit as is_exact_commit
-from ge_core.harness_package import repository_name as repository_name
-from ge_core.harness_package import safe_path
 
 
 @dataclass(frozen=True)

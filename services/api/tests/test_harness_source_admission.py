@@ -424,8 +424,8 @@ async def test_cancelled_cas_write_retains_admission_without_publishing(
     from unittest.mock import AsyncMock
 
     from ge_api.services import harness_versions
+    from ge_cli_core.harness_package import pack
     from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.harness_package import pack
 
     reserve = AsyncMock(return_value=None)
     monkeypatch.setattr(harness_versions, "reserve", reserve)

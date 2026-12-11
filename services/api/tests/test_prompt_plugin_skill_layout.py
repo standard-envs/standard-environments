@@ -17,8 +17,8 @@ from ge_api.services.prompt_discovery import (
 )
 from ge_api.services.repo_sources import ManifestReport
 from ge_api.services.skill_refinement_targets import editable_overlay_path
+from ge_cli_core.repo_manifest import parse_manifest
 from ge_core.github_app import GithubFileMissing, TreeEntry
-from ge_core.repo_manifest import parse_manifest
 from ge_core.run_plugins import copy_skill, load_plugins, parse_skill_manifest
 from scripts.repo_scans import scanned_blobs
 
@@ -394,7 +394,7 @@ def test_a_skills_root_holds_one_skill_or_its_child_folders() -> None:
 def test_a_template_pattern_skips_files_a_skill_already_holds() -> None:
     """A `[prompts].files` glob that also reaches into a skill takes only the files
     no skill holds, so a template is edited once."""
-    from ge_core.repo_manifest import Prompts
+    from ge_cli_core.repo_manifest import Prompts
 
     tree = [
         _blob("skills/a/SKILL.md"),
@@ -561,7 +561,7 @@ async def test_a_baked_skill_carries_its_plugin_version_file() -> None:
 def test_a_mirror_folder_without_the_skill_file_is_not_a_target() -> None:
     """A mirrored copy is written only into a `[prompts].mirrors` folder that holds
     the skill's `SKILL.md` on main, never into one that merely matches the glob."""
-    from ge_core.repo_manifest import Prompts
+    from ge_cli_core.repo_manifest import Prompts
 
     source = _blob("skills/a/SKILL.md")
     repo = workspace.RepoPrompts(

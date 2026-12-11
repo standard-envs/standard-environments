@@ -1514,7 +1514,7 @@ version = "0.1.0"
 source = { editable = "cli" }
 dependencies = [
     { name = "ge-cli-core" },
-    { name = "ge-core" },
+    { name = "httpx" },
     { name = "typer" },
 ]
 
@@ -1526,7 +1526,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "ge-cli-core", editable = "packages/ge-cli-core" },
-    { name = "ge-core", editable = "packages/ge-core" },
+    { name = "httpx", specifier = "==0.28.1" },
     { name = "typer", specifier = "==0.27.1" },
 ]
 
@@ -1538,7 +1538,10 @@ name = "ge-cli-core"
 version = "0.1.0"
 source = { editable = "packages/ge-cli-core" }
 dependencies = [
+    { name = "packaging" },
+    { name = "pathspec" },
     { name = "pydantic" },
+    { name = "regex" },
 ]
 
 [package.dev-dependencies]
@@ -1547,7 +1550,12 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pydantic", specifier = "==2.14.4" }]
+requires-dist = [
+    { name = "packaging", specifier = "==26.3" },
+    { name = "pathspec", specifier = "==1.1.1" },
+    { name = "pydantic", specifier = "==2.14.4" },
+    { name = "regex", specifier = "==2026.7.19" },
+]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = "==9.1.1" }]

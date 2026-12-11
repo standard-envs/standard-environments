@@ -39,7 +39,7 @@ from ge_api.services.human_review_contract import (
 )
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.visibility import public_task_trial_clause, trial_visible_to
-from ge_core.human_review import MachineResultRole
+from ge_cli_core.human_review import MachineResultRole
 from ge_core.ports.identity import Principal
 
 

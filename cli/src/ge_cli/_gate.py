@@ -32,11 +32,7 @@ from pathlib import Path
 
 from ge_cli import _harbor
 from ge_cli._harbor import InvalidRewardFile
-from ge_cli_core.harbor.errors import classify_exception
-from ge_cli_core.harbor.reward_errors import reward_error_category
-from ge_cli_core.harbor.safe_read import read_confined_text, resolve_chosen_root
-from ge_cli_core.harbor.scoring import NoMainScore, main_score
-from ge_core.models.task import (
+from ge_cli_core.gate import (
     RUNG_TARGETS,
     GateError,
     GateOutcome,
@@ -44,6 +40,10 @@ from ge_core.models.task import (
     gate_outcome,
     gate_passed,
 )
+from ge_cli_core.harbor.errors import classify_exception
+from ge_cli_core.harbor.reward_errors import reward_error_category
+from ge_cli_core.harbor.safe_read import read_confined_text, resolve_chosen_root
+from ge_cli_core.harbor.scoring import NoMainScore, main_score
 
 #: What each outcome *means*, in the words SPEC 8.4b uses. The point of the
 #: four is that each names the defect rather than showing a red mark: "FAIL"

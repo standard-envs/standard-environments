@@ -25,7 +25,7 @@ from ge_api.services.mcp_catalog import (
     ingest_server,
     shallowest,
 )
-from ge_core.harness_package import unpack
+from ge_cli_core.harness_package import unpack
 
 router = APIRouter(prefix="/mcp-catalog", tags=["mcp-catalog"])
 

@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from fastapi import HTTPException, Response
 
-from ge_core.harness_package import SourceFiles
+from ge_cli_core.harness_package import SourceFiles
 
 _BINARY = {"schema": {"type": "string", "format": "binary"}}
 #: OpenAPI success bodies for the source routes, which answer bytes rather than JSON.

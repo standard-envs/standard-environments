@@ -19,7 +19,7 @@ from ge_api.db.base import (
     pg_enum,
 )
 from ge_api.db.job_env_sql import render_exact_selector_check
-from ge_core.human_review import MachineResultRole
+from ge_cli_core.human_review import MachineResultRole
 from ge_core.retry_policy import OPERATOR_RETRYABLE_SYSTEM_ERRORS, SystemErrorKind
 
 

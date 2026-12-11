@@ -455,6 +455,73 @@ def test_doctor_reports_module_drift_even_when_the_binary_is_absent(monkeypatch)
     assert "not on PATH" in finding.detail
 
 
+@pytest.mark.parametrize(
+    ("reported", "ok", "detail"),
+    [
+        ("0.28.0", True, "0.28.0 at /bin/harbor (matches harbor==0.28.0)"),
+        (
+            "0.27.0",
+            False,
+            "se supports harbor==0.28.0, but the binary at /bin/harbor reports 0.27.0 "
+            "rather than 0.28.0. Install Harbor 0.28.0 as the harbor on PATH",
+        ),
+        (None, False, "not on PATH (pinned at 0.28.0)"),
+    ],
+)
+def test_doctor_without_ge_core_checks_the_supported_harbor_release(
+    monkeypatch: pytest.MonkeyPatch, reported: str | None, ok: bool, detail: str
+) -> None:
+    """Without `ge-core` or Harbor metadata, the binary must be the supported one."""
+    from importlib.metadata import PackageNotFoundError
+
+    from ge_cli import main as cli_main
+    from ge_cli_core.harbor import pin
+
+    def absent(name: str) -> Any:
+        """Report the distribution missing."""
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr(pin, "requires", absent)
+    monkeypatch.setattr(pin, "version", absent)
+    monkeypatch.setattr(
+        cli_main.shutil, "which", lambda _name: "/bin/harbor" if reported else None
+    )
+    monkeypatch.setattr(
+        cli_main.subprocess,
+        "run",
+        lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, f"{reported}\n", ""),
+    )
+
+    finding = cli_main._check_harbor_version()
+
+    assert finding.ok is ok
+    assert finding.detail == detail
+
+
+def test_task_init_without_harbor_says_what_to_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing Harbor names the release to install and writes no task."""
+    from importlib.metadata import PackageNotFoundError
+
+    from ge_cli_core.harbor import pin
+
+    def absent(name: str) -> str:
+        """Report Harbor missing."""
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr(pin, "version", absent)
+
+    result = runner.invoke(
+        app, ["task", "init", "acme/demo", "--tasks-dir", str(tmp_path)]
+    )
+
+    assert result.exit_code == 2
+    assert "install Harbor 0.28.0" in result.output
+    assert "ge-core" not in result.output
+    assert not (tmp_path / "demo").exists()
+
+
 def test_root_help_still_names_the_profile_table() -> None:
     """Rich reads `[ge]` as markup unless it is escaped, and prints nothing for it."""
     result = runner.invoke(app, ["--help"])

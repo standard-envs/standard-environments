@@ -7,7 +7,8 @@ checked on a laptop and on the server is checked by one definition.
 - `ge_cli_core.trace_layout`: the layout check for an uploaded group of native traces.
 - `ge_cli_core.credential_channel`: the validated wire contract for one Harbor credential role.
 - `ge_cli_core.harbor.scoring`: what the main score of a trial means.
-- `ge_cli_core.harbor.pin`: the pinned Harbor, read from the installed metadata.
+- `ge_cli_core.harbor.pin`: the pinned Harbor, read from the installed metadata, and
+  `PinNotDeclared` where `ge-core`, which declares it, is not installed.
 - `ge_cli_core.task_path`: the `Path` calls a task reader makes, and the error for a file over its cap.
 - `ge_cli_core.gate`: the validity gate's rungs, errors and outcomes.
 - `ge_cli_core.harbor.safe_read`, `reward_errors`, `task_instruction`, `scaffold` and `errors`:
@@ -23,7 +24,12 @@ checked on a laptop and on the server is checked by one definition.
 - `ge_cli_core.models.job_env`, `model_providers`, `model_shapes`,
   `platform_gateway_providers`, `provider_upstreams` and `ge_cli_core.harbor.agy_models`:
   provider registry, model aliases, launch selectors and upstream routes.
+- `ge_cli_core.human_review`, `harness_package` and `repo_manifest`: human-review settings,
+  harness and MCP source packages, and the repository manifest, `se.toml`.
+- `ge_cli_core.harbor.publishable_files`: the files `se push` uploads, chosen by the pinned
+  Harbor publisher's rules without importing Harbor.
 
-`ge-core` depends on this package, and the platform imports these modules from here.
-`packages/ge-cli-core/tests/test_boundary.py` fails if a module here imports anything
+`ge-core` and `ge-cli` depend on this package, and the platform imports these modules from
+here. Its runtime dependencies are `packaging`, `pathspec`, `pydantic` and `regex`.
+`packages/ge-cli-core/tests/test_boundary.py` fails if a module here imports anything else
 outside the standard library. Background is in `okf/adrs/adr-0030-cli-pypi-packaging.md`.
