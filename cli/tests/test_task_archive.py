@@ -313,3 +313,28 @@ def test_pull_archive_streams_raw_bytes_past_content_encoding_gzip(
             LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
         )
     assert (dest / "assets" / "binary.dat").read_bytes() == b"\x00\xff\x80\x01"
+
+
+def test_publish_no_clobber_uses_os_rename_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows publish calls os.rename without pre-creating dest and maps exists."""
+    src = tmp_path / "src"
+    src.mkdir()
+    dest = tmp_path / "dest"
+    calls: list[tuple[Path, Path]] = []
+
+    def fake_rename(source: Path, target: Path) -> None:
+        """Record rename call and raise FileExistsError when target exists."""
+        calls.append((source, target))
+        if os.path.lexists(target):
+            raise FileExistsError(target)
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(os, "rename", fake_rename)
+    _task_archive._publish_no_clobber(src, dest, dest)
+    assert calls == [(src, dest)]
+
+    dest.mkdir()
+    with pytest.raises(_push.PushRefused, match="exists"):
+        _task_archive._publish_no_clobber(src, dest, dest)
