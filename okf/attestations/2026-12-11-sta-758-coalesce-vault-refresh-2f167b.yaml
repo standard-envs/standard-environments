@@ -1,0 +1,26 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent4/sta-758-coalesce-vault-refresh"
+  at: "2026-12-11T03:11:21.709984Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for factory, identity provider, credential refresh, vault and KMS. Read the ADR factory identity reference and the worker restore and credential display passages. Only the vault HTTP construction changes. The rest of these notes was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent4/sta-758-coalesce-vault-refresh"
+  at: "2026-12-11T03:11:21.709984Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for factory, identity provider, credential refresh, vault and KMS. Read the ADR factory identity reference and the worker restore and credential display passages. Only the vault HTTP construction changes. The rest of these notes was not read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agent4/sta-758-coalesce-vault-refresh"
+  at: "2026-12-11T03:14:00.812455Z"
+  kind: reread
+  status: pass
+  method: "Read the vault boundary and shared HTTP pool passages against _vault_auth.py, factory.py, kms_secrets.py, objects.py, gcs_http.py and the pinned SDK AuthorizedSession retry. Exercised the factory sessions in test_vault_refresh.py, test_gcs_http_pool.py, test_kms_secret_store.py and test_config_factory.py. Other sections were not reread."
+  details: "Documented one GCE metadata refresh per vault credential during cold or stale overlaps, parallel HTTP sends, and native 401 retry with a shared replacement."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "agent4/sta-758-coalesce-vault-refresh"
+  at: "2026-12-11T03:14:00.812455Z"
+  kind: reread
+  status: pass
+  method: "Read the vault boundary and shared HTTP pool passages against _vault_auth.py, factory.py, kms_secrets.py, objects.py, gcs_http.py and the pinned SDK AuthorizedSession retry. Exercised the factory sessions in test_vault_refresh.py, test_gcs_http_pool.py, test_kms_secret_store.py and test_config_factory.py. Other sections were not reread."
+  details: "Documented one GCE metadata refresh per vault credential during cold or stale overlaps, parallel HTTP sends, and native 401 retry with a shared replacement."
