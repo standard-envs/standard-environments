@@ -2248,6 +2248,10 @@ def _task_tree_resources(
             return [changed], None
         checked[path_key] = _stat_identity(member)
         member_ts_ns = max(member.st_mtime_ns, member.st_ctime_ns)
+        # Covers any same-tick rewrite at or after sidecar write and during
+        # validation. A same-tick rewrite right after bin/build-admission-receipt
+        # hashed a file, before the sidecar closed later, stays a residual
+        # because the external manifest schema has no per-entry capture time.
         racy_clean = (
             manifests.sidecar_ts_ns is None
             or member_ts_ns + tick_ns >= manifests.sidecar_ts_ns
