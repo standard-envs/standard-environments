@@ -4184,7 +4184,7 @@ marker no longer keeps lineage on screen. An expanded terminal replica row
 (`!hasNonterminalChild` and `pendingCount === 0`) skips `run_group:` and `run_group_retry:`
 SSE subscriptions so `ready` does not fire duplicate reads, and instead invalidates its
 detail, cohort, lineage and retry-state queries when Zero delivers an updated summary row
-(active rows keep SSE open for sub-second updates).
+(REST-listed and active or pending-retry rows keep SSE open for sub-second updates).
 `CALCULATION_VERSION` 6 refills the existing rows, so a withheld row stored before the badges
 were withheld loses them; a stored row without the marker fails
 closed in the web reader while the worker recalculates it. Direct task-share, benchmark-share

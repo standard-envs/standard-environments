@@ -329,8 +329,8 @@ function GroupRow({
   const cachedRetryState = expanded && mayControl
     ? queryClient.getQueryData<RunGroupOperatorRetryState>(runGroupRetryStateKey(devUserId, listed.groupId))
     : undefined;
-  const cachedActive = (cachedDetail ?? listed).summaryFacts?.hasNonterminalChild
-    ?? (cachedDetail ?? listed).children.some((child) => child.status !== null && isActiveRunStatus(child.status));
+  const cachedActive = Boolean(listed.summaryFacts?.hasNonterminalChild)
+    || (cachedDetail?.children.some((child) => child.status !== null && isActiveRunStatus(child.status)) ?? false);
   const watchLive = !liveBackedByZero || cachedActive || (cachedRetryState?.pendingCount ?? 0) > 0;
   // A row from the replica carries no children, so an expanded one reads them over REST.
   const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined, watchLive);
@@ -357,7 +357,7 @@ function GroupRow({
     : null;
   /** A cohort exists once every trial of a fingerprinted group is graded; both the fetch and the box read it. */
   const showCohort = group.trialDataVisible && !hasNonterminalChild && group.comparisonFingerprint != null;
-  const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort, false);
+  const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort, watchLive);
   const lineage = useRunGroupLineage(
     devUserId,
     group.groupId,

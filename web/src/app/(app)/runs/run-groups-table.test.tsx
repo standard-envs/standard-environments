@@ -3626,3 +3626,56 @@ it("keeps SSE live subscriptions open when expanding an active Zero-backed run g
   expect(streamSubjects()).toContain(`run_group:${GROUP_ID}`);
   expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
 });
+
+it("keeps SSE live subscriptions open for REST-listed terminal rows including cohort", async () => {
+  installFakeEventSource();
+  replica.rows = undefined;
+  const restGroup = groupWire({
+    stockout: null,
+    comparison_fingerprint: { version: "ge.comparison-fingerprint/v1", digest: `sha256:${"c".repeat(64)}` },
+    progress: { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3, failed_count: 0, cancelled_count: 0 },
+    children: [{
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      task_name: "acme/fix-login",
+      job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      status: "succeeded",
+      error: null,
+    }],
+  });
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (body: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+    if (url.includes(`/run-groups/${GROUP_ID}/cohort`)) {
+      return json({
+        comparison_fingerprint: { version: "ge.comparison-fingerprint/v1", digest: `sha256:${"c".repeat(64)}` },
+        run_count: 2,
+        contributor_count: 1,
+        limit: 50,
+        offset: 0,
+        members: [],
+      });
+    }
+    if (url.endsWith(`/run-groups/${GROUP_ID}/retry-state`)) {
+      return json({ active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0 });
+    }
+    if (url.includes(`/run-groups/${GROUP_ID}/lineage`)) {
+      return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    }
+    return Promise.resolve(pageResponse(restGroup));
+  }));
+  const { Wrapper } = liveWrapper();
+  render(
+    <Wrapper>
+      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
+    </Wrapper>,
+  );
+
+  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
+  expect(await screen.findByText(/2 graded runs/)).toBeVisible();
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
+
+  expect(streamSubjects()).toContain(`run_group:${GROUP_ID}`);
+  expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
+});
