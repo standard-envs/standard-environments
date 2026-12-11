@@ -708,10 +708,11 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   `agent_option_not_accepted` on both lanes (39 trials);
   `ge-ingest evaluation-config-backfill` repairs them.
 - A no-default entry whose host variable is a judge name the run did not select
-  (`JUDGE_FILL_NAMES`, derived from the selector and credential registries, never
-  `REWARDKIT_JUDGE`) is set to the empty string under the task's own key, through the
-  channel's explicit `blank` list. Undeclared names are never emptied. Harbor skips
-  a task key the job-level `verifier.env` already holds, so its preflight passes.
+  (`JUDGE_FILL_NAMES`, derived from the selector, credential and gateway-protocol
+  registries, never `REWARDKIT_JUDGE`) is set to the empty string under the task's
+  own key, through the channel's explicit `blank` list. Undeclared names are never
+  emptied. Harbor skips a task key the job-level `verifier.env` already holds, so its
+  preflight passes.
 - A saved API key judging a task's own judge (no `REWARDKIT_JUDGE`) never reaches the verifier
   raw (2026-11-21, #2527): the worker adds `REWARDKIT_JUDGE=openai/byok/<provider>/<model>` to the
   spec's verifier selectors, not to the job's env rows, and the grader holds a per-job gateway

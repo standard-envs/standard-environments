@@ -35,19 +35,16 @@ __all__ = [
 JUDGE_SELECTOR = "REWARDKIT_JUDGE"
 
 #: Judge names a task may require that the selected judge does not use: they resolve
-#: to empty. Derived from the selector and credential registries, never listed.
+#: to empty. Derived from the selector, credential and gateway-protocol registries.
 JUDGE_FILL_NAMES: frozenset[str] = (
     JOB_ENV_SELECTOR_NAMES
     | PROVIDER_CREDENTIAL_ENV_NAMES
     | {file.path_env for file in AGENT_CREDENTIAL_FILES}
+    | {channel.base_url_env for channel in GATEWAY_PROTOCOL_DEFINITIONS.values()}
 ) - {JUDGE_SELECTOR}
 
 #: What a task's own Compose services may receive: the run's judge and its route.
-SERVICE_CHANNEL_NAMES: frozenset[str] = (
-    JUDGE_FILL_NAMES
-    | {JUDGE_SELECTOR}
-    | {channel.base_url_env for channel in GATEWAY_PROTOCOL_DEFINITIONS.values()}
-)
+SERVICE_CHANNEL_NAMES: frozenset[str] = JUDGE_FILL_NAMES | {JUDGE_SELECTOR}
 
 
 @dataclass(frozen=True)

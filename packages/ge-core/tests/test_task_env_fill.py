@@ -323,3 +323,49 @@ def test_a_name_is_required_only_when_the_run_leaves_it_to_the_user(
 ):
     """Shapes from the 2026-10-30 catalog sample: a `${VAR:-}` secret runs blank."""
     assert user_required_vars(f"[{section}.env]\n{entry}\n") == required
+
+
+def test_unused_gateway_base_url_declared_in_verifier_is_blanked_not_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No-default gateway base URLs in [verifier.env] blank cleanly without a judge."""
+    for name in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    toml = (
+        '[verifier.env]\nOPENAI_BASE_URL = "${OPENAI_BASE_URL}"\n'
+        'ANTHROPIC_BASE_URL = "${ANTHROPIC_BASE_URL}"\n'
+    )
+    gw = GatewayRuntime(key="sk-agent-gw-only", base_url="https://gw.test")
+    no_judge = _spec(tmp_path, toml, gateway_runtime=gw).model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": [{"path": str(tmp_path / "task")}],
+                "agents": [
+                    {
+                        "name": "codex",
+                        "model_name": (
+                            "openai/openrouter/inclusionai/ling-3.0-flash-fin:free"
+                        ),
+                    }
+                ],
+            }
+        }
+    )
+    _, verifier = _channels(tmp_path, no_judge)
+
+    assert verifier.blank == {"OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"}
+    assert "OPENAI_BASE_URL" not in verifier.env
+    assert "ANTHROPIC_BASE_URL" not in verifier.env
+    config = {"agents": [dict(a) for a in no_judge.harbor_job_config["agents"]]}
+    _inject_channels(config, *_channels(tmp_path, no_judge))
+    _preflight(config, tmp_path / "task")
+
+    with_judge = no_judge.model_copy(
+        update={
+            "extra_env": {"REWARDKIT_JUDGE": "openai/cheaperinference/gpt-4.1-nano"}
+        }
+    )
+    _, judged = _channels(tmp_path, with_judge)
+    assert judged.env["OPENAI_BASE_URL"] == "https://gw.test/v1"
+    assert "OPENAI_BASE_URL" not in judged.blank
+    assert judged.blank == {"ANTHROPIC_BASE_URL"}

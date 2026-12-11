@@ -37,7 +37,7 @@ import hashlib
 import json
 import re
 from array import array
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from importlib.resources import files
 from typing import Any, NamedTuple
 
@@ -862,11 +862,8 @@ def nested_secrets(material: str) -> list[str]:
 
 
 def scrub_materials(spec: Any) -> list[str]:
-    """Every credential-shaped value a job spec or VM secret payload carries.
-
-    One list for the worker's live preview, its retained-log redaction, and the
-    VM's own live publication (414), so no scrubber can miss what another had.
-    """
+    """Every value a job spec or VM secret payload carries that clears the scrubber's
+    length and variety floor (matching `live_secrets` / `Scrubber.register`)."""
     materials: list[str] = []
     for credential in (
         getattr(spec, "credential", None),
@@ -888,6 +885,12 @@ def scrub_materials(spec: Any) -> list[str]:
     litellm_key = getattr(spec, "litellm_key", None)
     if isinstance(litellm_key, str) and has_credential_shape(litellm_key):
         materials.append(litellm_key)
+    task_secrets = getattr(spec, "task_secrets", None)
+    if isinstance(task_secrets, Mapping):
+        for value in task_secrets.values():
+            if isinstance(value, str) and has_credential_shape(value):
+                materials.append(value)
+                materials.extend(nested_secrets(value))
     return materials
 
 
