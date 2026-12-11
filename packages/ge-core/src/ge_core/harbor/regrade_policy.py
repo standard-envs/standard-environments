@@ -248,10 +248,8 @@ def collection_failed(trial_dir: TaskPath) -> bool:
     # Rows without `provenance` still count: Harbor's regrade reads every row whatever
     # its provenance, so dropping them would no longer predict the refusal.
     for unit in recorded_units(trial_dir).values():
-        # Review finding shown invalid: ingest reads this agent-writable file from a
-        # stored tree under INGEST_READ_MAX_BYTES, as it already parses the agent's own
-        # trajectory.json (_MAX_TRAJECTORY_BYTES); a tighter manifest cap needs a dated
-        # incident (CLAUDE.md Code rule 12), and none is recorded.
+        # Review finding shown invalid: a manifest cap needs a dated incident
+        # (CLAUDE.md Code rule 12), and none is recorded.
         try:
             # Decoded to text first, as Harbor's `read_text` reads it, so a byte-order
             # mark is unreadable here too (a UnicodeDecodeError is a ValueError).

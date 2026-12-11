@@ -963,10 +963,9 @@ manifests the handle names (`<job_id>/agent/...`, `<job_id>/grader/...`, plus
 `<job_id>/handle.json`), sliced by `ingest_slice`: a trial's `artifacts/` file over
 `INGEST_ARTIFACT_MAX_BYTES` (8 MiB; a 1.4 GB `apex_final.tar.gz`) stays in the bucket, where
 the API serves it. Its files are `task_tree.LazyFiles`, fetched through the verifying reader
-only when a parser reads one, refused before any transfer above `INGEST_READ_MAX_BYTES`
-(64 MiB, `FileTooLarge`, which readers treat as unreadable; a streamed `open("rb")` too, so a
-larger verifier stdout reads as absent, `test_a_streamed_over_cap_file_is_refused_before_any_transfer`), and held in an LRU of
-`INGEST_KEEP_BYTES`; a stored object whose bytes do not match its digest raises
+only when a parser reads one. Batch ingest imposes no per-file read cap, including on
+streamed reads; files that fit are held in an LRU of `INGEST_KEEP_BYTES`. Whole-file readers
+may use memory proportional to file size; a stored object whose bytes do not match its digest raises
 `StoredTreeCorrupt` and aborts the ingest
 (`test_a_corrupt_stored_file_aborts_ingest_rather_than_reading_as_missing`). `attested_tree`
 on a stored phase is true when the digest the VM reported names that manifest, and a manifest

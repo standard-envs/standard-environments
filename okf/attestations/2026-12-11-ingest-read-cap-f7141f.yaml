@@ -1,0 +1,28 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/ingest-read-cap"
+  at: "2026-12-11T03:00:20.762226Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Batch ingest and checkout-ledger passages against load_phase_tree, LazyFiles and collect_team_checkout_failure; 104 focused tests passed and board ran a 68157566-byte local ledger. Rest of each note not re-read."
+  details: "Remove the undated Batch stored-file read cap; the team ledger streams beyond the former limit."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/ingest-read-cap"
+  at: "2026-12-11T03:00:20.762226Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Batch ingest and checkout-ledger passages against load_phase_tree, LazyFiles and collect_team_checkout_failure; 104 focused tests passed and board ran a 68157566-byte local ledger. Rest of each note not re-read."
+  details: "Remove the undated Batch stored-file read cap; the team ledger streams beyond the former limit."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/ingest-read-cap"
+  at: "2026-12-11T03:00:20.762226Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Batch ingest and checkout-ledger passages against load_phase_tree, LazyFiles and collect_team_checkout_failure; 104 focused tests passed and board ran a 68157566-byte local ledger. Rest of each note not re-read."
+  details: "Remove the undated Batch stored-file read cap; the team ledger streams beyond the former limit."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/ingest-read-cap"
+  at: "2026-12-11T03:00:36.263387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for verify_checkout, classify_team_checkout_failure, sandbox-ledger, max_read and INGEST_READ_MAX_BYTES: no matches; remainder not re-read."
+  details: "Dependency-only: the Batch read cap removal does not change Temporal orchestration."

@@ -47,7 +47,7 @@ class _CountingStorage:
         return self.inner.open_reader(digest, expected_size=expected_size)
 
 
-async def _lazy(tmp_path: Path, *, max_read: int, budget: int):
+async def _lazy(tmp_path: Path, *, max_read: int | None, budget: int):
     """A stored trial whose files are read lazily, and the store that counts it."""
     from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.layer_manifest import decode_layer_manifest
@@ -95,6 +95,15 @@ async def test_a_streamed_over_cap_file_is_refused_before_any_transfer(
         (root / "verifier" / "test-stdout.txt").open("rb")
     assert collect_verifier_stdout(root) is None
     assert counting.opened == []
+
+
+async def test_a_file_without_a_read_cap_can_be_read_whole(tmp_path: Path) -> None:
+    """An unbounded reader still retrieves and verifies the stored file."""
+    root, counting = await _lazy(tmp_path, max_read=None, budget=1024)
+
+    trajectory = root / "agent" / "trajectory.json"
+    assert len(trajectory.read_bytes()) > 1024
+    assert len(counting.opened) == 1
 
 
 async def test_a_file_is_transferred_once_while_it_fits_the_budget(

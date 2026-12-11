@@ -169,8 +169,7 @@ def ingest_slice(entry: LayerEntry) -> bool:
     )
 
 
-#: Remote ingest (SN-U11): one stored file read at most, and kept across readers.
-INGEST_READ_MAX_BYTES = 64 * 1024 * 1024
+#: Remote ingest (SN-U11): bytes kept across readers.
 INGEST_KEEP_BYTES = 64 * 1024 * 1024
 #: A shipped phase manifest, bounded like the trial pages bound it.
 MAX_PHASE_MANIFEST_BYTES = 32 * 1024 * 1024
@@ -212,7 +211,7 @@ async def load_phase_tree(
             entries.append(placed)
             if not placed.directory:
                 sources[placed.path] = (storage, placed)
-    files = LazyFiles(sources, max_read=INGEST_READ_MAX_BYTES, budget=INGEST_KEEP_BYTES)
+    files = LazyFiles(sources, max_read=None, budget=INGEST_KEEP_BYTES)
     return PhaseTree(
         tuple(entries),
         files,
