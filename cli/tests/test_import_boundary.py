@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 
 from ge_cli.main import app
 
-#: What a standalone `pip install ge-cli` lacks; `None` in `sys.modules` halts imports.
+#: What `se` lacks once it needs only `ge-cli-core` (ADR-0030); `None` halts imports.
 _REFUSED = (
     "harbor",
     "google",

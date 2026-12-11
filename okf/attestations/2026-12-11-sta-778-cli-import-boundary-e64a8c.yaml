@@ -23,6 +23,13 @@
   by: "claude/sta-778-cli-import-boundary"
   at: "2026-12-11T03:54:52.323925Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the operator CLI sentence against _MONOREPO_GROUPS and its find_spec loop in cli/src/ge_cli/main.py and the two commands in cli/src/ge_cli/_registry.py; test_help_runs_without_monorepo_packages and test_help_lists_monorepo_groups_where_installed pass. The rest of the note was not re-read."
-  details: "Import boundary (STA-778): se registry is offered only where ge_cloud_run_identity is installed, as in a monorepo checkout (ADR-0030); its commands moved to ge_cli/_registry.py unchanged."
+  details: "Import boundary (STA-778): se registry is offered only where ge_cloud_run_identity is installed, as in a monorepo checkout (ADR-0030); its commands moved to ge_cli/_registry.py unchanged.\nRetraction: Retracted: its details said the monorepo was the only place; the sentence was corrected after the local review."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T04:00:25.922968Z"
+  kind: reread
+  status: pass
+  method: "Read the operator CLI sentence against _MONOREPO_GROUPS and its find_spec loop in cli/src/ge_cli/main.py, the two commands in cli/src/ge_cli/_registry.py and packages/ge-core/pyproject.toml (ge-core requires ge-cloud-run-identity); test_import_boundary.py passes. The rest of the note was not re-read."
+  details: "Import boundary (STA-778): se registry is offered only where ge_cloud_run_identity is installed, today wherever ge-core is (ADR-0030); its commands moved to ge_cli/_registry.py unchanged."

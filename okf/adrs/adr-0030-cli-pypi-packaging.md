@@ -56,18 +56,22 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
 - **Registry commands.** `se registry refresh-harnesses` and `smoke-gateway` live in
   `ge_cli/_registry.py`. That module imports `Settings`, `refresh_harness_registry` and
   `run_gateway_smoke` inside the command bodies, so loading it costs nothing.
-- **Monorepo-only groups.** They are rows of one table, `_MONOREPO_GROUPS` in `ge_cli/main.py`:
-  name, module, attribute, required package and help.
+- **Groups beyond the base CLI.** They are rows of one table, `_MONOREPO_GROUPS` in
+  `ge_cli/main.py`: name, module, attribute, required package and help.
   - `registry` requires `ge_cloud_run_identity`.
   - `okf` requires `ge_okf`.
   - `main.py` adds a group only when `importlib.util.find_spec` finds its package. `find_spec`
     locates the package without importing it.
-  - A standalone install therefore lists neither group. A monorepo checkout lists both, after
-    `models`.
-  - The next monorepo-only group is a new row, not another special case.
+  - A monorepo checkout lists both, after `models`.
+  - An install without `ge-core`'s server packages lists neither group. That is `se` once it
+    depends on `ge-cli-core` alone (planned PR 2c). Until then, `ge-cli` requires `ge-core`, which brings
+    `ge_cloud_run_identity`, so any install of today's wheel still lists `registry` and can
+    run it.
+  - The next such group is a new row, not another special case.
 - **The test that holds the boundary.** `cli/tests/test_import_boundary.py` runs `se --help` in
-  a fresh interpreter that marks those packages unimportable. It checks that help still runs,
-  that none of them loads, and that neither group is listed.
+  a fresh interpreter that marks those packages unimportable, as they will be once `se` depends
+  on `ge-cli-core` alone. It checks that help still runs, that none of them loads, and that
+  neither group is listed.
 
 ## Planned, not decided
 

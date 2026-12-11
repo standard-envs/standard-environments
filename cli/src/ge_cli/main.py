@@ -93,8 +93,8 @@ models_app = typer.Typer(
 )
 app.add_typer(models_app, name="models")
 
-#: Groups only a monorepo checkout runs: (name, module, attribute, required package,
-#: help). Each is offered where `find_spec` finds its package, which it does not import.
+#: Groups needing packages `ge-cli-core` alone lacks: (name, module, attribute, required
+#: package, help). Each is offered where `find_spec` finds its package, unimported.
 _MONOREPO_GROUPS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "registry",
