@@ -187,9 +187,7 @@ def test_curator_synthesizes_description_from_task_metadata_when_missing(
 
     envelope = curate_dataset(source, tmp_path / "envelope")
 
-    assert envelope.manifest.dataset.description == (
-        "Strict Harbor is a benchmark containing 2 tasks."
-    )
+    assert envelope.manifest.dataset.description == ("Strict Harbor is a benchmark.")
 
 
 def test_curator_reads_only_explicit_dataset_taxonomy_from_readme(

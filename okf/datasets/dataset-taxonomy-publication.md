@@ -212,7 +212,7 @@ and before publication. The record is the exact model-visible input and its
 canonical JSON bytes define the evidence digest. Its source labels name the dataset
 but not its version, so an unchanged task keeps its digest across published versions
 while the dataset's description stays the same (STA-437, 2026-12-05). The summary curation
-writes for a dataset without a description counts its tasks, so it changes with the count. The instruction text is the first sorted declared step's `steps/<name>/instruction.md` for a task that declares `[[steps]]`, else the root
+writes for a dataset without a description uses its name without the task count. The instruction text is the first sorted declared step's `steps/<name>/instruction.md` for a task that declares `[[steps]]`, else the root
 `instruction.md`.
 Evidence extraction tolerates
 non-UTF-8 prose by using a deterministic replacement character, and

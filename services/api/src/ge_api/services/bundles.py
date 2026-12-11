@@ -558,9 +558,7 @@ def infer_dataset_summary(
         return description.strip()
     basename = name.rsplit("/", 1)[-1]
     title = " ".join(word.capitalize() for word in _words(basename)) or name
-    count = len(task_roots)
-    noun = "task" if count == 1 else "tasks"
-    return f"{title} is a benchmark containing {count} {noun}."
+    return f"{title} is a benchmark."
 
 
 def _app_slugs(environment: dict[str, Any], profile: dict[str, Any]) -> list[str]:
