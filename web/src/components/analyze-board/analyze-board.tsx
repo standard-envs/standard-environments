@@ -5,8 +5,9 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
+import { BarsRow } from "./board-bars";
 import { CARDS, SECTORS, type Card } from "./board-cards";
-import type { Built, View } from "./board-charts";
+import type { Built, Fit, View } from "./board-charts";
 import { boardRowId, buildModel, distinguish, EFFORTS, fmt, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip } from "./board-ui";
@@ -49,14 +50,15 @@ function useCollapsedLineup(userId: string) {
 }
 
 /** A small (i) that shows what a chart's metric is and why it matters; none when there is no text. */
-function Info({ m, infoKey }: { m: Model; infoKey: string }) {
-  const w = whatWhy(m, infoKey), tip = useId();
-  if (!w.what && !w.why) return null;
+function Info({ m, infoKey, detail }: { m: Model; infoKey: string; detail?: string }) {
+  const w = whatWhy(m, infoKey), tip = useId(), note = detail ? say(m, detail) : "";
+  if (!w.what && !w.why && !note) return null;
   return <span className="group relative ml-1.5 inline-block align-middle">
     <button type="button" aria-label={`About ${w.label}`} aria-describedby={tip} className="h-4 w-4 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
     <span id={tip} role="tooltip" className="invisible absolute left-0 top-6 z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg group-focus-within:visible group-hover:visible">
       {w.what ? <><b className="block">What it is</b><span className="mb-2 block text-muted">{w.what}</span></> : null}
-      {w.why ? <><b className="block">Why it matters</b><span className="block text-muted">{w.why}</span></> : null}
+      {w.why ? <><b className="block">Why it matters</b><span className={note ? "mb-2 block text-muted" : "block text-muted"}>{w.why}</span></> : null}
+      {note ? <span className="block text-muted">{note}</span> : null}
     </span>
   </span>;
 }
@@ -81,17 +83,18 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   // repo caps nothing without a measured problem.
   const v = useMemo(() => (card.widens && scope === "all" ? { ...board, lineup: board.m.order } : board), [card.widens, scope, board]);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [view, setView] = useState<"table" | "chart">("table");
+  const [view, setView] = useState<"chart" | "table">("chart");
   const tabled = !!card.table && (!card.views || view === "table");
   const list = card.list?.(v, judge) ?? [];
   const flat = card.flat?.(v) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const state = { scope, metric, tau };
-  const sub = card.sub?.(v, metric, tau);
+  const detail = card.detail?.(v, metric, tau);
   /** The note naming measures left out for holding one value wherever they were measured. */
   const flatNote = flat.length ? <Listed summary={`${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same value wherever measured`}
     items={flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`)} /> : null;
-  const built = useMemo(() => (tabled || (card.list && !list.length) ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau, tabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = useMemo(() => (tabled || card.upright || (card.list && !list.length) ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau, tabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  const buildUpright = useCallback((fit: Fit) => card.upright!(v, { scope, metric, tau }, fit), [card, v, scope, metric, tau]);
   // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
   if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
   // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
@@ -105,9 +108,10 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
     {b.note ? <p className="text-xs text-muted">{say(v.m, b.note)}</p> : null}
     {b.listed ? <Listed summary={say(v.m, b.listed.summary)} items={b.listed.items} /> : null}
   </>;
-  /** The card's body, first that applies: its table while shown, its own chart, then the chart it built. */
+  /** The card's body, first that applies: its table while shown, its upright bar row, its own chart, then the chart it built. */
   const body = () => {
     if (tabled) return card.table!(v, state, judge, draw);
+    if (card.upright) return <BarsRow build={buildUpright} draw={draw} />;
     if (card.chart) return card.chart(v, state, judge, draw);
     return built ? draw(built) : null;
   };
@@ -115,11 +119,10 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
       {/* A card's own (i) explains the chart; one with none explains the measure it shows. */}
-      <div className="min-w-0"><h3 className="font-medium">{say(v.m, card.title)}<Info m={v.m} infoKey={card.info ?? metric} /></h3>
-        {sub ? <p className="text-xs text-muted">{say(v.m, sub)}</p> : null}</div>
+      <div className="min-w-0"><h3 className="font-medium">{say(v.m, card.title)}<Info m={v.m} infoKey={card.info ?? metric} detail={detail} /></h3></div>
       <div className="flex gap-2">
-        {card.views ? <div role="group" aria-label="View" className="flex gap-1">{(["table", "chart"] as const).map((s) =>
-          <button key={s} type="button" aria-pressed={view === s} className={chip(view === s)} onClick={() => setView(s)}>{s === "table" ? "Table" : "Chart"}</button>)}</div> : null}
+        {card.views ? <div role="group" aria-label="View" className="flex gap-1">{(["chart", "table"] as const).map((s) =>
+          <button key={s} type="button" aria-pressed={view === s} className={chip(view === s)} onClick={() => setView(s)}>{s === "chart" ? "Chart" : "Table"}</button>)}</div> : null}
         {card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
           <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null}
       </div>
@@ -131,7 +134,6 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
     </div> : null}
     {body()}
     {flatNote}
-    {card.why ? <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {say(v.m, card.why[1])}</p> : null}
   </article>;
 }
 
@@ -287,6 +289,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const [hub] = useState<ChartHub>(() => new Set());
   const [tau, setTau] = useState("0.5");
   const [picking, setPicking] = useState(false);
+  const [detailed, setDetailed] = useState(false);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
   const [collapsed, toggleCollapsed] = useCollapsedLineup(userId);
   const lineupControls = useId();
   const lineupElement = useRef<HTMLElement>(null);
@@ -328,6 +332,16 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     if (header) observer.observe(header);
     return () => observer.disconnect();
   }, [showingBoard]);
+  // Sync React state when DocsProvider opens the ancestor <details> to reveal a folded section.
+  useEffect(() => {
+    if (!showingBoard) return;
+    const el = detailsRef.current;
+    if (!el || typeof MutationObserver === "undefined") return;
+    const sync = () => setDetailed((was) => (was === el.open ? was : el.open));
+    const observer = new MutationObserver(sync);
+    observer.observe(el, { attributes: true, attributeFilter: ["open"] });
+    return () => observer.disconnect();
+  }, [showingBoard]);
 
   // A rebuild that finds nothing to store removes the placeholder, and the status read then refuses.
   if (ids?.building && !shown && !status.error) {
@@ -359,10 +373,16 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     ["Clear", []],
   ];
   const judge = read.data.judge;
-  // A card that picks among measures is left out when none of them has a value here.
-  /** The cards a sector draws: those its board and judge pairing have something to show for. */
-  const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && (!c.show || c.show(v, judge))
-    && (!c.list || c.list(v, judge).length > 0 || (c.flat?.(v).length ?? 0) > 0));
+  /** Whether *c* has data to draw on this board. */
+  const hasCard = (c: Card) => (!c.show || c.show(v, judge)) && (!c.list || c.list(v, judge).length > 0 || (c.flat?.(v).length ?? 0) > 0);
+  /** The cards a sector draws: every eligible card for detailed sectors, or non-detailed cards for main sectors. */
+  const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && hasCard(c));
+  const mainCards = (sector: string) => cards(sector).filter((c) => !c.detailed);
+  const detailedSectorIds = new Set(SECTORS.filter((s) => s.detailed).map((s) => s.id));
+  const hasMain = (sector: string) => !detailedSectorIds.has(sector) && mainCards(sector).length > 0;
+  const detailedSectors = SECTORS.filter((s) => s.detailed || !hasMain(s.id)).map((s) => ({ sector: s, list: cards(s.id) })).filter(({ list }) => list.length > 0);
+  const foldedSectorIds = new Set(detailedSectors.map(({ sector }) => sector.id));
+  const foldedCards = CARDS.filter((c) => !foldedSectorIds.has(c.sector) && c.detailed && hasCard(c));
   const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>;
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
@@ -414,16 +434,33 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
       </div> : null}
       </div>
       {collapsed ? null : guidance}
-      <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent">{s.name}</a>)}</nav>
+      <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent"
+        onClick={() => { if (foldedSectorIds.has(s.id)) { if (detailsRef.current) detailsRef.current.open = true; setDetailed(true); } }}>{s.name}</a>)}</nav>
     </section>
 
     {/* Review findings do not hold. The docs anchor is not missing on a gated-out board: the gate card and
         the stored-before-sectors notice are cards of this section, so it renders (analyze-board.test.tsx). The anchor sits on
         the whole section, as the harness library and credential vault targets do, because the guide's Sectors section
         covers every card in it. */}
-    {SECTORS.map((s) => { const list = cards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} data-docs-target={s.docsTarget} tabIndex={-1} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
+    {SECTORS.filter((s) => !s.detailed).map((s) => { const list = mainCards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} data-docs-target={s.docsTarget} tabIndex={-1} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
       <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
       <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
     </section> : null; })}
+
+    {foldedCards.length || detailedSectors.length ? <details ref={detailsRef} open={detailed} className="space-y-5">
+      <summary onClick={(e) => { e.preventDefault(); setDetailed((open) => !open); }}
+        className="flex cursor-pointer list-none items-center justify-center gap-2 rounded border border-border-soft bg-panel px-4 py-2.5 text-sm font-medium text-text hover:border-border">
+        {detailed ? "Hide detailed statistics" : "Show detailed statistics"}
+        <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-3.5 w-3.5"><path d={detailed ? "m4 10 4-4 4 4" : "m4 6 4 4 4-4"} /></svg>
+      </summary>
+      {/* Keep folded content mounted so DocsProvider.showInApp and nav jumps lay out before scrolling; EChart defers canvas init via IntersectionObserver. */}
+      {foldedCards.length ? <div className="grid gap-4 xl:grid-cols-2">
+        {foldedCards.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(foldedCards, i)} />)}
+      </div> : null}
+      {detailedSectors.map(({ sector: s, list }) => <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} data-docs-target={s.docsTarget} tabIndex={-1} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
+        <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
+        <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
+      </section>)}
+    </details> : null}
   </div>;
 }

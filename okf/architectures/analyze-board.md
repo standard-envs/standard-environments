@@ -1318,9 +1318,10 @@ A board built before these sections lacks `tool_names`, one of `BOARD_SECTIONS`,
 start-up pass rebuilds each once. After merge, `ge-ingest score-projection-check --requeue` re-projects
 stored values for the `TOOL_CLASSES` rows and the environment-setup derivation this PR adds.
 
-The web board opens each per-task card on a table: tasks ranked by how far the compared run
-groups differ there (a ratio for a measure spanning ten times or more), with search and Show
-all, and the chart behind a switch. The Tasks section's discrimination card does the same.
+The web board opens each per-task card (`t-task`, `b-task`) and the Tasks section's discrimination
+card (`k-disc`) on the chart view (`useState<"chart" | "table">("chart")`, STA-795, 2026-12-11),
+with the searchable table behind the Table switch; before STA-795 those three cards opened on the
+table.
 
 ## Stored as parts
 
@@ -2344,23 +2345,20 @@ A custom board's lineup is the URL's `compare` field, which the Task QA handoff 
 public board's lineup is its own `lineup` field, since SE Analyze there picks runs and
 rounds in `compare`, so the two tabs keep separate selections. An old public Metrics link
 that names runs in `compare` opens the board with no lineup.
-The sectors run Cost and tokens, Time and speed, Outcome and quality, Consistency and
-reruns, Head to head and significance, Behaviour, Grader agreement, Tasks, then Sector
-(the taxonomy section, last since 2026-11-04). Cost and
-tokens opens with cards read from `usage`. Per round ranks each run group's one-round
-total on a log axis; a total summed over fewer tasks than the benchmark holds prints no
-count beside it, and its hover card gives "Tasks summed 2 of 255". A round's total sums each task's mean over
-its counted attempts; until 2026-11-02 it added retried spend too, which made RandomBench's
-Model group 1 read $171.60 over 254 tasks against $0.608 a trial. Retries per round ranks,
-on a linear axis, what the attempts a retry replaced spent for one round (`retried`), its
-tooltip naming the tasks that had one and the share it adds to the round; it shows only on
-a board where some run group retried.
-Money, tokens and time draw on a log axis; a count does when every drawn value is above 0 and
-the largest is ten or more times the smallest (`logScale`), so RandomBench's turns, 11 to 1,411
-per trial, draw as dots and skills used, 0 to 3, as bars; Failure signals follows the same rule.
+Since 2026-12-11 (STA-795) the board opens on Sector (`sec-mix`), followed by Cost and tokens,
+Time and speed, Outcome and quality, Consistency and reruns, and Behaviour. The six ranking cards
+that previously drew log dot plots, horizontal boxplots or horizontal bars (`c-round`, `c-retried`,
+`c-tenth`, `t-spread`, `b-rank`, `r-fail`) now draw landing-style upright linear-from-0 bars via
+`Card.upright` and `BarsRow` (`ranked(..., { upright: fit })`, with `BoxplotChart` removed from
+`echart.tsx`), keeping `$0` self-hosted runs on the axis rather than skipping them. Upright bars
+fit their top value labels to each slot width (`fitted()` stepping compact precision down to fit
+40 px slots, with exact values on hover) and print two-line rotated labels (`model` above muted
+`harness · reasoning`). `t-spread` draws each run group's median wall time per trial as an upright
+bar with Highest/Upper quartile/Lower quartile/Lowest spread lines in the hover tooltip. Per round
+still sums each task's mean over counted attempts (`usage.rounds`) with "Tasks summed" on hover,
+and Retries per round still shows only when some run group retried (`retried_tasks > 0`).
 By task's chart draws upright bars from 0 on a linear axis, as the public page's By task does
-(2026-12-01, STA-109); its table still compares by ratio where `logScale` holds over the values it shows (`taskGaps`).
-Wall time per trial is a log axis too. Where the time goes draws each part as
+(2026-12-01, STA-109); its table still compares by ratio where `logScale` holds over the values it shows (`taskGaps`). Where the time goes draws each part as
 its share of the run group's total, with that total printed at the bar's end (it
 shares only setup, agent setup and the agent working, each out of the three together, not out of wall time; grading
 runs after the agent finishes, so it follows the bar as its own span, 2026-11-03), so a
@@ -2449,8 +2447,17 @@ stored line, opening at 0.50, over each lineup run group's share of tasks reachi
 pass@k (`PassBars`) is a pass@k / pass^k switch and a chip per stored k over each lineup run group's
 rate at the board's pass line (`passBars`), opening on the largest k every lineup run group that reran
 stores. A card's `chart` draws these pickers where `build`'s chart would be, handed the card's `draw`.
-These four cards show their title alone, with no sub or why line (UI rule 2, as the composition card
-since #1875); the board's other cards keep theirs. Output speed is drawn in the Time and speed sector.
+Since 2026-12-11 (STA-795), no card renders card-face `sub` or `why` body text (UI rule 2; `Card`
+carries neither field, and `SectorMarks`, `SectorRanks` and `SectorBalanced` dropped their footer
+captions): every card's explanation lives in its `(i)` `Info` tooltip through `card.info` and
+optional dynamic `card.detail`, while `sec-gate` keeps no `(i)` button. Dense tables -- the three
+sector breakdown tables (`sec-marks`, `sec-ranks`, `sec-balanced`), `Tools called` (`b-tools`),
+and the `Head to head and significance`, `Grader agreement` and `Tasks` sections -- fold under one
+`Show detailed statistics` `<details>` toggle below the main sections (while the `c-frontier` and
+`t-frontier` Pareto scatters stay in the main view). Folded section anchors (`data-docs-target`)
+stay mounted inside the `<details>` so `DocsProvider.showInApp` opens the ancestor `<details>`,
+which a `MutationObserver` on its `open` attribute syncs into React state, and clicking a folded
+sector's jump link under the lineup opens the fold as well. Output speed is drawn in the Time and speed sector.
 Each chart gives screen readers its data, or the
 reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
 explains the card, since the pair it shows has no description of its own. A frontier card with nothing to
@@ -2701,10 +2708,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counts the same way, so a single cell is the only case kept. On RandomBench (2026-11-01)
   one such Behaviour measure is models used (1). Failure signals says how many of all run groups
   record its measure. This applies to every lane alike.
-- **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
-  it under the chart in its own unit ("$0, self-hosted" for cost, "0 s" for time), as
-  the cost frontier does for a $0 run group; "By task" draws on a linear axis from 0, so its $0
-  bar stands at zero. Each chart states its own reason; the card adds none.
+- **A recorded zero cannot sit on a log axis**, so the log frontier scatters (`cost_frontier`,
+  `time_frontier`) leave a `$0` or `0 s` run group off the axis and name it under the chart in
+  its own unit ("$0, self-hosted" for cost, "0 s" for time); rankings and "By task" draw on a
+  linear axis from 0, so their `$0` bar stands at zero. Each chart states its own reason; the
+  card adds none.
 - **A task with no discrimination is named under the discrimination card**,
   not dropped (saturated, scored alike by every compared group, or ranked against other tasks that
   do not vary); where every task is one,

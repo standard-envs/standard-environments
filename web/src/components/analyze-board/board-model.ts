@@ -59,6 +59,12 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   time_split: ["Where the time goes", "Mean time per trial in environment setup, agent setup, the agent working and grading, drawn as shares of the first three; grading runs after the agent finishes, outside wall time, and is shown as its own span.", "Separates the agent's own working time from the platform's overhead."],
   trial_outcomes: ["Trial outcomes", "Counted attempts, including those a retry replaced, by how they ended: scored, scored with no answer, failed by the agent or by the system, unscored, or void.", "A failed or void trial is wasted whatever it would have scored; who failed says whether to fix the agent or the platform."],
   tool_mix: ["Tool mix", "Each run group's tool calls split into reading, searching, editing, running and the rest, averaged per trial.", "Shows how a run group works: how much it reads before editing, and whether it runs code to check itself."],
+  tools_called: ["Tools called", "Each tool and MCP server by mean calls per trial whose trace was read; calls inside a code-mode script count as the script's own calls (Codex counts call sites, so a call in a loop counts once).", "Names the tools behind the mix, so a run group's reads, searches and MCP calls can be told apart."],
+  sector_marks: ["Strong and weak sectors", "Sectors where a run group's reward differs from its own other tasks, past a Benjamini-Hochberg correction over the sectors it was tested on.", "Says what a run group is good and bad at, beyond its overall score."],
+  sector_ranks: ["Where the order changes", "The compared run groups ordered by reward inside each sector on the tasks every compared run group ran, against their overall order, lowest agreement first.", "Finds the sectors where the overall winner is not the best."],
+  sector_balanced: ["Balanced across sectors", "Each run group's task-weighted mean reward on shared tasks beside its mean over non-thin sectors run by every compared run group, so a large sector counts once.", "Shows how much a rank comes from the benchmark's sector mix."],
+  judges_compared: ["Judges compared", "Every grade of these runs, counted and additional, by the judge its grading job named.", "Shows whether a score depends on which judge graded it, and how steady one judge is when it grades the same run again."],
+  judge_missing: ["Not measurable yet", "Judge reliability checks this board cannot run yet and what each one needs.", "States what is missing so none of these checks is silently omitted."],
   snr: ["Signal-to-noise per task", "Spread of task means across run groups divided by the mean spread across reruns of that task.", "Below 1, reruns of one run group vary more than run groups differ: the task cannot rank them."],
 };
 
@@ -126,6 +132,8 @@ export interface Model {
   shared: number | null;
   tasks: string[];
   label: Record<string, string>;
+  /** Precomputed two-line upright bar labels (`[model, harness · reasoning · tie-breakers]`) per run group. */
+  uprightLabel: Record<string, readonly [string, string]>;
   byLabel: Record<string, string>;
   reg: Record<string, BoardMetric>;
   cell: (key: string, id: string, task: string) => Cell | undefined;
@@ -164,6 +172,51 @@ function sharedStart(names: readonly string[]): string {
 /** A board's text with its rows' noun: a model board's rows are model groups where Standard's are run groups. */
 export function say(m: Model, text: string): string {
   return m.d.group.kind === "model" ? text.replace(/\b([Rr])un group/g, (_, r: string) => `${r === "R" ? "M" : "m"}odel group`) : text;
+}
+
+/** Precompute each run group's two-line upright bar label (`[model, meta]`) in linear time over *ids*. */
+function buildUprightLabels(ids: readonly string[], cfg: Record<string, BoardConfiguration>): Record<string, readonly [string, string]> {
+  const shortModels = new Map<string, Set<string>>();
+  for (const id of ids) {
+    const short = modelShort(cfg[id].model);
+    const set = shortModels.get(short) ?? new Set<string>();
+    set.add(cfg[id].model);
+    shortModels.set(short, set);
+  }
+  const line1 = new Map(ids.map((id) => {
+    const m = cfg[id].model, s = modelShort(m);
+    return [id, (shortModels.get(s)?.size ?? 0) > 1 ? m : s] as const;
+  }));
+  const meta = new Map(ids.map((id) => [id, [cfg[id].harness, effortName(cfg[id].effort, cfg[id].effort_label)].filter(Boolean)]));
+  let buckets = new Map<string, string[]>();
+  for (const id of ids) {
+    const key = `${line1.get(id)}\0${meta.get(id)!.join(" · ")}`;
+    const group = buckets.get(key) ?? [];
+    group.push(id);
+    buckets.set(key, group);
+  }
+  const parts: ((id: string) => string | null | undefined)[] = [
+    (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].name ?? null,
+    (id) => (cfg[id].effort === PROVIDER_DEFAULT ? "not requested" : "requested"), (id) => id,
+  ];
+  for (const part of parts) {
+    const next = new Map<string, string[]>();
+    for (const [key, same] of buckets) {
+      if (same.length < 2) continue;
+      if (new Set(same.map(part)).size < 2) { next.set(key, same); continue; }
+      for (const id of same) {
+        const val = part(id);
+        if (val) meta.get(id)!.push(val);
+        const nextKey = `${key}\0${val ?? ""}`;
+        const group = next.get(nextKey) ?? [];
+        group.push(id);
+        next.set(nextKey, group);
+      }
+    }
+    buckets = next;
+    if (!buckets.size) break;
+  }
+  return Object.fromEntries(ids.map((id) => [id, [line1.get(id)!, meta.get(id)!.join(" · ")] as const]));
 }
 
 /** Index one stored board document; duplicate labels gain the agent's name. */
@@ -212,10 +265,11 @@ export function buildModel(d: Board): Model {
   // Review finding (PR 1418, Standard rows lose their saved names) does not hold: only a model group's
   // row carries `name` (`_selection` in analyze_stats.py), so Standard rows read as they did before.
   const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].model, (id) => cfg[id].name ?? null, (id) => (cfg[id].effort === PROVIDER_DEFAULT ? "not requested" : "requested"), (id) => id]));
+  const uprightLabel = buildUprightLabels(ids, cfg);
   /** Run group *id*'s mean reward, or -1 when it has none, for sorting. */
   const reward = (id: string) => cfgIdx.get(`reward|${id}`)?.mean ?? -1;
   return {
-    d, ids, cfg, tasks, label,
+    d, ids, cfg, tasks, label, uprightLabel,
     complete: ids.filter((id) => cfg[id].complete),
     compared: d.compared?.configs ?? ids.filter((id) => cfg[id].compared ?? cfg[id].complete),
     shared: d.compared?.tasks ?? null,
