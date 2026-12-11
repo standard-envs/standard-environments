@@ -608,6 +608,30 @@ def test_snapshot_reads_one_page(login, monkeypatch) -> None:  # noqa: F811
     assert records[0].url.params["order"] == "desc"
 
 
+def test_a_short_page_keeps_filling_the_tail(login, monkeypatch) -> None:  # noqa: F811
+    """A page shorter than `--tail` follows the cursor until the tail is full."""
+    newest = _record("new", "2026-12-11T00:00:40Z")
+    middle = _record("mid", "2026-12-11T00:00:30Z")
+    oldest = _record("old", "2026-12-11T00:00:20Z")
+    script = _Script(
+        [
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(newest, middle, cursor="older"),
+            _page(oldest),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=3))
+    lines = []
+    with pytest.raises(_gateway_trace.TraceRefused):
+        lines.extend(found)
+
+    assert [line["call_id"] for line in lines] == ["old", "mid", "new"]
+
+
 def test_wake_pages_until_the_cursor_ends(login, monkeypatch) -> None:  # noqa: F811
     """A wake follows `next_cursor` until a page names none."""
     rows = [_record(f"c{i}", f"2026-12-11T00:00:{i:02d}Z") for i in (1, 2)]

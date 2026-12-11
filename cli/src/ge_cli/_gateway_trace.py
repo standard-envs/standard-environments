@@ -365,19 +365,31 @@ def _snapshot(
     window: _Window,
     response: httpx.Response,
 ) -> Iterator[dict]:
-    """The first window: one newest page, shown oldest first."""
+    """The first window: the newest `--tail` rows, shown oldest first."""
     # The records route refuses limit below 1, so a zero tail starts from Date.
     if filters.tail == 0 and filters.limit is None:
         window.snapshotted = True
         window.watermark = _http_date(response)
         return
-    page = page_records(login, client, filters)
-    rows = page["items"]
-    cursor = page.get("next_cursor")
+    rows, cursor = _tail_rows(login, client, filters)
     held = _excluded(login, client, filters, rows, cursor) if rows and cursor else set()
     window.snapshotted = True
     window.held = held
     yield from window.take(rows, anchor=True)
+
+
+def _tail_rows(
+    login: Login, client: httpx.Client, filters: Filters
+) -> tuple[list[dict], str]:
+    """Newest rows until `--tail` is full. A short page follows its cursor."""
+    page = page_records(login, client, filters)
+    rows = list(page["items"])
+    cursor = page.get("next_cursor") or ""
+    while cursor and len(rows) < filters.tail:
+        page = fetch_records(login, client, filters, cursor=cursor, order="desc")
+        rows.extend(page["items"])
+        cursor = page.get("next_cursor") or ""
+    return rows[: filters.tail], cursor
 
 
 def _excluded(
