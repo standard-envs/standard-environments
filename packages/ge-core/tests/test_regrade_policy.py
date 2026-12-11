@@ -931,3 +931,74 @@ def test_verifier_stage_cli_and_rewardkit_errors_admit_regrade_with_proof(
     assert (
         source_agent_refusal(stepped) == "retained source agent outcome is unavailable"
     )
+
+
+def test_collection_failed_refuses_artifact_manifest_over_64_mib(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An artifact manifest over 64 MiB is refused as a failed collection."""
+    import io
+    from typing import Any
+
+    from ge_core.harbor import regrade_policy
+    from ge_core.layer_manifest import LayerEntry
+    from ge_core.task_tree import LazyFiles, ManifestTree
+
+    prefix = json.dumps([convention_row()]).encode()
+    cap = 64 * 1024 * 1024
+    total_size = cap + 1
+    reads: list[int] = []
+
+    class _OverCapStream(io.RawIOBase):
+        """Serve a valid manifest prefix followed by trailing spaces."""
+
+        def __init__(self) -> None:
+            """Start streaming from byte zero."""
+            self._pos = 0
+
+        def readable(self) -> bool:
+            """Report this stream as readable."""
+            return True
+
+        def readinto(self, buffer: Any) -> int:
+            """Fill *buffer* with prefix bytes then trailing spaces."""
+            remaining = total_size - self._pos
+            if remaining <= 0:
+                return 0
+            n = min(len(buffer), remaining)
+            out = bytearray(b" " * n)
+            if self._pos < len(prefix):
+                take = min(n, len(prefix) - self._pos)
+                out[:take] = prefix[self._pos : self._pos + take]
+            buffer[:n] = out
+            self._pos += n
+            reads[-1] += n
+            return n
+
+    class _Store:
+        """Serve the oversized artifact manifest stream."""
+
+        def open_reader(self, digest: str, *, expected_size: int) -> io.RawIOBase:
+            """Open a counting stream over the oversized manifest."""
+            reads.append(0)
+            return _OverCapStream()
+
+    entry = LayerEntry(
+        path="artifacts/manifest.json",
+        digest="sha256:" + "0" * 64,
+        size=total_size,
+    )
+    tree = ManifestTree(
+        (LayerEntry(path="artifacts", directory=True), entry),
+        LazyFiles({entry.path: (_Store(), entry)}, max_read=None, budget=0),  # type: ignore[dict-item]
+    )
+
+    assert collection_failed(tree.root) is True
+    assert reads == []
+
+    local_text = json.dumps([convention_row()])
+    local_unit = _manifest(tmp_path / "local", local_text)
+    monkeypatch.setattr(regrade_policy, "MAX_INGEST_JSON_BYTES", len(local_text))
+    assert collection_failed(local_unit) is False
+    monkeypatch.setattr(regrade_policy, "MAX_INGEST_JSON_BYTES", len(local_text) - 1)
+    assert collection_failed(local_unit) is True

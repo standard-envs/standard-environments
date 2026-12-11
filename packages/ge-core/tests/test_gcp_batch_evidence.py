@@ -581,12 +581,9 @@ class ShippedTree(Tree):
 
     @classmethod
     async def ship(
-        cls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        cls, tmp_path: Path, *, delete_big_output: bool = False
     ) -> tuple[ShippedTree, LocalFileStorage, ManifestPath]:
         """Ship both phases to a local bucket; the job's grader tree from it."""
-        import ge_core.harbor.batch_evidence as batch_evidence
-
-        monkeypatch.setattr(batch_evidence, "INGEST_ARTIFACT_MAX_BYTES", 1024)
         tree = cls(tmp_path / "vm")
         for out in (tree.agent_out, tree.grader_out):
             trial = next(p for p in out.iterdir() if p.is_dir())
@@ -598,6 +595,10 @@ class ShippedTree(Tree):
         for phase in BatchPhase:
             shipped = await bucket.put_dir_layered(tree.job_dir / phase.value)
             phases.append((phase, bucket, shipped.digest))
+        if delete_big_output:
+            from ge_core.layer_manifest import digest_bytes
+
+            await bucket.delete(digest_bytes(cls.BIG))
         handle = (tree.job_dir / "handle.json").read_text()
         root = (await load_phase_tree(tree.job_id, phases, handle)).root
         return (
@@ -615,15 +616,15 @@ class ShippedTree(Tree):
         )[self.grader_trial_id]
 
 
-async def test_a_shipped_tree_is_attested_without_the_large_outputs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_a_shipped_tree_is_attested_without_fetching_large_outputs(
+    tmp_path: Path,
 ) -> None:
-    """The worker never downloads a trial's large outputs and keeps no copy, and
-    every file ingest reads is still proven to be the shipped one."""
-    tree, _, output = await ShippedTree.ship(tmp_path, monkeypatch)
+    """The worker never fetches an unopened trial output from storage, and every
+    file ingest reads is still proven to be the shipped one."""
+    tree, _, output = await ShippedTree.ship(tmp_path, delete_big_output=True)
     trial = next(path for path in output.iterdir() if path.is_dir())
 
-    assert not (trial / "artifacts" / "tmp" / "apex_final.tar.gz").exists()
+    assert (trial / "artifacts" / "tmp" / "apex_final.tar.gz").exists()
     assert json.loads((output / "result.json").read_text())["id"] == str(tree.job_id)
     assert tree.inspect_stored(output) == FilesystemEvidence(
         "batch_attested", None, True
@@ -643,6 +644,7 @@ async def test_a_large_stored_team_ledger_keeps_checkout_failure() -> None:
         size=64 * 1024 * 1024 + 1,
     )
     manifest = encode_layer_manifest([entry])
+    manifest_digest = digest_bytes(manifest)
 
     class Store:
         """Model a large manifest entry while serving a short ledger stream."""
@@ -660,7 +662,7 @@ async def test_a_large_stored_team_ledger_keeps_checkout_failure() -> None:
 
     store = Store()
     job_id = uuid4()
-    phases = [(BatchPhase.AGENT, store, digest_bytes(manifest))]
+    phases = [(BatchPhase.AGENT, store, manifest_digest)]
     tree = await load_phase_tree(job_id, phases, "{}")  # type: ignore[arg-type]
     trial = tree.root / str(job_id) / "agent" / "jobs" / "trial"
 
@@ -679,6 +681,7 @@ async def test_a_stored_file_over_the_old_cap_is_read_whole() -> None:
         size=len(payload),
     )
     manifest = encode_layer_manifest([entry])
+    manifest_digest = digest_bytes(manifest)
 
     class Store:
         """Serve the mocked phase manifest and the whole stored file."""
@@ -692,7 +695,7 @@ async def test_a_stored_file_over_the_old_cap_is_read_whole() -> None:
             return io.BytesIO(payload)
 
     job_id = uuid4()
-    phases = [(BatchPhase.AGENT, Store(), digest_bytes(manifest))]
+    phases = [(BatchPhase.AGENT, Store(), manifest_digest)]
     tree = await load_phase_tree(job_id, phases, "{}")  # type: ignore[arg-type]
     stored = (
         tree.root
@@ -707,12 +710,188 @@ async def test_a_stored_file_over_the_old_cap_is_read_whole() -> None:
     assert stored.read_bytes() == payload
 
 
-async def test_a_manifest_the_handle_does_not_name_is_refused(
+async def test_phase_tree_keeps_large_artifact_manifest_and_skips_outputs() -> None:
+    """A >8 MiB artifacts manifest stays readable while unopened outputs never fetch."""
+    from manifest_rows import convention_row
+
+    from ge_core.harbor.regrade_policy import collection_failed
+    from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
+
+    manifest_rows = json.dumps([convention_row()]).encode() + b" " * (8 * 1024 * 1024)
+    manifest_entry = LayerEntry(
+        path="jobs/job/trial/artifacts/manifest.json",
+        digest=digest_bytes(manifest_rows),
+        size=len(manifest_rows),
+    )
+    big_digest = "sha256:" + "b" * 64
+    big_output = LayerEntry(
+        path="jobs/job/trial/artifacts/tmp/apex_final.tar.gz",
+        digest=big_digest,
+        size=1_400_000_000,
+    )
+    phase_manifest = encode_layer_manifest([manifest_entry, big_output])
+    phase_digest = digest_bytes(phase_manifest)
+
+    class Store:
+        """Record every digest opened while serving the modeled artifact manifest."""
+
+        def __init__(self) -> None:
+            """Initialize the set of fetched file digests."""
+            self.opened: list[str] = []
+
+        async def get_prefix(self, digest: str, size: int) -> bytes:
+            """Return the phase manifest prefix."""
+            return phase_manifest[:size]
+
+        def open_reader(self, digest: str, *, expected_size: int) -> io.BytesIO:
+            """Serve the artifact manifest and record file reads."""
+            self.opened.append(digest)
+            assert digest == manifest_entry.digest
+            return io.BytesIO(manifest_rows)
+
+    store = Store()
+    job_id = uuid4()
+    tree = await load_phase_tree(
+        job_id,
+        [(BatchPhase.AGENT, store, phase_digest)],  # type: ignore[list-item]
+        "{}",
+    )
+    trial = tree.root / str(job_id) / "agent" / "jobs" / "job" / "trial"
+
+    assert (trial / "artifacts" / "manifest.json").is_file()
+    assert (trial / "artifacts" / "tmp" / "apex_final.tar.gz").is_file()
+    assert collection_failed(trial) is False
+    assert big_digest not in store.opened
+
+
+async def test_split_grading_refuses_artifact_manifest_over_64_mib(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Split grading refuses identical artifact manifests over 64 MiB."""
+    from dataclasses import replace
+    from typing import Any
+
+    from ge_core.harbor import batch_evidence
+    from ge_core.layer_manifest import (
+        decode_layer_manifest,
+        digest_bytes,
+        encode_layer_manifest,
+    )
+
+    tree, bucket, _ = await ShippedTree.ship(tmp_path)
+    prefix = b'[{"source":"/logs/artifacts","destination":"artifacts","status":"ok"}]'
+    cap = 64 * 1024 * 1024
+    total_size = cap + 1
+    big_digest = "sha256:" + "c" * 64
+    reads: list[int] = []
+
+    class _OverCapStream(io.RawIOBase):
+        """Serve a valid manifest prefix followed by trailing spaces."""
+
+        def __init__(self) -> None:
+            """Start streaming from byte zero."""
+            self._pos = 0
+
+        def readable(self) -> bool:
+            """Report this stream as readable."""
+            return True
+
+        def readinto(self, buffer: Any) -> int:
+            """Fill *buffer* with prefix bytes then trailing spaces."""
+            remaining = total_size - self._pos
+            if remaining <= 0:
+                return 0
+            n = min(len(buffer), remaining)
+            out = bytearray(b" " * n)
+            if self._pos < len(prefix):
+                take = min(n, len(prefix) - self._pos)
+                out[:take] = prefix[self._pos : self._pos + take]
+            buffer[:n] = out
+            self._pos += n
+            reads[-1] += n
+            return n
+
+    class _ProxyStore:
+        """Delegate normal blobs to *bucket* and stream the oversized manifest."""
+
+        def __init__(self, manifests: dict[str, bytes]) -> None:
+            """Store synthesized phase manifests beside *bucket*."""
+            self._manifests = manifests
+
+        async def get_prefix(self, digest: str, size: int) -> bytes:
+            """Return synthesized phase manifest bytes or delegate to *bucket*."""
+            if digest in self._manifests:
+                return self._manifests[digest][:size]
+            return await bucket.get_prefix(digest, size)
+
+        def open_reader(self, digest: str, *, expected_size: int) -> Any:
+            """Stream the oversized manifest or delegate small files to *bucket*."""
+            if digest == big_digest:
+                reads.append(0)
+                return _OverCapStream()
+            return bucket.open_reader(digest, expected_size=expected_size)
+
+    handle = tree_handle(tree)
+    manifests: dict[str, bytes] = {}
+    phase_digests: dict[BatchPhase, str] = {}
+    for phase, record in (
+        (BatchPhase.AGENT, handle.agent),
+        (BatchPhase.GRADER, handle.grader),
+    ):
+        assert record is not None and record.output_digest is not None
+        raw = await bucket.get_prefix(record.output_digest, 1024 * 1024)
+        entries = [
+            replace(e, digest=big_digest, size=total_size)
+            if e.path.endswith("/artifacts/manifest.json")
+            else e
+            for e in decode_layer_manifest(raw)
+        ]
+        encoded = encode_layer_manifest(entries)
+        digest = digest_bytes(encoded)
+        manifests[digest] = encoded
+        phase_digests[phase] = digest
+
+    assert handle.agent is not None and handle.grader is not None
+    updated = handle.model_copy(
+        update={
+            "agent": handle.agent.model_copy(
+                update={"output_digest": phase_digests[BatchPhase.AGENT]}
+            ),
+            "grader": handle.grader.model_copy(
+                update={"output_digest": phase_digests[BatchPhase.GRADER]}
+            ),
+        }
+    )
+    store = _ProxyStore(manifests)
+    phases = [(phase, store, phase_digests[phase]) for phase in BatchPhase]
+    stored = await load_phase_tree(
+        tree.job_id,
+        phases,  # type: ignore[arg-type]
+        updated.model_dump_json(),
+    )
+    output = stored.root / str(tree.job_id) / "grader" / "jobs" / str(tree.job_id)
+
+    assert tree.inspect_stored(output) == FilesystemEvidence(
+        "invalid", "batch_source_trial_mismatch", False
+    )
+    assert reads == []
+
+    local_tree = Tree(tmp_path / "local")
+    manifest_len = len(b'{"entries":[]}')
+    monkeypatch.setattr(batch_evidence, "MAX_INGEST_JSON_BYTES", manifest_len)
+    assert local_tree.inspect() == FilesystemEvidence("batch_attested", None, True)
+    monkeypatch.setattr(batch_evidence, "MAX_INGEST_JSON_BYTES", manifest_len - 1)
+    assert local_tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_source_trial_mismatch", False
+    )
+
+
+async def test_a_manifest_the_handle_does_not_name_is_refused(
+    tmp_path: Path,
 ) -> None:
     """A phase tree whose manifest is not the digest the VM reported is never
     attested, so a swapped or stale tree cannot grant a score."""
-    tree, _, _ = await ShippedTree.ship(tmp_path, monkeypatch)
+    tree, _, _ = await ShippedTree.ship(tmp_path)
     tree.write_handle(
         grader=tree_handle(tree).grader.model_copy(
             update={"output_digest": "sha256:" + "0" * 64}
@@ -736,11 +915,11 @@ async def test_a_manifest_the_handle_does_not_name_is_refused(
 
 
 async def test_a_corrupt_stored_file_aborts_ingest_rather_than_reading_as_missing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """Disk extraction failed the whole collect on a corrupt object; a read from
     the bucket must too, never fall back to "unreadable"."""
-    tree, bucket, output = await ShippedTree.ship(tmp_path, monkeypatch)
+    tree, bucket, output = await ShippedTree.ship(tmp_path)
     trial = next(path for path in output.iterdir() if path.is_dir())
     entry = output.tree.entry((trial / "lock.json").as_posix())
     assert entry is not None and entry.digest is not None

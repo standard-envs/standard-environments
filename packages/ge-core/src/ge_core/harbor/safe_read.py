@@ -12,7 +12,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
-from ge_core.task_tree import TaskPath
+from ge_core.task_tree import FileTooLarge, TaskPath
+
+# 2026-10-14 (`live_trajectory.py`): 2.2 GiB peak RSS whole-reading 64 MiB;
+# bounds shared finish-worker JSON whole-reads (2026-12-11 Codex P2).
+MAX_INGEST_JSON_BYTES = 64 * 1024 * 1024
 
 _O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
@@ -178,10 +182,26 @@ def open_confined_text(
         yield text
 
 
-def read_confined_bytes(path: TaskPath, *, root: TaskPath | None) -> bytes:
-    """Read raw bytes from *path*, refusing local symlinks and special files."""
+def read_confined_bytes(
+    path: TaskPath,
+    *,
+    root: TaskPath | None,
+    max_bytes: int | None = None,
+) -> bytes:
+    """Read raw bytes from *path*, refusing links, special files, or bytes past
+    *max_bytes* when given."""
+    if max_bytes is None:
+        with open_confined_bytes(path, root=root) as stream:
+            return stream.read()
+    if not isinstance(path, Path) and path.stat().st_size > max_bytes:
+        raise FileTooLarge(f"{path} exceeds {max_bytes} bytes")
     with open_confined_bytes(path, root=root) as stream:
-        return stream.read()
+        if isinstance(path, Path) and os.fstat(stream.fileno()).st_size > max_bytes:
+            raise FileTooLarge(f"{path} exceeds {max_bytes} bytes")
+        data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise FileTooLarge(f"{path} exceeds {max_bytes} bytes")
+    return data
 
 
 def read_confined_text(
@@ -200,6 +220,7 @@ def read_confined_text(
 
 __all__ = [
     "ConfinedReadRefusedError",
+    "MAX_INGEST_JSON_BYTES",
     "entry_present",
     "open_confined_bytes",
     "open_confined_text",

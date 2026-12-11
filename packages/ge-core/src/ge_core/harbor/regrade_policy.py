@@ -30,7 +30,7 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.harbor.attempt_outcome import (
     GRADING_ONLY_TYPES as GRADING_ONLY_TYPES,
 )
-from ge_core.harbor.safe_read import read_confined_bytes
+from ge_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_bytes
 from ge_core.harbor.step_agents import agent_skipped, steps_with_agent
 from ge_core.retry_policy import REGRADE_ERROR
 from ge_core.task_tree import TaskPath
@@ -248,13 +248,13 @@ def collection_failed(trial_dir: TaskPath) -> bool:
     # Rows without `provenance` still count: Harbor's regrade reads every row whatever
     # its provenance, so dropping them would no longer predict the refusal.
     for unit in recorded_units(trial_dir).values():
-        # Review finding shown invalid: a manifest cap needs a dated incident
-        # (CLAUDE.md Code rule 12), and none is recorded.
         try:
             # Decoded to text first, as Harbor's `read_text` reads it, so a byte-order
             # mark is unreadable here too (a UnicodeDecodeError is a ValueError).
             text = read_confined_bytes(
-                unit / "artifacts" / "manifest.json", root=trial_dir
+                unit / "artifacts" / "manifest.json",
+                root=trial_dir,
+                max_bytes=MAX_INGEST_JSON_BYTES,
             ).decode()
             rows = json.loads(text)
             # Review finding shown invalid: Harbor reads `{}` or `""` as no rows, and

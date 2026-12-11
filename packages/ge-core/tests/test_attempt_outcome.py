@@ -726,7 +726,10 @@ def test_a_batch_grader_attestation_carries_the_verifier_detail_when_present() -
     assert classify_grader_attestation("something_else", verifier_stdout=None) is None
 
 
-def test_typed_call_count_pins_the_exact_bounded_atif_bytes(tmp_path, monkeypatch):
+def test_typed_call_count_pins_the_exact_bounded_atif_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both trajectory readers pin bounded ATIF bytes and refuse over-cap payloads."""
     import hashlib
 
     from ge_core.harbor import attempt_outcome
@@ -734,14 +737,77 @@ def test_typed_call_count_pins_the_exact_bounded_atif_bytes(tmp_path, monkeypatc
     agent = tmp_path / "agent"
     agent.mkdir()
     path = agent / "trajectory.json"
-    payload = b'{"steps":[{"source":"agent","model_name":"model"}]}'
+    payload = b'{"steps":[{"source":"agent","model_name":"model","message":"done"}]}'
     path.write_bytes(payload)
+    assert attempt_outcome.collect_agent_final_message(tmp_path) == "done"
     assert attempt_outcome.collect_agent_model_call_evidence(tmp_path) == (
         1,
         "sha256:" + hashlib.sha256(payload).hexdigest(),
     )
     monkeypatch.setattr(attempt_outcome, "_MAX_TRAJECTORY_BYTES", len(payload) - 1)
+    assert attempt_outcome.collect_agent_final_message(tmp_path) is None
     assert attempt_outcome.collect_agent_model_call_evidence(tmp_path) == (None, None)
+
+
+def test_trajectory_readers_refuse_trajectories_over_64_mib() -> None:
+    """Both trajectory readers refuse a >64 MiB ATIF file on LazyFiles."""
+    import io
+
+    from ge_core.harbor import attempt_outcome
+    from ge_core.layer_manifest import LayerEntry
+    from ge_core.task_tree import LazyFiles, ManifestTree
+
+    prefix = b'{"steps":[{"source":"agent","model_name":"model","message":"done"}]}'
+    cap = 64 * 1024 * 1024
+    total_size = cap + 1024 * 1024
+    reads: list[int] = []
+
+    class _OverCapStream(io.RawIOBase):
+        """Serve a valid JSON prefix followed by spaces without preallocating it."""
+
+        def __init__(self) -> None:
+            """Start streaming from byte zero."""
+            self._pos = 0
+
+        def readable(self) -> bool:
+            """Report this stream as readable."""
+            return True
+
+        def readinto(self, buffer: Any) -> int:
+            """Fill *buffer* with prefix bytes then trailing spaces."""
+            remaining = total_size - self._pos
+            if remaining <= 0:
+                return 0
+            n = min(len(buffer), remaining)
+            out = bytearray(b" " * n)
+            if self._pos < len(prefix):
+                take = min(n, len(prefix) - self._pos)
+                out[:take] = prefix[self._pos : self._pos + take]
+            buffer[:n] = out
+            self._pos += n
+            reads[-1] += n
+            return n
+
+    class Store:
+        """Serve the over-64-MiB trajectory stream."""
+
+        def open_reader(self, digest: str, *, expected_size: int) -> io.RawIOBase:
+            """Open a fresh counting stream over the oversized trajectory."""
+            reads.append(0)
+            return _OverCapStream()
+
+    entry = LayerEntry(
+        path="agent/trajectory.json",
+        digest="sha256:" + "0" * 64,
+        size=total_size,
+    )
+    tree = ManifestTree(
+        (LayerEntry(path="agent", directory=True), entry),
+        LazyFiles({entry.path: (Store(), entry)}, max_read=None, budget=0),  # type: ignore[dict-item]
+    )
+    assert attempt_outcome.collect_agent_final_message(tree.root) is None
+    assert attempt_outcome.collect_agent_model_call_evidence(tree.root) == (None, None)
+    assert reads == []
 
 
 def test_generic_typed_call_reader_refuses_symlinked_trajectory(tmp_path):
