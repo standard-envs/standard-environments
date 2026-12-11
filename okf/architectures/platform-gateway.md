@@ -1824,11 +1824,12 @@ spend log held since the release had a record.
 **Time to first token on the board (STA-121, ADR-0033).** The score drain's `_metric_values` asks
 `services/gateway_ttft.trial_ttft` for the family's jobs. It reads `job_gateway_routes` by `job_id`
 first, so a job with no gateway route reads no call record. For a routed job it reads the `key_kind =
-'job'` records whose `job_id` is the job's and whose `model` is the route's `model`, by name or by a
-login's `login_deployment_alias` for it (`model_shapes.serves_model`): `served_model` keeps LiteLLM's
-`model_group`, which for a login-routed call is that alias. On 2026-12-11, 33 of the 84 calls of the 3
-routed benchmark jobs were stored under such an alias. Judge-route calls and calls to any other model
-are left out. `place_calls` then gives each call to the trial
+'job'` records with `status = 'success'` whose `job_id` is the job's and whose `model` is the route's
+`model` or its `deployment_alias`. `served_model` keeps LiteLLM's `model_group`, which is that
+`deployment_alias` for an own-key login's call and for a self-hosted endpoint's call. On 2026-12-11, 33
+of the 84 calls of the 3 routed benchmark jobs were stored under their route's `deployment_alias`, and
+2 failed and 5 client-disconnected job-key calls had a `first_token_at`. Judge-route calls and calls to
+any other model are left out. `place_calls` then gives each call to the trial
 its `trial_id` names, else to the one trial of the job whose agent window holds its `started_at`, ends
 included. That window is `harbor_payload.agent_execution`, else each agent-running step's. A call in two
 windows goes to the trial that holds all its session's single-window calls, else to none, and a call in no

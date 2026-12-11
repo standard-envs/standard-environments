@@ -78,10 +78,9 @@ class TrialMetricInput:
     rewards: Sequence[RewardInput] = ()
     #: The current `trial_metric_projections.document`; None when there is none.
     trace: Mapping[str, Any] | None = None
-    #: First-token delays of the trial's streamed gateway calls to its own model, and
-    #: how many of its calls to that model the gateway placed in it (`gateway_ttft`).
+    #: First-token delays of the trial's successful streamed gateway calls to its own
+    #: model (`gateway_ttft`).
     ttft_ms: Sequence[float] = ()
-    gateway_model_calls: int = 0
 
     @cached_property
     def tool_counts(self) -> Counter[str]:
@@ -239,16 +238,15 @@ def _ttft(quantile: int) -> Callable[[TrialMetricInput], Measured | None]:
     """An extractor for one percentile of the trial's first-token delays."""
 
     def extract(source: TrialMetricInput) -> Measured | None:
-        """Complete when every placed call to the model streamed a first token."""
+        """None for a trial with no streamed call to its model, which has no delay."""
         delays = list(source.ttft_ms)
         if not delays:
             return None
-        value = (
+        return Measured(
             statistics.quantiles(delays, n=100, method="inclusive")[quantile - 1]
             if len(delays) > 1
             else delays[0]
         )
-        return Measured(value, len(delays) == source.gateway_model_calls)
 
     return extract
 
@@ -641,9 +639,10 @@ STORED_METRICS: tuple[MetricRow, ...] = (
             "milliseconds",
             "lower",
             _EFFICIENCY,
-            f"The {quantile}th percentile, over the trial's streamed gateway calls to "
-            "its own model, of the time from a call's start to its first token; only "
-            "runs whose agent called the model through the gateway record it.",
+            f"The {quantile}th percentile, over the trial's successful streamed "
+            "gateway calls to its own model, of the time from a call's start to its "
+            "first token; only runs whose agent called the model through the gateway "
+            "record it.",
             _ttft(quantile),
             "median",
         )

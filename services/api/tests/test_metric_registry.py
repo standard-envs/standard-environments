@@ -392,26 +392,20 @@ def test_gateway_counts_need_a_single_trial_job_when_job_scoped():
 
 def test_ttft_rows_are_the_median_and_p90_of_the_placed_delays():
     """The p50 and p90 interpolate between the trial's sorted first-token delays, and
-    are incomplete when some placed call to the model streamed no first token."""
+    are complete: the board shows only complete values."""
     delays = (1000.0, 100.0, 400.0, 300.0, 200.0)
-    every = _values(ttft_ms=delays, gateway_model_calls=5)
+    every = _values(ttft_ms=delays)
     assert every == {"ttft_p50_ms": (300.0, True), "ttft_p90_ms": (760.0, True)}
-    some = _values(ttft_ms=delays, gateway_model_calls=7)
-    assert some == {"ttft_p50_ms": (300.0, False), "ttft_p90_ms": (760.0, False)}
 
 
 def test_one_delay_is_both_ttft_rows_and_none_stores_no_row():
     """A single streamed call is its own median and p90; a trial with no streamed
-    call to its model, placed calls or not, stores no TTFT."""
-    assert _values(ttft_ms=(554.0,), gateway_model_calls=1) == {
+    call to its model stores no TTFT."""
+    assert _values(ttft_ms=(554.0,)) == {
         "ttft_p50_ms": (554.0, True),
         "ttft_p90_ms": (554.0, True),
     }
-    assert _values(ttft_ms=(554.0,), gateway_model_calls=2)["ttft_p50_ms"] == (
-        554.0,
-        False,
-    )
-    assert _values(ttft_ms=(), gateway_model_calls=4) == {}
+    assert _values(ttft_ms=()) == {}
 
 
 def _recall_rewards(recall: float, findings: float) -> tuple[RewardInput, ...]:

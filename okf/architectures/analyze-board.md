@@ -1019,8 +1019,9 @@ Since STA-121 (ADR-0033) the registry's `ttft_p50_ms` and `ttft_p90_ms` rows (Ef
 unit `milliseconds`, lower is better, median across tasks) hold each trial's median and 90th
 percentile first-token delay from `gateway_ttft`, as `platform-gateway.md` describes. Only a trial of a
 job with a gateway route and at least one placed streamed call to the route's model has them, so a
-run whose agent did not call its model through the gateway shows neither row. A value is
-incomplete when some placed call to that model has no `first_token_at` (a non-streamed call).
+run whose agent did not call its model through the gateway shows neither row. Each value is
+complete, as the board reads only complete values: a call with no `first_token_at` (a non-streamed
+call) adds no delay, and a failed call does not count.
 A grader's reward dimension (`reward:<dimension>`, `metric_registry.REWARD_PREFIX`) is stored
 only when some run group has it on two or more tasks, or on every task the board covers. A key
 graded on a single case, such as each of APEX's `reward:ver_*` rubric items, compares no run

@@ -475,7 +475,6 @@ async def _metric_values(
     def record(trial: Any, trace: Any) -> None:
         """Store what the registry extracts for one trial and its current trace."""
         runtime = trial.runtime_seconds
-        placed = ttft.get(trial.trial_id)
         source = TrialMetricInput(
             agent_name=trial.agent_name,
             n_input_tokens=trial.n_input_tokens,
@@ -492,8 +491,7 @@ async def _metric_values(
                 for r in rewards[trial.trial_id]
             ],
             trace=trace,
-            ttft_ms=placed.delays_ms if placed else (),
-            gateway_model_calls=placed.calls if placed else 0,
+            ttft_ms=ttft.get(trial.trial_id, ()),
         )
         for key, measured in extract_metrics(source).items():
             values[(trial.trial_id, key)] = {

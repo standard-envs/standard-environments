@@ -11,7 +11,6 @@ sources:
   - "services/api/src/ge_api/services/metric_registry.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
-  - "packages/ge-cli-core/src/ge_cli_core/models/model_shapes.py"
 related:
   - "okf/architectures/platform-gateway.md"
   - "okf/architectures/analyze-board.md"
@@ -37,10 +36,12 @@ benchmark jobs that used the gateway each fell inside exactly one trial's agent 
 
 ## Decision
 
-The score drain attributes calls when it reads them. A routed job's calls to the route's own
-model, stored by name or under a login's deployment alias for it, go to the trial they name, else to the one trial whose agent window holds the call's start,
-else, where windows overlap, to the trial that holds all its session's other calls. Any other call is
-left out, never guessed. The registry stores each trial's p50 and p90 delay in milliseconds.
+The score drain attributes calls when it reads them. A routed job's successful calls to the
+route's own model go to the trial they name, else to the one trial whose agent window holds the
+call's start, else, where windows overlap, to the trial that holds all its session's other calls. A
+call names the route's model, or its gateway entry where the route stores one (`deployment_alias`:
+a login's alias, or a self-hosted endpoint's). Any other call is left out, never guessed. The
+registry stores each trial's p50 and p90 delay in milliseconds.
 
 ## Alternatives considered
 
@@ -52,7 +53,7 @@ left out, never guessed. The registry stores each trial's p50 and p90 delay in m
 ## Consequences
 
 Every lane and harness that calls its model through the gateway gets the rows with no client or
-key change. Calls made in the verifier phase or before the agent starts, judge calls and calls to
-other models (a harness's background model included) do not count. Two trials of one job that run
+key change. Calls made in the verifier phase or before the agent starts, failed or disconnected
+calls, judge calls and calls to other models (a harness's background model included) do not count. Two trials of one job that run
 at once with no session header leave their shared calls unplaced. Until a run of two or more
 concurrent trials is measured, how often that happens is unknown.

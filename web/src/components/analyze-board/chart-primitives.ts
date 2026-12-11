@@ -102,6 +102,10 @@ export function uprightLabels(unit: string, value: number): string[] {
     if (value >= 90) return [fmt(unit, value), `${Number((value / 60).toFixed(1))}m`, `${Math.round(value / 60)}m`];
     return [fmt(unit, value), `${Math.round(value)}s`];
   }
+  if (unit === "milliseconds") {
+    if (Math.round(value) < 1000) return [fmt(unit, value), `${Math.round(value)}ms`];
+    return [fmt(unit, value), `${Number((value / 1000).toFixed(1))}s`, `${Math.round(value / 1000)}s`];
+  }
   if (unit === "tokens_per_second") return [fmt(unit, value), `${Math.round(value)}/s`, `${Math.round(value)}`, ...compact()];
   if (unit === "ratio") return [fmt(unit, value), `${Math.round(value)}×`, ...compact().map((s) => `${s}×`)];
   return [fmt(unit, value), ...compact()];

@@ -25,7 +25,6 @@ from score_projection_support import (
 from session_reads_support import Rows
 
 from ge_api.services import score_projection
-from ge_api.services.gateway_ttft import TrialTtft
 from ge_api.services.metric_registry import AGENT_FAILURE
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
@@ -69,7 +68,6 @@ def _extract(source: Any) -> dict[str, Any]:
         "job_trial_count": source.job_trial_count,
         "rewards": [(r.dimension, r.value, r.status) for r in source.rewards],
         "ttft_ms": tuple(source.ttft_ms),
-        "gateway_model_calls": source.gateway_model_calls,
     }
     return {
         "inputs": SimpleNamespace(value=seen, complete=True),
@@ -81,7 +79,7 @@ def _metering(
     monkeypatch: pytest.MonkeyPatch,
     counts: list[Any],
     cached: Sequence[Any] = (),
-    ttft: dict[UUID, TrialTtft] | None = None,
+    ttft: dict[UUID, tuple[float, ...]] | None = None,
 ) -> Any:
     """A session answering the job-count read with *counts* and streaming the *cached*
     projections; the registry, trace helpers and TTFT reader are stood in for."""
@@ -137,7 +135,6 @@ async def test_a_trial_without_a_cached_trace_is_measured_from_its_own_facts(
                 ("side", None, ERRORED),
             ],
             "ttft_ms": (),
-            "gateway_model_calls": 0,
         },
         "complete": True,
     }
@@ -148,17 +145,17 @@ async def test_a_trials_placed_gateway_calls_reach_the_registry(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """The TTFT reader is asked for the trials' jobs, and each trial gets only its own
-    placed delays and call count; a trial with none gets none."""
-    placed = {A: TrialTtft((410.0, 980.0), 3)}
+    placed delays; a trial with none gets none."""
+    placed: dict[UUID, tuple[float, ...]] = {A: (410.0, 980.0)}
     session = _metering(monkeypatch, [], ttft=placed)
     trials = [_trial(A, job_id=C), _trial(B, job_id=D)]
     values = await score_projection._metric_values(session, trials, {A: [], B: []})
     reader: Any = score_projection.trial_ttft
     reader.assert_awaited_once_with(session, {C, D})
     mine = values[(A, "inputs")]["value"]
-    assert (mine["ttft_ms"], mine["gateway_model_calls"]) == ((410.0, 980.0), 3)
+    assert mine["ttft_ms"] == (410.0, 980.0)
     other = values[(B, "inputs")]["value"]
-    assert (other["ttft_ms"], other["gateway_model_calls"]) == ((), 0)
+    assert other["ttft_ms"] == ()
 
 
 async def test_a_job_with_no_count_row_counts_one_trial(

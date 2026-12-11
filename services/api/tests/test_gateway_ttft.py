@@ -14,12 +14,11 @@ from session_reads_support import Rows
 
 from ge_api.services.gateway_ttft import (
     GatewayCall,
-    TrialTtft,
     agent_windows,
     place_calls,
     trial_ttft,
 )
-from ge_cli_core.models.model_shapes import login_deployment_alias, serves_model
+from ge_cli_core.models.model_shapes import login_deployment_alias
 
 T1 = UUID("00000000-0000-0000-0000-0000000000a1")
 T2 = UUID("00000000-0000-0000-0000-0000000000a2")
@@ -97,101 +96,60 @@ def test_agent_windows_read_the_phase_else_each_agent_step():
     assert agent_windows("nope", "nope") == []
 
 
-async def test_only_calls_to_the_jobs_own_model_become_delays():
-    """A call to another model, such as the judge's, is not counted; a call that
-    streamed no first token is counted as a call with no delay."""
-    job = str(JOB)
-    session: Any = SimpleNamespace(
-        execute=AsyncMock(
-            side_effect=[
-                Rows([SimpleNamespace(job_id=JOB, model="agent-model")]),
-                Rows(
-                    [
-                        SimpleNamespace(
-                            job_id=job,
-                            model=model,
-                            started_at=_at(seconds),
-                            first_token_at=first,
-                            session=None,
-                            trial_id=None,
-                        )
-                        for model, seconds, first in [
-                            ("agent-model", 1, _at(1.25)),
-                            ("agent-model", 2, None),
-                            ("judge-model", 3, _at(3.1)),
-                        ]
-                    ]
-                ),
-                Rows(
-                    [
-                        SimpleNamespace(
-                            trial_id=T1,
-                            job_id=JOB,
-                            agent_execution=_phase(0, 10),
-                            step_results=None,
-                        )
-                    ]
-                ),
-            ]
+def _reader(
+    route: SimpleNamespace, calls: list[tuple[str, float, datetime | None]]
+) -> Any:
+    """A session answering the reader's route, calls and window reads for one trial."""
+    rows = [
+        SimpleNamespace(
+            job_id=str(JOB),
+            model=model,
+            started_at=_at(seconds),
+            first_token_at=first,
+            session=None,
+            trial_id=None,
         )
-    )
-    assert await trial_ttft(session, {JOB}) == {T1: TrialTtft((250.0,), 2)}
-    assert (job,) in array_binds(session.execute.await_args_list[1].args[0])
-
-
-async def test_a_login_routed_call_counts_under_its_deployment_alias():
-    """The gateway stores a login-routed call under the login's alias for the model, as
-    33 calls of 2 routed benchmark jobs were (2026-12-11); another model's is not."""
-    model = "openrouter/deepseek/deepseek-v4.1-flash-1017"
-    login = UUID("817dec7b-266a-4235-b146-8ca159b42464")
-    calls = [
-        (login_deployment_alias(login, model), 1, _at(1.5)),
-        (login_deployment_alias(login, "openrouter/judge"), 2, _at(2.1)),
+        for model, seconds, first in calls
     ]
-    session: Any = SimpleNamespace(
-        execute=AsyncMock(
-            side_effect=[
-                Rows([SimpleNamespace(job_id=JOB, model=model)]),
-                Rows(
-                    [
-                        SimpleNamespace(
-                            job_id=str(JOB),
-                            model=stored,
-                            started_at=_at(seconds),
-                            first_token_at=first,
-                            session=None,
-                            trial_id=None,
-                        )
-                        for stored, seconds, first in calls
-                    ]
-                ),
-                Rows(
-                    [
-                        SimpleNamespace(
-                            trial_id=T1,
-                            job_id=JOB,
-                            agent_execution=_phase(0, 10),
-                            step_results=None,
-                        )
-                    ]
-                ),
-            ]
-        )
+    window = SimpleNamespace(
+        trial_id=T1, job_id=JOB, agent_execution=_phase(0, 10), step_results=None
     )
-    assert await trial_ttft(session, {JOB}) == {T1: TrialTtft((500.0,), 1)}
+    return SimpleNamespace(
+        execute=AsyncMock(side_effect=[Rows([route]), Rows(rows), Rows([window])])
+    )
 
 
-def test_a_stored_model_serves_the_route_model_by_name_or_login_alias_only():
-    """Neither another model's alias nor a malformed one is the route's model."""
+async def test_only_successful_calls_to_the_jobs_own_model_become_delays():
+    """A judge call is not counted, nor is a call with no first token; the calls read
+    asks only for the job's successful job-key calls."""
+    route = SimpleNamespace(job_id=JOB, model="agent-model", deployment_alias=None)
+    session = _reader(
+        route,
+        [
+            ("agent-model", 1, _at(1.25)),
+            ("agent-model", 2, None),
+            ("judge-model", 3, _at(3.1)),
+        ],
+    )
+    assert await trial_ttft(session, {JOB}) == {T1: (250.0,)}
+    calls_read = session.execute.await_args_list[1].args[0]
+    assert (str(JOB),) in array_binds(calls_read)
+    wanted = {"key_kind_1": "job", "status_1": "success"}
+    assert wanted.items() <= calls_read.compile().params.items()
+
+
+async def test_a_call_under_the_routes_gateway_entry_counts():
+    """A login or self-hosted route's calls name its gateway entry, which need not
+    derive from the route's model: 33 calls of 2 benchmark jobs did (2026-12-11)."""
     login = UUID("817dec7b-266a-4235-b146-8ca159b42464")
-    alias = login_deployment_alias(login, "m")
-    assert [serves_model(s, "m") for s in ("m", alias)] == [True, True]
-    others = [
-        login_deployment_alias(login, "n"),
-        alias.replace("ge-own-", "ge-x-"),
-        "mm",
+    entries = [
+        ("cheaperinference/m1", login_deployment_alias(login, "openai/m1")),
+        ("acme/qwen3", "team-qwen3"),
     ]
-    assert [serves_model(s, "m") for s in others] == [False, False, False]
+    for model, entry in entries:
+        route = SimpleNamespace(job_id=JOB, model=model, deployment_alias=entry)
+        session = _reader(route, [(entry, 1, _at(1.5)), ("other-entry", 2, _at(2.1))])
+        assert await trial_ttft(session, {JOB}) == {T1: (500.0,)}
 
 
 async def test_a_job_with_no_gateway_route_reads_no_call_record():

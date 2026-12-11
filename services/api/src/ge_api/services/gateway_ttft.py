@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import GatewayCallRecord, JobGatewayRoute, Trial
-from ge_cli_core.models.model_shapes import serves_model
 from ge_core.harbor.step_agents import steps_with_agent
 
 Window = tuple[datetime, datetime]
@@ -29,14 +28,6 @@ class GatewayCall:
     first_token_at: datetime | None
     session: str | None = None
     trial_id: str | None = None
-
-
-@dataclass(frozen=True)
-class TrialTtft:
-    """A trial's placed calls: each streamed call's first-token delay, and how many."""
-
-    delays_ms: tuple[float, ...]
-    calls: int
 
 
 def _instant(value: Any) -> datetime | None:
@@ -110,27 +101,29 @@ def place_calls(
     return dict(placed)
 
 
-def _ttft(calls: Sequence[GatewayCall]) -> TrialTtft:
+def _ttft(calls: Sequence[GatewayCall]) -> tuple[float, ...]:
     """First-token delays of the calls that streamed one after they started."""
-    delays = tuple(
+    return tuple(
         (call.first_token_at - call.started_at).total_seconds() * 1000
         for call in calls
         if call.first_token_at is not None and call.first_token_at >= call.started_at
     )
-    return TrialTtft(delays, len(calls))
 
 
 async def trial_ttft(
     session: AsyncSession, jobs: Collection[UUID]
-) -> dict[UUID, TrialTtft]:
-    """Each trial's placed calls for the gateway-routed jobs among *jobs*; a job with no
-    gateway route reads no call record."""
+) -> dict[UUID, tuple[float, ...]]:
+    """Each trial's first-token delays over its placed successful calls to its job's
+    model; a job with no gateway route reads no call record."""
+    # A call names the gateway entry its key maps the model to (`deployment_alias`).
     routes = {
-        str(row.job_id): row.model
+        str(row.job_id): {name for name in (row.model, row.deployment_alias) if name}
         for row in await session.execute(
-            sa.select(JobGatewayRoute.job_id, JobGatewayRoute.model).where(
-                JobGatewayRoute.job_id == sa.any_(uuid_array(jobs))
-            )
+            sa.select(
+                JobGatewayRoute.job_id,
+                JobGatewayRoute.model,
+                JobGatewayRoute.deployment_alias,
+            ).where(JobGatewayRoute.job_id == sa.any_(uuid_array(jobs)))
         )
     }
     if not routes:
@@ -147,10 +140,11 @@ async def trial_ttft(
         ).where(
             GatewayCallRecord.key_kind == "job",
             GatewayCallRecord.job_id == sa.any_(text_array(routes)),
+            GatewayCallRecord.status == "success",
             GatewayCallRecord.started_at.is_not(None),
         )
     ):
-        if row.model and serves_model(row.model, routes[row.job_id]):
+        if row.model in routes[row.job_id]:
             by_job[row.job_id].append(
                 GatewayCall(
                     row.started_at, row.first_token_at, row.session, row.trial_id
