@@ -1970,6 +1970,7 @@ def _pushed_tree(sha: str) -> Iterator[Path]:
             # Reached only when the block returned; a failed gate raises and keeps its
             # own error. Review finding shown invalid: merge_check returns codes here,
             # but its commit comes from commit-tree and is never HEAD, so never reused.
+            # Also invalid: a step that rewrites a file fails here, as the user ruled.
             raise SystemExit(
                 f"pre-push: the checkout changed while the gate read it ({moved}); "
                 "re-run the push"

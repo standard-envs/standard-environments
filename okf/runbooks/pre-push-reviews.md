@@ -219,16 +219,18 @@ unchanged. A direct `uv run pytest <test-path>` relies on its checkout's own set
 When HEAD is the pushed SHA and `git status` is empty, the gate reads the pushing checkout
 itself, and `_pushed_tree` checks it once after the gate returns. If HEAD is no longer the
 pushed SHA or `git status` is no longer empty, the push fails with a message that names what
-moved and says to re-run the push. Every caller that reuses the checkout gets the check:
-the gate and the selected-tests listing. The merge check never reuses it, because the
-commit it tests is made by `git commit-tree` and no checkout is on it. A gate that failed
-reports its own failure, not this one, because a failed gate raises before the check
-runs, and a detached worktree of the pushed SHA is never checked. The user asked
+moved and says to re-run the push. Every pushed revision whose checkout is reused gets the
+check, in the gate and in the selected-tests listing; when a review check's listing fails,
+its message is printed before the refusal. A bare path list, which only an older hook wrote,
+names no pushed SHA to compare, so it runs in the checkout unchecked. The merge check never
+reuses it, because the commit it tests is made by `git commit-tree` and no checkout is on it.
+A gate that failed reports its own failure, not this one, because a failed gate raises before
+the check runs, and a detached worktree of the pushed SHA is never checked. The user asked
 for this fail-closed step on 2026-12-09 (STA-599). It has two limits: an edit made and
 undone while the gate ran leaves HEAD and status as they were, so it is not seen; and an edit
 made after the check, before the push leaves, is not seen either. A gate step that writes
-an unignored file fails the push the same way and names the file; none does since the
-Terraform contract runs `init` with `-lockfile=readonly`, so a clean gate leaves `git status` empty.
+an unignored file fails the push the same way and names the file; the Terraform contract did
+that to four `.terraform.lock.hcl` files until it ran `init` with `-lockfile=readonly`.
 
 The root, ge-core, ge-criteria and ge-okf pytest configurations load
 `ge_core.pytest_target_guard`. With no named file or directory, it reports that no

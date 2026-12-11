@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the STA-599 paragraph (the reused-checkout check, line 219 on) and the mocked-tests sentence (line 648) against _checkout_moved and _pushed_tree in scripts/run_touched_tests.py, execute_groups and selected_tests_for_head (its two callers), merge_check.py:197 (commit-tree) and Makefile:60 (init -lockfile=readonly). Checked it against two real runs of the branch's own .githooks/pre-push: a clean gate left git status empty, and one with an untracked file added mid-gate was refused naming it. The rest of the note was not re-read."
   details: "Added that a gate step writing an unignored file fails the push naming it, and that none does since the Terraform contract runs init with -lockfile=readonly."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-599-gate-pins-clean-checkout"
+  at: "2026-12-11T03:07:39.842569Z"
+  kind: reread
+  status: pass
+  method: "Re-read the STA-599 paragraph (line 219 on) against _checkout_moved and _pushed_tree and both callers in scripts/run_touched_tests.py, _selected_tests in scripts/review_receipt.py (prints the listing's stderr before raising), collect_paths (writes only version 2 manifests, lines 551 and 579) and read_manifest (a bare list gives no groups, so execute_groups runs it in the checkout), merge_check.py:197, and Makefile:60 (init -lockfile=readonly). Compared with two real runs of the branch's .githooks/pre-push (clean gate: status empty; untracked file added mid-gate: refused naming it) and make lint-web (status empty). The rest of the note was not re-read."
+  details: "Every pushed revision whose checkout is reused gets the check; a failed review-check listing prints its message; a bare path list runs unchecked; the unignored-file sentence now names the Terraform lock files instead of claiming every gate is clean."
