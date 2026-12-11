@@ -752,7 +752,7 @@ export const queries = defineQueries({
     // One search word: each current publication drives one indexed chunk read (`flip: false`), so a match syncs at most 3 chunks.
     searchWord: defineQuery(searchWordArgs, /** Current publications whose stored word set holds *word* inside one of its tokens. */ ({args}) =>
       zql.canonicalDatasetPublications.where('isCurrent', true)
-        .whereExists('searchChunks', /** A chunk of whole lowercase tokens holding the word. */ chunks =>
+        .whereExists('searchChunks', /** A stored lowercase search chunk holding the word. */ chunks =>
           chunks.where('words', 'LIKE', containing(args.word.toLowerCase())), {flip: false})),
   },
   customBenchmarks: {

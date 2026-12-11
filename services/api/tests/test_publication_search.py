@@ -4,6 +4,7 @@ rule that reads it, all against mocked sessions."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -95,13 +96,40 @@ def _sql(statement: Any) -> str:
 
 
 def test_chunks_hold_whole_tokens_in_order_within_the_size() -> None:
-    """No token is cut, order is kept, and only a token over the size stands alone."""
-    tokens = sorted({f"word{n:04d}é" for n in range(200)} | {"x" * (CHUNK_BYTES + 40)})
+    """Ordinary tokens retain their order and fit the original packing size."""
+    tokens = [f"word{n:04d}é" for n in range(200)]
     stored = chunks(tokens)
     assert [token for chunk in stored for token in chunk.split(" ")] == tokens
-    for chunk in stored:
-        assert len(chunk.encode()) <= CHUNK_BYTES or " " not in chunk
+    assert all(len(chunk.encode()) <= CHUNK_BYTES for chunk in stored)
     assert len(stored) > 1
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "long" + "".join(f"{index:03x}" for index in range(110)),
+        "long" + "".join(chr(0x1F300 + index) for index in range(304)),
+    ],
+    ids=["ascii", "four-byte-unicode"],
+)
+def test_chunks_bound_long_tokens_and_keep_matches_across_windows(token: str) -> None:
+    """Every Library-size substring survives, including at a window boundary."""
+    stored = chunks(["before", token, "zulu"])
+    windows = stored[1:-1]
+    assert stored[0] == "before"
+    assert stored[-1] == "zulu"
+    assert all(len(window) <= 200 and len(window.encode()) <= 800 for window in windows)
+    assert len(windows) > 1
+    assert all(left[-99:] == right[:99] for left, right in pairwise(windows))
+    for start in range(len(token) - 99):
+        assert matches(stored, token[start : start + 100]), start
+
+
+@pytest.mark.parametrize("size", [65, 200])
+def test_chunks_keep_an_oversized_token_that_fits_one_window(size: int) -> None:
+    """An oversized multibyte token that fits one window is stored once."""
+    token = "😀" * size
+    assert chunks(["before", token, "zulu"]) == ["before", token, "zulu"]
 
 
 def test_member_texts_reads_only_columns_the_index_triggers_announce() -> None:

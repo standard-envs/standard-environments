@@ -166,3 +166,24 @@
   status: pass
   method: "Re-read the Library search sections against search_words.ts, queries.ts searchWordArgs, handler.ts and the Python search_tokens helper, tracing split_words, word_set and document_match. The rest of each note was not reread."
   details: "The browser, Zero named query and Python search paths share the whitespace and NUL separator rule. The named transform rejects a separator in a token."
+- note: "okf/adrs/adr-0026-library-search-over-zero-word-sets.md"
+  by: "codex/sta-469-library-word-sets"
+  at: "2026-12-11T07:04:20.878653Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0026 decisions 1\u20133 and both notes\u2019 Library search paragraphs against chunks, split_words, the Zero search AST and the pinned Zero support-row pipeline. The rest of each note was not reread."
+  details: "Oversized stored tokens use overlapping windows derived from the existing Library term width. Ordinary token packing and direct argument validation follow their existing rules."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-469-library-word-sets"
+  at: "2026-12-11T07:04:20.878653Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0026 decisions 1\u20133 and both notes\u2019 Library search paragraphs against chunks, split_words, the Zero search AST and the pinned Zero support-row pipeline. The rest of each note was not reread."
+  details: "Oversized stored tokens use overlapping windows derived from the existing Library term width. Ordinary token packing and direct argument validation follow their existing rules."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-469-library-word-sets"
+  at: "2026-12-11T07:04:20.878653Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0026 decisions 1\u20133 and both notes\u2019 Library search paragraphs against chunks, split_words, the Zero search AST and the pinned Zero support-row pipeline. The rest of each note was not reread."
+  details: "Oversized stored tokens use overlapping windows derived from the existing Library term width. Ordinary token packing and direct argument validation follow their existing rules."

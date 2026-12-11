@@ -429,7 +429,7 @@ const benchmarkFacetViewerOnlyCounts = table('benchmarkFacetViewerOnlyCounts').f
 const benchmarkFacetViewerOnlyStale = table('benchmarkFacetViewerOnlyStale').from('benchmark_facet_viewer_only_stale').columns({
   markId: number().from('mark_id'), datasetId: string().from('dataset_id'),
 }).primaryKey('markId');
-// A current publication's stored word set in whole-token chunks, which the Library's one search matches word by word.
+// A current publication's stored word set, packed tokens or overlapping windows of one long token.
 const benchmarkSearchChunks = table('benchmarkSearchChunks').from('benchmark_search_chunks').columns({
   datasetId: string().from('dataset_id'), chunk: number(), words: string(),
 }).primaryKey('datasetId', 'chunk');

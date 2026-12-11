@@ -37,7 +37,7 @@ class BenchmarkSearchDocument(Base):
 
 
 class BenchmarkSearchChunk(Base):
-    """Whole lowercase tokens of one word set, in order; Zero matches a word in one."""
+    """Packed tokens or a long-token window from one lowercase word set."""
 
     __tablename__ = "benchmark_search_chunks"
 

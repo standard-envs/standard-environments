@@ -9,11 +9,17 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterable, Sequence
 
-from ge_api.services.catalog_search import search_tokens, split_words
+from ge_api.services.catalog_search import (
+    SEARCH_WORD_CHARACTERS,
+    search_tokens,
+    split_words,
+)
 
-#: UTF-8 bytes of whole tokens per chunk. Measured 2026-12-09 (STA-469) in zero-cache's
+#: UTF-8 packing size for ordinary tokens. Measured 2026-12-09 (STA-469) in zero-cache's
 #: SQLite: 12-58 ms a word over 10-60 MB, at most 216 KB synced for a word in every one.
 CHUNK_BYTES = 256
+_TOKEN_WINDOW = 2 * SEARCH_WORD_CHARACTERS
+_TOKEN_OVERLAP = SEARCH_WORD_CHARACTERS - 1
 
 
 def word_set(texts: Iterable[str]) -> list[str]:
@@ -22,17 +28,25 @@ def word_set(texts: Iterable[str]) -> list[str]:
 
 
 def chunks(tokens: Sequence[str]) -> list[str]:
-    """*tokens* joined into chunks of at most `CHUNK_BYTES`; a longer token is alone."""
+    """Pack ordinary tokens and store oversized tokens in overlapping windows."""
     found: list[str] = []
     part: list[str] = []
     size = 0
     for token in tokens:
-        length = len(token.encode()) + 1
-        if part and size + length > CHUNK_BYTES:
+        length = len(token.encode())
+        if part and size + length + 1 > CHUNK_BYTES:
             found.append(" ".join(part))
             part, size = [], 0
+        if length > CHUNK_BYTES:
+            stride = _TOKEN_WINDOW - _TOKEN_OVERLAP
+            # Skip a trailing slice when its text already fits in the previous window.
+            end = max(1, len(token) - _TOKEN_OVERLAP)
+            found.extend(
+                token[start : start + _TOKEN_WINDOW] for start in range(0, end, stride)
+            )
+            continue
         part.append(token)
-        size += length
+        size += length + 1
     if part:
         found.append(" ".join(part))
     return found

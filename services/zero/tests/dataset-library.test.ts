@@ -190,6 +190,7 @@ test('datasets.searchWord takes one token under the Library separator rule', /**
     assert.equal(args.safeParse({word: separator}).success, false);
   }
   assert.equal(args.safeParse({word: 'mcp\ufeffserver'}).success, true);
+  assert.equal(args.safeParse({word: 'x'.repeat(201)}).success, true);
 });
 
 test('datasets.searchWord rejects a storage separator before the transform', /** A malformed token fails argument validation even without viewer keys. */ async () => {

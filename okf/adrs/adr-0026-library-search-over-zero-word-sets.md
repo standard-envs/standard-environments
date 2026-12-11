@@ -52,10 +52,13 @@ that matched each task's text with `ILIKE` inside zero-cache took 3.4–6.5 s a 
 
 1. **One stored word set per current benchmark.** The catalog-index build writes, from its snapshot,
    the unique lowercased whitespace tokens of each current publication and its `benchmark` members
-   into `benchmark_search_chunks`, in chunks of whole tokens of at most 256 bytes, rewriting only
-   sets whose digest changed (`okf/architectures/catalog-search-index.md`, "Library word sets").
+   into `benchmark_search_chunks`, rewriting only sets whose digest changed. Ordinary tokens pack
+   into rows of at most 256 bytes. Oversized tokens use 200-code-point windows with 99-code-point
+   overlap and at most 800 UTF-8 text bytes per row. Every Library term of at most 100 code points
+   fits wholly in a window wherever it occurs in the source token.
 2. **Read over Zero.** Zero publishes the chunks, and the page runs `datasets.searchWord` once per
-   word: the current publications with a chunk containing that word.
+   word: the current publications with a chunk containing that word. Direct longer terms are still
+   accepted and match when a single stored chunk contains them.
 3. **Per-benchmark matching.** A benchmark matches when each word is in its name, organization or
    description, or in one of its chunks; the words may come from different tasks. `GET /datasets?q=`
    applies the same rule. The builder's `search_tasks` keeps Tantivy.

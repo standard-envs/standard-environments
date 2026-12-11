@@ -123,8 +123,10 @@ rows and objects. An empty catalog builds byte-identical files, so a repeated di
 searches these sets. The same build writes, from the same snapshot, a word set for each current canonical
 publication: the unique lowercased whitespace tokens of its `benchmark` members' `names`,
 `body` and `meta` text (MCP server names included) and of its own name, organization and
-description, sorted and cut into chunks of whole tokens of at most 256 bytes
-(`publication_search.CHUNK_BYTES`). A token longer than that is a chunk alone. Community
+description, sorted and packed into chunks of at most 256 bytes (`publication_search.CHUNK_BYTES`).
+A token over 256 bytes is stored in windows of up to 200 code points with 99-code-point overlap.
+The windows derive from `SEARCH_WORD_CHARACTERS`, the 100-code-point Library term width, and
+hold at most 800 UTF-8 bytes of text per row. Community
 benchmarks get none. The chunks live in `benchmark_search_chunks`, under one
 `benchmark_search_documents` row per publication whose digest lets a build rewrite only
 the sets that changed, in the transaction that announces the index version. A publication
@@ -138,16 +140,17 @@ still gets a word set from its own metadata. `test_member_texts_reads_only_colum
 holds the read to the columns the triggers above name. The build logs
 `search word sets: N benchmarks, B bytes, C changed`.
 
-A word matches a chunk exactly when it lies inside one of the benchmark's tokens, this
-index's rule (`test_stored_word_set_chunks_find_what_the_index_finds`), but every word need
-only appear somewhere in the benchmark, not on one task. Zero publishes the chunks and
+A Library term matches a chunk exactly when it lies inside one of the benchmark's tokens, even
+when it crosses a window boundary (`test_chunks_bound_long_tokens_and_keep_matches_across_windows`).
+Every term may appear anywhere in the benchmark. Zero publishes the chunks and
 `datasets.searchWord` matches one word per query and rejects tokens containing a separator
 (`zero-display-sync.md`). Python's `search_tokens` splits on whitespace and NUL for both
 `word_set` and `split_words`. REST's `document_match` reads those chunks for a keyword without
-`search_tasks`. On 2026-12-09 the chunk size was chosen by timing that query's SQL on
+`search_tasks`. The named Zero query also accepts longer terms and matches them within a single
+stored chunk. On 2026-12-09 the ordinary packing size was chosen by timing that query's SQL on
 zero-cache's SQLite build over synthetic sets: 12, 30 and 58 ms per word absent from
 10, 30 and 60 MB, against 86, 252 and 497 ms
-for one token per row, with at most 216 KB of chunks synced for a word every benchmark holds.
+for one token per row, with at most 216 KB of chunks synced for a word every synthetic benchmark held.
 Production's total was not yet measured.
 
 On 2026-12-11, a single zqlite view with matching chunks preserved the per-word publication IDs
