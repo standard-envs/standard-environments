@@ -96,3 +96,15 @@
   status: unknown
   method: "Dependency-only: Named by the impact check only because gcp-control-plane.md changed two sentences; searched both bodies for merge, Migrate, Deploy and release-chain wording and found none. Not otherwise re-read."
   details: "No change."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:04:02.520520Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for merge, ships with and deploy after zero-display-sync.md's schema-change sentence moved from merge to release; no hit describes how a change reaches production. Not reread in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:04:02.520520Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for merge, ships with and deploy after zero-display-sync.md's schema-change sentence moved from merge to release; no hit describes how a change reaches production. Not reread in full."

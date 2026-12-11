@@ -2,7 +2,7 @@ name: Build images
 # Names the commit CI tested, which this run builds, not main's tip; a release names it.
 run-name: Build images ${{ github.event.workflow_run.head_sha }}
 
-# Build every merged main commit on beast; a release of it later deploys these images by tag.
+# Build the main tip CI passed on beast (older tips are superseded); a release deploys it.
 on:
   workflow_run:
     workflows: [CI]
@@ -93,7 +93,7 @@ jobs:
           if ! uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse \
             --build-record "$verified" --json | tee /dev/stderr | tail -n 1 > "$rows/zero.json"; then
             rm -f "$rows/zero.json"
-            echo "::warning title=Zero image not built::the next merge retries"
+            echo "::warning title=Zero image not built::the next built commit retries"
           fi
           jq -s --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             '{run_attempt: $attempt, images: .}' "$rows"/*.json > "$RUNNER_TEMP/hosted-image-build.json"

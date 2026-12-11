@@ -71,7 +71,7 @@ def test_a_docs_and_workflow_only_change_does_not_deploy(repo: Path) -> None:
     base = _git(repo, "rev-parse", "HEAD")
     head = _commit(repo, "okf/runbooks/x.md", ".github/workflows/ci.yml")
 
-    assert mod.should_deploy(base, head, cwd=repo) is False
+    assert mod.pending_decision(base, head, cwd=repo)[0] is False
 
 
 @pytest.mark.parametrize(
@@ -94,7 +94,7 @@ def test_a_change_the_images_carry_deploys(repo: Path, path: str) -> None:
     base = _git(repo, "rev-parse", "HEAD")
     head = _commit(repo, path)
 
-    assert mod.should_deploy(base, head, cwd=repo) is True
+    assert mod.pending_decision(base, head, cwd=repo)[0] is True
 
 
 def test_main_vm_runtime_files_roll_out_through_a_deploy(repo: Path) -> None:
@@ -103,13 +103,15 @@ def test_main_vm_runtime_files_roll_out_through_a_deploy(repo: Path) -> None:
     base = _git(repo, "rev-parse", "HEAD")
     head = _commit(repo, "infra/main-vm/compose.yaml")
 
-    assert mod.should_deploy(base, head, cwd=repo) is True
+    assert mod.pending_decision(base, head, cwd=repo)[0] is True
 
 
 def test_with_no_production_deployment_on_record_it_deploys(repo: Path) -> None:
     mod = _load()
 
-    assert mod.should_deploy("", _git(repo, "rev-parse", "HEAD"), cwd=repo) is True
+    head = _git(repo, "rev-parse", "HEAD")
+
+    assert mod.pending_decision("", head, cwd=repo)[0] is True
 
 
 def test_a_rollback_to_another_database_head_is_refused_with_the_runbook(
@@ -356,6 +358,7 @@ def _name_commit(tmp_path: Path, event: str, title: str) -> subprocess.Completed
 
 
 def test_migrate_takes_the_commit_from_releases_title(tmp_path: Path) -> None:
+    """A release-triggered Migrate ships the commit Release's title ends with."""
     done = _name_commit(tmp_path, "workflow_run", f"Release r20261210-1200 {'a' * 40}")
     assert done.returncode == 0, done.stderr
     assert (tmp_path / "output").read_text() == f"sha={'a' * 40}\n"
@@ -368,6 +371,7 @@ def test_a_dispatched_migrate_takes_main(tmp_path: Path) -> None:
 
 
 def test_a_release_title_without_a_commit_is_refused(tmp_path: Path) -> None:
+    """A Release title with no commit as its last word stops Migrate."""
     done = _name_commit(tmp_path, "workflow_run", "Release r20261210-1200")
     assert done.returncode == 1
     assert "Release run names no commit" in done.stderr
@@ -411,7 +415,7 @@ def test_the_skip_reads_the_pause_and_both_heads_while_paused() -> None:
     (skip,) = [
         s
         for s in _workflow()["jobs"]["apply"]["steps"]
-        if s.get("name") == "Skip a merge a newer release already carries"
+        if s.get("name") == "Skip a release a newer release already carries"
     ]
     assert skip["env"]["PAUSED"] == "${{ vars.DEPLOY_PAUSED }}"
     assert "--paused --built-head" in skip["run"]
@@ -441,7 +445,7 @@ def test_apply_checks_merge_order_before_releasing() -> None:
     (checkout,) = [s for s in steps if "actions/checkout" in s.get("uses", "")]
     assert checkout["with"]["fetch-depth"] == 0
     names = [s.get("name", s.get("uses", "")) for s in steps]
-    order = names.index("Skip a merge a newer release already carries")
+    order = names.index("Skip a release a newer release already carries")
     skip = steps[order]
     assert skip["if"] == "github.event_name == 'workflow_run'"
     assert "deploy_decide.py superseded" in skip["run"]
@@ -960,7 +964,7 @@ def test_the_billing_job_follows_the_schema_outside_the_release_queue() -> None:
         "cancel-in-progress": False,
     }
     assert names[-1] == "Point the billing job at the release"
-    assert names.index("Skip a merge a newer release already carries") < names.index(
+    assert names.index("Skip a release a newer release already carries") < names.index(
         "Resolve the release (a fresh build, or a rollback's recorded digests)"
     )
     # Review note (STA-66), finding shown invalid: equality is the guard, since a

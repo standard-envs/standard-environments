@@ -51,12 +51,13 @@ chooses a batch.
 ## Decision
 
 1. **A merge builds its images and stops.** CI and Build images run on every merge as
-   before, so each merged commit has its `sha-<commit>` images and egress sidecar ready.
-   Migrate database no longer follows Build images.
+   before. Build pushes `sha-<commit>` images and the egress sidecar for the tip it admits;
+   it skips a commit a newer merge superseded, and its `build` job skips when nothing
+   changed since the last release. Migrate database no longer follows Build images.
 2. **A published GitHub release ships its tag's commit.** The orchestrator cuts one with
    `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <main commit> --generate-notes`,
-   naming a `main` commit whose Build images run succeeded, usually after 5 to 10 merged
-   PRs, or sooner when a merged PR needs another live first.
+   naming a `main` commit whose Build images `build` job succeeded, usually after 5 to 10
+   merged PRs, or sooner when a merged PR needs another live first.
 3. **The release goes through a `Release` workflow.** `release.yml` runs on
    `release: published` and names the tag's commit in its run title. Migrate database
    follows it by `workflow_run` and Deploy follows Migrate as before. Migrate cannot run
@@ -66,11 +67,13 @@ chooses a batch.
    `main` branch, while a release run's ref is its tag. Through `workflow_run`, Migrate
    still runs on `main` with the owner's actor, so neither changes.
 4. **Migrate checks the release's commit is on `main`**, since its own ref no longer
-   says so: a tag can name any commit. A commit `main` has moved past still migrates
-   when no newer migration landed (`require-migration-head.sh`); otherwise it is
+   says so: a tag can name any commit. It carries over the guarantee the old trigger
+   gave (`branches: [main]` on a Build that ran only for `main` pushes), so it refuses
+   no run the old trigger admitted. A commit `main` has moved past still migrates when
+   no newer migration landed (`require-migration-head.sh`); otherwise it is
    refused and the release names a newer commit.
-5. **Nothing checks that the commit was built.** A release of a commit with no Build
-   images success fails on its own in Deploy, which rebuilds the release images but
+5. **Nothing checks that the commit was built.** A release of a commit whose `build` job
+   did not succeed fails on its own in Deploy, which rebuilds the release images but
    cannot find that commit's egress sidecar. No new gate is added for it.
 6. **Hand deploys and rollbacks are unchanged.** `gh workflow run migrate-database.yml`
    still decides and deploys `main`'s tip, and a rollback is still
@@ -103,14 +106,15 @@ chooses a batch.
 - A release of an unbuilt commit may apply its migration before Deploy fails at the
   sidecar lookup. Running containers keep the old code on the new schema, and any worker
   that restarts refuses to start (its schema gate needs the exact head) until a release
-  of a built commit ships. Name a commit whose Build images run succeeded.
+  of a built commit ships. Name a commit whose `build` job succeeded.
 - A release of a commit that lacks a migration already on `main` is refused before it
   touches the database, but the refusal records a failed migration run, so every later
   release migrates and is refused the same way until one carries all of `main`'s
   migrations. Release `main`'s newest built commit, or wait for a migration's Build.
-- Releases published close together can cancel the newer one's waiting `terraform` or
-  `gateway` job, as merges could. The healer no longer retries it, so the next release
-  applies it; check both jobs ran when following a release.
+- Releases published close together can cancel the newer one's waiting Deploy `apply`,
+  `terraform` or `gateway` job, as merges could, leaving production without the newer one.
+  The healer no longer retries it and nothing alerts: the orchestrator following each
+  release is the only detector, and a new release of the newest built commit repairs it.
 - Prereleases count: publishing one ships it like any other release.
 - The landing site's `deploy-landing.yml` still deploys on merges that touch
   `landing/`, since it is a separate Worker this decision does not cover.

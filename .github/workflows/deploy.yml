@@ -163,7 +163,7 @@ jobs:
       # This queue does not keep release order, so an older commit arriving after a newer
       # release is skipped, and while paused so is a code-only one (it could undo a rollback).
       - &skip-superseded
-        name: Skip a merge a newer release already carries
+        name: Skip a release a newer release already carries
         if: github.event_name == 'workflow_run'
         env:
           PAUSED: ${{ vars.DEPLOY_PAUSED }}

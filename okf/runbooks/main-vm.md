@@ -683,15 +683,21 @@ finding nothing to release. The chain runs only for merges and releases by actor
 published from another account is skipped at Migrate's `pending`.
 
 To ship, the orchestrator picks a batch (usually 5 to 10 merged PRs, or fewer when a PR
-needs another live first) and releases a `main` commit whose Build images run succeeded:
+needs another live first) and releases a `main` commit whose Build images `build` job
+succeeded. Not every merge has one: Build skips older commits a newer merge superseded,
+and a Build that found nothing changed since the last release succeeds with `build`
+skipped, so it pushed no images. This lists the built ones:
 
 ```bash
-gh run list --workflow build-images.yml --branch main --status success --limit 5 \
-  --json displayTitle --jq '.[].displayTitle'      # "Build images <sha>"
+for id in $(gh run list --workflow build-images.yml --branch main --status success \
+    --limit 10 --json databaseId --jq '.[].databaseId'); do
+  gh run view "$id" --json displayTitle,jobs \
+    --jq 'select(any(.jobs[]; .name == "build" and .conclusion == "success")) | .displayTitle'
+done                                                 # "Build images <sha>"
 gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes
 ```
 
-A release of a commit with no successful Build fails on its own: Deploy rebuilds the
+A release of a commit that was not built fails on its own: Deploy rebuilds the
 release images, but its egress sidecar lookup (`sha-<commit>`) finds nothing, possibly after
 Migrate applied that commit's migrations. Release the newest built commit instead. Only a
 commit whose tree holds `release.yml` can be released, and a prerelease ships like any other.
@@ -837,10 +843,11 @@ repository head and `0 pending` or by its pending job deciding nothing changed, 
 by the released commit or by its `pending` job deciding `deploy=false` (its `apply` job
 skipped). Never infer a no-op from the release's own paths: `pending` diffs everything since
 the last successful release and retries a failed one. Report build, migrate, deploy and browser checks separately, and keep
-following a run that is still going. Check that the release's `terraform` and `gateway`
-jobs ran: an older release published close behind it can replace either while it waits
-(the job shows `cancelled` with no steps), and since the healer no longer retries that,
-cut a new release of the newest built commit to apply it.
+following a run that is still going. Check that the release's Deploy `apply`, `terraform` and
+`gateway` jobs ran: an older release published close behind it can replace any of them
+while it waits (the job shows `cancelled` with no steps), leaving production without the
+newer commit. Nothing else notices this now that the healer only repairs Build, so cut a new
+release of the newest built commit.
 
 A release of a commit that lacks a migration already on `main` is refused by
 `require-migration-head.sh` before it touches the database, but the refusal records a
