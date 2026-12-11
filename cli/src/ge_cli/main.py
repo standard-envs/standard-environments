@@ -31,7 +31,6 @@ from ge_cli._mcp import app as mcp_app
 from ge_cli._profile import Finding
 from ge_cli_core.harbor.pin import (
     HARBOR_PINNED_VERSION,
-    HarborPin,
     PinNotDeclared,
     PinUnreadable,
     harbor_pin,
@@ -1626,29 +1625,17 @@ def _check_harbor_version() -> Finding:
     or a version mismatch that hides the commit, sends someone to fix half the
     problem and re-run.
     """
-    standalone = False
     try:
         declared = harbor_pin()
         pin = pinned_harbor_version()
     except PinNotDeclared:
-        # Where ge-core is not installed there is no pin; check the supported release.
-        standalone, pin = True, HARBOR_PINNED_VERSION
-        declared = HarborPin.parse(f"harbor=={pin}")
+        return _check_harbor_without_pin()
     except PinUnreadable as exc:
         return Finding("harbor", False, f"cannot read the pin: {exc}")
 
     problems: list[str] = []
 
     # 1. The importable distribution -- what `import harbor` resolves to.
-    if standalone:
-        try:
-            importable: str | None = pinned_harbor_version()
-        except PinUnreadable:
-            importable = None
-        if importable is None:
-            problems.append("se's Python environment has no harbor")
-        elif importable != pin:
-            problems.append(f"se's Python environment has harbor {importable}")
     if declared.kind == "git":
         try:
             module_commit = installed_harbor_commit()
@@ -1669,12 +1656,7 @@ def _check_harbor_version() -> Finding:
         problems.append(f"not on PATH (pinned at {pin})")
         return Finding("harbor", False, "; ".join(problems))
 
-    out = subprocess.run([path, "--version"], capture_output=True, text=True)
-    found = (out.stdout or out.stderr).strip().splitlines()
-    installed = found[0].strip() if found else ""
-    # `harbor --version` prints a bare version on 0.21.0, but a prefixed form
-    # is the more common CLI convention and costs one line to tolerate.
-    installed = installed.rsplit(" ", 1)[-1] if installed else ""
+    installed = _reported_harbor_version(path)
     # Only a version pin can be checked against a version. A fork prints its
     # upstream base, so `--version` says nothing about which tree this is --
     # under a git pin the commit comparisons are the whole check, and comparing
@@ -1692,15 +1674,6 @@ def _check_harbor_version() -> Finding:
                 f"the binary at {path} is {on_path_commit or 'not a git install'}"
             )
 
-    if problems and standalone:
-        return Finding(
-            "harbor",
-            False,
-            f"se supports {declared.identity}, but "
-            + "; ".join(problems)
-            + f". Install Harbor {pin} in se's Python environment and as the harbor "
-            "on PATH",
-        )
     if problems:
         return Finding(
             "harbor",
@@ -1714,6 +1687,45 @@ def _check_harbor_version() -> Finding:
     return Finding(
         "harbor", True, f"{installed} at {path} (matches {declared.identity})"
     )
+
+
+def _check_harbor_without_pin() -> Finding:
+    """Without ge-core no pin names the fork's commit, and the fork prints upstream's
+    version, so report both installs against the supported release, and fail."""
+    problems: list[str] = []
+    try:
+        importable = pinned_harbor_version()
+    except PinUnreadable:
+        problems.append("se's Python environment has no harbor")
+    else:
+        if importable != HARBOR_PINNED_VERSION:
+            problems.append(f"se's Python environment has harbor {importable}")
+    path = shutil.which("harbor")
+    if path is None:
+        problems.append("no harbor is on PATH")
+    elif (reported := _reported_harbor_version(path)) != HARBOR_PINNED_VERSION:
+        problems.append(f"the binary at {path} reports {reported or 'unknown'}")
+    found = "; ".join(problems) or (
+        f"se's Python environment and the binary at {path} report "
+        f"{HARBOR_PINNED_VERSION}, as upstream Harbor does too"
+    )
+    return Finding(
+        "harbor",
+        False,
+        "ge-core is not installed, so the pinned Harbor fork's commit cannot be "
+        f"verified; se supports Harbor {HARBOR_PINNED_VERSION}, and {found}. Run se "
+        "from a checkout, whose `uv sync` installs the pinned fork",
+    )
+
+
+def _reported_harbor_version(path: str) -> str:
+    """The version the `harbor` binary at *path* prints, or "" when it prints none."""
+    out = subprocess.run([path, "--version"], capture_output=True, text=True)
+    found = (out.stdout or out.stderr).strip().splitlines()
+    installed = found[0].strip() if found else ""
+    # `harbor --version` prints a bare version on 0.21.0, but a prefixed form
+    # is the more common CLI convention and costs one line to tolerate.
+    return installed.rsplit(" ", 1)[-1] if installed else ""
 
 
 def _harbor_commit_of(path: str) -> str | None:

@@ -455,53 +455,36 @@ def test_doctor_reports_module_drift_even_when_the_binary_is_absent(monkeypatch)
     assert "not on PATH" in finding.detail
 
 
-_INSTALL = (
-    ". Install Harbor 0.28.0 in se's Python environment and as the harbor on PATH"
+_UNVERIFIED = (
+    "ge-core is not installed, so the pinned Harbor fork's commit cannot be verified; "
+    "se supports Harbor 0.28.0, and "
 )
+_FROM_CHECKOUT = ". Run se from a checkout, whose `uv sync` installs the pinned fork"
 
 
 @pytest.mark.parametrize(
-    ("importable", "reported", "ok", "detail"),
+    ("importable", "reported", "found"),
     [
-        ("0.28.0", "0.28.0", True, "0.28.0 at /bin/harbor (matches harbor==0.28.0)"),
         (
             "0.28.0",
-            "0.27.0",
-            False,
-            "se supports harbor==0.28.0, but the binary at /bin/harbor reports 0.27.0 "
-            "rather than 0.28.0" + _INSTALL,
-        ),
-        (
-            None,
             "0.28.0",
-            False,
-            "se supports harbor==0.28.0, but se's Python environment has no harbor"
-            + _INSTALL,
+            "se's Python environment and the binary at /bin/harbor report 0.28.0, "
+            "as upstream Harbor does too",
         ),
-        (
-            "0.27.0",
-            "0.28.0",
-            False,
-            "se supports harbor==0.28.0, but se's Python environment has harbor 0.27.0"
-            + _INSTALL,
-        ),
-        (
-            None,
-            None,
-            False,
-            "se's Python environment has no harbor; not on PATH (pinned at 0.28.0)",
-        ),
+        ("0.28.0", "0.27.0", "the binary at /bin/harbor reports 0.27.0"),
+        (None, "0.28.0", "se's Python environment has no harbor"),
+        ("0.27.0", "0.28.0", "se's Python environment has harbor 0.27.0"),
+        (None, None, "se's Python environment has no harbor; no harbor is on PATH"),
     ],
 )
-def test_doctor_without_ge_core_checks_the_supported_harbor_release(
+def test_doctor_without_ge_core_never_passes_an_unverified_harbor(
     monkeypatch: pytest.MonkeyPatch,
     importable: str | None,
     reported: str | None,
-    ok: bool,
-    detail: str,
+    found: str,
 ) -> None:
-    """Without `ge-core`, se's Python environment and the binary on PATH must both
-    hold the supported Harbor release, since `se task init` reads the former."""
+    """Without `ge-core` no pin names the fork's commit, so doctor reports both installs
+    and fails even when both print the supported release, as upstream Harbor does."""
     from importlib.metadata import PackageNotFoundError
 
     from ge_cli import main as cli_main
@@ -530,8 +513,8 @@ def test_doctor_without_ge_core_checks_the_supported_harbor_release(
 
     finding = cli_main._check_harbor_version()
 
-    assert finding.ok is ok
-    assert finding.detail == detail
+    assert finding.ok is False
+    assert finding.detail == _UNVERIFIED + found + _FROM_CHECKOUT
 
 
 def test_task_init_without_harbor_says_what_to_install(

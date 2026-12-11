@@ -251,3 +251,10 @@
   status: pass
   method: "Re-read the STA-802 slice's PinNotDeclared bullet against main._check_harbor_version, which now also checks pinned_harbor_version() (version('harbor') in se's Python environment) against HARBOR_PINNED_VERSION in the standalone branch, and the Consequences credentialed-gate sentence against the _harbor.py note now naming STA-804. The rest of the ADR was not re-read for this stamp."
   details: "Doctor checks both the harbor on PATH and the Harbor in se's environment where ge-core is not installed; the credentialed-gate follow-up is STA-804."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T12:16:40.243430Z"
+  kind: reread
+  status: pass
+  method: "Re-read the STA-802 slice's PinNotDeclared bullet against main._check_harbor_version, which on PinNotDeclared now returns _check_harbor_without_pin(): it reports pinned_harbor_version() and the PATH binary's --version against HARBOR_PINNED_VERSION and always returns a failing finding, and against PinNotDeclared's docstring in pin.py. The rest of the ADR was not re-read for this stamp."
+  details: "Without ge-core, se doctor fails its Harbor check: a version string cannot tell the pinned fork from upstream Harbor."

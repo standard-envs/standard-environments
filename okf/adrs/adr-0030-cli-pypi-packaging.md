@@ -187,9 +187,10 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     Moving it to the shared selector would change the stored digest of every task with one of
     those entries, so it stays as the record of digest identity.
   - Without `ge-core` metadata, `harbor_pin()` raises `PinNotDeclared`, a `PinUnreadable`.
-    `se doctor` then checks both the `harbor` on PATH and the Harbor in `se`'s own Python
-    environment against `HARBOR_PINNED_VERSION`, the release the scaffold stamp assumes. A checkout
-    still checks the declared fork commit.
+    `se doctor` then reports both the `harbor` on PATH and the Harbor in `se`'s own Python
+    environment against `HARBOR_PINNED_VERSION`, the release the scaffold stamp assumes, and
+    always fails its Harbor check. The fork prints upstream's version, so only the declared
+    fork commit, which a checkout still checks, can tell them apart.
   - `se task init` without Harbor in its own Python environment says to install that release.
 
 ## Planned, not decided

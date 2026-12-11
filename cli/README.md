@@ -211,9 +211,10 @@ uv run se doctor              # confirm harbor, ge-rewardkit, and docker are vis
 
 The checkout's `uv sync` installs the pinned Harbor fork through `ge-core`; use
 `uv run se doctor` to check the installed Harbor version and executable. Where
-`ge-core` is not installed, `se doctor` checks both the `harbor` on PATH and the
+`ge-core` is not installed, `se doctor` reports both the `harbor` on PATH and the
 Harbor in `se`'s own Python environment, which `se task init` needs, against the
-supported release.
+supported release, and always fails its Harbor check: the fork prints upstream's
+version, so without the checkout's pin its commit cannot be verified.
 `se grade` requires `ge-rewardkit` on PATH — the case inside the verifier image
 — and does not fall back to plain Rewardkit, whose judge failure boundary is
 unsafe.
