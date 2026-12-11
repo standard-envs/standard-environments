@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 from enum import StrEnum
@@ -168,6 +167,7 @@ def _resolve_org_name(
             item_ver = item["version"]
             if item_ver == version:
                 return str(item["task_id"])
+            # Versions API sorts newest-first (Task.version.desc()).
             if isinstance(item_ver, int) and item_ver < version:
                 raise _push.PushRefused(f"no visible version {version} of {org}/{name}")
         offset += len(items)
@@ -238,11 +238,7 @@ def pull_task(
     target = (
         destination if destination is not None else _safe_leaf_dir(str(detail["name"]))
     )
-    if os.path.lexists(os.path.abspath(target)):
-        raise _push.PushRefused(
-            f"destination already exists: {target}; choose a new path"
-        )
-    caller = _push.whoami(login, client)
+    _task_archive.resolve_new_destination(target)
     published = _task_archive.pull_archive(
         login,
         client,
@@ -250,10 +246,17 @@ def pull_task(
         target,
         expected_task_name=qualified,
     )
+    owned = True
+    contributor_id = detail.get("contributor_id")
+    if contributor_id is not None:
+        try:
+            owned = _push.whoami(login, client) == contributor_id
+        except (_push.PushRefused, httpx.HTTPError, ValueError):
+            owned = True
     return PullResult(
         task_id=str(detail["task_id"]),
         qualified_name=qualified,
         version=int(detail["version"]),
         destination=published,
-        owned=detail.get("contributor_id") == caller,
+        owned=owned,
     )

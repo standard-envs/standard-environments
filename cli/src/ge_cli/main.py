@@ -388,7 +388,10 @@ def task_ls(
     items = page["items"]
     total = int(page.get("total", len(items)))
     if not items:
-        typer.echo("No tasks found.")
+        if total > 0:
+            typer.echo(f"No tasks on this page ({total} total).")
+        else:
+            typer.echo("No tasks found.")
         return
     for item in items:
         typer.echo(

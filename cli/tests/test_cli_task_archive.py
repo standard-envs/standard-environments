@@ -244,6 +244,28 @@ def test_pull_archive_cleans_created_parent_directories_on_failure(
     assert list(existing.iterdir()) == []
 
 
+def test_pull_archive_resolves_parent_through_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Relative `..` after a symlink resolves through the symlink target."""
+    base = tmp_path / "target-base"
+    inner = base / "inner"
+    inner.mkdir(parents=True)
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "link").symlink_to(inner)
+    monkeypatch.chdir(work)
+
+    dest = Path("link") / ".." / "out"
+    with _client(_valid_archive()) as client:
+        published = _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert published == base.resolve() / "out"
+    assert (base / "out" / "task.toml").is_file()
+    assert not (work / "out").exists()
+
+
 @pytest.mark.parametrize(
     "extra",
     [

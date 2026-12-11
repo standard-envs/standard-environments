@@ -360,6 +360,21 @@ def test_task_ls_empty_and_invalid_scope(
     bad_scope = runner.invoke(app, ["task", "ls", "--scope", "invalid"])
     assert bad_scope.exit_code == 2
 
+    monkeypatch.setattr(
+        _push,
+        "client",
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200, json={"items": [], "total": 5, "limit": 50, "offset": 50}
+                )
+            )
+        ),
+    )
+    past_end = runner.invoke(app, ["task", "ls", "--offset", "50"])
+    assert past_end.exit_code == 0, past_end.output
+    assert "No tasks on this page (5 total)." in past_end.output
+
 
 def test_task_pull_version_not_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, login: _push.Login
@@ -508,6 +523,30 @@ def test_task_pull_explicit_destination_allows_task_with_drive_like_name(
     result = runner.invoke(app, ["task", "pull", TASK_UUID, str(dest)])
     assert result.exit_code == 0, result.output
     assert (dest / "task.toml").is_file()
+
+
+def test_task_pull_succeeds_even_if_whoami_check_fails_after_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, login: _push.Login
+) -> None:
+    """Transient `/identity/current` errors do not abort a valid archive checkout."""
+    archive = _archive_bytes("acme/demo")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Fail identity lookup while serving valid detail and archive responses."""
+        if request.url.path.endswith("/identity/current"):
+            return httpx.Response(503, json={"detail": "identity unavailable"})
+        if request.url.path.endswith(f"/tasks/{TASK_UUID}"):
+            return httpx.Response(200, json=_task_row(task_id=TASK_UUID, version=1))
+        return httpx.Response(200, stream=httpx.ByteStream(archive))
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    dest = tmp_path / "checkout"
+    result = runner.invoke(app, ["task", "pull", TASK_UUID, str(dest)])
+    assert result.exit_code == 0, result.output
+    assert (dest / "task.toml").is_file()
+    assert "fork it" not in result.output
 
 
 def test_task_modules_import_no_monorepo_packages() -> None:

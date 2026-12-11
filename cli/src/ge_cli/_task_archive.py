@@ -277,6 +277,21 @@ def _publish_no_clobber(content_dir: Path, dest: Path, destination: Path) -> Non
         raise
 
 
+def resolve_new_destination(destination: Path) -> Path:
+    """Resolve *destination*'s real parent and fail if the target already exists."""
+    raw = destination if destination.is_absolute() else Path.cwd() / destination
+    if not raw.name or raw.name in {".", ".."}:
+        raise _push.PushRefused(
+            f"destination already exists: {destination}; choose a new path"
+        )
+    dest = Path(os.path.realpath(raw.parent)) / raw.name
+    if os.path.lexists(dest):
+        raise _push.PushRefused(
+            f"destination already exists: {destination}; choose a new path"
+        )
+    return dest
+
+
 def pull_archive(
     login: _push.Login,
     client: httpx.Client,
@@ -286,11 +301,7 @@ def pull_archive(
     expected_task_name: str,
 ) -> Path:
     """Download, verify, extract, and atomically publish a task archive."""
-    dest = Path(os.path.abspath(destination))
-    if os.path.lexists(dest):
-        raise _push.PushRefused(
-            f"destination already exists: {destination}; choose a new path"
-        )
+    dest = resolve_new_destination(destination)
     created_parents: list[Path] = []
     probe = dest.parent
     missing_parents: list[Path] = []
