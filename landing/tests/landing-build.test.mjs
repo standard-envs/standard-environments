@@ -157,6 +157,12 @@ test(
     );
     assert.match(html, /Campaigns let contributors split a run across their own credentials/);
     assert.match(html, /hosted runs are billed at cost plus a margin once early access ends\./);
+    assert.doesNotMatch(
+      html,
+      /free to use on your own Docker/,
+      "a visitor can't install the se CLI or run the validity gate locally, so /about/ must not call them free to use",
+    );
+    assert.match(html, /a task built here also runs under stock <code>harbor run<\/code> on your own Docker/);
   },
 );
 
