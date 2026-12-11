@@ -379,3 +379,34 @@ principal read holds. The deletion feed therefore takes each mapped account
 stores a page's tombstones in one statement, so the page's accounts lock in id order.
 Downgrade drops the triggers, the functions and both columns.
 Since 2026-11-29 the generation is published to Zero beside `display_scrub_generation` (the list is not), and an open tab mints a fresh sync token when its own generation rises ([Zero display sync](../architectures/zero-display-sync.md)).
+
+## QA sign-in (2026-12-11)
+
+`dev.standardenvs.com` (`ge-dev-main`) is the sole hosted deployment and runs as production: both `ge-main-control-plane-env` and `ge-main-web-env` set `GE_ENVIRONMENT_NAME=prod` and `GE_IDENTITY__BACKEND=oidc` against the shared Cloud SQL database (`ge-dev-pg`) and real invited accounts ([ADR-0011](../adrs/adr-0011-main-vm-hosting.md)). Its AuthKit application is the **WorkOS Staging** environment (`graceful-fox-63-staging.authkit.app`), with `allowSignUp: false` and MFA required for all non-SSO users.
+
+Because `dev.standardenvs.com` is production, automated team browser QA adds no custom auth route, no `dev_header` bypass, and no server-side session-minting endpoint. Instead, QA uses a dedicated WorkOS Staging account (`role = dev`) through WorkOS's normal hosted login with email, password, and TOTP. A server-side staging-only route is a fallback only if WorkOS bot protection or Cloudflare Turnstile blocks hosted sign-in in a real attempt. `WORKOS_API_KEY` and `WORKOS_COOKIE_PASSWORD` stay server-only in `ge-main-web-env` and `ge-main-control-plane-env` and are never given to QA seats.
+
+The QA account's GE role is `dev` (`is_admin` true, `is_owner` false; [ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)). That gives operator reach across benchmarks, public Analyze model groups, in-app Docs drafts, campaigns, runs, trials, catalog pages, and blog drafts without owner-only authority (no owner-key spend, no People invitations or role changes, and no Compute Usage closing). Because **Settings → Credentials** is `user_id`-scoped with no `is_admin` branch (`services/api/src/ge_api/routers/settings.py`), the QA account cannot use another user's saved provider or CLI credentials; any live QA run that needs one (such as a Codex sign-in check) requires a credential saved under the QA account itself.
+
+### One-time owner setup
+
+1. In the WorkOS Staging dashboard, enable Email + Password sign-in while keeping `allowSignUp: false` and MFA Required for non-SSO users.
+2. Create a dedicated QA user in WorkOS Staging (for example `qa-team@standardenvs.com`) with `email_verified: true`, a strong random password, and both `first_name` and `last_name` populated so writes pass `require_complete_profile` (`workos-auth-foundation.md`).
+3. Enroll and verify a TOTP authenticator factor on that user (during first hosted sign-in, or via `workos.mfa.createUserAuthFactor` and `verifyChallenge`) and record its base32 TOTP seed.
+4. Create GCP Secret Manager secret `ge-dev-qa-sign-in` in project `general-envs-poc-20260824` holding JSON with the three fields `{"email": "...", "password": "...", "totp_secret": "..."}`. Never commit this secret, write it to `.env` or `web/.env.local`, or place it in a team run folder.
+5. Sign in once as the QA user so first-login provisioning creates its `users` and `identities` rows as `contributor`, then promote it to `dev` in **Settings → People → Make dev** or via:
+   ```sh
+   uv run ge-ingest users set-role <qa_user_id> dev
+   ```
+6. Optional: if live QA must launch runs using a saved provider or CLI login, sign in as the QA user and save a dedicated QA credential under **Settings → Credentials**.
+
+### How a QA seat signs in
+
+1. Open `https://dev.standardenvs.com/auth/sign-in` in the seat's cmux browser tab and continue to the WorkOS Staging AuthKit page (`graceful-fox-63-staging.authkit.app`).
+2. Run a local helper script that reads `ge-dev-qa-sign-in` from Secret Manager (`gcloud secrets versions access latest --secret=ge-dev-qa-sign-in --project=general-envs-poc-20260824`), computes the current 6-digit RFC 6238 TOTP code from `totp_secret` in memory, and enters the email, password, and TOTP code into cmux's browser. The helper must never print, log, or echo the secret bundle, password, TOTP seed, or generated TOTP code.
+3. If AuthKit presents a CAPTCHA, Cloudflare Turnstile challenge, or WorkOS Radar block, stop and report it rather than attempting to bypass it.
+4. After the `/auth/callback` redirect, confirm `/benchmarks` loads signed in (with `Sign out` visible and `dev` operator reach) before starting QA checks; close the tab when finished.
+
+### Revocation
+
+Setting `users.is_active = false` in Cloud SQL takes effect on the next request (`DatabasePrincipalRepository` checks active status on every request). Suspending or deleting the QA user in WorkOS Staging (deletion is tombstoned by webhook and reconciliation above) or disabling/destroying `ge-dev-qa-sign-in` stops new sign-ins, while an already-open session lasts until its access token expires or a `session.revoked` event reaches GE (the exact open-session window after WorkOS suspension is not verified). None of these requires an application deployment, and a future production deployment pointed at a WorkOS Production environment will not accept this Staging account.
