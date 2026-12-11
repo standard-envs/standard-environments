@@ -133,7 +133,7 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
         observed.update(kwargs)
         return proof
 
-    monkeypatch.setattr("ge_cli.main.run_gateway_smoke", smoke)
+    monkeypatch.setattr("ge_cli._gateway_smoke.run_gateway_smoke", smoke)
     result = CliRunner().invoke(
         app,
         smoke_args,
@@ -169,7 +169,7 @@ def test_smoke_gateway_names_no_model_of_its_own(tmp_path: Path, monkeypatch) ->
         """Fail if the runner is called without an explicit model."""
         raise AssertionError(f"smoke ran with {kwargs['gateway_model']}")
 
-    monkeypatch.setattr("ge_cli.main.run_gateway_smoke", smoke)
+    monkeypatch.setattr("ge_cli._gateway_smoke.run_gateway_smoke", smoke)
     result = CliRunner().invoke(app, ["registry", "smoke-gateway", "--task", str(task)])
 
     assert result.exit_code == 2

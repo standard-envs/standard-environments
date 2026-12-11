@@ -42,22 +42,24 @@ from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import CorruptObject
 from ge_core.task_layout import COMPOSE_FILENAMES as COMPOSE_FILENAMES
 from ge_core.task_layout import COMPOSE_FILES as COMPOSE_FILES
+from ge_core.task_layout import MAX_BUNDLE_BYTES as MAX_BUNDLE_BYTES
+from ge_core.task_layout import (
+    MAX_BUNDLE_DECOMPRESSED_BYTES as MAX_BUNDLE_DECOMPRESSED_BYTES,
+)
 from ge_core.task_layout import MAX_BUNDLE_ENTRIES as MAX_BUNDLE_ENTRIES
+from ge_core.task_layout import MAX_SKILL_OVERLAY_BYTES as MAX_SKILL_OVERLAY_BYTES
 from ge_core.task_layout import MAX_STEP_COMPOSE_BYTES as MAX_STEP_COMPOSE_BYTES
+from ge_core.task_layout import REQUIRED_TASK_FILES as REQUIRED_TASK_FILES
+from ge_core.task_layout import SKILL_FILE as SKILL_FILE
 from ge_core.task_layout import STEP_BUILD_FILES as STEP_BUILD_FILES
 from ge_core.task_layout import STEP_COMPOSE_FILES as STEP_COMPOSE_FILES
+from ge_core.task_layout import is_skill_folder as is_skill_folder
 from ge_core.task_layout import step_compose_files as step_compose_files
 from ge_core.task_layout import step_files as step_files
 from ge_core.task_tree import ManifestPath, ManifestTree, load_manifest_tree
 
 logger = logging.getLogger(__name__)
 
-#: Refused before reading the body into memory. Bundles are source trees plus
-#: seed data; anything past this is either a mistake or an image that should
-#: have been a registry component (SPEC 8.4). The API and the `ge` CLI both use it.
-MAX_BUNDLE_BYTES = 256 * 1024 * 1024
-#: The most an upload may unpack to; a gzip bomb stops here.
-MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
 #: The most entries a stored task tree may list, its folders included.
 MAX_TREE_ENTRIES = 100_000
 _STEP_COMPOSE_CAPS = dict.fromkeys(
@@ -71,8 +73,6 @@ ADMISSION_FILES: tuple[str, ...] = (
     "tests/Dockerfile",
     *COMPOSE_FILES,
 )
-#: Files stock Harbor requires of every task folder.
-REQUIRED_TASK_FILES: tuple[str, ...] = ("task.toml", "instruction.md")
 #: What taxonomy evidence reads (`taxonomy_evidence_from_bundle`), as globs.
 TAXONOMY_FILES: tuple[str, ...] = (
     "task.toml",
@@ -430,17 +430,6 @@ def resolve_task_references(
 
 #: The job config key recording which skill overlay a run injected; Harbor ignores it.
 SKILL_OVERLAY_CONFIG_KEY = "skill_overlay"
-#: Harbor injects a folder only when it holds this file (`harbor/skills.py`).
-SKILL_FILE = "SKILL.md"
-#: An overlay's cap, packed or unpacked; a code-review plugin's nine folders are 2 MiB.
-MAX_SKILL_OVERLAY_BYTES = 64 * 1024 * 1024
-#: One plain folder name of a skill overlay: no separators, no leading dot.
-_SKILL_FOLDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-
-
-def is_skill_folder(name: str) -> bool:
-    """Whether *name* is one plain folder name a skill overlay may hold."""
-    return _SKILL_FOLDER.fullmatch(name) is not None and ".." not in name
 
 
 def skill_reference(overlay_digest: str, folder: str) -> str:

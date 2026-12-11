@@ -1,0 +1,28 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T03:54:50.225275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: the branch adds one [tool.ruff.lint.per-file-ignores] row (cli/src/ge_cli/_registry.py ignores B008, as main.py does). Searched each body for ruff, per-file, B008, tool.ruff and ge_cli: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; pyproject.toml gains one ruff per-file-ignores row for the new ge_cli/_registry.py."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T03:54:50.225275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: the branch adds one [tool.ruff.lint.per-file-ignores] row (cli/src/ge_cli/_registry.py ignores B008, as main.py does). Searched each body for ruff, per-file, B008, tool.ruff and ge_cli: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; pyproject.toml gains one ruff per-file-ignores row for the new ge_cli/_registry.py."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T03:54:50.225275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: the branch adds one [tool.ruff.lint.per-file-ignores] row (cli/src/ge_cli/_registry.py ignores B008, as main.py does). Searched each body for ruff, per-file, B008, tool.ruff and ge_cli: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; pyproject.toml gains one ruff per-file-ignores row for the new ge_cli/_registry.py."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T03:54:52.323925Z"
+  kind: reread
+  status: pass
+  method: "Read the operator CLI sentence against _MONOREPO_GROUPS and its find_spec loop in cli/src/ge_cli/main.py and the two commands in cli/src/ge_cli/_registry.py; test_help_runs_without_monorepo_packages and test_help_lists_monorepo_groups_where_installed pass. The rest of the note was not re-read."
+  details: "Import boundary (STA-778): se registry is offered only where ge_cloud_run_identity is installed, as in a monorepo checkout (ADR-0030); its commands moved to ge_cli/_registry.py unchanged."
