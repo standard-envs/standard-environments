@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.gateway_routes import GatewayCallDeletion, GatewayCallRecord
@@ -21,6 +24,8 @@ SessionCursor = tuple[
     datetime, datetime, str | None, str | None, str | None, str | None
 ]
 _CURSOR_VERSION = 1
+SESSIONS_QUERY_TIMEOUT_MS: Final = 5_000
+_QUERY_CANCELED: Final = "57014"
 _METRIC_SUMS = (
     "prompt_tokens",
     "completion_tokens",
@@ -32,6 +37,36 @@ _METRIC_SUMS = (
 
 class InvalidGatewayCallCursor(ValueError):
     """Raised when a gateway-call pagination cursor is malformed or mismatched."""
+
+
+class GatewayCallSessionsTimedOut(RuntimeError):
+    """Raised when `/sessions` aggregation hits its per-query statement timeout."""
+
+
+@asynccontextmanager
+async def _sessions_time_limit(
+    session: AsyncSession, timeout_ms: int = SESSIONS_QUERY_TIMEOUT_MS
+) -> AsyncIterator[None]:
+    """Cap `/sessions` aggregation with `statement_timeout` inside a savepoint."""
+    setting = "statement_timeout"
+    try:
+        async with session.begin_nested():
+            earlier = await session.scalar(sa.select(sa.func.current_setting(setting)))
+            await session.execute(
+                sa.select(sa.func.set_config(setting, f"{timeout_ms}ms", True))
+            )
+            yield
+            if earlier is not None:
+                await session.execute(
+                    sa.select(sa.func.set_config(setting, earlier, True))
+                )
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != _QUERY_CANCELED:
+            raise
+        raise GatewayCallSessionsTimedOut(
+            f"Gateway call sessions query exceeded {timeout_ms / 1000:g}s; "
+            "narrow the request with se_key_prefix or key_kind and retry."
+        ) from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,6 +340,7 @@ async def list_gateway_call_sessions(
     key_kind: GatewayCallKeyKind | None = None,
     cursor: str | None = None,
     limit: int = 50,
+    timeout_ms: int = SESSIONS_QUERY_TIMEOUT_MS,
 ) -> tuple[list[GatewayCallSessionRead], str | None]:
     """Return one owner-scoped page of grouped sessions and an opaque `next_cursor`."""
     after = decode_session_cursor(cursor) if cursor else None
@@ -319,7 +355,8 @@ async def list_gateway_call_sessions(
         after=after,
         limit=limit,
     )
-    raw_rows = list((await session.execute(stmt)).all())
+    async with _sessions_time_limit(session, timeout_ms=timeout_ms):
+        raw_rows = list((await session.execute(stmt)).all())
     has_more = len(raw_rows) > limit
     items = [
         GatewayCallSessionRead.model_validate(r)
