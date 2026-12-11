@@ -77,6 +77,11 @@ from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.run_visibility import graded_counts
 from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.task_access import may_run_task, teammates_task
+from ge_api.services.task_archive import (
+    ARCHIVE_MEDIA_TYPE,
+    TaskArchiveResponse,
+    task_archive_chunks,
+)
 from ge_api.services.task_capabilities import read_task_capabilities
 from ge_api.services.task_reads import (
     attach_fork_origin,
@@ -451,6 +456,50 @@ async def get_task(
         await storage.url_for(task.archive_digest) if task.archive_digest else None
     )
     return detail
+
+
+@router.get(
+    "/{task_id}/archive",
+    response_class=TaskArchiveResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        200: {
+            "description": (
+                "A storage or integrity failure after headers interrupts the body. "
+                "Complete the download and verify the gzip trailer before using it."
+            ),
+            "content": {
+                ARCHIVE_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}
+            },
+        },
+        404: {"description": "No visible task at this ID"},
+        409: {
+            "description": "Indexed task archive missing or invalid before streaming"
+        },
+        503: {"description": "Task storage temporarily unreachable before streaming"},
+    },
+    summary="Download an immutable task archive",
+)
+async def download_task_archive(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    task_id: UUID,
+) -> TaskArchiveResponse:
+    """Authorize the exact version and release the DB before reading its archive."""
+    try:
+        digest = await read_visible_task_digest(session, principal, task_id)
+        await session.close()
+        chunks = await task_archive_chunks(storage, digest)
+    except TaskTreeNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except TaskTreeUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    return TaskArchiveResponse(task_id, chunks)
 
 
 @router.get(

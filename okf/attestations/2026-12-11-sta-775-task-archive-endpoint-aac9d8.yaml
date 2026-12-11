@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0028-task-archive-downloads.md"
+  by: "codex/agent4"
+  at: "2026-12-11T03:46:40.262859Z"
+  kind: reread
+  status: pass
+  method: "Read the task archive route, visibility query, CAS adapters, manifest decoder and streaming writer against the task archive, CAS and task authorization passages. Verified with real ASGI and local CAS."
+  details: "STA-775 serves exact task versions as private streamed gzip using the existing CAS and task visibility."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "codex/agent4"
+  at: "2026-12-11T03:46:40.262859Z"
+  kind: reread
+  status: pass
+  method: "Read the task archive route, visibility query, CAS adapters, manifest decoder and streaming writer against the task archive, CAS and task authorization passages. Verified with real ASGI and local CAS."
+  details: "STA-775 serves exact task versions as private streamed gzip using the existing CAS and task visibility."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/agent4"
+  at: "2026-12-11T03:46:40.262859Z"
+  kind: reread
+  status: pass
+  method: "Read the task archive route, visibility query, CAS adapters, manifest decoder and streaming writer against the task archive, CAS and task authorization passages. Verified with real ASGI and local CAS."
+  details: "STA-775 serves exact task versions as private streamed gzip using the existing CAS and task visibility."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-11T03:46:40.262859Z"
+  kind: reread
+  status: pass
+  method: "Read the task archive route, visibility query, CAS adapters, manifest decoder and streaming writer against the task archive, CAS and task authorization passages. Verified with real ASGI and local CAS."
+  details: "STA-775 serves exact task versions as private streamed gzip using the existing CAS and task visibility."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/agent4"
+  at: "2026-12-11T03:46:42.393935Z"
+  kind: reread
+  status: pass
+  method: "Read the run-folder, derived playback and workbench Outputs passages against the trial artifact diff. Checked the shared tar framing and kept the trial sizing and scrubbing paths. The rest of the notes was outside this scope."
+  details: "The trial archive uses the shared framing. Trial display and outcome readers retain their current flow."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/agent4"
+  at: "2026-12-11T03:46:42.393935Z"
+  kind: reread
+  status: pass
+  method: "Read the run-folder, derived playback and workbench Outputs passages against the trial artifact diff. Checked the shared tar framing and kept the trial sizing and scrubbing paths. The rest of the notes was outside this scope."
+  details: "The trial archive uses the shared framing. Trial display and outcome readers retain their current flow."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-11T03:46:42.393935Z"
+  kind: reread
+  status: pass
+  method: "Read the run-folder, derived playback and workbench Outputs passages against the trial artifact diff. Checked the shared tar framing and kept the trial sizing and scrubbing paths. The rest of the notes was outside this scope."
+  details: "The trial archive uses the shared framing. Trial display and outcome readers retain their current flow."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-12-11T03:46:44.537316Z"
+  kind: reread
+  status: pass
+  method: "Read the seed guide section against the route status codes and the REST inventory entry against the generated OpenAPI response. Checked the generated inventory and its test."
+  details: "The Task format guide documents the archive API. The generated inventory adds one file-or-stream route."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/agent4"
+  at: "2026-12-11T03:46:44.537316Z"
+  kind: reread
+  status: pass
+  method: "Read the seed guide section against the route status codes and the REST inventory entry against the generated OpenAPI response. Checked the generated inventory and its test."
+  details: "The Task format guide documents the archive API. The generated inventory adds one file-or-stream route."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent4"
+  at: "2026-12-11T03:47:17.442072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run folder, trial_artifacts, tar.gz, archive stream and packed member and compared the hits to the changed dataset pipeline paragraph. The orchestration note body was outside this scope."
+  details: "The dependency adds the shared tar framing to its run download paragraph. No orchestration contract changes."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "codex/agent4"
+  at: "2026-12-11T04:31:21.691104Z"
+  kind: reread
+  status: pass
+  method: "Read the updated error descriptions in the task schema and guide against route setup and the verified blob generator. The stream begins before member reads and an incomplete transfer interrupts the body."
+  details: "PR 3851 review round one distinguishes pre-stream 409 and 503 from interrupted 200 downloads."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-12-11T04:31:21.691104Z"
+  kind: reread
+  status: pass
+  method: "Read the updated error descriptions in the task schema and guide against route setup and the verified blob generator. The stream begins before member reads and an incomplete transfer interrupts the body."
+  details: "PR 3851 review round one distinguishes pre-stream 409 and 503 from interrupted 200 downloads."

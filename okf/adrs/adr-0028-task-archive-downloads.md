@@ -1,0 +1,49 @@
+---
+type: adr
+title: "ADR-0028 Task archive downloads"
+description: "Read a complete immutable task archive through the authorized task API."
+resource: "services/api/src/ge_api/services/task_archive.py"
+tags:
+  - adr
+  - tasks
+  - storage
+timestamp: "2026-12-11T00:00:00Z"
+status: stable
+sources:
+  - "services/api/src/ge_api/routers/tasks.py"
+  - "services/api/src/ge_api/services/task_archive.py"
+depends_on:
+  - "okf/adrs/adr-0002-content-addressed-task-store.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-775"
+---
+
+# ADR-0028 Task archive downloads
+
+## Status
+
+Accepted for [STA-775](https://linear.app/standard-environments/issue/STA-775).
+
+## Context
+
+A task version addresses either a layered manifest or a historical gzip tar in CAS. A signed URL
+to a layered manifest gives the caller an index of files. A checkout needs every member's bytes,
+including binary files and executable scripts.
+
+## Decision
+
+Serve `GET /tasks/{task_id}/archive` on the authenticated API. The UUID pins one immutable version
+and task-detail visibility grants access to its archive. Release the database connection once the
+query has copied the digest.
+
+Relay a legacy gzip tar through a verified CAS reader. For layers, verify and decode the manifest
+and stream each verified blob into a root-relative PAX tar with its stored portable file mode.
+Generate gzip for the request from existing CAS objects. This avoids a second stored archive or
+a checkout on the API host.
+
+## Consequences
+
+The layered manifest digest identifies the stored manifest. Verification of the download covers the
+manifest and its members in CAS, as well as gzip completion in the client. A blob failure after
+headers interrupts the body. Clients can stage downloads and publish the checkout once the gzip
+stream and extraction have completed. [Task bundle downloads](../architectures/task-bundle-downloads.md)
