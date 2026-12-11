@@ -571,8 +571,9 @@ writes send neither subject.
 `20261127_live_lane_readiness` sends `lane_readiness:<deployment>` at commit from
 `runner_preparation_policies` and `runner_contract_checks`. A check sends the notice when
 its completion, refusal reason or binding to the selected policy changes. A pending claim
-or an update to the timestamp or digest alone sends nothing. The API's shared listener
-drops notices for other deployments and sends bare `lane_readiness` to its own subscribers.
+or an update to the timestamp or digest alone sends nothing. The API's shared listener (`main._receive_live_change` delegating to
+`live_changes.receive_live_change`) drops notices for other deployments and sends bare
+`lane_readiness` to its own subscribers.
 
 Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` when a leaderboard build
 finishes: a trigger on `analyze_board_parts` fires when a board's mark (part `["stale"]`) is
@@ -832,7 +833,8 @@ A run folder removed after the stream resolved but before its watch starts fails
 `FileNotFoundError`; `_close_watch` absorbs that, and the stream, finding no meta, closes from the
 database (issue 2304).
 
-`main.py` adds `ge_live_changes` to the existing `TaskShareAuthorizationListener`, and the
+`main.py` adds `ge_live_changes` (`_receive_live_change`, delegating to
+`live_changes.receive_live_change`) to the existing `TaskShareAuthorizationListener`, and the
 listener calls `live_wakes.resync` after a reconnect (notices may have been lost while it was
 down). A disconnect also disqualifies streams spanning the gap from proving a complete drain.
 `GET /live/stream?s=<subject>...` (`routers/live.py`, OpenAPI operation id

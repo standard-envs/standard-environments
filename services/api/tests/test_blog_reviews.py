@@ -6,8 +6,9 @@ from uuid import uuid4
 
 import jwt
 import pytest
-from openapi_contract_support import scoped_openapi
+from openapi_contract_support import router_openapi
 
+from ge_api.routers import blog_reviews
 from ge_api.services import signed_tokens
 from ge_api.testing import as_user
 
@@ -68,10 +69,8 @@ CSS = "blog.BqL3x9Zk.css"
 
 def test_kept_version_routes_describe_their_raw_bodies_in_openapi() -> None:
     """Files and pages travel as raw bytes, so the spec names them, never JSON."""
-    from ge_api.main import create_app
-
-    paths = scoped_openapi(
-        create_app(),
+    paths = router_openapi(
+        blog_reviews.router,
         "/blog/reviews/files/{name}",
         "/blog/reviews/versions",
         "/blog/review/files/{name}",

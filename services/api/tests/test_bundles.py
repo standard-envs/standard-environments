@@ -22,8 +22,9 @@ from typing import Any
 from unittest import mock
 
 import pytest
-from openapi_contract_support import scoped_openapi
+from openapi_contract_support import router_openapi
 
+from ge_api.routers import bundles as bundles_router
 from ge_api.services.bundles import (
     BundleError,
     archive_dir,
@@ -302,11 +303,12 @@ def test_parse_bundle_still_requires_a_root_instruction_for_a_single_step_task(
 
 
 def test_bundle_ingest_openapi_documents_identity_conflict() -> None:
-    from ge_api.main import create_app
-
-    response = scoped_openapi(create_app(), "/bundles")["paths"]["/bundles"]["post"][
-        "responses"
-    ]["409"]
+    """Bundle ingest documents its 409 identity-conflict response schema."""
+    response = router_openapi(
+        bundles_router.router,
+        "/bundles",
+        extra_schemas=bundles_router.STREAMED_BODY_SCHEMAS,
+    )["paths"]["/bundles"]["post"]["responses"]["409"]
 
     schema = response["content"]["application/json"]["schema"]
     assert schema["type"] == "object"

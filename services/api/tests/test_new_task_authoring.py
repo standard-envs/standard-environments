@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from openapi_contract_support import scoped_openapi
+from openapi_contract_support import router_openapi
+
+from ge_api.routers import authoring
 
 
 def _assert_private(response) -> None:
@@ -27,9 +29,8 @@ def test_shared_scaffold_is_a_schema_valid_canary_bundle(tmp_path: Path) -> None
 
 
 def test_post_drafts_openapi_is_explicit_and_stable() -> None:
-    from ge_api.main import create_app
-
-    operation = scoped_openapi(create_app(), "/drafts")["paths"]["/drafts"]["post"]
+    """New-task draft creation keeps an explicit operationId and error responses."""
+    operation = router_openapi(authoring.router, "/drafts")["paths"]["/drafts"]["post"]
 
     assert operation["operationId"] == "createNewAuthoringDraft"
     assert operation["responses"]["200"]["content"]["application/json"]["schema"]

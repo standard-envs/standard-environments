@@ -29,6 +29,8 @@ import ge_core.adapters.factory as storage_factory
 from ge_api import cli
 from ge_api.main import create_app, lifespan
 from ge_api.performance import SLOW_STEP_CPU_SECONDS, _count_gc
+from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes
+from ge_api.services.worker_wakes import WorkerWakes
 from ge_api.settings import ApiSettings
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import get_settings
@@ -397,6 +399,35 @@ async def test_lifespan_wires_the_listen_channels_and_their_callbacks(
     assert SiteCountsPublisher.resync in {
         getattr(callback, "__func__", None) for callback in seen["on_reconnect"]
     }
+
+
+async def test_receive_live_change_wires_deployment_and_wakes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`main._receive_live_change` reads deployment from settings and forwards wakes."""
+    wakes = LiveWakes()
+    workers = WorkerWakes()
+    monkeypatch.setattr(main_module, "live_wakes", wakes)
+    monkeypatch.setattr(main_module, "worker_wakes", workers)
+    monkeypatch.setattr(
+        main_module,
+        "get_settings",
+        lambda: SimpleNamespace(deployment="wired-local"),
+    )
+    with (
+        wakes.subscribe(frozenset({"lane_readiness", "docs"})) as stream,
+        workers.subscription(["docs"]) as worker_event,
+    ):
+        main_module._receive_live_change(None, 1, LIVE_CHANNEL, "lane_readiness:other")
+        assert not stream.wake.is_set()
+        main_module._receive_live_change(
+            None, 1, LIVE_CHANNEL, "lane_readiness:wired-local"
+        )
+        assert stream.take() == (["lane_readiness"], False, False)
+        assert not worker_event.is_set()
+        main_module._receive_live_change(None, 1, LIVE_CHANNEL, "docs")
+        assert stream.take() == (["docs"], False, False)
+        assert worker_event.is_set()
 
 
 async def test_lifespan_counts_only_while_listening(

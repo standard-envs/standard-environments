@@ -284,3 +284,18 @@ async def test_a_failed_start_up_still_removes_the_step_timer(
         get_settings.cache_clear()
     assert asyncio.get_running_loop().get_task_factory() is None
     assert _count_gc not in gc.callbacks
+
+
+def test_routers_package_lazy_exports_and_unknown_attribute() -> None:
+    """`ge_api.routers` resolves every `__all__` export lazily and rejects unknowns."""
+    import importlib
+
+    import ge_api.routers as routers
+
+    assert sorted(routers.__all__) == dir(routers)
+    for name in routers.__all__:
+        assert routers.__getattr__(name) is importlib.import_module(
+            f"ge_api.routers.{name}"
+        )
+    with pytest.raises(AttributeError):
+        routers.__getattr__("no_such_router")
