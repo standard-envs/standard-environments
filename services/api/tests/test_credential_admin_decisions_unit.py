@@ -16,6 +16,21 @@ from ge_core.credentials.usage import StatedBalance
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 
 
+def test_settings_secret_refs_omit_empty_reader_results(monkeypatch):
+    """Keep only non-empty refs and pass settings to every reader."""
+    settings = Mock()
+    readers = (
+        Mock(return_value="file:kept"),
+        Mock(return_value=None),
+        Mock(return_value=""),
+    )
+    monkeypatch.setattr(service, "_SETTINGS_SECRET_REFS", readers)
+
+    assert service.settings_secret_refs(settings) == frozenset({"file:kept"})
+    for reader in readers:
+        reader.assert_called_once_with(settings)
+
+
 async def test_assign_admin_key_locks_registry_before_owned_row(monkeypatch):
     """Assignment validates the exact admin key after locking registry then row."""
     credential_id, admin_id = uuid4(), uuid4()
