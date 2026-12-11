@@ -15,6 +15,7 @@ covers:
   - "services/api/migrations/versions/20261203_organizations.py"
   - "services/api/migrations/versions/20261203_organizations_launch_cols.py"
   - "services/api/migrations/versions/20261207_last_launch_organization.py"
+  - "services/api/migrations/versions/20261211_drop_last_launch_organization.py"
   - "services/api/migrations/versions/20261207_organization_invitations.py"
   - "services/api/migrations/versions/20261208_one_shared_organization.py"
   - "services/api/migrations/versions/20261208_task_organization.py"
@@ -24,6 +25,7 @@ covers:
   - "services/api/src/ge_api/services/launch_organization.py"
   - "services/api/src/ge_api/services/organization_access.py"
   - "services/api/src/ge_api/services/organizations.py"
+  - "services/api/tests/test_drop_last_launch_organization_migration.py"
   - "services/api/tests/test_launch_organization.py"
   - "services/api/tests/test_member_access_keys_migration.py"
   - "services/api/tests/test_organization_access.py"
@@ -165,8 +167,8 @@ can itemize by user name.
 - **No launch names its organization:** nothing in a request, from a browser or an
   API key, picks it (STA-598 removed the choice STA-65 had added). A launch that
   sends `organization_id` gets a 422, as any unknown field does.
-  `account_profile_rows.last_launch_organization_id`, which the choice wrote, is
-  unused, and a later migration drops it.
+  `account_profile_rows.last_launch_organization_id`, which the choice wrote, was
+  dropped by revision `d3e0b6d02a41` (STA-748); its downgrade adds it back empty.
 - **Historical backfill:** updates all four tables in the same migration
   transaction, disabling and re-enabling `trg_compute_usage_attempts_append_only`
   inside that transaction (same pattern as `20260821_0000_108_draft_gate_subject.py`).
