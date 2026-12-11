@@ -389,7 +389,10 @@ def _send(
 
 def _http_date(response: httpx.Response) -> datetime | None:
     """The response `Date` as UTC, or None when the header is missing or bad."""
-    parsed = email.utils.parsedate_to_datetime(response.headers.get("date", ""))
+    try:
+        parsed = email.utils.parsedate_to_datetime(response.headers.get("date", ""))
+    except (TypeError, ValueError):
+        return None
     if parsed is None:
         return None
     if parsed.tzinfo is None:
