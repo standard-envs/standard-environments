@@ -131,8 +131,10 @@ describe("BenchmarkLeaderboard", () => {
   });
 
   it("shows only the aggregate leaderboard rows, with the closest incomplete round beside them", async () => {
+    vi.stubGlobal("innerWidth", 240);
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return { height: this.tagName === "THEAD" ? 30 : 60 } as DOMRect;
+      return { left: 220, top: 10, bottom: 20, height: this.tagName === "THEAD" ? 30 : 60 } as DOMRect;
     });
     const user = userEvent.setup();
     vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
@@ -254,6 +256,8 @@ describe("BenchmarkLeaderboard", () => {
     await user.click(within(table).getByText("gpt-5.2"));
     expect(screen.getByRole("tooltip")).toHaveTextContent("codex/gpt-5.2 · high (480)");
     expect(table).not.toContainElement(screen.getByRole("tooltip"));
+    expect(screen.getByRole("tooltip")).toHaveStyle({ left: "0px", maxWidth: "240px" });
+    expect(screen.getByRole("tooltip")).toHaveClass("break-words");
     expect(leaderboard).toHaveBeenCalledWith(
       APEX_AGENTS.id,
       expect.any(AbortSignal),

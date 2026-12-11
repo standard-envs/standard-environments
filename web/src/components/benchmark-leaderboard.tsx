@@ -70,8 +70,8 @@ function JudgeLabel({ judges }: { judges: readonly RoundJudge[] }) {
       onMouseLeave={(event) => { if (document.activeElement !== event.currentTarget) setPosition(null); }}>
       <span className="block max-w-44 truncate">{judges.map((judge) => displayModelName(judge.model)).join(", ") || "—"}</span>
     </span>
-    {position && createPortal(<span role="tooltip" className="pointer-events-none fixed z-50 max-w-80 whitespace-normal rounded border border-border bg-panel p-2 text-text shadow-lg"
-      style={{ left: Math.max(0, Math.min(position.left, window.innerWidth - 320)), ...(position.bottom < window.innerHeight / 2 ? { top: position.bottom } : { bottom: window.innerHeight - position.top }) }}>{full}</span>, document.body)}
+    {position && createPortal(<span role="tooltip" className="pointer-events-none fixed z-50 whitespace-normal break-words rounded border border-border bg-panel p-2 text-text shadow-lg"
+      style={{ maxWidth: Math.min(320, window.innerWidth), left: Math.max(0, Math.min(position.left, window.innerWidth - Math.min(320, window.innerWidth))), ...(position.bottom < window.innerHeight / 2 ? { top: position.bottom } : { bottom: window.innerHeight - position.top }) }}>{full}</span>, document.body)}
   </>;
 }
 
