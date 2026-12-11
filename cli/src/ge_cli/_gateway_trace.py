@@ -119,6 +119,7 @@ class _Window:
 
     seen: dict[str, datetime] = field(default_factory=dict)
     watermark: datetime | None = None
+    covered: datetime | None = None
     snapshotted: bool = False
 
     def take(self, rows: list[dict], *, anchor: bool) -> list[dict]:
@@ -127,9 +128,12 @@ class _Window:
             self.watermark = max(_instant(row["created_at"]) for row in rows)
         fresh = []
         for row in sorted(rows, key=lambda item: item["created_at"]):
-            if row["call_id"] in self.seen:
+            created = _instant(row["created_at"])
+            if row["call_id"] in self.seen or (
+                self.covered is not None and created < self.covered
+            ):
                 continue
-            self.seen[row["call_id"]] = _instant(row["created_at"])
+            self.seen[row["call_id"]] = created
             fresh.append(row)
         if fresh and not anchor:
             newest = max(_instant(row["created_at"]) for row in fresh)
@@ -354,9 +358,13 @@ def _snapshot(
     """The first window: one newest page, shown oldest first."""
     page = page_records(login, client, filters)
     window.snapshotted = True
-    yield from window.take(page["items"], anchor=True)
+    rows = page["items"]
+    yield from window.take(rows, anchor=True)
     if window.watermark is None and filters.tail == 0:
         window.watermark = _http_date(response)
+    if rows and page.get("next_cursor"):
+        # The page is full, so older rows inside the overlap were left out on purpose.
+        window.covered = min(_instant(row["created_at"]) for row in rows)
 
 
 def _wake(

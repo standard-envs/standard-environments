@@ -403,6 +403,32 @@ def test_seen_drops_ids_older_than_the_overlap() -> None:
     assert "edge" in window.seen
 
 
+def test_a_full_tail_stays_out_of_the_next_wake(login, monkeypatch) -> None:  # noqa: F811
+    """A full `--tail` page keeps older overlap rows out of the next wake."""
+    older = _record("old", "2026-12-11T00:00:39Z")
+    newest = _record("new", "2026-12-11T00:00:40Z")
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
+    script = _Script(
+        [
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+                f'data: ["gateway_calls:{USER}"]\n\n',
+            ),
+            _page(newest, cursor="older"),
+            _page(older, newest),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=1))
+    lines = [next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert [line["call_id"] for line in lines] == ["new"]
+
+
 def test_snapshot_reads_one_page(login, monkeypatch) -> None:  # noqa: F811
     """The first window asks for one page of `--tail` rows and stops there."""
     row = _record("c1", "2026-12-11T00:00:01Z")
