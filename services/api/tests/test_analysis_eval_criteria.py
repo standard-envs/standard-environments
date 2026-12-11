@@ -4,6 +4,12 @@ from pathlib import Path
 
 import pytest
 
+# Pre-load the RewardKit modules `project_criteria_sources` imports on its first
+# call, so the one-time import is not charged to the generated-rubric test's phase.
+import rewardkit.models as _rewardkit_models  # noqa: F401
+import rewardkit.reward as _rewardkit_reward  # noqa: F401
+import rewardkit.runner as _rewardkit_runner  # noqa: F401
+
 from ge_api.services.authoring_criteria import project_criteria_sources
 from scripts.repo_scans import scanned_files
 

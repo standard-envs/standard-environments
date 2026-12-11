@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+from typing import get_args
+
 import pytest
+from litellm import REASONING_EFFORT
+from rewardkit.judge_clis import JUDGE_CLIS, JUDGE_EFFORT_ENV
 
 from ge_core.models import job_env
 from ge_core.models.model_providers import MODEL_PROVIDERS, JudgeSelector, ModelSurface
+from ge_core.models.model_shapes import (
+    MODEL_JUDGE_EFFORT_ENV,
+    MODEL_JUDGE_EFFORT_VALUES,
+)
 
 #: Production-shaped judge selections, as the launcher's `judgeEnvironment` writes them.
 OPENROUTER = {"REWARDKIT_JUDGE": "openrouter/openai/gpt-6-luna"}
@@ -116,16 +124,6 @@ def test_a_claude_code_level_pairs_only_with_a_claude_code_judge() -> None:
 
 def test_the_level_selectors_are_the_pinned_rewardkits_own() -> None:
     """GE sends what the pinned RewardKit reads: its CLI rows and LiteLLM's levels."""
-    from typing import get_args
-
-    from litellm import REASONING_EFFORT
-    from rewardkit.judge_clis import JUDGE_CLIS, JUDGE_EFFORT_ENV
-
-    from ge_core.models.model_shapes import (
-        MODEL_JUDGE_EFFORT_ENV,
-        MODEL_JUDGE_EFFORT_VALUES,
-    )
-
     assert MODEL_JUDGE_EFFORT_ENV == JUDGE_EFFORT_ENV
     # The pinned LiteLLM maps `max` to `xhigh` (direct_openrouter_gateway.py), so no
     # judge is offered `max`: it would run at a level other than the one recorded.

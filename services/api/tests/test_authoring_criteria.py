@@ -6,10 +6,14 @@ import ast
 import inspect
 
 import pytest
+import rewardkit.criteria
+from rewardkit.session import _factory_registry
 
+import ge_criteria
 from ge_api.services.authoring import (
     AuthoringValidationError,
 )
+from ge_api.services.rewardkit_calls import PROGRAMMATIC_SIGNATURES
 from ge_core.ports.identity import Principal, Role
 
 OWNER = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -30,12 +34,6 @@ def _programmatic_literal(kind: str) -> str:
 
 
 def test_programmatic_contract_matches_the_pinned_runtime_registry() -> None:
-    import rewardkit.criteria
-    from rewardkit.session import _factory_registry
-
-    import ge_criteria
-    from ge_api.services.rewardkit_calls import PROGRAMMATIC_SIGNATURES
-
     expected_names = set(rewardkit.criteria.__all__) | {
         name for names in ge_criteria.CRITERIA.values() for name in names
     }
