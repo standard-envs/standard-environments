@@ -1,0 +1,37 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/t3-manifest-atif-caps"
+  at: "2026-12-11T07:34:32.232409Z"
+  kind: reread
+  status: pass
+  method: "Read the content-store-sweep bullet and the job-log read-bounds paragraph against content_store_sweep.py and job_logs.retained_log, and rewrote both sentences; the rest of the note was not re-read."
+  details: "No size limit on the sweep's manifest or receipt reads (recognized by MANIFEST_HEAD); job logs use read_layer_manifest's shared limit instead of 16 MiB."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/t3-manifest-atif-caps"
+  at: "2026-12-11T07:34:33.529447Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (sweep and job-log read limits). Searched each body for sweep, content store, MAX_MANIFEST, 16 MiB, manifest limit or bound, job log, retained log, receipt, session budget and ATIF; the hits are other sweeps, publication receipts and ATIF paging. Not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/t3-manifest-atif-caps"
+  at: "2026-12-11T07:34:33.529447Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (sweep and job-log read limits). Searched each body for sweep, content store, MAX_MANIFEST, 16 MiB, manifest limit or bound, job log, retained log, receipt, session budget and ATIF; the hits are other sweeps, publication receipts and ATIF paging. Not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/t3-manifest-atif-caps"
+  at: "2026-12-11T07:34:33.529447Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (sweep and job-log read limits). Searched each body for sweep, content store, MAX_MANIFEST, 16 MiB, manifest limit or bound, job log, retained log, receipt, session budget and ATIF; the hits are other sweeps, publication receipts and ATIF paging. Not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t3-manifest-atif-caps"
+  at: "2026-12-11T07:34:33.529447Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (sweep and job-log read limits). Searched each body for sweep, content store, MAX_MANIFEST, 16 MiB, manifest limit or bound, job log, retained log, receipt, session budget and ATIF; the hits are other sweeps, publication receipts and ATIF paging. Not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/t3-manifest-atif-caps"
+  at: "2026-12-11T07:34:33.529447Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (sweep and job-log read limits). Searched each body for sweep, content store, MAX_MANIFEST, 16 MiB, manifest limit or bound, job log, retained log, receipt, session budget and ATIF; the hits are other sweeps, publication receipts and ATIF paging. Not re-read."
