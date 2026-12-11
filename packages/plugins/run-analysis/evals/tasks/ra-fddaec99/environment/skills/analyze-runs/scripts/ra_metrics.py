@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import ra_common
 import ra_judge_metrics
 import ra_tool_usage
 
@@ -503,6 +504,8 @@ def report(out: Path, index: dict[str, Any], judgments: dict[str, Any]) -> dict[
     return {
         "schema": VERSION,
         "extractor_version": VERSION,
+        "invented_claim_schema": ra_common.INVENTED_CLAIM_SCHEMA,
+        "producer": f"run-analysis@{ra_common.plugin_version()}",
         "scope": "benchmark executions; excludes analyst usage",
         "executions": executions,
     }

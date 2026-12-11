@@ -35,6 +35,8 @@ def plugin_version() -> str:
 INDEX_NAME = "run.json"
 #: Written empty until the app stops reading it (plan PR D): it refuses a follow-up without a suggestions list.
 RECOMMENDATIONS_NAME = "recommendations.json"
+#: Schema version for the per-attempt invented_claim assessment (ADR-0034 H1).
+INVENTED_CLAIM_SCHEMA = 1
 
 
 def tools_phrase(offered: list[str] | None, called: str, recorded_as: str | None, programs: str) -> str:

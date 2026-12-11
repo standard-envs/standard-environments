@@ -475,3 +475,50 @@ def test_observation_evidence_must_identify_a_retained_file(analyzed, out, capsy
     assert code == (0 if valid else 1)
     if not valid:
         assert any("retained file" in problem["message"] for problem in printed["problems"])
+
+
+def test_invented_claim_validation(analyzed, out, capsys):
+    """Validate invented_claim: absent stays valid, true needs claim/source/evidence, false/null pass."""
+    cited = evidence(out, "raw/trial/agent/trajectory.json")
+    assert ra_check.check_invented_claim({}, out) == []
+    assert ra_check.check_invented_claim({"invented_claim": {"assessment": False}}, out) == []
+    assert ra_check.check_invented_claim({"invented_claim": {"assessment": None}}, out) == []
+    assert (
+        ra_check.check_invented_claim(
+            {
+                "invented_claim": {
+                    "assessment": True,
+                    "claim": "Reported 42 passing tests.",
+                    "source_says": "Test log shows 12 passing tests.",
+                    "evidence": cited,
+                }
+            },
+            out,
+        )
+        == []
+    )
+    for bad in (
+        True,
+        {},
+        {"assessment": "yes"},
+        {"assessment": 1},
+        {"assessment": True, "claim": "", "source_says": "x", "evidence": cited},
+        {"assessment": True, "claim": "x", "source_says": "", "evidence": cited},
+        {"assessment": True, "claim": "x", "source_says": "y", "evidence": []},
+        {"assessment": True, "claim": "x", "source_says": "y"},
+    ):
+        assert ra_check.check_invented_claim({"invented_claim": bad}, out)
+    # Full check_attempt integration: true without evidence is rejected; true with evidence passes.
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["executions"][0]["invented_claim"] = {"assessment": True, "claim": "x", "source_says": "y", "evidence": []}
+    assert "invented_claim needs evidence locators" in problems_for(
+        out, capsys, analyzed, TASK_PASSED_ONCE, lambda b: b["executions"][0].update(block["executions"][0])
+    )
+    block["executions"][0]["invented_claim"] = {
+        "assessment": True,
+        "claim": "Reported 42 passing tests.",
+        "source_says": "Test log shows 12 passing tests.",
+        "evidence": cited,
+    }
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    assert check(out, capsys)[0] == 0

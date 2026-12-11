@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agy/analytics-halluc-1"
+  at: "2026-12-11T12:49:20.763476Z"
+  kind: reread
+  status: pass
+  method: "Read updated manifest, scripts, and ADR-0034 status sections against the 0.24.0 changes; unrelated roles/triggers sections not reread."
+  details: "Documented 0.24.0 invented_claim assessment, ra_check validation, results.csv columns, and metrics.json stamps."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "agy/analytics-halluc-1"
+  at: "2026-12-11T12:49:21.848009Z"
+  kind: reread
+  status: pass
+  method: "Read Dataset history section against the 0.20.0 / run-analysis 0.24.0 update; earlier dataset sections not reread."
+  details: "Added Dataset 0.20.0 (run-analysis 0.24.0) entry."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/analytics-halluc-1"
+  at: "2026-12-11T12:49:22.959499Z"
+  kind: reread
+  status: pass
+  method: "Read Analyze guide passage against the analyze.json invented-claim update; other guide passages not reread."
+  details: "Updated analyze-se-analyze-diagnosis-p summary for run-analysis 0.24.0 invented_claim."

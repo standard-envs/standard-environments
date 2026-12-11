@@ -55,6 +55,9 @@ CSV_COLUMNS = (
     "analysis_path",
     "attempt_path",
     "observations",
+    "invented_claim",
+    "invented_claim_detail",
+    "invented_claim_schema",
 )
 #: Written until the app stops reading it (plan PR D): it refuses a follow-up analysis without the file.
 EMPTY_RECOMMENDATIONS = {"schema": 1, "suggestions": [], "verdicts": []}
@@ -684,6 +687,18 @@ def cell(value: Any) -> Any:
     return "'" + value if isinstance(value, str) and value.startswith(FORMULA_START) else value
 
 
+def _invented_claim_cells(judged: dict[str, Any]) -> dict[str, Any]:
+    """CSV cells for the invented_claim assessment; absent stays empty (unknown), never False."""
+    if "invented_claim" not in judged or not isinstance(judged["invented_claim"], dict):
+        return {"invented_claim": None, "invented_claim_detail": "", "invented_claim_schema": ""}
+    ic = judged["invented_claim"]
+    return {
+        "invented_claim": ic.get("assessment"),
+        "invented_claim_detail": json.dumps(ic, ensure_ascii=False),
+        "invented_claim_schema": ra_common.INVENTED_CLAIM_SCHEMA,
+    }
+
+
 def csv_text(run: Run) -> str:
     """results.csv: one line per execution that ran, script facts joined to the analyst's fields."""
     buffer = io.StringIO()
@@ -740,6 +755,7 @@ def csv_text(run: Run) -> str:
                             "analysis_path": run.summary_path(unit_id) if run.valid(unit_id) else "",
                             "attempt_path": ra_common.attempt_path(run.index, unit, e) if run.valid(unit_id) else "",
                             "observations": json.dumps(judged.get("observations", []), ensure_ascii=False),
+                            **_invented_claim_cells(judged),
                         }.items()
                     }
                 )

@@ -97,6 +97,38 @@ def check_observations(entry: dict[str, Any], out: Path) -> list[str]:
     return problems
 
 
+def check_invented_claim(entry: dict[str, Any], out: Path) -> list[str]:
+    """Validate optional invented_claim assessment; absent stays valid on old reports."""
+    if "invented_claim" not in entry:
+        return []
+    ic = entry["invented_claim"]
+    if not isinstance(ic, dict):
+        return ['invented_claim must be an object: {"assessment": true | false | null, ...}']
+    if "assessment" not in ic:
+        return ["invented_claim.assessment must be true, false, or null"]
+    assessment = ic["assessment"]
+    if assessment is not None and not isinstance(assessment, bool):
+        return ["invented_claim.assessment must be true, false, or null"]
+    problems: list[str] = []
+    if assessment is True:
+        problems += [
+            f"invented_claim.{name} must be one sentence"
+            for name in ("claim", "source_says")
+            if not _text(ic.get(name))
+        ]
+        problems += check_evidence(ic.get("evidence"), out, "invented_claim")
+        return problems
+    for name in ("claim", "source_says"):
+        if name in ic and not isinstance(ic[name], str):
+            problems.append(f"invented_claim.{name} must be a string")
+    if "evidence" in ic:
+        if not isinstance(ic["evidence"], list):
+            problems.append("invented_claim evidence must be a list")
+        elif ic["evidence"]:
+            problems += check_evidence(ic["evidence"], out, "invented_claim")
+    return problems
+
+
 def own_score(entry: dict[str, Any]) -> tuple[float | None, list[str]]:
     """The attempt's own score, or None when the analyst could not score it, with any problem."""
     score = entry.get("own_score", "missing")
@@ -246,6 +278,7 @@ def check_attempt(
     if entry.get("execution_id") != execution["execution_id"]:
         problems.append(f"execution_id must be {execution['execution_id']}")
     problems += check_observations(entry, out)
+    problems += check_invented_claim(entry, out)
     error_type = entry.get("error_type") or None
     if error_type is not None and not isinstance(error_type, str):
         problems.append(f"error_type must be a string naming one cause, one of: {', '.join(registry)}")

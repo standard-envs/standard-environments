@@ -54,7 +54,13 @@ its name starts with `draft-`; the scripts move it to its final name.
  ],
  "observations": [
   {"kind": "repeated_work", "finding": "short evidence-backed observation", "basis": "observed", "evidence": [{"path": "raw/<execution>/agent/trajectory.json", "locator": "steps 4 and 7"}]}
- ]
+ ],
+ "invented_claim": {
+  "assessment": false,
+  "claim": "",
+  "source_says": "",
+  "evidence": []
+ }
 }
 ```
 
@@ -135,6 +141,14 @@ Rules for the blocks, which a script checks:
   attempt's id exactly once (the attempts it compares), and holds no `executions`.
 - `realism` lists each realism point the task misses, by its key, with a one-sentence `finding`
   and its evidence, and is empty when the task meets every point.
+- `invented_claim` assesses whether the agent's final answer or deliverable asserts a fact, figure,
+  file content or check result that the recorded source or trajectory contradicts or, where enough
+  relevant evidence is retained, fails to support: `assessment` is `true` for a finding of
+  invention, `false` for an assessed output with none, or `null` when missing or incomplete
+  retained evidence prevents a judgment (an incomplete trace alone does not establish invention;
+  not every Tier 3 failure is an invented claim, and a passing grader score does not prove none
+  occurred). When `assessment` is `true`, `claim`, `source_says` and `evidence` (at least one
+  retained `raw/` or `facts/` file and locator) are required.
 - Never write `reward`, `outcome`, `passed`, `round` or `task_status` in a block. Scripts
   own those facts and the file is rejected if it restates them.
 
