@@ -250,3 +250,24 @@
   status: pass
   method: "Read the changed Status, sources, third-slice, D1 and Consequences text against the branch: the six modules and two policies live under packages/ge-cli-core/src/ge_cli_core, test_boundary.py lists 19 modules with pydantic refused and reads both policies, langgraph_project stages ge_cli_core/, the verifier Dockerfile self-check reads files('ge_cli_core'), the measured hash change (2 of 38 closure files) and secret_scan.scan_rules hashing _SOURCE (:284-291) keyed by upload_secrets.py:204. The unchanged sections were not re-read."
   details: "ge-cli-core third slice (STA-787) recorded, with its one-time source-hash and scan_rules changes."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:34:27.323706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf freshness only because services/api/src/ge_api/services/credentials.py changed its import lines from ge_core.scrubber to ge_cli_core.scrubber (STA-787 git mv). Searched each note for the moved module names, both policy file names, 'source hash' and 'closure': no hit. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): credentials.py imports the scrubber from ge_cli_core; nothing it does changed."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:34:27.323706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf freshness only because services/api/src/ge_api/services/credentials.py changed its import lines from ge_core.scrubber to ge_cli_core.scrubber (STA-787 git mv). Searched each note for the moved module names, both policy file names, 'source hash' and 'closure': no hit. The rest of each note was not read."
+  details: "ge-cli-core third slice (STA-787): credentials.py imports the scrubber from ge_cli_core; nothing it does changed."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/sta-787-ge-cli-core-scrubber"
+  at: "2026-12-11T07:34:36.400971Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf freshness only because web/next.config.ts changed one comment word (the credential key policy is shared with ge-cli-core, not ge-core); its auth-mode env, Turbopack root and aliases, and the /__ge_api rewrite that this note cites at :76 and :180 are unchanged. The rest of the note was not read."
+  details: "ge-cli-core third slice (STA-787): a next.config.ts comment names ge-cli-core."
