@@ -8,7 +8,8 @@ from ge_api.db.tables import JobGatewayRoute, JobSubmission, PluginRunGatewayRou
 from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import JUDGE_ROLE
 
-#: A job whose keys a cleanup pass may release.
+# A running job keeps its key: an entry gone under a live key falls through
+# to the operator's key.
 FINISHED = JobSubmission.status.in_(
     (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 )

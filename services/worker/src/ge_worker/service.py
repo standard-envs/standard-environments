@@ -1848,8 +1848,6 @@ class JobService:
                             JobGatewayRoute.job_id == sa.any_(uuid_array(tried))
                         )
                     ),
-                    # A running job keeps its key and its login's entry: an entry gone
-                    # under a live key falls through to the operator's key.
                 )
                 .order_by(
                     JobGatewayRoute.release_attempts.asc(),
