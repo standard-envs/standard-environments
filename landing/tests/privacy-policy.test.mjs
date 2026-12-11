@@ -32,7 +32,7 @@ test("privacy policy states how the service handles information", /** Checks the
   assert.match(privacy, /evaluation files/);
   assert.match(privacy, /you specify the folder/);
   assert.match(privacy, /we keep no other contents from your repository/i);
-  assert.match(privacy, /We have not set a retention period for information the service records/);
+  assert.match(privacy, /We have not set a retention period for other information the service records/);
   assert.doesNotMatch(privacy, /\b(?:Harbor|vendor)\b/i);
   assert.doesNotMatch(terms, /\b(?:Harbor|vendor)\b/i);
   assert.doesNotMatch(privacy, /redact|bucket|turning recording off|turn off recording|self-service/i);
@@ -52,11 +52,12 @@ test("privacy policy names what gateway records, usage logs and blog comments ke
     /your account identifier, the key, job or trial the call belongs to, and the model and provider/,
     /for a failed call, its error code, class and message, plus when it started and ended, its token counts and its cost/,
     /session, agent, thread and trace identifiers and a short list of its request headers, including the user agent/,
+    /Gateway call records are kept for 30 days/,
     /deleting your account also requests their removal/,
-    /Deleted records stay restorable for seven days, then are permanently removed/,
+    /Records deleted after 30 days or on request stay restorable for seven days, then are permanently removed/,
     /The service logs each API request's route, status and timings, with your account identifier when the request is authenticated/,
     /When you are signed in, it also logs each page you open \(its path, without any query string\) and how long the page takes to load/,
-    /Usage logs and the comment-limit entries are the exceptions: usage logs are kept for 30 days, and comment-limit entries are removed as described under Blog comments/,
+    /Gateway call records and usage logs are kept for 30 days, and comment-limit entries are removed as described under Blog comments/,
     /Anyone can post a comment on a published blog post without signing in/,
     /a keyed hash of your IP address, not the address itself, with a count\. The count covers ten minutes\. Expired entries are removed in batches as later comments are posted, so an entry can stay stored for longer than ten minutes/,
     /so an entry can stay stored for longer than ten minutes, and a later comment from the same visitor renews the entry instead of removing it/,
