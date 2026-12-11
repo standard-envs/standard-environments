@@ -1793,14 +1793,13 @@ with no subscription, so the bucket's lifecycle Delete rule expires those at the
 time, from a notice or a legacy worker, enqueues backfill. A later migration can make the
 column NOT NULL after the backfill completes.
 
-Retention is one value: `days` in `services/worker/src/ge_worker/call_record_retention.json`. The worker
+Retention is one value: `days` in `services/worker/src/ge_worker/call_record_retention.json` (30). The worker
 reads it (`call_record_config.retention_days`; no environment variable sets it), and so does the lifecycle
-rule in `call_records.tf`. It is `null`, so records are kept until deleted, until a retention period is
-chosen. A number of days reaches the worker at its next release. Deploy's gateway plan then refuses the
+rule in `call_records.tf`. Changing it reaches the worker at its next release. Deploy's gateway plan then refuses the
 bucket change, so the gateway root is applied by hand (`okf/runbooks/platform-gateway-cloud-run.md`
-section 1). With a number set, the worker refuses to start unless
-`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION` or `GE_WORKER_GATEWAY_CALLS_BUCKET` names the bucket, because
-expiry work with no bucket could never finish. A first notice older than the configured cutoff
+section 1). `JobService.reconcile_gateway_call_records` skips queuing expiry asks when neither
+`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION` nor `GE_WORKER_GATEWAY_CALLS_BUCKET` names the bucket, so workers and jobs
+without a call-record bucket (`ge-billing`, local dev) still start. A first notice older than the configured cutoff
 is indexed and queues expiry in the same transaction, so the object remains discoverable until
 cleanup succeeds. A custom role (`geGatewayCallRecordDeletion`) grants the batch worker's service
 account object list and delete on this bucket only. It is declared in `infra/gcpbatch/main.tf`

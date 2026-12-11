@@ -234,8 +234,12 @@ def test_the_guide_keeps_calls_only_while_recording_is_on() -> None:
 
 
 def test_the_call_records_guide_describes_the_deletion_action() -> None:
-    """The guide explains confirmation, live status and unchanged retention."""
+    """The guide explains confirmation, live status and the configured retention."""
+    days = json.loads(
+        (ROOT / "services/worker/src/ge_worker/call_record_retention.json").read_text()
+    )["days"]
     deletion = _prose([_block("settings-api-keys-call-records-deletion")])
+    note = _prose([_block("settings-api-keys-call-records-note")])
     for phrase in (
         "Delete saved call records",
         "confirm",
@@ -243,9 +247,12 @@ def test_the_call_records_guide_describes_the_deletion_action() -> None:
         "without reloading",
         "error",
         "seven days",
-        "No automatic retention period is set by default",
+        f"{days} days",
     ):
         assert phrase in deletion
+    assert f"{days} days" in note
+    assert "No automatic retention period" not in deletion
+    assert "no configured retention period" not in note
 
 
 def test_the_guide_names_no_key_prefix() -> None:
