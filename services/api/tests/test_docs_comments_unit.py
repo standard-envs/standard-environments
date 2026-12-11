@@ -543,3 +543,184 @@ async def test_comment_listing_projects_returned_anchor(text, status):
         (comment_id, status)
     ]
     session.scalars.assert_awaited_once()
+
+
+async def test_reply_marks_replaced_public_media_as_earlier():
+    """Replies compare the original image with the currently published image."""
+    from docs_unit_support import DocsSession, image_block, stored_page, stored_revision
+
+    from ge_api.db.tables.docs import DocComment
+    from ge_api.services.docs_content import CommentIn
+
+    old = stored_revision(uuid4(), blocks=[image_block("a" * 64)])
+    live = stored_revision(uuid4(), blocks=[image_block("b" * 64)])
+    page = stored_page(revision=live, published=live)
+    root = DocComment(
+        id=uuid4(),
+        page_id=page.id,
+        revision_id=old.id,
+        block_id="img",
+        quote=None,
+        start=None,
+        end=None,
+        original_text="",
+        body="Question",
+        parent_id=None,
+        resolved=False,
+        public=True,
+        author_id="reader",
+        author_name="Reader",
+        created_at=datetime(2026, 12, 3, tzinfo=UTC),
+    )
+    session = DocsSession(page, old, live, root)
+    body = CommentIn(revision_id=old.id, body="Reply", parent_id=root.id)
+    principal = namespace(is_admin=False, user_id="reader", display_name="Reader")
+
+    result = await docs_comments.add_comment(session, principal, page.id, body)
+
+    assert result["anchor_status"] == "earlier"
+    assert result["revision_id"] == old.id and result["public"] is True
+    assert session.commits == 1
+
+
+async def test_reply_refuses_missing_original_revision(monkeypatch):
+    """A failed original-revision lookup cannot create a reply."""
+    from docs_unit_support import DocsSession, stored_page, stored_revision
+
+    from ge_api.db.tables.docs import DocComment, DocRevision
+    from ge_api.services.docs_content import CommentIn
+
+    old = stored_revision(uuid4())
+    live = stored_revision(uuid4())
+    page = stored_page(revision=live, published=live)
+    root = DocComment(
+        id=uuid4(),
+        page_id=page.id,
+        revision_id=old.id,
+        block_id=None,
+        quote=None,
+        start=None,
+        end=None,
+        original_text=None,
+        body="Question",
+        parent_id=None,
+        resolved=False,
+        public=True,
+        author_id="reader",
+        author_name="Reader",
+        created_at=datetime(2026, 12, 3, tzinfo=UTC),
+    )
+    session = DocsSession(page, old, live, root)
+    get = session.get
+
+    async def missing_revision(model, key):
+        """Simulate an absent original revision without changing stored fixtures."""
+        return None if model is DocRevision and key == old.id else await get(model, key)
+
+    monkeypatch.setattr(session, "get", missing_revision)
+    body = CommentIn(revision_id=old.id, body="Reply", parent_id=root.id)
+    with pytest.raises(HTTPException) as caught:
+        await docs_comments.add_comment(
+            session, namespace(is_admin=False), page.id, body
+        )
+    assert caught.value.status_code == 404
+    assert caught.value.detail == "documentation revision not found"
+    assert session.commits == 0 and not session.added
+
+
+@pytest.mark.parametrize("problem", ["blank", "quote"])
+async def test_comment_service_defends_against_invalid_input(problem):
+    """Service guards also refuse malformed input normally stopped by the schema."""
+    from docs_unit_support import DocsSession, stored_page, stored_revision
+
+    from ge_api.services.docs_content import CommentIn
+
+    revision = stored_revision()
+    page = stored_page(revision=revision, published=revision)
+    session = DocsSession(page, revision)
+    body = CommentIn.model_construct(
+        revision_id=revision.id,
+        body="   " if problem == "blank" else "Question",
+        block_id=None if problem == "blank" else "a",
+        quote=None if problem == "blank" else "absent",
+    )
+    with pytest.raises(HTTPException) as caught:
+        await docs_comments.add_comment(
+            session,
+            namespace(is_admin=False, user_id="reader", display_name="Reader"),
+            page.id,
+            body,
+        )
+    assert caught.value.status_code == 422
+    assert caught.value.detail == (
+        "comment body cannot be empty"
+        if problem == "blank"
+        else "selected text must belong to the anchored block"
+    )
+    assert session.commits == 0 and not session.added
+
+
+async def test_published_queue_filters_resolution_and_compares_image_history():
+    """The operator queue selects unresolved public threads and checks their images."""
+    from docs_unit_support import DocsSession, image_block, stored_page, stored_revision
+
+    from ge_api.db.tables.docs import DocComment, DocPublication
+
+    old = stored_revision(uuid4(), blocks=[image_block("a" * 64)])
+    live = stored_revision(uuid4(), blocks=[image_block("b" * 64)])
+    page = stored_page(revision=live, published=live)
+    publication = DocPublication(
+        revision_id=old.id,
+        created_by="editor",
+        created_at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    live_publication = DocPublication(
+        revision_id=live.id,
+        created_by="editor",
+        created_at=datetime(2026, 12, 2, tzinfo=UTC),
+    )
+
+    def stored_comment(*, resolved, public, revision):
+        """Create a persisted thread with a media anchor."""
+        return DocComment(
+            id=uuid4(),
+            page_id=page.id,
+            revision_id=revision.id,
+            block_id="img",
+            quote=None,
+            start=None,
+            end=None,
+            original_text="",
+            body="Question",
+            parent_id=None,
+            resolved=resolved,
+            public=public,
+            author_id="reader",
+            author_name="Reader",
+            created_at=datetime(2026, 12, 3, tzinfo=UTC),
+        )
+
+    wanted = stored_comment(resolved=False, public=True, revision=old)
+    resolved = stored_comment(resolved=True, public=True, revision=old)
+    private = stored_comment(resolved=False, public=False, revision=old)
+    session = DocsSession(
+        page, old, live, publication, live_publication, wanted, resolved, private
+    )
+    result = await docs_comments.comments(
+        session, namespace(is_admin=True), None, False, 10, 0
+    )
+    assert result["total"] == 1
+    assert [(item["id"], item["anchor_status"]) for item in result["items"]] == [
+        (wanted.id, "earlier")
+    ]
+
+
+async def test_comment_queue_requires_operator():
+    """A reader cannot enumerate the cross-page discussion queue."""
+    from docs_unit_support import DocsSession
+
+    with pytest.raises(HTTPException) as caught:
+        await docs_comments.comments(
+            DocsSession(), namespace(is_admin=False), None, None, 10, 0
+        )
+    assert caught.value.status_code == 403

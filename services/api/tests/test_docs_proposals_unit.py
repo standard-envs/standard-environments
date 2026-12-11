@@ -592,3 +592,226 @@ async def test_submit_existing_page_proposal_checks_base_and_saves_snapshot(
         assert result["target_block_id"] == "intro" and result["blocks"] == replacement
         assert session.add.call_args.args[0].public is True
         session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("problem", ["missing_target", "duplicate_block"])
+async def test_submission_refuses_missing_targets_and_snapshot_conflicts(problem):
+    """A proposal must address a real block and leave the complete snapshot valid."""
+    from docs_unit_support import DocsSession, stored_page, stored_revision, text_block
+
+    from ge_api.services.docs_content import ProposalIn
+
+    revision = stored_revision(blocks=[text_block("a"), text_block("b")])
+    page = stored_page(revision=revision, published=revision)
+    session = DocsSession(page, revision)
+    body = ProposalIn(
+        page_id=page.id,
+        base_revision_id=revision.id,
+        kind="replace",
+        target_block_id="missing" if problem == "missing_target" else "a",
+        blocks=[text_block("new"), text_block("b")],
+    )
+    with pytest.raises(HTTPException) as caught:
+        await docs_proposals.add_proposal(
+            session,
+            namespace(is_admin=False, user_id="reader", display_name="Reader"),
+            body,
+        )
+    assert caught.value.status_code == 422
+    assert caught.value.detail == (
+        "proposal target is not in the base revision"
+        if problem == "missing_target"
+        else "proposal conflicts with base blocks or contextual targets"
+    )
+    assert session.commits == 0 and not session.added
+
+
+async def test_acceptance_refuses_conflicting_snapshot():
+    """Accepting a stored proposal cannot create duplicate block IDs."""
+    import json
+
+    from docs_unit_support import DocsSession, stored_page, stored_revision, text_block
+
+    from ge_api.db.tables.docs import DocProposal
+    from ge_api.services.docs_content import AcceptIn
+
+    revision = stored_revision(blocks=[text_block("a"), text_block("b")])
+    page = stored_page(revision=revision, published=revision)
+    row = DocProposal(
+        id=uuid4(),
+        page_id=page.id,
+        base_revision_id=revision.id,
+        kind="replace",
+        target_block_id="a",
+        blocks=json.dumps([text_block("new"), text_block("b")]),
+        title=None,
+        slug=None,
+        parent_id=None,
+        position=0,
+        status="pending",
+        public=True,
+        author_id="reader",
+        author_name="Reader",
+        created_at=datetime(2026, 12, 3, tzinfo=UTC),
+    )
+    session = DocsSession(page, revision, row)
+    with pytest.raises(HTTPException) as caught:
+        await docs_proposals.accept_proposal(
+            session,
+            namespace(is_admin=True),
+            row.id,
+            AcceptIn(expected_revision_id=revision.id),
+        )
+    assert caught.value.status_code == 409
+    assert (
+        caught.value.detail
+        == "proposal conflicts with current block IDs or contextual targets"
+    )
+    assert row.status == "pending" and session.commits == 0 and not session.added
+
+
+async def test_proposal_listing_filters_page_status_and_audience():
+    """A reader sees pending public proposals on the requested published page."""
+    from docs_unit_support import DocsSession, stored_page, stored_revision
+
+    from ge_api.db.tables.docs import DocProposal
+
+    revision = stored_revision()
+    page = stored_page(revision=revision, published=revision)
+    other_revision = stored_revision(uuid4(), page_id=uuid4())
+    other_page = stored_page(
+        other_revision.page_id, revision=other_revision, published=other_revision
+    )
+
+    def row(page_id, status, public):
+        """Build a stored block proposal for the requested filter combination."""
+        return DocProposal(
+            id=uuid4(),
+            page_id=page_id,
+            base_revision_id=revision.id if page_id == page.id else other_revision.id,
+            kind="replace",
+            target_block_id="a",
+            blocks='[{"id":"new","type":"paragraph","content":[]}]',
+            title=None,
+            slug=None,
+            parent_id=None,
+            position=0,
+            status=status,
+            public=public,
+            decision_note="No" if status == "rejected" else None,
+            author_id="reader",
+            author_name="Reader",
+            created_at=datetime(2026, 12, 3, tzinfo=UTC),
+        )
+
+    wanted = row(page.id, "pending", True)
+    session = DocsSession(
+        page,
+        revision,
+        other_page,
+        other_revision,
+        wanted,
+        row(page.id, "rejected", True),
+        row(page.id, "pending", False),
+        row(other_page.id, "pending", True),
+    )
+    result = await docs_proposals.proposals(
+        session, namespace(is_admin=False), page.id, "pending", 10, 0
+    )
+    assert result["total"] == 1
+    assert [item["id"] for item in result["items"]] == [wanted.id]
+
+
+@pytest.mark.parametrize("is_admin", [False, True])
+async def test_new_page_slug_ownership_respects_visibility(is_admin):
+    """Public aliases block all authors; private draft slugs block operators only."""
+    from docs_unit_support import DocsSession, stored_page, stored_revision, text_block
+
+    from ge_api.db.tables.docs import DocPublication
+    from ge_api.services.docs_content import ProposalIn
+
+    private = stored_revision(uuid4(), slug="private")
+    private_page = stored_page(revision=private)
+    public = stored_revision(uuid4(), page_id=uuid4(), slug="public")
+    public_page = stored_page(public.page_id, revision=public, published=public)
+    publication = DocPublication(
+        revision_id=public.id,
+        created_by="editor",
+        created_at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    principal = namespace(is_admin=is_admin, user_id="reader", display_name="Reader")
+    for slug in ("public", "private"):
+        session = DocsSession(private, private_page, public, public_page, publication)
+        body = ProposalIn(
+            kind="new_page", title="Guide", slug=slug, blocks=[text_block()]
+        )
+        if slug == "public" or is_admin:
+            with pytest.raises(HTTPException) as caught:
+                await docs_proposals.add_proposal(session, principal, body)
+            assert caught.value.status_code == 409
+            assert not session.added and session.commits == 0
+        else:
+            result = await docs_proposals.add_proposal(session, principal, body)
+            assert result["slug"] == "private" and session.commits == 1
+            assert session.added[0].public is True
+
+
+@pytest.mark.parametrize("parent_public", [False, True])
+async def test_operator_new_page_inherits_parent_visibility(parent_public):
+    """A new suggestion inherits the parent page's visibility."""
+    from docs_unit_support import DocsSession, stored_page, stored_revision, text_block
+
+    from ge_api.services.docs_content import ProposalIn
+
+    revision = stored_revision()
+    page = stored_page(revision=revision, published=revision if parent_public else None)
+    session = DocsSession(page, revision)
+    body = ProposalIn(
+        kind="new_page",
+        title="Child",
+        slug="child",
+        parent_id=page.id,
+        blocks=[text_block()],
+    )
+    result = await docs_proposals.add_proposal(
+        session, namespace(is_admin=True, user_id="editor", display_name="Editor"), body
+    )
+    assert result["parent_id"] == page.id
+    assert session.added[0].public is parent_public and session.commits == 1
+
+
+async def test_proposal_listing_rejects_inaccessible_page():
+    """A page-filtered listing requires the reader's published page to exist."""
+    from docs_unit_support import DocsSession, stored_page, stored_revision
+
+    revision = stored_revision()
+    page = stored_page(revision=revision)
+    with pytest.raises(HTTPException) as caught:
+        await docs_proposals.proposals(
+            DocsSession(page, revision), namespace(is_admin=False), page.id, None, 10, 0
+        )
+    assert caught.value.status_code == 404
+
+
+async def test_new_page_proposal_rejects_missing_parent():
+    """A new suggestion cannot point to a parent that cannot be read."""
+    from docs_unit_support import DocsSession, text_block
+
+    from ge_api.services.docs_content import ProposalIn
+
+    session = DocsSession()
+    body = ProposalIn(
+        kind="new_page",
+        title="Child",
+        slug="child",
+        parent_id=uuid4(),
+        blocks=[text_block()],
+    )
+    with pytest.raises(HTTPException) as caught:
+        await docs_proposals.add_proposal(
+            session,
+            namespace(is_admin=True, user_id="editor", display_name="Editor"),
+            body,
+        )
+    assert caught.value.status_code == 404
+    assert not session.added and session.commits == 0

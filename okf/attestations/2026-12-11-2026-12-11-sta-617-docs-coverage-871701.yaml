@@ -1,0 +1,14 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-617-docs-coverage"
+  at: "2026-12-11T02:17:32.053562Z"
+  kind: reread
+  status: pass
+  method: "Read the verification boundary and discussion and proposal sections against the changed tests, service functions, request validators and row models."
+  details: "Recorded stored-row coverage of reply anchors, proposal conflicts and injected defensive paths."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-617-docs-coverage"
+  at: "2026-12-11T02:28:39.166137Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring for in-app-docs, comment, proposal, test and coverage; did not reread the note. The dependency changed only its unit-test verification boundary."
+  details: "No authoring behavior changed."
