@@ -650,6 +650,26 @@ async def _dataset_catalog_roots(session: AsyncSession, dataset: str) -> list[st
     return list(named or {root for root, _name in rows})
 
 
+def _stored_task_scope(dataset: str) -> sa.ColumnElement[bool]:
+    """A catalog name's current publication members, by pinned id and digest;
+    a bare org is every task in it, the scope held jobs and `--all` use."""
+    if "/" not in dataset:
+        return Task.org == dataset
+    current = (
+        sa.select(CanonicalDatasetPublication.dataset_id)
+        .where(
+            CanonicalDatasetPublication.name == dataset,
+            CanonicalDatasetPublication.is_current.is_(True),
+        )
+        .scalar_subquery()
+    )
+    return sa.exists().where(
+        CanonicalDatasetTask.task_id == Task.task_id,
+        CanonicalDatasetTask.task_digest == Task.digest,
+        CanonicalDatasetTask.dataset_id == current,
+    )
+
+
 async def _catalog_associated(
     session: AsyncSession, dataset: str, dataset_dir: str
 ) -> bool:
@@ -728,7 +748,9 @@ async def _dataset_image_inventory(
     elif "catalog_dir_missing" in portfolio.stderr:
         stored = await session.scalar(
             sa.select(
-                sa.exists().where(Task.org == dataset, Task.archive_digest.is_not(None))
+                sa.exists().where(
+                    _stored_task_scope(dataset), Task.archive_digest.is_not(None)
+                )
             )
         )
         registered = await _dataset_catalog_roots(session, dataset)
@@ -781,7 +803,7 @@ async def _stored_image_inventory(
                 Task.runtime_image_references,
                 Task.runtime_image_policy,
             )
-            .where(Task.org == dataset, Task.archive_digest.is_not(None))
+            .where(_stored_task_scope(dataset), Task.archive_digest.is_not(None))
             .distinct()
         )
     ).all()
@@ -985,7 +1007,10 @@ async def _dataset_is_known(session: AsyncSession, dataset: str) -> bool:
     if pipeline is not None:
         return True
     task = await session.scalar(
-        sa.select(sa.literal(1)).where(Task.org == dataset).limit(1)
+        sa.select(sa.literal(1))
+        .select_from(Task)
+        .where(_stored_task_scope(dataset))
+        .limit(1)
     )
     return task is not None
 

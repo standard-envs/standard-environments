@@ -1118,7 +1118,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Plan or publish a dataset's task images to the Batch registry (312).",
     )
     images.add_argument("action", choices=["plan", "publish", "verify"])
-    images.add_argument("dataset", nargs="?", help="task org, e.g. ace-food")
+    images.add_argument(
+        "dataset",
+        nargs="?",
+        help="task org, e.g. ace-food, or a catalog name (org/name) for the stored "
+        "tasks of its current publication",
+    )
     images.add_argument("--all", action="store_true", help="every org with tasks")
     images.add_argument("--force", action="store_true", help="re-push mapped images")
     images.add_argument(
