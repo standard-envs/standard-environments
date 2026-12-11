@@ -178,6 +178,14 @@ async def test_sessions_route_scopes_strictly_to_caller_even_for_admin() -> None
         "GROUP BY gateway_call_records.se_key_prefix, gateway_call_records.session"
         in sql
     )
+    assert (
+        "WHEN (gateway_call_records.session IS NULL) THEN gateway_call_records.job_id"
+        in sql
+    )
+    assert (
+        "WHEN (gateway_call_records.session IS NULL) THEN gateway_call_records.trial_id"
+        in sql
+    )
 
 
 @pytest.mark.anyio
@@ -521,18 +529,19 @@ async def test_keyset_order_handles_slow_finishing_call_tail_protocol() -> None:
     assert cur2 is None
 
 
-def test_session_cursor_handles_null_prefix_and_null_session() -> None:
-    """Session cursor round-trips NULL prefix/session buckets without collision."""
-    cases: list[tuple[str | None, str | None]] = [
-        ("aabbccddeeff", "sess-1"),
-        ("aabbccddeeff", None),
-        (None, "sess-job"),
-        (None, None),
-        ("aabbccddeeff", ""),
+def test_session_cursor_handles_null_prefix_session_and_job_buckets() -> None:
+    """Session cursor round-trips NULL prefix/session/job/trial keys cleanly."""
+    cases: list[tuple[str | None, str | None, str | None, str | None]] = [
+        ("aabbccddeeff", "sess-1", None, None),
+        ("aabbccddeeff", None, None, None),
+        (None, None, "job-a", None),
+        (None, None, "job-a", "trial-1"),
+        (None, None, None, None),
+        ("aabbccddeeff", "", None, None),
     ]
-    for prefix, sess in cases:
-        token = svc.encode_session_cursor(T0, prefix, sess)
-        assert svc.decode_session_cursor(token) == (T0, prefix, sess)
+    for prefix, sess, job_id, trial_id in cases:
+        token = svc.encode_session_cursor(T0, prefix, sess, job_id, trial_id)
+        assert svc.decode_session_cursor(token) == (T0, prefix, sess, job_id, trial_id)
 
     record_token = svc.encode_record_cursor(T0, "obj-1", order="desc")
     with pytest.raises(svc.InvalidGatewayCallCursor):
@@ -545,13 +554,15 @@ def test_session_cursor_handles_null_prefix_and_null_session() -> None:
         OWNER.user_id,
         se_key_prefix=None,
         key_kind="job",
-        after=(T0, None, None),
+        after=(T0, None, None, "job-a", "trial-1"),
         limit=10,
     )
-    sql, _ = _compile(stmt)
+    sql, params = _compile(stmt)
     assert "HAVING (" in sql
     assert "coalesce(gateway_call_records.se_key_prefix" in sql
     assert "coalesce(gateway_call_records.session" in sql
+    assert "job-a" in params.values()
+    assert "trial-1" in params.values()
 
 
 @pytest.mark.anyio
@@ -625,8 +636,10 @@ async def test_live_subjects_gateway_calls_is_strictly_self_scoped() -> None:
 async def test_sessions_pagination_boundary_and_invalid_cursor() -> None:
     """Sessions route caps limit, emits overflow cursor, and 422s on bad cursor."""
     row1 = SimpleNamespace(
-        se_key_prefix="aaa",
-        session="s1",
+        se_key_prefix=None,
+        session=None,
+        job_id="job-a",
+        trial_id="trial-1",
         call_count=2,
         prompt_tokens=10,
         completion_tokens=5,
@@ -640,6 +653,8 @@ async def test_sessions_pagination_boundary_and_invalid_cursor() -> None:
     row2 = SimpleNamespace(
         se_key_prefix=None,
         session=None,
+        job_id="job-b",
+        trial_id=None,
         call_count=1,
         prompt_tokens=None,
         completion_tokens=None,
@@ -659,11 +674,15 @@ async def test_sessions_pagination_boundary_and_invalid_cursor() -> None:
     )
     assert page.limit == 1
     assert len(page.items) == 1
+    assert page.items[0].job_id == "job-a"
+    assert page.items[0].trial_id == "trial-1"
     assert page.next_cursor is not None
     assert svc.decode_session_cursor(page.next_cursor) == (
         row1.last_created_at,
-        "aaa",
-        "s1",
+        None,
+        None,
+        "job-a",
+        "trial-1",
     )
 
     bad_session = AsyncMock(spec=AsyncSession)

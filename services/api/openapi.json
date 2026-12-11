@@ -14427,6 +14427,17 @@
             ],
             "title": "Ended At"
           },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
           "last_created_at": {
             "format": "date-time",
             "title": "Last Created At",
@@ -14476,6 +14487,17 @@
               }
             ],
             "title": "Started At"
+          },
+          "trial_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Id"
           }
         },
         "required": [

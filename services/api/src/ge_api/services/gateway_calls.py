@@ -17,7 +17,15 @@ from ge_api.schemas import GatewayCallSessionRead
 GatewayCallKeyKind = Literal["se", "job"]
 GatewayCallStatus = Literal["success", "failure", "client_disconnected"]
 GatewayCallOrder = Literal["asc", "desc"]
+SessionCursor = tuple[datetime, str | None, str | None, str | None, str | None]
 _CURSOR_VERSION = 1
+_METRIC_SUMS = (
+    "prompt_tokens",
+    "completion_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "cost_usd",
+)
 
 
 class InvalidGatewayCallCursor(ValueError):
@@ -52,8 +60,10 @@ def _encode_cursor(**payload: Any) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def _decode_cursor(token: str) -> tuple[dict[str, Any], datetime]:
-    """Decode a versioned cursor and its timezone-aware UTC timestamp."""
+def _decode_cursor(
+    token: str, expected_keys: set[str]
+) -> tuple[dict[str, Any], datetime]:
+    """Decode a versioned cursor, validate its exact keys, and return UTC timestamp."""
     if not token:
         raise InvalidGatewayCallCursor("empty cursor")
     try:
@@ -62,10 +72,13 @@ def _decode_cursor(token: str) -> tuple[dict[str, Any], datetime]:
         )
         data = json.loads(raw.decode("utf-8"))
         ts = data.get("t") if isinstance(data, dict) else None
-        if not isinstance(data, dict) or data.get("v") != _CURSOR_VERSION:
-            raise InvalidGatewayCallCursor("unsupported or invalid gateway call cursor")
-        if not isinstance(ts, str):
-            raise InvalidGatewayCallCursor("invalid cursor timestamp")
+        if (
+            not isinstance(data, dict)
+            or data.get("v") != _CURSOR_VERSION
+            or set(data) != expected_keys
+            or not isinstance(ts, str)
+        ):
+            raise InvalidGatewayCallCursor("invalid gateway call cursor")
         parsed = datetime.fromisoformat(ts)
     except (ValueError, UnicodeDecodeError) as exc:
         raise InvalidGatewayCallCursor("invalid gateway call cursor") from exc
@@ -90,34 +103,34 @@ def decode_record_cursor(
     token: str, *, expected_order: GatewayCallOrder
 ) -> tuple[datetime, str]:
     """Decode and validate a record cursor against *expected_order*."""
-    data, created_at = _decode_cursor(token)
-    if set(data) != {"v", "o", "t", "k"} or data.get("o") != expected_order:
-        raise InvalidGatewayCallCursor("invalid or mismatched record cursor")
+    data, created_at = _decode_cursor(token, {"v", "o", "t", "k"})
     key = data.get("k")
-    if not isinstance(key, str) or not key:
-        raise InvalidGatewayCallCursor("invalid cursor key")
+    if data.get("o") != expected_order or not isinstance(key, str) or not key:
+        raise InvalidGatewayCallCursor("invalid or mismatched record cursor")
     return created_at, key
 
 
 def encode_session_cursor(
-    last_created_at: datetime, se_key_prefix: str | None, session_id: str | None
+    last_created_at: datetime,
+    se_key_prefix: str | None,
+    session_id: str | None,
+    job_id: str | None = None,
+    trial_id: str | None = None,
 ) -> str:
-    """Encode a grouped-session page boundary preserving NULL vs empty keys."""
+    """Encode a grouped-session boundary preserving NULL vs empty keys."""
     t = _utc(last_created_at).isoformat()
-    return _encode_cursor(v=_CURSOR_VERSION, t=t, p=se_key_prefix, s=session_id)
+    return _encode_cursor(
+        v=_CURSOR_VERSION, t=t, p=se_key_prefix, s=session_id, j=job_id, r=trial_id
+    )
 
 
-def decode_session_cursor(token: str) -> tuple[datetime, str | None, str | None]:
+def decode_session_cursor(token: str) -> SessionCursor:
     """Decode and validate a grouped-session pagination cursor."""
-    data, last_created_at = _decode_cursor(token)
-    if set(data) != {"v", "t", "p", "s"}:
-        raise InvalidGatewayCallCursor("invalid session cursor")
-    prefix, session_id = data.get("p"), data.get("s")
-    if (prefix is not None and not isinstance(prefix, str)) or (
-        session_id is not None and not isinstance(session_id, str)
-    ):
+    data, last_created_at = _decode_cursor(token, {"v", "t", "p", "s", "j", "r"})
+    vals = (data["p"], data["s"], data["j"], data["r"])
+    if any(v is not None and not isinstance(v, str) for v in vals):
         raise InvalidGatewayCallCursor("invalid session cursor key")
-    return last_created_at, prefix, session_id
+    return last_created_at, vals[0], vals[1], vals[2], vals[3]
 
 
 def _deletion_predicate(
@@ -216,38 +229,33 @@ def build_sessions_query(
     deletion: GatewayCallDeletion | None = None,
     se_key_prefix: str | None = None,
     key_kind: GatewayCallKeyKind | None = None,
-    after: tuple[datetime, str | None, str | None] | None = None,
+    after: SessionCursor | None = None,
     limit: int = 50,
 ) -> sa.Select[Any]:
     """Build the owner-scoped grouped session summary query over call records."""
     rec = GatewayCallRecord
+    job_bucket = sa.case((rec.session.is_(None), rec.job_id), else_=None)
+    trial_bucket = sa.case((rec.session.is_(None), rec.trial_id), else_=None)
     last_created = sa.func.max(rec.created_at)
+    key_exprs = (rec.se_key_prefix, rec.session, job_bucket, trial_bucket)
     sort_cols = (
         last_created,
-        rec.se_key_prefix.is_not(None),
-        sa.func.coalesce(rec.se_key_prefix, ""),
-        rec.session.is_not(None),
-        sa.func.coalesce(rec.session, ""),
-    )
-    sums = (
-        "prompt_tokens",
-        "completion_tokens",
-        "cache_read_tokens",
-        "cache_write_tokens",
-        "cost_usd",
+        *(c for e in key_exprs for c in (e.is_not(None), sa.func.coalesce(e, ""))),
     )
     stmt = (
         sa.select(
             rec.se_key_prefix,
             rec.session,
+            job_bucket.label("job_id"),
+            trial_bucket.label("trial_id"),
             sa.func.count().label("call_count"),
-            *(sa.func.sum(getattr(rec, col)).label(col) for col in sums),
+            *(sa.func.sum(getattr(rec, col)).label(col) for col in _METRIC_SUMS),
             sa.func.min(rec.started_at).label("started_at"),
             sa.func.max(rec.ended_at).label("ended_at"),
             last_created.label("last_created_at"),
         )
         .where(rec.user_id == user_id)
-        .group_by(rec.se_key_prefix, rec.session)
+        .group_by(*key_exprs)
     )
     if (cutoff_filter := _deletion_predicate(user_id, deletion)) is not None:
         stmt = stmt.where(cutoff_filter)
@@ -255,14 +263,10 @@ def build_sessions_query(
         if val is not None:
             stmt = stmt.where(col == val)
     if after is not None:
-        cur_time, cur_prefix, cur_session = after
-        vals = (
-            _utc(cur_time),
-            cur_prefix is not None,
-            cur_prefix or "",
-            cur_session is not None,
-            cur_session or "",
-        )
+        cur_time, *cur_keys = after
+        vals: list[Any] = [_utc(cur_time)]
+        for k in cur_keys:
+            vals.extend((k is not None, k or ""))
         stmt = stmt.having(
             sa.tuple_(*sort_cols) < sa.tuple_(*(sa.literal(v) for v in vals))
         )
@@ -299,7 +303,13 @@ async def list_gateway_call_sessions(
     ]
     last = items[-1] if has_more and items else None
     next_cursor = (
-        encode_session_cursor(last.last_created_at, last.se_key_prefix, last.session)
+        encode_session_cursor(
+            last.last_created_at,
+            last.se_key_prefix,
+            last.session,
+            last.job_id,
+            last.trial_id,
+        )
         if last
         else None
     )

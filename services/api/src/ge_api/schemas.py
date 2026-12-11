@@ -2481,6 +2481,8 @@ class GatewayCallSessionRead(ORMModel):
 
     se_key_prefix: str | None = None
     session: str | None = None
+    job_id: str | None = None
+    trial_id: str | None = None
     call_count: int
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
