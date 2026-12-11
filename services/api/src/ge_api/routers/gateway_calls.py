@@ -29,6 +29,7 @@ router = APIRouter(prefix="/settings/gateway-calls", tags=["settings"])
 _RESPONSES: dict[int | str, dict[str, Any]] = {
     422: {"description": "Invalid query parameter or pagination cursor"}
 }
+# PR #3857 (2026-12-11, Codex P2/OCR): bound concurrent /sessions GROUP BY reads.
 MAX_SESSIONS_READS_PER_USER: Final = 1
 MAX_SESSIONS_READS_GLOBAL: Final = 4
 _SESSIONS_RETRY_AFTER: Final = "5"

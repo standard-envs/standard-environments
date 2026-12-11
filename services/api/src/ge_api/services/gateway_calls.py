@@ -24,6 +24,7 @@ SessionCursor = tuple[
     datetime, datetime, str | None, str | None, str | None, str | None
 ]
 _CURSOR_VERSION = 1
+# PR #3857 (2026-12-11, Codex P2/OCR): bound full-history /sessions GROUP BY time.
 SESSIONS_QUERY_TIMEOUT_MS: Final = 5_000
 _QUERY_CANCELED: Final = "57014"
 _METRIC_SUMS = (
