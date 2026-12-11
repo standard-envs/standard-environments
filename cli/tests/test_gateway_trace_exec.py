@@ -193,6 +193,7 @@ def test_env_edits_only_the_whole_name_segment(monkeypatch) -> None:
         ["--model", "a b"],
         ["--model", "a//b"],
         ["--model", "gpt-6.1/high"],
+        ["--model", ""],
     ],
 )
 def test_env_refuses_a_route_the_gateway_would_not_parse(
@@ -303,6 +304,45 @@ def test_exec_injects_the_key_into_the_child_only(monkeypatch) -> None:
     assert calls[0]["env"]["ANTHROPIC_BASE_URL"] == f"{GATEWAY}/k/my_anthropic"
     assert calls[0]["env"]["KEEP_ME"] == "kept"
     assert SECRET not in _shown(result)
+
+
+def test_exec_leaves_the_childs_options_alone_when_the_separator_is_left_out(
+    monkeypatch,
+) -> None:
+    """Everything from the command on is the command's, so `--model` is not `se`'s."""
+    _env(
+        monkeypatch,
+        _credentials(_credential("my_anthropic", ANTHROPIC)),
+        _recording(True),
+    )
+    calls = _run(monkeypatch)
+
+    result = runner.invoke(
+        app,
+        ["trace", "exec", "--saved-key", "my_anthropic", "codex", "--model", "x", "-p"],
+    )
+
+    assert result.exit_code == 0, _shown(result)
+    assert calls[0]["command"] == ["codex", "--model", "x", "-p"]
+    assert calls[0]["env"]["ANTHROPIC_BASE_URL"] == f"{GATEWAY}/k/my_anthropic"
+
+
+def test_exec_options_before_the_command_are_still_the_routes(monkeypatch) -> None:
+    """Only what follows the command is the command's; the route flags come first."""
+    _env(
+        monkeypatch,
+        _credentials(_credential("my_anthropic", ANTHROPIC)),
+        _recording(True),
+    )
+    calls = _run(monkeypatch)
+
+    runner.invoke(
+        app,
+        ["trace", "exec", "--saved-key", "my_anthropic", "--model", "m1", "claude"],
+    )
+
+    assert calls[0]["command"] == ["claude"]
+    assert calls[0]["env"]["ANTHROPIC_BASE_URL"] == f"{GATEWAY}/k/my_anthropic/m1"
 
 
 def test_exec_passes_the_childs_own_flags_through(monkeypatch) -> None:
@@ -567,6 +607,40 @@ def test_trial_waits_longer_after_each_transient_refusal(monkeypatch) -> None:
     assert result.exit_code == 0, _shown(result)
     assert waits == [_gateway_trace._BACKOFF_START, _gateway_trace._BACKOFF_START * 2]
     assert len(script.seen) == 3
+
+
+def test_trial_keeps_backing_off_while_a_stream_closes_with_no_new_step(
+    monkeypatch,
+) -> None:
+    """A state frame is not progress: only a step resets the wait."""
+    state = _frame("state", {"state": "running"})
+    script, waits = _trial(
+        monkeypatch,
+        _sse(state),
+        _sse(state),
+        _sse(_step(1)),
+        _sse(_frame("complete", {"state": "complete"})),
+    )
+
+    result = runner.invoke(app, ["trace", "trial", "t-1"])
+
+    assert result.exit_code == 0, _shown(result)
+    start = _gateway_trace._BACKOFF_START
+    assert waits == [start, start * 2, start]
+    assert len(script.seen) == 4
+
+
+def test_trial_does_not_time_out_a_quiet_stream(monkeypatch) -> None:
+    """The trial stream has no heartbeat, so silence is not a dead connection."""
+    script, _waits = _trial(
+        monkeypatch, _sse(_frame("complete", {"state": "complete"}))
+    )
+
+    runner.invoke(app, ["trace", "trial", "t-1"])
+
+    timeout = script.seen[0].extensions["timeout"]
+    assert timeout["read"] is None
+    assert timeout["connect"] is not None
 
 
 @pytest.mark.parametrize("event", ["failed", "cancelled", "unsupported"])

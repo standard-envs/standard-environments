@@ -31,6 +31,8 @@ _BACKOFF_START = 2.0
 _BACKOFF_MAX = 30.0
 #: A read past the server's 15s heartbeat means the connection is dead.
 _STREAM_TIMEOUT = httpx.Timeout(30.0, read=45.0)
+#: The trial stream sends no heartbeat, so a quiet read is not a dead connection.
+_TRIAL_TIMEOUT = httpx.Timeout(30.0, read=None)
 #: Statuses a reconnect can help; any other `4xx` is the key or the request.
 _TRANSIENT = frozenset({408, 429, 500, 502, 503, 504})
 _DURATION = re.compile(r"^(\d+)([smhd])$")
@@ -365,6 +367,8 @@ def exec_env(
 def run_child(command: list[str], env: dict[str, str]) -> int:
     """Run *command* with *env* added to this process's, and return its exit status."""
     # Ctrl-C reaches this process too; a handler, not SIG_IGN, which the child inherits.
+    # Signals are not forwarded: the terminal already sends Ctrl-C to the child, so a
+    # forward would deliver it twice. A lone `kill -INT` just waits for the child.
     previous = signal.signal(signal.SIGINT, lambda *_: None)
     try:
         code = subprocess.run(
@@ -393,11 +397,10 @@ def stream_trial(
         }
         try:
             with client.stream(
-                "GET", url, headers=headers, timeout=_STREAM_TIMEOUT
+                "GET", url, headers=headers, timeout=_TRIAL_TIMEOUT
             ) as response:
                 _refuse(response)
                 for event, data in iter_sse_events(response.iter_lines()):
-                    wait = _BACKOFF_START
                     body = _frame_body(data)
                     emit(event, body)
                     if event in _TRIAL_ENDS:
@@ -405,7 +408,8 @@ def stream_trial(
                     if event == "reset":
                         cursor = 0
                     elif event == "step" and isinstance(body.get("step_id"), int):
-                        cursor = body["step_id"]
+                        # Only a new step is progress; a replayed state frame is not.
+                        cursor, wait = body["step_id"], _BACKOFF_START
         except httpx.HTTPError:
             pass
         # polling-allowed: retry stream_trial failure-only SSE reconnect backoff
@@ -438,11 +442,11 @@ def _route(model: str | None, effort: str | None) -> str:
         raise TraceRefused(
             f"--effort {effort}: say one of {', '.join(REASONING_LEVELS)}"
         )
-    segments = model.split("/") if model else []
+    segments = model.split("/") if model is not None else []
     if not all(MODEL_SEGMENT.fullmatch(segment) for segment in segments) or (
         effort is None and segments and segments[-1] in REASONING_LEVELS
     ):
-        raise TraceRefused(f"--model {model}: not a name the gateway routes")
+        raise TraceRefused(f"--model {model!r}: not a name the gateway routes")
     return "".join(f"/{part}" for part in [*segments, *([effort] if effort else [])])
 
 

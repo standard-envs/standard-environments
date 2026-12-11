@@ -1233,7 +1233,7 @@ def trace_env(
     _traced(run)
 
 
-@trace_app.command("exec")
+@trace_app.command("exec", context_settings={"allow_interspersed_args": False})
 def trace_exec(
     saved_key: str = _SAVED_KEY,
     model: str | None = _ROUTE_MODEL,
