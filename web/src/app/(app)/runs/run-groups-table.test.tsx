@@ -1,16 +1,18 @@
 import { QueryClient } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
 import { fetchPersonNames, type PersonName } from "@/data/person-names-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
-import { customBenchmarkSource } from "@/data/run-groups-client";
+import { customBenchmarkSource, datasetSource } from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { formatViewerTime } from "@/lib/utils";
 import * as identityStore from "@/lib/identity-store";
 import { DATASET_ID, GROUP_ID, groupWire, pageOf, renderTable } from "./run-groups.test-support";
+import { RunGroupsTable } from "./run-groups-table";
 
 /** The admin has set up in-app analysis and lets everyone launch it. */
 function analysisLaunchable() {
@@ -3445,4 +3447,132 @@ it.each([
 
   fireEvent.click(summary);
   await waitFor(() => expect(panelRow).toHaveClass("hidden"));
+});
+
+const FINGERPRINT = { version: "ge.comparison-fingerprint/v1", digest: `sha256:${"c".repeat(64)}` };
+const SETTLED = { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3, failed_count: 0, cancelled_count: 0 };
+const RUNNING = { queued_count: 0, running_count: 1, terminal_count: 0, succeeded_count: 0, failed_count: 0, cancelled_count: 0 };
+
+/** A group's wire read, settled or running, with one child in the matching status. */
+function expandGroupWire(running: boolean) {
+  return groupWire({
+    stockout: null,
+    comparison_fingerprint: FINGERPRINT,
+    progress: running ? RUNNING : SETTLED,
+    children: [{
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      task_name: "acme/fix-login",
+      job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      status: running ? "running" : "succeeded",
+      error: null,
+    }],
+  });
+}
+
+/** The stored summary row Zero publishes for that group: the read without its detail fields. */
+function zeroGroupRow(running: boolean) {
+  const summary: Record<string, unknown> = { ...expandGroupWire(running) };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  return { groupId: GROUP_ID, summary: { ...summary, has_nonterminal_child: running, has_analyzable_slots: true } };
+}
+
+/** Answer the list over REST when `listed`, and count each read an expanded panel makes. */
+function stubExpandReads(running: boolean, cohortRefusal?: string, listed?: ReturnType<typeof groupWire>) {
+  const counts = { detail: 0, cohort: 0, retryState: 0, lineage: 0 };
+  /** One JSON answer with this status. */
+  const json = (body: unknown, status = 200) =>
+    Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      counts.detail += 1;
+      return json(expandGroupWire(running));
+    }
+    if (url.includes(`/run-groups/${GROUP_ID}/cohort`)) {
+      counts.cohort += 1;
+      if (cohortRefusal) return json({ detail: cohortRefusal }, 409);
+      return json({ comparison_fingerprint: FINGERPRINT, run_count: 2, contributor_count: 1, limit: 50, offset: 0, members: [] });
+    }
+    if (url.endsWith(`/run-groups/${GROUP_ID}/retry-state`)) {
+      counts.retryState += 1;
+      return json({ active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0, recoverable_count: 0, retryable_estimated_usd: "0", can_run_again: true });
+    }
+    if (url.includes(`/run-groups/${GROUP_ID}/lineage`)) {
+      counts.lineage += 1;
+      return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    }
+    return listed ? Promise.resolve(pageOf([listed])) : json({ items: [], total: 0, limit: 50, offset: 0 });
+  }));
+  return counts;
+}
+
+/** Mount the table inside the tab's live stream, expand the group, and wait for its stream to hear it. */
+async function expandLive(
+  counts: ReturnType<typeof stubExpandReads>,
+  first: Partial<ReturnType<typeof stubExpandReads>>,
+  client?: QueryClient,
+) {
+  const { Wrapper } = liveWrapper(client);
+  render(<Wrapper><RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} /></Wrapper>);
+  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
+  await waitFor(() => expect(counts).toMatchObject(first));
+  await waitFor(() => expect(streamSubjects()).toEqual(expect.arrayContaining([`run_group:${GROUP_ID}`, `run_group_retry:${GROUP_ID}`])));
+}
+
+it.each([
+  ["a cohort", undefined, /2 graded runs/],
+  ["a cohort refusal", "Not comparable: every run must finish with a graded result.", /Not comparable/],
+] as const)("reads a settled Zero row's panel once when its stream is ready, and again on each frame (%s)", async (_case, refusal, cohortText) => {
+  installFakeEventSource();
+  replica.rows = [zeroGroupRow(false)];
+  const counts = stubExpandReads(false, refusal);
+  await expandLive(counts, { detail: 1, cohort: 1, retryState: 1, lineage: 1 });
+  expect(await screen.findByText(cohortText)).toBeVisible();
+
+  await act(async () => { markReady(); await new Promise((resolve) => setTimeout(resolve)); });
+  expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 1, lineage: 1 });
+
+  await act(async () => { emitChange([`run_group_retry:${GROUP_ID}`]); });
+  await waitFor(() => expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 2, lineage: 1 }));
+  await act(async () => { emitChange([`run_group:${GROUP_ID}`]); });
+  await waitFor(() => expect(counts).toEqual({ detail: 2, cohort: 2, retryState: 2, lineage: 2 }));
+});
+
+it("re-reads a settled Zero row's cached panel at ready after a collapse, since no stream heard it meanwhile", async () => {
+  installFakeEventSource();
+  replica.rows = [zeroGroupRow(false)];
+  const counts = stubExpandReads(false);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000 } } });
+  await expandLive(counts, { detail: 1, cohort: 1, retryState: 1, lineage: 1 }, client);
+  await act(async () => { markReady(); await new Promise((resolve) => setTimeout(resolve)); });
+
+  fireEvent.click(screen.getByText(GROUP_ID.slice(0, 8)));
+  await waitFor(() => expect(streamSubjects()).toEqual([]));
+  fireEvent.click(screen.getByText(GROUP_ID.slice(0, 8)));
+  await waitFor(() => expect(streamSubjects()).toEqual(expect.arrayContaining([`run_group:${GROUP_ID}`, `run_group_retry:${GROUP_ID}`])));
+  expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 1, lineage: 1 });
+
+  await act(async () => { markReady(); });
+  await waitFor(() => expect(counts).toEqual({ detail: 2, cohort: 2, retryState: 2, lineage: 2 }));
+});
+
+it.each([
+  ["a running Zero row", true, undefined],
+  ["a REST-listed row", false, expandGroupWire(false)],
+] as const)("keeps the ready re-read for %s's panel", async (_case, running, listed) => {
+  installFakeEventSource();
+  replica.rows = listed ? undefined : [zeroGroupRow(running)];
+  const counts = stubExpandReads(running, undefined, listed);
+  await expandLive(counts, { retryState: 1, lineage: 1 });
+  const before = { ...counts };
+
+  await act(async () => { markReady(); });
+  await waitFor(() => expect(counts).toEqual({
+    detail: before.detail * 2,
+    cohort: before.cohort * 2,
+    retryState: 2,
+    lineage: 2,
+  }));
 });

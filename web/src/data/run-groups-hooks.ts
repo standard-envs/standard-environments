@@ -113,10 +113,10 @@ export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page:
   };
 }
 
-/** One run group, re-read whenever it changes. */
-export function useRunGroup(devUserId: string, groupId?: string) {
+/** One run group, re-read whenever it changes; `catchUp` false skips the re-read a newly ready stream asks. */
+export function useRunGroup(devUserId: string, groupId?: string, catchUp = true) {
   const queryKey = ["run-group", devUserId, groupId];
-  useLiveSubjects([liveSubject.runGroup(groupId)], queryKey);
+  useLiveSubjects([liveSubject.runGroup(groupId)], queryKey, catchUp);
   const group = useQuery({
     queryKey,
     queryFn: ({ signal }) => {
@@ -134,9 +134,10 @@ export function useRunGroupCohort(
   devUserId: string,
   groupId: string,
   enabled: boolean,
+  catchUp = true,
 ) {
   const queryKey = ["run-group-cohort", devUserId, groupId];
-  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey);
+  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey, catchUp);
   return useQuery({
     queryKey,
     queryFn: ({ signal }) =>
@@ -152,9 +153,10 @@ export function useRunGroupLineage(
   groupId: string,
   page: { readonly limit: number; readonly cursor: string | null },
   enabled: boolean,
+  catchUp = true,
 ) {
   const queryKey = ["run-group-lineage", devUserId, groupId, page.limit, page.cursor];
-  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey);
+  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey, catchUp);
   return useQuery({
     queryKey,
     queryFn: ({ signal }) =>
@@ -181,9 +183,10 @@ export function useRunGroupRetryState(
   devUserId: string,
   groupId: string,
   enabled: boolean,
+  catchUp = true,
 ) {
   const query = runGroupRetryStateQuery(devUserId, groupId);
-  useLiveSubjects([enabled && liveSubject.runGroupRetry(groupId)], query.queryKey);
+  useLiveSubjects([enabled && liveSubject.runGroupRetry(groupId)], query.queryKey, catchUp);
   return useQuery({ ...query, enabled });
 }
 

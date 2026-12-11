@@ -6,9 +6,15 @@ import { hashKey, useQueryClient, type QueryClient, type QueryFilters, type Quer
 import { API_BASE_URL } from "@/lib/api-base";
 import { refusalDelay, retryableStatus } from "@/lib/stream-backoff";
 
-/** A query to invalidate, or a read to run again, when one of its subjects changes;
- *  `since` is when a read-callback's own last read began. */
-type Subscription = { readonly subjects: ReadonlySet<string>; readonly key: QueryKey | (() => void); readonly since?: number };
+/** A query to invalidate, or a read to run again, when one of its subjects changes; `since` is when a
+ *  read-callback's own last read began, and `catchUp` false skips the re-read a newly ready stream asks. */
+type Subscription = {
+  readonly subjects: ReadonlySet<string>;
+  readonly key: QueryKey | (() => void);
+  readonly since?: number;
+  readonly catchUp: boolean;
+  readonly added: number;
+};
 
 /** Let reads begun before a change settle before requesting its fresh result. */
 export async function afterCurrentQueryReads(client: QueryClient, filters: QueryFilters, read: () => Promise<void>): Promise<void> {
@@ -37,6 +43,8 @@ export class LiveEvents {
   private streamSet = "";
   // Subjects the server confirmed it hears, when each last changed, and when each query's read began.
   private readySet = new Set<string>();
+  // Subjects the last ready left out, which a subscriber asking for no catch-up still re-reads once heard.
+  private unheard = new Set<string>();
   private readonly frames = new Map<string, { at: number; revision: number }>();
   private readonly fetchedAt = new Map<string, number>();
   // One gate per query key with a re-read running or waiting, so a change during it reads once after.
@@ -68,8 +76,8 @@ export class LiveEvents {
 
   /** Register one query's subjects; the returned function removes them again. A
    *  subscriber that read before a change its stream already delivered re-reads now. */
-  add(subjects: readonly string[], key: QueryKey | (() => void), since?: number): () => void {
-    const subscription = { subjects: new Set(subjects), key, since };
+  add(subjects: readonly string[], key: QueryKey | (() => void), since?: number, catchUp = true): () => void {
+    const subscription = { subjects: new Set(subjects), key, since, catchUp, added: Date.now() };
     this.stopCache ??= this.client.getQueryCache().subscribe((event) => {
       if (event.type === "updated" && event.action.type === "fetch") this.fetchedAt.set(event.query.queryHash, Date.now());
       else if (event.type === "removed") this.fetchedAt.delete(event.query.queryHash);
@@ -105,6 +113,7 @@ export class LiveEvents {
     this.streamSet = "";
     this.subscriptions.clear();
     this.readySet = new Set();
+    this.unheard = new Set();
     this.frames.clear();
     this.fetchedAt.clear();
     this.gates.clear();
@@ -157,6 +166,23 @@ export class LiveEvents {
     else this.rerun((s) => [...s.subjects].some((subject) => subjects.has(subject)));
   }
 
+  /** Re-read, or hold while hidden, each subscription a ready stream newly hears; one asking for no catch-up
+   *  re-reads only for a subject an earlier ready left out or a read begun before it subscribed. */
+  private onReady(fresh: ReadonlySet<string>, unheard: ReadonlySet<string>): void {
+    const due = new Set([...this.subscriptions].filter((s) => [...s.subjects].some((subject) =>
+      fresh.has(subject) && (s.catchUp || unheard.has(subject) || this.readBefore(s)))));
+    if (this.hidden) for (const subscription of due) this.heldReads.add(subscription);
+    else this.rerun((s) => due.has(s));
+  }
+
+  /** Whether a query under the subscription's key last began its read before the subscription was added,
+   *  as a cached read does after its panel closed, when no stream heard its subject. */
+  private readBefore(subscription: Subscription): boolean {
+    if (typeof subscription.key === "function") return true;
+    return this.client.getQueryCache().findAll({ queryKey: subscription.key })
+      .some((query) => (this.fetchedAt.get(query.queryHash) ?? 0) < subscription.added);
+  }
+
   /** Reopen once per tick however many queries mounted or left in it. */
   private schedule(): void {
     if (this.scheduled) return;
@@ -190,6 +216,7 @@ export class LiveEvents {
       this.handoverOwner = undefined;
       this.clearHandover();
       this.readySet = new Set();
+      this.unheard = new Set();
       return;
     }
     // Review note: no subject bound. The Next bridge refuses near 16 KB (measured: 300 subjects
@@ -237,6 +264,8 @@ export class LiveEvents {
       // until then the old stream stays open and its frames feed `add`'s `missed` replay on a
       // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(heard);
+      const unheard = this.unheard;
+      this.unheard = new Set(subjects.filter((subject) => !this.readySet.has(subject)));
       if (handover && subjects.some((subject) => !this.readySet.has(subject))) {
         this.abandonHandover();
         this.recoverHandover();
@@ -246,7 +275,7 @@ export class LiveEvents {
         this.recoveryRevision = ++this.revision;
         this.onChange();
         this.dropped = false;
-      } else if (fresh.size > 0) this.onChange(fresh);
+      } else if (fresh.size > 0) this.onReady(fresh, unheard);
       if (handover) this.finishHandover();
     });
     stream.addEventListener("resync", /** Hold or re-read subscriptions after a server-side gap. */ () => {
@@ -430,12 +459,17 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
   return <LiveEventsContext.Provider value={live}>{children}</LiveEventsContext.Provider>;
 }
 
-/** One query a page keeps live: the subjects it waits on and the key re-read when one changes. */
-export type LiveRead = { readonly subjects: readonly (string | false | null | undefined)[]; readonly queryKey: QueryKey };
+/** One query a page keeps live: the subjects it waits on, the key re-read when one changes, and
+ *  `catchUp` false where a newly ready stream need not re-read it. */
+export type LiveRead = {
+  readonly subjects: readonly (string | false | null | undefined)[];
+  readonly queryKey: QueryKey;
+  readonly catchUp?: boolean;
+};
 
 /** Re-read `queryKey` when any of these subjects changes; empty or falsy entries subscribe to nothing. */
-export function useLiveSubjects(subjects: LiveRead["subjects"], queryKey: QueryKey): void {
-  useLiveReads([{ subjects, queryKey }]);
+export function useLiveSubjects(subjects: LiveRead["subjects"], queryKey: QueryKey, catchUp = true): void {
+  useLiveReads([{ subjects, queryKey, catchUp }]);
 }
 
 /** Re-read each query on its own subjects only, as `useLiveSubjects` does for one: a list of
@@ -443,15 +477,16 @@ export function useLiveSubjects(subjects: LiveRead["subjects"], queryKey: QueryK
 export function useLiveReads(reads: readonly LiveRead[]): void {
   const live = useContext(LiveEventsContext);
   const named = reads
-    .map(({ subjects, queryKey }) => ({
+    .map(({ subjects, queryKey, catchUp = true }) => ({
       subjects: [...new Set(subjects.filter((s): s is string => typeof s === "string" && s.length > 0))].sort(),
       queryKey,
+      catchUp,
     }))
     .filter(({ subjects }) => subjects.length > 0);
   const signature = JSON.stringify(named);
   useEffect(() => {
     if (!live || named.length === 0) return;
-    const stops = named.map(({ subjects, queryKey }) => live.add(subjects, queryKey));
+    const stops = named.map(({ subjects, queryKey, catchUp }) => live.add(subjects, queryKey, undefined, catchUp));
     return () => { for (const stop of stops) stop(); };
     // The signature carries every subject and key; their identities change every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps

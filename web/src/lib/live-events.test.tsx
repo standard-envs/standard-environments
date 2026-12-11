@@ -284,6 +284,66 @@ describe("LiveEvents", () => {
     expect(invalidate).toHaveBeenLastCalledWith({ queryKey: ["job", "c"] }, reread);
   });
 
+  it("skips the ready re-read for a subscription that asks for none, yet re-reads it on a frame and after a drop", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"], undefined, false);
+    live.add(["job:b"], ["job", "b"]);
+    await tick();
+    const stream = FakeSource.instances[0];
+    stream.emit("ready");
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "b"] }, reread]]);
+    await settled();
+    invalidate.mockClear();
+    stream.changed(["job:a"]);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread]]);
+    await settled();
+    invalidate.mockClear();
+    stream.onerror?.();
+    stream.emit("ready");
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread], [{ queryKey: ["job", "b"] }, reread]]);
+  });
+
+  it("re-reads a subscription that asks for no catch-up once a later ready hears a subject an earlier one left out", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"], undefined, false);
+    await tick();
+    FakeSource.instances[0].emit("ready", JSON.stringify([]));
+    live.add(["job:b"], ["job", "b"], undefined, false);
+    await tick();
+    FakeSource.instances[1].emit("ready", JSON.stringify(["job:a", "job:b"]));
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread]]);
+  });
+
+  it("re-reads a subscription that asks for no catch-up when its query's read began before it subscribed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const live = new LiveEvents(client, "/live");
+    try {
+      live.add(["user:me"], ["user"]);
+      await client.fetchQuery({ queryKey: ["job", "a"], queryFn: () => "read before the panel subscribed" });
+      vi.setSystemTime(Date.now() + 1000);
+      live.add(["job:a"], ["job", "a"], undefined, false);
+      await tick();
+      invalidate.mockClear();
+      FakeSource.instances.at(-1)!.emit("ready");
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "a"] }, reread);
+    } finally {
+      live.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds a hidden tab's ready re-read until it is shown, still skipping a subscription that asks for none", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"], undefined, false);
+    live.add(["job:b"], ["job", "b"]);
+    await tick();
+    live.setHidden(true);
+    FakeSource.instances[0].emit("ready");
+    expect(invalidate).not.toHaveBeenCalled();
+    live.setHidden(false);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "b"] }, reread]]);
+  });
+
   it("re-reads a subject that left the stream and came back, whichever stream was open meanwhile", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {

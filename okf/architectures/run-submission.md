@@ -4190,7 +4190,9 @@ trial, since membership shows that the group finished and was fully graded; a wi
 answers 409, as an ungraded one does; the group's own submitter still finds it in the cohort.
 An expanded replica row
 whose REST re-read fails drops the earlier read and shows the error, so an old visibility
-marker no longer keeps lineage on screen.
+marker no longer keeps lineage on screen. An expanded replica row whose Zero row says
+nothing is running reads its detail, cohort, lineage and retry state once, with no re-read at
+the live stream's `ready`; their frames still re-read them (`live-events.md`).
 `CALCULATION_VERSION` 6 refills the existing rows, so a withheld row stored before the badges
 were withheld loses them; a stored row without the marker fails
 closed in the web reader while the worker recalculates it. Direct task-share, benchmark-share

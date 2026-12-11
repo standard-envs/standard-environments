@@ -318,8 +318,12 @@ function GroupRow({
     null,
   ]);
   const [lineagePageIndex, setLineagePageIndex] = useState(0);
+  // A replica row with nothing running skips its panel's ready re-read; a frame still re-reads it.
+  // Review note: a change committed between the panel's first reads and the stream's ready then waits
+  // for the group's next frame; the STA-757 ruling (2026-12-11) accepted that window to read once.
+  const catchUp = !listed.summaryFacts || listed.summaryFacts.hasNonterminalChild;
   // A row from the replica carries no children, so an expanded one reads them over REST.
-  const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined);
+  const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined, catchUp);
   // Review finding (cached detail shown while refetching) shown invalid: those bytes came from
   // a read authorized when it arrived, and the refetch replaces them with the withheld read.
   /** The last detail read, or undefined once a re-read fails, so an old visibility marker is not trusted. */
@@ -343,18 +347,20 @@ function GroupRow({
     : null;
   /** A cohort exists once every trial of a fingerprinted group is graded; both the fetch and the box read it. */
   const showCohort = group.trialDataVisible && !hasNonterminalChild && group.comparisonFingerprint != null;
-  const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort);
+  const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort, catchUp);
   const lineage = useRunGroupLineage(
     devUserId,
     group.groupId,
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
     expanded && lineageVisible,
+    catchUp,
   );
   // Retry state describes owner/operator actions; shared evidence uses lineage.
   const retryState = useRunGroupRetryState(
     devUserId,
     group.groupId,
     expanded && mayControl,
+    catchUp,
   );
   const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;
   /** Work Pause or Cancel can still stop: a live child, or a failure the scheduler may retry. */

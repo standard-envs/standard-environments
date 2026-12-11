@@ -1012,6 +1012,15 @@ that gap. When a stream sends `ready`, every subscription whose subject that str
 hears re-reads once; "hears" means the subjects the `ready` frame lists as kept, so one the
 server refused on an earlier stream and accepts now re-reads too. When a subscription joins a stream that already hears its subject, it
 re-reads only if a frame for that subject arrived after its query's read began.
+A subscription can ask for no catch-up (`catchUp` false on `useLiveSubjects` or
+`LiveEvents.add`). A newly ready stream then re-reads it only for a subject an earlier `ready`
+left out, or when its query's read began before it subscribed, as a cached read does when a panel
+reopens. Frames, a drop, `resync` and failed-read retries treat it like any other subscription.
+`RunGroupsTable` asks for this on an expanded row whose Zero row says nothing is running, so the
+panel reads its detail, cohort, lineage and retry state once on expand. A change committed
+between those reads and the stream's `ready` (the stream took 0.26 to 0.77 s to open on dev,
+2026-12-11) waits for that group's next frame. Running rows, REST-listed rows and a linked group shown off
+the page keep the catch-up, so their panels still read twice on expand.
 
 `web/eslint.config.mjs` refuses a `refetchInterval` that is not `false`, any `setInterval`, a
 sleep inside a loop, and a refetch inside a loop, outside tests. Three lines carry a reasoned
