@@ -5,3 +5,10 @@
   status: pass
   method: "Reread Stage 5 curation and retry behavior against harbor_dataset_curate.py, the API CLI entry point and the orchestrator candidate build. Traced per-device ctime capture, cache reload and re-stage of legacy rows. The production SMB mount was unavailable."
   details: "Documented the strict same-device cache recording rule and the initial staging pass for legacy rows."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-763-curation-digest-verification"
+  at: "2026-12-11T04:03:56.395067Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dataset loading and curation references and compared the Stage 5 change against the dataset worker and workflow summary. The rest of this note and Temporal implementation were not reread."
+  details: "The dependency describes the curation cache and its legacy refresh. The workflow contract described here is unchanged."
