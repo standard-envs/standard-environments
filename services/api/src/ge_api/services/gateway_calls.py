@@ -17,7 +17,9 @@ from ge_api.schemas import GatewayCallSessionRead
 GatewayCallKeyKind = Literal["se", "job"]
 GatewayCallStatus = Literal["success", "failure", "client_disconnected"]
 GatewayCallOrder = Literal["asc", "desc"]
-SessionCursor = tuple[datetime, str | None, str | None, str | None, str | None]
+SessionCursor = tuple[
+    datetime, datetime, str | None, str | None, str | None, str | None
+]
 _CURSOR_VERSION = 1
 _METRIC_SUMS = (
     "prompt_tokens",
@@ -116,21 +118,42 @@ def encode_session_cursor(
     session_id: str | None,
     job_id: str | None = None,
     trial_id: str | None = None,
+    *,
+    snapshot_at: datetime | None = None,
 ) -> str:
-    """Encode a grouped-session boundary preserving NULL vs empty keys."""
+    """Encode a snapshot-pinned grouped-session boundary preserving NULL keys."""
+    snap = _utc(snapshot_at or last_created_at).isoformat()
     t = _utc(last_created_at).isoformat()
     return _encode_cursor(
-        v=_CURSOR_VERSION, t=t, p=se_key_prefix, s=session_id, j=job_id, r=trial_id
+        v=_CURSOR_VERSION,
+        a=snap,
+        t=t,
+        p=se_key_prefix,
+        s=session_id,
+        j=job_id,
+        r=trial_id,
     )
 
 
 def decode_session_cursor(token: str) -> SessionCursor:
-    """Decode and validate a grouped-session pagination cursor."""
-    data, last_created_at = _decode_cursor(token, {"v", "t", "p", "s", "j", "r"})
+    """Decode and validate a snapshot-pinned grouped-session pagination cursor."""
+    data, last_created_at = _decode_cursor(token, {"v", "a", "t", "p", "s", "j", "r"})
+    raw_snap = data["a"]
+    if not isinstance(raw_snap, str):
+        raise InvalidGatewayCallCursor("invalid session cursor snapshot")
+    try:
+        parsed_snap = datetime.fromisoformat(raw_snap)
+    except ValueError as exc:
+        raise InvalidGatewayCallCursor("invalid session cursor snapshot") from exc
+    if parsed_snap.tzinfo is None:
+        raise InvalidGatewayCallCursor("session snapshot must include a timezone")
+    snapshot_at = parsed_snap.astimezone(UTC)
+    if last_created_at > snapshot_at:
+        raise InvalidGatewayCallCursor("session cursor exceeds snapshot bound")
     vals = (data["p"], data["s"], data["j"], data["r"])
     if any(v is not None and not isinstance(v, str) for v in vals):
         raise InvalidGatewayCallCursor("invalid session cursor key")
-    return last_created_at, vals[0], vals[1], vals[2], vals[3]
+    return snapshot_at, last_created_at, vals[0], vals[1], vals[2], vals[3]
 
 
 def _deletion_predicate(
@@ -263,7 +286,8 @@ def build_sessions_query(
         if val is not None:
             stmt = stmt.where(col == val)
     if after is not None:
-        cur_time, *cur_keys = after
+        snapshot_at, cur_time, *cur_keys = after
+        stmt = stmt.where(rec.created_at <= _utc(snapshot_at))
         vals: list[Any] = [_utc(cur_time)]
         for k in cur_keys:
             vals.extend((k is not None, k or ""))
@@ -302,6 +326,9 @@ async def list_gateway_call_sessions(
         for r in (raw_rows[:limit] if has_more else raw_rows)
     ]
     last = items[-1] if has_more and items else None
+    snapshot_at = (
+        after[0] if after is not None else (items[0].last_created_at if items else None)
+    )
     next_cursor = (
         encode_session_cursor(
             last.last_created_at,
@@ -309,6 +336,7 @@ async def list_gateway_call_sessions(
             last.session,
             last.job_id,
             last.trial_id,
+            snapshot_at=snapshot_at,
         )
         if last
         else None

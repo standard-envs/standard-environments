@@ -539,9 +539,25 @@ def test_session_cursor_handles_null_prefix_session_and_job_buckets() -> None:
         (None, None, None, None),
         ("aabbccddeeff", "", None, None),
     ]
+    snap = T0 + timedelta(seconds=30)
     for prefix, sess, job_id, trial_id in cases:
-        token = svc.encode_session_cursor(T0, prefix, sess, job_id, trial_id)
-        assert svc.decode_session_cursor(token) == (T0, prefix, sess, job_id, trial_id)
+        token = svc.encode_session_cursor(
+            T0, prefix, sess, job_id, trial_id, snapshot_at=snap
+        )
+        assert svc.decode_session_cursor(token) == (
+            snap,
+            T0,
+            prefix,
+            sess,
+            job_id,
+            trial_id,
+        )
+
+    bad_snap = svc.encode_session_cursor(
+        T0 + timedelta(seconds=10), "aaa", "s1", snapshot_at=T0
+    )
+    with pytest.raises(svc.InvalidGatewayCallCursor):
+        svc.decode_session_cursor(bad_snap)
 
     record_token = svc.encode_record_cursor(T0, "obj-1", order="desc")
     with pytest.raises(svc.InvalidGatewayCallCursor):
@@ -554,15 +570,158 @@ def test_session_cursor_handles_null_prefix_session_and_job_buckets() -> None:
         OWNER.user_id,
         se_key_prefix=None,
         key_kind="job",
-        after=(T0, None, None, "job-a", "trial-1"),
+        after=(snap, T0, None, None, "job-a", "trial-1"),
         limit=10,
     )
     sql, params = _compile(stmt)
+    assert "gateway_call_records.created_at <=" in sql
+    assert snap in params.values()
     assert "HAVING (" in sql
     assert "coalesce(gateway_call_records.se_key_prefix" in sql
     assert "coalesce(gateway_call_records.session" in sql
     assert "job-a" in params.values()
     assert "trial-1" in params.values()
+
+
+def _eval_sessions_query(
+    stmt: sa.Select[Any], rows: list[GatewayCallRecord]
+) -> list[SimpleNamespace]:
+    """Evaluate production `build_sessions_query` WHERE/GROUP BY/HAVING/ORDER/LIMIT."""
+    filtered = [
+        r for r in rows if all(_eval_expr(c, r) is True for c in stmt._where_criteria)
+    ]
+    buckets: dict[
+        tuple[str | None, str | None, str | None, str | None], list[GatewayCallRecord]
+    ] = {}
+    for r in filtered:
+        key = (
+            r.se_key_prefix,
+            r.session,
+            r.job_id if r.session is None else None,
+            r.trial_id if r.session is None else None,
+        )
+        buckets.setdefault(key, []).append(r)
+
+    def _agg_sort_key(item: SimpleNamespace) -> tuple[Any, ...]:
+        """Match production NULL-safe DESC group sort tuple."""
+        keys = (item.se_key_prefix, item.session, item.job_id, item.trial_id)
+        return (
+            item.last_created_at,
+            *(v for k in keys for v in (k is not None, k or "")),
+        )
+
+    having_bound: tuple[Any, ...] | None = None
+    for clause in stmt._having_criteria:
+        if isinstance(clause, elements.BinaryExpression) and isinstance(
+            clause.right, elements.Tuple
+        ):
+            having_bound = tuple(
+                c.value
+                for c in clause.right.clauses
+                if isinstance(c, elements.BindParameter)
+            )
+
+    grouped: list[SimpleNamespace] = []
+    for (prefix, sess, job_id, trial_id), grp in buckets.items():
+        item = SimpleNamespace(
+            se_key_prefix=prefix,
+            session=sess,
+            job_id=job_id,
+            trial_id=trial_id,
+            call_count=len(grp),
+            prompt_tokens=sum(
+                r.prompt_tokens for r in grp if r.prompt_tokens is not None
+            )
+            if any(r.prompt_tokens is not None for r in grp)
+            else None,
+            completion_tokens=sum(
+                r.completion_tokens for r in grp if r.completion_tokens is not None
+            )
+            if any(r.completion_tokens is not None for r in grp)
+            else None,
+            cache_read_tokens=None,
+            cache_write_tokens=None,
+            cost_usd=sum(
+                (r.cost_usd for r in grp if r.cost_usd is not None), Decimal(0)
+            )
+            if any(r.cost_usd is not None for r in grp)
+            else None,
+            started_at=min(r.started_at for r in grp if r.started_at is not None),
+            ended_at=max(r.ended_at for r in grp if r.ended_at is not None),
+            last_created_at=max(r.created_at for r in grp),
+        )
+        if having_bound is None or _agg_sort_key(item) < having_bound:
+            grouped.append(item)
+
+    grouped.sort(key=_agg_sort_key, reverse=True)
+    limit = stmt._limit_clause
+    if isinstance(limit, elements.BindParameter) and isinstance(limit.value, int):
+        grouped = grouped[: limit.value]
+    return grouped
+
+
+@pytest.mark.anyio
+async def test_sessions_cursor_pins_snapshot_when_new_calls_arrive() -> None:
+    """New calls arriving for an unreturned session between pages do not skip it."""
+    sess_c = _record(
+        "obj-c1",
+        call_id="c1",
+        session="sess-c",
+        created_at=T0 + timedelta(seconds=5),
+    )
+    sess_b_old = _record(
+        "obj-b1",
+        call_id="b1",
+        session="sess-b",
+        created_at=T0 + timedelta(seconds=10),
+    )
+    sess_a = _record(
+        "obj-a1",
+        call_id="a1",
+        session="sess-a",
+        created_at=T0 + timedelta(seconds=20),
+    )
+    corpus = [sess_c, sess_b_old, sess_a]
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = None
+
+    async def execute(stmt: Any, *_args: Any, **_kwargs: Any) -> MagicMock:
+        """Execute production build_sessions_query against live *corpus*."""
+        result = MagicMock()
+        result.all.return_value = _eval_sessions_query(stmt, corpus)
+        return result
+
+    session.execute.side_effect = execute
+
+    page1, cur1 = await svc.list_gateway_call_sessions(
+        cast(AsyncSession, session), OWNER.user_id, limit=1
+    )
+    assert [i.session for i in page1] == ["sess-a"]
+    assert cur1 is not None
+
+    # A new call lands in unreturned sess-b AFTER page 1 was read.
+    corpus.append(
+        _record(
+            "obj-b2",
+            call_id="b2",
+            session="sess-b",
+            created_at=T0 + timedelta(seconds=30),
+        )
+    )
+    page2, cur2 = await svc.list_gateway_call_sessions(
+        cast(AsyncSession, session), OWNER.user_id, cursor=cur1, limit=1
+    )
+    assert [i.session for i in page2] == ["sess-b"]
+    assert page2[0].last_created_at == sess_b_old.created_at
+    assert cur2 is not None
+    # Page 2's cursor preserves Page 1's snapshot_at, not Page 2's last_created_at.
+    assert svc.decode_session_cursor(cur2)[0] == sess_a.created_at
+
+    page3, cur3 = await svc.list_gateway_call_sessions(
+        cast(AsyncSession, session), OWNER.user_id, cursor=cur2, limit=1
+    )
+    assert [i.session for i in page3] == ["sess-c"]
+    assert cur3 is None
 
 
 @pytest.mark.anyio
@@ -678,6 +837,7 @@ async def test_sessions_pagination_boundary_and_invalid_cursor() -> None:
     assert page.items[0].trial_id == "trial-1"
     assert page.next_cursor is not None
     assert svc.decode_session_cursor(page.next_cursor) == (
+        row1.last_created_at,
         row1.last_created_at,
         None,
         None,
