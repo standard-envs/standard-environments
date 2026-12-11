@@ -125,8 +125,9 @@ def test_refusal_cleanup(traces, mode, monkeypatch):
         original = _traces.Scrubber.__call__
 
         def mutate(scrubber, text):
-            """Change the file while its masked snapshot is being staged."""
-            next(iter(traces.values())).write_text("changed")
+            """Grow the file on each call so its size differs on any clock tick."""
+            with next(iter(traces.values())).open("a") as handle:
+                handle.write("x")
             return original(scrubber, text)
 
         monkeypatch.setattr(_traces.Scrubber, "__call__", mutate)
