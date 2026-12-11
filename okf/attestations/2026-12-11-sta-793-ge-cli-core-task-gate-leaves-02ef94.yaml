@@ -1,0 +1,189 @@
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:04.842404Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed citations (resource, sources and, in task-toml.md, the sentence naming the module that renders task.toml) against packages/ge-cli-core/src/ge_cli_core/harbor/scaffold.py, moved by git mv with only its two ge_core imports repointed (harbor.pin, task_instruction, TaskPath): it still builds task.toml (build_task_scaffold, write_task_scaffold:306), and se task init still calls both (cli/src/ge_cli/main.py:36). test_task_scaffold.py and test_cli_task_scaffold.py are in the selected tests. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-793): scaffold.py moved unchanged from ge_core/harbor/ to ge_cli_core/harbor/; the citations name the new path.\nRetraction: Retracted: the method miscounted scaffold.py's repointed imports (it listed harbor.pin, which STA-786 had already moved); replaced by the next record.\nRetraction of a wording error only."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:04.842404Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed citations (resource, sources and, in task-toml.md, the sentence naming the module that renders task.toml) against packages/ge-cli-core/src/ge_cli_core/harbor/scaffold.py, moved by git mv with only its two ge_core imports repointed (harbor.pin, task_instruction, TaskPath): it still builds task.toml (build_task_scaffold, write_task_scaffold:306), and se task init still calls both (cli/src/ge_cli/main.py:36). test_task_scaffold.py and test_cli_task_scaffold.py are in the selected tests. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-793): scaffold.py moved unchanged from ge_core/harbor/ to ge_cli_core/harbor/; the citations name the new path.\nRetraction: Retracted: the method miscounted scaffold.py's repointed imports (it listed harbor.pin, which STA-786 had already moved); replaced by the next record.\nRetraction of a wording error only."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:06.940040Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence naming the confined local reader against packages/ge-cli-core/src/ge_cli_core/harbor/safe_read.py, moved by git mv with only its TaskPath import repointed: ConfinedReadRefusedError (:29) and the O_NOFOLLOW parent walk are unchanged, and attempt_outcome, verifier_details, reward_errors, regrade_policy, retained_agent_metadata, batch_evidence, gcp_batch/usage and the CLI (_gate, _harbor, _gateway_smoke) import it from ge_cli_core.harbor.safe_read. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-793): safe_read.py moved unchanged from ge_core/harbor/ to ge_cli_core/harbor/; the citation names the new module."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:06.940040Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence naming the confined local reader against packages/ge-cli-core/src/ge_cli_core/harbor/safe_read.py, moved by git mv with only its TaskPath import repointed: ConfinedReadRefusedError (:29) and the O_NOFOLLOW parent walk are unchanged, and attempt_outcome, verifier_details, reward_errors, regrade_policy, retained_agent_metadata, batch_evidence, gcp_batch/usage and the CLI (_gate, _harbor, _gateway_smoke) import it from ge_cli_core.harbor.safe_read. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-793): safe_read.py moved unchanged from ge_core/harbor/ to ge_cli_core/harbor/; the citation names the new module."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:09.028505Z"
+  kind: reread
+  status: pass
+  method: "Read the conversion-index row naming the step-ordering module against packages/ge-cli-core/src/ge_cli_core/harbor/task_instruction.py, moved by git mv with only its TaskPath import repointed; taxonomy_evidence.py and live/publisher.py still import it, now from ge_cli_core.harbor.task_instruction. test_task_instruction.py is in the selected tests. The rest of the note was not re-read."
+  details: "ge-cli-core (STA-793): task_instruction.py moved unchanged from ge_core/harbor/ to ge_cli_core/harbor/; the citation names the new module."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:11.128164Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Status line, the STA-793 second-slice bullets and D1 against the diff: ge_cli_core/task_path.py (TaskPath moved verbatim) re-exported by task_tree.py, which keeps ManifestPath.full_match (task_tree.py:389-391, Python 3.13); ge_cli_core/gate.py (models/task.py:260-484 moved verbatim) with nine X as X re-exports in models/task.py and ValidityGateResult left there; the five git mv modules; test_boundary.py's 13 modules. Measured: export_openapi.py --check up to date, 12 custom-agent hashes identical before and after (no closure path names a moved file)."
+  details: "ge-cli-core (STA-793): adds the second-slice decision (task_path and gate leaves, five harbor modules), names STA-793 in Status, and drops those from D1's still-to-move list."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:29.739367Z"
+  kind: reread
+  status: pass
+  method: "Read the changed citations (resource, sources and, in task-toml.md, the sentence naming the module that renders task.toml) against packages/ge-cli-core/src/ge_cli_core/harbor/scaffold.py, moved by git mv with only its two ge_core imports repointed (task_instruction and TaskPath): it still builds task.toml (build_task_scaffold, write_task_scaffold:306), and se task init still calls both (cli/src/ge_cli/main.py:36). The rest of each note was not re-read."
+  details: "ge-cli-core (STA-793): scaffold.py moved unchanged from ge_core/harbor/ to ge_cli_core/harbor/; the citations name the new path."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:29.739367Z"
+  kind: reread
+  status: pass
+  method: "Read the changed citations (resource, sources and, in task-toml.md, the sentence naming the module that renders task.toml) against packages/ge-cli-core/src/ge_cli_core/harbor/scaffold.py, moved by git mv with only its two ge_core imports repointed (task_instruction and TaskPath): it still builds task.toml (build_task_scaffold, write_task_scaffold:306), and se task init still calls both (cli/src/ge_cli/main.py:36). The rest of each note was not re-read."
+  details: "ge-cli-core (STA-793): scaffold.py moved unchanged from ge_core/harbor/ to ge_cli_core/harbor/; the citations name the new path."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:40.978709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source each cites changed only import lines (and two comments naming the module), from ge_core.harbor.{safe_read,reward_errors,task_instruction,scaffold,errors} to ge_cli_core.harbor.*. Searched each body for those module names and for ge_core.task_tree TaskPath and ge_core.models.task gate names: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the cited sources import the five moved harbor modules from ge_cli_core."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:43.096688Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md, which it depends on, changed one citation from ge_core.harbor.task_instruction to ge_cli_core.harbor.task_instruction. Searched the body for task_instruction: no hits. The body was not otherwise re-read."
+  details: "Attestation only: no note text changes."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:45.196054Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because images/verifier/README.md changed the module it cites for DEFAULT_VERIFIER_IMAGE from ge_core.harbor.scaffold to ge_cli_core.harbor.scaffold; the tag (ge-verifier:0.4.7) did not change. Searched each body for DEFAULT_VERIFIER_IMAGE and harbor.scaffold: they appear only in earlier stamps. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:16:45.196054Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because images/verifier/README.md changed the module it cites for DEFAULT_VERIFIER_IMAGE from ge_core.harbor.scaffold to ge_cli_core.harbor.scaffold; the tag (ge-verifier:0.4.7) did not change. Searched each body for DEFAULT_VERIFIER_IMAGE and harbor.scaffold: they appear only in earlier stamps. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes."
