@@ -124,3 +124,10 @@
   status: unknown
   method: "Dependency-only: Named because harbor_roster.py is in its sources: searched the note for 'while loading', 'ImportError', 'error', 'degraded' and 'discovery'; it states nothing about the class-load failure text, whose wording did not change (only lifted into class_load_failure). Not re-read."
   details: "harbor_roster.py: discovery's class-load failure message moved into class_load_failure, same text."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-11T07:11:22.256710Z"
+  kind: reread
+  status: pass
+  method: "Re-read the views and page_load paragraph's unbrowsable-view clause against source.tsx (browsable, the tree query's key and enabled, the unavailable status line) and the new source.test.tsx case that flips the catalog reason on an open page; the rest of the note was not re-read in this round."
+  details: "PR #3822 review round: the tree query is keyed on browsable, so a view a live catalog change makes unbrowsable shows no tree, links or file it cached earlier."

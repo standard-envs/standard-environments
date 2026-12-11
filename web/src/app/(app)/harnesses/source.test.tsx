@@ -115,7 +115,29 @@ it.each([
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("stays on Original source when neither view can be browsed", /** With no browsable adapter there is nothing better to open. */ async () => {
+it.each([
+  ["original", "originalUnavailable", NO_ORIGINAL, "Download harness source"],
+  ["adapter", "adapterUnavailable", NO_ADAPTER, "Download adapter source"],
+] as const)("drops the %s tree it showed once the catalog says that view can't be browsed", /** A live catalog change hides the cached tree, its links and its file. */ async (view, field, reason, download) => {
+  const fetch = vi.fn(/** Serve one GitHub tree and its file. */ async (url: string) => url.includes("/tree")
+    ? Response.json({ kind: "github", repository: "https://github.com/example/source", revision: "a".repeat(40), paths: ["src/main.py"], sizes: { "src/main.py": 10 }, entrypoints: ["src/main.py"], view })
+    : new Response("print(42)\n"));
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The same page and query cache, rendered again after the catalog row changes. */
+  const page = () => <QueryClientProvider client={client}><HarnessSource name="test" initialView={view} /></QueryClientProvider>;
+  const { container, rerender } = render(page());
+  await screen.findByText("print", { selector: "span.hljs-built_in" });
+  const requests = fetch.mock.calls.length;
+  catalog[field] = reason;
+  rerender(page());
+  expect(await screen.findByText(reason)).toHaveClass("text-muted");
+  expect(container.querySelector("code.harness-code")).toBeNull();
+  for (const name of [download, "Raw / download", "Upstream ↗"]) expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledTimes(requests);
+});
+
+it("stays on Original source when neither view can be browsed",/** With no browsable adapter there is nothing better to open. */ async () => {
   catalog.originalUnavailable = NO_ORIGINAL;
   catalog.adapterUnavailable = NO_ADAPTER;
   vi.stubGlobal("fetch", vi.fn());

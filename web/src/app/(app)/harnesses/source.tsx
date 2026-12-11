@@ -65,9 +65,11 @@ export function HarnessSource({
   const external = !privateVersion && view === "original"
     ? safeHttpsUrl(harness?.upstreamUrl, ["github.com"]) : null;
   // The catalog's reason a view has no source here: shown as status, with no request that would fail.
-  const unavailable = privateVersion || external ? null
-    : (view === "original" ? harness?.originalUnavailable : harness?.adapterUnavailable) ?? null;
+  const reason = view === "original" ? harness?.originalUnavailable : harness?.adapterUnavailable;
+  const unavailable = privateVersion || external ? null : reason ?? null;
+  const browsable = !external && !unavailable;
   const tree = useQuery({
+    // Keyed on browsable so a view the live catalog stops browsing leaves the tree it cached behind.
     queryKey: [
       "harness-source",
       identity.userId,
@@ -75,13 +77,14 @@ export function HarnessSource({
       view,
       refresh,
       initialRevision,
+      browsable,
     ],
     queryFn: /** Load the selected source tree with request cancellation. */ ({ signal }) =>
       harnessRequest(
         `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(initialRevision && !refresh && view === (initialView ?? defaultView) ? { revision: initialRevision } : {}) })}`,
         harnessTreeSchema, { signal },
       ),
-    enabled: (privateVersion || !catalog.isPending) && !external && !unavailable,
+    enabled: (privateVersion || !catalog.isPending) && browsable,
     retry: false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
@@ -222,7 +225,7 @@ export function HarnessSource({
                 {tab === "original" ? "Original source" : "Harbor adapter"}
               </button>
             ))}
-            {!external && !unavailable && <button
+            {browsable && <button
               className="ml-auto text-sm text-muted"
               onClick={/** Fetch the latest upstream revision while retaining the comparison baseline. */ () => {
                 if (!refresh) {
@@ -265,7 +268,7 @@ export function HarnessSource({
           In-app source browsing currently supports GitHub repositories and installed packages. Use Upstream to browse this provider’s source.
         </p>}
         {unavailable && <p className="rounded-lg border border-border p-5 text-sm text-muted">{unavailable}</p>}
-        {tree.isPending && !external && !unavailable && <p className="text-muted">Reading source tree…</p>}
+        {tree.isPending && browsable && <p className="text-muted">Reading source tree…</p>}
         {tree.data && (
           <>
             <div className="flex flex-wrap justify-between gap-3 text-xs text-muted">
