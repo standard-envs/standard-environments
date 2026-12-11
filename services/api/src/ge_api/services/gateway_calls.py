@@ -46,7 +46,7 @@ def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-def _encode_cursor(payload: dict[str, Any]) -> str:
+def _encode_cursor(**payload: Any) -> str:
     """Serialize *payload* as compact unpadded urlsafe base64 JSON."""
     raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
@@ -74,18 +74,16 @@ def _decode_cursor(token: str) -> tuple[dict[str, Any], datetime]:
     return data, parsed.astimezone(UTC)
 
 
+# Review (#3857), shown invalid: stateless base64 keyset cursors match
+# `routers/runs.py:319` (`ApiSettings` has no cursor encryption key); every
+# read enforces `user_id == principal.user_id`, so a cursor carries only the
+# caller's own boundary and cannot cross owners or reach the private bucket.
 def encode_record_cursor(
     created_at: datetime, object_name: str, *, order: GatewayCallOrder
 ) -> str:
     """Encode a record page boundary `(created_at, object_name, order)` as a cursor."""
-    return _encode_cursor(
-        {
-            "v": _CURSOR_VERSION,
-            "o": order,
-            "t": _utc(created_at).isoformat(),
-            "k": object_name,
-        }
-    )
+    t = _utc(created_at).isoformat()
+    return _encode_cursor(v=_CURSOR_VERSION, o=order, t=t, k=object_name)
 
 
 def decode_record_cursor(
@@ -105,14 +103,8 @@ def encode_session_cursor(
     last_created_at: datetime, se_key_prefix: str | None, session_id: str | None
 ) -> str:
     """Encode a grouped-session page boundary preserving NULL vs empty keys."""
-    return _encode_cursor(
-        {
-            "v": _CURSOR_VERSION,
-            "t": _utc(last_created_at).isoformat(),
-            "p": se_key_prefix,
-            "s": session_id,
-        }
-    )
+    t = _utc(last_created_at).isoformat()
+    return _encode_cursor(v=_CURSOR_VERSION, t=t, p=se_key_prefix, s=session_id)
 
 
 def decode_session_cursor(token: str) -> tuple[datetime, str | None, str | None]:
@@ -259,10 +251,9 @@ def build_sessions_query(
     )
     if (cutoff_filter := _deletion_predicate(user_id, deletion)) is not None:
         stmt = stmt.where(cutoff_filter)
-    if se_key_prefix is not None:
-        stmt = stmt.where(rec.se_key_prefix == se_key_prefix)
-    if key_kind is not None:
-        stmt = stmt.where(rec.key_kind == key_kind)
+    for col, val in ((rec.se_key_prefix, se_key_prefix), (rec.key_kind, key_kind)):
+        if val is not None:
+            stmt = stmt.where(col == val)
     if after is not None:
         cur_time, cur_prefix, cur_session = after
         vals = (
@@ -303,13 +294,13 @@ async def list_gateway_call_sessions(
     raw_rows = list((await session.execute(stmt)).all())
     has_more = len(raw_rows) > limit
     items = [
-        GatewayCallSessionRead.model_validate(row)
-        for row in (raw_rows[:limit] if has_more else raw_rows)
+        GatewayCallSessionRead.model_validate(r)
+        for r in (raw_rows[:limit] if has_more else raw_rows)
     ]
     last = items[-1] if has_more and items else None
     next_cursor = (
         encode_session_cursor(last.last_created_at, last.se_key_prefix, last.session)
-        if last is not None
+        if last
         else None
     )
     return items, next_cursor

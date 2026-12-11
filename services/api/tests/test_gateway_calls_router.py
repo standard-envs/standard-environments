@@ -7,6 +7,7 @@ import argparse
 import base64
 import io
 import json
+import operator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from alembic.config import Config
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import elements, operators
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -210,54 +212,139 @@ async def test_deletion_cutoff_and_account_tombstone_in_queries() -> None:
     assert "gateway_call_records.object_created_at >" in sql_set
 
 
-def _is_visible(
-    record: GatewayCallRecord, user_id: str, deletion: GatewayCallDeletion | None
-) -> bool:
-    """Pure mirror of owner scoping and deletion-cutoff SQL visibility rules."""
-    if record.user_id != user_id:
+def _eval_expr(expr: Any, row: GatewayCallRecord) -> Any:
+    """Evaluate a production SQLAlchemy expression against *row* using SQL 3VL."""
+    if isinstance(expr, elements.False_):
         return False
-    if deletion is None or deletion.user_id != user_id:
+    if isinstance(expr, elements.True_):
         return True
-    if deletion.account_deleted:
-        return False
-    if record.object_created_at is None:
-        return not deletion.pending
-    return record.object_created_at > deletion.cutoff
+    if isinstance(expr, elements.BindParameter):
+        return expr.value
+    if isinstance(expr, elements.Null):
+        return None
+    if isinstance(expr, sa.Column):
+        return getattr(row, expr.name)
+    if isinstance(expr, elements.Tuple):
+        return tuple(_eval_expr(c, row) for c in expr.clauses)
+    if isinstance(expr, elements.BooleanClauseList):
+        vals = [_eval_expr(c, row) for c in expr.clauses]
+        if expr.operator is operators.or_:
+            return any(v is True for v in vals)
+        if expr.operator is operators.and_:
+            return all(v is True for v in vals)
+        raise AssertionError(f"unsupported boolean operator: {expr.operator}")
+    if isinstance(expr, elements.BinaryExpression):
+        left = _eval_expr(expr.left, row)
+        right = _eval_expr(expr.right, row)
+        if expr.operator is operators.is_:
+            return left is right
+        if expr.operator is operators.is_not:
+            return left is not right
+        if left is None or right is None:
+            return False
+        cmp_ops = {
+            operators.eq: operator.eq,
+            operators.gt: operator.gt,
+            operators.ge: operator.ge,
+            operators.lt: operator.lt,
+            operators.le: operator.le,
+        }
+        if expr.operator in cmp_ops:
+            return bool(cmp_ops[expr.operator](left, right))
+        raise AssertionError(f"unsupported binary operator: {expr.operator}")
+    raise AssertionError(f"unsupported SQLAlchemy clause: {type(expr).__name__}")
 
 
-def test_deletion_visibility_mirror_covers_cutoff_account_deleted_and_nulls() -> None:
-    """Pending cutoff, account deletion, and NULL object_created_at follow rules."""
+def _run_records_query(
+    stmt: sa.Select[tuple[GatewayCallRecord]], rows: list[GatewayCallRecord]
+) -> list[GatewayCallRecord]:
+    """Execute production `stmt` WHERE/ORDER BY/LIMIT clauses against fixture *rows*."""
+    matched = [
+        row
+        for row in rows
+        if all(_eval_expr(clause, row) is True for clause in stmt._where_criteria)
+    ]
+    for clause in reversed(stmt._order_by_clauses):
+        desc = isinstance(clause, elements.UnaryExpression) and (
+            clause.modifier is operators.desc_op
+        )
+        col: Any = (
+            clause.element if isinstance(clause, elements.UnaryExpression) else clause
+        )
+        matched.sort(key=lambda r: _eval_expr(col, r), reverse=desc)
+    limit = stmt._limit_clause
+    if isinstance(limit, elements.BindParameter) and isinstance(limit.value, int):
+        matched = matched[: limit.value]
+    return matched
+
+
+def _eval_session(
+    rows: list[GatewayCallRecord], *, deletion: GatewayCallDeletion | None = None
+) -> AsyncMock:
+    """Mock AsyncSession that runs production SQLAlchemy SELECTs over *rows*."""
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = deletion
+
+    async def execute(stmt: Any, *_args: Any, **_kwargs: Any) -> MagicMock:
+        """Evaluate *stmt* against *rows* using production clauses."""
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = _run_records_query(stmt, rows)
+        return result
+
+    session.execute.side_effect = execute
+    return session
+
+
+@pytest.mark.anyio
+async def test_production_deletion_predicates_cover_cutoff_tombstone_and_nulls() -> (
+    None
+):
+    """Production record predicates enforce deletion cutoff, NULLs, and ownership."""
     cutoff = T0 + timedelta(seconds=10)
-    before = _record("obj-before", object_created_at=cutoff - timedelta(seconds=1))
-    at_cutoff = _record("obj-at", object_created_at=cutoff)
-    after = _record("obj-after", object_created_at=cutoff + timedelta(seconds=1))
-    null_time = _record("obj-null", object_created_at=None)
+    before = _record(
+        "obj-before", call_id="before", object_created_at=cutoff - timedelta(seconds=1)
+    )
+    at_cutoff = _record("obj-at", call_id="at", object_created_at=cutoff)
+    after = _record(
+        "obj-after", call_id="after", object_created_at=cutoff + timedelta(seconds=1)
+    )
+    null_time = _record("obj-null", call_id="null", object_created_at=None)
     other_owner = _record(
         "obj-other",
+        call_id="other",
         user_id="other-user",
         object_created_at=cutoff + timedelta(seconds=5),
     )
+    corpus = [before, at_cutoff, after, null_time, other_owner]
 
-    assert _is_visible(before, OWNER.user_id, None) is True
-    assert _is_visible(other_owner, OWNER.user_id, None) is False
+    rows, _ = await svc.list_gateway_call_records(
+        cast(AsyncSession, _eval_session(corpus, deletion=None)), OWNER.user_id
+    )
+    assert {r.call_id for r in rows} == {"before", "at", "after", "null"}
 
-    pending_del = _deletion(cutoff=cutoff, pending=True, account_deleted=False)
-    assert _is_visible(before, OWNER.user_id, pending_del) is False
-    assert _is_visible(at_cutoff, OWNER.user_id, pending_del) is False
-    assert _is_visible(null_time, OWNER.user_id, pending_del) is False
-    assert _is_visible(after, OWNER.user_id, pending_del) is True
+    pending = _deletion(cutoff=cutoff, pending=True, account_deleted=False)
+    rows_pend, _ = await svc.list_gateway_call_records(
+        cast(AsyncSession, _eval_session(corpus, deletion=pending)), OWNER.user_id
+    )
+    assert [r.call_id for r in rows_pend] == ["after"]
 
-    settled_del = _deletion(cutoff=cutoff, pending=False, account_deleted=False)
-    assert _is_visible(at_cutoff, OWNER.user_id, settled_del) is False
-    assert _is_visible(null_time, OWNER.user_id, settled_del) is True
-    assert _is_visible(after, OWNER.user_id, settled_del) is True
+    settled = _deletion(cutoff=cutoff, pending=False, account_deleted=False)
+    rows_set, _ = await svc.list_gateway_call_records(
+        cast(AsyncSession, _eval_session(corpus, deletion=settled)), OWNER.user_id
+    )
+    assert {r.call_id for r in rows_set} == {"after", "null"}
 
-    tombstoned = _deletion(cutoff=cutoff, pending=False, account_deleted=True)
-    assert _is_visible(after, OWNER.user_id, tombstoned) is False
-    assert _is_visible(null_time, OWNER.user_id, tombstoned) is False
+    tombstone = _deletion(cutoff=cutoff, pending=False, account_deleted=True)
+    rows_tomb, _ = await svc.list_gateway_call_records(
+        cast(AsyncSession, _eval_session(corpus, deletion=tombstone)), OWNER.user_id
+    )
+    assert rows_tomb == []
 
-    other_user_del = _deletion(user_id="other-user", account_deleted=True)
-    assert _is_visible(before, OWNER.user_id, other_user_del) is True
+    other_del = _deletion(user_id="other-user", account_deleted=True)
+    rows_other_del = _run_records_query(
+        svc.build_records_query(OWNER.user_id, deletion=other_del), corpus
+    )
+    assert {r.call_id for r in rows_other_del} == {"before", "at", "after", "null"}
 
 
 def test_record_cursor_round_trip_and_strict_validation() -> None:
@@ -401,8 +488,9 @@ def test_build_records_query_filters_escaping_and_keyset_direction() -> None:
     )
 
 
-def test_keyset_order_handles_slow_finishing_call_tail_protocol() -> None:
-    """Ordering by (created_at, object_name) never misses a slow-finishing call."""
+@pytest.mark.anyio
+async def test_keyset_order_handles_slow_finishing_call_tail_protocol() -> None:
+    """Production keyset paging orders by (created_at, object_name) across pages."""
     slow_call = _record(
         "obj-slow",
         call_id="slow",
@@ -417,16 +505,20 @@ def test_keyset_order_handles_slow_finishing_call_tail_protocol() -> None:
     )
     tie_a = _record("obj-a", call_id="tie-a", created_at=T0 + timedelta(seconds=60))
     tie_b = _record("obj-b", call_id="tie-b", created_at=T0 + timedelta(seconds=60))
+    corpus = [slow_call, fast_call, tie_b, tie_a]
 
-    cursor = (fast_call.created_at, fast_call.object_name)
-    kept = [
-        row
-        for row in [slow_call, fast_call, tie_b, tie_a]
-        if _is_visible(row, OWNER.user_id, None)
-        and (row.created_at, row.object_name) > cursor
-    ]
-    kept.sort(key=lambda row: (row.created_at, row.object_name))
-    assert [row.call_id for row in kept] == ["tie-a", "tie-b", "slow"]
+    session = _eval_session(corpus)
+    page1, cur1 = await svc.list_gateway_call_records(
+        cast(AsyncSession, session), OWNER.user_id, order="asc", limit=2
+    )
+    assert [r.call_id for r in page1] == ["fast", "tie-a"]
+    assert cur1 is not None
+
+    page2, cur2 = await svc.list_gateway_call_records(
+        cast(AsyncSession, session), OWNER.user_id, order="asc", limit=2, cursor=cur1
+    )
+    assert [r.call_id for r in page2] == ["tie-b", "slow"]
+    assert cur2 is None
 
 
 def test_session_cursor_handles_null_prefix_and_null_session() -> None:
@@ -654,6 +746,8 @@ def test_migration_sql_emits_concurrent_index_and_statement_triggers() -> None:
     assert "(user_id, created_at, object_name)" in sql
     assert "AFTER INSERT ON gateway_call_records" in sql
     assert "REFERENCING NEW TABLE AS inserted" in sql
+    assert "AFTER UPDATE ON gateway_call_records" in sql
+    assert "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows" in sql
     assert "AFTER DELETE ON gateway_call_records" in sql
     assert "REFERENCING OLD TABLE AS deleted" in sql
     assert "FOR EACH STATEMENT" in sql
@@ -664,9 +758,13 @@ def test_migration_sql_emits_concurrent_index_and_statement_triggers() -> None:
     command.downgrade(config, "e4c81b9a2f07:d9a5b3f82c14", sql=True)
     down_sql = down_buf.getvalue()
     assert "DROP TRIGGER IF EXISTS live_change_gateway_call_records_delete" in down_sql
+    assert "DROP TRIGGER IF EXISTS live_change_gateway_call_records_update" in down_sql
     assert "DROP TRIGGER IF EXISTS live_change_gateway_call_records_insert" in down_sql
     assert (
         "DROP FUNCTION IF EXISTS live_change_gateway_call_records_delete()" in down_sql
+    )
+    assert (
+        "DROP FUNCTION IF EXISTS live_change_gateway_call_records_update()" in down_sql
     )
     assert (
         "DROP FUNCTION IF EXISTS live_change_gateway_call_records_insert()" in down_sql
