@@ -3557,6 +3557,208 @@ async def test_live_relay_masks_a_sign_in_rotated_mid_run(
         assert token not in joined
 
 
+async def test_live_scrub_notices_same_size_sign_in_rewrite_with_frozen_stat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live scrub notices a same-size in-place sign-in rewrite with frozen lstat."""
+    from ge_core import plugin_exec
+    from ge_core.live.plugin_role import RoleLiveConfig
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    store = _CreateOnlyBucket(tmp_path / "bucket")
+    found, skill = await _staged(storage)
+    order = _order(skill, CredentialKind.SIGNIN)
+    checked = False
+    real_lstat = Path.lstat
+
+    async def fake_run_role_process(
+        launch: list[str],
+        *,
+        stdout_path: Path,
+        stderr_path: Path,
+        timeout: float,
+        stop: Callable[[asyncio.subprocess.Process], Awaitable[None]],
+        live: RoleLiveConfig | None,
+    ) -> tuple[int, bool]:
+        """Exercise `_current_material` and `_live_scrub` with frozen lstat."""
+        nonlocal checked
+        assert live is not None
+        home = Path(launch[launch.index("--workdir") + 1])
+        auth = home / ".codex/auth.json"
+        assert len(REFRESHED.encode("utf-8")) == len(SIGNED_IN.encode("utf-8"))
+        frozen_stat = real_lstat(auth)
+
+        def frozen_lstat(self: Path) -> os.stat_result:
+            """Return unchanged stat identity for the sign-in file."""
+            return frozen_stat if self == auth else real_lstat(self)
+
+        monkeypatch.setattr(Path, "lstat", frozen_lstat)
+        initial_material = live.material()
+        assert "at-old" in initial_material and "rt-old" in initial_material
+        initial_scrubbed = live.scrub("initial at-old and rt-old")
+        assert "at-old" not in initial_scrubbed and "rt-old" not in initial_scrubbed
+
+        with auth.open("r+b") as handle:
+            handle.seek(0)
+            handle.write(REFRESHED.encode("utf-8"))
+
+        rotated_material = live.material()
+        assert "at-new" in rotated_material and "rt-new" in rotated_material
+        rotated_scrubbed = live.scrub("rotated at-new rt-new old at-old rt-old")
+        for token in ("at-old", "rt-old", "at-new", "rt-new"):
+            assert token not in rotated_scrubbed
+
+        stdout_path.write_text("", encoding="utf-8")
+        stderr_path.write_text("", encoding="utf-8")
+        checked = True
+        return 1, False
+
+    monkeypatch.setattr(plugin_exec, "run_role_process", fake_run_role_process)
+    await run_plugin(
+        order,
+        found=found,
+        storage=storage,
+        secret=SIGNED_IN,
+        work=tmp_path / "work",
+        binary=tmp_path / "codex",
+        launcher=tmp_path / "sandbox",
+        traces=store,
+    )
+    assert checked
+
+
+async def test_live_scrub_caches_unchanged_bytes_and_preserves_refusals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Content cache skips unchanged bytes and keeps missing/link/size refusals."""
+    from ge_core import plugin_exec
+    from ge_core.cli_listing import MAX_SIGNIN_BYTES
+    from ge_core.live.plugin_role import RoleLiveConfig
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    store = _CreateOnlyBucket(tmp_path / "bucket")
+    found, skill = await _staged(storage)
+    order = _order(skill, CredentialKind.SIGNIN)
+    checked = False
+    real_rotation_of = plugin_exec.rotation_of
+    rotation_calls: list[str] = []
+
+    def spy_rotation_of(row, seeded: str, after: str) -> str | None:  # noqa: ANN001
+        """Count every `rotation_of` invocation made by `_current_material`."""
+        rotation_calls.append(after)
+        return real_rotation_of(row, seeded, after)
+
+    monkeypatch.setattr(plugin_exec, "rotation_of", spy_rotation_of)
+
+    async def fake_run_role_process(
+        launch: list[str],
+        *,
+        stdout_path: Path,
+        stderr_path: Path,
+        timeout: float,
+        stop: Callable[[asyncio.subprocess.Process], Awaitable[None]],
+        live: RoleLiveConfig | None,
+    ) -> tuple[int, bool]:
+        """Verify cache hits and preserved refusal paths in `_current_material`."""
+        nonlocal checked
+        assert live is not None
+        home = Path(launch[launch.index("--workdir") + 1])
+        auth = home / ".codex/auth.json"
+
+        # Unchanged initial bytes derive once across repeated chunks.
+        assert live.material() == ("rt-old", "at-old")
+        assert live.material() == ("rt-old", "at-old")
+        assert len(rotation_calls) == 1
+
+        # Distinct rotated bytes derive once, then cache-hit.
+        auth.write_text(REFRESHED, encoding="utf-8")
+        material = live.material()
+        assert material == ("rt-old", "at-old", "rt-new", "at-new")
+        assert live.material() == material
+        assert len(rotation_calls) == 2
+
+        # Missing file retains accumulated tokens without re-deriving.
+        auth.unlink()
+        assert live.material() == material
+        assert len(rotation_calls) == 2
+
+        # Symlink outside HOME is refused without reading target.
+        outside = tmp_path / "outside-auth.json"
+        outside.write_text(
+            json.dumps(
+                {
+                    "tokens": {
+                        "refresh_token": "rt-lnk",
+                        "access_token": "at-lnk",
+                        "account_id": "a1",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        auth.symlink_to(outside)
+        assert live.material() == material
+        assert "rt-lnk" not in material and "at-lnk" not in material
+        assert len(rotation_calls) == 2
+        auth.unlink()
+
+        # Oversized file (> MAX_SIGNIN_BYTES) is refused without re-deriving.
+        oversized = json.dumps(
+            {
+                "tokens": {
+                    "refresh_token": "rt-big",
+                    "access_token": "at-big",
+                    "account_id": "a1",
+                },
+                "pad": "x" * MAX_SIGNIN_BYTES,
+            }
+        )
+        assert len(oversized.encode("utf-8")) > MAX_SIGNIN_BYTES
+        auth.write_text(oversized, encoding="utf-8")
+        assert live.material() == material
+        assert "rt-big" not in material and "at-big" not in material
+        assert len(rotation_calls) == 2
+
+        # Non-UTF-8 bytes return accumulated material and cache-hit on repeat.
+        auth.write_bytes(b"\xff\xfeinvalid")
+        assert live.material() == material
+        assert live.material() == material
+        assert len(rotation_calls) == 2
+
+        # A subsequent valid rotation is still detected and masked.
+        final_auth = json.dumps(
+            {
+                "tokens": {
+                    "refresh_token": "rt-fin",
+                    "access_token": "at-fin",
+                    "account_id": "a1",
+                }
+            }
+        )
+        auth.write_text(final_auth, encoding="utf-8")
+        final_material = live.material()
+        assert "rt-fin" in final_material and "at-fin" in final_material
+        assert len(rotation_calls) == 3
+
+        stdout_path.write_text("", encoding="utf-8")
+        stderr_path.write_text("", encoding="utf-8")
+        checked = True
+        return 1, False
+
+    monkeypatch.setattr(plugin_exec, "run_role_process", fake_run_role_process)
+    await run_plugin(
+        order,
+        found=found,
+        storage=storage,
+        secret=SIGNED_IN,
+        work=tmp_path / "work",
+        binary=tmp_path / "codex",
+        launcher=tmp_path / "sandbox",
+        traces=store,
+    )
+    assert checked
+
+
 async def test_live_relay_setup_failure_still_runs_the_role(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

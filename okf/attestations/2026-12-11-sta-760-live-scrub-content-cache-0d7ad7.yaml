@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "gemini/sta-760-live-scrub-content-cache"
+  at: "2026-12-11T03:15:09.318916Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Roles live-streaming sentence against packages/ge-core/src/ge_core/plugin_exec.py:1872-1910, cli_listing.py:73,687-711, pinned_clis.py:778-841, and the new frozen-stat and refusal/cache tests in packages/ge-core/tests/test_plugin_exec.py. Untouched sections of this note were not re-read."
+  details: "STA-760: documented that plugin_exec._current_material caches live sign-in scrub material on raw sign-in file bytes (via read_plain_bytes up to MAX_SIGNIN_BYTES and rotation_of) rather than lstat metadata."
