@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary"
-description: "se --help imports no package ge-cli-core alone lacks, such as Harbor or GCP, and se registry and se okf are offered only where their packages are installed; ge-cli depends on ge-cli-core and no longer on ge-core; the distributions are prepared for PyPI using recommendations still open on STA-296."
+description: "se depends on ge-cli-core without Harbor or GCP. The two distributions build together and publish to TestPyPI and then to PyPI through Trusted Publishing on a CLI release tag."
 resource: "cli/src/ge_cli/main.py"
 tags:
   - adr
@@ -34,8 +34,11 @@ sources:
   - "packages/ge-cli-core/src/ge_cli_core/models/credential.py"
   - "packages/ge-cli-core/src/ge_cli_core/gateway_protocol.py"
   - "packages/ge-core/src/ge_core/harbor/langgraph_project.py"
+  - ".github/workflows/pypi-publish.yml"
+  - "images/batch-runner/build-backends/hatchling.txt"
 related:
   - "okf/architectures/harbor-harness-matrix.md"
+  - "okf/runbooks/cli-pypi-release.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-296"
   - "https://linear.app/standard-environments/issue/STA-769"
@@ -48,13 +51,14 @@ links:
   - "https://linear.app/standard-environments/issue/STA-785"
   - "https://linear.app/standard-environments/issue/STA-802"
   - "https://linear.app/standard-environments/issue/STA-789"
+  - "https://linear.app/standard-environments/issue/STA-790"
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
 
 ## Status
 
-Accepted for the import boundary only, agreed on
+The import boundary was agreed on
 [STA-296](https://linear.app/standard-environments/issue/STA-296) (the 2026-12-04 plan) and built
 in [STA-778](https://linear.app/standard-environments/issue/STA-778). The first `ge-cli-core`
 slice is built in [STA-786](https://linear.app/standard-environments/issue/STA-786), the second
@@ -64,7 +68,8 @@ moved in [STA-788](https://linear.app/standard-environments/issue/STA-788), and 
 to `ge-cli-core` alone is [STA-802](https://linear.app/standard-environments/issue/STA-802). These moves
 follow the D1 recommendation. [STA-784](https://linear.app/standard-environments/issue/STA-784)
 adds `se trace` as a base group under that boundary. STA-789 prepares the distribution metadata
-on the D2–D5 recommendations; those decisions and publishing remain open on STA-296.
+on the D2–D5 recommendations, and STA-790 adds the publishing workflow. The remaining
+decisions, publisher setup and first release are tracked on STA-296.
 
 ## Context
 
@@ -200,6 +205,19 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   retaining source comments; D5 recommends the metadata invariant test. The D2 recommendation
   is an optional Harbor extra once the upstream release is old enough. There is no extra yet:
   Harbor 0.28.0 was published on 2026-12-03 and reaches the 14-day cutoff on 2026-12-17.
+- **Trusted Publishing (STA-790).** A `cli-v<version>` tag must match both
+  package versions. The workflow uses `uv build --no-sources` to build both
+  packages once with a fresh uv cache. Both builds require hashes for Hatchling
+  and its build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
+  GitHub serializes runs by event and ref, so manual builds queue separately
+  from tag pushes. TestPyPI receives the artifact first.
+  Approval in the `pypi` environment releases that same artifact to PyPI.
+  Manual dispatch builds only.
+  Before registering the PyPI publishers or pushing the first CLI tag, the
+  repository owner must confirm the plan supports required reviewers on `pypi`,
+  make the repo public, or use GitHub Enterprise. The
+  [release runbook](../runbooks/cli-pypi-release.md) covers environment setup,
+  registration and release approval.
 
 ## Planned, not decided
 
@@ -212,8 +230,8 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
   it is 14 days old, or the fork published.
 - **D3, licence.** Apache-2.0 is the recommendation used in the prepared distributions;
   the licence for publication remains open.
-- **D6, names and publishing.** The package names and Trusted Publishing on TestPyPI and then
-  PyPI, released on a tag.
+- **D6, publisher setup.** Register `ge-cli-core` and `ge-cli` on both indexes
+  and confirm the protected PyPI environment before the first tagged release.
 
 ## Alternatives considered
 

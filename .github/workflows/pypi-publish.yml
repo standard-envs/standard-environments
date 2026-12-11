@@ -1,0 +1,86 @@
+name: Publish CLI distributions
+
+on:
+  push:
+    tags: ["cli-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pypi-publish-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# Review (PR 3885): Code rule 12 requires a dated incident for a custom job timeout.
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Review (PR 3885): test_published_metadata.py holds the exact core pin.
+      # The runbook directs operators to tag a merged commit. Code rule 14
+      # reserves separate pin and ancestry checks for the principal.
+      - name: Check the tag against both package versions
+        if: github.event_name == 'push'
+        run: |
+          python3 - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          for path in (Path("packages/ge-cli-core/pyproject.toml"), Path("cli/pyproject.toml")):
+              with path.open("rb") as manifest:
+                  version = tomllib.load(manifest)["project"]["version"]
+              if tag != f"cli-v{version}":
+                  raise SystemExit(f"{path} declares {version}; expected tag cli-v{version}, got {tag}")
+          PY
+      - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
+        with:
+          version: "0.13.5"
+          # Trusted Publishing builds use a fresh uv cache on each runner.
+          enable-cache: false
+      - name: Build both distributions
+        run: |
+          build_constraints=images/batch-runner/build-backends/hatchling.txt
+          uv build --no-sources --package ge-cli-core --out-dir dist \
+            --build-constraints "$build_constraints" --require-build-hashes
+          uv build --no-sources --package ge-cli --out-dir dist \
+            --build-constraints "$build_constraints" --require-build-hashes
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-distributions
+          path: dist/
+
+  publish-testpypi:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    needs: publish-testpypi
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

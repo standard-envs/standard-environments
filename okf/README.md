@@ -166,6 +166,7 @@ Immutable historical records of key engineering decisions:
 Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Benchmark Onboarding onto GCP Batch](runbooks/benchmark-onboarding.md)
 - [Runbook: Beast RewardKit Wheel Validation](runbooks/beast-wheel-validation.md)
+- [Release the se CLI to PyPI](runbooks/cli-pypi-release.md)
 - [Runbook: Task Execution through the Internal Worker Queue](runbooks/worker-loop.md)
 - [Runbook: Agent Execution, LLM Judging, and Independent Ticket Review](runbooks/agent-and-review.md)
 - [Runbook: Connect a Self-Hosted Model Server](runbooks/connect-self-hosted-server.md)
