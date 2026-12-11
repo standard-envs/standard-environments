@@ -17,8 +17,8 @@ from ge_api.schemas import (
 from ge_api.services.gateway_calls import (
     GatewayCallKeyKind,
     GatewayCallOrder,
+    GatewayCallQueryTimedOut,
     GatewayCallRecordFilters,
-    GatewayCallSessionsTimedOut,
     GatewayCallStatus,
     InvalidGatewayCallCursor,
     list_gateway_call_records,
@@ -29,50 +29,50 @@ router = APIRouter(prefix="/settings/gateway-calls", tags=["settings"])
 _RESPONSES: dict[int | str, dict[str, Any]] = {
     422: {"description": "Invalid query parameter or pagination cursor"}
 }
-# PR #3857 (2026-12-11, Codex P2/OCR): bound concurrent /sessions GROUP BY reads.
-MAX_SESSIONS_READS_PER_USER: Final = 1
-MAX_SESSIONS_READS_GLOBAL: Final = 4
-_SESSIONS_RETRY_AFTER: Final = "5"
+# PR #3857 (2026-12-11, Codex P2/OCR): bound concurrent /records & /sessions reads.
+MAX_GATEWAY_CALL_READS_PER_USER: Final = 2
+MAX_GATEWAY_CALL_READS_GLOBAL: Final = 4
+_READ_RETRY_AFTER: Final = "5"
 
 
-async def _sessions_read_slot(
+async def _gateway_call_read_slot(
     request: Request, principal: CurrentUser, settings: ApiConfig
 ) -> AsyncIterator[None]:
-    """Bound in-flight `/sessions` queries per user and process before DB checkout."""
+    """Bound in-flight gateway-call reads per user and process before DB checkout."""
     capacity = settings.database_pool_size + settings.database_max_overflow
     unlimited = settings.database_pool_size == 0 or settings.database_max_overflow == -1
     global_limit = (
-        MAX_SESSIONS_READS_GLOBAL
+        MAX_GATEWAY_CALL_READS_GLOBAL
         if unlimited
-        else min(MAX_SESSIONS_READS_GLOBAL, capacity - 1)
+        else min(MAX_GATEWAY_CALL_READS_GLOBAL, capacity - 1)
     )
     if global_limit < 1:
         raise HTTPException(
             status_code=503,
-            detail="gateway call sessions read unavailable; contact an administrator",
+            detail="gateway call reads unavailable; contact an administrator",
         )
     # Per process by design (matches deps.py / ADR-0013 single uvicorn process).
     in_flight: dict[str, int] | None = getattr(
-        request.app.state, "gateway_sessions_in_flight", None
+        request.app.state, "gateway_call_reads_in_flight", None
     )
     if in_flight is None:
         in_flight = {}
-        request.app.state.gateway_sessions_in_flight = in_flight
+        request.app.state.gateway_call_reads_in_flight = in_flight
     user_held = in_flight.get(principal.user_id, 0)
-    if user_held >= MAX_SESSIONS_READS_PER_USER:
+    if user_held >= MAX_GATEWAY_CALL_READS_PER_USER:
         raise HTTPException(
             status_code=429,
             detail=(
-                "at most 1 gateway call sessions query in flight per user; "
-                "retry shortly"
+                f"at most {MAX_GATEWAY_CALL_READS_PER_USER} gateway call reads "
+                "in flight per user; retry shortly"
             ),
-            headers={"Retry-After": _SESSIONS_RETRY_AFTER},
+            headers={"Retry-After": _READ_RETRY_AFTER},
         )
     if sum(in_flight.values()) >= global_limit:
         raise HTTPException(
             status_code=429,
-            detail="gateway call sessions reads are busy; retry shortly",
-            headers={"Retry-After": _SESSIONS_RETRY_AFTER},
+            detail="gateway call reads are busy; retry shortly",
+            headers={"Retry-After": _READ_RETRY_AFTER},
         )
     in_flight[principal.user_id] = user_held + 1
     try:
@@ -90,6 +90,7 @@ async def _sessions_read_slot(
     response_model=GatewayCallRecordPage,
     summary="List your indexed gateway call records",
     responses=_RESPONSES,
+    dependencies=[Depends(_gateway_call_read_slot)],
 )
 async def get_gateway_call_records(
     principal: CurrentUser,
@@ -130,6 +131,12 @@ async def get_gateway_call_records(
         )
     except InvalidGatewayCallCursor as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except GatewayCallQueryTimedOut as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc),
+            headers={"Retry-After": _READ_RETRY_AFTER},
+        ) from exc
     return GatewayCallRecordPage(
         items=[GatewayCallRecordRead.model_validate(row) for row in rows],
         limit=effective_limit,
@@ -142,7 +149,7 @@ async def get_gateway_call_records(
     response_model=GatewayCallSessionPage,
     summary="List your grouped gateway call sessions",
     responses=_RESPONSES,
-    dependencies=[Depends(_sessions_read_slot)],
+    dependencies=[Depends(_gateway_call_read_slot)],
 )
 async def get_gateway_call_sessions(
     principal: CurrentUser,
@@ -166,11 +173,11 @@ async def get_gateway_call_sessions(
         )
     except InvalidGatewayCallCursor as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except GatewayCallSessionsTimedOut as exc:
+    except GatewayCallQueryTimedOut as exc:
         raise HTTPException(
             status_code=503,
             detail=str(exc),
-            headers={"Retry-After": _SESSIONS_RETRY_AFTER},
+            headers={"Retry-After": _READ_RETRY_AFTER},
         ) from exc
     return GatewayCallSessionPage(
         items=items, limit=effective_limit, next_cursor=next_cursor

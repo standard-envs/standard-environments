@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -24,9 +25,16 @@ SessionCursor = tuple[
     datetime, datetime, str | None, str | None, str | None, str | None
 ]
 _CURSOR_VERSION = 1
-# PR #3857 (2026-12-11, Codex P2/OCR): bound full-history /sessions GROUP BY time.
-SESSIONS_QUERY_TIMEOUT_MS: Final = 5_000
+# PR #3857 (2026-12-11, Codex P2/OCR): bound /records and /sessions read scan time.
+GATEWAY_CALL_READ_TIMEOUT_MS: Final = 5_000
 _QUERY_CANCELED: Final = "57014"
+_RECORDS_TIMEOUT_HINT: Final = (
+    "narrow the request with created_after, session, se_key_prefix, or key_kind "
+    "and retry."
+)
+_SESSIONS_TIMEOUT_HINT: Final = (
+    "narrow the request with se_key_prefix or key_kind and retry."
+)
 _METRIC_SUMS = (
     "prompt_tokens",
     "completion_tokens",
@@ -40,15 +48,18 @@ class InvalidGatewayCallCursor(ValueError):
     """Raised when a gateway-call pagination cursor is malformed or mismatched."""
 
 
-class GatewayCallSessionsTimedOut(RuntimeError):
-    """Raised when `/sessions` aggregation hits its per-query statement timeout."""
+class GatewayCallQueryTimedOut(RuntimeError):
+    """Raised when a gateway-call read query hits its per-query statement timeout."""
 
 
 @asynccontextmanager
-async def _sessions_time_limit(
-    session: AsyncSession, timeout_ms: int = SESSIONS_QUERY_TIMEOUT_MS
+async def _gateway_call_time_limit(
+    session: AsyncSession,
+    *,
+    timeout_ms: int = GATEWAY_CALL_READ_TIMEOUT_MS,
+    hint: str = _SESSIONS_TIMEOUT_HINT,
 ) -> AsyncIterator[None]:
-    """Cap `/sessions` aggregation with `statement_timeout` inside a savepoint."""
+    """Cap gateway-call reads with `statement_timeout` inside a savepoint."""
     setting = "statement_timeout"
     try:
         async with session.begin_nested():
@@ -64,9 +75,8 @@ async def _sessions_time_limit(
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) != _QUERY_CANCELED:
             raise
-        raise GatewayCallSessionsTimedOut(
-            f"Gateway call sessions query exceeded {timeout_ms / 1000:g}s; "
-            "narrow the request with se_key_prefix or key_kind and retry."
+        raise GatewayCallQueryTimedOut(
+            f"Gateway call query exceeded {timeout_ms / 1000:g}s; {hint}"
         ) from exc
 
 
@@ -125,26 +135,82 @@ def _decode_cursor(
     return data, parsed.astimezone(UTC)
 
 
+def _filter_fingerprint(payload: dict[str, Any]) -> str:
+    """Return a 16-hex-char SHA-256 fingerprint of normalized query filters."""
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _record_filter_fingerprint(filters: GatewayCallRecordFilters) -> str:
+    """Return a deterministic fingerprint of normalized `/records` query filters."""
+    return _filter_fingerprint(
+        {
+            "se_key_prefix": filters.se_key_prefix,
+            "key_kind": filters.key_kind,
+            "session_id": filters.session_id,
+            "saved_key": filters.saved_key,
+            "model": filters.model,
+            "status": filters.status,
+            "started_after": (
+                _utc(filters.started_after).isoformat()
+                if filters.started_after is not None
+                else None
+            ),
+            "created_after": (
+                _utc(filters.created_after).isoformat()
+                if filters.created_after is not None
+                else None
+            ),
+        }
+    )
+
+
+def _session_filter_fingerprint(
+    se_key_prefix: str | None, key_kind: GatewayCallKeyKind | None
+) -> str:
+    """Return a deterministic fingerprint of normalized `/sessions` query filters."""
+    return _filter_fingerprint({"se_key_prefix": se_key_prefix, "key_kind": key_kind})
+
+
 # Review (#3857), shown invalid: stateless base64 keyset cursors match
 # `routers/runs.py:319` (`ApiSettings` has no cursor encryption key); every
 # read enforces `user_id == principal.user_id`, so a cursor carries only the
 # caller's own boundary and cannot cross owners or reach the private bucket.
 def encode_record_cursor(
-    created_at: datetime, object_name: str, *, order: GatewayCallOrder
+    created_at: datetime,
+    object_name: str,
+    *,
+    order: GatewayCallOrder,
+    filters: GatewayCallRecordFilters = _NO_FILTERS,
 ) -> str:
     """Encode a record page boundary `(created_at, object_name, order)` as a cursor;
-    valid only when replayed with the same filter parameters that produced it."""
+    bound to a fingerprint of *filters* so mismatched replays are rejected."""
     t = _utc(created_at).isoformat()
-    return _encode_cursor(v=_CURSOR_VERSION, o=order, t=t, k=object_name)
+    return _encode_cursor(
+        v=_CURSOR_VERSION,
+        o=order,
+        t=t,
+        k=object_name,
+        f=_record_filter_fingerprint(filters),
+    )
 
 
 def decode_record_cursor(
-    token: str, *, expected_order: GatewayCallOrder
+    token: str,
+    *,
+    expected_order: GatewayCallOrder,
+    filters: GatewayCallRecordFilters = _NO_FILTERS,
 ) -> tuple[datetime, str]:
-    """Decode and validate a record cursor against *expected_order*."""
-    data, created_at = _decode_cursor(token, {"v", "o", "t", "k"})
+    """Decode and validate a record cursor against *expected_order* and *filters*."""
+    data, created_at = _decode_cursor(token, {"v", "o", "t", "k", "f"})
     key = data.get("k")
-    if data.get("o") != expected_order or not isinstance(key, str) or not key:
+    expected_fp = _record_filter_fingerprint(filters)
+    if (
+        data.get("o") != expected_order
+        or data.get("f") != expected_fp
+        or not isinstance(key, str)
+        or not key
+    ):
         raise InvalidGatewayCallCursor("invalid or mismatched record cursor")
     return created_at, key
 
@@ -157,9 +223,11 @@ def encode_session_cursor(
     trial_id: str | None = None,
     *,
     snapshot_at: datetime | None = None,
+    filter_se_key_prefix: str | None = None,
+    filter_key_kind: GatewayCallKeyKind | None = None,
 ) -> str:
     """Encode a snapshot-pinned grouped-session boundary preserving NULL keys;
-    valid only when replayed with the same filter parameters that produced it."""
+    bound to a fingerprint of the request filters so mismatched replays fail."""
     snap = _utc(snapshot_at or last_created_at).isoformat()
     t = _utc(last_created_at).isoformat()
     return _encode_cursor(
@@ -170,12 +238,24 @@ def encode_session_cursor(
         s=session_id,
         j=job_id,
         r=trial_id,
+        f=_session_filter_fingerprint(filter_se_key_prefix, filter_key_kind),
     )
 
 
-def decode_session_cursor(token: str) -> SessionCursor:
-    """Decode and validate a snapshot-pinned grouped-session pagination cursor."""
-    data, last_created_at = _decode_cursor(token, {"v", "a", "t", "p", "s", "j", "r"})
+def decode_session_cursor(
+    token: str,
+    *,
+    filter_se_key_prefix: str | None = None,
+    filter_key_kind: GatewayCallKeyKind | None = None,
+) -> SessionCursor:
+    """Decode and validate a snapshot-pinned, filter-bound session cursor."""
+    data, last_created_at = _decode_cursor(
+        token, {"v", "a", "t", "p", "s", "j", "r", "f"}
+    )
+    if data.get("f") != _session_filter_fingerprint(
+        filter_se_key_prefix, filter_key_kind
+    ):
+        raise InvalidGatewayCallCursor("invalid or mismatched session cursor")
     raw_snap = data["a"]
     if not isinstance(raw_snap, str):
         raise InvalidGatewayCallCursor("invalid session cursor snapshot")
@@ -261,9 +341,14 @@ async def list_gateway_call_records(
     cursor: str | None = None,
     order: GatewayCallOrder = "desc",
     limit: int = 50,
+    timeout_ms: int = GATEWAY_CALL_READ_TIMEOUT_MS,
 ) -> tuple[list[GatewayCallRecord], str | None]:
     """Return one owner-scoped page of call records and an opaque `next_cursor`."""
-    after = decode_record_cursor(cursor, expected_order=order) if cursor else None
+    after = (
+        decode_record_cursor(cursor, expected_order=order, filters=filters)
+        if cursor
+        else None
+    )
     deletion = await session.get(GatewayCallDeletion, user_id)
     if deletion is not None and deletion.account_deleted:
         return [], None
@@ -275,11 +360,14 @@ async def list_gateway_call_records(
         order=order,
         limit=limit,
     )
-    rows = list((await session.execute(stmt)).scalars().all())
+    async with _gateway_call_time_limit(
+        session, timeout_ms=timeout_ms, hint=_RECORDS_TIMEOUT_HINT
+    ):
+        rows = list((await session.execute(stmt)).scalars().all())
     if len(rows) > limit:
         page = rows[:limit]
         return page, encode_record_cursor(
-            page[-1].created_at, page[-1].object_name, order=order
+            page[-1].created_at, page[-1].object_name, order=order, filters=filters
         )
     return rows, None
 
@@ -343,10 +431,16 @@ async def list_gateway_call_sessions(
     key_kind: GatewayCallKeyKind | None = None,
     cursor: str | None = None,
     limit: int = 50,
-    timeout_ms: int = SESSIONS_QUERY_TIMEOUT_MS,
+    timeout_ms: int = GATEWAY_CALL_READ_TIMEOUT_MS,
 ) -> tuple[list[GatewayCallSessionRead], str | None]:
     """Return one owner-scoped page of grouped sessions and an opaque `next_cursor`."""
-    after = decode_session_cursor(cursor) if cursor else None
+    after = (
+        decode_session_cursor(
+            cursor, filter_se_key_prefix=se_key_prefix, filter_key_kind=key_kind
+        )
+        if cursor
+        else None
+    )
     deletion = await session.get(GatewayCallDeletion, user_id)
     if deletion is not None and deletion.account_deleted:
         return [], None
@@ -358,7 +452,9 @@ async def list_gateway_call_sessions(
         after=after,
         limit=limit,
     )
-    async with _sessions_time_limit(session, timeout_ms=timeout_ms):
+    async with _gateway_call_time_limit(
+        session, timeout_ms=timeout_ms, hint=_SESSIONS_TIMEOUT_HINT
+    ):
         raw_rows = list((await session.execute(stmt)).all())
     has_more = len(raw_rows) > limit
     items = [
@@ -377,6 +473,8 @@ async def list_gateway_call_sessions(
             last.job_id,
             last.trial_id,
             snapshot_at=snapshot_at,
+            filter_se_key_prefix=se_key_prefix,
+            filter_key_kind=key_kind,
         )
         if last
         else None

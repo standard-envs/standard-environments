@@ -10,7 +10,7 @@ import io
 import json
 import operator
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, cast
@@ -220,7 +220,10 @@ async def test_deletion_cutoff_and_account_tombstone_in_queries() -> None:
         session=cast(AsyncSession, session_pend),
         settings=ApiSettings(),
     )
-    sql_pend, params_pend = _compile(captured_pend[0])
+    pend_stmt = next(
+        stmt for stmt in captured_pend if "gateway_call_records" in _compile(stmt)[0]
+    )
+    sql_pend, params_pend = _compile(pend_stmt)
     assert "gateway_call_records.object_created_at >" in sql_pend
     assert "IS NULL" not in sql_pend
     assert pending.cutoff in params_pend.values()
@@ -307,7 +310,10 @@ def _eval_session(
     async def execute(stmt: Any, *_args: Any, **_kwargs: Any) -> MagicMock:
         """Evaluate *stmt* against *rows* using production clauses."""
         result = MagicMock()
-        result.scalars.return_value.all.return_value = _run_records_query(stmt, rows)
+        if "gateway_call_records" in _compile(stmt)[0]:
+            result.scalars.return_value.all.return_value = _run_records_query(
+                stmt, rows
+            )
         return result
 
     session.execute.side_effect = execute
@@ -436,7 +442,10 @@ async def test_records_pagination_boundary_and_limit_cap() -> None:
     assert [item.call_id for item in page.items] == ["c1", "c2"]
     assert page.limit == 2
     assert page.next_cursor is None
-    sql, params = _compile(captured[0])
+    query_stmt = next(
+        stmt for stmt in captured if "gateway_call_records" in _compile(stmt)[0]
+    )
+    sql, params = _compile(query_stmt)
     assert "LIMIT %(param_1)s" in sql
     assert params["param_1"] == 3  # effective_limit + 1
 
@@ -991,7 +1000,9 @@ async def test_sessions_query_timeout_returns_503_with_retry_after() -> None:
         _compile(stmt)[1] for stmt in captured if "set_config" in _compile(stmt)[0]
     ]
     assert len(set_calls) == 2
-    assert any(v == f"{svc.SESSIONS_QUERY_TIMEOUT_MS}ms" for v in set_calls[0].values())
+    assert any(
+        v == f"{svc.GATEWAY_CALL_READ_TIMEOUT_MS}ms" for v in set_calls[0].values()
+    )
     assert any(v == "30s" for v in set_calls[1].values())
 
     # 2. SQLSTATE 57014 maps to HTTP 503 with Retry-After and narrowing hint.
@@ -1038,39 +1049,42 @@ async def test_sessions_query_timeout_returns_503_with_retry_after() -> None:
 
 
 @pytest.mark.anyio
-async def test_sessions_admission_bounds_concurrency_before_db() -> None:
-    """Per-user and global admission reject excess `/sessions` before DB checkout."""
+async def test_gateway_call_read_admission_bounds_records_and_sessions_before_db() -> (
+    None
+):
+    """Shared admission bounds per-user and global `/records` + `/sessions` reads."""
     app = FastAPI()
     app.include_router(routes.router)
-    # Pool capacity 3 -> global_limit = min(4, 3 - 1) = 2.
-    settings = ApiSettings(database_pool_size=2, database_max_overflow=1)
+    # Pool capacity 4 -> global_limit = min(4, 4 - 1) = 3; per-user cap = 2.
+    settings = ApiSettings(database_pool_size=3, database_max_overflow=1)
     entered: dict[str, asyncio.Event] = {}
     release: dict[str, asyncio.Event] = {}
     session_checkouts: list[str] = []
-    fail_user: set[str] = set()
+    fail_keys: set[str] = set()
 
     def current_user(request: Request) -> Principal:
         """Read test caller identity from X-Test-User header."""
         return Principal(user_id=request.headers["x-test-user"], role=Role.CONTRIBUTOR)
 
     async def fake_db_session(request: Request) -> AsyncIterator[AsyncSession]:
-        """Track DB session checkouts and block on per-user event during aggregation."""
-        uid = request.headers["x-test-user"]
-        session_checkouts.append(uid)
+        """Track DB checkouts and pause on per-request slot key during execution."""
+        key = request.headers["x-slot-key"]
+        session_checkouts.append(key)
         session = AsyncMock(spec=AsyncSession)
         session.get.return_value = None
         session.scalar.return_value = "0"
 
         async def execute(stmt: Any, *_args: Any, **_kwargs: Any) -> MagicMock:
-            """Pause on the aggregation query until test releases *uid*."""
+            """Pause on the gateway_call_records query until released."""
             if "gateway_call_records" in _compile(stmt)[0]:
-                if uid in entered:
-                    entered[uid].set()
-                if uid in release:
-                    await release[uid].wait()
-                if uid in fail_user:
-                    raise RuntimeError("simulated aggregation failure")
+                if key in entered:
+                    entered[key].set()
+                if key in release:
+                    await release[key].wait()
+                if key in fail_keys:
+                    raise RuntimeError("simulated query failure")
             res = MagicMock()
+            res.scalars.return_value.all.return_value = []
             res.all.return_value = []
             return res
 
@@ -1083,60 +1097,278 @@ async def test_sessions_admission_bounds_concurrency_before_db() -> None:
 
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        entered["u1"], release["u1"] = asyncio.Event(), asyncio.Event()
+        # User u1 runs /sessions AND /records concurrently (2 per-user slots).
+        entered["u1-s"], release["u1-s"] = asyncio.Event(), asyncio.Event()
+        entered["u1-r"], release["u1-r"] = asyncio.Event(), asyncio.Event()
         req1 = asyncio.create_task(
             client.get(
-                "/settings/gateway-calls/sessions", headers={"x-test-user": "u1"}
+                "/settings/gateway-calls/sessions",
+                headers={"x-test-user": "u1", "x-slot-key": "u1-s"},
             )
         )
-        await entered["u1"].wait()
-
-        # 2nd concurrent request for u1 rejected with 429 BEFORE DB session checkout.
-        dup_resp = await asyncio.wait_for(
+        req2 = asyncio.create_task(
             client.get(
-                "/settings/gateway-calls/sessions", headers={"x-test-user": "u1"}
+                "/settings/gateway-calls/records",
+                headers={"x-test-user": "u1", "x-slot-key": "u1-r"},
+            )
+        )
+        await entered["u1-s"].wait()
+        await entered["u1-r"].wait()
+
+        # 3rd concurrent request for u1 on /records is rejected with 429 BEFORE DB.
+        dup_rec = await asyncio.wait_for(
+            client.get(
+                "/settings/gateway-calls/records",
+                headers={"x-test-user": "u1", "x-slot-key": "u1-dup"},
             ),
             timeout=1.0,
         )
-        assert dup_resp.status_code == 429
-        assert dup_resp.headers["retry-after"] == "5"
-        assert session_checkouts == ["u1"]
+        assert dup_rec.status_code == 429
+        assert dup_rec.headers["retry-after"] == "5"
+        assert "u1-dup" not in session_checkouts
 
-        # Distinct user u2 fills the 2nd global slot; u3 is rejected with 429 before DB.
-        entered["u2"], release["u2"] = asyncio.Event(), asyncio.Event()
-        req2 = asyncio.create_task(
+        # Distinct user u2 takes the 3rd global slot; u3 on /records gets 429 before DB.
+        entered["u2-r"], release["u2-r"] = asyncio.Event(), asyncio.Event()
+        req3 = asyncio.create_task(
             client.get(
-                "/settings/gateway-calls/sessions", headers={"x-test-user": "u2"}
+                "/settings/gateway-calls/records",
+                headers={"x-test-user": "u2", "x-slot-key": "u2-r"},
             )
         )
-        await entered["u2"].wait()
+        await entered["u2-r"].wait()
         u3_resp = await asyncio.wait_for(
             client.get(
-                "/settings/gateway-calls/sessions", headers={"x-test-user": "u3"}
+                "/settings/gateway-calls/records",
+                headers={"x-test-user": "u3", "x-slot-key": "u3-r"},
             ),
             timeout=1.0,
         )
         assert u3_resp.status_code == 429
         assert u3_resp.headers["retry-after"] == "5"
-        assert session_checkouts == ["u1", "u2"]
+        assert "u3-r" not in session_checkouts
 
-        # Release u1 (success) and u2 (error); both slots must be released in finally.
-        fail_user.add("u2")
-        release["u1"].set()
-        release["u2"].set()
-        r1, r2 = await asyncio.gather(req1, req2)
+        # Release u1 (200) and u2 (500); all slots must be released in finally.
+        fail_keys.add("u2-r")
+        release["u1-s"].set()
+        release["u1-r"].set()
+        release["u2-r"].set()
+        r1, r2, r3 = await asyncio.gather(req1, req2, req3)
         assert r1.status_code == 200
-        assert r2.status_code == 500
+        assert r2.status_code == 200
+        assert r3.status_code == 500
 
-        # After release, both u1 and u2 can run again cleanly.
         entered.clear()
         release.clear()
-        fail_user.clear()
-        after_u1 = await client.get(
-            "/settings/gateway-calls/sessions", headers={"x-test-user": "u1"}
+        fail_keys.clear()
+        after_rec = await client.get(
+            "/settings/gateway-calls/records",
+            headers={"x-test-user": "u1", "x-slot-key": "u1-after"},
         )
-        after_u2 = await client.get(
-            "/settings/gateway-calls/sessions", headers={"x-test-user": "u2"}
+        after_sess = await client.get(
+            "/settings/gateway-calls/sessions",
+            headers={"x-test-user": "u2", "x-slot-key": "u2-after"},
         )
-        assert after_u1.status_code == 200
-        assert after_u2.status_code == 200
+        assert after_rec.status_code == 200
+        assert after_sess.status_code == 200
+
+
+@pytest.mark.anyio
+async def test_record_cursor_rejects_filter_mismatch_and_normalizes_utc() -> None:
+    """`/records` cursors bind normalized filter params and reject mismatches (422)."""
+    tz_plus1 = timezone(timedelta(hours=1))
+    f_plus1 = svc.GatewayCallRecordFilters(
+        se_key_prefix="pref-a",
+        key_kind="se",
+        session_id="sess-1",
+        saved_key="anthro",
+        model="claude",
+        status="success",
+        started_after=datetime(2026, 12, 11, 2, 0, 0, tzinfo=tz_plus1),
+        created_after=datetime(2026, 12, 11, 2, 5, 0, tzinfo=tz_plus1),
+    )
+    f_utc = svc.GatewayCallRecordFilters(
+        se_key_prefix="pref-a",
+        key_kind="se",
+        session_id="sess-1",
+        saved_key="anthro",
+        model="claude",
+        status="success",
+        started_after=datetime(2026, 12, 11, 1, 0, 0, tzinfo=UTC),
+        created_after=datetime(2026, 12, 11, 1, 5, 0, tzinfo=UTC),
+    )
+    rows = [
+        _record("obj-1", call_id="c1", created_at=T0 + timedelta(seconds=10)),
+        _record("obj-2", call_id="c2", created_at=T0 + timedelta(seconds=20)),
+    ]
+    session, _ = _fake_session_scalars(rows)
+    page1 = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, session),
+        settings=ApiSettings(),
+        se_key_prefix=f_plus1.se_key_prefix,
+        key_kind=f_plus1.key_kind,
+        session_id=f_plus1.session_id,
+        saved_key=f_plus1.saved_key,
+        model=f_plus1.model,
+        status=f_plus1.status,
+        started_after=f_plus1.started_after,
+        created_after=f_plus1.created_after,
+        order="desc",
+        limit=1,
+    )
+    assert page1.next_cursor is not None
+
+    # Equivalent UTC timestamp representation succeeds.
+    assert svc.decode_record_cursor(
+        page1.next_cursor, expected_order="desc", filters=f_utc
+    ) == (rows[0].created_at, rows[0].object_name)
+
+    # Changing any filter field rejects the cursor with HTTP 422.
+    mismatched_kwargs: list[dict[str, Any]] = [
+        {"status": "failure"},
+        {"model": "gpt"},
+        {"se_key_prefix": "pref-b"},
+        {"key_kind": "job"},
+        {"session_id": "sess-2"},
+        {"saved_key": "openai"},
+        {"started_after": T0 + timedelta(hours=2)},
+        {"created_after": T0 + timedelta(hours=2)},
+    ]
+    base_kwargs: dict[str, Any] = {
+        "se_key_prefix": f_utc.se_key_prefix,
+        "key_kind": f_utc.key_kind,
+        "session_id": f_utc.session_id,
+        "saved_key": f_utc.saved_key,
+        "model": f_utc.model,
+        "status": f_utc.status,
+        "started_after": f_utc.started_after,
+        "created_after": f_utc.created_after,
+    }
+    for override in mismatched_kwargs:
+        s_bad, _ = _fake_session_scalars([])
+        with pytest.raises(HTTPException) as exc_info:
+            await routes.get_gateway_call_records(
+                principal=OWNER,
+                session=cast(AsyncSession, s_bad),
+                settings=ApiSettings(),
+                cursor=page1.next_cursor,
+                order="desc",
+                limit=1,
+                **{**base_kwargs, **override},
+            )
+        assert exc_info.value.status_code == 422
+
+
+@pytest.mark.anyio
+async def test_session_cursor_rejects_filter_mismatch() -> None:
+    """`/sessions` cursors bind `se_key_prefix`/`key_kind` and reject mismatches."""
+    raw_rows = [
+        SimpleNamespace(
+            se_key_prefix="pref-a",
+            session="s1",
+            job_id=None,
+            trial_id=None,
+            call_count=1,
+            prompt_tokens=10,
+            completion_tokens=5,
+            cache_read_tokens=0,
+            cache_write_tokens=0,
+            cost_usd=Decimal("0.01"),
+            started_at=T0,
+            ended_at=T0 + timedelta(seconds=1),
+            last_created_at=T0 + timedelta(seconds=2),
+        ),
+        SimpleNamespace(
+            se_key_prefix="pref-a",
+            session="s2",
+            job_id=None,
+            trial_id=None,
+            call_count=1,
+            prompt_tokens=10,
+            completion_tokens=5,
+            cache_read_tokens=0,
+            cache_write_tokens=0,
+            cost_usd=Decimal("0.01"),
+            started_at=T0,
+            ended_at=T0 + timedelta(seconds=1),
+            last_created_at=T0 + timedelta(seconds=1),
+        ),
+    ]
+    session, _ = _fake_session_scalars(raw_rows)
+    page1 = await routes.get_gateway_call_sessions(
+        principal=OWNER,
+        session=cast(AsyncSession, session),
+        settings=ApiSettings(),
+        se_key_prefix="pref-a",
+        key_kind="se",
+        limit=1,
+    )
+    assert page1.next_cursor is not None
+
+    for bad_prefix, bad_kind in (
+        ("pref-b", "se"),
+        ("pref-a", "job"),
+        (None, "se"),
+        ("pref-a", None),
+    ):
+        s_bad, _ = _fake_session_scalars([])
+        with pytest.raises(HTTPException) as exc_info:
+            await routes.get_gateway_call_sessions(
+                principal=OWNER,
+                session=cast(AsyncSession, s_bad),
+                settings=ApiSettings(),
+                se_key_prefix=bad_prefix,
+                key_kind=cast(Any, bad_kind),
+                cursor=page1.next_cursor,
+                limit=1,
+            )
+        assert exc_info.value.status_code == 422
+
+
+@pytest.mark.anyio
+async def test_records_query_timeout_returns_503_with_retry_after() -> None:
+    """`/records` runs inside savepoint `statement_timeout` and maps 57014 to 503."""
+
+    class _FakePgError(Exception):
+        """Minimal DBAPI error carrying a PostgreSQL sqlstate code."""
+
+        def __init__(self, sqlstate: str) -> None:
+            """Store *sqlstate* to emulate asyncpg/psycopg translated errors."""
+            super().__init__(f"sqlstate={sqlstate}")
+            self.sqlstate = sqlstate
+
+    session, captured = _fake_session_scalars([])
+    session.scalar.return_value = "30s"
+    await routes.get_gateway_call_records(
+        principal=OWNER, session=cast(AsyncSession, session), settings=ApiSettings()
+    )
+    session.begin_nested.assert_called_once()
+    set_calls = [
+        _compile(stmt)[1] for stmt in captured if "set_config" in _compile(stmt)[0]
+    ]
+    assert len(set_calls) == 2
+    assert any(
+        v == f"{svc.GATEWAY_CALL_READ_TIMEOUT_MS}ms" for v in set_calls[0].values()
+    )
+    assert any(v == "30s" for v in set_calls[1].values())
+
+    timeout_session = AsyncMock(spec=AsyncSession)
+    timeout_session.get.return_value = None
+    timeout_session.scalar.return_value = "30s"
+
+    async def fail_on_select(stmt: Any, *_args: Any, **_kwargs: Any) -> MagicMock:
+        """Raise SQLSTATE 57014 on the gateway_call_records SELECT."""
+        if "gateway_call_records" in _compile(stmt)[0]:
+            raise DBAPIError("SELECT ...", {}, _FakePgError("57014"))
+        return MagicMock()
+
+    timeout_session.execute.side_effect = fail_on_select
+    with pytest.raises(HTTPException) as exc_info:
+        await routes.get_gateway_call_records(
+            principal=OWNER,
+            session=cast(AsyncSession, timeout_session),
+            settings=ApiSettings(),
+        )
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.headers == {"Retry-After": "5"}
+    assert "created_after" in str(exc_info.value.detail)
