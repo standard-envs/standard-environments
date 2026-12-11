@@ -198,6 +198,12 @@ async def load_job_log_redaction_materials(
     return sorted(materials)
 
 
+def revoked_log_context() -> Exists:
+    """A context whose credential was revoked or deleted; the purge and its
+    gate share it."""
+    return _revoked_context()
+
+
 def _revoked_context() -> Exists:
     return sa.exists(
         sa.select(JobLogRedactionCredential.association_id)

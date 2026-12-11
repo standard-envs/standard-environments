@@ -8727,7 +8727,7 @@ class JobService:
                 done += count
                 # Review (a row `skip_locked` passed over ends the pass clean) does not
                 # hold: its holder reruns on its own failure, and the orphan reconcile
-                # asks again every 5 minutes, the cadence of the timer this replaced.
+                # asks again while a row waits, the recovery the timer gave.
                 if not count and len(refused) == skipped:
                     return
 
