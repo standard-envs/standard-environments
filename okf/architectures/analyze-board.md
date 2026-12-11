@@ -2345,9 +2345,6 @@ A custom board's lineup is the URL's `compare` field, which the Task QA handoff 
 public board's lineup is its own `lineup` field, since SE Analyze there picks runs and
 rounds in `compare`, so the two tabs keep separate selections. An old public Metrics link
 that names runs in `compare` opens the board with no lineup.
-The sectors run Cost and tokens, Time and speed, Outcome and quality, Consistency and
-reruns, Head to head and significance, Behaviour, Grader agreement, Tasks, then Sector
-(the taxonomy section, last since 2026-11-04). Cost and
 Since 2026-12-11 (STA-795) the board opens on Sector (`sec-mix`), followed by Cost and tokens,
 Time and speed, Outcome and quality, Consistency and reruns, and Behaviour. The six ranking cards
 that previously drew log dot plots, horizontal boxplots or horizontal bars (`c-round`, `c-retried`,
@@ -2711,10 +2708,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counts the same way, so a single cell is the only case kept. On RandomBench (2026-11-01)
   one such Behaviour measure is models used (1). Failure signals says how many of all run groups
   record its measure. This applies to every lane alike.
-- **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
-  it under the chart in its own unit ("$0, self-hosted" for cost, "0 s" for time), as
-  the cost frontier does for a $0 run group; "By task" draws on a linear axis from 0, so its $0
-  bar stands at zero. Each chart states its own reason; the card adds none.
+- **A recorded zero cannot sit on a log axis**, so the log frontier scatters (`cost_frontier`,
+  `time_frontier`) leave a `$0` or `0 s` run group off the axis and name it under the chart in
+  its own unit ("$0, self-hosted" for cost, "0 s" for time); rankings and "By task" draw on a
+  linear axis from 0, so their `$0` bar stands at zero. Each chart states its own reason; the
+  card adds none.
 - **A task with no discrimination is named under the discrimination card**,
   not dropped (saturated, scored alike by every compared group, or ranked against other tasks that
   do not vary); where every task is one,

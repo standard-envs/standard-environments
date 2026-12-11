@@ -451,14 +451,13 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
         {detailed ? "Hide detailed statistics" : "Show detailed statistics"}
         <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-3.5 w-3.5"><path d={detailed ? "m4 10 4-4 4 4" : "m4 6 4 4 4-4"} /></svg>
       </summary>
-      {detailed && foldedCards.length ? <div className="grid gap-4 xl:grid-cols-2">
+      {/* Keep folded content mounted so DocsProvider.showInApp and nav jumps lay out before scrolling; EChart defers canvas init via IntersectionObserver. */}
+      {foldedCards.length ? <div className="grid gap-4 xl:grid-cols-2">
         {foldedCards.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(foldedCards, i)} />)}
       </div> : null}
-      {detailedSectors.map(({ sector: s, list }) => <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={detailed ? `analyze-${s.id}-h` : undefined} data-docs-target={s.docsTarget} tabIndex={-1} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className={detailed ? "space-y-3" : undefined}>
-        {detailed ? <>
-          <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
-          <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
-        </> : null}
+      {detailedSectors.map(({ sector: s, list }) => <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} data-docs-target={s.docsTarget} tabIndex={-1} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
+        <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
+        <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
       </section>)}
     </details> : null}
   </div>;

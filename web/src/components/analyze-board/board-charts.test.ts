@@ -62,13 +62,14 @@ it("shows a task's name, and org/name only where two orgs' tasks share the name"
   expect([a, twin, c].map((t) => m.taskShort(t.task))).toEqual([a.task, twin.task, c.name]);
 });
 
-it("names a recorded $0 a log ranking cannot draw instead of dropping it", () => {
+it("keeps a recorded $0 on a linear ranking from zero instead of skipping it", () => {
   const v = patched({});
   const [zero, ...rest] = v.m.ids;
-  const built = ranked(v, [{ config: zero, value: 0 }, ...rest.map((config) => ({ config, value: 1.5 }))], "cost_usd", { log: true, unit: "usd" });
-  expect(built.skipped).toEqual([{ config: zero, value: 0, why: "$0, self-hosted" }]);
-  const none = ranked(v, v.m.ids.map((config) => ({ config, value: 0 })), "cost_usd", { log: true, unit: "usd" });
-  expect(none.skipped?.map((r) => r.config)).toEqual(v.m.ids);
+  const built = ranked(v, [{ config: zero, value: 0 }, ...rest.map((config) => ({ config, value: 1.5 }))], "cost_usd", { unit: "usd", upright: wide });
+  expect(built.skipped).toBeUndefined();
+  expect(drawnBars(built)[0]).toEqual([zero, 0]);
+  const allZero = ranked(v, v.m.ids.map((config) => ({ config, value: 0 })), "cost_usd", { unit: "usd", upright: wide });
+  expect(drawnBars(allZero)).toEqual(v.m.ids.map((id) => [id, 0]));
 });
 
 it("ranks a median-aggregated metric by its stored value, with no interval", () => {
@@ -552,8 +553,7 @@ it("names a lineup run group the spread, stacked, frontier and coverage cards ha
 
 it("names the lineup run groups a ranking, frontier or pass@k card draws nothing for", () => {
   const v = patched({}), [zero, ...rest] = v.lineup;
-  const built = ranked(v, [{ config: zero, value: 0 }], "cost_usd", { log: true });
-  expect(built.skipped?.map((s) => s.config)).toEqual([zero]);
+  const built = ranked(v, [{ config: zero, value: 0 }], "cost_usd", { upright: wide });
   expect(built.missing).toEqual(rest);
   const front = patched({ frontier: stored.frontier.filter((r) => r.config === zero).map((r) => ({ ...r, cost: 0 })) });
   expect(frontierScatter(front, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).missing).toEqual(rest);
@@ -1402,7 +1402,7 @@ it("builds all six ranking cards as upright linear-from-0 bar charts with fitted
   }
   const roundCard = CARDS.find((c) => c.id === "c-round") as { upright?: (v: View, c: { scope: string; metric: string; tau: string }, fit: typeof wide) => { opt: Option; skipped?: unknown[] } };
   const round = roundCard.upright!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, wide);
-  expect(round.skipped).toEqual([]);
+  expect(round.skipped).toBeUndefined();
   expect(drawnBars(round)).toEqual([["c1", 0], ["c0", 229.25]]);
   // Narrow 40 px slots fit compact 3 sig figs ("$229") and step down to "<1¢" when sub-cent figures overflow.
   const narrow = (n: number, chars: number[]) => rowFit(n, 40 * n + 16, { ringed: false, chars });
@@ -1432,4 +1432,16 @@ it("keeps every card free of card-face sub and why captions (UI rule 2)", () => 
   for (const card of CARDS) {
     expect([card.id, (card as { sub?: unknown }).sub, (card as { why?: unknown }).why]).toEqual([card.id, undefined, undefined]);
   }
+});
+
+it("keeps upright two-line bar labels distinct via id fallback when every metadata field collides", () => {
+  const [a] = stored.configurations;
+  const twin = { ...a, key: "twin-cfg", id: "twin-cfg" };
+  const v = patched({ configurations: [a, twin] });
+  const built = ranked(v, [{ config: a.key, value: 1 }, { config: twin.key, value: 2 }], "cost_usd", { unit: "usd", upright: wide });
+  const xAxis = built.opt.xAxis as { data: string[]; axisLabel: { formatter: (n: string) => string } };
+  const [first, second] = xAxis.data.map((n) => xAxis.axisLabel.formatter(n));
+  expect(first).not.toBe(second);
+  expect(first).toContain(a.key);
+  expect(second).toContain(twin.key);
 });

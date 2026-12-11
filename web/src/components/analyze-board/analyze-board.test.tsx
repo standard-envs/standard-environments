@@ -904,38 +904,47 @@ it("places Sector first, opens By task on Chart, keeps frontier scatters in main
   const byTask = within(screen.getByRole("region", { name: "Time and speed" })).getByRole("heading", { name: /^By task/ }).closest("article")!;
   expect(within(byTask).getByRole("button", { name: "Chart" }).getAttribute("aria-pressed")).toBe("true");
   expect(within(byTask).getByRole("button", { name: "Table" }).getAttribute("aria-pressed")).toBe("false");
-  // Heavy tables and detailed sectors are folded until toggled.
-  expect(screen.queryByRole("heading", { name: /^Tools called/ })).toBeNull();
-  expect(screen.queryByRole("heading", { name: /^Strong and weak sectors/ })).toBeNull();
-  expect(screen.queryByRole("heading", { level: 2, name: "Head to head and significance" })).toBeNull();
-  expect(screen.queryByRole("heading", { level: 2, name: "Grader agreement" })).toBeNull();
-  expect(screen.queryByRole("heading", { level: 2, name: "Tasks" })).toBeNull();
+  // Heavy tables and detailed sectors sit inside the closed Show detailed statistics fold until toggled.
+  const details = screen.getByText("Show detailed statistics").closest("details")!;
+  expect(details.open).toBe(false);
+  expect(details.contains(screen.getByRole("heading", { name: /^Tools called/ }))).toBe(true);
+  expect(details.contains(screen.getByRole("heading", { name: /^Strong and weak sectors/ }))).toBe(true);
+  expect(details.contains(screen.getByRole("heading", { level: 2, name: "Head to head and significance" }))).toBe(true);
+  expect(details.contains(screen.getByRole("heading", { level: 2, name: "Grader agreement" }))).toBe(true);
+  expect(details.contains(screen.getByRole("heading", { level: 2, name: "Tasks" }))).toBe(true);
   fireEvent.click(screen.getByText("Show detailed statistics"));
-  expect(await screen.findByRole("heading", { level: 2, name: "Head to head and significance" })).toBeTruthy();
-  expect(screen.getByRole("heading", { level: 2, name: "Grader agreement" })).toBeTruthy();
-  expect(screen.getByRole("heading", { level: 2, name: "Tasks" })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: /^Tools called/ })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: /^Strong and weak sectors/ })).toBeTruthy();
+  expect(details.open).toBe(true);
+  expect(screen.getByText("Hide detailed statistics")).toBeTruthy();
   // Task discrimination also opens on Chart.
   const disc = screen.getByRole("heading", { name: /^Task discrimination/ }).closest("article")!;
   expect(within(disc).getByRole("button", { name: "Chart" }).getAttribute("aria-pressed")).toBe("true");
 });
 
-it("lets in-app guides reveal a folded section inside Show detailed statistics", async () => {
+it("lets in-app guides reveal a folded section inside Show detailed statistics before scrollIntoView runs", async () => {
   serve();
-  Element.prototype.scrollIntoView = vi.fn();
-  /** Trigger DocsProvider.showInApp for a folded Analyze section. */
+  let stateAtScroll: { id: string; detailsOpen: boolean; hasTargetHeading: boolean; hasEarlierHeading: boolean } | null = null;
+  Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+    stateAtScroll = {
+      id: this.id,
+      detailsOpen: this.closest("details")?.open === true,
+      hasTargetHeading: !!this.querySelector("h2"),
+      hasEarlierHeading: !!document.getElementById("analyze-significance")?.querySelector("h2"),
+    };
+  });
+  /** Trigger DocsProvider.showInApp for the last folded Analyze section. */
   function RevealTrigger() {
     const docs = useDocs();
-    return <button type="button" onClick={() => docs.showInApp("analyze-significance")}>Reveal significance</button>;
+    return <button type="button" onClick={() => docs.showInApp("analyze-tasks")}>Reveal tasks</button>;
   }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<DocsProvider><RevealTrigger /><QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A), row(B)]} select={vi.fn()} limit={20} /></QueryClientProvider></DocsProvider>);
   await screen.findByRole("heading", { name: "Outcome and quality" });
-  expect(screen.queryByRole("heading", { level: 2, name: "Head to head and significance" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Reveal significance" }));
-  const heading = await screen.findByRole("heading", { level: 2, name: "Head to head and significance" });
+  const details = document.getElementById("analyze-tasks")?.closest("details");
+  expect(details?.open).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Reveal tasks" }));
+  const heading = await screen.findByRole("heading", { level: 2, name: "Tasks" });
   const section = heading.closest("section")!;
+  expect(stateAtScroll).toEqual({ id: "analyze-tasks", detailsOpen: true, hasTargetHeading: true, hasEarlierHeading: true });
   expect(section.closest("details")?.open).toBe(true);
   expect(document.activeElement).toBe(section);
 });

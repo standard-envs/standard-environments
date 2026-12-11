@@ -103,18 +103,28 @@ function uprightRich(v: View): Option {
 }
 /** Two-line upright label lines for run group *id*: model name on line 1, harness and reasoning (plus any collision breaker) on line 2. */
 function uprightParts(v: View, id: string): [string, string] {
-  const c = v.m.cfg[id], short = modelShort(c.model);
-  const sameShort = v.m.ids.some((other) => other !== id && modelShort(v.m.cfg[other].model) === short && v.m.cfg[other].model !== c.model);
-  const line1 = sameShort ? c.model : short;
-  const baseMeta = [c.harness, effortName(c.effort, c.effort_label)].filter(Boolean);
-  const metaParts = [...baseMeta];
-  const baseKey = (k: string) => { const x = v.m.cfg[k]; return [sameShort ? x.model : modelShort(x.model), x.harness, effortName(x.effort, x.effort_label)].join("|"); };
-  const peers = v.m.ids.filter((other) => baseKey(other) === baseKey(id));
-  if (peers.length > 1) {
-    for (const part of [(k: string) => v.m.cfg[k].provider, (k: string) => v.m.cfg[k].harness_version, (k: string) => v.m.cfg[k].name ?? null,
-      (k: string) => (v.m.cfg[k].effort === PROVIDER_DEFAULT ? "not requested" : "requested")]) {
-      if (new Set(peers.map(part)).size > 1) { const val = part(id); if (val) metaParts.push(val); }
+  const modelLine = (k: string) => {
+    const m = v.m.cfg[k].model, s = modelShort(m);
+    return v.m.ids.some((other) => other !== k && modelShort(v.m.cfg[other].model) === s && v.m.cfg[other].model !== m) ? m : s;
+  };
+  const c = v.m.cfg[id], line1 = modelLine(id);
+  const metaParts = [c.harness, effortName(c.effort, c.effort_label)].filter(Boolean);
+  const baseKey = (k: string) => { const x = v.m.cfg[k]; return [modelLine(k), x.harness, effortName(x.effort, x.effort_label)].join("|"); };
+  let left = v.m.ids.filter((other) => baseKey(other) === baseKey(id));
+  if (left.length > 1) {
+    const steps: ((k: string) => string | null | undefined)[] = [
+      (k) => v.m.cfg[k].provider, (k) => v.m.cfg[k].harness_version, (k) => v.m.cfg[k].name ?? null,
+      (k) => (v.m.cfg[k].effort === PROVIDER_DEFAULT ? "not requested" : "requested"),
+    ];
+    for (const part of steps) {
+      if (new Set(left.map(part)).size > 1) {
+        const val = part(id);
+        if (val) metaParts.push(val);
+        left = left.filter((k) => part(k) === val);
+        if (left.length <= 1) break;
+      }
     }
+    if (left.length > 1) metaParts.push(id);
   }
   return [line1, metaParts.join(" · ")];
 }
@@ -282,16 +292,14 @@ export function rowFit(n: number, width: number, { ringed = true, chars = [], no
   return { beside, slot, bar, gap: slot - bar, lean, chart, bars, ring, scrolls: chart > bars };
 }
 
-/** One value per run group: bars on a linear scale, dots on a log scale or with intervals. *upright* stands the bars up at
-    the fit it gives for their count, best first, each whole name hanging under its bar; dots stay as they are. */
-export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string; max?: number; upright?: (n: number, chars: number[]) => RowFit } = {}): Built {
+/** One value per run group: linear bars (upright when *upright* is given) or dots with intervals. *upright* stands the
+    bars up at the fit it gives for their count, best first, each whole name hanging under its bar; dots stay as they are. */
+export function ranked(v: View, input: Row[], key: string, o: { unit?: string; dir?: string; ci?: boolean; label?: string; max?: number; upright?: (n: number, chars: number[]) => RowFit } = {}): Built {
   const unit = o.unit ?? unitOf(v, key);
-  const rows = sortBest(input.filter((r) => !bad(r.value) && (!o.log || r.value! > 0)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
-  // A recorded zero (a self-hosted $0) has no place on a log axis; the card names it instead.
-  const skipped = o.log ? input.filter((r) => !bad(r.value) && r.value! <= 0).map((r) => ({ config: r.config, value: r.value!, why: unit === "usd" ? "$0, self-hosted" : fmt(unit, r.value) })) : [];
+  const rows = sortBest(input.filter((r) => !bad(r.value)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
   const ids = rows.map((r) => r.config);
-  const missing = v.lineup.filter((id) => !ids.includes(id) && !skipped.some((s) => s.config === id));
-  if (!rows.length) return { ...empty(v, skipped.length ? "Every recorded value is zero, which a log axis cannot draw" : "No values recorded for these run groups"), skipped, missing };
+  const missing = v.lineup.filter((id) => !ids.includes(id));
+  if (!rows.length) return { ...empty(v, "No values recorded for these run groups"), missing };
   /** A value in the ranking's unit. */
   const fv = (n: number | null | undefined) => fmt(unit, n);
   // A mean of 0-1 values stays in 0-1: a fraction or reward measure (unit "reward" covers counts)
@@ -317,7 +325,7 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
       return { type: "group", children: [{ type: "line", shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: st }, { ...cap(a[0], a[1], 4), style: st }, { ...cap(b[0], b[1], 4), style: st }] };
     },
   });
-  if (o.log || o.ci) series.push({
+  if (o.ci) series.push({
     type: "scatter", z: 3, symbolSize: 11, emphasis: { scale: 1.4, itemStyle: { borderColor: v.T.ink } },
     data: rows.map((r, i) => ({
       value: [r.value, i], name: v.m.label[r.config], cfg: r.config, symbol: v.m.cfg[r.config].complete ? "circle" : "emptyCircle",
@@ -330,7 +338,7 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11,
       formatter: (p: Params) => fv(p.value as number) + (rows[p.dataIndex].note ? ` · ${rows[p.dataIndex].note}` : "") },
   });
-  if (o.upright && !o.log && !o.ci) {
+  if (o.upright && !o.ci) {
     const [bars] = series as { label: Option; data: { value: number; itemStyle: Option }[] }[];
     // A negative bar hangs below the line with its lower corners rounded and its value under it.
     bars.data = bars.data.map((d) => ({ ...d, itemStyle: { ...d.itemStyle, borderRadius: d.value < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
@@ -340,7 +348,7 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     // The row's height, or taller when the longest two-line name would leave the plot under its least height.
     const names = NAME_MARGIN + nameReach(Math.max(0, ...chars)).down + 13;
     const nonNegative = rows.every((r) => r.value! >= 0);
-    return { h: Math.max(UPRIGHT_HEIGHT, Math.ceil(26 + PLOT_MIN + names)), w: fit.chart, fit, skipped, missing, opt: { ...base(v),
+    return { h: Math.max(UPRIGHT_HEIGHT, Math.ceil(26 + PLOT_MIN + names)), w: fit.chart, fit, missing, opt: { ...base(v),
       // The plot starts past the names' lean, and the names stay inside the canvas: the bottom gives way to them.
       grid: { left: BARS_PAD / 2 + fit.lean, right: BARS_PAD / 2, top: 26, bottom: 0, outerBoundsMode: "auto" },
       // Leaning to read up, each label prints model name above muted harness and reasoning.
@@ -359,13 +367,13 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
         label: { ...bars.label, position: "top", distance: 4, fontSize: 12, fontWeight: 600,
           formatter: (p: Params) => fitted(uprightLabels(unit, p.value as number), fit.slot, v.T.font) } }] } };
   }
-  const right = o.log || o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (o.ci && !bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : "") + (r.note ? ` · ${r.note}` : ""))) : null;
+  const right = o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (!bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : "") + (r.note ? ` · ${r.note}` : ""))) : null;
   // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
   const below = rows.some((r) => r.value! < 0 || (o.ci && (end(r.low) ?? 0) < 0));
-  return { h: rowsHeight(ids.length), skipped, missing, opt: { ...base(v),
+  return { h: rowsHeight(ids.length), missing, opt: { ...base(v),
     // A bar's label sits past its end, outside what containLabel measures: 11 px mono is about 6.7 px a character.
     grid: { left: 18, right: right ? 8 : Math.max(40, Math.ceil(Math.max(0, ...rows.map((r) => (fv(r.value) + (r.note ? ` · ${r.note}` : "")).length)) * 6.7) + 8), top: 8, bottom: 28, containLabel: true },
-    xAxis: valueAxis(v, unit, { log: o.log, unit, min: o.log || below ? undefined : ["fraction", "percent"].includes(unit) ? 0 : undefined, max: o.max }),
+    xAxis: valueAxis(v, unit, { unit, min: below ? undefined : ["fraction", "percent"].includes(unit) ? 0 : undefined, max: o.max }),
     yAxis: right ? [configAxis(v, ids), right] : configAxis(v, ids),
     tooltip: tooltip(v, { formatter: (p: Params) => tipFor(rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex]) }),
     series } };
