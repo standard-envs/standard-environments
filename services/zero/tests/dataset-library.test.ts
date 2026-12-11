@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
+import {KEYED_QUERIES} from '../src/queries.ts';
 import {TOKEN, access, handleRequest} from './access.ts';
 
 const DATASET_ID = '6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11';
@@ -180,6 +181,15 @@ test('datasets.facetCounts narrows benchmark_facet_counts to the selected single
   assert.equal((await handleRequest(request('datasets.facetCounts', {domainKey: 'finance_accounting', capabilityKey: null, extra: 1}))).status, 400);
   assert.equal((await handleRequest(request('datasets.facetCounts', {domainKey: 'finance_accounting', capabilityKey: null}, ''))).status, 401);
   assert.equal((await handleRequest(request('datasets.facetCounts', {domainKey: 'finance_accounting', capabilityKey: null}, TOKEN), access([]))).status, 401);
+});
+
+test('datasets.searchWord takes one token under the Library whitespace rule', /** Check the named argument schema without running a query. */ () => {
+  const args = KEYED_QUERIES['datasets.searchWord'];
+  for (const separator of [' ', '\t', '\u0085', '\u001c']) {
+    assert.equal(args.safeParse({word: `first${separator}second`}).success, false);
+    assert.equal(args.safeParse({word: separator}).success, false);
+  }
+  assert.equal(args.safeParse({word: 'mcp\ufeffserver'}).success, true);
 });
 
 test('datasets.searchWord matches one lowercase literal word in a current publication\'s chunks, parent-driven', /** Assert the word-set search AST and its auth guards. */ async () => {

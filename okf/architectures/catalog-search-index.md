@@ -140,8 +140,9 @@ holds the read to the columns the triggers above name. The build logs
 A word matches a chunk exactly when it lies inside one of the benchmark's tokens, this
 index's rule (`test_stored_word_set_chunks_find_what_the_index_finds`), but every word need
 only appear somewhere in the benchmark, not on one task. Zero publishes the chunks and
-`datasets.searchWord` matches one word per query (`zero-display-sync.md`); REST's
-`document_match` reads them for a keyword without `search_tasks`. On 2026-12-09 the chunk
+`datasets.searchWord` matches one word per query and uses the browser splitter's whitespace
+rule to validate it (`zero-display-sync.md`). REST's `document_match` reads the chunks for a
+keyword without `search_tasks`. On 2026-12-09 the chunk
 size was chosen by timing that query's SQL on zero-cache's own SQLite build over synthetic
 sets: 12, 30 and 58 ms per word absent from 10, 30 and 60 MB, against 86, 252 and 497 ms
 for one token per row, with at most 216 KB of chunks synced for a word every benchmark holds.

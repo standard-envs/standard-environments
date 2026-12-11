@@ -131,3 +131,17 @@
   status: pass
   method: "Re-read the Library word sets section against member_texts, _publication_members, read_word_sets, and the partition and token tests in test_publication_search.py. The rest of the note was not re-read."
   details: "One ordered member stream replaces one read per current publication. Empty publications still receive their own metadata word sets."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-469-library-word-sets"
+  at: "2026-12-11T04:37:40.116007Z"
+  kind: reread
+  status: pass
+  method: "Compared the Library query paragraphs with searchWordArgs, KEYED_QUERIES and the transform response in handler.ts, and traced the shared whitespace rule through splitSearchWords and test coverage. The rest of each note was not re-read."
+  details: "The named Zero query validates a single nonempty token using the same whitespace as the browser splitter. Whitespace makes the transform return HTTP 400."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-469-library-word-sets"
+  at: "2026-12-11T04:37:40.116007Z"
+  kind: reread
+  status: pass
+  method: "Compared the Library query paragraphs with searchWordArgs, KEYED_QUERIES and the transform response in handler.ts, and traced the shared whitespace rule through splitSearchWords and test coverage. The rest of each note was not re-read."
+  details: "The named Zero query validates a single nonempty token using the same whitespace as the browser splitter. Whitespace makes the transform return HTTP 400."

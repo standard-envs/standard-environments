@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
+import {SEARCH_WHITESPACE} from './search-whitespace.ts';
 
 const taskId = z.object({taskId: z.uuid()});
 /** One artifact of a trial, the agent's trajectory unless another path is named. */
@@ -106,7 +107,10 @@ const billingOrganizationArgs = z.object({organizationId: lowerUuid}).strict();
 /** One canonical dataset publication header, by id. */
 const datasetArgs = z.object({datasetId: lowerUuid}).strict();
 /** One Library search word, as `splitSearchWords` cuts it from the keywords. */
-const searchWordArgs = z.strictObject({word: z.string().min(1)});
+// The browser splits long keywords into chunks; Code rule 12 ties server length limits to measured incidents.
+const searchWordArgs = z.strictObject({word: z.string().min(1).refine(
+  /** Each query matches within one stored token. */ word => !SEARCH_WHITESPACE.test(word),
+)});
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
 /** One plugin's stored source display; authority always comes from the verified context. */
