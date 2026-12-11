@@ -169,6 +169,9 @@ A plugin may start from an event instead of a click (2026-11-07, alert triage's 
 - **Pick copied onto the row at launch** (PR #827): a later settings change never replaces the stored pick, though `queued_run_refusal` re-reads the settings and refuses a queued run once the plugin is off, limited to admins and the launcher is not one, or its credential is withdrawn. On Admins only, saving a credential is the owner's consent to sponsor admins' and devs' runs; the accepted risk is TM-30 in `security-threat-model.md`.
 - **Issues as memory, not owed verdicts** (PR #1361): 846 issues made one analysis owe 476 verdicts.
 
+[ADR-0034](../adrs/adr-0034-analytics-label-sources.md) records a planned typed
+invented-claim assessment in each attempt report. It is not implemented yet.
+
 ## Known gaps (2026-11-05)
 
 - A step has no timeout of its own: one that never returns holds the execution until its timeout, which fails the run with no result and no traces (alert triage PR 3a). `execution_timeout` adds time for the roles, not for a step.

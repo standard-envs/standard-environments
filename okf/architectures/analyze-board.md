@@ -90,6 +90,10 @@ when the viewer is served there, and the assembled document over REST otherwise.
 browser calculates nothing and runs nothing in a container. SE Analyze (the agent
 report) is separate and unchanged.
 
+[ADR-0034](../adrs/adr-0034-analytics-label-sources.md) records the accepted, not
+yet implemented sources for agent precision/recall/F1, judge agreement with a
+reference judge and model-judged hallucination on analyzed attempts.
+
 ## Model-group leaderboard refresh
 
 The database-free refresh and evidence-part tests check held score marks, stale
