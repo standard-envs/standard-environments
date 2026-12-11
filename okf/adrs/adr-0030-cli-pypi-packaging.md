@@ -89,6 +89,9 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     the standard library, and on a module added or lost from its list.
   - A custom agent's source closure keeps package-relative paths. `source_identity` reads each
     under `ge_core` first, then `ge_cli_core`, so a moved file keeps its path in the hash.
+  - `source_identity.package_roots()` names those two roots, and every reader of our files by path
+    takes them from it: the source hash, the adapter source viewer, and the Harbor plugin root,
+    which links both packages into Harbor's isolated interpreter.
   - The verifier image copies and installs `packages/ge-cli-core` with `ge-core`, `--no-deps`.
     The Temporal sandbox passes `ge_cli_core` through, as it does `ge_core`. Images built from
     `uv export` get it as a `ge-core` dependency.

@@ -96,13 +96,6 @@
   status: unknown
   method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
   details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
-- note: "okf/architectures/two-vm-gcp-batch.md"
-  by: "claude/sta-786-ge-cli-core-task-gate"
-  at: "2026-12-11T04:53:47.196225Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
-  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
 - note: "okf/runbooks/main-vm.md"
   by: "claude/sta-786-ge-cli-core-task-gate"
   at: "2026-12-11T04:53:47.196225Z"
@@ -250,3 +243,24 @@
   status: unknown
   method: "Dependency-only: named by freshness (FRS-003) because its resource harbor/scaffold.py changed only its import of HARBOR_PINNED_VERSION and pinned_harbor_version (now from ge_cli_core.harbor.pin) and one comment naming that module; the scaffolded task.toml is unchanged. Searched the body for HARBOR_PINNED_VERSION, pinned_harbor_version, harbor/pin and ge_core.harbor.pin: no hits. The body was not otherwise re-read."
   details: "Attestation only: no note text changes; scaffold.py imports the pinned Harbor version from ge_cli_core."
+- note: "okf/architectures/harness-library.md"
+  by: "agent1"
+  at: "2026-12-11T05:18:30.895775Z"
+  kind: reread
+  status: pass
+  method: "Read the installed-GE-adapter sentences (adapter view lists the canonical closure; reads each file from package_roots()) against services/api/src/ge_api/services/harness_sources.py package_source_files and item_location, and source_identity.package_roots/custom_agent_source_files/_resolved_source_path. test_adapter_browser_reads_every_hashed_file_ge_cli_core_included failed before (FileNotFoundError ge_core/harbor/pin.py) and passes after. The rest of the note was not re-read."
+  details: "STA-786: the adapter view reads each closure file from ge_core's root, then ge-cli-core's, so harbor/pin.py still lists, opens and downloads."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent1"
+  at: "2026-12-11T05:18:33.061232Z"
+  kind: reread
+  status: pass
+  method: "Read the private Harbor plugin root paragraph against LocalHarborRunner._prepare_harbor_plugin and _child_env (PYTHONPATH=plugin_root) in adapters/local_runner.py and source_identity.package_roots. test_harbor_plugin_root_alone_imports_ge_core_harbor failed before (ModuleNotFoundError ge_cli_core) and passes after; the GE_TEST_HARBOR_PYTHON isolated factory test was skipped (no Harbor-only interpreter here). The rest of the note was not re-read."
+  details: "STA-786: the plugin root links ge_core and ge_cli_core, the roots package_roots() names."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent1"
+  at: "2026-12-11T05:18:35.214815Z"
+  kind: reread
+  status: pass
+  method: "Re-read the STA-786 decision bullets and the hash consequence against source_identity.package_roots, local_runner._prepare_harbor_plugin and harness_sources.package_source_files; closure digests re-measured against origin/main: 38 keys, 37 unchanged, only harbor/source_identity.py differs."
+  details: "STA-786: adds that package_roots() names the two roots and the hash, the adapter viewer and the Harbor plugin root all read them."
