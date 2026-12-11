@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 from temporalio.client import (
     Client,
     ScheduleListActionStartWorkflow,
@@ -17,6 +18,7 @@ from temporalio.client import (
 )
 from temporalio.service import RPCError, RPCStatusCode
 
+from ge_api.services.gateway_cleanup_gate import has_pending_gateway_cleanup
 from ge_core.config import TemporalSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker import activities as worker_activities
@@ -191,7 +193,7 @@ async def test_relaunch_review_runners_noop_when_unconfigured(
     )
 
     service = JobService.__new__(JobService)
-    service._services = SimpleNamespace(
+    service._services = SimpleNamespace(  # type: ignore[assignment]
         settings=SimpleNamespace(gcpbatch=SimpleNamespace())
     )
 
@@ -202,9 +204,15 @@ async def test_relaunch_review_runners_noop_when_unconfigured(
 async def test_reconcile_orphans_idle_uses_single_read_and_no_temporal_describe(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Idle orphan reconcile queries DB once, calls no workflow describe, logs quiet."""
+    """Idle orphan reconcile reads the gate and one empty page, and asks nothing."""
     queries = 0
     session = AsyncMock()
+
+    async def scalar(_statement):
+        """Report no pending gateway cleanup."""
+        nonlocal queries
+        queries += 1
+        return False
 
     async def execute(_statement):
         """Return zero owned active/due Temporal rows."""
@@ -212,6 +220,7 @@ async def test_reconcile_orphans_idle_uses_single_read_and_no_temporal_describe(
         queries += 1
         return SimpleNamespace(all=lambda: [])
 
+    session.scalar = scalar
     session.execute = execute
 
     @asynccontextmanager
@@ -227,7 +236,11 @@ async def test_reconcile_orphans_idle_uses_single_read_and_no_temporal_describe(
         cleanup_calls += 1
 
     monkeypatch.setattr(orphan_reconcile, "start_gateway_cleanup", record_cleanup)
-    service = SimpleNamespace(deployment="prod", sessionmaker=sessions)
+    service = SimpleNamespace(
+        deployment="prod",
+        sessionmaker=sessions,
+        _services=SimpleNamespace(gateway_route_lifecycle=None),
+    )
     client = AsyncMock()
     activities = JobActivities(
         service,  # type: ignore[arg-type]
@@ -239,10 +252,154 @@ async def test_reconcile_orphans_idle_uses_single_read_and_no_temporal_describe(
     with caplog.at_level("INFO", logger="ge_worker.orphan_reconcile"):
         assert await activities.reconcile_orphans() == 0
 
-    assert queries == 1
-    assert cleanup_calls == 1
+    assert queries == 2
+    assert cleanup_calls == 0
     client.get_workflow_handle.assert_not_called()
     assert caplog.records == []
+
+
+def _compile(statement: object) -> str:
+    """Compile a SQLAlchemy statement with PostgreSQL literal bindings."""
+    return str(
+        statement.compile(  # type: ignore[attr-defined]
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
+async def test_reconcile_orphans_asks_when_cleanup_is_pending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pending cleanup row asks for the pass; releasing an orphan does not."""
+    pending = True
+    session = AsyncMock()
+
+    async def scalar(_statement):
+        """Answer the gate from the case under test."""
+        return pending
+
+    async def execute(_statement):
+        """Return the one owned row the release case frees."""
+        return SimpleNamespace(
+            all=lambda: [_OrphanRow(uuid4(), "run-1", RunStatus.FAILED)]
+        )
+
+    session.scalar = scalar
+    session.execute = execute
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield the mocked session."""
+        yield session
+
+    cleanup_calls = 0
+
+    def record_cleanup() -> None:
+        """Count the cleanup asks this pass makes."""
+        nonlocal cleanup_calls
+        cleanup_calls += 1
+
+    monkeypatch.setattr(orphan_reconcile, "start_gateway_cleanup", record_cleanup)
+    service = SimpleNamespace(
+        deployment="prod",
+        sessionmaker=sessions,
+        _services=SimpleNamespace(
+            gateway_route_lifecycle=SimpleNamespace(gateway_id="gw-1")
+        ),
+    )
+
+    assert (
+        await orphan_reconcile.reconcile_orphans(
+            service,  # type: ignore[arg-type]
+            AsyncMock(return_value=False),
+            fan_out=AsyncMock(return_value=0),
+            page_limit=2,
+        )
+        == 0
+    )
+    assert cleanup_calls == 1
+
+    pending = False
+    cleanup_calls = 0
+
+    async def release_row(_row: tuple[object, str | None]) -> bool:
+        """Release the one owned row."""
+        return True
+
+    assert (
+        await orphan_reconcile.reconcile_orphans(
+            service,  # type: ignore[arg-type]
+            release_row,
+            fan_out=lambda items, act: _release_all(items, act),
+            page_limit=2,
+        )
+        == 1
+    )
+    assert cleanup_calls == 0
+
+
+async def _release_all(items, act) -> int:
+    """Run the release callback over one page and count the releases."""
+    return sum([int(await act(item)) for item in items])
+
+
+async def test_has_pending_gateway_cleanup_covers_every_pass_condition() -> None:
+    """The gate's one query names each condition the cleanup pass reads."""
+    seen: list[object] = []
+    session = AsyncMock()
+
+    async def scalar(statement):
+        """Capture the statement and report pending work."""
+        seen.append(statement)
+        return True
+
+    session.scalar = scalar
+    assert await has_pending_gateway_cleanup(session, "prod", "gw-1") is True
+    assert await has_pending_gateway_cleanup(session, "prod", None) is True
+    assert len(seen) == 2
+
+    full = _arms(_compile, seen[0])
+    assert len(full) == 5
+    # 1. A finished job's judge route this deployment never ended.
+    assert "plugin_run_gateway_routes.role = 'judge'" in full[0]
+    assert "plugin_run_gateway_routes.ended_at IS NULL" in full[0]
+    assert "plugin_run_gateway_routes.released_at IS NULL" in full[0]
+    assert "job_submissions.deployment = 'prod'" in full[0]
+    assert "job_submissions.status IN ('succeeded', 'failed', 'cancelled')" in full[0]
+    # 2. An unreleased job key of a finished job on this deployment.
+    assert "job_gateway_routes.released_at IS NULL" in full[1]
+    assert "job_submissions.deployment = 'prod'" in full[1]
+    assert "job_submissions.status IN ('succeeded', 'failed', 'cancelled')" in full[1]
+    # 3. An ended plugin key not yet revoked, on any deployment.
+    assert "plugin_run_gateway_routes.released_at IS NULL" in full[2]
+    assert "plugin_run_gateway_routes.ended_at IS NOT NULL" in full[2]
+    assert "job_submissions" not in full[2]
+    # 4. A stale login entry on this worker's gateway that no live key holds.
+    assert "user_credentials.revoked_at IS NOT NULL" in full[3]
+    assert "user_credentials.secret_ref !=" in full[3]
+    assert "gateway_login_models.removed_at IS NULL" in full[3]
+    assert "gateway_login_models.gateway_id = 'gw-1'" in full[3]
+    assert "minted_at > now() - make_interval(secs=>1382400.0)" in full[3]
+    assert "job_submissions" not in full[3]
+    # 5. A revoked log context not yet purged, on any deployment.
+    assert "job_log_redaction_contexts.purged_at IS NULL" in full[4]
+    assert "job_log_redaction_contexts.invalidated_at IS NOT NULL" in full[4]
+    assert "job_log_redaction_credentials" in full[4]
+    assert "job_submissions" not in full[4]
+
+    # No lifecycle: the pass never sweeps plugin keys or login entries.
+    without = _arms(_compile, seen[1])
+    assert len(without) == 3
+    assert all(
+        "plugin_run_gateway_routes.ended_at IS NOT NULL" not in a for a in without
+    )
+    assert all("gateway_login_models" not in a for a in without)
+
+
+def _arms(compile_one, statement) -> list[str]:
+    """Compile each arm of the gate's OR."""
+    or_expr = statement.selected_columns[0]
+    return [compile_one(sa_arm) for sa_arm in or_expr.clauses]
 
 
 async def test_release_orphan_checks_workflow_liveness_and_concurrent_release() -> None:
@@ -315,6 +472,7 @@ async def test_reconcile_orphans_pages_keyset_and_releases_missing_workflows(
         page = pages.pop(0)
         return SimpleNamespace(all=lambda: page)
 
+    session.scalar = AsyncMock(return_value=False)
     session.execute = execute
 
     @asynccontextmanager
@@ -334,11 +492,15 @@ async def test_reconcile_orphans_pages_keyset_and_releases_missing_workflows(
         """Skip live row2 while releasing gone row1 and terminal retry row3."""
         return row[0] not in live
 
-    service = SimpleNamespace(deployment="prod", sessionmaker=sessions)
+    service = SimpleNamespace(
+        deployment="prod",
+        sessionmaker=sessions,
+        _services=SimpleNamespace(gateway_route_lifecycle=None),
+    )
     with caplog.at_level("INFO", logger="ge_worker.orphan_reconcile"):
         released = await orphan_reconcile.reconcile_orphans(
             service,  # type: ignore[arg-type]
-            release_row,  # type: ignore[arg-type]
+            release_row,
             fan_out=fake_fan_out,
             page_limit=2,
         )
@@ -375,13 +537,12 @@ async def test_reconcile_steps_order_and_failure_isolation(
 
         return _run
 
-    service.mark_revoked_runs.side_effect = lambda: (
+    def mark_revoked() -> tuple[list[object], list[object]]:
+        """Record the local recovery step and report nothing revoked."""
         ran.append("local_recovery")
-        or (
-            [],
-            [],
-        )
-    )
+        return [], []
+
+    service.mark_revoked_runs.side_effect = mark_revoked
     service.mark_exited_supervisors.return_value = []
     service.held_heads.return_value = []
     service.wake_gateway_sync_asks.side_effect = _step("gateway_sync_asks", 1)

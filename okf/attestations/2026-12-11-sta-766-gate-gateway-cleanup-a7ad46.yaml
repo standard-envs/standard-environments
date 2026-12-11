@@ -1,0 +1,42 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "grok/sta-766-gate-gateway-cleanup"
+  at: "2026-12-11T03:31:32.925947Z"
+  kind: reread
+  status: unknown
+  method: "Read the Gateway cleanup section against orphan_reconcile.py, gateway_cleanup_gate.py and JobService.run_gateway_cleanup; the rest of the note was not re-read."
+  details: "The orphan reconcile asks for gateway cleanup only when one read finds a row the pass would take, or when the tick released a job.\nRetraction: The review showed an orphan release clears only workflow_run_id, so the trailing ask was removed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/sta-766-gate-gateway-cleanup"
+  at: "2026-12-11T03:35:11.610734Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a file they cover changed. Searched each for the cleanup gate, the login-entry predicate, the revoked-context predicate and the orphan reconcile; read platform-gateway.md:444-450, run-submission.md:3697-3702, worker-loop.md:910-915 and capacity-model.md:233. None of those passages describes the reconcile's ask, so none was re-read in full."
+  details: "STA-766 gates the orphan reconcile's cleanup ask; the predicates the notes describe are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/sta-766-gate-gateway-cleanup"
+  at: "2026-12-11T03:35:11.610734Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a file they cover changed. Searched each for the cleanup gate, the login-entry predicate, the revoked-context predicate and the orphan reconcile; read platform-gateway.md:444-450, run-submission.md:3697-3702, worker-loop.md:910-915 and capacity-model.md:233. None of those passages describes the reconcile's ask, so none was re-read in full."
+  details: "STA-766 gates the orphan reconcile's cleanup ask; the predicates the notes describe are unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/sta-766-gate-gateway-cleanup"
+  at: "2026-12-11T03:35:11.610734Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a file they cover changed. Searched each for the cleanup gate, the login-entry predicate, the revoked-context predicate and the orphan reconcile; read platform-gateway.md:444-450, run-submission.md:3697-3702, worker-loop.md:910-915 and capacity-model.md:233. None of those passages describes the reconcile's ask, so none was re-read in full."
+  details: "STA-766 gates the orphan reconcile's cleanup ask; the predicates the notes describe are unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "grok/sta-766-gate-gateway-cleanup"
+  at: "2026-12-11T03:35:11.610734Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a file they cover changed. Searched each for the cleanup gate, the login-entry predicate, the revoked-context predicate and the orphan reconcile; read platform-gateway.md:444-450, run-submission.md:3697-3702, worker-loop.md:910-915 and capacity-model.md:233. None of those passages describes the reconcile's ask, so none was re-read in full."
+  details: "STA-766 gates the orphan reconcile's cleanup ask; the predicates the notes describe are unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "grok/sta-766-gate-gateway-cleanup"
+  at: "2026-12-11T03:38:51.049825Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Gateway cleanup paragraph against orphan_reconcile.py after dropping the release-triggered ask; the rest of the note was not re-read."
+  details: "The orphan reconcile asks for gateway cleanup only when one read finds a row the pass would take. Releasing an orphan clears only its workflow run id, so it asks for nothing."

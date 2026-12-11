@@ -140,7 +140,7 @@ async def load_job_log_redaction_materials(
         .select_from(JobLogRedactionContext)
         .where(
             JobLogRedactionContext.job_id == job_id,
-            _revoked_context(),
+            revoked_log_context(),
         )
         .limit(1)
     )
@@ -198,7 +198,9 @@ async def load_job_log_redaction_materials(
     return sorted(materials)
 
 
-def _revoked_context() -> Exists:
+def revoked_log_context() -> Exists:
+    """A context whose credential was revoked or deleted; the purge and its
+    gate share it."""
     return sa.exists(
         sa.select(JobLogRedactionCredential.association_id)
         .outerjoin(UserCredential)
@@ -240,7 +242,7 @@ async def purge_revoked_job_log_contexts(
                 ),
                 sa.or_(
                     JobLogRedactionContext.invalidated_at.is_not(None),
-                    _revoked_context(),
+                    revoked_log_context(),
                 ),
             )
             .order_by(

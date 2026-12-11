@@ -189,6 +189,24 @@ async def ensure_login_model(
     return True
 
 
+def login_entry_in_use(
+    minted_after: sa.ColumnElement[datetime],
+) -> sa.ColumnElement[bool]:
+    """A live key still names this entry: an unreleased job route, or a plugin
+    route minted after *minted_after*."""
+    return sa.or_(
+        _entry_routes(JobGatewayRoute)
+        .where(JobGatewayRoute.released_at.is_(None))
+        .exists(),
+        _entry_routes(PluginRunGatewayRoute)
+        .where(
+            PluginRunGatewayRoute.released_at.is_(None),
+            PluginRunGatewayRoute.minted_at > minted_after,
+        )
+        .exists(),
+    )
+
+
 def _entry_routes(
     model: type[JobGatewayRoute] | type[PluginRunGatewayRoute],
 ) -> sa.Select[tuple[int]]:
@@ -216,20 +234,9 @@ async def sweep_stale_login_models(
 ) -> int:
     """Delete the entries of revoked logins and of replaced keys no run on their gateway
     still uses; a refused delete joins *refused*, which a paging caller passes back."""
-    in_use = sa.or_(
-        _entry_routes(JobGatewayRoute)
-        .where(JobGatewayRoute.released_at.is_(None))
-        .exists(),
-        # A plugin route holds the entry while its current key lives: a revoke that
-        # failed stops counting once that key lapses, and an unminted route holds none.
-        _entry_routes(PluginRunGatewayRoute)
-        .where(
-            PluginRunGatewayRoute.released_at.is_(None),
-            PluginRunGatewayRoute.minted_at
-            > sa.func.now() - timedelta(days=VIRTUAL_KEY_DAYS),
-        )
-        .exists(),
-    )
+    # A plugin route holds the entry while its current key lives: a revoke that
+    # failed stops counting once that key lapses, and an unminted route holds none.
+    in_use = login_entry_in_use(sa.func.now() - timedelta(days=VIRTUAL_KEY_DAYS))
     unblocked = None
     if request is not None and not request.include_new:
         # An activity retry also sees releases committed by an earlier attempt.

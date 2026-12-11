@@ -11,6 +11,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import JobSubmission
 from ge_api.services.gateway_cleanup import start_gateway_cleanup
+from ge_api.services.gateway_cleanup_gate import has_pending_gateway_cleanup
 from ge_api.services.run_group_retries import automatic_retry_due
 from ge_core.ports.runner import RunStatus
 
@@ -54,8 +55,11 @@ async def reconcile_orphans(
     another deployment's workflows live on a server this one cannot see."""
     released = terminal_seen = terminal_released = 0
     after: UUID | None = None
-    # A dead process may have lost its cleanup ask; each reconcile asks once more.
-    start_gateway_cleanup()
+    # A dead process may have lost its cleanup ask; ask again when a row still waits.
+    # Review (STA-766, a release this tick should ask too) shown invalid: releasing an
+    # orphan only clears workflow_run_id, so it frees no key the gate's read missed.
+    if await _cleanup_pending(service):
+        start_gateway_cleanup()
 
     async def release(row: sa.Row[tuple[UUID, str | None, RunStatus]]) -> bool:
         """Count terminal retry rows separately from other orphan releases."""
@@ -108,6 +112,21 @@ async def reconcile_orphans(
             terminal_released,
         )
     return released
+
+
+async def _cleanup_pending(service: JobService) -> bool:
+    """Whether a cleanup pass would find a row; a failed read still asks."""
+    lifecycle = service._services.gateway_route_lifecycle
+    try:
+        async with service.sessionmaker() as session:
+            return await has_pending_gateway_cleanup(
+                session,
+                service.deployment,
+                None if lifecycle is None else lifecycle.gateway_id,
+            )
+    except Exception as exc:  # noqa: BLE001 -- a missed ask strands the row
+        logger.warning("gateway cleanup gate failed: %s", type(exc).__name__)
+        return True
 
 
 __all__ = ["reconcile_orphans", "release_orphan"]
