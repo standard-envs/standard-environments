@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/sta-779-cli-docs-reconcile"
+  at: "2026-12-11T04:14:00.858858Z"
+  kind: reread
+  status: pass
+  method: "Read the initial guides inventory and CLI setup passages against the edited guide seeds and the CLI, settings and harness implementations; other sections were not re-read."
+  details: "Updated the CLI command and option guidance, signed-in user ID example, API key permissions and harness init/pull workflow."

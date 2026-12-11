@@ -4,26 +4,41 @@ A **thin wrapper over `harbor`** (SPEC §4), not a replacement for it. `se` owns
 four things — the ge task profile, the submission validity gate, our grading
 entry point, and platform I/O — and leaves task execution to Harbor.
 
-Nothing here imports Harbor. Task initialization uses ge-core's reviewed
-snapshot of the pinned Harbor scaffold so the CLI and API write identical
-bytes; execution remains a subprocess and every ge task stays runnable by
-stock `harbor run`.
+Task initialization uses ge-core's reviewed snapshot of the pinned Harbor
+scaffold, so CLI and API authoring write identical files. Task execution remains
+a subprocess, and each ge task stays runnable by stock `harbor run`. Publishing
+a task lazily imports Harbor's Packager; the monorepo-only `se registry`
+commands also use Harbor.
 
 ## Commands
 
 | Command | What it does | What it shells out to |
 | --- | --- | --- |
-| `se task init <name>` | Write the shared pinned Harbor-native scaffold used by API authoring | — |
+| `se task init <org/name>` or `se task init <name> --org <org>` | Write the shared pinned Harbor-native scaffold used by API authoring | — |
 | `se task validate [dir]` | The §3.4 validity gate — five checks, non-zero exit on failure | `harbor run -a nop`, `harbor run -a oracle`, `harbor check` |
-| `se run -t <task> -a <agent> -m <model>` | Run a task and write the `runs/` sidecar | `harbor run` |
-| `se grade [tests]` | Score a workspace; also what a generated `test.sh` calls in-container | `ge-rewardkit` |
+| `se run -t <task> -a <agent> -m <model> [--jobs-dir <dir>]` | Run a task and write the `runs/` sidecar, or the directory passed to `--jobs-dir` | `harbor run` |
+| `se grade [tests] [--workspace <dir>] [--output <file>]` | Score a workspace; also what a generated `test.sh` calls in-container | `ge-rewardkit` |
 | `se criteria list` | Every criterion a rubric can call, built-in and ge-criteria | — |
 | `se doctor` | Report which external tools are installed | — |
 | `se auth --url <site>/api/ge` | Store an API key (`ge-sk-...`, from Settings > API keys), mode 0600 | — |
 | `se push <dir>...` | Upload Harbor's publishable files of task dirs, or folders of them, to your private My tasks; refuses symlinks and credential-shaped content, including inside shipped archives | — |
 | `se push --allow <glob> <dir>...` | Ship reported paths you checked hold no real credential (a repo's test fixtures); each one is printed | — |
 | `se push --repo <github-url> <dir>...` | Once a task has uploaded, say whether that GitHub repository is connected in Settings > Repositories, which lets Import evals refresh the tasks from its newest commit; it never connects one itself | — |
-| `se push --trust <dir>...` | Also record each private version's clean local nop/oracle gate as a trust receipt; running does not need it | `harbor run -a nop`, `harbor run -a oracle` |
+| `se push --trust <dir>... [--judge <name>] [--judge-model <model>] [--judge-effort <level>] [--judge-env-file <file>]` | Record each private version's clean local nop/oracle gate as a trust receipt; judge options apply to this check | `harbor run -a nop`, `harbor run -a oracle` |
+| `se harness init [folder]` | Add harness metadata and an optional adapter starter | — |
+| `se harness validate [folder]` | Check harness metadata and package contents without running it | — |
+| `se harness push [folder]` | Upload a new private harness version with your saved CLI login | — |
+| `se harness pull <source> <destination>` | Clone a catalog source or download one of your private versions into a new folder | `git` for catalog repositories |
+| `se mcp push [folder] --name <name> --group <group> --language <language> --transport <transport>` | Publish a server to the catalog; requires an admin API key | — |
+| `se mcp pull <slug> <destination>` | Download the catalog's current server archive | — |
+| `se skills push <skills-dir>` | Upload skill folders as a private overlay for a run | — |
+| `se traces push <paths>... --folder <name> [--label <text>]` | Mask and upload complete trace groups to a folder you own | — |
+| `se traces ls [--folder <name>]` | List folders you can read and their trace groups | — |
+| `se models refresh [--credential <id>]` | Request a new model listing for your CLI sign-ins | — |
+
+`se registry` and `se okf` are operator-only monorepo tools. They are available
+from this repository checkout; standalone CLI users should not expect those
+groups.
 
 `se run` forwards unrecognised flags straight to `harbor run` except `--yes`.
 That flag grants task-controlled host-environment access, so use Harbor directly
@@ -41,11 +56,13 @@ through its sanitized launcher.
 5. **LLM quality check** — delegated to `harbor check`, which already ships the
    rubric the spec wanted ported.
 
-`--skip-run` and `--skip-quality` drop the expensive halves for a fast
-structural pass in a pre-commit hook; CI should run the whole thing.
+`--skip-run` skips the nop and oracle runs but still runs the paid quality check
+unless you also pass `--skip-quality`. Use both flags for a structural-only
+pass in a pre-commit hook; CI should run the whole thing.
 
-A judged rubric uses the reviewed `--judge`/`--judge-model` selectors. Supply
-provider material with `--judge-env-file`, an owner-owned mode-0600 JSON
+A judged rubric uses `--judge`, `--judge-model`, and `--judge-effort`. On
+`se push --trust`, these options select the judge for the trust receipt only.
+Supply provider material with `--judge-env-file`, an owner-owned mode-0600 JSON
 `RoleCredentialChannel` (`{"env": {...}, "unset": [...]}`). Values are copied
 to the verifier's one-shot private channel and never placed in argv or Harbor's
 ambient environment. Automated Harbor consent is intentionally unavailable to
@@ -56,6 +73,8 @@ it to that sanitized launch boundary.
 
 ```toml
 # task.toml
+artifacts = [{ source = "/app/output.txt" }]
+
 [ge]
 profile_version = "1"
 review_state = "draft"
@@ -70,18 +89,19 @@ COPY . /tests
 ```
 
 ```bash
-# tests/test.sh
+#!/bin/bash
+# ge-rewardkit and ge-criteria are preinstalled in the pinned image.
 exec ge-rewardkit /tests
 ```
 
-Vanilla Harbor ignores `[ge]`, so the task stays portable. `test.sh` is one
-line, not the documented `uvx --with harbor-rewardkit rewardkit /tests`, because
-ge-rewardkit is already in the platform image and the install would be fatal under
-`no-network`.
+Vanilla Harbor ignores `[ge]`, so the task stays portable. The executable
+`test.sh` includes its shebang and a comment before the command; it calls
+`ge-rewardkit` already installed in the pinned verifier image, so it needs no
+network install when the task uses `no-network`.
 
-### Three things `se task init` deliberately does not do
+### Three details to check after `se task init`
 
-These were all learned by running real tasks, not by reading the schema:
+These scaffold choices are easy to miss when adapting the generated task:
 
 1. **It does not set `[verifier.environment] docker_image`.** It looks like the
    right key and it is not: harbor then treats the image as owning `/tests` and
@@ -97,17 +117,18 @@ These were all learned by running real tasks, not by reading the schema:
    a Mac. Pass `--no-network` in Linux CI. The zero-network-install property
    comes from the pre-baked image either way; the flag only *enforces* it.
 
-3. **It does not guess your `artifacts`.** A separate verifier sees only copied
-   artifacts, never live container state (SPEC §5.2a/D9), so every task must
-   declare what the criteria grade:
+3. **It includes one sample artifact.** The scaffold declares the example
+   `/app/output.txt` that its sample solution writes. Replace or extend this
+   entry with every output your criteria grade:
 
    ```toml
    artifacts = [{ source = "/app/output.csv" }]
    ```
 
-   Omit it and the verifier grades an empty workspace: every criterion scores
-   0.0, which reads exactly like a hard task rather than a broken one. `se task
-   validate` fails a separate-verifier task that declares none.
+   A separate verifier sees only copied artifacts, never live container state
+   (SPEC §5.2a/D9). If the list is empty or omits a required output, the verifier
+   grades an empty or incomplete workspace. `se task validate` fails a
+   separate-verifier task that declares no artifacts.
 
 ## Install
 
@@ -116,6 +137,8 @@ uv sync                       # from the repo root; installs `se` (and the older
 uv run se doctor              # confirm harbor, ge-rewardkit, and docker are visible
 ```
 
-`harbor` must be installed separately (`uv tool install harbor`). `se grade`
-requires `ge-rewardkit` on PATH — the case inside the verifier image — and does
-not fall back to plain Rewardkit, whose judge failure boundary is unsafe.
+The checkout's `uv sync` installs the pinned Harbor fork through `ge-core`; use
+`uv run se doctor` to check the installed Harbor version and executable.
+`se grade` requires `ge-rewardkit` on PATH — the case inside the verifier image
+— and does not fall back to plain Rewardkit, whose judge failure boundary is
+unsafe.
