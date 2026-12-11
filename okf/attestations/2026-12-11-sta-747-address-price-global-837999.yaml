@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read both notes against the diff: compute-usage-metering.md's address paragraph and usage-close section, and main-vm.md's metering section. Not read: the rest of each note."
   details: "STA-747: the bill export stores an address price under global; usage close runs inside remote-lane-reconcile at the reconcile interval."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "grok/sta-747-address-price-global"
+  at: "2026-12-11T03:00:00.360903Z"
+  kind: reread
+  status: pass
+  method: "Re-read the address paragraph of compute-usage-metering.md after adding the blend sentence. Not read: the rest of the note."
+  details: "A day's address lines blend into one price because the Catalog lists one global price."
