@@ -2,7 +2,7 @@
 // Regenerate from web/ with `pnpm exec vitest run src/lib/credential-patterns-types.test.ts -u`.
 // Review (pre-push), shown invalid: `key?: null`, `onPrepare?: null` and the `any`s are what web
 // already infers from the .mjs on main (same TS2345 and TS2322); typing the .mjs is another change.
-/** Whether *path* names a file that only ever holds credentials, matching ge_core.secret_scan.secret_name. */
+/** Whether *path* names a file that only ever holds credentials, matching ge_cli_core.secret_scan.secret_name. */
 export function isSecretFileName(path: any): boolean;
 /** Whether a field name holds credentials under the key policy: sensitive and not listed safe. */
 export function isSensitiveKey(key: any): boolean;
