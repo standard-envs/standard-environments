@@ -8,13 +8,14 @@ I/O. Anyone comfortable with `harbor` can use it directly for most of the loop;
 
 from __future__ import annotations
 
-import asyncio
 import json
 import pathlib
 import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from importlib import import_module
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -23,14 +24,9 @@ import typer
 
 from ge_cli import COMMAND, _gate, _harbor, _profile, _push
 from ge_cli._gate import LocalGate, RungResult
-from ge_cli._gateway_smoke import run_gateway_smoke
 from ge_cli._harness import app as harness_app
 from ge_cli._mcp import app as mcp_app
 from ge_cli._profile import Finding
-from ge_core.config import Settings
-from ge_core.harbor.harness_registry import (
-    refresh_harness_registry,
-)
 from ge_core.harbor.pin import (
     PinUnreadable,
     harbor_pin,
@@ -43,7 +39,6 @@ from ge_core.models.job_env import (
     ROUTED_JUDGE_PREFIXES,
     effort_selector,
 )
-from ge_okf.cli import app as okf_app
 
 #: The judges and effort-taking judges the selector registry accepts, for help text.
 _JUDGES = sorted(JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"])
@@ -77,11 +72,6 @@ app.add_typer(task_app, name="task")
 app.add_typer(harness_app, name="harness")
 app.add_typer(mcp_app, name="mcp")
 
-registry_app = typer.Typer(
-    help="Refresh and inspect retained platform registries.", no_args_is_help=True
-)
-app.add_typer(registry_app, name="registry")
-
 skills_app = typer.Typer(
     help="Upload edited skills a run injects in place of a task image's own.",
     no_args_is_help=True,
@@ -103,101 +93,29 @@ models_app = typer.Typer(
 )
 app.add_typer(models_app, name="models")
 
-app.add_typer(
-    okf_app,
-    name="okf",
-    help="Open Knowledge Format (OKF v0.2) and Graphify tooling.",
+#: Groups needing packages `ge-cli-core` alone lacks: (name, module, attribute, required
+#: package, help). Each is offered where `find_spec` finds its package, unimported.
+_EXTRA_GROUPS: tuple[tuple[str, str, str, str, str], ...] = (
+    (
+        "registry",
+        "ge_cli._registry",
+        "app",
+        "ge_cloud_run_identity",
+        "Refresh and inspect retained platform registries.",
+    ),
+    (
+        "okf",
+        "ge_okf.cli",
+        "app",
+        "ge_okf",
+        "Open Knowledge Format (OKF v0.2) and Graphify tooling.",
+    ),
 )
-
-
-@registry_app.command("refresh-harnesses")
-def registry_refresh_harnesses(
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        help="Snapshot path; defaults to GE_DATA_DIR/registry/harnesses.json.",
-    ),
-    force: bool = typer.Option(False, "--force", help="Refresh even when current."),
-) -> None:
-    """Materialize the complete harness roster from the pinned Harbor factory."""
-    settings = Settings()
-    destination = output or settings.data_dir / "registry" / "harnesses.json"
-    try:
-        result = refresh_harness_registry(
-            destination,
-            seed_proof_path=settings.registry.smoke_proof_seed,
-            force=force,
+for _name, _module, _attribute, _required, _help in _EXTRA_GROUPS:
+    if find_spec(_required) is not None:
+        app.add_typer(
+            getattr(import_module(_module), _attribute), name=_name, help=_help
         )
-    except Exception as exc:
-        typer.secho(
-            f"error: harness refresh failed: {exc}", fg=typer.colors.RED, err=True
-        )
-        raise typer.Exit(code=1) from exc
-    count = len(result.snapshot["harnesses"])
-    if result.status == "stale":
-        typer.secho(
-            f"stale {count} Harbor harnesses retained -> {destination}",
-            fg=typer.colors.YELLOW,
-            err=True,
-        )
-        typer.secho(f"error: {result.error}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(code=1)
-    typer.secho(
-        f"{result.status} {count} Harbor harnesses -> {destination}",
-        fg=typer.colors.GREEN,
-    )
-
-
-@registry_app.command("smoke-gateway")
-def registry_smoke_gateway(
-    task: Path = typer.Option(..., "--task", help="Trusted smoke task directory."),
-    harness: str = typer.Option("goose", "--harness", help="Harness to prove."),
-    model: str = typer.Option(..., "--model", help="Exact platform gateway model."),
-    timeout_seconds: float = typer.Option(
-        1200.0, "--timeout-seconds", min=1, help="Whole Harbor smoke timeout."
-    ),
-    judge: str | None = typer.Option(
-        None, "--judge", help="Self-hosted alias the task's verifier judges with."
-    ),
-    record_dir: Path | None = typer.Option(
-        None, "--record-dir", help="Benchmark jobs folder to keep the Harbor job in."
-    ),
-    record_tag: str | None = typer.Option(
-        None, "--record-tag", help="Folder tag under --record-dir (<day>__<tag>)."
-    ),
-) -> None:
-    """Run one sanitized gateway canary and retain its exact proof."""
-    settings = Settings()
-    registry_dir = settings.data_dir / "registry"
-    proof_path = registry_dir / "gateway-smokes.json"
-    registry_path = registry_dir / "harnesses.json"
-    try:
-        proof = asyncio.run(
-            run_gateway_smoke(
-                settings=settings,
-                task=task,
-                harness=harness,
-                gateway_model=model,
-                proof_path=proof_path,
-                registry_path=registry_path,
-                timeout_seconds=timeout_seconds,
-                judge=judge,
-                record_dir=record_dir,
-                record_tag=record_tag,
-            )
-        )
-    except Exception as exc:
-        typer.secho(
-            f"error: gateway smoke failed: {exc}", fg=typer.colors.RED, err=True
-        )
-        raise typer.Exit(code=1) from exc
-    typer.secho(
-        f"proven {proof.harness} -> {proof.gateway_model} ({proof.trial_id})",
-        fg=typer.colors.GREEN,
-    )
-    typer.echo(f"retained -> {proof_path}")
-    if record_dir is not None:
-        typer.echo(f"recorded under -> {record_dir}")
 
 
 def _report(title: str, findings: list[Finding]) -> bool:

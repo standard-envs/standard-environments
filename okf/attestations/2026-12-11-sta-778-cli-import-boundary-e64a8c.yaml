@@ -1,0 +1,49 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T03:54:50.225275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: the branch adds one [tool.ruff.lint.per-file-ignores] row (cli/src/ge_cli/_registry.py ignores B008, as main.py does). Searched each body for ruff, per-file, B008, tool.ruff and ge_cli: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; pyproject.toml gains one ruff per-file-ignores row for the new ge_cli/_registry.py."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T03:54:50.225275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: the branch adds one [tool.ruff.lint.per-file-ignores] row (cli/src/ge_cli/_registry.py ignores B008, as main.py does). Searched each body for ruff, per-file, B008, tool.ruff and ge_cli: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; pyproject.toml gains one ruff per-file-ignores row for the new ge_cli/_registry.py."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T03:54:50.225275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: the branch adds one [tool.ruff.lint.per-file-ignores] row (cli/src/ge_cli/_registry.py ignores B008, as main.py does). Searched each body for ruff, per-file, B008, tool.ruff and ge_cli: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; pyproject.toml gains one ruff per-file-ignores row for the new ge_cli/_registry.py."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T03:54:52.323925Z"
+  kind: reread
+  status: unknown
+  method: "Read the operator CLI sentence against _MONOREPO_GROUPS and its find_spec loop in cli/src/ge_cli/main.py and the two commands in cli/src/ge_cli/_registry.py; test_help_runs_without_monorepo_packages and test_help_lists_monorepo_groups_where_installed pass. The rest of the note was not re-read."
+  details: "Import boundary (STA-778): se registry is offered only where ge_cloud_run_identity is installed, as in a monorepo checkout (ADR-0030); its commands moved to ge_cli/_registry.py unchanged.\nRetraction: Retracted: its details said the monorepo was the only place; the sentence was corrected after the local review."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T04:00:25.922968Z"
+  kind: reread
+  status: pass
+  method: "Read the operator CLI sentence against _MONOREPO_GROUPS and its find_spec loop in cli/src/ge_cli/main.py, the two commands in cli/src/ge_cli/_registry.py and packages/ge-core/pyproject.toml (ge-core requires ge-cloud-run-identity); test_import_boundary.py passes. The rest of the note was not re-read."
+  details: "Import boundary (STA-778): se registry is offered only where ge_cloud_run_identity is installed, today wherever ge-core is (ADR-0030); its commands moved to ge_cli/_registry.py unchanged."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T04:07:33.216527Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against cli/src/ge_cli/main.py (_MONOREPO_GROUPS and its find_spec loop), cli/src/ge_cli/_registry.py, cli/src/ge_cli/_push.py, ge_core/task_layout.py, bundle.py, repo_manifest.py and packages/ge-core/pyproject.toml; test_import_boundary.py passes; timings re-measured on the lane VM (se --help 0.41-0.45 s, blocked 0.36-0.38 s, ge_okf.cli 37-43 ms, _registry 7 ms)."
+  details: "New ADR (STA-778): the light import boundary is accepted; D1, D2, D3 and D6 of the PyPI plan stay open."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T04:41:50.058038Z"
+  kind: reread
+  status: pass
+  method: "Re-read the description, the 'Groups beyond the base CLI' decision, Alternatives and Consequences against cli/src/ge_cli/main.py (_EXTRA_GROUPS and its find_spec loop), cli/src/ge_cli/_registry.py, cli/pyproject.toml and packages/ge-core/pyproject.toml, and against uv tree --package ge-cli: harbor, google-auth, grpcio, aiohttp, pydantic-settings and ge-cloud-run-identity reach ge-cli through ge-core, ge-okf and ge-api do not. test_import_boundary.py passes."
+  details: "Vocabulary (PR 3854 review): the ADR names the packages ge-cli-core alone lacks instead of calling them monorepo-only, since ge-core brings most of them into every ge-cli install today; the group table is renamed _EXTRA_GROUPS."

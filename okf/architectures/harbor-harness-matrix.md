@@ -144,7 +144,8 @@ the failed build stands, and the failed process serves it (STA-383). An unreadab
 Harbor pin leaves no key to store a row under, so it answers an unavailable view and
 nothing is saved. The API reads proofs only from
 the seed ledger shipped in its image. The operator CLI (`se registry
-refresh-harnesses`, `smoke-gateway`) keeps its local `harnesses.json` and
+refresh-harnesses`, `smoke-gateway`) is offered only where `ge_cloud_run_identity` is
+installed, today wherever `ge-core` is (ADR-0030). It keeps its local `harnesses.json` and
 `gateway-smokes.json` and shares `build_harness_registry`, `stale_harness_registry` and
 `current_harness_registry` with the API. `gateway_smoke_proof_from_trial_result`
 accepts a trial only with `exception_info: null` and a valid verifier `reward == 1.0`,

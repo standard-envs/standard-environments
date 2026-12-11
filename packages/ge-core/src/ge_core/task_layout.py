@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
@@ -11,9 +12,22 @@ from typing import Any
 IMAGE_POLICY_ON_DEMAND = "on_demand"
 
 STEPS_DIR = "steps"
+#: Refused before reading the body into memory: past this a bundle is a mistake or an
+#: image that should be a registry component (SPEC 8.4). The API and the CLI use it.
+MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+#: The most an upload may unpack to; a gzip bomb stops here.
+MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
 #: The most entries an upload may hold, the per-task limit dataset import applies;
 #: every step ships its own instruction.md, so no valid task declares more steps.
 MAX_BUNDLE_ENTRIES = 100_000
+#: Files stock Harbor requires of every task folder.
+REQUIRED_TASK_FILES: tuple[str, ...] = ("task.toml", "instruction.md")
+#: Harbor injects a folder only when it holds this file (`harbor/skills.py`).
+SKILL_FILE = "SKILL.md"
+#: An overlay's cap, packed or unpacked; a code-review plugin's nine folders are 2 MiB.
+MAX_SKILL_OVERLAY_BYTES = 64 * 1024 * 1024
+#: One plain folder name of a skill overlay: no separators, no leading dot.
+_SKILL_FOLDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 COMPOSE_FILES: tuple[str, ...] = (
     "environment/docker-compose.yaml",
     "environment/docker-compose.yml",
@@ -28,6 +42,11 @@ STEP_COMPOSE_FILES: tuple[str, ...] = tuple(
 )
 STEP_BUILD_FILES: tuple[str, ...] = ("steps/*/tests/Dockerfile",)
 MAX_STEP_COMPOSE_BYTES = 64 * 1024
+
+
+def is_skill_folder(name: str) -> bool:
+    """Whether *name* is one plain folder name a skill overlay may hold."""
+    return _SKILL_FOLDER.fullmatch(name) is not None and ".." not in name
 
 
 def declared_step_names(task_toml: Mapping[str, Any]) -> list[str]:

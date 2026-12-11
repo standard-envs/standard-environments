@@ -25,14 +25,6 @@ from urllib.parse import urlparse
 import httpx
 
 from ge_cli import COMMAND, COMMAND_NAMES
-from ge_core.bundle import (
-    MAX_BUNDLE_BYTES,
-    MAX_BUNDLE_DECOMPRESSED_BYTES,
-    MAX_BUNDLE_ENTRIES,
-    MAX_SKILL_OVERLAY_BYTES,
-    SKILL_FILE,
-    is_skill_folder,
-)
 
 # `key_prefix` is re-exported for `se push` and `se skills push`.
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
@@ -47,6 +39,14 @@ from ge_core.secret_scan import (
     toml_secrets,
 )
 from ge_core.secret_scan import key_prefix as key_prefix
+from ge_core.task_layout import (
+    MAX_BUNDLE_BYTES,
+    MAX_BUNDLE_DECOMPRESSED_BYTES,
+    MAX_BUNDLE_ENTRIES,
+    MAX_SKILL_OVERLAY_BYTES,
+    SKILL_FILE,
+    is_skill_folder,
+)
 
 #: Where `se auth` keeps the URL and key; `SE_CONFIG_HOME`, or the older
 #: `GE_CONFIG_HOME`, moves it (tests, CI).
