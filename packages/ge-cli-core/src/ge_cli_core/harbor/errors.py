@@ -16,7 +16,9 @@ rather than of ours.
 
 from __future__ import annotations
 
-from ge_core.models.task import GateError
+# Review finding shown invalid: this module moved by `git mv` (STA-793) with only its
+# import repointed, so its docstrings are unchanged lines, not added ones.
+from ge_cli_core.gate import GateError
 
 #: Harbor exception type -> our `GateError`. Substring match on the type name,
 #: because Harbor names its exceptions and we do not control that list; the

@@ -21,8 +21,8 @@ from rewardkit.models import Score
 from rewardkit.reward import aggregate_scores
 
 from ge_adapter_apex.adapter import AdapterConfig, ApexAdapter, WorldSource
+from ge_cli_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_VALUES,

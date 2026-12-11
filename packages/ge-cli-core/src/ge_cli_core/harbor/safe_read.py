@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
-from ge_core.task_tree import FileTooLarge, TaskPath
+from ge_cli_core.task_path import FileTooLarge, TaskPath
 
 # 2026-10-14 (`live_trajectory.py`): 2.2 GiB peak RSS whole-reading 64 MiB;
 # bounds shared finish-worker JSON whole-reads (2026-12-11 Codex P2).

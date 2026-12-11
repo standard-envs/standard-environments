@@ -8,8 +8,8 @@ import pytest
 
 from ge_api.services.authoring import _store_scaffold
 from ge_api.services.bundles import harbor_content_digest
+from ge_cli_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
 
 
 @pytest.mark.parametrize("shared_verifier", [False, True])

@@ -15,9 +15,9 @@ import pytest
 from pydantic import SecretStr
 
 from ge_cli import _gateway_smoke
+from ge_cli_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.config import MeterSettings, Settings
 from ge_core.harbor.evidence import EvidenceCleanupResult
-from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.ports.runner import RunHandle, RunStatus
 
 

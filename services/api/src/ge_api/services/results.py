@@ -212,6 +212,16 @@ from ge_api.services.retained_metrics import (
 )
 from ge_api.services.trial_policy import agent_step_count, timeout_grade_evidence
 from ge_cli_core.harbor.pin import running_harbor_commit
+from ge_cli_core.harbor.reward_errors import (
+    collect_reward_errors,
+    invalid_reward_errors,
+    normalize_reward_error_kind,
+)
+from ge_cli_core.harbor.safe_read import (
+    ConfinedReadRefusedError,
+    read_confined_text,
+    resolve_chosen_root,
+)
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import DIGEST_FILES, open_bundle, task_reference_digest
 from ge_core.gcp_batch.manifest import BatchPhase
@@ -284,16 +294,6 @@ from ge_core.harbor.reward_details import (
 from ge_core.harbor.reward_dimensions import (
     collect_reward_dimensions,
     is_fatal_egress_trial,
-)
-from ge_core.harbor.reward_errors import (
-    collect_reward_errors,
-    invalid_reward_errors,
-    normalize_reward_error_kind,
-)
-from ge_core.harbor.safe_read import (
-    ConfinedReadRefusedError,
-    read_confined_text,
-    resolve_chosen_root,
 )
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,

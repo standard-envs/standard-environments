@@ -11,6 +11,7 @@ from typing import Any
 from harbor.models.task.config import TaskConfig
 from pydantic import ValidationError
 
+from ge_cli_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.bundle import COMPOSE_FILENAMES, COMPOSE_FILES
 from ge_core.gcp_batch.shape import declared_task
 from ge_core.harbor.image_sources import (
@@ -32,7 +33,6 @@ from ge_core.harbor.image_sources import (
     step_verifier_roles,
 )
 from ge_core.harbor.task_env import user_required_vars
-from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.task_tree import TaskPath
 
 

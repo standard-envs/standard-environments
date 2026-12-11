@@ -2,7 +2,7 @@
 type: dataset
 title: "Canonical Harbor Task Shape Specification"
 description: "The task directory layout the authoring scaffold writes, and what each part is for."
-resource: "packages/ge-core/src/ge_core/harbor/scaffold.py"
+resource: "packages/ge-cli-core/src/ge_cli_core/harbor/scaffold.py"
 tags:
   - dataset
   - harbor-task
@@ -13,7 +13,7 @@ tags:
 timestamp: "2026-10-10T13:12:47Z"
 status: stable
 sources:
-  - "packages/ge-core/src/ge_core/harbor/scaffold.py"
+  - "packages/ge-cli-core/src/ge_cli_core/harbor/scaffold.py"
   - "cli/example/demo-sheet/task.toml"
 verified:
   by: "claude/judge-error-messages"
@@ -30,7 +30,7 @@ depends_on:
 implements:
   - "okf/schemas/task-toml.md"
 covers:
-  - "packages/ge-core/src/ge_core/harbor/scaffold.py"
+  - "packages/ge-cli-core/src/ge_cli_core/harbor/scaffold.py"
 supersedes: []
 ---
 

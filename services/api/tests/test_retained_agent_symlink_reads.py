@@ -22,7 +22,7 @@ from ge_api.services.retained_agent_metadata import (
     collect_retained_agent_metadata,
     collect_retained_agent_metrics,
 )
-from ge_core.harbor.safe_read import open_confined_text
+from ge_cli_core.harbor.safe_read import open_confined_text
 
 
 class _HangTimeout(BaseException):

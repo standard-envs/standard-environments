@@ -2,7 +2,7 @@
 type: schema
 title: "Schema: Harbor task.toml Specification"
 description: "The task.toml the authoring scaffold writes, with its field notes and verifier-mode rules."
-resource: "packages/ge-core/src/ge_core/harbor/scaffold.py"
+resource: "packages/ge-cli-core/src/ge_cli_core/harbor/scaffold.py"
 tags:
   - schema
   - task-toml
@@ -12,7 +12,7 @@ tags:
 timestamp: "2026-10-10T13:12:47Z"
 status: stable
 sources:
-  - "packages/ge-core/src/ge_core/harbor/scaffold.py"
+  - "packages/ge-cli-core/src/ge_cli_core/harbor/scaffold.py"
   - "packages/ge-core/src/ge_core/human_review.py"
   - "packages/ge-core/src/ge_core/harbor/compose_networks.py"
   - "packages/ge-core/src/ge_core/repo_manifest.py"
@@ -39,7 +39,7 @@ supersedes: []
 
 ## Specification Overview
 
-`task.toml` holds a task's identity, agent and verifier limits, environment, artifacts and GE profile. `ge_core.harbor.scaffold` renders it for `se task init`, and Harbor's `TaskConfig` (schema 1.4) parses it. `se task validate` checks the whole task directory.
+`task.toml` holds a task's identity, agent and verifier limits, environment, artifacts and GE profile. `ge_cli_core.harbor.scaffold` renders it for `se task init`, and Harbor's `TaskConfig` (schema 1.4) parses it. `se task validate` checks the whole task directory.
 
 ## Scaffolded `task.toml`
 

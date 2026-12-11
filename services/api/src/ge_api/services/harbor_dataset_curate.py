@@ -104,8 +104,8 @@ from ge_api.services.harbor_dataset_import import (
     _write_all,
 )
 from ge_api.services.task_taxonomy import extract_taxonomy
+from ge_cli_core.harbor.scaffold import SUPPORTED_HARBOR_VERSION
 from ge_core.file_digest import sha256_file
-from ge_core.harbor.scaffold import SUPPORTED_HARBOR_VERSION
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,
@@ -1567,7 +1567,7 @@ def curate_dataset(
             ),
             dataset=dataset,
             format_version="ge.harbor-dataset-manifest/v1",
-            # `ge_core.harbor.scaffold` already owns this number and already
+            # `ge_cli_core.harbor.scaffold` already owns this number and already
             # checks it against `pinned_harbor_version()`, so a copy here would
             # be a third spelling of the pin that nothing checks. Not read off
             # the machine at runtime: that would put the build environment into

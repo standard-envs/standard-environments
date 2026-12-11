@@ -13,6 +13,7 @@ from harbor.models.task.config import TaskConfig, TaskOS
 from harbor.models.trial.artifact_manifest import ArtifactManifestEntry
 from harbor.models.trial.paths import EnvironmentPaths
 
+from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_bytes
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -30,7 +31,6 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.harbor.attempt_outcome import (
     GRADING_ONLY_TYPES as GRADING_ONLY_TYPES,
 )
-from ge_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_bytes
 from ge_core.harbor.step_agents import agent_skipped, steps_with_agent
 from ge_core.retry_policy import REGRADE_ERROR
 from ge_core.task_tree import TaskPath

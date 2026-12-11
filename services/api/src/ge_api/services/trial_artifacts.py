@@ -71,6 +71,7 @@ from ge_api.services.run_outputs import (
     load_stored_tree,
     phase_output_digests,
 )
+from ge_cli_core.harbor.task_instruction import is_step_name
 from ge_core.bundle import task_reference_digest
 from ge_core.codex_projection import Projection, TailLimitError
 from ge_core.file_scrub import (
@@ -100,7 +101,6 @@ from ge_core.file_scrub import (
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
-from ge_core.harbor.task_instruction import is_step_name
 from ge_core.harbor.trajectory_metrics import combine_trajectories
 from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES, VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import LayerEntry

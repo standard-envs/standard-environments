@@ -54,10 +54,10 @@ from ge_api.services.task_tree import (
     read_manifest,
     read_manifest_file,
 )
+from ge_cli_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.adapters.factory import build_object_storage
 from ge_core.bundle import admission_view
 from ge_core.config import get_settings
-from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.layer_manifest import CONTENT_TYPE, encode_layer_manifest
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage

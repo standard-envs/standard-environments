@@ -567,7 +567,7 @@ source evidence, not a `batch_attested` stamp for the replacement's grader. A st
 outage while reading it (the agent phase's manifest, or the trial's `result.json` and
 `lock.json`) records nothing: the retry answers 503 "Can't reach task storage right now;
 retry in a moment.", and the operator retries once the store answers. A missing file,
-unparsable JSON, or a local symlink/non-regular file refused by `ge_core.harbor.safe_read`
+unparsable JSON, or a local symlink/non-regular file refused by `ge_cli_core.harbor.safe_read`
 (`ConfinedReadRefusedError`, confined to the trial, phase, or job root across
 `batch_evidence._read_json`, `_read_present_json`, `read_batch_handle`, artifact manifest
 comparison, and cancellation checks) still records a final unknown or unattested outcome

@@ -14,6 +14,8 @@ sources:
   - "cli/src/ge_cli/_registry.py"
   - "cli/src/ge_cli/_push.py"
   - "packages/ge-cli-core/src/ge_cli_core/task_layout.py"
+  - "packages/ge-cli-core/src/ge_cli_core/gate.py"
+  - "packages/ge-cli-core/src/ge_cli_core/task_path.py"
   - "packages/ge-core/src/ge_core/bundle.py"
   - "packages/ge-core/src/ge_core/repo_manifest.py"
   - "packages/ge-cli-core/pyproject.toml"
@@ -25,6 +27,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-769"
   - "https://linear.app/standard-environments/issue/STA-778"
   - "https://linear.app/standard-environments/issue/STA-786"
+  - "https://linear.app/standard-environments/issue/STA-793"
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
@@ -34,7 +37,8 @@ links:
 Accepted for the import boundary only, agreed on
 [STA-296](https://linear.app/standard-environments/issue/STA-296) (the 2026-12-04 plan) and built
 in [STA-778](https://linear.app/standard-environments/issue/STA-778). The first `ge-cli-core`
-slice is built in [STA-786](https://linear.app/standard-environments/issue/STA-786) on the D1
+slice is built in [STA-786](https://linear.app/standard-environments/issue/STA-786) and the second
+in [STA-793](https://linear.app/standard-environments/issue/STA-793), both on the D1
 recommendation; the user's answer on D1 is still pending on STA-296. The later steps under
 "Planned, not decided" wait on the open decisions listed there.
 
@@ -95,16 +99,27 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   - The verifier image copies and installs `packages/ge-cli-core` with `ge-core`, `--no-deps`.
     The Temporal sandbox passes `ge_cli_core` through, as it does `ge_core`. Images built from
     `uv export` get it as a `ge-core` dependency.
+- **`ge-cli-core`, second slice (STA-793).** Two leaves, with five modules that need them.
+  - `ge_cli_core.task_path` holds `TaskPath` and `FileTooLarge`, the error `safe_read` raises
+    for a file over its cap, and `ge_core.task_tree` re-exports both.
+    `task_tree` stays in `ge-core`, because `ManifestPath` uses Python 3.13's `PurePath.full_match`.
+  - `ge_cli_core.gate` holds the gate vocabulary, moved unchanged from `ge_core.models.task`:
+    `GateRung`, `GateCredentialPolicy`, `RUNG_TARGETS`, `GateError`, `GateOutcome`,
+    `GATE_OUTCOME_PRECEDENCE`, `gate_exceptions_clear`, `gate_passed` and `gate_outcome`.
+    `models.task` re-exports each as `X as X`, and `ValidityGateResult` stays there.
+  - `harbor/safe_read`, `reward_errors`, `task_instruction`, `scaffold` and `errors` moved by
+    `git mv` to `ge_cli_core.harbor`. Every importer now imports from `ge_cli_core`.
+  - `test_boundary.py` lists all 13 modules. The OpenAPI schema and every custom-agent source
+    hash are unchanged, because no hashed closure path moved.
 
 ## Planned, not decided
 
 The STA-769 research plans these as later PRs. Each waits on a decision still open on STA-296:
 
-- **D1, move style.** The first slice is built on the recommendation while the user's answer is
+- **D1, move style.** The first two slices are built on the recommendation while the user's answer is
   pending: delete each old path and rewrite its importers, keeping `X as X` re-exports only where
   a module stays and gives some symbols away. The alternative is a re-export at every old path.
-  Still to move: the `task_path` and `gate` leaves with the five modules that need them, then the
-  scrubber and secret scan, then the provider registry and harness manifest, after which `se`
+  Still to move: the scrubber and secret scan, then the provider registry and harness manifest, after which `se`
   depends on `ge-cli-core` alone.
 - **D2, Harbor.** How a PyPI user gets Harbor: an optional extra pinned to upstream Harbor once
   it is 14 days old, or the fork published.

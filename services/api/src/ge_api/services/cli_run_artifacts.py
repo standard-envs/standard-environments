@@ -25,6 +25,7 @@ from ge_api.services.dataset_catalog import (
 )
 from ge_api.services.results import _read_trial_results, _TrialCandidate, _TrialEvidence
 from ge_api.services.trial_policy import timeout_grade_evidence
+from ge_cli_core.harbor.reward_errors import normalize_reward_error_kind
 from ge_core.harbor.attempt_outcome import (
     AttemptFailure,
     classify_agent_phase,
@@ -39,7 +40,6 @@ from ge_core.harbor.attempt_outcome import (
     graded_error_scoring_view,
 )
 from ge_core.harbor.reward_dimensions import collect_reward_dimensions
-from ge_core.harbor.reward_errors import normalize_reward_error_kind
 
 _MAX_JSON_BYTES = 32 * 1024 * 1024
 

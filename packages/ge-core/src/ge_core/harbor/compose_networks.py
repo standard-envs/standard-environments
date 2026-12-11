@@ -19,7 +19,7 @@ from harbor.models.trial.config import AgentConfig, EnvironmentConfig, VerifierC
 from harbor.trial.network_policy import resolve_trial_network_plan
 from harbor.utils.path_safety import validate_input_tree
 
-from ge_core.harbor.task_instruction import declared_step_names, is_step_name
+from ge_cli_core.harbor.task_instruction import declared_step_names, is_step_name
 from ge_core.task_tree import TaskPath
 
 

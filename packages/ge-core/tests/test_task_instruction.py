@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.harbor.task_instruction import (
+from ge_cli_core.harbor.task_instruction import (
     declared_instruction_paths,
     has_required_instruction,
     resolve_instruction_path,

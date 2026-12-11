@@ -26,13 +26,13 @@ from ge_api.services.attempt_outcome_backfill import (
     retained_evidence_validator,
     stored_failure,
 )
+from ge_cli_core.harbor.reward_errors import parse_reward_errors
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
     ATTEMPT_FAILURE_KEY,
     SCORE_REASON_KEY,
 )
 from ge_core.harbor.evidence import FilesystemEvidence
-from ge_core.harbor.reward_errors import parse_reward_errors
 from ge_core.models.trial import RewardStatus
 
 AUTHORITY = "_ge_evidence_authority"

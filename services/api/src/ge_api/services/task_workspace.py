@@ -43,13 +43,13 @@ from ge_api.services.task_display import (
     task_source_revision,
 )
 from ge_api.services.visibility import may_edit, visible_to
+from ge_cli_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.bundle import (
     DIGEST_FILES,
     CorruptBundleObject,
     LegacyTarballBundle,
     open_bundle,
 )
-from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage

@@ -6,8 +6,8 @@ import sys
 import pytest
 
 from ge_cli_core import task_layout
+from ge_cli_core.harbor import task_instruction
 from ge_core import bundle
-from ge_core.harbor import task_instruction
 
 
 def test_compose_validator_import_does_not_load_bundle_storage():

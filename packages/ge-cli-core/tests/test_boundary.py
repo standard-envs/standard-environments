@@ -12,10 +12,17 @@ _REFUSED = ("ge_core", "harbor", "google", "ge_api")
 #: Every module the package ships; a module added or lost fails here until listed.
 _MODULES = (
     "ge_cli_core.credential_channel",
+    "ge_cli_core.gate",
     "ge_cli_core.harbor",
+    "ge_cli_core.harbor.errors",
     "ge_cli_core.harbor.pin",
+    "ge_cli_core.harbor.reward_errors",
+    "ge_cli_core.harbor.safe_read",
+    "ge_cli_core.harbor.scaffold",
     "ge_cli_core.harbor.scoring",
+    "ge_cli_core.harbor.task_instruction",
     "ge_cli_core.task_layout",
+    "ge_cli_core.task_path",
     "ge_cli_core.trace_layout",
 )
 _PROBE = """

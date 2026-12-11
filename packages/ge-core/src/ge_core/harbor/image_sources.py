@@ -707,7 +707,7 @@ BUILD_ROLES = ("environment", "tests")
 def step_verifier_roles(raw: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     """`(steps/<name>/tests, environment table)` for each step whose verifier runs
     separately, the table Harbor picks: the step's, the task verifier's, the task's."""
-    from ge_core.harbor.task_instruction import declared_step_names, is_step_name
+    from ge_cli_core.harbor.task_instruction import declared_step_names, is_step_name
 
     verifier = raw.get("verifier") or {}
     declared = raw.get("steps")

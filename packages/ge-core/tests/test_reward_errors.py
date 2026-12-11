@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from ge_core.harbor.reward_errors import (
+from ge_cli_core.harbor.reward_errors import (
     INVALID_REWARD_MESSAGE,
     collect_reward_errors,
     normalize_reward_error_kind,

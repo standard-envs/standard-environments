@@ -2404,7 +2404,7 @@ score with nothing behind it (job `55380b97`, 2026-09-20).
 formats. A row names the grader's file, an optional companion file inside the task, and a
 converter into RewardKit's document shape. Order is precedence: the first file present in a
 verifier directory is read, and `reward-details.json` is first. Local reads of trial outputs
-(`ge_core.harbor.safe_read`, shared by `attempt_outcome`, `verifier_details`, `reward_errors`,
+(`ge_cli_core.harbor.safe_read`, shared by `attempt_outcome`, `verifier_details`, `reward_errors`,
 `regrade_policy`, `retained_agent_metadata` and the CLI) open local files with
 `O_RDONLY | O_NONBLOCK | O_NOFOLLOW`, walk parent components beneath the trial or verifier
 root with `O_DIRECTORY | O_NOFOLLOW`, and require a regular file via `fstat` (`ManifestPath`

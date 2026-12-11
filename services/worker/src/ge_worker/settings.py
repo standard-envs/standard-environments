@@ -18,8 +18,8 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
+from ge_cli_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.config import default_mcp_catalog_root
-from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_worker.workflows.retry import STEP_RETRY, attempts_to_ceiling
 
 DEFAULT_RECONCILE_INTERVAL_SECONDS = 300

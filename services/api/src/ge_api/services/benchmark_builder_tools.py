@@ -84,9 +84,9 @@ from ge_api.services.task_tree import (
     read_manifest,
     read_manifest_file,
 )
+from ge_cli_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.bundle import admission_view
 from ge_core.conversation_tools import OPERATIONS
-from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY

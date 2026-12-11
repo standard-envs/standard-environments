@@ -26,8 +26,8 @@ from ge_api.db.tables import (
     TaskMetadataDocument,
 )
 from ge_api.services.dataset_filters import current_publication_ids
+from ge_cli_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.bundle import bundle_view
-from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.ports.storage import ObjectStorage
 
 #: The files that name a task's first instruction and hold its text.
