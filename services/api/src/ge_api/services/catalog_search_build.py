@@ -70,6 +70,23 @@ _VERSIONS_KEPT = 2
 _LINE_NAME = re.compile(r"^[a-z_]+: ", re.MULTILINE)
 
 
+def _task_assignments() -> sa.Subquery:
+    """The current taxonomy's assignments grouped by task for both search builds."""
+    return (
+        sa.select(
+            TaskTaxonomyAssignment.task_id,
+            sa.func.array_agg(
+                sa.func.concat(
+                    TaskTaxonomyAssignment.axis, ":", TaskTaxonomyAssignment.term_key
+                )
+            ).label("assigned"),
+        )
+        .where(TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version)
+        .group_by(TaskTaxonomyAssignment.task_id)
+        .subquery()
+    )
+
+
 def task_rows() -> sa.Select[Any]:
     """One row per public task or published Community member with everything the
     index holds about it."""
@@ -112,19 +129,7 @@ def task_rows() -> sa.Select[Any]:
         .group_by(CustomBenchmarkTask.task_id)
         .subquery()
     )
-    assignments = (
-        sa.select(
-            TaskTaxonomyAssignment.task_id,
-            sa.func.array_agg(
-                sa.func.concat(
-                    TaskTaxonomyAssignment.axis, ":", TaskTaxonomyAssignment.term_key
-                )
-            ).label("assigned"),
-        )
-        .where(TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version)
-        .group_by(TaskTaxonomyAssignment.task_id)
-        .subquery()
-    )
+    assignments = _task_assignments()
     return (
         sa.select(
             Task.task_id,
@@ -276,21 +281,7 @@ async def read_catalog_into(session: AsyncSession, target: Path) -> int:
 
 def member_texts() -> sa.Select[Any]:
     """Member text for current benchmarks, ordered by publication ID."""
-    assigned = (
-        sa.select(
-            sa.func.array_agg(
-                sa.func.concat(
-                    TaskTaxonomyAssignment.axis, ":", TaskTaxonomyAssignment.term_key
-                )
-            )
-        )
-        .where(
-            TaskTaxonomyAssignment.task_id == Task.task_id,
-            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
-        )
-        .correlate(Task)
-        .scalar_subquery()
-    )
+    assignments = _task_assignments()
     return (
         sa.select(
             Membership.dataset_id,
@@ -301,7 +292,7 @@ def member_texts() -> sa.Select[Any]:
             Task.category,
             Task.tags,
             TaskMetadataDocument.search_text,
-            assigned.label("assigned"),
+            assignments.c.assigned,
         )
         .select_from(Membership)
         .join(
@@ -312,6 +303,7 @@ def member_texts() -> sa.Select[Any]:
             ),
         )
         .outerjoin(TaskMetadataDocument, TaskMetadataDocument.task_id == Task.task_id)
+        .outerjoin(assignments, assignments.c.task_id == Task.task_id)
         .where(
             Membership.dataset_id.in_(current_publication_ids()),
             Task.visibility == TaskVisibility.BENCHMARK,

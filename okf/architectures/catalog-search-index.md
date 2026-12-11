@@ -131,6 +131,7 @@ the sets that changed, in the transaction that announces the index version. A pu
 no longer current loses its rows. The write locks the changed sets' publications
 (`FOR KEY SHARE`) and skips one deleted since the snapshot, so a deletion cannot fail the
 announce. `member_texts` streams the current members in one query ordered by publication ID.
+It joins the same assignments grouped by task that `task_rows` uses for Tantivy.
 The build groups the stream across fetches, keeping one benchmark's task text plus the active
 fetch partition and the chunks of the sets that changed. A publication with no eligible members
 still gets a word set from its own metadata. `test_member_texts_reads_only_columns_the_index_triggers_announce`
@@ -147,6 +148,10 @@ size was chosen by timing that query's SQL on zero-cache's own SQLite build over
 sets: 12, 30 and 58 ms per word absent from 10, 30 and 60 MB, against 86, 252 and 497 ms
 for one token per row, with at most 216 KB of chunks synced for a word every benchmark holds.
 Production's total was not yet measured.
+
+On 2026-12-11, a single zqlite view with matching chunks preserved the per-word publication IDs
+for three synthetic terms. Its results serialized to 6.51 MB of JSON when those terms matched,
+compared with 29.9 KB for the separate publication views. The Library keeps the per-word views.
 
 ## Serving
 

@@ -426,6 +426,8 @@ export function openDatasetSearchWords(zero: Zero<Schema>, id: string): ZeroFile
   // Review finding (no limit on the words sent to Zero) does not hold: a word limit is a cap, which Code rule 12 admits
   // only with a measured, dated incident, and none is recorded; REST takes the same words with no limit either. useDatasets and
   // useDatasetFacets opening one word share one query and subscription: Zero's QueryManager refcounts it by ID (`++entry.count`).
+  // Review finding (share a scan across words): a combined view needed matching chunk text to attribute words in Zero.
+  // On 2026-12-11, its three-term zqlite result was 6.51 MB of JSON and the per-word publication views totaled 29.9 KB.
   const views = words.map(/** One stored word-set read per word. */ (word) =>
     zero.materialize(queries.datasets.searchWord({ word }), { ttl: 60 }) as ZeroFileView);
   const found = new Map<string, ReadonlySet<string> | undefined>(words.map(/** Unanswered until its view completes. */ (word) => [word, undefined]));

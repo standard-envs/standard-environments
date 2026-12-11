@@ -119,6 +119,19 @@ def test_member_texts_reads_only_columns_the_index_triggers_announce() -> None:
     assert read(member_texts()) <= read(task_rows())
 
 
+def test_member_texts_joins_taxonomy_assignments_grouped_by_task() -> None:
+    """Read a task's assignments as one grouped row, keeping members with none."""
+    assignment_joins = [
+        join
+        for source in member_texts().get_final_froms()
+        for join in visitors.iterate(source)
+        if isinstance(join, sa.Join) and "assigned" in join.right.c
+    ]
+    (join,) = assignment_joins
+    assert join.isouter
+    assert set(join.right.c.keys()) == {"task_id", "assigned"}
+
+
 async def test_word_sets_stream_members_once_and_group_across_partitions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -145,3 +145,10 @@
   status: pass
   method: "Compared the Library query paragraphs with searchWordArgs, KEYED_QUERIES and the transform response in handler.ts, and traced the shared whitespace rule through splitSearchWords and test coverage. The rest of each note was not re-read."
   details: "The named Zero query validates a single nonempty token using the same whitespace as the browser splitter. Whitespace makes the transform return HTTP 400."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-469-library-word-sets"
+  at: "2026-12-11T05:15:06.346777Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Library word sets section against task_rows, _task_assignments and member_texts, and checked the three-term zqlite probe against openDatasetSearchWords and the current searchWord shape. The rest of the note was not re-read."
+  details: "Member reads share the grouped current taxonomy join. The zqlite experiment records the result size trade-off for retaining separate word queries."
