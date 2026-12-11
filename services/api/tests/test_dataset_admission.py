@@ -7,6 +7,8 @@ import json
 import math
 import os
 import re
+import sys
+import time
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
@@ -15,6 +17,7 @@ import pytest
 from pydantic import ValidationError
 
 from ge_api.services import dataset_admission as admission_module
+from ge_api.services import fs_clock
 from ge_api.services.dataset_admission import (
     AdmissionFinding,
     AdmissionReceipt,
@@ -3344,7 +3347,7 @@ def test_full_validation_falls_back_to_a_full_hash_when_no_manifest_is_declared(
 
 
 def test_full_validation_spot_check_catches_a_declared_digest_stat_cannot_see(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only content, not stat, can catch a declared digest that lies.
 
@@ -3374,6 +3377,7 @@ def test_full_validation_spot_check_catches_a_declared_digest_stat_cannot_see(
     definition = _rewrite_conversion_index(
         tmp_path, definition, receipt, [conversion_row]
     )
+    _settle_tree_clocks(monkeypatch, tampered_files)
 
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
@@ -5075,3 +5079,415 @@ def test_full_validation_refuses_a_file_edited_after_its_own_check(
         "changed during validation" in detail
         for detail in _details(report, "conversion_index:coverage_mismatch")
     )
+
+
+def _pin_tree_clocks(
+    monkeypatch: pytest.MonkeyPatch, *, sidecar_ts_ns: int, now_ns: int
+) -> None:
+    """Pin sidecar and validation clocks for deterministic racy-clean tests."""
+    original_index = admission_module._index_task_tree_manifests
+
+    def pinned_index(
+        context: admission_module._ValidationContext, wanted: frozenset[str]
+    ) -> admission_module._TaskTreeManifestIndex:
+        """Return the real sidecar index with its timestamp pinned."""
+        index = original_index(context, wanted)
+        index.sidecar_ts_ns = sidecar_ts_ns
+        return index
+
+    monkeypatch.setattr(admission_module, "_index_task_tree_manifests", pinned_index)
+    monkeypatch.setattr(fs_clock, "fs_clock_now_ns", lambda: now_ns)
+
+
+def _settle_tree_clocks(
+    monkeypatch: pytest.MonkeyPatch, entries: list[dict[str, object]]
+) -> None:
+    """Advance sidecar and validation clocks past `entries` without sleeping."""
+    latest_ns = max(
+        max(int(str(e["mtime_ns"])), int(str(e["ctime_ns"]))) for e in entries
+    )
+    _pin_tree_clocks(
+        monkeypatch,
+        sidecar_ts_ns=latest_ns + 60 * 10**9,
+        now_ns=latest_ns + 120 * 10**9,
+    )
+
+
+def _catalog_with_many_task_files(
+    tmp_path: Path, extra_count: int = 12
+) -> tuple[DatasetPipelineDefinition, Path, list[dict[str, object]], dict[str, object]]:
+    """Build a valid catalog whose sole task has extra files past the spot check."""
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_root = tmp_path / "enterpriseops" / "tasks" / "incident-1"
+    entries = _incident_1_manifest_files(task_root)
+    for idx in range(extra_count):
+        rel = f"extra_{idx:02d}.txt"
+        payload = f"ORIG_{idx:02d}_payload".encode()
+        path = task_root / rel
+        path.write_bytes(payload)
+        st = path.lstat()
+        entries.append(
+            {
+                "path": rel,
+                "size": st.st_size,
+                "digest": _digest(payload),
+                "mtime_ns": st.st_mtime_ns,
+                "ctime_ns": st.st_ctime_ns,
+            }
+        )
+    entries.sort(key=lambda item: str(item["path"]))
+    return definition, task_root, entries, receipt
+
+
+def test_full_validation_hashes_a_same_tick_rewrite_with_matching_stat_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unsampled same-tick rewrite with matching stat fields must be refused."""
+    definition, task_root, entries, receipt = _catalog_with_many_task_files(tmp_path)
+    tree_digest = admission_module._tree_digest_from_file_digests(
+        [{"digest": str(e["digest"]), "path": str(e["path"])} for e in entries]
+    )
+    parsed_files = tuple(
+        admission_module._TaskTreeManifestFile.model_validate_json(json.dumps(e))
+        for e in entries
+    )
+    sampled = {
+        f.path.as_posix()
+        for f in admission_module._spot_check_sample(parsed_files, 8, tree_digest)
+    }
+    target_entry = next(
+        e
+        for e in entries
+        if str(e["path"]).startswith("extra_") and str(e["path"]) not in sampled
+    )
+    target_path = task_root / str(target_entry["path"])
+    # Rewrite same-size different bytes and pin manifest stat fields to the
+    # rewritten file's real tick, matching a same-tick in-place overwrite.
+    original_len = len(target_path.read_bytes())
+    target_path.write_bytes(b"E" * original_len)
+    rewritten_stat = target_path.lstat()
+    target_entry["size"] = rewritten_stat.st_size
+    target_entry["mtime_ns"] = rewritten_stat.st_mtime_ns
+    target_entry["ctime_ns"] = rewritten_stat.st_ctime_ns
+
+    row: dict[str, object] = {
+        "source_task_id": "incident-1",
+        "harbor_name": "enterpriseops/incident-1",
+        "files": entries,
+    }
+    digests = _write_task_tree_manifest(tmp_path, [row])
+    conversion_row = _conversion_index_row()
+    conversion_row["task_tree_digest"] = tree_digest
+    conversion_row["task_tree_manifest_digest"] = digests["enterpriseops/incident-1"]
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+
+    assert (
+        rewritten_stat.st_size,
+        rewritten_stat.st_mtime_ns,
+        rewritten_stat.st_ctime_ns,
+    ) == (
+        target_entry["size"],
+        target_entry["mtime_ns"],
+        target_entry["ctime_ns"],
+    )
+    target_ts_ns = max(rewritten_stat.st_mtime_ns, rewritten_stat.st_ctime_ns)
+    _pin_tree_clocks(
+        monkeypatch, sidecar_ts_ns=target_ts_ns, now_ns=target_ts_ns + 60 * 10**9
+    )
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        limits=ImportLimits(tree_content_spot_check_files=8),
+    )
+
+    assert report.decision == "blocked"
+    assert any(
+        "changed since the receipt" in detail and str(target_entry["path"]) in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_refuses_a_same_tick_edit_before_final_walk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A same-tick same-identity rewrite before the final walk must be refused."""
+    definition, task_root = _admit_with_task_tree_manifest(tmp_path)
+    original_walk = admission_module._task_tree_stat_index
+    calls = {"n": 0}
+    initial_toml_stat = (task_root / "task.toml").lstat()
+    same_tick_ns = max(initial_toml_stat.st_mtime_ns, initial_toml_stat.st_ctime_ns)
+    monkeypatch.setattr(fs_clock, "fs_clock_now_ns", lambda: same_tick_ns)
+
+    def edit_in_same_tick(
+        root_fd: int, logical: PurePosixPath
+    ) -> dict[str, os.stat_result] | None:
+        """Rewrite task.toml before the final walk while keeping its initial stat."""
+        calls["n"] += 1
+        if calls["n"] == 2:
+            target = task_root / "task.toml"
+            content = target.read_bytes()
+            target.write_bytes(content[:-1] + b"#")
+            index = original_walk(root_fd, logical)
+            assert index is not None
+            # Pin final_stat to the initial stat to deterministically simulate
+            # an in-place rewrite inside the same kernel timestamp tick.
+            index["task.toml"] = initial_toml_stat
+            return index
+        return original_walk(root_fd, logical)
+
+    monkeypatch.setattr(admission_module, "_task_tree_stat_index", edit_in_same_tick)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "changed during validation" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_refuses_a_coarse_quantum_edit_before_final_walk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A coarse-quantum same-sidecar edit before final walk must be refused."""
+    definition, task_root = _admit_with_task_tree_manifest(tmp_path)
+    original_walk = admission_module._task_tree_stat_index
+    calls = {"n": 0}
+    initial_toml_stat = (task_root / "task.toml").lstat()
+    target_ts_ns = max(initial_toml_stat.st_mtime_ns, initial_toml_stat.st_ctime_ns)
+    # Pin sidecar to the file's quantum and now 500 ms later (past 4 ms tick_ns),
+    # simulating a 1 s filesystem quantum where now exceeds floor(Q) + tick_ns.
+    _pin_tree_clocks(
+        monkeypatch, sidecar_ts_ns=target_ts_ns, now_ns=target_ts_ns + 500_000_000
+    )
+
+    def edit_in_coarse_quantum(
+        root_fd: int, logical: PurePosixPath
+    ) -> dict[str, os.stat_result] | None:
+        """Rewrite task.toml before final walk while keeping its first-loop stat."""
+        calls["n"] += 1
+        if calls["n"] == 2:
+            target = task_root / "task.toml"
+            content = target.read_bytes()
+            target.write_bytes(content[:-1] + b"#")
+            index = original_walk(root_fd, logical)
+            assert index is not None
+            index["task.toml"] = initial_toml_stat
+            return index
+        return original_walk(root_fd, logical)
+
+    monkeypatch.setattr(
+        admission_module, "_task_tree_stat_index", edit_in_coarse_quantum
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "changed during validation" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_skips_hashing_settled_unsampled_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Settled files outside the spot-check sample keep the 254-D stat fast path."""
+    definition, _task_root, entries, receipt = _catalog_with_many_task_files(tmp_path)
+    tree_digest = admission_module._tree_digest_from_file_digests(
+        [{"digest": str(e["digest"]), "path": str(e["path"])} for e in entries]
+    )
+    row: dict[str, object] = {
+        "source_task_id": "incident-1",
+        "harbor_name": "enterpriseops/incident-1",
+        "files": entries,
+    }
+    digests = _write_task_tree_manifest(tmp_path, [row])
+    conversion_row = _conversion_index_row()
+    conversion_row["task_tree_digest"] = tree_digest
+    conversion_row["task_tree_manifest_digest"] = digests["enterpriseops/incident-1"]
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+    _settle_tree_clocks(monkeypatch, entries)
+    hashed_paths: list[str] = []
+    original_digest = admission_module._digest_regular_streaming
+
+    def track_digest(
+        root_fd: int, logical: PurePosixPath, max_bytes: int
+    ) -> str | None:
+        """Record each hashed path before delegating to the real streaming hash."""
+        hashed_paths.append(logical.as_posix())
+        return original_digest(root_fd, logical, max_bytes)
+
+    monkeypatch.setattr(admission_module, "_digest_regular_streaming", track_digest)
+
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        limits=ImportLimits(tree_content_spot_check_files=2),
+    )
+
+    assert report.decision == "pass"
+    assert len(hashed_paths) == 2
+
+
+def test_calibration_mode_blocks_same_tick_rewrite_preventing_promotion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Calibrated sync must refuse a same-tick rewrite rather than promoting it."""
+    definition, task_root, entries, receipt = _catalog_with_many_task_files(tmp_path)
+    task_id = "enterpriseops/incident-1"
+    tree_digest = admission_module._tree_digest_from_file_digests(
+        [{"digest": str(e["digest"]), "path": str(e["path"])} for e in entries]
+    )
+    parsed_files = tuple(
+        admission_module._TaskTreeManifestFile.model_validate_json(json.dumps(e))
+        for e in entries
+    )
+    sampled = {
+        f.path.as_posix()
+        for f in admission_module._spot_check_sample(parsed_files, 8, tree_digest)
+    }
+    target_entry = next(
+        e
+        for e in entries
+        if str(e["path"]).startswith("extra_") and str(e["path"]) not in sampled
+    )
+    target_path = task_root / str(target_entry["path"])
+    target_path.write_bytes(b"Z" * len(target_path.read_bytes()))
+    rewritten_stat = target_path.lstat()
+    target_entry["size"] = rewritten_stat.st_size
+    target_entry["mtime_ns"] = rewritten_stat.st_mtime_ns
+    target_entry["ctime_ns"] = rewritten_stat.st_ctime_ns
+
+    row: dict[str, object] = {
+        "source_task_id": "incident-1",
+        "harbor_name": task_id,
+        "files": entries,
+    }
+    digests = _write_task_tree_manifest(tmp_path, [row])
+    conversion_row = _conversion_index_row()
+    conversion_row["task_tree_digest"] = tree_digest
+    conversion_row["task_tree_manifest_digest"] = digests[task_id]
+    oracle_bytes = _canonical_bytes(
+        {
+            "kind": "oracle",
+            "status": "passed",
+            "task_ids": [task_id],
+            "trials": [
+                {
+                    "exception_info": None,
+                    "reward": 0.75,
+                    "task_id": task_id,
+                    "trial_name": "incident-1__cal",
+                }
+            ],
+        }
+    )
+    (tmp_path / "enterpriseops" / "evidence" / "oracle.json").write_bytes(oracle_bytes)
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    oracle_ref = execution["oracle"]
+    assert isinstance(oracle_ref, dict)
+    oracle_ref["calibration"] = {
+        "controls": [{"expected_reward": 0.75, "task_id": task_id}],
+        "kind": "derivation_only_semantic_oracle",
+        "scope": "listed_tasks",
+    }
+    oracle_ref["digest"] = _digest(oracle_bytes)
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+    monkeypatch.setitem(
+        admission_module._APPROVED_ORACLE_CALIBRATIONS,
+        (definition.source_id, definition.source_revision),
+        admission_module._OracleCalibrationApproval(
+            catalog_dataset_id=definition.catalog_dataset_id,
+            manifest_digest=str(receipt["output_inventory"]["manifest_digest"]),
+            source_artifact_digests=frozenset(
+                artifact["digest"]
+                for artifact in receipt["source_inventory"]["artifacts"]
+            ),
+            task_identity_count=1,
+            task_identity_digest=_task_identity_digest(task_id),
+            task_tree_set_digest=admission_module._task_tree_set_digest(
+                {task_id: tree_digest}
+            ),
+            conversion_mapping_digest=_conversion_mapping_digest(conversion_row),
+            controls=((task_id, 0.75, tree_digest),),
+        ),
+    )
+
+    target_ts_ns = max(rewritten_stat.st_mtime_ns, rewritten_stat.st_ctime_ns)
+    _pin_tree_clocks(
+        monkeypatch, sidecar_ts_ns=target_ts_ns, now_ns=target_ts_ns + 60 * 10**9
+    )
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="calibration",
+        limits=ImportLimits(tree_content_spot_check_files=8),
+    )
+
+    assert report.decision == "blocked"
+    assert any(
+        "changed since the receipt" in detail and str(target_entry["path"]) in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_fs_clock_helpers_report_positive_ns_and_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shared fs_clock helpers select the platform clock, scale ns, and fall back."""
+    seen_now: list[int] = []
+    seen_res: list[int] = []
+
+    def fake_gettime_ns(clock_id: int) -> int:
+        """Record clock_id and return a deterministic nanosecond timestamp."""
+        seen_now.append(clock_id)
+        return 1_700_000_000_000_000_000 + clock_id
+
+    def fake_getres(clock_id: int) -> float:
+        """Record clock_id and return a fractional millisecond resolution."""
+        seen_res.append(clock_id)
+        return 0.004 if clock_id == 5 else 0.0000015
+
+    monkeypatch.setattr(time, "clock_gettime_ns", fake_gettime_ns)
+    monkeypatch.setattr(time, "clock_getres", fake_getres)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert fs_clock.fs_clock_now_ns() == 1_700_000_000_000_000_005
+    assert fs_clock.fs_clock_resolution_ns() == 4_000_000
+    assert seen_now == [5]
+    assert seen_res == [5]
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert fs_clock.fs_clock_now_ns() == 1_700_000_000_000_000_000 + time.CLOCK_REALTIME
+    assert fs_clock.fs_clock_resolution_ns() == 1_500
+    assert seen_now[-1] == time.CLOCK_REALTIME
+    assert seen_res[-1] == time.CLOCK_REALTIME
+
+    def coarse_fails_res(clock_id: int) -> float:
+        """Fail coarse clock resolution while keeping CLOCK_REALTIME available."""
+        if clock_id == 5:
+            raise OSError("coarse unsupported")
+        return 1e-10
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(time, "clock_getres", coarse_fails_res)
+    assert fs_clock.fs_clock_resolution_ns() == 1
+
+    def fail_clock_id(_clock_id: int) -> int:
+        """Simulate a platform where clock_gettime_ns and clock_getres fail."""
+        raise OSError("unsupported clock")
+
+    monkeypatch.setattr(time, "clock_gettime_ns", fail_clock_id)
+    monkeypatch.setattr(time, "clock_getres", fail_clock_id)
+    monkeypatch.setattr(time, "time_ns", lambda: 42_000_000)
+    assert fs_clock.fs_clock_now_ns() == 42_000_000
+    assert fs_clock.fs_clock_resolution_ns() == 1

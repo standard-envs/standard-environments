@@ -28,6 +28,7 @@ from pydantic import (
     model_validator,
 )
 
+from ge_api.services import fs_clock
 from ge_api.services.dataset_license import LICENSE_EVIDENCE_FILENAMES
 from ge_api.services.harbor_dataset_import import (
     ImportLimits,
@@ -1940,6 +1941,7 @@ class _TaskTreeManifestIndex:
     unreadable: bool
     wanted: frozenset[str]
     over_budget: bool = False
+    sidecar_ts_ns: int | None = None
 
 
 def _index_task_tree_manifests(
@@ -1997,6 +1999,7 @@ def _index_task_tree_manifests(
     if not _close_regular(opened):
         index.unreadable = True
     index.identity = _stat_identity(opened.initial)
+    index.sidecar_ts_ns = min(opened.initial.st_mtime_ns, opened.initial.st_ctime_ns)
     return index
 
 
@@ -2130,6 +2133,21 @@ def _spot_check_sample(
     return ranked[:count]
 
 
+def _is_racy_clean(
+    stat_result: os.stat_result,
+    sidecar_ts_ns: int | None,
+    validation_start_ns: int,
+    tick_ns: int,
+) -> bool:
+    """True when stat timestamps sit within one tick of sidecar or validation."""
+    member_ts_ns = max(stat_result.st_mtime_ns, stat_result.st_ctime_ns)
+    return (
+        sidecar_ts_ns is None
+        or member_ts_ns + tick_ns >= sidecar_ts_ns
+        or member_ts_ns + tick_ns >= validation_start_ns
+    )
+
+
 def _task_tree_resources(
     context: _ValidationContext,
     task_logical: PurePosixPath,
@@ -2225,12 +2243,17 @@ def _task_tree_resources(
                 "task tree manifest disagrees with the tree's files", evidence_path
             )
         ], None
+    validation_start_ns = fs_clock.fs_clock_now_ns()
+    tick_ns = fs_clock.fs_clock_resolution_ns()
     max_file_bytes = context.limits.max_file_bytes
     hashed: set[str] = set()
     checked: dict[str, tuple[int, ...]] = {}
+    declared_by_path: dict[str, _TaskTreeManifestFile] = {}
     for f in row.files:
+        path_key = f.path.as_posix()
+        declared_by_path[path_key] = f
         changed = _conversion_finding(
-            f"task tree file changed since the receipt: {f.path.as_posix()}",
+            f"task tree file changed since the receipt: {path_key}",
             evidence_path,
         )
         # Fresh stat at comparison time, never the walk's snapshot: an edit
@@ -2238,16 +2261,27 @@ def _task_tree_resources(
         member = _stat_regular_at(context.root_fd, task_logical / f.path)
         if member is None or member.st_size != f.size:
             return [changed], None
-        checked[f.path.as_posix()] = _stat_identity(member)
-        if member.st_mtime_ns != f.mtime_ns or member.st_ctime_ns != f.ctime_ns:
-            # A copied or restored checkout carries new timestamps for identical
-            # bytes: hash just that file instead of refusing the whole task.
+        checked[path_key] = _stat_identity(member)
+        # Covers any same-tick rewrite at or after sidecar write and during
+        # validation. A same-tick rewrite right after bin/build-admission-receipt
+        # hashed a file, before the sidecar closed later, stays a residual
+        # because the external manifest schema has no per-entry capture time.
+        racy_clean = _is_racy_clean(
+            member, manifests.sidecar_ts_ns, validation_start_ns, tick_ns
+        )
+        if (
+            member.st_mtime_ns != f.mtime_ns
+            or member.st_ctime_ns != f.ctime_ns
+            or racy_clean
+        ):
+            # Hash drifted timestamps (copied checkouts) and racy-clean files
+            # whose timestamps could mask a same-tick rewrite.
             actual = _digest_regular_streaming(
                 context.root_fd, task_logical / f.path, max_file_bytes
             )
             if actual != f.digest:
                 return [changed], None
-            hashed.add(f.path.as_posix())
+            hashed.add(path_key)
     sample = _spot_check_sample(
         row.files,
         context.limits.tree_content_spot_check_files,
@@ -2281,6 +2315,20 @@ def _task_tree_resources(
                     f"task tree file changed during validation: {path}", evidence_path
                 )
             ], None
+        if _is_racy_clean(
+            final_stat, manifests.sidecar_ts_ns, validation_start_ns, tick_ns
+        ):
+            declared = declared_by_path[path]
+            actual = _digest_regular_streaming(
+                context.root_fd, task_logical / declared.path, max_file_bytes
+            )
+            if actual != declared.digest:
+                return [
+                    _conversion_finding(
+                        f"task tree file changed during validation: {path}",
+                        evidence_path,
+                    )
+                ], None
     task_bytes = sum(f.size for f in row.files)
     largest = max((f.size for f in row.files), default=0)
     return [], (task_bytes, largest)
