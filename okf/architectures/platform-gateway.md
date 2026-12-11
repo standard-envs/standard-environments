@@ -1767,7 +1767,7 @@ REST fallback is active (including the post-revocation check in ADR-0032), the o
 same transaction that changes the row. No polling or change to the recording switch is needed.
 Account tombstones ask for every owned record to be removed. The worker checks each object's
 original owner metadata because owner path sanitization can collide, deletes with a generation
-precondition, and removes index rows only for objects confirmed absent. GCS keeps deleted objects
+precondition, and removes index rows only for objects confirmed absent. Absence is confirmed against one listing of the owner's prefix, with a per-name check only outside it. GCS keeps deleted objects
 restorable for seven days after deletion, then permanently removes them. It checks only the rows the
 request's cutoff covers or that lack a creation time (every row for an account deletion or a
 request with no cutoff), and commits the removal of absent ones before the generation compare-and-set. When that compare-and-set finds a

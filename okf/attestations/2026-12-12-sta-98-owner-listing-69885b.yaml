@@ -1,0 +1,19 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent9/sta-98-owner-listing"
+  at: "2026-12-12T03:09:17.435323Z"
+  kind: reread
+  status: pass
+  method: "Read the rebased Bucket and index section (lines 1744-1810, including Settings deletion UI, owner metadata, generation precondition, absent index rows, seven-day restore, cutoff scope, compare-and-set, and 30-day retention) against _owner_prefix, delete_owner_objects, _missing_indexed_objects, and settle_deletion in services/worker/src/ge_worker/call_record_deletion.py (lines 38-170) and call_record_insert/queue_tombstoned_records in services/worker/src/ge_worker/batch_events.py (lines 334-395). The rest of the note was not re-read."
+  details: "Rebased onto origin/main; absence of an indexed call-record object is confirmed against one listing of the owner's prefix, with a per-name check only for names outside that prefix."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-98-owner-listing"
+  at: "2026-12-12T03:09:19.815500Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes on the rebased tree for call_record_insert, queue_tombstoned_records, batch_events, and call_record_deletion. live-events.md names batch_events.py only as a frontmatter resource (line 73). worker-loop.md names RELAY_EVENTS, GATEWAY_CALL_EVENTS, confirm_se_keys, and PLUGIN_BATCH_EVENTS (lines 297, 301, 320, 1564), not those two functions. The docstring edits do not change what either note says. Neither note was read through."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-98-owner-listing"
+  at: "2026-12-12T03:09:19.815500Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes on the rebased tree for call_record_insert, queue_tombstoned_records, batch_events, and call_record_deletion. live-events.md names batch_events.py only as a frontmatter resource (line 73). worker-loop.md names RELAY_EVENTS, GATEWAY_CALL_EVENTS, confirm_se_keys, and PLUGIN_BATCH_EVENTS (lines 297, 301, 320, 1564), not those two functions. The docstring edits do not change what either note says. Neither note was read through."
