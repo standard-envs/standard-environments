@@ -1,0 +1,35 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-801-chart-core"
+  at: "2026-12-11T08:36:46.335810Z"
+  kind: reread
+  status: pass
+  method: "Read and updated lines 2353-2361, 2500, and 2530-2531 against web/src/components/analyze-board/{chart-primitives.ts,board-charts.ts,board-sector-charts.ts,board-theme.ts,board-bars.tsx,board-sectors.tsx,analyze-board.tsx} and web/src/components/benchmark-analyze.tsx; backend rebuild and storage sections were not re-read."
+  details: "STA-801: consolidated layout (rowFit, ROW_GAP), label fitting (fitted, uprightLabels), uprightBarOption, and sector ring (sectorSlices, sectorPie) into chart-primitives.ts; kept board-theme.ts in place; deleted unused observability-charts.tsx and observability-label.tsx and inlined PassLineField in benchmark-analyze.tsx."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-801-chart-core"
+  at: "2026-12-11T08:36:47.443779Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-analyze.tsx inlined PassLineField from deleted observability-charts.tsx. Grepped both notes for PassLineField, observability-charts, observability-label, and benchmark-analyze (only frontmatter covers/sources hit; zero prose hits). Rest of both notes was not read."
+  details: "Inlined PassLineField in benchmark-analyze.tsx with no change to Zero sync or SE Analyze."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "agy/sta-801-chart-core"
+  at: "2026-12-11T08:36:47.443779Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-analyze.tsx inlined PassLineField from deleted observability-charts.tsx. Grepped both notes for PassLineField, observability-charts, observability-label, and benchmark-analyze (only frontmatter covers/sources hit; zero prose hits). Rest of both notes was not read."
+  details: "Inlined PassLineField in benchmark-analyze.tsx with no change to Zero sync or SE Analyze."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-801-chart-core"
+  at: "2026-12-11T08:37:11.571861Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/analyze-board.md updated frontend chart module paths (chart-primitives.ts). Grepped campaigns.md for chart-primitives, board-charts, board-sector-charts, rowFit, sectorPie, and observability-charts (zero hits). Rest of campaigns.md was not read."
+  details: "No campaign behavior or doc change."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "agy/sta-801-chart-core"
+  at: "2026-12-11T08:52:04.314248Z"
+  kind: reread
+  status: pass
+  method: "Read and updated lines 60-64 against web/src/data/observability.ts (fiveNumber removed; completeValue and quantile kept) and web/src/data/observability.test.ts; rest of note was not re-read."
+  details: "STA-801: removed orphaned fiveNumber from observability.ts after deleting its sole caller Distribution in observability-charts.tsx."

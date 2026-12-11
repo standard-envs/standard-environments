@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildModel, whatWhy } from "./board-model";
-import { metricRows, rowFit, type Built, type View } from "./board-charts";
+import { metricRows } from "./board-charts";
+import { rowFit, type Built, type View } from "./chart-primitives";
 import { SectorBalanced, SectorGate, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
 import { CARDS } from "./board-cards";
 import stored from "./fixtures/stored-board.json";

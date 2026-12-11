@@ -59,7 +59,8 @@ from scored means while retaining its recorded reward and resource measurements.
 
 The panels this section describes were removed with the per-run Metrics view on 2026-10-27,
 and so were `metricMean`, `metricTotal`, `metricSummary`, `tokenMix` and `cacheHitRate`.
-`completeValue` (Export) and `fiveNumber` (the charts) remain.
+On 2026-12-11 (STA-801), `fiveNumber` was removed alongside the deleted legacy chart components
+in `observability-charts.tsx`; `completeValue` (Export) and `quantile` remain.
 Summary cards and the Cost, Time and Tokens panels now report means per execution,
 not run totals: `metricMean` divides by executions whose measurement is complete
 (`covered == eligible`, read through `completeValue`) and shows n/N. A partial sum,

@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { coverBars, passBars, rowFit, taskBars, taskGaps, type Built, type Fit, type View } from "./board-charts";
+import { coverBars, passBars, taskBars, taskGaps } from "./board-charts";
 import { say } from "./board-model";
 import { chip } from "./board-ui";
+import { rowFit, type Built, type Fit, type View } from "./chart-primitives";
 
 /** A select's classes, as the board's search box draws its frame. */
 const PICKER = "rounded border border-border-soft bg-panel px-2 py-1 text-sm";

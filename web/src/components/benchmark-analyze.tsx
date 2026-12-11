@@ -16,7 +16,6 @@ import { fetchModelGroupPage, modelGroupKey, type ModelGroupPage } from "@/data/
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
 import { buildExport } from "@/data/analysis-export";
 import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
-import { PassLineField } from "./observability-charts";
 import { zipStore } from "@/data/zip";
 import { fetchTrialSetObservability } from "@/data/run-observability";
 import { runTracesQuery } from "@/data/run-traces-query";
@@ -458,6 +457,12 @@ function boardTrials(userId: string | null, c: BoardConfiguration, computedAt: s
         return { ...entry, comparison, ...(run ? { lineage: { ...entry.lineage, run_group_id: run[0], job_id: run[1] } } : {}) };
       }) };
     } };
+}
+
+/** The reward at or above which an attempt passes; kept as text so the field can be cleared and retyped. */
+function PassLineField({ value, onChange, className = "" }: { value: string; onChange: (text: string) => void; className?: string }) {
+  return <label className={`flex items-center gap-2 ${className}`} title="An attempt passes at or above this reward, for pass rates, pass@k and pass^k">Pass line
+    <input aria-label="Pass line" type="number" min={0} max={1} step={0.05} className="w-20 rounded border border-border-soft bg-panel p-1" value={value} onChange={(e) => onChange(e.target.value)} /></label>;
 }
 
 /** Download the lineup's run groups as one zip of CSV files: the trials the stored board counts for

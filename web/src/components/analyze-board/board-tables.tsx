@@ -1,8 +1,9 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { displayModelName } from "@/lib/self-hosted";
-import { taskGaps, type View } from "./board-charts";
+import { taskGaps } from "./board-charts";
 import { bad, fmt, meta, say, setName, signed } from "./board-model";
 import { chip, Swatch, Table, TD, TH } from "./board-ui";
+import type { View } from "./chart-primitives";
 
 /** Rows a task table shows before "Show all": RandomBench's 254 tasks drew charts nobody could read (2026-11-03). */
 const FIRST = 15;

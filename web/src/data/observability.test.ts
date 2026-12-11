@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { configurationKey, fiveNumber, quantile, metricsReportSchema, type ExecutionMetrics } from "./observability";
+import { configurationKey, quantile, metricsReportSchema, type ExecutionMetrics } from "./observability";
 
 /** A minimal trace projection in the Python extractor's wire shape. */
 function execution(task: string, reward: number | null, outcome = "scored"): ExecutionMetrics {
@@ -11,8 +11,6 @@ describe("benchmark observability", () => {
     expect(() => metricsReportSchema.parse({ schema: 2, extractor_version: 2, scope: "benchmark", executions: [] })).toThrow();
   });
   it("summarises a distribution", () => {
-    expect(fiveNumber([4, 1, 3, 2])).toEqual([1, 1.75, 2.5, 3.25, 4]);
-    expect(fiveNumber([])).toBeNull();
     expect([quantile([4, 1, 3, 2], .5), quantile([10, 20], .95), quantile([], .5)]).toEqual([2.5, 19.5, null]);
   });
 });

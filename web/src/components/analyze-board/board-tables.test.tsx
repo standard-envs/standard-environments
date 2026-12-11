@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it } from "vitest";
 import { alone } from "./analyze-board";
 import { buildModel, fmt, signed } from "./board-model";
-import { timeTick, type View } from "./board-charts";
+import { timeTick } from "./board-charts";
+import type { View } from "./chart-primitives";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import type { Card } from "./board-cards";
 import stored from "./fixtures/stored-board.json";

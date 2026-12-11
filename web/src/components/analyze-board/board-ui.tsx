@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { KeyItem, View } from "./board-charts";
+import type { KeyItem, View } from "./chart-primitives";
 
 /** A table header cell's classes; a numeric column adds `text-right`. */
 export const TH = "px-2 py-1.5 text-left font-medium text-muted";
