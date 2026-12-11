@@ -868,7 +868,13 @@ async def index_prepared_bundles(
         (row.org, row.name): row
         for row in (
             await session.execute(
-                sa.select(Task.org, Task.name, Task.version, Task.forked_from_digest)
+                sa.select(
+                    Task.org,
+                    Task.name,
+                    Task.version,
+                    Task.forked_from_digest,
+                    Task.provenance,
+                )
                 .where(
                     _named(
                         Task.org,
@@ -925,6 +931,10 @@ async def index_prepared_bundles(
         # but no fork line holds a dataset member or a canonical row (269 lines,
         # 2026-10-31).
         lineage = forked_from_digest or (prior.forked_from_digest if prior else None)
+        # A fork's new version keeps its provenance. Only the caller's own is an import,
+        # so only it writes a state below.
+        kept = prior.provenance if prior and prior.forked_from_digest else None
+        line_provenance = provenance if provenance is not None else kept
         created[item.digest] = Task(
             org=metadata.org,
             name=metadata.name,
@@ -954,7 +964,7 @@ async def index_prepared_bundles(
             runtime_index_revision=metadata.runtime_index_revision,
             **asdict(metadata.declared_limits),
             forked_from_digest=lineage,
-            **({} if provenance is None else {"provenance": provenance}),
+            **({} if line_provenance is None else {"provenance": line_provenance}),
             # An import writes its provenance's state; a fork is a copy, not an import.
             **(
                 {"state": provenance.imported_state}

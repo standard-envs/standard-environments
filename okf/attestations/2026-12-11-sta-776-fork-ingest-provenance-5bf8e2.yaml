@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/sta-776-fork-ingest-provenance"
+  at: "2026-12-11T03:43:54.403737Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on versions added to a fork's line (and the provenance bullet above it) against bundles.py index_prepared_bundles (the newest read, line_provenance, the state branch) and the explicit-provenance callers forks.py, fork_updates.py, harbor_dataset_publish.py. The rest of the note was not re-read."
+  details: "A push onto a fork's line now keeps the line's provenance (benchmark_reference stays benchmark_reference) and writes no review state; the paragraph on versions added to a fork's line says so."
