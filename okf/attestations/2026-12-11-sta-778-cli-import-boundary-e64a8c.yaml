@@ -40,3 +40,10 @@
   status: pass
   method: "Read the whole ADR against cli/src/ge_cli/main.py (_MONOREPO_GROUPS and its find_spec loop), cli/src/ge_cli/_registry.py, cli/src/ge_cli/_push.py, ge_core/task_layout.py, bundle.py, repo_manifest.py and packages/ge-core/pyproject.toml; test_import_boundary.py passes; timings re-measured on the lane VM (se --help 0.41-0.45 s, blocked 0.36-0.38 s, ge_okf.cli 37-43 ms, _registry 7 ms)."
   details: "New ADR (STA-778): the light import boundary is accepted; D1, D2, D3 and D6 of the PyPI plan stay open."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-778-cli-import-boundary"
+  at: "2026-12-11T04:41:50.058038Z"
+  kind: reread
+  status: pass
+  method: "Re-read the description, the 'Groups beyond the base CLI' decision, Alternatives and Consequences against cli/src/ge_cli/main.py (_EXTRA_GROUPS and its find_spec loop), cli/src/ge_cli/_registry.py, cli/pyproject.toml and packages/ge-core/pyproject.toml, and against uv tree --package ge-cli: harbor, google-auth, grpcio, aiohttp, pydantic-settings and ge-cloud-run-identity reach ge-cli through ge-core, ge-okf and ge-api do not. test_import_boundary.py passes."
+  details: "Vocabulary (PR 3854 review): the ADR names the packages ge-cli-core alone lacks instead of calling them monorepo-only, since ge-core brings most of them into every ge-cli install today; the group table is renamed _EXTRA_GROUPS."

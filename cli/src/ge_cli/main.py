@@ -95,7 +95,7 @@ app.add_typer(models_app, name="models")
 
 #: Groups needing packages `ge-cli-core` alone lacks: (name, module, attribute, required
 #: package, help). Each is offered where `find_spec` finds its package, unimported.
-_MONOREPO_GROUPS: tuple[tuple[str, str, str, str, str], ...] = (
+_EXTRA_GROUPS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "registry",
         "ge_cli._registry",
@@ -111,7 +111,7 @@ _MONOREPO_GROUPS: tuple[tuple[str, str, str, str, str], ...] = (
         "Open Knowledge Format (OKF v0.2) and Graphify tooling.",
     ),
 )
-for _name, _module, _attribute, _required, _help in _MONOREPO_GROUPS:
+for _name, _module, _attribute, _required, _help in _EXTRA_GROUPS:
     if find_spec(_required) is not None:
         app.add_typer(
             getattr(import_module(_module), _attribute), name=_name, help=_help

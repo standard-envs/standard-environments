@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary"
-description: "se --help imports no Harbor, GCP or monorepo-only package, and se registry and se okf are offered only where their packages are installed; the rest of the PyPI path waits on open decisions."
+description: "se --help imports no package ge-cli-core alone lacks, such as Harbor or GCP, and se registry and se okf are offered only where their packages are installed; the rest of the PyPI path waits on open decisions."
 resource: "cli/src/ge_cli/main.py"
 tags:
   - adr
@@ -56,7 +56,7 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
 - **Registry commands.** `se registry refresh-harnesses` and `smoke-gateway` live in
   `ge_cli/_registry.py`. That module imports `Settings`, `refresh_harness_registry` and
   `run_gateway_smoke` inside the command bodies, so loading it takes about 7 ms.
-- **Groups beyond the base CLI.** They are rows of one table, `_MONOREPO_GROUPS` in
+- **Groups beyond the base CLI.** They are rows of one table, `_EXTRA_GROUPS` in
   `ge_cli/main.py`: name, module, attribute, required package and help.
   - `registry` requires `ge_cloud_run_identity`.
   - `okf` requires `ge_okf`.
@@ -88,7 +88,7 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
 
 ## Alternatives considered
 
-- **Keep `se okf` and `se registry` imported at module level:** a standalone install cannot start.
+- **Keep `se okf` and `se registry` imported at module level:** an install without their packages cannot start.
 - **A special case per group** (`try: import ge_okf`): two copies of one rule, and importing
   the package to test for it pays the cost the boundary removes.
 - **Lazy-load `okf` in the monorepo too:** Typer needs the group object to list the group in
@@ -97,8 +97,8 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
 
 ## Consequences
 
-- With the monorepo-only packages marked unimportable, `se --help` imports none of them and
-  lists neither group.
+- With the packages `ge-cli-core` alone lacks marked unimportable, `se --help` imports none of
+  them and lists neither group.
 - On the lane VM, a warm `se --help` now takes 0.41 to 0.45 s in the monorepo, down from 1.02 to
   1.09 s. With those packages unimportable it takes 0.36 to 0.38 s.
 - `se okf` and `se registry` behave as before in a monorepo checkout.

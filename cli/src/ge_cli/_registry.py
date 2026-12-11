@@ -1,4 +1,5 @@
-"""`se registry`: refresh and inspect retained platform registries (monorepo only)."""
+"""`se registry`: refresh and inspect retained platform registries, offered where
+`ge_cloud_run_identity` is installed."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import typer
 
-#: Its help is its row in `ge_cli.main._MONOREPO_GROUPS`.
+#: Its help is its row in `ge_cli.main._EXTRA_GROUPS`.
 app = typer.Typer(no_args_is_help=True)
 
 

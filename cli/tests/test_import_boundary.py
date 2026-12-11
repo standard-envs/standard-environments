@@ -1,5 +1,5 @@
-"""`se --help` imports no Harbor, GCP or monorepo-only package; it offers their groups
-only where those packages are installed."""
+"""`se --help` imports no package `ge-cli-core` alone lacks; it offers their groups only
+where those packages are installed."""
 
 from __future__ import annotations
 
@@ -50,8 +50,8 @@ def _listed_commands(help_text: str) -> set[str]:
     }
 
 
-def test_help_runs_without_monorepo_packages() -> None:
-    """A standalone install's help loads none of them and offers neither group."""
+def test_help_runs_without_packages_ge_cli_core_lacks() -> None:
+    """With them unimportable, help loads none of them and offers neither group."""
     result = subprocess.run(
         [sys.executable, "-I", "-c", _PROBE.format(refused=_REFUSED)],
         capture_output=True,
@@ -69,7 +69,7 @@ def test_help_runs_without_monorepo_packages() -> None:
     assert not {"registry", "okf"} & commands
 
 
-def test_help_lists_monorepo_groups_where_installed() -> None:
+def test_help_lists_extra_groups_where_installed() -> None:
     """In the monorepo both packages are installed, so both groups are offered."""
     result = CliRunner().invoke(app, ["--help"], env={"COLUMNS": "200"})
 
