@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "agy/qa-access-runbook"
+  at: "2026-12-11T12:10:04.746194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched security-threat-model.md for workos-identity-lifecycle, QA sign-in, ge-dev-qa-sign-in, WorkOS Staging, MFA, and graceful-fox and read TM-31 (L508) and the WorkOS webhook paragraph (L789); the rest of the note was not re-read."
+  details: "QA sign-in runbook section documents hosted WorkOS Staging password+TOTP login with role contributor and adds no app code, auth route, or bypass, so no threat model claim changes."
