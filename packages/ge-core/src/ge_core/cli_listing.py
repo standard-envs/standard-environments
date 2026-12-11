@@ -670,6 +670,14 @@ def _field(text: str, path: Sequence[str]) -> object:
     return value
 
 
+def rotation_of_bytes(row: ListingRow, seeded: str, raw: bytes) -> str | None:
+    """Decode *raw* as UTF-8 and return `rotation_of(row, seeded, ...)`, or None."""
+    try:
+        return rotation_of(row, seeded, raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        return None  # an unreadable handback is no rotation
+
+
 def rotated_signin(row: ListingRow, home: Path, seeded: str) -> str | None:
     """The sign-in file as the CLI left it in *home*, when it is a rotation of
     *seeded* (`rotation_of`); a link, an oversized or an unreadable file is None."""
@@ -678,10 +686,7 @@ def rotated_signin(row: ListingRow, home: Path, seeded: str) -> str | None:
     raw = read_plain_bytes(home, home / row.signin_file, max_bytes=MAX_SIGNIN_BYTES)
     if raw is None:
         return None
-    try:
-        return rotation_of(row, seeded, raw.decode("utf-8"))
-    except UnicodeDecodeError:
-        return None  # an unreadable handback is no rotation
+    return rotation_of_bytes(row, seeded, raw)
 
 
 def rotation_of(row: ListingRow, seeded: str, after: str) -> str | None:

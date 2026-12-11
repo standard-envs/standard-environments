@@ -3632,7 +3632,7 @@ async def test_live_scrub_caches_unchanged_bytes_and_preserves_refusals(
 ) -> None:
     """Content cache skips unchanged bytes and keeps missing/link/size refusals."""
     from ge_core import plugin_exec
-    from ge_core.cli_listing import MAX_SIGNIN_BYTES
+    from ge_core.cli_listing import MAX_SIGNIN_BYTES, ListingRow
     from ge_core.live.plugin_role import RoleLiveConfig
 
     storage = LocalFileStorage(tmp_path / "cas")
@@ -3640,15 +3640,15 @@ async def test_live_scrub_caches_unchanged_bytes_and_preserves_refusals(
     found, skill = await _staged(storage)
     order = _order(skill, CredentialKind.SIGNIN)
     checked = False
-    real_rotation_of = plugin_exec.rotation_of
-    rotation_calls: list[str] = []
+    real_rotation_of_bytes = plugin_exec.rotation_of_bytes
+    rotation_calls: list[bytes] = []
 
-    def spy_rotation_of(row, seeded: str, after: str) -> str | None:  # noqa: ANN001
-        """Count every `rotation_of` invocation made by `_current_material`."""
-        rotation_calls.append(after)
-        return real_rotation_of(row, seeded, after)
+    def spy_rotation_of_bytes(row: ListingRow, seeded: str, raw: bytes) -> str | None:
+        """Count every `rotation_of_bytes` invocation made by `_current_material`."""
+        rotation_calls.append(raw)
+        return real_rotation_of_bytes(row, seeded, raw)
 
-    monkeypatch.setattr(plugin_exec, "rotation_of", spy_rotation_of)
+    monkeypatch.setattr(plugin_exec, "rotation_of_bytes", spy_rotation_of_bytes)
 
     async def fake_run_role_process(
         launch: list[str],
@@ -3723,7 +3723,7 @@ async def test_live_scrub_caches_unchanged_bytes_and_preserves_refusals(
         auth.write_bytes(b"\xff\xfeinvalid")
         assert live.material() == material
         assert live.material() == material
-        assert len(rotation_calls) == 2
+        assert len(rotation_calls) == 3
 
         # A subsequent valid rotation is still detected and masked.
         final_auth = json.dumps(
@@ -3738,7 +3738,7 @@ async def test_live_scrub_caches_unchanged_bytes_and_preserves_refusals(
         auth.write_text(final_auth, encoding="utf-8")
         final_material = live.material()
         assert "rt-fin" in final_material and "at-fin" in final_material
-        assert len(rotation_calls) == 3
+        assert len(rotation_calls) == 4
 
         stdout_path.write_text("", encoding="utf-8")
         stderr_path.write_text("", encoding="utf-8")

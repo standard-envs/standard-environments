@@ -39,7 +39,7 @@ from ge_core.cli_listing import (
     MAX_SIGNIN_BYTES,
     listing_row,
     rotated_signin,
-    rotation_of,
+    rotation_of_bytes,
 )
 from ge_core.file_scrub import READ_BYTES, scrubbed_run_file
 from ge_core.gcp_batch.objects import NamedObjectStore
@@ -1895,11 +1895,7 @@ async def _run_role(
         if raw is None or raw == cached_raw:
             return cached_material
         cached_raw = raw
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            return cached_material
-        current = rotation_of(listing, signin, text)
+        current = rotation_of_bytes(listing, signin, raw)
         if current is not None:
             extra = tuple(
                 token
