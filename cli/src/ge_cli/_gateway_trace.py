@@ -60,7 +60,8 @@ def parse_since(value: str, now: datetime) -> datetime:
 
 def iter_sse_events(lines: Iterator[str]) -> Iterator[tuple[str, str]]:
     """`(event, data)` per dispatched frame. A frame with no event is `message`."""
-    event, data = "message", []
+    event = "message"
+    data: list[str] = []
     for line in lines:
         if line == "":
             if data:
