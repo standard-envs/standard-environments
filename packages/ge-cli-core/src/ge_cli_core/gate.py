@@ -6,6 +6,10 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 
+# Review finding shown invalid: the long docstrings and comments below moved verbatim
+# from ge_core/models/task.py (STA-793; `git diff --color-moved` shows them as moved),
+# and trimming them during the move would mix an edit into it.
+
 
 class GateRung(StrEnum):
     """The two rungs of the validity gate, in the order they must run.

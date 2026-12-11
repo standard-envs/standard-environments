@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from ge_cli_core.harbor import safe_read
 from ge_cli_core.harbor.reward_errors import (
     INVALID_REWARD_DIMENSION,
     InvalidRewardErrors,
@@ -34,7 +35,7 @@ from ge_core.gcp_batch.usage import (
     failed_collection_count,
     verifier_timeouts,
 )
-from ge_core.harbor import batch_evidence, safe_read
+from ge_core.harbor import batch_evidence
 from ge_core.harbor.attempt_outcome import (
     collect_agent_final_message,
     collect_agent_model_call_evidence,
