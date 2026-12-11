@@ -23,6 +23,8 @@ export interface Card {
   /** A card that draws only the lineup; its All draws every run group as the lineup. */
   widens?: boolean;
   list?: (v: View, judge: BoardJudge | null) => string[];
+  /** Name the chosen metric on a chip even when only one is recorded. */
+  showSingleMetric?: boolean;
   /** Measures the list leaves out because each holds one value everywhere; the card names them. */
   flat?: (v: View) => string[];
   /** Dynamic board-specific note appended inside the card's `(i)` tooltip, never on the card face. */
@@ -56,6 +58,8 @@ const taskChart = (v: View, c: CardState, _judge: BoardJudge | null, draw: (buil
 const taskTable = (v: View, c: CardState) => <TaskTable v={v} metric={c.metric} ids={v.lineup.length ? v.lineup : v.m.order} />;
 /** Failure signals: the agent failure rate and the registry's Reliability rows. */
 const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
+/** The native answer-quality dimensions this board actually carries, including ties and zeros. */
+const agentMetrics = (v: View) => ["reward:precision", "reward:recall", "reward:f1"].filter((key) => v.m.has(key));
 /** Time measures: the registry's efficiency rows in seconds or tokens per second. */
 const TIME = (v: View) => registry(v, "Efficiency and cost", true);
 /** Behaviour measures: the registry's Behaviour rows. */
@@ -116,6 +120,11 @@ export const CARDS: Card[] = [
       const a = v.m.d.stats.irt_ability[id];
       return a && a.ability !== null && a.se !== null ? [{ config: id, value: a.ability, low: a.ability - 1.96 * a.se, high: a.ability + 1.96 * a.se, note: fewN(a.tasks).trim() || undefined }] : [];
     }), "ability", { ci: true, unit: "plain", dir: "higher", label: "Ability θ" }) },
+
+  { sector: "outcome", id: "q-agent-metrics", scope: true, showSingleMetric: true, info: "agent_quality_metrics", title: "Agent precision, recall and F1",
+    list: agentMetrics,
+    detail: (v, k) => `Recorded for ${v.m.ids.filter((id) => v.m.row(k, id)).length} of ${v.m.ids.length} run groups.`,
+    upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
 
   { sector: "reliability", id: "r-passk", scope: true, widens: true, taus: true, info: "pass_at_k", title: "pass@k and pass^k", show: reranEvery,
     chart: (v, c, _j, draw) => <PassBars v={v} tau={c.tau} draw={draw} /> },

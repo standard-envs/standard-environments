@@ -88,6 +88,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   const list = card.list?.(v, judge) ?? [];
   const flat = card.flat?.(v) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
+  const showMetrics = list.length > 1 || (card.showSingleMetric && list.length === 1);
   const state = { scope, metric, tau };
   const detail = card.detail?.(v, metric, tau);
   /** The note naming measures left out for holding one value wherever they were measured. */
@@ -127,8 +128,8 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
           <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null}
       </div>
     </div>
-    {list.length > 1 || card.taus ? <div className="flex flex-wrap gap-1.5">
-      {list.length > 1 ? <MetricChips v={v} list={list} metric={metric} choose={setChosen} /> : null}
+    {showMetrics || card.taus ? <div className="flex flex-wrap gap-1.5">
+      {showMetrics ? <MetricChips v={v} list={list} metric={metric} choose={setChosen} /> : null}
       {card.taus ? <div role="group" aria-label="Pass line" className="flex items-center gap-1"><span className="text-xs text-muted">Line</span>{v.m.d.stats.pass_taus.map((t) =>
         <button key={t} type="button" aria-pressed={String(t) === tau} className={chip(String(t) === tau)} onClick={() => setTau(String(t))}>{t}</button>)}</div> : null}
     </div> : null}

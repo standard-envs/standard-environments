@@ -12,6 +12,7 @@ const STANDARD_RULE = ": the complete ones, or with fewer than three, the leadin
 export const INFO: Record<string, [label: string | null, what: string | null, why: string]> = {
   total_tokens: ["Total tokens", "Input plus output tokens, cached input included, as the leaderboard counts them.", "One number for how much text a run group moved, to set against its cost."],
   reward: ["Mean reward","The grader's 0 to 1 score, averaged over attempts on a task and then over tasks.", "The headline: how much of each task the run group gets right."],
+  agent_quality_metrics: ["Agent precision, recall and F1", "The verifier's selected native reward dimension, averaged over recorded attempts on each task and then over measured tasks. Recall may be weighted by the verifier. Missing dimensions are not inferred.", "Compare agents on the verifier's answer-quality measures, not agreement between judges. Hover a bar for recorded task and trial counts."],
   agent_failure: ["Agent failure rate", "Each task's share of counted trials that failed for a reason attributed to the agent, not the platform, averaged over tasks. The tooltip also gives the attempt-level rate, over every counted attempt.", "A run group that crashes or times out wastes the whole trial, whatever it would have scored."],
   tool_errors: [null, null, "Errors cost turns and tokens; a high count usually means the agent misuses its tools."],
   tool_error_rate: [null, null, "Errors relative to calls, so long and short runs compare fairly."],
