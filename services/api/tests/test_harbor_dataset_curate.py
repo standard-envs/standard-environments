@@ -48,6 +48,8 @@ from ge_api.services.harbor_dataset_import import (
 )
 from ge_core.layer_manifest import LayerManifestError, tree_entries, tree_resources
 from ge_core.ports.identity import Principal, Role
+from ge_core.task_taxonomy import TaxonomyEvidence
+from ge_core.taxonomy_evidence import taxonomy_evidence_digest
 
 
 def test_tree_entries_is_importable_from_ge_core() -> None:
@@ -185,11 +187,25 @@ def test_curator_synthesizes_description_from_task_metadata_when_missing(
         )
     )
 
-    envelope = curate_dataset(source, tmp_path / "envelope")
+    partial = curate_dataset(source, tmp_path / "partial", limit=1)
+    full = curate_dataset(source, tmp_path / "envelope")
 
-    assert envelope.manifest.dataset.description == (
-        "Strict Harbor is a benchmark containing 2 tasks."
-    )
+    assert len(partial.manifest.tasks) == 1
+    assert len(full.manifest.tasks) == 2
+    summaries = [
+        partial.manifest.dataset.description,
+        full.manifest.dataset.description,
+    ]
+    assert summaries == ["Strict Harbor is a benchmark."] * 2
+    digests = [
+        taxonomy_evidence_digest(
+            TaxonomyEvidence(
+                task_id="alpha", benchmark_id="strict-harbor", summary=summary
+            )
+        )
+        for summary in summaries
+    ]
+    assert digests[0] == digests[1]
 
 
 def test_curator_reads_only_explicit_dataset_taxonomy_from_readme(

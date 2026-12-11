@@ -551,16 +551,13 @@ def _words(value: str) -> tuple[str, ...]:
 def infer_dataset_summary(
     name: str,
     description: str | None,
-    task_roots: list[Path],
 ) -> str:
     """Keep source prose or synthesize one bounded deterministic summary."""
     if description is not None and description.strip():
         return description.strip()
     basename = name.rsplit("/", 1)[-1]
     title = " ".join(word.capitalize() for word in _words(basename)) or name
-    count = len(task_roots)
-    noun = "task" if count == 1 else "tasks"
-    return f"{title} is a benchmark containing {count} {noun}."
+    return f"{title} is a benchmark."
 
 
 def _app_slugs(environment: dict[str, Any], profile: dict[str, Any]) -> list[str]:

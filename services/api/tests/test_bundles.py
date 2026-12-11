@@ -187,6 +187,15 @@ def test_bundle_keeps_semantic_tags_without_inferring_a_domain(
     assert metadata.domain is None
 
 
+def test_synthesized_summary_and_source_prose() -> None:
+    """Use the name for missing prose and preserve supplied prose."""
+    assert infer_dataset_summary("aa-briefcase/lite", None) == "Lite is a benchmark."
+    assert infer_dataset_summary("aa-briefcase/lite", "  Source prose.  ") == (
+        "Source prose."
+    )
+    assert infer_dataset_summary("aa-briefcase/lite", "  ") == "Lite is a benchmark."
+
+
 def test_dataset_summary_does_not_invent_a_domain(
     tmp_path: Path,
 ) -> None:
@@ -209,9 +218,8 @@ def test_dataset_summary_does_not_invent_a_domain(
         infer_dataset_summary(
             "aa-briefcase/lite",
             None,
-            roots,
         )
-        == "Lite is a benchmark containing 2 tasks."
+        == "Lite is a benchmark."
     )
 
 

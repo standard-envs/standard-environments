@@ -1,0 +1,33 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/tax-summary-count"
+  at: "2026-12-11T00:52:03.390995Z"
+  kind: reread
+  status: unknown
+  method: "Searched both notes for bundles.py, summary, description, curation and taxonomy; neither body describes the synthesized dataset summary. The remaining body was not re-read."
+  details: "The changed summary synthesis does not alter the task organization or security behavior described here.\nRetraction: Retract reread status: these notes were searched only."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/tax-summary-count"
+  at: "2026-12-11T00:52:03.390995Z"
+  kind: reread
+  status: unknown
+  method: "Searched both notes for bundles.py, summary, description, curation and taxonomy; neither body describes the synthesized dataset summary. The remaining body was not re-read."
+  details: "The changed summary synthesis does not alter the task organization or security behavior described here.\nRetraction: Retract reread status: these notes were searched only."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/tax-summary-count"
+  at: "2026-12-11T00:52:11.186953Z"
+  kind: reread
+  status: pass
+  method: "Read the changed curation and evidence paragraph against infer_dataset_summary, evidence_from_task, taxonomy_classifier_record and taxonomy_evidence_digest. The rest of the note was not re-read."
+  details: "Synthesized dataset descriptions omit task counts; unchanged descriptions preserve the task evidence digest."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/tax-summary-count"
+  at: "2026-12-11T00:57:35.217961Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for bundles.py, summary, description, curation and taxonomy; neither body describes synthesized dataset summaries. The remaining body was not re-read."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/tax-summary-count"
+  at: "2026-12-11T00:57:35.217961Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for bundles.py, summary, description, curation and taxonomy; neither body describes synthesized dataset summaries. The remaining body was not re-read."
