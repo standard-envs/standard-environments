@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import email.utils
 import json
 import re
 import time
@@ -113,9 +114,10 @@ class _Window:
 
     seen: set[str] = field(default_factory=set)
     watermark: datetime | None = None
+    snapshotted: bool = False
 
     def take(self, rows: list[dict], *, anchor: bool) -> list[dict]:
-        """Unseen *rows*, oldest first. The first read anchors the watermark."""
+        """Unseen *rows*, oldest first. A row's `created_at` sets the watermark."""
         if anchor and rows:
             self.watermark = max(_instant(row["created_at"]) for row in rows)
         fresh = []
@@ -315,14 +317,11 @@ def _read(
         for name, data in iter_sse_events(response.iter_lines()):
             if name == "ready" and _names(data, subject):
                 ready = True
-                if window.watermark is None:
-                    yield from _snapshot(login, client, filters, window)
-                    if window.watermark is None:
-                        window.watermark = datetime.now(UTC)
+                if not window.snapshotted:
+                    yield from _snapshot(login, client, filters, window, response)
                 else:
                     yield from _wake(login, client, filters, window)
-                if window.watermark is not None:
-                    reset()
+                reset()
             elif ready and (
                 name == "resync" or (name == "message" and _names(data, subject))
             ):
@@ -333,11 +332,18 @@ def _read(
 
 
 def _snapshot(
-    login: Login, client: httpx.Client, filters: Filters, window: _Window
+    login: Login,
+    client: httpx.Client,
+    filters: Filters,
+    window: _Window,
+    response: httpx.Response,
 ) -> Iterator[dict]:
     """The first window: one newest page, shown oldest first."""
     page = page_records(login, client, filters)
+    window.snapshotted = True
     yield from window.take(page["items"], anchor=True)
+    if window.watermark is None and filters.tail == 0:
+        window.watermark = _http_date(response)
 
 
 def _wake(
@@ -379,6 +385,16 @@ def _send(
     )
     _refuse(response)
     return response.json()
+
+
+def _http_date(response: httpx.Response) -> datetime | None:
+    """The response `Date` as UTC, or None when the header is missing or bad."""
+    parsed = email.utils.parsedate_to_datetime(response.headers.get("date", ""))
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
 
 
 def _names(data: str, subject: str) -> bool:

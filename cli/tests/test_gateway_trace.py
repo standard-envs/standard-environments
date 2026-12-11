@@ -71,9 +71,9 @@ def _paths(script: _Script) -> list[str]:
     return [request.url.path.removeprefix(PREFIX) for request in script.seen]
 
 
-def _sse(*frames: str) -> httpx.Response:
+def _sse(*frames: str, headers: dict[str, str] | None = None) -> httpx.Response:
     """One SSE response whose body is *frames* joined."""
-    return httpx.Response(200, text="".join(frames))
+    return httpx.Response(200, headers=headers, text="".join(frames))
 
 
 def test_success_does_not_buffer_the_stream() -> None:
@@ -245,8 +245,8 @@ def test_an_empty_ready_waits_for_the_subject(login, monkeypatch) -> None:  # no
     assert waits == [2.0]
 
 
-def test_an_empty_snapshot_anchors_the_watermark(login, monkeypatch) -> None:  # noqa: F811
-    """No rows still sets a watermark, so the next ready does not reread everything."""
+def test_an_empty_snapshot_waits_for_a_server_timestamp(login, monkeypatch) -> None:  # noqa: F811
+    """No rows leave the watermark unset, so the next wake sends no created_after."""
     later = _record("c2", "2026-12-11T00:01:30Z")
     monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
     script = _Script(
@@ -266,7 +266,34 @@ def test_an_empty_snapshot_anchors_the_watermark(login, monkeypatch) -> None:  #
         next(found)
 
     assert [line["call_id"] for line in lines] == ["c2"]
-    assert "created_after" in script.seen[3].url.params
+    assert "created_after" not in script.seen[3].url.params
+
+
+def test_an_empty_zero_tail_uses_the_server_date(login, monkeypatch) -> None:  # noqa: F811
+    """`--tail 0` with no rows anchors from the stream's Date, not the client clock."""
+    later = _record("c2", "2026-12-11T00:01:30Z")
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
+    script = _Script(
+        [
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+                headers={"date": "Fri, 11 Dec 2026 00:00:40 GMT"},
+            ),
+            _page(),
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(later),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=0))
+    lines = [next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert [line["call_id"] for line in lines] == ["c2"]
+    assert script.seen[3].url.params["created_after"] == "2026-12-11T00:00:30Z"
 
 
 def test_stream_subscribes_before_snapshot(login, monkeypatch) -> None:  # noqa: F811
