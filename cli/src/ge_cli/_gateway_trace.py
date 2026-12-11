@@ -140,8 +140,10 @@ class _Window:
             if self.watermark is None or newest > self.watermark:
                 self.watermark = newest
         if self.watermark is not None:
-            # _stamp floors the wake's created_after, so keep that whole second.
-            horizon = (self.watermark - _OVERLAP).replace(microsecond=0)
+            # One second past the floored created_after, so that whole second stays.
+            horizon = (self.watermark - _OVERLAP).replace(microsecond=0) - timedelta(
+                seconds=1
+            )
             self.seen = {
                 call_id: created
                 for call_id, created in self.seen.items()

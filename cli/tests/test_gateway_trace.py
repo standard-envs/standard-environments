@@ -398,7 +398,7 @@ def test_seen_drops_ids_older_than_the_overlap() -> None:
     assert set(window.seen) == {"new"}
     again = window.take([_record("old", "2026-12-11T00:00:40Z")], anchor=False)
     assert [row["call_id"] for row in again] == ["old"]
-    edge = window.take([_record("edge", "2026-12-11T00:01:20.400Z")], anchor=False)
+    edge = window.take([_record("edge", "2026-12-11T00:01:19.400Z")], anchor=False)
     assert [row["call_id"] for row in edge] == ["edge"]
     assert "edge" in window.seen
 
