@@ -51,7 +51,7 @@ export interface ChargeRuns {
   total: number;
 }
 
-/** Matches the charge runs REST page size; Zero grows its window by this amount. */
+/** Matches `PAGE_SIZE` in `ge_api/routers/charges.py`, which a test holds equal; Zero grows its window by this amount. */
 export const CHARGE_PAGE_SIZE = 50;
 
 /** A refused charges read with its HTTP status. */

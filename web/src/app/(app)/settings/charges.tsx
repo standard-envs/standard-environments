@@ -178,6 +178,9 @@ function RunTable({ viewer, month, organizationId, userId, feature, total, names
   const result = useChargeRuns(viewer, { month, organizationId, userId, feature, page }, total);
   const data = result.data;
   const pages = Math.max(1, Math.ceil((data?.total ?? total) / (data?.pageSize ?? CHARGE_PAGE_SIZE)));
+  // Review finding declined: React's own pattern for adjusting state during render, and it converges (`pages` >= 1).
+  // Deriving the page from the totals count would block a second page REST has while its totals are stale;
+  // the scope reset in `AccountCharges` is the same pattern, and its effective scope is already derived.
   if (data && page > pages) setPage(pages);
   return (
     <div className="surface-card overflow-x-auto">

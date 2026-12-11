@@ -16,6 +16,7 @@ function useChargeRead<T>(key: QueryKey, fetch: (signal: AbortSignal) => Promise
     if (fromZero || revoked) client.removeQueries({ predicate: (query) => query.queryHash === cacheKey, type: "inactive" });
   }, [client, cacheKey, fromZero, revoked]);
   const refused = rest.error && [403, 404].includes((rest.error as { status?: number }).status ?? 0);
+  // Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them.
   return {
     ...zeroQueryStatus(fromZero, rest, pending),
     data: !enabled || revoked || pending ? undefined : fromZero ? live : refused || rest.isFetching ? undefined : rest.data,

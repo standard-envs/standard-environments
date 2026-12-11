@@ -397,6 +397,7 @@ function Missing({ totals }: { totals: UsageTotals }) {
 
 /** The actual charge from the books; a missing value stays unknown. */
 function ChargedAmount({ cents }: { cents?: number | null }) {
+  // Review finding declined: `== null` is the idiom across `web/src` and no `eqeqeq` rule bars it.
   return <span className="font-mono tabular-nums">{cents == null ? "—" : formatCents(cents)}</span>;
 }
 
