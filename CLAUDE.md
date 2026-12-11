@@ -124,7 +124,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 ## After merge
 
-1. A merge runs CI and Build images only; production moves when the orchestrator, on the principal's `gh` login, cuts a release of a `main` commit whose Build images `build` job succeeded (main-vm runbook lists them), usually after 5-10 merged PRs or sooner when a PR needs another live first: `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes` (ADR-0028).
+1. A merge runs CI and Build images only (except one touching `landing/`, which `deploy-landing.yml` also deploys to the landing Worker); the production release chain moves when the orchestrator, on the principal's `gh` login, cuts a release of a `main` commit whose Build images `build` job succeeded (main-vm runbook lists them), usually after 5-10 merged PRs or sooner when a PR needs another live first: `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes` (ADR-0028).
 2. The release runs Release, Migrate database and Deploy, each titled with the commit, and may find nothing to release or stop at `DEPLOY_PAUSED`; report each stage only from its run's logs tied to that commit, never from a badge or a downstream run's `headSha`, as "Tracing a release" in `okf/runbooks/main-vm.md` describes, and never ask the principal to migrate, deploy, dispatch a duplicate workflow or grant local migrator access.
 3. Follow a running release to its outcome and repair a failed stage, CI included, as that section says, never by migrating by hand, changing IAM or rolling back the schema.
 

@@ -40,6 +40,34 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Owner's call (PR 3861): after only this hosted checkout of the workflow's main
+      # commit (for the retry helper), so an off-main or unbuilt release migrates nothing,
+      # and Deploy, which needs this run's success, never reaches beast.
+      - name: Refuse a release of a commit off main or without a built image
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          # main's tip equals or descends from SHA only when the compare reads ahead or identical.
+          status="$(scripts/retry_network.sh gh api "repos/${repo}/compare/${SHA}...main" --jq .status)"
+          case "$status" in
+            ahead|identical) ;;
+            *) echo "${SHA} is not on main (${status}); release a main commit" >&2; exit 1 ;;
+          esac
+          # The runbook's query: a Build images run titled with SHA whose build job succeeded.
+          ids="$(scripts/retry_network.sh gh run list -R "$repo" --workflow build-images.yml --branch main \
+            --status success --limit 100 --json databaseId,displayTitle \
+            --jq ".[] | select(.displayTitle == \"Build images ${SHA}\") | .databaseId")"
+          for id in $ids; do
+            built="$(scripts/retry_network.sh gh run view "$id" -R "$repo" --json jobs \
+              --jq 'any(.jobs[]; .name == "build" and .conclusion == "success")')"
+            [ "$built" = true ] && exit 0
+          done
+          echo "${SHA} has no Build images run whose build job succeeded; release a built commit" >&2
+          exit 1
       - name: Decide whether main has a migration the last applied run has not seen
         id: check
         env:

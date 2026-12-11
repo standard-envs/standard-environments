@@ -474,3 +474,104 @@ fi
             "-f log_url=https://github.com/davidbzyk/general-environments/actions/runs/12345"
         ),
     ]
+
+
+PREFLIGHT = "Refuse a release of a commit off main or without a built image"
+STUB_GH = """#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+case "$1 $2" in
+  "api repos/"*) echo "$COMPARE" ;;
+  "run list") printf '%s\\n' $RUN_IDS ;;
+  "run view") eval "echo \\"\\$BUILT_$3\\"" ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+def _preflight(tmp_path: Path, **answers: str) -> subprocess.CompletedProcess:
+    """Run the release preflight as Actions would, `gh` answering from `answers`."""
+    (step,) = [
+        s for s in workflow()["jobs"]["pending"]["steps"] if s.get("name") == PREFLIGHT
+    ]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    gh = bin_dir / "gh"
+    gh.write_text(STUB_GH)
+    gh.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "GH_LOG": str(tmp_path / "gh.log"),
+        "GITHUB_REPOSITORY": "davidbzyk/general-environments",
+        "SHA": "a" * 40,
+        "COMPARE": "ahead",
+        "RUN_IDS": "",
+        **answers,
+    }
+    return subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_release_preflight_runs_first_and_only_for_releases() -> None:
+    """PR 3861: the preflight follows naming the commit and the hosted checkout of the
+    workflow's own commit that carries the retry helper, and precedes every other step,
+    so a refusal stops Migrate (and Deploy after it) before beast or the database."""
+    steps = workflow()["jobs"]["pending"]["steps"]
+    names = [s.get("name", s.get("uses", "")) for s in steps]
+    preflight = names.index(PREFLIGHT)
+
+    assert steps[0].get("id") == "commit"
+    assert preflight == 2
+    assert steps[1]["uses"].startswith("actions/checkout@")
+    assert "ref" not in steps[1].get("with", {})
+    assert steps[preflight]["if"] == "github.event_name == 'workflow_run'"
+    assert workflow()["jobs"]["pending"]["runs-on"] == "ubuntu-latest"
+
+
+@pytest.mark.parametrize(
+    ("answers", "refusal"),
+    [
+        ({"COMPARE": "diverged", "RUN_IDS": "7", "BUILT_7": "true"}, "is not on main"),
+        ({"COMPARE": "behind", "RUN_IDS": "7", "BUILT_7": "true"}, "is not on main"),
+        ({"RUN_IDS": ""}, "has no Build images run whose build job succeeded"),
+        ({"RUN_IDS": "7 8", "BUILT_7": "false", "BUILT_8": "false"}, "build job"),
+    ],
+)
+def test_the_release_preflight_refuses_an_off_main_or_unbuilt_commit(
+    tmp_path: Path, answers: dict[str, str], refusal: str
+) -> None:
+    """PR 3861: an off-main tag or a commit whose build job never succeeded (skipped,
+    superseded or failed) is refused whether or not it carries a migration."""
+    done = _preflight(tmp_path, **answers)
+
+    assert done.returncode == 1
+    assert refusal in done.stderr
+
+
+@pytest.mark.parametrize("compare", ["ahead", "identical"])
+def test_the_release_preflight_admits_a_built_main_commit(
+    tmp_path: Path, compare: str
+) -> None:
+    """A commit on main (its tip or behind it) with a successful build job passes; the
+    compare runs SHA...main and the Build lookup matches the runbook's query."""
+    done = _preflight(
+        tmp_path, COMPARE=compare, RUN_IDS="7 8", BUILT_7="false", BUILT_8="true"
+    )
+
+    assert done.returncode == 0, done.stderr
+    log = (tmp_path / "gh.log").read_text().splitlines()
+    assert log[0].startswith(
+        f"api repos/davidbzyk/general-environments/compare/{'a' * 40}...main"
+    )
+    assert "--workflow build-images.yml --branch main --status success" in log[1]
+    assert log[2:] == [
+        "run view 7 -R davidbzyk/general-environments --json jobs --jq "
+        'any(.jobs[]; .name == "build" and .conclusion == "success")',
+        "run view 8 -R davidbzyk/general-environments --json jobs --jq "
+        'any(.jobs[]; .name == "build" and .conclusion == "success")',
+    ]

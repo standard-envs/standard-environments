@@ -58,7 +58,8 @@ supersedes: []
 
 A merge only builds its images. Publishing a GitHub release runs `Release`, and
 `Migrate database` follows it for the tag's commit (ADR-0028; a release's run is skipped
-while `DEPLOY_PAUSED` is `true`, and nothing retries it after the pause). Its `pending` job starts the migrate
+while `DEPLOY_PAUSED` is `true`, and nothing retries it after the pause; `pending` first refuses a commit
+not on `main` or without a successful Build images `build` job). Its `pending` job starts the migrate
 job when `services/api/migrations/versions/` (whose scripts name the schema head) or
 `services/zero/publication.json` changed since the last successful `task=database-migration`
 deployment in `production`, or when the newest such
@@ -67,9 +68,9 @@ clears it (no fallback to legacy `database-migration-dev` records, so the first 
 idempotently to seed the record and `last-release.sh schema-sha` treats the head as unknown until then).
 The `migrate` job keeps `environment: database-migration-dev` for GCP OIDC, environment variables, and
 its `main`-only branch policy, and opens its explicit `task=database-migration` deployment in `production`
-(which has no branch policy, matching `deploy.yml`'s release tasks) pinned to `MIGRATION_SHA` right after
-checking out the migration guard (before the first guard check, so any refusal or failure from the guard
-onward records `failure` and holds releases) and posts its `always()` outcome status; if that final status
+(which has no branch policy, matching `deploy.yml`'s release tasks) pinned to `MIGRATION_SHA` only after
+the first guard check passes (so that check's refusal records nothing; a later guard's refusal or any
+failure from then on records `failure` and holds releases) and posts its `always()` outcome status; if that final status
 POST fails or the runner is lost, the deployment stays `in_progress` and releases wait until a later
 Migrate run (the next release's, or a dispatch) succeeds. GitHub Actions also emits a `task=deploy` deployment on `database-migration-dev` stamped
 with `GITHUB_SHA` (`main`'s tip), which `pending` and `schema-sha` ignore (`STA-245`). `pending` reads

@@ -676,12 +676,12 @@ because the worker's schema gate needs the exact Alembic head. Release → Migra
 uses two of the three `workflow_run` levels GitHub allows. Migrate follows Release by
 `workflow_run` rather than running on the `release` event, because that event's ref is the
 tag, and the migrator's GCP trust policy and the `database-migration-dev` environment admit
-only `main`. Migrate starts only from a Release run the `release` event fired. A tag on a
-commit not on `main` fails in Deploy: Build runs only for `main` pushes, so Deploy finds no
-`sha-<commit>` sidecar, and a migration on it is refused as not behind `main`
-(`require-migration-head.sh`) before setup. A release
-whose commits change neither the images nor a migration (docs, workflows) ends with Deploy
-finding nothing to release. The chain runs only for merges and releases by actor
+only `main`. Migrate starts only from a Release run the `release` event fired, and its first
+check after naming the commit, on a hosted runner before any self-hosted checkout,
+refuses a commit that is not on `main` or has no Build images run whose `build` job
+succeeded (ADR-0028 decision 4). A refused release migrates nothing, and Deploy never
+runs. A release whose commits change neither the images nor a migration (docs,
+workflows) ends with Deploy finding nothing to release. The chain runs only for merges and releases by actor
 `130847618`, because the triggering actor carries through each `workflow_run`: a release
 published from another account is skipped at Migrate's `pending`.
 
@@ -700,16 +700,17 @@ done                                                 # "Build images <sha>"
 gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes
 ```
 
-A release of a commit that was not built fails in Deploy's `build` job, whose egress
-sidecar lookup (`sha-<commit>`) finds nothing, possibly after Migrate applied that commit's
-migrations. Deploy's `terraform` and `gateway` jobs run after `build` and only when it
-succeeded or skipped (an infra-only release skips it), so a failed build applies no
-infrastructure. Release the newest built commit instead. Only a
+A release of a commit that was not built, or is not on `main`, is refused up front by
+Migrate's preflight, which runs the query above for the release commit (the newest 100
+successful Build runs), so it changes nothing; release the newest built commit instead.
+Behind it, Deploy's `terraform` and `gateway` jobs run after `build` and only when it
+succeeded or skipped (an infra-only release skips it), so a failed build still applies no
+infrastructure. Only a
 commit whose tree holds `release.yml` can be released, and a prerelease ships like any other.
 
 To deploy `main` by hand, run
 `gh workflow run migrate-database.yml`: it makes the same decision as a release, so it
-asks for the migration approval only when a migration is pending, and Deploy follows
+starts the migrate job only when a migration is pending, and Deploy follows
 unless `DEPLOY_PAUSED` is `true`.
 
 When `main`'s tip has no successful Build images run once its chain stops, beast's release
@@ -824,8 +825,9 @@ When `main` moves, or releases overlap, mid-chain:
   landed since (`infra/main-vm/require-migration-head.sh` compares the versions tree and
   Zero publication list), as a release of a commit behind `main`'s tip does; GitHub queued
   runs 15-30 minutes on 2026-10-19 while merges landed, and the exact-tip rule refused every
-  one. A newer migration refuses it; releases then wait, since the newest migration run
-  failed, until a release of a commit that carries it, or a dispatch, migrates again.
+  one. A newer migration refuses it at the first guard, before Migrate opens its production
+  Deployment, so the refusal records nothing and holds no later release; only a failure
+  after that Deployment opens makes releases wait until a later run migrates.
 
 Deploy reuses the `sha-<commit>` digest Build images pushed on merge when the registry says it exists, builds
 when it answers "not found", and stops on any other registry error rather than overwrite
@@ -909,7 +911,7 @@ a release of the replacement through Migrate and Deploy using its own titled SHA
 When a stage fails, read its failing step (`gh run view <id> --log-failed`) and check
 whether a newer release already superseded it, then act under the rules above. A failed
 Build is re-run (the healer does it for `main`'s tip), and the release then names a built
-commit; a release of an unbuilt commit fails at Deploy's sidecar lookup, and a new release
+commit; a release of an unbuilt or off-main commit stops at Migrate's preflight, and a new release
 of a built commit replaces it. A failed migration
 follows [approved migrations](approved-database-migrations.md) (a rerun of its failed run
 never starts Deploy, so cut a new release or dispatch Migrate), and a bad release is rolled

@@ -133,9 +133,9 @@ nightly window this ADR first set.
 - The laptop runs no worker or orchestrator against production; local development
   uses its own deployment name or database and the local Temporal dev server.
 - A migration reaches production with the code that needs it, in the release that
-  carries both (ADR-0028); that release waits for the owner to approve the migration environment. A merge that lands
-  while the approval waits makes that run refuse only when it adds a migration, and the
-  next release asks again. A rollback reuses an earlier release's recorded digests. Any release is
+  carries both (ADR-0028), with no approval step: the migration environment has only a
+  `main` branch policy. A merge that adds a migration while that release runs makes it
+  refuse, and a later release of a commit carrying that migration ships it. A rollback reuses an earlier release's recorded digests. Any release is
   refused across a different Alembic head, or while the newest migration run's outcome
   leaves the head unknown.
 - The chain runs only for merges pushed and releases published by the owner, since the

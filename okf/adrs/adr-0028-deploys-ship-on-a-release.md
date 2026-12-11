@@ -66,18 +66,23 @@ chooses a batch.
    `refs/heads/main`, and the `database-migration-dev` environment admits only the
    `main` branch, while a release run's ref is its tag. Through `workflow_run`, Migrate
    still runs on `main` with the owner's actor, so neither changes.
-4. **No new check that the commit is on `main`.** Migrate's ref no longer says so, since a
-   tag can name any commit, but such a commit fails in Deploy: Build runs only for `main`
-   pushes, so Deploy finds no sidecar for it, and a migration on it is refused as not
-   behind `main` (`require-migration-head.sh`). A commit `main` has moved past still
-   migrates when no newer migration landed; otherwise it is refused and the release names
-   a newer commit. Migrate starts only from a Release run fired by a published release
+4. **Migrate refuses an off-main or unbuilt release up front** (owner's call, overruling
+   the no-new-gates objection, as a preflight of the same kind as
+   `require-migration-head.sh`). Right after naming the commit and checking out the
+   workflow's own `main` commit on a hosted runner, before any self-hosted checkout,
+   `pending` requires that `main` equals or descends from the commit (the compare API
+   reads `ahead` or `identical`) and that a Build images run titled with it has a
+   `build` job that succeeded (the runbook's query). It runs for every release,
+   migration or not; a refusal fails Migrate, so Deploy never runs and nothing reaches
+   beast, the database or the infrastructure. Without it a tag can name any commit,
+   since Migrate's ref no longer says so, and a release could migrate ahead of its code
+   or run an off-main commit's build on beast. A commit `main` has moved past still
+   migrates when no newer migration landed; otherwise `require-migration-head.sh` refuses
+   it. Migrate starts only from a Release run fired by a published release
    (`workflow_run.event == 'release'`), replacing the narrowing `branches: [main]` gave.
-5. **Nothing checks that the commit was built.** A release of a commit whose `build` job
-   did not succeed fails in Deploy's `build` job, which cannot find that commit's egress
-   sidecar. Deploy's `terraform` and `gateway` jobs now need `build` and run only when it
-   succeeded or skipped, so that failure applies no infrastructure; this reorders jobs
-   and adds no gate. Migrate may still have applied the commit's migrations first.
+5. **Deploy's `terraform` and `gateway` jobs need `build`** and run only when it succeeded
+   or skipped (an infra-only release skips it), a second line behind the preflight: a
+   failed build applies no infrastructure.
 6. **Hand deploys and rollbacks are unchanged.** `gh workflow run migrate-database.yml`
    still decides and deploys `main`'s tip, and a rollback is still
    `gh workflow run deploy.yml -f release=<sha>`. `DEPLOY_PAUSED` stops a release's
@@ -94,8 +99,10 @@ chooses a batch.
   migration environment's branch rule refuse, and changing both widens who can migrate.
 - **A nightly or scheduled release.** Rejected as in ADR-0011: the owner picks the batch,
   and a clock cannot tell when a PR needs another live first.
-- **A gate that refuses a release of an unbuilt commit.** Rejected: no new gates; the
-  release fails in Deploy and the owner cuts another.
+- **Let an unbuilt or off-main release fail in Deploy.** First chosen under the
+  no-new-gates rule, then overruled by the owner: by the time Deploy's `build` fails,
+  Migrate may have applied the migration and beast may have run the commit's build
+  script, so decision 4 refuses it before either.
 
 ## Consequences
 
@@ -106,10 +113,10 @@ chooses a batch.
   account is skipped at Migrate's `pending` job.
 - Only a commit whose tree has `release.yml` can be released, so the first release names
   a commit at or after the one that added it.
-- A release of an unbuilt commit may apply its migration before Deploy fails at the
-  sidecar lookup. Running containers keep the old code on the new schema, and any worker
-  that restarts refuses to start (its schema gate needs the exact head) until a release
-  of a built commit ships. Name a commit whose `build` job succeeded.
+- A release of an unbuilt or off-main commit is refused at Migrate's preflight and
+  changes nothing; cut a release of a built `main` commit instead. The preflight reads
+  the newest 100 successful Build images runs, so a commit older than that is refused
+  too and needs a newer one.
 - A release of a commit that lacks a migration already on `main` is refused before
   Migrate opens its production Deployment, so it records no failed migration run and
   holds no later release or rollback. Release `main`'s newest built commit, or wait for a
