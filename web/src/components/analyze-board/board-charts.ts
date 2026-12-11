@@ -112,12 +112,26 @@ const FIGURES = [3, 2, 1].map((digits) => ({
   cost: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumSignificantDigits: digits }),
   count: new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: digits }),
 }));
-let cachedPen: CanvasRenderingContext2D | null | undefined;
-/** A shared 2D canvas context for measuring upright bar value labels, or null when canvas is unavailable. */
+let cachedPen: { fn: unknown; ctx: CanvasRenderingContext2D | null } | undefined;
+/** A shared 2D canvas context for measuring upright bar text, or null when canvas is unavailable. */
 function measurePen(): CanvasRenderingContext2D | null {
-  if (cachedPen !== undefined) return cachedPen;
-  try { cachedPen = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d"); } catch { cachedPen = null; }
-  return cachedPen;
+  if (typeof document === "undefined" || typeof HTMLCanvasElement === "undefined") return null;
+  const fn = HTMLCanvasElement.prototype.getContext;
+  if (cachedPen?.fn === fn) return cachedPen.ctx;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try { ctx = document.createElement("canvas").getContext("2d"); } catch { ctx = null; }
+  cachedPen = { fn, ctx };
+  return ctx;
+}
+/** Pixel width of a two-line upright label in its rendered fonts (`600 12px` name, `400 10.5px` meta), or char estimate without canvas. */
+function uprightWidthPx(line1: string, line2: string, font: string): number {
+  const pen = measurePen();
+  if (!pen) return Math.max(line1.length, Math.ceil(line2.length * 0.88)) * NAME_CHAR;
+  pen.font = `600 12px ${font}`;
+  const w1 = pen.measureText(line1).width;
+  if (!line2) return w1;
+  pen.font = `400 10.5px ${font}`;
+  return Math.max(w1, pen.measureText(line2).width);
 }
 /** The first of *labels* fitting within *room* px in 600 12px *font*, else the most compact candidate. */
 export function fitted(labels: string[], room: number, font: string): string {
@@ -131,7 +145,11 @@ function uprightLabels(unit: string, value: number): string[] {
   if (unit === "tokens") return FIGURES.map((f) => f.count.format(value));
   if (unit === "fraction" || unit === "reward") return [fmt(unit, value), value.toFixed(2), value.toFixed(1)];
   if (unit === "percent") return [fmt(unit, value), `${Math.round(value * 100)}%`];
-  if (unit === "seconds") return [fmt(unit, value), value >= 5400 ? `${Math.round(value / 3600)}h` : value >= 90 ? `${Math.round(value / 60)}m` : `${Math.round(value)}s`];
+  if (unit === "seconds") {
+    if (value >= 5400) return [fmt(unit, value), `${Math.round(value / 3600)}h`];
+    if (value >= 90) return [fmt(unit, value), `${Math.round(value / 60)}m`];
+    return [fmt(unit, value), `${Math.round(value)}s`];
+  }
   if (unit === "tokens_per_second") return [fmt(unit, value), `${Math.round(value)}/s`, `${Math.round(value)}`];
   if (unit === "ratio") return [fmt(unit, value), `${Math.round(value)}×`];
   return [fmt(unit, value), ...FIGURES.map((f) => f.count.format(value))];
@@ -315,7 +333,7 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
     // A negative bar hangs below the line with its lower corners rounded and its value under it.
     bars.data = bars.data.map((d) => ({ ...d, itemStyle: { ...d.itemStyle, borderRadius: d.value < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
       ...(d.value < 0 ? { label: { position: "bottom" } } : {}) }));
-    const chars = ids.map((id) => { const [a, b] = v.m.uprightLabel[id]; return Math.max(a.length, Math.ceil(b.length * 0.88)); });
+    const chars = ids.map((id) => { const [a, b] = v.m.uprightLabel[id]; return uprightWidthPx(a, b, v.T.font) / NAME_CHAR; });
     const fit = o.upright(ids.length, chars);
     // The row's height, or taller when the longest two-line name would leave the plot under its least height.
     const names = NAME_MARGIN + nameReach(Math.max(0, ...chars)).down + 13;

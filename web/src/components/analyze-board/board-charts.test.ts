@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { createElement, Fragment } from "react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, labelFor, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
@@ -1472,4 +1472,32 @@ it("precomputes upright bar label parts once per board instead of scanning every
   expect(labels.some((l) => l.includes("openai/alpha-1"))).toBe(true);
   expect(labels.some((l) => l.includes("anthropic/alpha-1"))).toBe(true);
   expect(modelReads).toBeLessThanOrEqual(configs.length);
+});
+
+it("measures upright two-line label widths with canvas measureText so wide glyphs expand left lean and chart height", () => {
+  const [a, b] = stored.configurations;
+  const wideModel = "W".repeat(40);
+  const v = patched({ configurations: [{ ...a, model: wideModel }, b] });
+  const fonts: string[] = [];
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => {
+    let currentFont = "";
+    return {
+      get font() { return currentFont; },
+      set font(value: string) { currentFont = value; fonts.push(value); },
+      measureText: (text: string) => ({ width: text.length * (currentFont.startsWith("400 10.5px") ? 12 : 14) }),
+    } as unknown as CanvasRenderingContext2D;
+  });
+  try {
+    const built = ranked(v, [{ config: a.key, value: 1 }, { config: b.key, value: 2 }], "cost_usd", { unit: "usd", upright: wide });
+    const lean = Math.PI / 9;
+    const expectedPx = wideModel.length * 14;
+    const expectedH = Math.ceil(26 + 200 + 10 + Math.cos(lean) * (expectedPx + 6 + 9) + Math.sin(lean) * 7 + 13);
+    const expectedLean = Math.max(0, Math.ceil(Math.sin(lean) * (expectedPx + 6 + 9) + Math.cos(lean) * 7 - 64 * 0.5 - 8));
+    expect(fonts.some((f) => f.startsWith("600 12px "))).toBe(true);
+    expect(fonts.some((f) => f.startsWith("400 10.5px "))).toBe(true);
+    expect(built.h).toBe(expectedH);
+    expect(built.fit?.lean).toBe(expectedLean);
+  } finally {
+    spy.mockRestore();
+  }
 });
