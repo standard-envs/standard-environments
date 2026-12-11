@@ -68,6 +68,7 @@ from ge_api.services.plugin_runs import (
     route_price,
 )
 from ge_api.services.skill_refinement import announce_run, collect_run
+from ge_cli_core.scrubber import scrub
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionListing,
@@ -114,7 +115,6 @@ from ge_core.run_plugins import (
     plugin_run_workflow_id,
     plugins_root,
 )
-from ge_core.scrubber import scrub
 from ge_core.storage_stream import CorruptObject
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.lost_launches import launched_execution

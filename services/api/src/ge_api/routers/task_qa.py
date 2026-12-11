@@ -76,11 +76,11 @@ from ge_api.task_qa_schemas import (
     QaToolCall,
 )
 from ge_api.workspace_errors import WORKSPACE_FAILURES
+from ge_cli_core.scrubber import scrub
 from ge_core.conversation_tools import argument_problem
 from ge_core.github_app import GithubApp
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal
-from ge_core.scrubber import scrub
 
 router = APIRouter(prefix="/task-qa", tags=["task-qa"], route_class=QaRoute)
 

@@ -222,6 +222,8 @@ from ge_cli_core.harbor.safe_read import (
     read_confined_text,
     resolve_chosen_root,
 )
+from ge_cli_core.scrubber import scrub as shape_scrub
+from ge_cli_core.scrubber import scrub_structure
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import DIGEST_FILES, open_bundle, task_reference_digest
 from ge_core.gcp_batch.manifest import BatchPhase
@@ -321,8 +323,6 @@ from ge_core.models.model_shapes import SELF_HOSTED_MODEL_PREFIX
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.gateway_route import GatewayUsage
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub as shape_scrub
-from ge_core.scrubber import scrub_structure
 from ge_core.task_tree import ManifestPath, TaskPath, load_manifest_tree
 
 logger = logging.getLogger(__name__)

@@ -59,6 +59,7 @@ from ge_cli_core.credential_channel import (
     SERVICE_CHANNEL_PATH_ENV,
     RoleCredentialChannel,
 )
+from ge_cli_core.scrubber import SHAPES
 from ge_core.adapters.local_runner_waiters import (
     LocalSupervisorWaiters,
 )
@@ -139,7 +140,6 @@ from ge_core.ports.gateway_route import (
     gateway_protocol_definition,
 )
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
-from ge_core.scrubber import SHAPES
 
 logger = logging.getLogger(__name__)
 

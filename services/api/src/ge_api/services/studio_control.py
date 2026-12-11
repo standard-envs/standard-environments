@@ -43,6 +43,7 @@ from ge_api.services.endpoints import (
 )
 from ge_api.services.live_changes import LIVE_CHANNEL
 from ge_api.services.worker_wakes import worker_wakes
+from ge_cli_core.scrubber import has_credential_shape, scrub
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.self_hosted_probe import (
     PROBE_TIMEOUT_SECONDS,
@@ -71,7 +72,6 @@ from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
-from ge_core.scrubber import has_credential_shape, scrub
 
 logger = logging.getLogger(__name__)
 

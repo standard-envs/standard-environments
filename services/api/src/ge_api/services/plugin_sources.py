@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import PluginSourceDisplay
 from ge_api.services.plugin_events import plugin_context, store_trigger_state
+from ge_cli_core.scrubber import scrub
 from ge_core.adapters.factory import Services
 from ge_core.plugin_trigger import (
     SourcesFunctions,
@@ -23,7 +24,6 @@ from ge_core.plugin_trigger import (
     load_sources,
 )
 from ge_core.run_plugins import Plugin, load_plugins, plugins_root
-from ge_core.scrubber import scrub
 
 
 class SourceCheckRead(BaseModel):

@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
+from ge_cli_core.scrubber import scrub
 from ge_core.harbor.image_sources import (
     ImageRecipe,
     ImageSourceError,
@@ -49,7 +50,6 @@ from ge_core.harbor.source_network import (
     registry_fetch_policy,
 )
 from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
-from ge_core.scrubber import scrub
 from ge_core.thread_work import shielded_thread
 
 _LOG = logging.getLogger(__name__)

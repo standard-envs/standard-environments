@@ -63,6 +63,7 @@ from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 )
 from ge_api.services.trial_policy import timeout_grade_evidence
+from ge_cli_core.scrubber import scrub
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
@@ -83,7 +84,6 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.model_gateway import ModelCatalog
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 

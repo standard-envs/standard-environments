@@ -26,6 +26,7 @@ from ge_api.services.plugin_events import (
     store_trigger_state,
 )
 from ge_api.services.plugin_sources import observe_sources
+from ge_cli_core.scrubber import scrub
 from ge_core.plugin_trigger import (
     RENEW_AT_KEY,
     RENEW_NOW,
@@ -35,7 +36,6 @@ from ge_core.plugin_trigger import (
     sign_in_spec,
 )
 from ge_core.run_plugins import Plugin, PluginManifestError, plugin, plugins_root
-from ge_core.scrubber import scrub
 
 router = APIRouter(
     prefix="/plugin-events", tags=["plugin-events"], include_in_schema=False

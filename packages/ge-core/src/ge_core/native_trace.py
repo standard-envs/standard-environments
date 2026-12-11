@@ -7,7 +7,7 @@ import stat
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-from ge_core.scrubber import scrub
+from ge_cli_core.scrubber import scrub
 
 #: The longest event line parsed; a longer one (a huge tool output) is skipped unread.
 MAX_EVENT_LINE = 4 * 1024 * 1024

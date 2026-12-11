@@ -60,12 +60,12 @@ from ge_api.services.human_review_reads import read_human_review
 from ge_api.services.run_group_retries import _agent_indices
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.runs import config_agent_entries
+from ge_cli_core.scrubber import scrub_structure
 from ge_core.human_review import EffectiveHumanReview
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub_structure
 
 _DOCUMENTS = ("prepared", "original", "revised", "redline")
 

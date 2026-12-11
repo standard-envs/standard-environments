@@ -42,7 +42,7 @@ from collections.abc import Callable, Iterable, Mapping
 from importlib.resources import files
 from typing import Any, NamedTuple
 
-from ge_core.linear_shapes import LinearShape, linear_shape
+from ge_cli_core.linear_shapes import LinearShape, linear_shape
 
 __all__ = [
     "MIN_CREDENTIAL_LENGTH",
@@ -93,7 +93,9 @@ MIN_DISTINCT_CHARACTERS = 5
 #: because it discusses authentication would make the artifact useless for the
 #: diagnostics that are the product.
 _KEY_POLICY = json.loads(
-    files("ge_core").joinpath("sensitive-key-policy.json").read_text(encoding="utf-8")
+    files("ge_cli_core")
+    .joinpath("sensitive-key-policy.json")
+    .read_text(encoding="utf-8")
 )
 _SECRET_KEYS = frozenset(_KEY_POLICY["exact"])
 _SECRET_KEY_SUFFIXES = tuple(_KEY_POLICY["suffixes"])

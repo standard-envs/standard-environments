@@ -68,6 +68,7 @@ from ge_api.services.visibility import (
     viewer_owns,
 )
 from ge_api.services.worker_wakes import worker_wakes
+from ge_cli_core.scrubber import scrub_structure
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.live_relay import LiveRelayReader
@@ -88,7 +89,6 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub_structure
 
 logger = logging.getLogger(__name__)
 

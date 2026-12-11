@@ -43,11 +43,11 @@ from ge_api.services.trial_artifacts import (
     with_agent_tree,
 )
 from ge_cli_core.harbor.task_instruction import is_step_name
+from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub, scrub_structure
 from ge_core.storage_stream import TooLarge
 
 PROJECTOR_VERSION = 2

@@ -12,8 +12,8 @@ import zipfile
 import pytest
 from secret_scan_support import PLATFORM, TOKEN, tar_of
 
-from ge_core import secret_scan
-from ge_core.secret_scan import (
+from ge_cli_core import secret_scan
+from ge_cli_core.secret_scan import (
     InspectionBudget,
     OverBudget,
     scan_archive_file,

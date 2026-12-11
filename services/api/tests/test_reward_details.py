@@ -16,9 +16,9 @@ from ge_api.services.results import (
     _read_trial_results,
     _TrialCandidate,
 )
+from ge_cli_core.scrubber import Scrubber
 from ge_core.harbor.evidence import FilesystemEvidence
 from ge_core.models.trial import RewardStatus
-from ge_core.scrubber import Scrubber
 
 TRIAL_ID = UUID("22222222-3333-4444-8555-666666666666")
 

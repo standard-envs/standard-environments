@@ -34,12 +34,12 @@ from ge_api.db.tables.identity import Identity
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.identity import tombstoned
 from ge_api.services.worker_wakes import QUEUE_CHANNEL
+from ge_cli_core.scrubber import scrub
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as PLUGIN_JOB_PREFIX
 from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.live_relay import relay_notice, relay_subject
 from ge_core.ports.runner import RunStatus
-from ge_core.scrubber import scrub
 from ge_worker.activities import (
     JOBS,
     PLUGIN_RUNS,

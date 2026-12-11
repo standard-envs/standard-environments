@@ -15,9 +15,9 @@ from uuid import uuid4
 import pytest
 
 from ge_api.services import trial_artifacts as ta
+from ge_cli_core.scrubber import Scrubber, scrub
 from ge_core.layer_manifest import LayerEntry, digest_bytes
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import Scrubber, scrub
 from ge_core.storage_stream import CorruptObject
 
 RAW_SECRET = "ghp_" + "1234567890abcdef" * 2 + "1234"

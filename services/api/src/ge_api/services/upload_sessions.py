@@ -60,6 +60,7 @@ from ge_api.services.trace_upload_finalize import (
     iter_bounded_utf8_lines as _iter_bounded_utf8_lines,  # noqa: F401
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
+from ge_cli_core.secret_scan import task_toml_refusal
 from ge_cli_core.trace_layout import (
     TraceLayoutError,
     validate_trace_group_paths,
@@ -81,7 +82,6 @@ from ge_core.layer_manifest import (
 )
 from ge_core.ports.identity import Principal, Role, principal_has_any_role
 from ge_core.ports.storage import ObjectStorage
-from ge_core.secret_scan import task_toml_refusal
 from ge_core.storage_stream import (
     STREAM_CHUNK_BYTES,
     CorruptObject,

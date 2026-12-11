@@ -31,6 +31,7 @@ from ge_api.db.tables.identity import ApiKey
 from ge_api.services.credentials import credential_health
 from ge_api.services.identity import can_sign_in
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, wait_for_change, worker_wakes
+from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.models.saved_key_routes import (
     saved_key_credential_name,
@@ -40,7 +41,6 @@ from ge_core.models.saved_key_routes import (
 )
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.secrets import SecretStore
-from ge_core.scrubber import scrub as shape_scrub
 
 __all__ = [
     "SYNC_RECONCILE_SUBJECT",

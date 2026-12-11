@@ -10,7 +10,7 @@ Three axes, because each one has already failed somewhere in this repo:
    any status (rulings 7 and 13-14). The negative direction is
    tested too: a stranger reading a *running* run on a private task is the
    case the widening must not swallow.
-3. **What comes back** -- every byte through `ge_core.scrubber.scrub`, a name
+3. **What comes back** -- every byte through `ge_cli_core.scrubber.scrub`, a name
    outside the closed catalog refused before it reaches the filesystem, and a
    symlinked trace refused rather than followed.
 """
@@ -210,7 +210,7 @@ def test_safe_cut_covers_every_multiline_scrub_shape() -> None:
     pins that exactly the shapes _safe_cut guards can cross a newline."""
     import re
 
-    from ge_core.scrubber import _KEY_POLICY
+    from ge_cli_core.scrubber import _KEY_POLICY
 
     newline_capable = {
         shape["name"]
@@ -901,7 +901,7 @@ def test_a_tail_cut_inside_an_encoded_saved_key_shows_none_of_the_key() -> None:
     """A preview whose first byte falls inside a JSON-encoded copy of a saved key, at
     any depth and any byte, drops what is left of that copy."""
     from ge_api.services.trial_artifacts import _scrubbed_tail
-    from ge_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber
 
     key = 'Qx7v"R2\\mT9p\u00e9Lw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM'
     run = Scrubber([key])
@@ -918,7 +918,7 @@ def test_a_tail_cut_inside_a_character_of_a_saved_key_shows_none_of_the_key() ->
     """TM-03: a preview window cut between the bytes of a key's character still
     drops the end of that key."""
     from ge_api.services.trial_artifacts import _scrubbed_tail
-    from ge_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber
 
     key = "\u00e9Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
     payload = f"{key}\nlast line\n".encode()[1:]

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from ge_api.services import trial_display
-from ge_core.scrubber import Scrubber
+from ge_cli_core.scrubber import Scrubber
 
 
 def test_step_chunks_preserve_large_unicode_and_scrub_before_splitting():
@@ -56,7 +56,7 @@ def test_step_chunks_preserve_large_unicode_and_scrub_before_splitting():
     assert "😀" * 50000 in restored[0]["message"]
     assert secret not in json.dumps(restored)
     assert restored[1]["step_id"] == 2
-    from ge_core.scrubber import scrub_structure
+    from ge_cli_core.scrubber import scrub_structure
 
     assert {
         **{key: value for key, value in metadata.items() if key != "step_count"},

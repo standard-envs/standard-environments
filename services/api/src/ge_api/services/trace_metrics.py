@@ -71,6 +71,7 @@ from ge_api.services.trial_artifacts import (
     trial_traces_visible_to,
     with_agent_tree,
 )
+from ge_cli_core.scrubber import scrub
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.trajectory_metrics import (
     WRITE_TOTAL_KEYS,
@@ -79,7 +80,6 @@ from ge_core.harbor.trajectory_metrics import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub
 from ge_core.storage_stream import TooLarge
 
 logger = logging.getLogger(__name__)

@@ -65,6 +65,7 @@ from ge_api.task_qa_schemas import (
     QaMessage,
     QaRuntimeEvent,
 )
+from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY, skill_reference_digests
@@ -75,7 +76,6 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import DEFAULT_ROLE, Plugin
-from ge_core.scrubber import scrub, scrub_structure
 
 ACTIVE_TURNS = ("queued", "running")
 TERMINAL_JOBS = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)

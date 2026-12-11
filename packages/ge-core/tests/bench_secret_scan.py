@@ -6,7 +6,7 @@ import time
 
 from secret_scan_support import PLATFORM
 
-from ge_core import secret_scan
+from ge_cli_core import secret_scan
 
 
 def test_clean_input_scan_avoids_a_full_pass_per_shape() -> None:

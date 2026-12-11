@@ -68,7 +68,7 @@ describe("linear credential shapes", () => {
     });
   }
 
-  it("matches credential-only filenames and skips dotenv templates like ge_core.secret_scan", () => {
+  it("matches credential-only filenames and skips dotenv templates like ge_cli_core.secret_scan", () => {
     for (const secret of [".env", "app/.env.local", "app/prod.env", ".env.jsonl", "auth.json", "credentials.json", "home/.config/gcloud/application_default_credentials.json", "id_ed25519", "server.key"]) {
       expect(isSecretFileName(secret), secret).toBe(true);
     }

@@ -46,6 +46,7 @@ from ge_api.services.trial_artifacts import (
     resolve_job_trial,
     trial_present,
 )
+from ge_cli_core.scrubber import scrub
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import (
     materialise_bundle,
@@ -66,7 +67,6 @@ from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 

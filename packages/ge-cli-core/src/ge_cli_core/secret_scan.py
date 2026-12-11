@@ -21,12 +21,14 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from ge_core.bounded_tar import BoundedTarInfo, TarHeadersTooLarge
-from ge_core.scrubber import SHAPES, is_sensitive_key
+from ge_cli_core.bounded_tar import BoundedTarInfo, TarHeadersTooLarge
+from ge_cli_core.scrubber import SHAPES, is_sensitive_key
 
 #: File names that only ever hold credentials, shared with the web drop zone.
 _FILENAME_POLICY = json.loads(
-    files("ge_core").joinpath("secret-filename-policy.json").read_text(encoding="utf-8")
+    files("ge_cli_core")
+    .joinpath("secret-filename-policy.json")
+    .read_text(encoding="utf-8")
 )
 _SECRET_NAMES = re.compile(_FILENAME_POLICY["secret_name_pattern"])
 #: Committed dotenv templates carry placeholders, so they ship.

@@ -17,8 +17,8 @@ RUN corepack enable && pnpm install --frozen-lockfile
 COPY web ./
 COPY services/zero/src /repo/services/zero/src/
 RUN ln -s /repo/web/node_modules /repo/services/zero/node_modules
-COPY packages/ge-core/src/ge_core/sensitive-key-policy.json /repo/packages/ge-core/src/ge_core/
-COPY packages/ge-core/src/ge_core/secret-filename-policy.json /repo/packages/ge-core/src/ge_core/
+COPY packages/ge-cli-core/src/ge_cli_core/sensitive-key-policy.json /repo/packages/ge-cli-core/src/ge_cli_core/
+COPY packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json /repo/packages/ge-cli-core/src/ge_cli_core/
 COPY packages/plugins/run-analysis/tests/fixtures/ /repo/packages/plugins/run-analysis/tests/fixtures/
 ENV GE_IDENTITY__BACKEND=oidc GE_WEB_STANDALONE=1 NEXT_TELEMETRY_DISABLED=1
 ARG NEXT_PUBLIC_GE_ZERO_URL=

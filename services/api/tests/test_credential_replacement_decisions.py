@@ -28,9 +28,9 @@ from ge_api.services.credentials import (
     revoke_credential,
 )
 from ge_api.services.gateway_cleanup import CLEANUP_KEY
+from ge_cli_core.scrubber import CredentialTooShort
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.scrubber import CredentialTooShort
 
 NOW = datetime(2026, 12, 8, 12, tzinfo=UTC)
 EARLIER = NOW - timedelta(hours=1)

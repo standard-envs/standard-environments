@@ -17,10 +17,10 @@ from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.live_changes import notify_trace_folder
 from ge_api.services.transcript_projection import run_read_in_projection_slot
 from ge_api.services.trial_display import MAX_PLAYBACK_BYTES, playback_chunks
+from ge_cli_core.scrubber import scrub
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import ADMIN_ROLES, Principal
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub
 from ge_core.storage_stream import CorruptObject, TooLarge, read_entry
 
 

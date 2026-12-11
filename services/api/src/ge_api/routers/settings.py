@@ -175,6 +175,11 @@ from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.task_qa import artifact_download, conversational_plugin
 from ge_api.services.user_cli_models import listing_groups, request_sign_in_listings
+from ge_cli_core.scrubber import (
+    CredentialTooShort,
+    fingerprint,
+    require_credential_shape,
+)
 from ge_core.adapters.factory import Services
 from ge_core.credentials.usage import StatedBalance
 from ge_core.gcp_batch.objects import NamedObjectMissing
@@ -200,7 +205,6 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.model_gateway import ModelCatalog
 from ge_core.ports.secrets import SecretStore
 from ge_core.run_plugins import DEFAULT_ROLE, Plugin
-from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 

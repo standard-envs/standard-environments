@@ -109,6 +109,7 @@ from ge_api.services.visibility import (
     job_evidence_allowed,
     runnable_to,
 )
+from ge_cli_core.scrubber import Scrubber
 from ge_core.lanes import VM_LANES
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -119,7 +120,6 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
-from ge_core.scrubber import Scrubber
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 

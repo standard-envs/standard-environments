@@ -14,8 +14,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.models.trial import RewardStatus
-from ge_core.scrubber import scrub as shape_scrub
 
 MAX_TEXT_BYTES = 8_192
 

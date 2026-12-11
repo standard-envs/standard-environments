@@ -38,6 +38,7 @@ from ge_api.services.payload_patch import patch_payload
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.trial_artifacts import Resolve, read_agent_file
 from ge_api.services.trial_policy import timeout_grade_evidence
+from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -48,7 +49,6 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.models.trial import RewardStatus
-from ge_core.scrubber import scrub as shape_scrub
 
 logger = logging.getLogger(__name__)
 

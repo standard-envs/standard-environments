@@ -31,6 +31,7 @@ from ge_api.services.plugin_events import (
 )
 from ge_api.services.plugin_runs import PluginRunRefused
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
+from ge_cli_core.scrubber import scrub
 from ge_core.plugin_trigger import (
     RENEW_AT_KEY,
     Intake,
@@ -48,7 +49,6 @@ from ge_core.plugin_trigger import (
     subscription_path,
 )
 from ge_core.run_plugins import Plugin, load_plugins, plugins_root
-from ge_core.scrubber import scrub
 from ge_worker.batch_events import PubSubSubscription, Received, Subscription
 
 logger = logging.getLogger(__name__)

@@ -16,7 +16,7 @@ from typer.testing import CliRunner
 
 from ge_cli import _push
 from ge_cli.main import app
-from ge_core import secret_scan
+from ge_cli_core import secret_scan
 
 runner = CliRunner()
 URL = "https://ge.test/api/ge"

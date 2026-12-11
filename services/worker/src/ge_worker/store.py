@@ -45,12 +45,12 @@ from ge_api.services.jobs import publish_org
 from ge_api.services.zone_stockouts import (
     recent_zone_stockouts as recent_zone_stockouts,
 )
+from ge_cli_core.scrubber import scrub
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import RunStatus
-from ge_core.scrubber import scrub
 from ge_worker.launch_needs import (
     KEPT_NEED_FIELDS as KEPT_NEED_FIELDS,
 )

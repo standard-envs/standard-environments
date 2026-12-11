@@ -11,8 +11,8 @@ from functools import partial
 from itertools import chain
 from typing import IO
 
-from ge_core.scrub_cuts import before_open_match
-from ge_core.scrubber import scrub
+from ge_cli_core.scrub_cuts import before_open_match
+from ge_cli_core.scrubber import scrub
 
 #: Bump when what a served file's scrub removes changes: stored copies of served text,
 #: such as trial records, are rebuilt on it, and the display keeps its own version.

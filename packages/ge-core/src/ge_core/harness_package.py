@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import pathspec
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ge_core.bounded_tar import BoundedTarInfo
+from ge_cli_core.bounded_tar import BoundedTarInfo
 from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH, manifest_candidates
 
 MAX_ARCHIVE = 32 * 1024 * 1024
@@ -295,7 +295,7 @@ def scan_source(
     files: dict[str, bytes], *, platform_key_prefix: str | None = None
 ) -> None:
     """Apply the existing credential scan before a source archive leaves its owner."""
-    from ge_core.secret_scan import (
+    from ge_cli_core.secret_scan import (
         DEFAULT_KEY_PREFIX,
         Findings,
         InspectionBudget,
@@ -434,7 +434,7 @@ def _read_checked(
 def local_files(root: Path) -> SourceFiles:
     """Collect regular source files, skipping links and ignored local files."""
     root = root.resolve()
-    from ge_core.secret_scan import secret_name
+    from ge_cli_core.secret_scan import secret_name
 
     files = SourceFiles()
     total = 0

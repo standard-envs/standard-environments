@@ -20,7 +20,7 @@ from ge_api.services.trial_artifacts import (
     ProjectedTranscriptRead,
     projection_eligible,
 )
-from ge_core.scrubber import scrub_structure
+from ge_cli_core.scrubber import scrub_structure
 
 logger = logging.getLogger(__name__)
 

@@ -19,7 +19,7 @@ def test_trajectory_json_stream_preserves_a_large_tool_free_document(
 ) -> None:
     """A large tool-free trajectory stays intact through the structured scrub, its
     size, read and flush cut by 256 so it still spans nine reads."""
-    from ge_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber
 
     scale = 256
     reads = trial_artifacts._DOWNLOAD_READ_BYTES // scale

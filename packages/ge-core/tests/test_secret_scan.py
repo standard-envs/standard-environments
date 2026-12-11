@@ -16,8 +16,8 @@ from secret_scan_support import (
     rollout_line,
 )
 
-from ge_core import secret_scan
-from ge_core.secret_scan import (
+from ge_cli_core import secret_scan
+from ge_cli_core.secret_scan import (
     LeakScan,
 )
 

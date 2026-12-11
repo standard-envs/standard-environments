@@ -31,6 +31,7 @@ from uuid import UUID
 from pydantic import TypeAdapter, ValidationError
 
 from ge_cli_core.harbor.pin import running_harbor_commit
+from ge_cli_core.scrubber import Scrubber, scrub_materials
 from ge_core.adapters.local_runner import LocalHarborRunner, _runner_state_event
 from ge_core.bundle import bundle_path, materialise_bundle, skill_reference_parts
 from ge_core.filesystem_events import _AsyncTreeChanges
@@ -72,7 +73,6 @@ from ge_core.live.vm import VmLivePublication
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import Scrubber, scrub_materials
 from ge_core.source_token_channel import PullToken, SourceTokenChannel
 
 logger = logging.getLogger(__name__)

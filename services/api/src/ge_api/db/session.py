@@ -35,7 +35,7 @@ from ge_api.db.cloud_sql import CloudSqlCreator
 from ge_api.performance import TimedAsyncAdaptedQueuePool
 from ge_api.services.worker_wakes import DISPATCHER_SUBJECT, QUEUE_CHANNEL
 from ge_api.settings import ApiSettings, get_api_settings
-from ge_core.scrubber import scrub
+from ge_cli_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 

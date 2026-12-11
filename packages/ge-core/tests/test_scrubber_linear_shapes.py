@@ -10,9 +10,9 @@ import pytest
 import regex
 from secret_scan_support import grows_linearly
 
-from ge_core.linear_shapes import LinearShape, linear_shape
-from ge_core.scrub_cuts import before_open_match
-from ge_core.scrubber import SHAPES, scrub
+from ge_cli_core.linear_shapes import LinearShape, linear_shape
+from ge_cli_core.scrub_cuts import before_open_match
+from ge_cli_core.scrubber import SHAPES, scrub
 
 _PIECES = (
     "eyJ",

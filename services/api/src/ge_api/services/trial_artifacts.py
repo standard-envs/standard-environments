@@ -24,7 +24,7 @@ ownership and not for mode -- the same compromise, and the same reason, as
 **A stored tree is read by digest** (SN-U7): each file is bounded by its manifest
 size and checked against its content address; nothing is written to this host.
 
-**Every byte served passes ``ge_core.scrubber.scrub``.** The raw transcript is
+**Every byte served passes ``ge_cli_core.scrubber.scrub``.** The raw transcript is
 whatever the agent printed, which routinely includes its own environment.
 Publication without the scrubber would widen the secret-leak surface that the
 worker's own preview path is careful to close.
@@ -71,33 +71,40 @@ from ge_api.services.run_outputs import (
     load_stored_tree,
     phase_output_digests,
 )
-from ge_cli_core.harbor.task_instruction import is_step_name
-from ge_core.bundle import task_reference_digest
-from ge_core.codex_projection import Projection, TailLimitError
-from ge_core.file_scrub import (
+from ge_cli_core.file_scrub import (
     FLUSH_CHARS as _FLUSH_CHARS,
 )
-from ge_core.file_scrub import (
+from ge_cli_core.file_scrub import (
     MAX_BUFFER_CHARS as _MAX_BUFFER_CHARS,
 )
-from ge_core.file_scrub import (
+from ge_cli_core.file_scrub import (
     MAX_OUTPUT_MEMBER_BYTES,
     classify,
     media_type_of,
     scrubbed_text_chunks,
 )
-from ge_core.file_scrub import (
+from ge_cli_core.file_scrub import (
     READ_BYTES as _DOWNLOAD_READ_BYTES,
 )
-from ge_core.file_scrub import (
+from ge_cli_core.file_scrub import (
     SNIFF_BYTES as _SNIFF_BYTES,
 )
-from ge_core.file_scrub import (
+from ge_cli_core.file_scrub import (
     is_archive as _is_nested_archive,
 )
-from ge_core.file_scrub import (
+from ge_cli_core.file_scrub import (
     readable_media as _readable_output,
 )
+from ge_cli_core.harbor.task_instruction import is_step_name
+from ge_cli_core.scrubber import (
+    canonical_json_length,
+    credential_key_name,
+    is_sensitive_key,
+    scrub,
+    scrub_structure,
+)
+from ge_core.bundle import task_reference_digest
+from ge_core.codex_projection import Projection, TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
@@ -121,13 +128,6 @@ from ge_core.native_projection_registry import (
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import (
-    canonical_json_length,
-    credential_key_name,
-    is_sensitive_key,
-    scrub,
-    scrub_structure,
-)
 from ge_core.storage_stream import CorruptObject, TooLarge, read_exactly
 from ge_core.tar_stream import TarMemberSizeMismatch, tar_gz
 

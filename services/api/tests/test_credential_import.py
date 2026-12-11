@@ -25,13 +25,13 @@ from ge_api.services.credentials import (
     CredentialConflict,
     store_credential_display,
 )
+from ge_cli_core.scrubber import CredentialTooShort, fingerprint
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
     CredentialProvider,
     CredentialShapeRejected,
 )
-from ge_core.scrubber import CredentialTooShort, fingerprint
 
 
 def _synthetic_jwt(exp: int) -> str:

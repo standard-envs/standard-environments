@@ -7,8 +7,8 @@
  * `ge.dev-identity`, and the same one that had the CLI writing `[ng]` while the
  * server read `[ge]`. A redaction list that drifts leaks the shape it forgot.
  */
-import secretFilenamePolicy from "../../../packages/ge-core/src/ge_core/secret-filename-policy.json" with { type: "json" };
-import sensitiveKeyPolicy from "../../../packages/ge-core/src/ge_core/sensitive-key-policy.json" with { type: "json" };
+import secretFilenamePolicy from "../../../packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json" with { type: "json" };
+import sensitiveKeyPolicy from "../../../packages/ge-cli-core/src/ge_cli_core/sensitive-key-policy.json" with { type: "json" };
 
 const SECRET_FILE_NAMES = new RegExp(secretFilenamePolicy.secret_name_pattern);
 const SECRET_TEMPLATE_SUFFIXES = secretFilenamePolicy.template_suffixes;
@@ -58,7 +58,7 @@ function isDotenvTemplateName(path) {
   return false;
 }
 
-/** Whether *path* names a file that only ever holds credentials, matching ge_core.secret_scan.secret_name. */
+/** Whether *path* names a file that only ever holds credentials, matching ge_cli_core.secret_scan.secret_name. */
 export function isSecretFileName(path) {
   return SECRET_FILE_NAMES.test(path) && !isDotenvTemplateName(path);
 }

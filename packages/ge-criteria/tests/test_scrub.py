@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from ge_core.scrubber import scrub as platform_scrub
-from ge_core.scrubber import scrub_keyed_value
+from ge_cli_core.scrubber import scrub as platform_scrub
+from ge_cli_core.scrubber import scrub_keyed_value
 from ge_criteria import _scrub as scrub_module
 from ge_criteria._scrub import load_redaction_values, scrub_text, scrub_value
 
@@ -224,7 +224,7 @@ def test_scrub_matches_platform_for_repeated_encoding_and_escaped_account_id() -
 
 def test_every_platform_sensitive_key_has_structured_and_text_parity() -> None:
     policy = json.loads(
-        files("ge_core")
+        files("ge_cli_core")
         .joinpath("sensitive-key-policy.json")
         .read_text(encoding="utf-8")
     )

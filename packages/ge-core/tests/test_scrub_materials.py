@@ -11,12 +11,7 @@ from uuid import uuid4
 
 import pytest
 
-from ge_core.gcp_batch.manifest import SecretPayload
-from ge_core.models.credential import CredentialMaterial
-from ge_core.models.market import CredentialSource
-from ge_core.ports.gateway_route import GatewayRuntime
-from ge_core.ports.runner import JobSpec
-from ge_core.scrubber import (
+from ge_cli_core.scrubber import (
     Scrubber,
     _forms_in,
     credential_shape_in,
@@ -24,6 +19,11 @@ from ge_core.scrubber import (
     scrub_materials,
     shape_label,
 )
+from ge_core.gcp_batch.manifest import SecretPayload
+from ge_core.models.credential import CredentialMaterial
+from ge_core.models.market import CredentialSource
+from ge_core.ports.gateway_route import GatewayRuntime
+from ge_core.ports.runner import JobSpec
 
 _PADDING = ("log line without a secret in it " * 9_000)[: 256 * 1024]
 

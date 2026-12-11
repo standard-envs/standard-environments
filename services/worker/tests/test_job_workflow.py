@@ -20,7 +20,7 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from ge_core.scrubber import scrub
+from ge_cli_core.scrubber import scrub
 from ge_worker.activities import boundary
 from ge_worker.workflows.dispatcher import (
     _RETRY as _DISPATCH_RETRY,

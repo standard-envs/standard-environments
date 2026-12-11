@@ -7,9 +7,9 @@ import tracemalloc
 import pytest
 from secret_scan_support import BLOB_TOKENS, grows_linearly
 
-from ge_core import scrubber
+from ge_cli_core import scrubber
+from ge_cli_core.scrubber import Scrubber, nested_secrets, scrub, scrub_structure
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
-from ge_core.scrubber import Scrubber, nested_secrets, scrub, scrub_structure
 
 
 def test_canonical_json_length_counts_strings_without_serializing(monkeypatch):

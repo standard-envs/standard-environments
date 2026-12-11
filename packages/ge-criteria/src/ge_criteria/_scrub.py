@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from ge_core.scrubber import Scrubber, is_sensitive_key, scrub, scrub_keyed_value
+from ge_cli_core.scrubber import Scrubber, is_sensitive_key, scrub, scrub_keyed_value
 
 REDACTION_FILE_ENV = "GE_REWARDKIT_REDACTION_FILE"
 MIN_CREDENTIAL_LENGTH = 8

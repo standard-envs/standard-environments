@@ -25,6 +25,7 @@ from ge_api.services.live_changes import (
 )
 from ge_api.services.task_tree import TaskFileUnsupported
 from ge_api.services.upload_secrets import UploadRefused, check_written_files
+from ge_cli_core.secret_scan import LeakScan, platform_key
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.bundle import MAX_BUNDLE_ENTRIES
 from ge_core.config import get_settings
@@ -43,7 +44,6 @@ from ge_core.plugin_exec import (
     report_folders,
 )
 from ge_core.ports.storage import ObjectStorage
-from ge_core.secret_scan import LeakScan, platform_key
 
 
 class ReportRefused(ValueError):

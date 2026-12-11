@@ -5,8 +5,8 @@ import tarfile
 import time
 from collections.abc import Callable
 
-from ge_core import secret_scan
-from ge_core.secret_scan import platform_key
+from ge_cli_core import secret_scan
+from ge_cli_core.secret_scan import platform_key
 
 TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8" * 2
 PLATFORM = platform_key(secret_scan.DEFAULT_KEY_PREFIX)

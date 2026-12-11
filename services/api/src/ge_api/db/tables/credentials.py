@@ -123,7 +123,7 @@ class UserCredential(Base):
     #: adapter's form is `file:<32 hex>` and the cloud adapter's is a Secret
     #: Manager resource name. Nothing here is usable as a credential.
     secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
-    #: Salted digest of the secret (`ge_core.scrubber.fingerprint`). Duplicate
+    #: Salted digest of the secret (`ge_cli_core.scrubber.fingerprint`). Duplicate
     #: detection and run provenance, without a read path.
     fingerprint: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
     #: The few characters safe to show -- `sk-ant-…4f2a`, or `auth.json` for a

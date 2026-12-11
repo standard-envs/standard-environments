@@ -10,8 +10,8 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-#: The ge_core files a graph reads; the venv Harbor builds holds no `ge_core`.
-GE_CORE_FILES = ("__init__.py", "linear_shapes.py", "sensitive-key-policy.json")
+#: The ge_cli_core files a graph reads; the venv Harbor builds holds no `ge_cli_core`.
+GE_CLI_CORE_FILES = ("__init__.py", "linear_shapes.py", "sensitive-key-policy.json")
 #: The extra whose pins are what a LangGraph plugin's graph imports.
 RUNNER_EXTRA = "langgraph-runner"
 
@@ -27,17 +27,17 @@ def runner_pins() -> list[str]:
 
 
 def stage_project(graph_dir: Path, dest: Path) -> dict[str, Any]:
-    """Copy the graph and its ge_core files to `dest`; the result is the Harbor
+    """Copy the graph and its ge_cli_core files to `dest`; the result is the Harbor
     LangGraph agent's `project_path` and `dependency_overrides` kwargs."""
     # `dest` is the caller's own scratch folder, replaced on purpose; no caller
     # stages a graph over itself.
     shutil.rmtree(dest, ignore_errors=True)
     shutil.copytree(graph_dir, dest)
-    # A graph that ships its own `ge_core/` fails here on purpose; `exist_ok` would
+    # A graph that ships its own `ge_cli_core/` fails here on purpose; `exist_ok` would
     # lay the pinned files over that package unannounced. No plugin graph has one.
-    (dest / "ge_core").mkdir()
-    for name in GE_CORE_FILES:
-        (dest / "ge_core" / name).write_bytes(
-            files("ge_core").joinpath(name).read_bytes()
+    (dest / "ge_cli_core").mkdir()
+    for name in GE_CLI_CORE_FILES:
+        (dest / "ge_cli_core" / name).write_bytes(
+            files("ge_cli_core").joinpath(name).read_bytes()
         )
     return {"project_path": str(dest), "dependency_overrides": runner_pins()}

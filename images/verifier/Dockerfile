@@ -142,7 +142,7 @@ RUN test -n "${REWARDKIT_WHEEL}" \
         "icalendar==7.2.2" \
     && rm -rf /stage
 
-# The verifier scrubber delegates to ge-core's packaged credential policy so
+# The verifier scrubber delegates to ge-cli-core's packaged credential policy so
 # platform ingestion and grading cannot drift. The local packages are copied
 # from this exact source tree; --no-deps keeps the externally pinned set fixed.
 COPY packages/ge-cli-core /src/ge-cli-core
@@ -240,8 +240,8 @@ open('/etc/ge-verifier.json','w').write(json.dumps({\
 # is the whole value of pre-baking: the failure has to happen here.
 RUN python -c "\
 import importlib.resources as resources, rewardkit.criteria, ge_criteria;\
-policy = resources.files('ge_core').joinpath('sensitive-key-policy.json');\
-assert policy.is_file(), 'ge-core sensitive-key policy is missing from the image';\
+policy = resources.files('ge_cli_core').joinpath('sensitive-key-policy.json');\
+assert policy.is_file(), 'ge-cli-core sensitive-key policy is missing from the image';\
 from rewardkit.session import _factory_registry, _builtin_names;\
 ours = {n for names in ge_criteria.CRITERIA.values() for n in names};\
 assert not (ours & _builtin_names), f'criteria shadow built-ins: {ours & _builtin_names}';\
