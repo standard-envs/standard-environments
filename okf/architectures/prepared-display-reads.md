@@ -144,10 +144,12 @@ retry attempt saves its transcript across all outcomes, lanes, and harnesses unt
 
 `trial_display.PROJECTOR_VERSION` is 2 since #2641 (2026-11-23, issue #2155): the fold
 now feeds blank lines as paragraph breaks, so a projection stamped 1 is prepared
-again on its first read, in every execution lane and harness. `trial_display.SCRUB_VERSION` is 2 since PR 1899 (2026-11-15). Exact matching now masks a
+again on its first read, in every execution lane and harness. `trial_display.SCRUB_VERSION` is 3 since STA-673 (2026-12-10): exact matching also masks a
+saved sign-in file's base64 copy, so a projection stamped 2 stays hidden and is prepared
+again on its first read, in every scope, harness and lane. It was 2 since PR 1899
+(2026-11-15). That version's exact matching masked a
 saved key's ASCII-escaped and more deeply nested JSON-encoded forms, so a projection
-stamped 1 stays hidden and is prepared again on its first read, in every scope,
-harness and lane. Zero's `trials.display` query names the same version
+stamped 1 was hidden and prepared again on its first read. Zero's `trials.display` query names the same version
 (`services/zero/src/queries.ts`), held equal by `test_display_projections.py`.
 Previously downloaded content remains subject to the browser revocation boundary.
 

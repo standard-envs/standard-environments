@@ -611,7 +611,7 @@ export const queries = defineQueries({
     // the keys, a worker's start rewrites every trial's, and a rollback takes Zero back too (`infra/zero/README.md`).
     display: defineQuery(trialDisplayArgs, /** A trial's ready document, when the trial holds one of the viewer's keys. */ ({args, ctx}) => {
       const keys = ctx.keys;
-      const rows = zql.trialDisplay.where('state', 'ready').where('projectorVersion', 2).where('scrubVersion', 2).where('trialId', args.trialId).where('artifactPath', args.artifactPath);
+      const rows = zql.trialDisplay.where('state', 'ready').where('projectorVersion', 2).where('scrubVersion', 3).where('trialId', args.trialId).where('artifactPath', args.artifactPath);
       return (keys ? rows.whereExists('keys', /** The trial's key rows the viewer holds. */ held => held.where('key', 'IN', keys)) : rows).one();
     }),
   },

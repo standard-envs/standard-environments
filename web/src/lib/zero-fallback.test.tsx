@@ -195,7 +195,7 @@ function DisplayRead() {
 /** A trial artifact's display row with every column the replica publishes, typed from its schema. `scrubVersion` is
  *  `trial_display.SCRUB_VERSION`, the version the query selects. */
 const DISPLAY_ROW: Row<Schema["tables"]["trialDisplay"]> = {
-  trialId: "t1", artifactPath: "a.md", revision: "r1", sourceRevision: "s1", projectorVersion: 1, scrubVersion: 2,
+  trialId: "t1", artifactPath: "a.md", revision: "r1", sourceRevision: "s1", projectorVersion: 1, scrubVersion: 3,
   scrubFingerprint: "f1", scrubOwnerId: null, scrubGeneration: 1, state: "ready", metadata: null, chunkCount: 1, totalBytes: 12, reason: null, updatedAt: 1,
 };
 

@@ -51,7 +51,7 @@ from ge_core.scrubber import scrub, scrub_structure
 from ge_core.storage_stream import TooLarge
 
 PROJECTOR_VERSION = 2
-SCRUB_VERSION = 2
+SCRUB_VERSION = 3
 CHUNK_BYTES = 128 * 1024
 MAX_METADATA_BYTES = 1024 * 1024
 MAX_PLAYBACK_BYTES = 64 * 1024 * 1024

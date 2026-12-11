@@ -1,0 +1,70 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-673-codex-b64-mask"
+  at: "2026-12-11T04:13:15.466499Z"
+  kind: reread
+  status: pass
+  method: "Read only the TM-05 row against scrubber._encoded_secret_forms (base64 form for JSON sign-in text), credential.py:968 (env_for's CODEX_AUTH_JSON_B64), job_logs.scrubber_for_materials, worker service._scrubber_over, gcp_batch runner scrub_materials, results.py ingest writes and the stored criterion read in routers/trials.py:1306; the three new test_scrubber_composition tests fail before and pass after. The rest of the note was not re-read."
+  details: "TM-05 says every scrubber now masks a sign-in file's base64 copy (STA-673), that only the VM masked it before, and that rows ingested earlier are not re-masked on read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-673-codex-b64-mask"
+  at: "2026-12-11T04:13:16.598269Z"
+  kind: reread
+  status: pass
+  method: "Read only the two changed sentences (file_scrub.SCRUB_VERSION history; a sign-in file's base64 form) against file_scrub.SCRUB_VERSION = 4, scrubber._encoded_secret_forms and env_for's CODEX_AUTH_JSON_B64. The rest of the note was not re-read."
+  details: "SCRUB_VERSION 4 since STA-673; a saved sign-in file is also matched as its standard base64, a plain key is not."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-673-codex-b64-mask"
+  at: "2026-12-11T04:13:26.552949Z"
+  kind: reread
+  status: pass
+  method: "Read only the trial_display.SCRUB_VERSION paragraph against trial_display.SCRUB_VERSION = 3, services/zero/src/queries.ts:614 (scrubVersion 3), test_display_projections.py:74 and display_preparation.run_display_preparation (prepares on request). The rest of the note was not re-read."
+  details: "SCRUB_VERSION is 3 since STA-673: a projection stamped 2 is hidden and prepared again on its first read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-673-codex-b64-mask"
+  at: "2026-12-11T04:13:27.880536Z"
+  kind: reread
+  status: pass
+  method: "Read only the trials.display version sentences on line 408 against services/zero/src/queries.ts:614 and services/zero/tests/handler.test.ts (scrub_version 3). The rest of the note was not re-read."
+  details: "trials.display returns rows stamped scrub version 3 since STA-673."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-673-codex-b64-mask"
+  at: "2026-12-11T04:13:29.108354Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or zero-display-sync.md changed. Searched each for base64, SCRUB_VERSION, scrub_version, scrubVersion, encoded form, CODEX_AUTH_JSON and settings-credentials: no matches. Not read otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-673-codex-b64-mask"
+  at: "2026-12-11T04:13:29.108354Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or zero-display-sync.md changed. Searched each for base64, SCRUB_VERSION, scrub_version, scrubVersion, encoded form, CODEX_AUTH_JSON and settings-credentials: no matches. Not read otherwise."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-673-codex-b64-mask"
+  at: "2026-12-11T04:13:29.108354Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or zero-display-sync.md changed. Searched each for base64, SCRUB_VERSION, scrub_version, scrubVersion, encoded form, CODEX_AUTH_JSON and settings-credentials: no matches. Not read otherwise."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-673-codex-b64-mask"
+  at: "2026-12-11T04:13:30.286032Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for base64, SCRUB_VERSION, scrub_version, encoded form, CODEX_AUTH_JSON and settings-credentials: the hits are a data: image's base64, the agy sign-in envelope, the credentials guide's expiry paragraph and worker-loop.md:1853's generic note that a new SCRUB_VERSION re-copies stale records, which still holds (refresh_stale_records). Not read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-673-codex-b64-mask"
+  at: "2026-12-11T04:13:30.286032Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for base64, SCRUB_VERSION, scrub_version, encoded form, CODEX_AUTH_JSON and settings-credentials: the hits are a data: image's base64, the agy sign-in envelope, the credentials guide's expiry paragraph and worker-loop.md:1853's generic note that a new SCRUB_VERSION re-copies stale records, which still holds (refresh_stale_records). Not read otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-673-codex-b64-mask"
+  at: "2026-12-11T04:13:30.286032Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for base64, SCRUB_VERSION, scrub_version, encoded form, CODEX_AUTH_JSON and settings-credentials: the hits are a data: image's base64, the agy sign-in envelope, the credentials guide's expiry paragraph and worker-loop.md:1853's generic note that a new SCRUB_VERSION re-copies stale records, which still holds (refresh_stale_records). Not read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-673-codex-b64-mask"
+  at: "2026-12-11T04:13:31.429741Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/settings-credentials.json changed. Searched for scrub, mask, exact value and settings-credentials: it gives the guide's position and two other paragraphs, and describes no exact-value masking sentence. Not read otherwise."
