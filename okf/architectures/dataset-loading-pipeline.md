@@ -26,6 +26,7 @@ sources:
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "services/api/src/ge_api/services/dataset_catalog.py"
   - resource: "services/api/src/ge_api/services/dataset_admission.py"
+  - resource: "services/api/src/ge_api/services/harbor_dataset_curate.py"
   - resource: "services/api/src/ge_api/services/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/services/cli_run_import.py"
   - resource: "services/api/src/ge_api/services/cli_run_artifacts.py"
@@ -359,6 +360,8 @@ stored definition becomes runnable.
 | `verify` | `dataset_verify` | Finds the publication by the run's curated manifest digest, or, after a licence-only update that left the row's first digest in place, by the dataset id the publish stage recorded on the run. Confirms the canonical membership count and the legacy `datasets.task_count` both equal the curated total | `publication_missing`, `publication_count_mismatch` |
 | `replay` | `dataset_replay` | Re-runs publish and requires `duplicate` with the same dataset id, proving idempotency | `publication_replay_mismatch` |
 | `cleanup` | `dataset_cleanup` | Marks `stage = complete`, `status = succeeded`; envelopes are retained as evidence | — |
+
+The workflow and standalone `ge-ingest dataset-curate` share a digest cache beside the envelope root. A reusable row records a ctime observed on the source file's device before hashing. Both the file's mtime and ctime must strictly precede that reference. The curator observes the staging directory when it is on the same device, and it also observes source metadata as it walks a separate or read-only device. A qualifying stat match can reuse a verified pool blob without reading the source file. Equal or newer timestamps and cache rows without a recording reference use the existing staging and hashing path. Previously written cache rows require a full staging pass on the first curation after upgrade.
 
 **Publication commit fence.** The registered worker passes its run UUID to the publisher. Each publication transaction first checks the run with an unlocked read to fail fast. After locking publication identities and flushing every dataset/task or license write and its accepted receipt, it takes a `FOR SHARE` lock on the run row as the final statement before commit. This check runs for both `publish` and the license-only update. The publisher refuses when the row is missing or finished, with `publication_run_finished`, and records a refusal receipt in its own transaction. If the publisher takes the final lock first, a cancel update waits only across the commit boundary; if cancellation finishes the run first, the publisher refuses. API cancel writes and a run-bound duplicate's receipt write set no lock timeout, and no incident has needed one (Code rule 12). The 14,042-task, 139-minute transaction was measured before per-task statement batching and is a historical duration, not the fence lock window. The run-less CLI passes no run ID and skips the fence. A refusal receipt does not stop a later live run from publishing the same manifest.
 

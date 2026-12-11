@@ -382,12 +382,12 @@ def write_manifest(root: Path, document: dict[str, Any]) -> str:
     return digest_bytes(raw)
 
 
-#: A source file's stat identity. `st_dev`/`st_ino` alone are not enough since
-#: inodes get reused; the timestamps catch a reused inode or an in-place edit.
+#: The source identity and change timestamps carried by each digest-cache row.
 _CacheKey = tuple[int, int, int, int, int]
 
 
 def _cache_key(path_stat: os.stat_result) -> _CacheKey:
+    """Read the source stat fields that identify a cache entry."""
     return (
         path_stat.st_dev,
         path_stat.st_ino,
@@ -397,11 +397,17 @@ def _cache_key(path_stat: os.stat_result) -> _CacheKey:
     )
 
 
+def _predates_reference(key: _CacheKey, reference_ctime_ns: int) -> bool:
+    """Require the file's change timestamps to predate the recording reference."""
+    return max(key[3], key[4]) < reference_ctime_ns
+
+
 class _DigestCache:
-    """Stat-identity -> content digest, persisted beside the envelope root.
-    Read/write failures here are swallowed and treated as a miss, never a refusal."""
+    """Persist source digests whose stat identity predates a same-device reference.
+    Staging remains available when the cache cannot be read or written."""
 
     def __init__(self, path: Path) -> None:
+        """Load digests with a qualifying reference saved at recording time."""
         self._path = path
         self._entries: dict[_CacheKey, str] = {}
         try:
@@ -430,21 +436,31 @@ class _DigestCache:
                     int(row["ctime_ns"]),
                 )
                 digest = row["digest"]
+                reference_ctime_ns = row["reference_ctime_ns"]
             except (json.JSONDecodeError, KeyError, TypeError, ValueError):
                 # One bad line -- a partial append from a crashed process, a
                 # hand-edited file -- must not cost every entry beside it.
                 continue
-            if isinstance(digest, str) and _DECLARED_DIGEST.fullmatch(digest):
+            if (
+                isinstance(digest, str)
+                and _DECLARED_DIGEST.fullmatch(digest)
+                and type(reference_ctime_ns) is int
+                and _predates_reference(key, reference_ctime_ns)
+            ):
                 self._entries[key] = digest
 
     def lookup(self, path_stat: os.stat_result) -> str | None:
+        """Reuse a digest only for the previously qualified stat identity."""
         return self._entries.get(_cache_key(path_stat))
 
-    def record(self, path_stat: os.stat_result, digest: str) -> None:
-        """Append one proven (stat identity, digest) pair.
-        Append-only, never rewritten in place, so concurrent writers never race."""
+    def record(
+        self, path_stat: os.stat_result, digest: str, reference_ctime_ns: int
+    ) -> None:
+        """Append a digest and the same-device reference sampled before hashing."""
         key = _cache_key(path_stat)
-        if self._entries.get(key) == digest:
+        if not _predates_reference(key, reference_ctime_ns) or (
+            self._entries.get(key) == digest
+        ):
             return
         self._entries[key] = digest
         row = {
@@ -454,6 +470,7 @@ class _DigestCache:
             "mtime_ns": key[3],
             "ctime_ns": key[4],
             "digest": digest,
+            "reference_ctime_ns": reference_ctime_ns,
         }
         line = (json.dumps(row, sort_keys=True) + "\n").encode("utf-8")
         try:
@@ -504,12 +521,16 @@ class _ObjectStore:
         pool_root: Path | None = None,
         cache: _DigestCache | None = None,
     ) -> None:
+        """Prepare the envelope's staging area and seed its device reference."""
         self.root = root
         self.blobs: dict[str, int] = {}
         self.records: dict[str, ObjectRecord] = {}
         self.largest = 0
         self._staging = root / _STAGING
         _make_directory(root, self._staging)
+        self._reference_by_device: dict[int, int] = {}
+        with contextlib.suppress(OSError):
+            self.observe_reference(self._staging.lstat())
         self._sequence = 0
         #: Unique per instance so two `_ObjectStore`s sharing `.curate-staging`
         #: never collide on `incoming-<sequence>` (abstentionbench 2b13578c).
@@ -524,6 +545,14 @@ class _ObjectStore:
         self.cache_hits = 0
         self.cache_misses = 0
         self.cache_hit_bytes = 0
+
+    def observe_reference(self, observed: os.stat_result) -> int:
+        """Return the latest ctime observed so far on this device."""
+        device = observed.st_dev
+        ctime_ns = observed.st_ctime_ns
+        reference = max(self._reference_by_device.get(device, ctime_ns), ctime_ns)
+        self._reference_by_device[device] = reference
+        return reference
 
     def record(
         self, digest: str, size: int, kind: _ObjectKind, content_type: str | None
@@ -568,6 +597,8 @@ class _ObjectStore:
             EXECUTABLE_MODE if stat.S_IMODE(path_stat.st_mode) & 0o111 else REGULAR_MODE
         )
         staging: Path | None = None
+        # A later observation cannot qualify a digest from an earlier read.
+        reference_ctime_ns = self.observe_reference(path_stat)
         cached = self._absorb_from_pool(path_stat)
         if cached is not None:
             digest, size = cached
@@ -592,7 +623,7 @@ class _ObjectStore:
         if staging is not None:
             self._place(digest, size, staging)
             if self._cache is not None:
-                self._cache.record(path_stat, digest)
+                self._cache.record(path_stat, digest, reference_ctime_ns)
             self.cache_misses += 1
         else:
             self.cache_hits += 1
@@ -1115,6 +1146,7 @@ def _walk(
                 f"{display}: {exc.strerror} (errno {exc.errno})",
             ) from exc
         if stat.S_ISDIR(path_stat.st_mode):
+            store.observe_reference(path_stat)
             child = target / name
             child.mkdir(mode=_DIR_MODE)
             child.chmod(_DIR_MODE)
@@ -1421,6 +1453,18 @@ def curate_dataset(
         try:
             with _refusals(source_manifest_path.as_posix()):
                 raw = reader.read_manifest(root_fd, source_manifest_path, limits)
+            with contextlib.suppress(_Refusal, OSError):
+                tasks_fd = reader._open_directory(root_fd, source_tasks_path.parts)
+                try:
+                    manifest_stat = os.stat(
+                        source_manifest_path.name,
+                        dir_fd=tasks_fd,
+                        follow_symlinks=False,
+                    )
+                    if stat.S_ISREG(manifest_stat.st_mode):
+                        store.observe_reference(manifest_stat)
+                finally:
+                    os.close(tasks_fd)
             dataset, members = _dataset_record(raw)
             dataset = _dataset_readme_taxonomy(
                 reader, root_fd, limits, dataset, source_tasks_path

@@ -14,6 +14,7 @@ import shutil
 import time
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from unittest.mock import Mock
 
 import pytest
 from harbor_dataset_curate_support import (
@@ -28,11 +29,13 @@ from ge_api.services.harbor_dataset_curate import (
     _DIGEST_CACHE_FILENAME,
     _DIR_MODE,
     _POOL_DIRNAME,
+    _STAGING,
     CurationRefused,
     _Counters,
     _DigestCache,
     _license_candidates,
     _ObjectStore,
+    _pool_object_path,
     curate_dataset,
     digest_bytes,
     prune_pool,
@@ -1635,6 +1638,26 @@ def test_a_resource_limit_names_the_same_file_in_any_directory_order(
     assert forward.value.detail == backward.value.detail
 
 
+def _settle_cache_fixture(source: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the staging directory a same-device ctime newer than the fixture."""
+    stats = [path.stat() for path in source.rglob("*")]
+    reference_ctime_ns = (
+        max(max(item.st_mtime_ns, item.st_ctime_ns) for item in stats) + 1
+    )
+    original_lstat = Path.lstat
+
+    def lstat(path: Path) -> os.stat_result:
+        """Mock only the ctime of the staging directory reference."""
+        observed = original_lstat(path)
+        if path.name == _STAGING:
+            return Mock(
+                wraps=observed, st_dev=observed.st_dev, st_ctime_ns=reference_ctime_ns
+            )
+        return observed
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+
+
 def test_a_second_curation_of_the_same_tree_never_reads_a_task_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1644,6 +1667,7 @@ def test_a_second_curation_of_the_same_tree_never_reads_a_task_file(
     write_strict_harbor_tree(
         source, tasks=("alpha", "beta"), shared_payload=b"world bytes\n"
     )
+    _settle_cache_fixture(source, monkeypatch)
 
     first = curate_dataset(source, tmp_path / "first")
     assert first.metrics.cache_misses == first.metrics.file_count
@@ -1662,12 +1686,13 @@ def test_a_second_curation_of_the_same_tree_never_reads_a_task_file(
 
 
 def test_a_file_modified_in_place_since_the_last_curation_is_re_read(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The cache is keyed on stat identity: a rewrite bumps mtime/ctime on the
     same inode, which is a cache miss by construction."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"original\n")
+    _settle_cache_fixture(source, monkeypatch)
 
     curate_dataset(source, tmp_path / "first")
 
@@ -1688,13 +1713,149 @@ def test_a_file_modified_in_place_since_the_last_curation_is_re_read(
     assert stored.read_bytes() == b"replaced content\n"
 
 
-def test_a_cache_entry_whose_pool_object_is_missing_falls_back_to_a_real_read(
+@pytest.mark.parametrize("has_reference", (False, True), ids=("legacy", "equal"))
+def test_a_cache_row_without_a_newer_reference_stages_current_bytes(
+    tmp_path: Path, has_reference: bool
+) -> None:
+    """A cache row with matching metadata must prove its recording was settled."""
+    source = tmp_path / "source"
+    source.mkdir()
+    member = source / "payload"
+    member.write_bytes(b"current")
+    observed = member.stat()
+
+    pool = tmp_path / _POOL_DIRNAME
+    old_digest = digest_bytes(b"earlier")
+    pooled = _pool_object_path(pool, old_digest)
+    pooled.parent.mkdir(parents=True)
+    pooled.write_bytes(b"earlier")
+    row: dict[str, int | str] = {
+        "dev": observed.st_dev,
+        "ino": observed.st_ino,
+        "size": observed.st_size,
+        "mtime_ns": observed.st_mtime_ns,
+        "ctime_ns": observed.st_ctime_ns,
+        "digest": old_digest,
+    }
+    if has_reference:
+        row["reference_ctime_ns"] = max(observed.st_mtime_ns, observed.st_ctime_ns)
+    cache_path = tmp_path / _DIGEST_CACHE_FILENAME
+    cache_path.write_text(json.dumps(row) + "\n")
+    root = tmp_path / "envelope"
+    store = _ObjectStore(root, pool_root=pool, cache=_DigestCache(cache_path))
+    target = root / member.name
+
+    source_fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        entry = store.absorb(
+            source_fd,
+            member.name,
+            target,
+            member.name,
+            member.name,
+            observed,
+            _Counters(),
+            _Counters(),
+            ImportLimits(),
+        )
+    finally:
+        os.close(source_fd)
+
+    assert entry.digest == digest_bytes(b"current")
+    assert target.read_bytes() == b"current"
+
+
+def test_a_reference_on_another_device_cannot_settle_a_cache_record(
     tmp_path: Path,
+) -> None:
+    """Use only ctime observations from the file's own device at recording time."""
+    cache_path = tmp_path / _DIGEST_CACHE_FILENAME
+    cache = _DigestCache(cache_path)
+    store = _ObjectStore(tmp_path / "envelope", cache=cache)
+    source_device = tmp_path.stat().st_dev + 1
+    source = Mock(
+        spec=os.stat_result,
+        st_dev=source_device,
+        st_ino=1,
+        st_size=7,
+        st_mtime_ns=10,
+        st_ctime_ns=10,
+    )
+    newer = Mock(spec=os.stat_result, st_dev=source_device + 1, st_ctime_ns=11)
+    digest = digest_bytes(b"content")
+
+    store.observe_reference(newer)
+    cache.record(source, digest, store.observe_reference(source))
+
+    assert cache.lookup(source) is None
+    assert not cache_path.exists()
+
+
+def test_a_settled_cache_record_reuses_the_pool_without_opening_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An eligible recording survives cache reopen and avoids a source read."""
+    source = tmp_path / "source"
+    source.mkdir()
+    member = source / "payload"
+    member.write_bytes(b"content")
+    observed = member.stat()
+
+    digest = digest_bytes(b"content")
+    pool = tmp_path / _POOL_DIRNAME
+    pooled = _pool_object_path(pool, digest)
+    pooled.parent.mkdir(parents=True)
+    pooled.write_bytes(b"content")
+    cache_path = tmp_path / _DIGEST_CACHE_FILENAME
+    cache = _DigestCache(cache_path)
+    boundary = max(observed.st_mtime_ns, observed.st_ctime_ns)
+    cache.record(observed, digest, boundary)
+    assert cache.lookup(observed) is None
+    assert not cache_path.exists()
+    cache.record(observed, digest, boundary + 1)
+
+    root = tmp_path / "envelope"
+    store = _ObjectStore(root, pool_root=pool, cache=_DigestCache(cache_path))
+    target = root / member.name
+    original_open = os.open
+    source_fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY)
+
+    def forbid_source_open(
+        path: str | Path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        """Allow pool operations while forbidding a source file open."""
+        assert dir_fd != source_fd
+        return original_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", forbid_source_open)
+    try:
+        entry = store.absorb(
+            source_fd,
+            member.name,
+            target,
+            member.name,
+            member.name,
+            observed,
+            _Counters(),
+            _Counters(),
+            ImportLimits(),
+        )
+    finally:
+        os.close(source_fd)
+
+    assert store.cache_hits == 1
+    assert entry.digest == digest
+    assert target.samefile(pooled)
+
+
+def test_a_cache_entry_whose_pool_object_is_missing_falls_back_to_a_real_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A stat-identity hit whose pool object has since been pruned falls back
     to `_stage` rather than refusing or fabricating an unproven digest."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    _settle_cache_fixture(source, monkeypatch)
 
     first = curate_dataset(source, tmp_path / "first")
 
@@ -1744,6 +1905,7 @@ def test_a_cache_hit_racing_a_source_mutation_is_refused(
     a source mutated in the trust window must refuse, not ship stale bytes."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    _settle_cache_fixture(source, monkeypatch)
     curate_dataset(source, tmp_path / "first")
 
     victim = source / "tasks/alpha/environment/world.bin"
@@ -1765,12 +1927,13 @@ def test_a_cache_hit_racing_a_source_mutation_is_refused(
 
 
 def test_a_pool_object_whose_bytes_do_not_match_its_digest_falls_back(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The pool is untrusted storage, and a corrupt pool object is a cache
     failure, not a source problem: it must fall back to a real read, not refuse."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+    _settle_cache_fixture(source, monkeypatch)
 
     first = curate_dataset(source, tmp_path / "first")
 
@@ -1800,6 +1963,7 @@ def test_a_malformed_cached_digest_is_never_looked_up(tmp_path: Path) -> None:
         "size": victim_stat.st_size,
         "mtime_ns": victim_stat.st_mtime_ns,
         "ctime_ns": victim_stat.st_ctime_ns,
+        "reference_ctime_ns": max(victim_stat.st_mtime_ns, victim_stat.st_ctime_ns) + 1,
         "digest": "sha256:not-a-real-digest\x00",
     }
     (tmp_path / _DIGEST_CACHE_FILENAME).write_text(json.dumps(bad_row) + "\n")
@@ -1825,6 +1989,7 @@ def test_a_digest_shaped_string_with_a_trailing_newline_is_rejected(
         "size": victim_stat.st_size,
         "mtime_ns": victim_stat.st_mtime_ns,
         "ctime_ns": victim_stat.st_ctime_ns,
+        "reference_ctime_ns": max(victim_stat.st_mtime_ns, victim_stat.st_ctime_ns) + 1,
         "digest": f"sha256:{hexdigest}\n",
     }
     (tmp_path / _DIGEST_CACHE_FILENAME).write_text(json.dumps(bad_row) + "\n")
@@ -1836,12 +2001,13 @@ def test_a_digest_shaped_string_with_a_trailing_newline_is_rejected(
 
 
 def test_a_corrupt_pool_entry_self_heals_after_the_fallback_run(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A corrupted pool object is removed on the fallback it causes, so a
     later run gets a real cache hit again instead of failing forever."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+    _settle_cache_fixture(source, monkeypatch)
     curate_dataset(source, tmp_path / "first")
 
     digest = digest_bytes(b"correct!\n")
@@ -1859,12 +2025,13 @@ def test_a_corrupt_pool_entry_self_heals_after_the_fallback_run(
 
 
 def test_a_pool_entry_replaced_by_a_symlink_is_never_trusted(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`lstat`, not `stat`: a symlinked pool entry must fall back to a real
     read rather than being hashed and hardlinked into the envelope."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+    _settle_cache_fixture(source, monkeypatch)
     curate_dataset(source, tmp_path / "first")
 
     digest = digest_bytes(b"correct!\n")
@@ -1893,6 +2060,7 @@ def test_a_pool_object_that_vanishes_between_verify_and_link_falls_back(
     entry pruned after verification is a miss, not an uncaught FileNotFoundError."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    _settle_cache_fixture(source, monkeypatch)
     curate_dataset(source, tmp_path / "first")
 
     original_place_from_pool = _ObjectStore._place_from_pool
@@ -1949,6 +2117,7 @@ def test_a_second_curation_verifies_each_shared_digest_at_most_once(
         tasks=("alpha", "beta", "gamma"),
         shared_payload=b"shared across every task\n",
     )
+    _settle_cache_fixture(source, monkeypatch)
     curate_dataset(source, tmp_path / "first")
 
     calls: list[str] = []
@@ -1967,12 +2136,13 @@ def test_a_second_curation_verifies_each_shared_digest_at_most_once(
 
 
 def test_a_kind_conflict_from_a_cache_hit_still_refuses_after_falling_back(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A digest already registered under a different kind is a curator bug,
     not a cache miss: the fallback must still discover and raise it."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    _settle_cache_fixture(source, monkeypatch)
     curate_dataset(source, tmp_path / "first")  # populates the cache and pool
 
     digest = digest_bytes(b"w\n")
@@ -2016,6 +2186,7 @@ def test_a_within_run_blobs_entry_of_the_wrong_size_is_not_trusted(
 
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    _settle_cache_fixture(source, monkeypatch)
     curate_dataset(source, tmp_path / "first")
 
     digest = digest_bytes(b"w\n")
@@ -2047,11 +2218,14 @@ def test_a_within_run_blobs_entry_of_the_wrong_size_is_not_trusted(
     assert digest in verified
 
 
-def test_a_symlinked_pool_shard_is_never_trusted_or_touched(tmp_path: Path) -> None:
+def test_a_symlinked_pool_shard_is_never_trusted_or_touched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A symlinked fanout directory must not be descended into: the leaf's
     own lstat can't protect against an ancestor resolving somewhere else."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+    _settle_cache_fixture(source, monkeypatch)
     curate_dataset(source, tmp_path / "first")
 
     digest = digest_bytes(b"correct!\n")
@@ -2077,11 +2251,14 @@ def test_a_symlinked_pool_shard_is_never_trusted_or_touched(tmp_path: Path) -> N
     assert decoy_object.read_bytes() == b"correct!\n"
 
 
-def test_the_digest_cache_refuses_to_write_through_a_symlink(tmp_path: Path) -> None:
+def test_the_digest_cache_refuses_to_write_through_a_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A symlinked cache file must not become a write primitive into
     whatever it points at outside the envelope root."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    _settle_cache_fixture(source, monkeypatch)
 
     outside_target = tmp_path / "outside-cache-target"
     outside_target.write_bytes(b"do not touch\n")
