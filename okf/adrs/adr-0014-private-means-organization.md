@@ -134,5 +134,5 @@ and a person has to know which without choosing it at every launch.
   nobody can join it again.
 - Someone already in two when the trigger was added would stay in both, and file under the one
   they joined first. On 2026-12-07 production had no shared organizations.
-- `account_profile_rows.last_launch_organization_id` is unused. A later migration drops it,
-  because migrations run before the deploy and the code running then still reads it.
+- `account_profile_rows.last_launch_organization_id` went unused. Revision `d3e0b6d02a41`
+  (STA-748) dropped it once the deployed code no longer named it, because migrations run first.

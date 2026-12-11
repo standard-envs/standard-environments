@@ -133,7 +133,7 @@ three keyed queries that take no argument and filter on the token's account:
 `account_profile_rows`, written by `write_account_profile` in the same transaction as
 the user write (names, links, `profile_complete` from the API's own rule and the
 record switch; no email, hash or token), and the page's email comes from the verified
-WorkOS session. Its `last_launch_organization_id` is unused and not published. Since 2026-12-01 (STA-145) an application writer owns that
+WorkOS session. Since 2026-12-01 (STA-145) an application writer owns that
 row and all its callers use it. Since 2026-12-01 (STA-150) the database trigger and its two SQL
 functions are gone (revision `e5b8c2a7d419`; the writer it relies on shipped in #3096,
 deployed 2026-12-01 16:40 UTC); its downgrade recreates them as the creating revision
