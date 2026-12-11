@@ -1161,7 +1161,7 @@ def _check_harbor_version() -> Finding:
 
 def _harbor_commit_of(path: str) -> str | None:
     """The commit of the `harbor` *binary on PATH*, asked of its shebang's interpreter
-    through pin.py (vcs_info alone without ge-core); None fails closed."""
+    through pin.py (vcs_info alone without ge-cli-core); None fails closed."""
     try:
         shebang = pathlib.Path(path).read_text(encoding="utf-8").splitlines()[0]
     except (OSError, IndexError, UnicodeDecodeError):

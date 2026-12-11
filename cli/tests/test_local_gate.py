@@ -1117,7 +1117,7 @@ from types import SimpleNamespace
 if {block_ge_core!r}:
     class _NoGeCore:
         def find_spec(self, name, path=None, target=None):
-            if name == "ge_core" or name.startswith("ge_core."):
+            if name.split(".")[0] in ("ge_core", "ge_cli_core"):
                 raise ImportError(name)
     sys.meta_path.insert(0, _NoGeCore())
     import importlib.metadata
@@ -1136,8 +1136,8 @@ else:
 
 
 def _wheel_installed_interpreter(tmp_path, monkeypatch, *, block_ge_core=False):
-    """A `harbor` script whose interpreter sees a prod-shaped wheel install proven
-    for `c` * 40, or with ge-core hidden a git install recording `d` * 40."""
+    """A `harbor` script whose interpreter sees a prod-shaped wheel install proven for
+    `c` * 40, or, with ge-core and ge-cli-core hidden, a git install for `d` * 40."""
     import hashlib
     import sys
 
@@ -1191,7 +1191,8 @@ def test_harbor_commit_of_reports_a_proven_wheel_install(tmp_path, monkeypatch):
 
 
 def test_harbor_commit_of_falls_back_to_vcs_info_without_ge_core(tmp_path, monkeypatch):
-    """A `uv tool` Harbor has no ge-core; its own `direct_url.json` still answers."""
+    """A `uv tool` Harbor has no ge-core or ge-cli-core; its own `direct_url.json`
+    still answers."""
     script = _wheel_installed_interpreter(tmp_path, monkeypatch, block_ge_core=True)
 
     assert main_module._harbor_commit_of(str(script)) == "d" * 40
