@@ -346,7 +346,7 @@ through the `ui.openGuide` action.
 Its Call records section describes the Settings Delete saved call records action, confirmation, live
 pending/completion status and request errors. The registered `settings-api-keys-call-records-deletion`
 target follows and reveals that passage. The section also describes the account-scoped API, account deletion,
-the seven-day restoration window after storage deletion, and the unset-by-default retention period,
+the seven-day restoration window after storage deletion, and the 30-day automatic retention period,
 and names failed-call code, class and message fields plus the callback's exact provider-key replacement
 limits: only literal matches of provider-key strings at least eight characters are replaced, so escaped,
 shorter or non-string keys and other credentials can remain. The API keys page opens the guide from its top

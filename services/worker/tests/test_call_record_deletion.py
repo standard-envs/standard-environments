@@ -1008,8 +1008,7 @@ def test_retention_comes_from_the_file_terraform_reads_not_the_environment(
     from ge_worker.settings import WorkerSettings
 
     assert RETENTION_FILE.is_file()
-    shipped = retention_days()
-    assert shipped is None or shipped > 0
+    assert retention_days() == 30
     monkeypatch.setenv("GE_WORKER_GATEWAY_CALLS_RETENTION_DAYS", "7")
     retention_file(monkeypatch, tmp_path, 30)
     settings = WorkerSettings(_env_file=None, gateway_calls_bucket="p-gateway-calls")
@@ -1017,36 +1016,25 @@ def test_retention_comes_from_the_file_terraform_reads_not_the_environment(
 
 
 @pytest.mark.parametrize(
-    ("source", "starts"),
+    "source",
     [
-        ({}, False),
-        ({"gateway_calls_subscription": "call-records"}, False),
-        ({"gateway_calls_subscription": "projects/p/subscriptions/calls"}, True),
-        ({"gateway_calls_bucket": "p-gateway-calls"}, True),
+        {},
+        {"gateway_calls_subscription": "call-records"},
+        {"gateway_calls_subscription": "projects/p/subscriptions/calls"},
+        {"gateway_calls_bucket": "p-gateway-calls"},
     ],
     ids=["unset", "malformed", "subscription", "bucket"],
 )
-def test_retention_starts_only_with_a_bucket_to_expire_records_in(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    source: dict[str, str],
-    starts: bool,
+def test_worker_settings_load_without_a_bucket_when_retention_is_set(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: dict[str, str]
 ) -> None:
-    """Expiry work with no bucket could never settle, so retention is refused at start
-    unless the subscription or the explicit setting names the bucket."""
-    from pydantic import ValidationError
-
+    """Billing jobs and local workers start even without a call-record bucket."""
     from ge_worker.settings import WorkerSettings
 
     for name in ("SUBSCRIPTION", "BUCKET"):
         monkeypatch.delenv(f"GE_WORKER_GATEWAY_CALLS_{name}", raising=False)
     retention_file(monkeypatch, tmp_path, 30)
-    if starts:
-        settings = WorkerSettings(_env_file=None, **source)
-        assert settings.gateway_calls_retention_days == 30
-    else:
-        with pytest.raises(ValidationError, match="bucket"):
-            WorkerSettings(_env_file=None, **source)
+    assert WorkerSettings(_env_file=None, **source).gateway_calls_retention_days == 30
     retention_file(monkeypatch, tmp_path, None)
     assert WorkerSettings(_env_file=None, **source).gateway_calls_retention_days is None
 
@@ -1324,13 +1312,24 @@ async def test_the_reconcile_wake_counts_waiting_record_work() -> None:
 
 
 @pytest.mark.parametrize(
-    ("days", "expiries"), [(None, 0), (30, 1)], ids=["unset", "set"]
+    ("days", "subscription", "bucket", "expiries"),
+    [
+        (None, None, "p-gateway-calls", 0),
+        (30, None, None, 0),
+        (30, "call-records", None, 0),
+        (30, None, "p-gateway-calls", 1),
+        (30, "projects/p/subscriptions/calls", None, 1),
+    ],
+    ids=["unset", "no-bucket", "malformed", "bucket", "subscription"],
 )
 async def test_the_recovery_pass_queues_expiry_only_under_a_retention_policy(
-    monkeypatch: pytest.MonkeyPatch, days: int | None, expiries: int
+    monkeypatch: pytest.MonkeyPatch,
+    days: int | None,
+    subscription: str | None,
+    bucket: str | None,
+    expiries: int,
 ) -> None:
-    """With retention unset the recovery pass runs no expiry statement; a 30-day
-    policy makes it run one."""
+    """Recovery queues expiry only when both retention days and a bucket exist."""
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -1358,7 +1357,11 @@ async def test_the_recovery_pass_queues_expiry_only_under_a_retention_policy(
 
     service = SimpleNamespace(
         _sessionmaker=sessions,
-        _settings=SimpleNamespace(gateway_calls_retention_days=days),
+        _settings=SimpleNamespace(
+            gateway_calls_retention_days=days,
+            gateway_calls_subscription=subscription,
+            gateway_calls_bucket=bucket,
+        ),
     )
     assert await JobService.reconcile_gateway_call_records(service) == 0
     assert session.execute.await_count == expiries
