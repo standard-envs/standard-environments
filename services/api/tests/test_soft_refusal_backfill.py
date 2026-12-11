@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from uuid import UUID, uuid4
 
+from ge_api import cli  # collection pays this import, not one test's call
 from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
 from ge_api.services.run_outputs import JobOutputReference, StoredTree
 from ge_api.services.soft_refusal_backfill import (
@@ -184,8 +185,6 @@ async def test_the_soft_refusal_pass_refuses_any_other_pass_flag(monkeypatch) ->
     too, so none is dropped silently; red before, the check named three flags."""
     from argparse import Namespace
 
-    from ge_api import cli
-
     ran: list[bool] = []
 
     async def backfill(*_args, **_kwargs):
@@ -218,7 +217,6 @@ async def test_the_parsed_flag_runs_the_pass_and_exits_1_on_a_failure(
     it could not read or repair makes the command exit 1."""
     import contextlib
 
-    from ge_api import cli
     from ge_api.services.soft_refusal_backfill import SoftRefusalBackfillReport
 
     @contextlib.asynccontextmanager
