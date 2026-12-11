@@ -47,7 +47,6 @@ def _gate(task_id, schema_valid: bool) -> ValidityGateResult:
         canary_present=True,
         schema_valid=schema_valid,
         quality_check_passed=True,
-        passed=schema_valid,
     )
 
 
