@@ -119,10 +119,11 @@ outage.
    while nothing the images carry changed since the last production ship. A tick that
    arrives while the tip's images are still building is refused and changes nothing; the
    next tick ships it once it is built. A tick whose tip already shipped finds no
-   migration pending and nothing deployable; Deploy's `pending` job marks it a no-op and
-   every job that names an environment skips, since GitHub opens one as soon as such a job
-   starts, whatever its steps decide, so the tick opens no Deployment at all. A gateway or
-   Terraform attempt that failed still runs its job. Migrate's and Deploy's `pending` jobs
+   migration pending and nothing deployable; Deploy's `pending` job marks it a no-op when
+   the gateway and Terraform decisions also find nothing, and every job that names an
+   environment skips, since GitHub opens one as soon as such a job starts, whatever its
+   steps decide, so the tick opens no Deployment at all. A failed attempt, or one a pause
+   never made, runs its job. Migrate's and Deploy's `pending` jobs
    admit `schedule` without the actor test: a tick has no user who asked it to ship, and
    its commit can only be one Build images admitted, which needs the owner's push. Both
    still obey `DEPLOY_PAUSED`, and a
@@ -167,9 +168,9 @@ outage.
 - A tick on a tip whose images are still building is refused at Migrate's preflight and
   changes nothing; the next tick ships it once it is built. A tick with nothing new since
   the last successful ship finds no migration pending and nothing deployable, and Deploy's
-  `pending` job marks it a no-op, skipping every job that names an environment and so
-  opening no Deployment at all; a gateway or Terraform attempt that failed still runs its
-  job.
+  `pending` job marks it a no-op when the gateway and Terraform decisions also find
+  nothing, skipping every job that names an environment and so opening no Deployment at
+  all; a failed attempt, or one a pause never made, runs its job.
 - Only a commit whose tree has `release.yml` can be released, so the first release names
   a commit at or after the one that added it.
 - A release of an unbuilt or off-main commit is refused at Migrate's preflight and

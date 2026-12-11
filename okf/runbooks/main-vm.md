@@ -699,9 +699,10 @@ Production ships on its own every four hours: the scheduled `Migrate database` r
 arrives while the tip's images are still building is refused by Migrate's preflight, so
 nothing migrates and Deploy never runs; the next tick ships it once it is built. A tick
 that re-names the last shipped commit opens no Deployment at all: Deploy's `pending` job
-marks it a no-op and every job that names an environment skips, since GitHub opens one as
-soon as such a job starts, whatever its steps decide; a gateway or Terraform attempt that
-failed still runs its job. The
+marks it a no-op when the gateway and Terraform decisions also find nothing to apply, and
+every job that names an environment skips, since GitHub opens one as soon as such a job
+starts, whatever its steps decide; a failed attempt, or one a pause never made, runs its
+job. The
 GCP trust policy that lets a tick authenticate applies only from a Deploy, so run Release
 now once after the merge that adds the tick: a tick that finds a migration pending before
 that fails at authentication, changes nothing, and the next tick (or that dispatch) ships

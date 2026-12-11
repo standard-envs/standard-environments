@@ -78,14 +78,25 @@ jobs:
           decision="$(uv run --no-project python scripts/deploy_decide.py pending \
             "${args[@]}" --head "$HEAD_SHA")"
           printf '%s\n' "$decision" >> "$GITHUB_OUTPUT"
-          # A tick that re-names the last successful release has nothing to ship, so no job
-          # runs and GitHub opens no environment Deployment for it; a failed gateway or
-          # Terraform attempt still runs its job (STA-582).
+          # A tick that re-names the last successful release has nothing to ship when the
+          # gateway and Terraform decisions each find nothing either; then no job runs, so
+          # GitHub opens no environment Deployment for it. The capability probe keeps a
+          # Migrate that started before terraform-failed existed on the old path, and a
+          # failed attempt keeps its job (STA-582).
+          help="$(infra/main-vm/last-release.sh 2>&1 || true)"
           if [[ "${TICK}" == true && -n "$since" && "$HEAD_SHA" = "$since" ]] \
             && [[ "$decision" == *deploy=false* ]] \
-            && [[ -z "$(infra/main-vm/last-release.sh terraform-failed)" ]] \
-            && [[ -z "$(infra/main-vm/last-release.sh gateway-failed)" ]]; then
-            echo "noop=true" >> "$GITHUB_OUTPUT"
+            && [[ "$help" == *terraform-failed* ]]; then
+            gateway="$(uv run --no-project python scripts/deploy_decide.py gateway \
+              --since "$since" --head "$HEAD_SHA" \
+              --failed "$(infra/main-vm/last-release.sh gateway-failed)")"
+            last="$(infra/main-vm/last-release.sh terraform-sha)"
+            failed="$(infra/main-vm/last-release.sh terraform-failed)"
+            terraform="$(uv run --no-project python scripts/deploy_decide.py superseded \
+              --commit "$HEAD_SHA" --last "$last" --failed "$failed" --tick)"
+            if [[ "$gateway" == *gateway=false* && "$terraform" == *SUPERSEDED=true* ]]; then
+              echo "noop=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
   build:
@@ -861,7 +872,9 @@ jobs:
 
       # Plans are whole-root, so an older merge would undo a newer one. The newest attempt
       # counts even when it failed, since it may have applied part of its commit; a tick that
-      # re-names the last successful apply skips it, so it opens no Deployment (STA-582).
+      # re-names the last successful apply skips it, so it opens no Deployment. A checkout
+      # from before terraform-failed keeps the old path, so an older ship still applies its
+      # roots (STA-582).
       - name: Skip a merge a newer Terraform apply already carries
         if: env.SUPERSEDED != 'true'
         env:
@@ -870,9 +883,12 @@ jobs:
         run: |
           set -euo pipefail
           last="$(infra/main-vm/last-release.sh terraform-sha)"
-          failed="$(infra/main-vm/last-release.sh terraform-failed)"
-          args=(--commit "$COMMIT" --last "$last" --failed "$failed")
-          [[ "${TICK}" == true ]] && args+=(--tick)
+          args=(--commit "$COMMIT" --last "$last")
+          help="$(infra/main-vm/last-release.sh 2>&1 || true)"
+          if [[ "${TICK}" == true && "$help" == *terraform-failed* ]]; then
+            failed="$(infra/main-vm/last-release.sh terraform-failed)"
+            args+=(--failed "$failed" --tick)
+          fi
           uv run --no-project python scripts/deploy_decide.py superseded \
             "${args[@]}" >> "$GITHUB_ENV"
 

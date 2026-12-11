@@ -1287,9 +1287,12 @@ def test_an_older_merge_is_skipped_only_when_a_newer_apply_attempt_carries_it() 
     assert job["steps"][0]["with"]["fetch-depth"] == 0
     assert step["env"]["TICK"] == "${{ github.event.workflow_run.event == 'schedule' }}"
     assert 'last="$(infra/main-vm/last-release.sh terraform-sha)"' in order
+    assert 'args=(--commit "$COMMIT" --last "$last")' in order
+    # A checkout from before terraform-failed keeps the old command (STA-582).
+    assert 'help="$(infra/main-vm/last-release.sh 2>&1 || true)"' in order
+    assert 'if [[ "${TICK}" == true && "$help" == *terraform-failed* ]]; then' in order
     assert 'failed="$(infra/main-vm/last-release.sh terraform-failed)"' in order
-    assert '--commit "$COMMIT" --last "$last" --failed "$failed"' in order
-    assert '[[ "${TICK}" == true ]] && args+=(--tick)' in order
+    assert 'args+=(--failed "$failed" --tick)' in order
     assert "scripts/deploy_decide.py superseded" in order
     gated = [step for step in job["steps"] if "if" in step]
     assert "commits/main" not in WORKFLOW.read_text().split("  terraform:")[1]
