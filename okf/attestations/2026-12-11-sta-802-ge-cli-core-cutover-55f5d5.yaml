@@ -1,0 +1,219 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:44:53.359604Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against the STA-802 diff. The new slice was checked against publishable_files.py and the venv's Harbor 1bf9a50b Packager.collect_files, TaskFileFilter and select_files; bundles.collect_hashed_files' four differences were run on a probe tree with a root trajectory.json, a file link, a folder link and a broken link; PinNotDeclared and main._check_harbor_version; both pyprojects against uv.lock; source_identity._COMMON_SOURCE_PATHS, which hashes harbor/pin.py; and _harbor.secure_gate_run's python -m ge_core.harbor_process launch."
+  details: "CLI cutover slice, bundles divergence, PinNotDeclared doctor fallback, custom-agent hash consequence and the credentialed-gate gap."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:44:55.543287Z"
+  kind: reread
+  status: pass
+  method: "Read the changed source path and each sentence naming ge_cli_core.harness_package against the moved module, a 99% git rename whose only edit is its repo_manifest import; local_files, pack and scan_source are unchanged there. The rest of each note was not re-read."
+  details: "harness_package moved to ge-cli-core."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:44:55.543287Z"
+  kind: reread
+  status: pass
+  method: "Read the changed source path and each sentence naming ge_cli_core.harness_package against the moved module, a 99% git rename whose only edit is its repo_manifest import; local_files, pack and scan_source are unchanged there. The rest of each note was not re-read."
+  details: "harness_package moved to ge-cli-core."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:44:57.795946Z"
+  kind: reread
+  status: pass
+  method: "Read the changed resource or source path and the se.toml sentences naming ge_cli_core/repo_manifest.py against the moved module, a 99% git rename whose only edit is its human_review import; RepoManifest's schema, gate and prompts fields are unchanged. Historical method text naming the old path was left as written. The rest of each note was not re-read."
+  details: "repo_manifest moved to ge-cli-core."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:44:57.795946Z"
+  kind: reread
+  status: pass
+  method: "Read the changed resource or source path and the se.toml sentences naming ge_cli_core/repo_manifest.py against the moved module, a 99% git rename whose only edit is its human_review import; RepoManifest's schema, gate and prompts fields are unchanged. Historical method text naming the old path was left as written. The rest of each note was not re-read."
+  details: "repo_manifest moved to ge-cli-core."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:44:57.795946Z"
+  kind: reread
+  status: pass
+  method: "Read the changed resource or source path and the se.toml sentences naming ge_cli_core/repo_manifest.py against the moved module, a 99% git rename whose only edit is its human_review import; RepoManifest's schema, gate and prompts fields are unchanged. Historical method text naming the old path was left as written. The rest of each note was not re-read."
+  details: "repo_manifest moved to ge-cli-core."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:44:59.973107Z"
+  kind: reread
+  status: pass
+  method: "Read the changed resource and source paths and task-toml's human review declaration sentence against ge_cli_core/human_review.py, a 100% git rename: ReviewDescriptor, ReviewSettings (frozen, strict), validate_human_review_metadata and resolve_human_review are unchanged; task-toml's repo_manifest source path was checked the same way. The rest of each note was not re-read."
+  details: "human_review moved to ge-cli-core."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:44:59.973107Z"
+  kind: reread
+  status: pass
+  method: "Read the changed resource and source paths and task-toml's human review declaration sentence against ge_cli_core/human_review.py, a 100% git rename: ReviewDescriptor, ReviewSettings (frozen, strict), validate_human_review_metadata and resolve_human_review are unchanged; task-toml's repo_manifest source path was checked the same way. The rest of each note was not re-read."
+  details: "human_review moved to ge-cli-core."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:44:59.973107Z"
+  kind: reread
+  status: pass
+  method: "Read the changed resource and source paths and task-toml's human review declaration sentence against ge_cli_core/human_review.py, a 100% git rename: ReviewDescriptor, ReviewSettings (frozen, strict), validate_human_review_metadata and resolve_human_review are unchanged; task-toml's repo_manifest source path was checked the same way. The rest of each note was not re-read."
+  details: "human_review moved to ge-cli-core."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:16.887617Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md changed, whose only edit is one path (ge_core to ge_cli_core repo_manifest.py). Searched both notes for repo_manifest, harness_package, human_review and ge-cli-core: task-qa names only ge_cli_core/task_layout.py as a source, unchanged. Not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:16.887617Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because prompt-workspaces.md changed, whose only edit is one path (ge_core to ge_cli_core repo_manifest.py). Searched both notes for repo_manifest, harness_package, human_review and ge-cli-core: task-qa names only ge_cli_core/task_layout.py as a source, unchanged. Not re-read."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:19.037512Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for db/tables/run_groups.py and services/run_groups.py, whose only change is the human_review import path. Searched each note for human_review, harness_package and repo_manifest: no mention. Not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:19.037512Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for db/tables/run_groups.py and services/run_groups.py, whose only change is the human_review import path. Searched each note for human_review, harness_package and repo_manifest: no mention. Not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:19.037512Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for db/tables/run_groups.py and services/run_groups.py, whose only change is the human_review import path. Searched each note for human_review, harness_package and repo_manifest: no mention. Not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:19.037512Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for db/tables/run_groups.py and services/run_groups.py, whose only change is the human_review import path. Searched each note for human_review, harness_package and repo_manifest: no mention. Not re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:21.195928Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for schemas.py, whose only change is the human_review and repo_manifest import paths. Searched each note for those module names: no mention. Not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:21.195928Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for schemas.py, whose only change is the human_review and repo_manifest import paths. Searched each note for those module names: no mention. Not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:21.195928Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for schemas.py, whose only change is the human_review and repo_manifest import paths. Searched each note for those module names: no mention. Not re-read."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:23.347922Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/repo_imports.py, repo_import_pointers.py and two repo-import tests, whose only change is the harness_package, human_review and repo_manifest import paths. Searched both notes for those module names: no mention. Not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:23.347922Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/repo_imports.py, repo_import_pointers.py and two repo-import tests, whose only change is the harness_package, human_review and repo_manifest import paths. Searched both notes for those module names: no mention. Not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:25.562433Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for tests/human_review_artifact_fixtures.py, whose only change is the human_review import path. Searched the note for human_review.py and ge_core.human_review: no mention. Not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:28.065860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for docs_seed/cli.json, whose Set up paragraph now says se doctor checks the checkout's pin or, with none installed, the supported release, and whose source_refs add ADR-0030. Searched the note for se doctor: its one sentence lists the Set up words a test reads (checkout, clone, uv sync, uv run se doctor), all still present. Not otherwise re-read."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:30.219299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose diff changes only ge-cli's and ge-cli-core's own requires-dist lists (ge-cli drops ge-core and adds httpx 0.28.1; ge-cli-core adds packaging 26.3, pathspec 1.1.1 and regex 2026.7.19); no locked version changed. Searched each note for ge-cli and ge-cli-core: no mention. Not re-read."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:30.219299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose diff changes only ge-cli's and ge-cli-core's own requires-dist lists (ge-cli drops ge-core and adds httpx 0.28.1; ge-cli-core adds packaging 26.3, pathspec 1.1.1 and regex 2026.7.19); no locked version changed. Searched each note for ge-cli and ge-cli-core: no mention. Not re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:30.219299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose diff changes only ge-cli's and ge-cli-core's own requires-dist lists (ge-cli drops ge-core and adds httpx 0.28.1; ge-cli-core adds packaging 26.3, pathspec 1.1.1 and regex 2026.7.19); no locked version changed. Searched each note for ge-cli and ge-cli-core: no mention. Not re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:30.219299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose diff changes only ge-cli's and ge-cli-core's own requires-dist lists (ge-cli drops ge-core and adds httpx 0.28.1; ge-cli-core adds packaging 26.3, pathspec 1.1.1 and regex 2026.7.19); no locked version changed. Searched each note for ge-cli and ge-cli-core: no mention. Not re-read."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:30.219299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose diff changes only ge-cli's and ge-cli-core's own requires-dist lists (ge-cli drops ge-core and adds httpx 0.28.1; ge-cli-core adds packaging 26.3, pathspec 1.1.1 and regex 2026.7.19); no locked version changed. Searched each note for ge-cli and ge-cli-core: no mention. Not re-read."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:30.219299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose diff changes only ge-cli's and ge-cli-core's own requires-dist lists (ge-cli drops ge-core and adds httpx 0.28.1; ge-cli-core adds packaging 26.3, pathspec 1.1.1 and regex 2026.7.19); no locked version changed. Searched each note for ge-cli and ge-cli-core: no mention. Not re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:30.219299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose diff changes only ge-cli's and ge-cli-core's own requires-dist lists (ge-cli drops ge-core and adds httpx 0.28.1; ge-cli-core adds packaging 26.3, pathspec 1.1.1 and regex 2026.7.19); no locked version changed. Searched each note for ge-cli and ge-cli-core: no mention. Not re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:30.219299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose diff changes only ge-cli's and ge-cli-core's own requires-dist lists (ge-cli drops ge-core and adds httpx 0.28.1; ge-cli-core adds packaging 26.3, pathspec 1.1.1 and regex 2026.7.19); no locked version changed. Searched each note for ge-cli and ge-cli-core: no mention. Not re-read."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:32.374227Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web/src/lib/api-transport.ts, whose only change is the path in one comment naming where MAX_ARCHIVE lives (now ge_cli_core/harness_package.py). Searched each note for MAX_ARCHIVE and harness_package: no mention. Not re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:32.374227Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web/src/lib/api-transport.ts, whose only change is the path in one comment naming where MAX_ARCHIVE lives (now ge_cli_core/harness_package.py). Searched each note for MAX_ARCHIVE and harness_package: no mention. Not re-read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:32.374227Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web/src/lib/api-transport.ts, whose only change is the path in one comment naming where MAX_ARCHIVE lives (now ge_cli_core/harness_package.py). Searched each note for MAX_ARCHIVE and harness_package: no mention. Not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:32.374227Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web/src/lib/api-transport.ts, whose only change is the path in one comment naming where MAX_ARCHIVE lives (now ge_cli_core/harness_package.py). Searched each note for MAX_ARCHIVE and harness_package: no mention. Not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T09:45:32.374227Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web/src/lib/api-transport.ts, whose only change is the path in one comment naming where MAX_ARCHIVE lives (now ge_cli_core/harness_package.py). Searched each note for MAX_ARCHIVE and harness_package: no mention. Not re-read."
