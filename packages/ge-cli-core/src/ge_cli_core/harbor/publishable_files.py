@@ -112,6 +112,8 @@ def collect_publishable_files(root: Path) -> list[Path]:
             continue
         if not directory.is_dir():
             raise FileNotFoundError(f"Source directory {directory} does not exist")
+        # Review (OCR) shown invalid: main's Harbor Packager walks a linked root too;
+        # tests/solution links out raise, and a refusal would breach Code rule 14.
         if not ignores.excludes(directory):
             _collect(directory, ignores, files)
 
