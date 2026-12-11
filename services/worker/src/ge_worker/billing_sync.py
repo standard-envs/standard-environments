@@ -193,7 +193,10 @@ async def _refresh_prices(
         key = (sku, "" if address else row["sku_id"], region, row["usage_unit"], day)
         cost, amount = totals.get(key, (Decimal(0), Decimal(0)))
         totals[key] = (cost + Decimal(micros) / 1_000_000, amount + used)
-        sku_ids.setdefault(key, row["sku_id"])
+        # The smallest sku id, so the stored one does not follow the export's order.
+        held_id = sku_ids.get(key)
+        if held_id is None or row["sku_id"] < held_id:
+            sku_ids[key] = row["sku_id"]
     for (sku, sku_id, region, unit, day), (cost, amount) in sorted(
         totals.items(), key=lambda item: item[0][4]
     ):

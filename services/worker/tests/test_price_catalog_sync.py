@@ -347,7 +347,7 @@ async def test_refresh_prices_combines_an_address_across_regions() -> None:
     assert len(session.added) == 1
     row = session.added[0]
     assert row.region == "global"
-    assert row.sku_id == "IP-EAST"
+    assert row.sku_id == "IP-EAST"  # the smaller of the day's sku ids
     assert row.unit_price == Decimal("0.005")
 
 
