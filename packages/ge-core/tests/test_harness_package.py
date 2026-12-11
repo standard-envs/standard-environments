@@ -7,7 +7,7 @@ import tarfile
 import pytest
 
 from ge_cli_core.bounded_tar import MAX_TAR_HEADER_BYTES, MAX_TAR_HEADER_CHAIN
-from ge_core.harness_package import manifest, pack, safe_path, unpack
+from ge_cli_core.harness_package import manifest, pack, safe_path, unpack
 
 
 def test_package_round_trip_is_deterministic():
@@ -70,7 +70,7 @@ def test_manifest_checks_entrypoint_and_dependency_pins():
 
 def test_executable_mode_survives_source_round_trip():
     """A native executable remains executable after upload and pull."""
-    from ge_core.harness_package import SourceFiles
+    from ge_cli_core.harness_package import SourceFiles
 
     files = SourceFiles()
     files["run.sh"] = b"#!/bin/sh\necho hello\n"
@@ -84,7 +84,7 @@ def test_executable_mode_survives_source_round_trip():
 
 def test_source_scan_refuses_platform_keys():
     """Uploaded source cannot embed a GE API credential."""
-    from ge_core.harness_package import scan_source
+    from ge_cli_core.harness_package import scan_source
 
     with pytest.raises(ValueError, match="credentials"):
         scan_source({"main.py": b'KEY="ge-sk-0123456789ab.' + b"a" * 43 + b'"'})
@@ -93,7 +93,7 @@ def test_source_scan_refuses_platform_keys():
 @pytest.mark.parametrize("repository", [False, True])
 def test_directory_members_count_towards_archive_limit(monkeypatch, repository):
     """Metadata-only archives cannot bypass the member budget."""
-    from ge_core import harness_package
+    from ge_cli_core import harness_package
 
     monkeypatch.setattr(harness_package, "MAX_DIRECTORY_HEADERS", 2)
     data = io.BytesIO()
@@ -118,7 +118,7 @@ def test_requirements_comments_and_hashes_are_exact_pins():
 
 def test_hidden_tar_metadata_has_an_expansion_limit(monkeypatch):
     """PAX headers cannot allocate unbounded decompressed metadata."""
-    from ge_core import harness_package
+    from ge_cli_core import harness_package
 
     monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 1024)
     monkeypatch.setattr(harness_package, "MAX_UNPACKED", 10)
@@ -134,7 +134,7 @@ def test_hidden_tar_metadata_has_an_expansion_limit(monkeypatch):
 @pytest.mark.parametrize("setting", ["MAX_ARCHIVE", "MAX_UNPACKED", "MAX_FILES"])
 def test_archive_budgets_refuse_oversized_packages(monkeypatch, setting):
     """Compressed bytes, expanded bytes and regular files each enforce their cap."""
-    from ge_core import harness_package
+    from ge_cli_core import harness_package
 
     data = pack({"first.py": b"1234", "second.py": b"5678"})
     monkeypatch.setattr(harness_package, setting, 1)
@@ -198,7 +198,7 @@ def test_sparse_tar_member_is_refused():
 
 def test_small_pax_headers_share_one_expansion_budget(monkeypatch):
     """Individually small metadata fields cannot reset the cumulative tar budget."""
-    from ge_core import harness_package
+    from ge_cli_core import harness_package
 
     monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 20 * 1024)
     monkeypatch.setattr(harness_package, "MAX_UNPACKED", 1)
@@ -214,7 +214,7 @@ def test_small_pax_headers_share_one_expansion_budget(monkeypatch):
 
 def test_source_scan_uses_configured_platform_prefix():
     """Custom installation keys receive the same credential refusal as defaults."""
-    from ge_core.harness_package import scan_source
+    from ge_cli_core.harness_package import scan_source
 
     with pytest.raises(ValueError, match="credentials"):
         scan_source(
@@ -225,7 +225,7 @@ def test_source_scan_uses_configured_platform_prefix():
 
 def test_nested_source_archives_share_one_inspection_budget(monkeypatch):
     """Separately admissible nested archives cannot each reset upload inspection."""
-    from ge_core import harness_package
+    from ge_cli_core import harness_package
 
     monkeypatch.setattr(harness_package, "MAX_UNPACKED", 100_000)
     archive = pack({"plain.txt": b"ordinary source"})
@@ -286,7 +286,7 @@ def test_manifest_byte_limit_precedes_toml_parsing(monkeypatch):
     """Oversized configuration never reaches the TOML parser."""
     from unittest.mock import Mock
 
-    from ge_core import harness_package
+    from ge_cli_core import harness_package
 
     monkeypatch.setattr(harness_package, "MAX_MANIFEST_BYTES", 32, raising=False)
     parse = Mock(side_effect=AssertionError("parser must not run"))
@@ -310,7 +310,7 @@ def test_requirement_limits_precede_requirement_parsing(monkeypatch, limit, cont
 
     import packaging.requirements
 
-    from ge_core import harness_package
+    from ge_cli_core import harness_package
 
     monkeypatch.setattr(harness_package, limit, 32, raising=False)
     parse = Mock(side_effect=AssertionError("parser must not run"))
@@ -392,7 +392,7 @@ def test_package_refuses_file_directory_collisions(paths, operation):
 @pytest.mark.parametrize("operation", ["unpack", "unpack_repository", "source_archive"])
 def test_corrupt_deflate_is_a_package_validation_error(operation):
     """A real gzip header with a reserved deflate block yields a bounded refusal."""
-    from ge_core import harness_package
+    from ge_cli_core import harness_package
 
     corrupted = bytes.fromhex("1f8b0800000000000003") + b"\x07" + b"\0" * 8
     with pytest.raises(ValueError, match="complete .tar.gz"):
@@ -405,7 +405,7 @@ def test_corrupt_deflate_is_a_package_validation_error(operation):
 
 def test_repository_wrapper_does_not_consume_relative_path_budget():
     """The same 1024-byte source path is accepted via CLI and repository import."""
-    from ge_core.harness_package import unpack_repository
+    from ge_cli_core.harness_package import unpack_repository
 
     path = "/".join(["a" * 255] * 3 + ["b" * 254, "c"])
     assert len(path.encode()) == 1024
@@ -434,7 +434,7 @@ def test_repository_wrapper_does_not_consume_relative_path_budget():
 )
 def test_repository_root_and_relative_paths_remain_validated(paths):
     """Removing transport wrapping does not admit traversal or oversized paths."""
-    from ge_core.harness_package import unpack_repository
+    from ge_cli_core.harness_package import unpack_repository
 
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as archive:
@@ -509,7 +509,7 @@ def test_portable_collision_check_preserves_distinct_original_paths():
 @pytest.mark.parametrize("repository", [False, True])
 def test_directory_headers_do_not_spend_regular_file_budget(monkeypatch, repository):
     """Upload and GitHub archives admit the same files despite explicit directories."""
-    from ge_core import harness_package
+    from ge_cli_core import harness_package
 
     monkeypatch.setattr(harness_package, "MAX_FILES", 3)
     files = {f"folder{index}/source.py": b"x" for index in range(3)}
@@ -535,7 +535,7 @@ def test_directory_headers_do_not_spend_regular_file_budget(monkeypatch, reposit
 @pytest.mark.parametrize("repository", [False, True])
 def test_regular_file_budget_is_independent_of_member_budget(monkeypatch, repository):
     """A larger header allowance never admits more than MAX_FILES regular files."""
-    from ge_core import harness_package
+    from ge_cli_core import harness_package
 
     monkeypatch.setattr(harness_package, "MAX_FILES", 2)
     prefix = "repository-commit/" if repository else ""
@@ -553,8 +553,8 @@ def test_regular_file_budget_is_independent_of_member_budget(monkeypatch, reposi
 @pytest.mark.parametrize("repository", [False, True])
 def test_many_nested_directory_headers_preserve_source_tree(monkeypatch, repository):
     """Explicit ancestors do not reject a small valid tree accepted by CLI packing."""
-    from ge_core import harness_package
-    from ge_core.harness_package import unpack_repository
+    from ge_cli_core import harness_package
+    from ge_cli_core.harness_package import unpack_repository
 
     # Directory headers do not count against the file cap: 3 files, 600 headers.
     monkeypatch.setattr(harness_package, "MAX_FILES", 3)

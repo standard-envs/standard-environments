@@ -25,6 +25,7 @@ from urllib.parse import urlparse
 import httpx
 
 from ge_cli import COMMAND, COMMAND_NAMES
+from ge_cli_core.harbor.publishable_files import collect_publishable_files
 
 # `key_prefix` is re-exported for `se push` and `se skills push`.
 from ge_cli_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
@@ -276,11 +277,7 @@ class _CappedSink(io.BytesIO):
 
 def publishable_files(root: Path) -> list[Path]:
     """Harbor's publishable files under *root*, plus its `.gitignore`, in path order."""
-    # harbor is a pinned dependency of ge-core, which the CLI depends on, so it is
-    # always importable here (review note).
-    from harbor.publisher.packager import Packager
-
-    files = Packager.collect_files(root)
+    files = collect_publishable_files(root)
     if (root / ".gitignore").is_file():
         # The server selects files by this policy too, so it travels with them.
         files = sorted([*files, root / ".gitignore"], key=lambda f: f.relative_to(root))

@@ -15,8 +15,8 @@ from ge_api.services.human_reviews import prepare_human_review
 from ge_api.services.run_group_retries import owner_principal
 from ge_api.services.run_outputs import JobOutputReference
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
+from ge_cli_core.human_review import ReviewDescriptor
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.human_review import ReviewDescriptor
 
 
 async def prepare_as_worker(client, group_id, task_id, user):

@@ -13,7 +13,7 @@ from ge_api import deps
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.main import _apply_private_cache_boundary
 from ge_api.routers import harnesses, mcp_catalog, source_admission
-from ge_core.harness_package import pack
+from ge_cli_core.harness_package import pack
 from ge_core.ports.identity import Principal, Role
 
 FILES = {"README.md": b"A server.\n", "docs/README.md": b"nested\n", "s.py": b"x\n"}

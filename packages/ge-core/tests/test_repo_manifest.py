@@ -2,7 +2,7 @@
 
 import pytest
 
-from ge_core.repo_manifest import (
+from ge_cli_core.repo_manifest import (
     DEFAULT_MANIFEST_PATH,
     ManifestInvalid,
     canonical_manifest_path,
@@ -131,7 +131,7 @@ def test_a_prompts_path_cannot_leave_the_repository(table: str, reason: str) -> 
 def test_a_prompts_list_is_capped_so_matching_stays_bounded(key: str) -> None:
     """Each `[prompts]` list holds at most `MAX_PROMPT_PATHS` entries, the picks cap, so
     a listing's match work over the tree stays bounded."""
-    from ge_core.repo_manifest import MAX_PROMPT_PATHS
+    from ge_cli_core.repo_manifest import MAX_PROMPT_PATHS
 
     paths = ", ".join(f'"p/{n}"' for n in range(MAX_PROMPT_PATHS + 1))
     with pytest.raises(ManifestInvalid, match=f"prompts.{key}"):

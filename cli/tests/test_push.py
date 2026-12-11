@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import stat
+import sys
 import tarfile
 from pathlib import Path
 
@@ -754,6 +755,32 @@ def test_pack_ships_only_what_harbor_publishes(tmp_path):
         "solution/solve.sh",
         "task.toml",
         "tests/test.sh",
+    ]
+
+
+def test_publishable_files_needs_no_harbor_and_carries_the_gitignore(
+    tmp_path, monkeypatch
+):
+    """With Harbor unimportable, push selects Harbor's files and adds `.gitignore`."""
+    monkeypatch.setitem(sys.modules, "harbor", None)
+    monkeypatch.setitem(sys.modules, "harbor.publisher.packager", None)
+    task = make_task(tmp_path / "t")
+    (task / "trajectory.json").write_text("{}")
+    (task / "tests" / ".harborignore").write_text("*.log\n")
+    (task / "tests" / "run.log").write_text("")
+    (task / ".gitignore").write_text("solution/*.bak\n")
+    (task / "solution" / "old.bak").write_text("")
+
+    files = _push.publishable_files(task)
+
+    assert [f.relative_to(task.resolve()).as_posix() for f in files] == [
+        ".gitignore",
+        "environment/Dockerfile",
+        "instruction.md",
+        "solution/solve.sh",
+        "task.toml",
+        "tests/test.sh",
+        "trajectory.json",
     ]
 
 

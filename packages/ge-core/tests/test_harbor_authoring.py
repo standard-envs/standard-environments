@@ -4,6 +4,7 @@ from importlib.metadata import version
 import pytest
 from harbor.models.task.config import TaskConfig
 
+from ge_cli_core.human_review import resolve_human_review
 from ge_core.harbor.authoring import (
     AuthoringCompileError,
     ConfigOperation,
@@ -11,7 +12,6 @@ from ge_core.harbor.authoring import (
 )
 from ge_core.harbor.authoring_paths import AuthoringPathError, editable_authoring_path
 from ge_core.harbor.authoring_schema import task_authoring_schema
-from ge_core.human_review import resolve_human_review
 
 SOURCE = """schema_version = "1.4"
 # preserved comment

@@ -10,7 +10,7 @@ from threading import BoundedSemaphore
 from fastapi import HTTPException, Request
 
 from ge_api.deps import CurrentUser
-from ge_core.harness_package import MAX_ARCHIVE
+from ge_cli_core.harness_package import MAX_ARCHIVE
 
 # Each archive worker materializes at most 128 MiB; ingress holds at most 32 MiB.
 _SOURCE_SLOTS = BoundedSemaphore(2)

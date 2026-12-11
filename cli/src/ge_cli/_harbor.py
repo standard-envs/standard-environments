@@ -27,6 +27,7 @@ from ge_cli_core.credential_channel import (
     RoleCredentialChannel,
     read_role_credential_channel,
 )
+from ge_cli_core.gate import GateRung
 from ge_cli_core.harbor.reward_errors import collect_reward_errors
 from ge_cli_core.harbor.safe_read import (
     ConfinedReadRefusedError,
@@ -44,7 +45,6 @@ from ge_cli_core.models.job_env import (
     refused_job_env_selector_names,
     with_default_judge_effort,
 )
-from ge_core.models.task import GateRung
 
 HARBOR = "harbor"
 REWARDKIT = "ge-rewardkit"
@@ -239,6 +239,9 @@ def secure_gate_run(
 
     log_path = launch_dir / "harbor.log"
     exit_path = launch_dir / "exit-code"
+    # Review (local, STA-802) shown out of scope: where ge-core is not installed this
+    # supervisor is absent. The orchestrator kept moving it out of STA-802 (ADR-0030,
+    # Consequences; follow-up STA-804), and Code rule 14 bars a new refusal here.
     command = [
         sys.executable,
         "-m",

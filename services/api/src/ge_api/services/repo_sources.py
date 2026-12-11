@@ -20,6 +20,18 @@ from sqlalchemy.orm import undefer
 
 from ge_api.db.tables import GithubInstallationGrant, RepoBenchmark, RepoSource
 from ge_api.settings import ApiSettings
+from ge_cli_core.repo_manifest import (
+    DEFAULT_MANIFEST_PATH,
+    DEFAULT_TASKS_ROOT,
+    MANIFEST_NAMES,
+    MAX_MANIFEST_BYTES,
+    ManifestInvalid,
+    RepoManifest,
+    canonical_manifest_path,
+    manifest_candidates,
+    nameable_manifest_path,
+    parse_manifest,
+)
 
 # Review note (PR 797): no port here, like credentials.py and workos_http.py; the
 # concrete client is injected per request through `deps.Github`, which tests replace.
@@ -34,18 +46,6 @@ from ge_core.github_app import (
     TreeEntry,
 )
 from ge_core.ports.identity import Principal
-from ge_core.repo_manifest import (
-    DEFAULT_MANIFEST_PATH,
-    DEFAULT_TASKS_ROOT,
-    MANIFEST_NAMES,
-    MAX_MANIFEST_BYTES,
-    ManifestInvalid,
-    RepoManifest,
-    canonical_manifest_path,
-    manifest_candidates,
-    nameable_manifest_path,
-    parse_manifest,
-)
 
 __all__ = [
     "Connected",

@@ -23,7 +23,7 @@ from ge_api.services.human_review_artifacts import (
     ReviewArtifactError,
 )
 from ge_api.services.human_review_bindings import review_binding
-from ge_core.human_review import EffectiveHumanReview
+from ge_cli_core.human_review import EffectiveHumanReview
 from ge_core.ports.runner import RunStatus
 
 EXECUTED = "sha256:" + "e" * 64

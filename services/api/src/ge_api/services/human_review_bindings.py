@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask, Task
-from ge_core.human_review import (
+from ge_cli_core.human_review import (
     MachineResultRole,
     ReviewSettings,
     resolve_human_review,

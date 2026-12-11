@@ -97,6 +97,11 @@ class PinUnreadable(RuntimeError):
     """
 
 
+class PinNotDeclared(PinUnreadable):
+    """`ge-core`, the distribution that declares the pin, is not installed; `se doctor`
+    then fails its Harbor check, since no pin names the fork's commit."""
+
+
 @dataclass(frozen=True)
 class HarborPin:
     """What the `harbor` extra declares, in whichever shape it declares it."""
@@ -119,13 +124,8 @@ class HarborPin:
 
     @property
     def stamp(self) -> str:
-        """A short string identifying this pin, safe to record in an artifact.
-
-        Derived from the declaration alone, so it is available in an
-        environment where Harbor is not installed -- which is the ordinary
-        authoring environment, since `harbor` is an optional extra of ge-core
-        and nothing in `ge_core` imports it.
-        """
+        """A short string identifying this pin, safe to record in an artifact, derived
+        from the declaration alone so that reading it needs no installed Harbor."""
         if self.kind == "version":
             assert self.version is not None
             return self.version
@@ -198,8 +198,8 @@ def harbor_pin() -> HarborPin:
     """
     try:
         declared = requires(DISTRIBUTION) or []
-    except PackageNotFoundError as exc:  # pragma: no cover - broken install
-        raise PinUnreadable(f"{DISTRIBUTION} is not installed") from exc
+    except PackageNotFoundError as exc:
+        raise PinNotDeclared(f"{DISTRIBUTION} is not installed") from exc
 
     pin: HarborPin | None = None
     companions: dict[str, HarborPin] = {}
@@ -248,27 +248,15 @@ HARBOR_PINNED_VERSION = "0.28.0"
 
 
 def pinned_harbor_version() -> str:
-    """The Harbor version this checkout runs, e.g. `"0.21.0"`.
-
-    Read from the *installed* distribution, and raising when it is absent. That
-    is correct rather than unfortunate: `harbor` is a mandatory requirement
-    (principal ruling, 2026-08-26), so "not installed" is a broken environment
-    and the honest response is to say so loudly. Silently stamping a task with
-    a version nothing verified would be the worse failure -- it produces an
-    artifact asserting a Harbor that was never present.
-
-    A version, not the pin's identity, because its callers stamp artifacts that
-    name a Harbor *release*: `harbor_version` in a scaffolded task, and
-    `HarborRecord(version=...)` in a curated dataset. Whether the installed
-    tree is the *declared* one is a different question -- see `harbor_pin()`
-    for the declaration and `installed_harbor_commit()` for the comparison.
-    """
+    """The installed Harbor release, e.g. `"0.28.0"`, that task scaffolds and datasets
+    stamp; raises when Harbor is absent, since a stamp nothing verified is worse."""
     try:
         return version("harbor")
     except PackageNotFoundError as exc:
         raise PinUnreadable(
-            "harbor is not installed, and it is a required dependency of "
-            f"{DISTRIBUTION}; this environment is broken rather than minimal"
+            "harbor is not installed in this Python environment; install Harbor "
+            f"{HARBOR_PINNED_VERSION} into it (a checkout's `uv sync` installs the "
+            "pinned fork)"
         ) from exc
 
 
@@ -379,6 +367,7 @@ __all__ = [
     "WHEEL_MANIFEST_NAME",
     "WHEEL_MANIFEST_PATH",
     "HarborPin",
+    "PinNotDeclared",
     "PinUnreadable",
     "harbor_pin",
     "installed_harbor_commit",

@@ -13,9 +13,9 @@ timestamp: "2026-10-10T13:12:47Z"
 status: stable
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/harbor/scaffold.py"
-  - "packages/ge-core/src/ge_core/human_review.py"
+  - "packages/ge-cli-core/src/ge_cli_core/human_review.py"
   - "packages/ge-core/src/ge_core/harbor/compose_networks.py"
-  - "packages/ge-core/src/ge_core/repo_manifest.py"
+  - "packages/ge-cli-core/src/ge_cli_core/repo_manifest.py"
   - "packages/ge-core/src/ge_core/harbor/authoring.py"
   - "cli/example/demo-sheet/task.toml"
   - "cli/example/demo-mcp/task.toml"
@@ -209,7 +209,7 @@ Debian 12 ships FUSE 2) and map that image to the dataset's org in
 
 ## Human review declaration
 
-`ge_core.human_review` defines the closed, immutable v1 declaration, shared validator and resolver.
+`ge_cli_core.human_review` defines the closed, immutable v1 declaration, shared validator and resolver.
 Authoring compilation and static draft gate seeding explicitly defer only the missing-descriptor check for `human_review_enabled = true` while repository defaults are unavailable; types, inline descriptors and conflicting opt-outs are still validated.
 These static authoring operations preserve declarations without selecting an import or materializing its defaults, including on fork drafts.
 Import, upload, execution, quality preparation and promotion remain strict: without a captured repository context or complete inline descriptor, explicit enablement still fails there.

@@ -11,9 +11,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
+from ge_cli_core.human_review import MachineResultRole
+from ge_cli_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_MANIFEST_PATH
 from ge_core.github_app import FULL_NAME_PATTERN
-from ge_core.human_review import MachineResultRole
-from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_MANIFEST_PATH
 
 #: A `manifest_path` stays inside the repository; Postgres passes a null one.
 MANIFEST_PATH_RELATIVE = (

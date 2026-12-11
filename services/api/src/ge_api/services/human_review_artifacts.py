@@ -31,9 +31,9 @@ from ge_api.services.trial_artifacts import (
     _open_entry,
     resolve_trial_artifacts,
 )
+from ge_cli_core.human_review import ReviewDescriptor
 from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_core.harbor.step_agents import agent_skipped
-from ge_core.human_review import ReviewDescriptor
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage

@@ -1,4 +1,5 @@
-"""The shared modules load without Harbor, platform packages or third-party imports."""
+"""The shared modules load without Harbor or platform packages, and with no third-party
+import beyond the package's declared dependencies."""
 
 from __future__ import annotations
 
@@ -7,7 +8,18 @@ import subprocess
 import sys
 
 #: What a standalone `ge-cli-core` install lacks; `None` in `sys.modules` halts imports.
-_REFUSED = ("ge_core", "harbor", "google", "ge_api", "pydantic")
+_REFUSED = ("ge_core", "harbor", "google", "ge_api")
+#: The declared `pydantic`, `pathspec`, `packaging` and `regex`, and pydantic's own.
+_DECLARED = (
+    "annotated_types",
+    "packaging",
+    "pathspec",
+    "pydantic",
+    "pydantic_core",
+    "regex",
+    "typing_extensions",
+    "typing_inspection",
+)
 #: Every module the package ships; a module added or lost fails here until listed.
 _MODULES = (
     "ge_cli_core.bounded_tar",
@@ -19,11 +31,14 @@ _MODULES = (
     "ge_cli_core.harbor.agy_models",
     "ge_cli_core.harbor.errors",
     "ge_cli_core.harbor.pin",
+    "ge_cli_core.harbor.publishable_files",
     "ge_cli_core.harbor.reward_errors",
     "ge_cli_core.harbor.safe_read",
     "ge_cli_core.harbor.scaffold",
     "ge_cli_core.harbor.scoring",
     "ge_cli_core.harbor.task_instruction",
+    "ge_cli_core.harness_package",
+    "ge_cli_core.human_review",
     "ge_cli_core.linear_shapes",
     "ge_cli_core.models",
     "ge_cli_core.models.credential",
@@ -32,6 +47,7 @@ _MODULES = (
     "ge_cli_core.models.model_shapes",
     "ge_cli_core.models.platform_gateway_providers",
     "ge_cli_core.models.provider_upstreams",
+    "ge_cli_core.repo_manifest",
     "ge_cli_core.scrub_cuts",
     "ge_cli_core.scrubber",
     "ge_cli_core.secret_scan",
@@ -51,11 +67,12 @@ _POLICIES = {
     ],
 }
 _PROBE = """
-import importlib, json, pkgutil, sys
+import importlib, json, pkgutil, sys, sysconfig
 from importlib.resources import files
 refused = {refused!r}
 for name in refused:
     sys.modules[name] = None
+sysconfig.get_config_vars()
 before = {{name.split(".")[0] for name in sys.modules}}
 def fail(name):
     raise ImportError(name)
@@ -73,6 +90,7 @@ policies = {{
 }}
 loaded = {{name.split(".")[0] for name, module in sys.modules.items() if module}}
 outside = loaded - before - set(sys.stdlib_module_names) - {{"ge_cli_core"}}
+outside -= set({declared!r})
 print(json.dumps({{
     "walked": walked,
     "outside": sorted(outside),
@@ -82,11 +100,12 @@ print(json.dumps({{
 """
 
 
-def test_every_module_imports_with_only_the_standard_library() -> None:
-    """A fresh interpreter, `ge_core` refused, imports each module on stdlib alone and
-    reads both credential policies from `ge_cli_core`'s own files."""
+def test_every_module_imports_with_only_declared_dependencies() -> None:
+    """A fresh interpreter, `ge_core` refused, imports each module with the stdlib and
+    declared dependencies alone, and reads both credential policies from its files."""
+    probe = _PROBE.format(refused=_REFUSED, declared=_DECLARED)
     result = subprocess.run(
-        [sys.executable, "-I", "-c", _PROBE.format(refused=_REFUSED)],
+        [sys.executable, "-I", "-c", probe],
         capture_output=True,
         text=True,
         check=False,

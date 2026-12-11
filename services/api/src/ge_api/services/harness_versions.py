@@ -21,8 +21,8 @@ from ge_api.services.repo_sources import (
     github_app_config,
 )
 from ge_api.settings import ApiSettings
+from ge_cli_core.harness_package import SourceFiles, manifest, pack, scan_source, unpack
 from ge_core.github_app import GithubApp
-from ge_core.harness_package import SourceFiles, manifest, pack, scan_source, unpack
 from ge_core.ports.storage import ObjectStorage
 
 

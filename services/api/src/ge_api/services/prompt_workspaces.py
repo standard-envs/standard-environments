@@ -118,6 +118,7 @@ from ge_api.services.task_tree import (
     read_visible_task_digests,
 )
 from ge_api.settings import PRODUCT_NAME
+from ge_cli_core.repo_manifest import Prompts
 from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
     GithubApp,
@@ -129,7 +130,6 @@ from ge_core.github_app import (
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.repo_manifest import Prompts
 from ge_core.repo_tasks import REGULAR_MODES
 from ge_core.run_plugins import (
     SkillSpec,

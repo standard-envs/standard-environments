@@ -38,7 +38,7 @@ from ge_api.services.harness_versions import (
 )
 from ge_api.services.harness_workers import source_thread
 from ge_api.services.repo_sources import SourceUnavailable
-from ge_core.harness_package import (
+from ge_cli_core.harness_package import (
     MAX_ARCHIVE,
     MAX_FILES,
     MAX_UNPACKED,

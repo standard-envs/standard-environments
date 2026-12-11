@@ -1,7 +1,7 @@
 """The validity gate, run from a contributor's laptop (SPEC 3.4, 8.4b).
 
 The same gate ticket 010 runs server-side, against a directory instead of a
-stored bundle. Everything that *decides* anything is imported from `ge-core` --
+stored bundle. Everything that *decides* anything is imported from `ge-cli-core` --
 `main_score`, `classify_exception`, `gate_passed`, `gate_outcome` -- so the two
 cannot drift: a task that passes here passes there, and a void is a void in both
 places. What lives here is only the part the server does not have, which is
@@ -32,11 +32,7 @@ from pathlib import Path
 
 from ge_cli import _harbor
 from ge_cli._harbor import InvalidRewardFile
-from ge_cli_core.harbor.errors import classify_exception
-from ge_cli_core.harbor.reward_errors import reward_error_category
-from ge_cli_core.harbor.safe_read import read_confined_text, resolve_chosen_root
-from ge_cli_core.harbor.scoring import NoMainScore, main_score
-from ge_core.models.task import (
+from ge_cli_core.gate import (
     RUNG_TARGETS,
     GateError,
     GateOutcome,
@@ -44,6 +40,10 @@ from ge_core.models.task import (
     gate_outcome,
     gate_passed,
 )
+from ge_cli_core.harbor.errors import classify_exception
+from ge_cli_core.harbor.reward_errors import reward_error_category
+from ge_cli_core.harbor.safe_read import read_confined_text, resolve_chosen_root
+from ge_cli_core.harbor.scoring import NoMainScore, main_score
 
 #: What each outcome *means*, in the words SPEC 8.4b uses. The point of the
 #: four is that each names the defect rather than showing a red mark: "FAIL"
@@ -263,7 +263,7 @@ def run_ladder(
     """Run nop, then oracle only if nop earned it. Returns both and the time.
 
     The climb condition is `ge_api.services.gate._should_climb`'s, written over
-    the same `RUNG_TARGETS` from `ge-core` rather than a local literal --
+    the same `RUNG_TARGETS` from `ge-cli-core` rather than a local literal --
     `ge-cli` cannot import `ge_api`, so single-sourcing the threshold is the
     only thing that keeps a laptop and the server from disagreeing about
     whether a nop was clean enough to spend money on.

@@ -16,6 +16,7 @@ from ge_api.services.repo_sources import (
     github_app_config,
 )
 from ge_api.settings import ApiSettings
+from ge_cli_core.repo_manifest import DEFAULT_MANIFEST_PATH
 from ge_core.github_app import (
     Connection,
     GithubFileMissing,
@@ -24,7 +25,6 @@ from ge_core.github_app import (
     TreeEntry,
 )
 from ge_core.ports.identity import Principal, Role
-from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH
 
 MANIFEST = b"""
 schema = 1

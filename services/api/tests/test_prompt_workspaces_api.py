@@ -45,9 +45,9 @@ from ge_api.services.prompt_workspaces import (
     template_files,
 )
 from ge_api.testing import as_user
+from ge_cli_core.repo_manifest import Prompts
 from ge_core.github_app import TreeEntry
 from ge_core.layer_manifest import decode_layer_manifest
-from ge_core.repo_manifest import Prompts
 
 
 async def _get(client, benchmark_id: str, path: str, user: str = OWNER):

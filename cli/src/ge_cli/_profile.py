@@ -4,7 +4,7 @@ The governing constraint is that a ge task must remain runnable by plain
 `harbor run`. So the profile is never a different format: it is an `[ge]` table
 that vanilla Harbor ignores, plus optional sidecar files it never reads. This
 module writes and validates that table, and reading a task also checks any
-human review metadata through the shared ge-core resolver.
+human review metadata through the shared ge-cli-core resolver.
 
 Reading uses the stdlib ``tomllib``. Writing appends text rather than
 round-tripping through a TOML writer, because a round-trip would reformat the
@@ -20,12 +20,12 @@ from pathlib import Path
 from ge_cli import COMMAND
 from ge_cli_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
 from ge_cli_core.harbor.task_instruction import has_required_instruction, read_task_toml
+from ge_cli_core.human_review import validate_human_review_metadata
 from ge_cli_core.task_layout import (
     declared_step_names,
     is_step_name,
     step_verifier_separate,
 )
-from ge_core.human_review import validate_human_review_metadata
 
 PROFILE_VERSION = "1"
 

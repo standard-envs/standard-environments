@@ -149,6 +149,7 @@ from ge_api.services.trial_policy import (
 )
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
+from ge_cli_core.human_review import MachineResultRole
 from ge_cli_core.models.model_shapes import is_self_hosted_model
 from ge_core.bundle import bundle_entries, skill_reference_digests
 from ge_core.comparison_fingerprint import (
@@ -189,7 +190,6 @@ from ge_core.harbor.trajectory_metrics import (
     metric_number,
     with_recorded_job_cost,
 )
-from ge_core.human_review import MachineResultRole
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.credential import CredentialRole
 from ge_core.models.load_settings import configuration_settings

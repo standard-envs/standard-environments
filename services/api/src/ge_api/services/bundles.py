@@ -86,6 +86,7 @@ from ge_cli_core.harbor.task_instruction import (
     ROOT_INSTRUCTION,
     has_required_instruction,
 )
+from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import REQUIRED_TASK_FILES
 from ge_core.file_digest import sha256_file
@@ -96,7 +97,6 @@ from ge_core.gcp_batch.shape import (
 )
 from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
 from ge_core.harbor.task_compose import validate_task_compose
-from ge_core.human_review import ReviewSettings, validate_human_review_metadata
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal

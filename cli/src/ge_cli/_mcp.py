@@ -10,7 +10,7 @@ import typer
 
 from ge_cli import _push
 from ge_cli._harness import write_archive
-from ge_core.harness_package import local_files, pack, scan_source
+from ge_cli_core.harness_package import local_files, pack, scan_source
 
 app = typer.Typer(help="Push and pull catalogue MCP servers.", no_args_is_help=True)
 

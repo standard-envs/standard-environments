@@ -15,12 +15,12 @@ from sqlalchemy.orm import aliased
 from ge_api.db.base import text_array
 from ge_api.db.tables import DraftRevision, Task, TaskDraft, User
 from ge_api.services.visibility import visible_to
+from ge_cli_core.repo_manifest import MAX_MANIFEST_BYTES
 from ge_core.bundle import MAX_BUNDLE_ENTRIES
 from ge_core.github_app import GithubApp, TreeEntry
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.repo_manifest import MAX_MANIFEST_BYTES
 from ge_core.repo_tasks import (
     POINTER_SUFFIX,
     StorePointer,

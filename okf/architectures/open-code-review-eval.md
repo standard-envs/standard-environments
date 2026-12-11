@@ -8,7 +8,7 @@ tags: [code-review, open-code-review, evals, multi-step, rewardkit]
 sources:
   - resource: "https://github.com/davidbzyk/open-code-review-private"
   - resource: "packages/plugins/code-review/evals/team-tasks/ge-d04/task.toml"
-  - resource: "packages/ge-core/src/ge_core/repo_manifest.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/repo_manifest.py"
   - resource: ".github/workflows/open-code-review.yml"
   - resource: "https://github.com/davidbzyk/open-code-review"
 related:

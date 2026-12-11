@@ -3532,6 +3532,8 @@ def test_a_lock_change_runs_every_test_that_reads_installed_harbor(
     assert "packages/ge-core/tests/test_harbor_pin_cpus.py" in readers
     # SE reads Harbor's error policy table at runtime, so a pin move can change it.
     assert "packages/ge-core/tests/test_error_policy.py" in readers
+    # `se push` copies Harbor's file selection, held to the installed Harbor's own.
+    assert "packages/ge-cli-core/tests/test_publishable_files.py" in readers
     # A renamed reader would drop out of the selection without a word.
     assert all(Path(reader).is_file() for reader in readers)
     assert set(gate._shared_guard_readers("uv.lock")) >= readers

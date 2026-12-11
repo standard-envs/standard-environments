@@ -7,7 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from ge_cli import _harness, _push
-from ge_core.harness_package import SourceFiles, pack, unpack
+from ge_cli_core.harness_package import SourceFiles, pack, unpack
 
 
 def test_init_preserves_existing_project_and_requires_implementation(tmp_path):
@@ -71,7 +71,7 @@ def test_push_and_pull_preserve_executable_source(tmp_path, monkeypatch):
 
 def test_pull_installed_harbor_source(tmp_path, monkeypatch):
     """Native implementations download the exact installed archive without Git."""
-    from ge_core.harness_package import SourceFiles, pack
+    from ge_cli_core.harness_package import SourceFiles, pack
 
     files = SourceFiles()
     files["agents/terminus_2.py"] = b"class Terminus: pass\n"
@@ -353,7 +353,7 @@ def test_local_files_refuses_special_files_before_reading(
 def _swap_before_read(monkeypatch, target, replace, *, folder=False):
     """Run *replace* once, between the collector's checks of *target* and its read, or
     its descent when *target* is a *folder*."""
-    from ge_core import harness_package
+    from ge_cli_core import harness_package
 
     checked = harness_package.git_ignored
 

@@ -155,7 +155,7 @@ workspace CAS edits and saves all selected changes atomically.
 
 `se.toml`'s optional `[prompts]` table names `skills`, folders whose child folders are
 skills, and `files`, other prompt paths or globs such as a generator's template
-(`ge_core/repo_manifest.py`). The table read is the one in the benchmark's own eval
+(`ge_cli_core/repo_manifest.py`). The table read is the one in the benchmark's own eval
 set's `se.toml`, the set its import came from (`repo-imports.md`), so two plugins of
 one repository list their own prompts. `GET /custom-benchmarks/{id}/prompts` reads the
 tree at the benchmark's imported commit once, through the source's access check, and returns

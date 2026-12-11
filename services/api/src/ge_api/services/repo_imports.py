@@ -70,6 +70,12 @@ from ge_api.services.upload_secrets import (
     record_verdicts,
 )
 from ge_api.services.visibility import set_visibility
+from ge_cli_core.human_review import ReviewSettings
+from ge_cli_core.repo_manifest import (
+    DEFAULT_GATE_EVIDENCE,
+    DEFAULT_MANIFEST_PATH,
+    MAX_MANIFEST_BYTES,
+)
 from ge_cli_core.secret_scan import (
     ARCHIVE_SUFFIXES,
     DEFAULT_KEY_PREFIX,
@@ -89,17 +95,11 @@ from ge_core.github_app import (
     GithubRepositoryUnavailable,
     TreeEntry,
 )
-from ge_core.human_review import ReviewSettings
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.repo_manifest import (
-    DEFAULT_GATE_EVIDENCE,
-    DEFAULT_MANIFEST_PATH,
-    MAX_MANIFEST_BYTES,
-)
 from ge_core.repo_tasks import (
     GITHUB_READS_IN_FLIGHT,
     POINTER_SUFFIX,

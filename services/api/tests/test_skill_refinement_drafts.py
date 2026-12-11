@@ -53,8 +53,8 @@ async def _overlays(client, benchmark):
 @pytest.mark.parametrize("boundary", ["single", "batch"])
 async def test_prompt_save_caps_encoded_bytes_before_any_write(monkeypatch, boundary):
     """Every service caller obeys the byte cap before any file or database write."""
+    from ge_cli_core.repo_manifest import Prompts
     from ge_core.github_app import TreeEntry
-    from ge_core.repo_manifest import Prompts
 
     data = ("é" * (workspace.MAX_FILE_BYTES // 2 + 1)).encode()
     db, storage = AsyncMock(), AsyncMock()

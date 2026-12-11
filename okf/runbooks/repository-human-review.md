@@ -2,7 +2,7 @@
 type: runbook
 title: "Human preference reviews from a repository"
 description: "Declare an HTML revision review and compare every run of a task across the benchmark's run groups, in rounds."
-resource: "packages/ge-core/src/ge_core/human_review.py"
+resource: "packages/ge-cli-core/src/ge_cli_core/human_review.py"
 status: draft
 related:
   - "okf/architectures/repository-human-review.md"

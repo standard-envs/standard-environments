@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from ge_core.repo_manifest import MAX_PROMPT_PATHS
+from ge_cli_core.repo_manifest import MAX_PROMPT_PATHS
 
 
 class PromptFileRead(BaseModel):

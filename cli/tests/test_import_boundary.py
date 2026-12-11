@@ -15,6 +15,7 @@ from ge_cli.main import app
 
 #: What `se` lacks once it needs only `ge-cli-core` (ADR-0030); `None` halts imports.
 _REFUSED = (
+    "ge_core",
     "harbor",
     "google",
     "grpc",
@@ -24,11 +25,17 @@ _REFUSED = (
     "ge_okf",
     "ge_cloud_run_identity",
 )
+#: Modules only `_EXTRA_GROUPS` loads, where their packages are installed.
+_MONOREPO_ONLY = ("ge_cli._registry", "ge_cli._gateway_smoke")
 _PROBE = """
-import contextlib, io, json, sys
+import contextlib, importlib, io, json, pkgutil, sys
 refused = {refused!r}
 for name in refused:
     sys.modules[name] = None
+import ge_cli
+for module in pkgutil.walk_packages(ge_cli.__path__, "ge_cli."):
+    if module.name not in {monorepo_only!r}:
+        importlib.import_module(module.name)
 from ge_cli.main import app
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
@@ -51,9 +58,10 @@ def _listed_commands(help_text: str) -> set[str]:
 
 
 def test_help_runs_without_packages_ge_cli_core_lacks() -> None:
-    """With them unimportable, help loads none of them and offers neither group."""
+    """With them unimportable, every base module loads and help offers neither group."""
+    probe = _PROBE.format(refused=_REFUSED, monorepo_only=_MONOREPO_ONLY)
     result = subprocess.run(
-        [sys.executable, "-I", "-c", _PROBE.format(refused=_REFUSED)],
+        [sys.executable, "-I", "-c", probe],
         capture_output=True,
         text=True,
         check=False,

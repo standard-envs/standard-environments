@@ -20,7 +20,7 @@ from ge_api.services.mcp_catalog import (
     describe,
     ingest_server,
 )
-from ge_core.harness_package import CredentialsFound, pack
+from ge_cli_core.harness_package import CredentialsFound, pack
 
 HEADER = (
     "name\tgroup\tpath\tlanguage\ttransport\tupstream\tversion_or_pin\t"

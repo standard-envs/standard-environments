@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.session import session_scope
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.services.harness_workers import source_operation, source_thread
-from ge_core.harness_package import CredentialsFound, local_files, pack, scan_source
+from ge_cli_core.harness_package import CredentialsFound, local_files, pack, scan_source
 from ge_core.ports.storage import ObjectStorage
 
 #: Index rows that are not catalogue servers: a row is skipped when any pattern finds
