@@ -5,7 +5,7 @@ import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import { RowLink } from "@/components/ui/row-link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
 import { AnalyzeControl } from "@/components/analyze-control";
@@ -372,16 +372,24 @@ function GroupRow({
     expanded && mayControl,
     watchLive,
   );
-  const listedSnapshot = liveBackedByZero ? listedRowSnapshot(listed) : null;
+  const listedSnapshot = useMemo(
+    () => (liveBackedByZero ? listedRowSnapshot(listed) : null),
+    [liveBackedByZero, listed],
+  );
   const prevListedRef = useRef(listedSnapshot);
+  const prevWatchLiveRef = useRef(watchLive);
   const wasExpandedRef = useRef(expanded);
   useEffect(() => {
     const prevSnapshot = prevListedRef.current;
+    const wasWatching = prevWatchLiveRef.current;
     const wasExpanded = wasExpandedRef.current;
     prevListedRef.current = listedSnapshot;
+    prevWatchLiveRef.current = watchLive;
     wasExpandedRef.current = expanded;
-    if (!liveBackedByZero || watchLive || prevSnapshot === listedSnapshot) return;
-    const refetchType = expanded && wasExpanded ? "active" : !expanded ? "none" : null;
+    if (!liveBackedByZero || prevSnapshot === listedSnapshot) return;
+    if (watchLive && wasWatching) return;
+    const hasCached = Boolean(queryClient.getQueryState(["run-group", devUserId, group.groupId])?.dataUpdatedAt);
+    const refetchType = !expanded ? "none" : (wasExpanded || hasCached ? "active" : null);
     if (refetchType === null) return;
     void Promise.all([
       queryClient.invalidateQueries({ queryKey: ["run-group", devUserId, group.groupId], exact: true, refetchType }),

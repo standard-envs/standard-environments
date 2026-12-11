@@ -3627,6 +3627,36 @@ it("keeps SSE live subscriptions open when expanding an active Zero-backed run g
   expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
 });
 
+it("invalidates expanded queries and opens SSE when a Zero-backed terminal row becomes active", async () => {
+  installFakeEventSource();
+  replica.rows = [zeroGroupRow(GROUP_ID)];
+  const counts = stubExpandEndpoints(GROUP_ID);
+  const { Wrapper } = liveWrapper();
+  const view = render(
+    <Wrapper>
+      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
+    </Wrapper>,
+  );
+
+  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
+  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
+  await waitFor(() => expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 1, lineage: 1 }));
+  expect(streamSubjects()).not.toContain(`run_group:${GROUP_ID}`);
+
+  // Zero flips the expanded terminal row to active (`has_nonterminal_child: true`),
+  // which must both open SSE and invalidate the previously terminal REST reads once.
+  replica.rows = [zeroGroupRow(GROUP_ID, {}, true)];
+  view.rerender(
+    <Wrapper>
+      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
+    </Wrapper>,
+  );
+  await waitFor(() => expect(counts).toEqual({ detail: 2, cohort: 2, retryState: 2, lineage: 2 }));
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
+  expect(streamSubjects()).toContain(`run_group:${GROUP_ID}`);
+  expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
+});
+
 it("keeps SSE live subscriptions open for REST-listed terminal rows including cohort", async () => {
   installFakeEventSource();
   replica.rows = undefined;
@@ -3676,6 +3706,36 @@ it("keeps SSE live subscriptions open for REST-listed terminal rows including co
   expect(await screen.findByText(/2 graded runs/)).toBeVisible();
   await new Promise<void>((resolve) => queueMicrotask(resolve));
 
+  expect(streamSubjects()).toContain(`run_group:${GROUP_ID}`);
+  expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
+});
+
+it("invalidates expanded queries and opens SSE when a Zero-backed terminal row becomes active", async () => {
+  installFakeEventSource();
+  replica.rows = [zeroGroupRow(GROUP_ID)];
+  const counts = stubExpandEndpoints(GROUP_ID);
+  const { Wrapper } = liveWrapper();
+  const view = render(
+    <Wrapper>
+      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
+    </Wrapper>,
+  );
+
+  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
+  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
+  await waitFor(() => expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 1, lineage: 1 }));
+  expect(streamSubjects()).not.toContain(`run_group:${GROUP_ID}`);
+
+  // Zero flips the expanded terminal row to active (`has_nonterminal_child: true`),
+  // which must both open SSE and invalidate the previously terminal REST reads once.
+  replica.rows = [zeroGroupRow(GROUP_ID, {}, true)];
+  view.rerender(
+    <Wrapper>
+      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
+    </Wrapper>,
+  );
+  await waitFor(() => expect(counts).toEqual({ detail: 2, cohort: 2, retryState: 2, lineage: 2 }));
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
   expect(streamSubjects()).toContain(`run_group:${GROUP_ID}`);
   expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
 });
