@@ -455,23 +455,53 @@ def test_doctor_reports_module_drift_even_when_the_binary_is_absent(monkeypatch)
     assert "not on PATH" in finding.detail
 
 
+_INSTALL = (
+    ". Install Harbor 0.28.0 in se's Python environment and as the harbor on PATH"
+)
+
+
 @pytest.mark.parametrize(
-    ("reported", "ok", "detail"),
+    ("importable", "reported", "ok", "detail"),
     [
-        ("0.28.0", True, "0.28.0 at /bin/harbor (matches harbor==0.28.0)"),
+        ("0.28.0", "0.28.0", True, "0.28.0 at /bin/harbor (matches harbor==0.28.0)"),
         (
+            "0.28.0",
             "0.27.0",
             False,
             "se supports harbor==0.28.0, but the binary at /bin/harbor reports 0.27.0 "
-            "rather than 0.28.0. Install Harbor 0.28.0 as the harbor on PATH",
+            "rather than 0.28.0" + _INSTALL,
         ),
-        (None, False, "not on PATH (pinned at 0.28.0)"),
+        (
+            None,
+            "0.28.0",
+            False,
+            "se supports harbor==0.28.0, but se's Python environment has no harbor"
+            + _INSTALL,
+        ),
+        (
+            "0.27.0",
+            "0.28.0",
+            False,
+            "se supports harbor==0.28.0, but se's Python environment has harbor 0.27.0"
+            + _INSTALL,
+        ),
+        (
+            None,
+            None,
+            False,
+            "se's Python environment has no harbor; not on PATH (pinned at 0.28.0)",
+        ),
     ],
 )
 def test_doctor_without_ge_core_checks_the_supported_harbor_release(
-    monkeypatch: pytest.MonkeyPatch, reported: str | None, ok: bool, detail: str
+    monkeypatch: pytest.MonkeyPatch,
+    importable: str | None,
+    reported: str | None,
+    ok: bool,
+    detail: str,
 ) -> None:
-    """Without `ge-core` or Harbor metadata, the binary must be the supported one."""
+    """Without `ge-core`, se's Python environment and the binary on PATH must both
+    hold the supported Harbor release, since `se task init` reads the former."""
     from importlib.metadata import PackageNotFoundError
 
     from ge_cli import main as cli_main
@@ -481,8 +511,14 @@ def test_doctor_without_ge_core_checks_the_supported_harbor_release(
         """Report the distribution missing."""
         raise PackageNotFoundError(name)
 
+    def installed(name: str) -> str:
+        """Report Harbor at `importable`, and every other distribution missing."""
+        if name == "harbor" and importable:
+            return importable
+        raise PackageNotFoundError(name)
+
     monkeypatch.setattr(pin, "requires", absent)
-    monkeypatch.setattr(pin, "version", absent)
+    monkeypatch.setattr(pin, "version", installed)
     monkeypatch.setattr(
         cli_main.shutil, "which", lambda _name: "/bin/harbor" if reported else None
     )

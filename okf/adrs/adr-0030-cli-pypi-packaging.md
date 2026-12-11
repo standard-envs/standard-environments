@@ -187,8 +187,9 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     Moving it to the shared selector would change the stored digest of every task with one of
     those entries, so it stays as the record of digest identity.
   - Without `ge-core` metadata, `harbor_pin()` raises `PinNotDeclared`, a `PinUnreadable`.
-    `se doctor` then checks the `harbor` on PATH against `HARBOR_PINNED_VERSION`, the release the
-    scaffold stamp assumes. A checkout still checks the declared fork commit.
+    `se doctor` then checks both the `harbor` on PATH and the Harbor in `se`'s own Python
+    environment against `HARBOR_PINNED_VERSION`, the release the scaffold stamp assumes. A checkout
+    still checks the declared fork commit.
   - `se task init` without Harbor in its own Python environment says to install that release.
 
 ## Planned, not decided
@@ -234,4 +235,5 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
 - Where `ge-core` is not installed, `se` cannot run a gate rung that carries judge credentials.
   When a `--judge` selector or `--judge-env-file` gives the verifier channel anything,
   `se task validate` and `se push --trust` launch `python -m ge_core.harbor_process`, which then
-  fails with `No module named ge_core`. It is left out of STA-802 and followed up under STA-296.
+  fails with `No module named ge_core`. It is left out of STA-802 and followed up in
+  [STA-804](https://linear.app/standard-environments/issue/STA-804).

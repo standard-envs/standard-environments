@@ -244,3 +244,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named for docs_seed/cli.json, whose Set up paragraph now also says se task init needs the supported Harbor release in se's own Python environment where no checkout pin is installed. Searched the note for se doctor and Set up: the words its test reads (checkout, clone, uv sync, uv run se doctor) are all still present. Not otherwise re-read."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T10:19:05.263082Z"
+  kind: reread
+  status: pass
+  method: "Re-read the STA-802 slice's PinNotDeclared bullet against main._check_harbor_version, which now also checks pinned_harbor_version() (version('harbor') in se's Python environment) against HARBOR_PINNED_VERSION in the standalone branch, and the Consequences credentialed-gate sentence against the _harbor.py note now naming STA-804. The rest of the ADR was not re-read for this stamp."
+  details: "Doctor checks both the harbor on PATH and the Harbor in se's environment where ge-core is not installed; the credentialed-gate follow-up is STA-804."

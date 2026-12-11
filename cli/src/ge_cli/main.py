@@ -1640,6 +1640,15 @@ def _check_harbor_version() -> Finding:
     problems: list[str] = []
 
     # 1. The importable distribution -- what `import harbor` resolves to.
+    if standalone:
+        try:
+            importable: str | None = pinned_harbor_version()
+        except PinUnreadable:
+            importable = None
+        if importable is None:
+            problems.append("se's Python environment has no harbor")
+        elif importable != pin:
+            problems.append(f"se's Python environment has harbor {importable}")
     if declared.kind == "git":
         try:
             module_commit = installed_harbor_commit()
@@ -1689,7 +1698,8 @@ def _check_harbor_version() -> Finding:
             False,
             f"se supports {declared.identity}, but "
             + "; ".join(problems)
-            + f". Install Harbor {pin} as the harbor on PATH",
+            + f". Install Harbor {pin} in se's Python environment and as the harbor "
+            "on PATH",
         )
     if problems:
         return Finding(
