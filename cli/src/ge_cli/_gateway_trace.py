@@ -49,7 +49,7 @@ def parse_since(value: str, now: datetime) -> datetime:
         count, unit = found.groups()
         try:
             return now - timedelta(seconds=int(count) * _DURATION_UNIT[unit])
-        except OverflowError as exc:
+        except (OverflowError, ValueError) as exc:
             raise TraceRefused(
                 f"{value}: give an ISO-8601 time, or a duration like 15m"
             ) from exc

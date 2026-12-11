@@ -247,6 +247,17 @@ def test_a_huge_since_exits_2(login, monkeypatch) -> None:  # noqa: F811
     assert "Traceback" not in result.stderr + result.stdout
 
 
+def test_a_since_past_the_int_digit_limit_exits_2(login, monkeypatch) -> None:  # noqa: F811
+    """A duration whose digits int() refuses is a refusal, not a traceback."""
+    mock_platform(monkeypatch, _Script([]))
+
+    result = runner.invoke(app, ["trace", "ls", "--since", f"{'9' * 5000}d"])
+
+    assert result.exit_code == 2
+    assert "ISO-8601" in result.stderr
+    assert "Traceback" not in result.stderr + result.stdout
+
+
 def test_sse_parser_frames() -> None:
     """Events dispatch on the blank line, joining multi-line data and skipping
     comments."""
