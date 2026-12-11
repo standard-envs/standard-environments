@@ -130,7 +130,7 @@ async def test_a_docker_lane_no_worker_serves_is_refused_with_its_reason() -> No
 class _BatchRunner(GcpBatchRunner):
     """A Batch runner with a fixed image reference and no settings behind it."""
 
-    runner_image_reference = "runner@sha256:test"  # type: ignore[assignment]
+    runner_image_reference = "runner@sha256:test"
 
     def __init__(self) -> None:
         """Skip the settings the real runner reads."""
