@@ -47,6 +47,7 @@ REPO = Path(__file__).resolve().parents[3]
 #: are scanned rather than only the package that currently owns the type.
 SCANS = (
     "packages/ge-core/src/**/*.py",
+    "packages/ge-cli-core/src/**/*.py",
     "packages/ge-criteria/src/**/*.py",
     "packages/ge-adapter-apex/src/**/*.py",
     "services/api/src/**/*.py",

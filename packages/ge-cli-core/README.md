@@ -9,6 +9,16 @@ standard library.
 - `ge_cli_core.credential_channel`: the validated wire contract for one Harbor credential role.
 - `ge_cli_core.harbor.scoring`: what the main score of a trial means.
 - `ge_cli_core.harbor.pin`: the pinned Harbor, read from the installed metadata.
+- `ge_cli_core.task_path`: the `Path` calls a task reader makes, and the error for a file over its cap.
+- `ge_cli_core.gate`: the validity gate's rungs, errors and outcomes.
+- `ge_cli_core.harbor.safe_read`, `reward_errors`, `task_instruction`, `scaffold` and `errors`:
+  confined trial-output reads, reward outcomes, a task's instruction, the authoring scaffold,
+  and why a gate rung could not answer.
+- `ge_cli_core.scrubber`, `scrub_cuts`, `linear_shapes` and `file_scrub`: credential masking for
+  text, streams and stored run files.
+- `ge_cli_core.secret_scan` and `bounded_tar`: the credential checks on files about to be stored.
+- `sensitive-key-policy.json` and `secret-filename-policy.json`: the credential shapes, key
+  names and file names both of those read, shared with the web app.
 
 `ge-core` depends on this package, and the platform imports these modules from here.
 `packages/ge-cli-core/tests/test_boundary.py` fails if a module here imports anything

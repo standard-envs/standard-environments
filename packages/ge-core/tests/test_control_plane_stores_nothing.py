@@ -22,6 +22,7 @@ SCANS = (
     "services/api/src/ge_api/**/*.py",
     "services/worker/src/ge_worker/**/*.py",
     "packages/ge-core/src/ge_core/**/*.py",
+    "packages/ge-cli-core/src/ge_cli_core/**/*.py",
 )
 # Review (pre-push), shown not a defect: no code is machine-checked, DERIVED included;
 # each row's reason is the claim a reviewer reads, as for EH and SCRATCH.

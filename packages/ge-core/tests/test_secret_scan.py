@@ -1,6 +1,10 @@
 """The shared credential checks on a file's bytes: a scan fed in pieces answers as a
 whole-file scan, in linear time, and package configs are read for auth."""
 
+# Review finding shown invalid: these tests stay in ge-core/tests (STA-786 ruling),
+# and the surface map aims the same tests at ge_cli_core/secret_scan.py as main
+# aimed at ge_core/secret_scan.py.
+
 from __future__ import annotations
 
 import io
