@@ -409,7 +409,7 @@
     {"method":"GET","path":"/tasks/facets","tag":"tasks","summary":"Distinct values and counts for one task column","kind":"page-read","files":["src/data/dataset-client.ts"]},
     {"method":"GET","path":"/tasks/{org}/{name}/versions","tag":"tasks","summary":"Every version of one task","kind":"page-read","files":["src/data/dataset-client.ts"]},
     {"method":"GET","path":"/tasks/{task_id}","tag":"tasks","summary":"Task detail","kind":"page-read","files":["src/data/authoring-client.ts","src/data/client.ts","src/data/dataset-client.ts"]},
-    {"method":"GET","path":"/tasks/{task_id}/archive","tag":"tasks","summary":"Download an immutable task archive","kind":"file-or-stream","files":[]},
+    {"method":"GET","path":"/tasks/{task_id}/archive","tag":"tasks","summary":"Download an immutable task archive","kind":"file-or-stream","files":["src/data/dataset-client.ts"]},
     {"method":"POST","path":"/tasks/{task_id}/delete","tag":"tasks","summary":"Confirm Task Delete","kind":"write","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"POST","path":"/tasks/{task_id}/delete/preview","tag":"tasks","summary":"Preview Task Delete","kind":"page-read","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"GET","path":"/tasks/{task_id}/diagnostics","tag":"tasks","summary":"Measured diagnostics for one exact task version","kind":"page-read","files":["src/data/fork-comparison-client.ts"]},
