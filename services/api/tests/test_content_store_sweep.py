@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from ge_api import cli  # collection pays this import, not one test's call
 from ge_api.services.content_store_sweep import (
     SweepRefused,
     sweep_content_store,
@@ -279,7 +280,6 @@ async def test_cli_refuses_delete_without_writer_confirmation(
     monkeypatch, capsys
 ) -> None:
     """The destructive CLI refuses before connecting to any configured store."""
-    from ge_api import cli
 
     def unexpected_settings():
         """The refusal must happen before configuring a database or storage client."""
