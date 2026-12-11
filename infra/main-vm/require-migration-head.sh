@@ -23,8 +23,8 @@ schema() {
 }
 
 if [ "$sha" != "$current_main" ]; then
-  # GitHub can queue a run while later merges land (2026-10-19); without a newer
-  # migration on main it applies the same head, and a newer one is left to its own run.
+  # A release can name a commit main has moved past (ADR-0028); without a newer migration
+  # on main it applies the same head, and a newer one waits for a release that carries it.
   status="$("$retry_network" gh api "${repo}/compare/${sha}...${current_main}" --jq .status)"
   if [ "$status" != ahead ]; then
     echo "${sha} is not behind main (${current_main}): ${status}" >&2
@@ -33,7 +33,7 @@ if [ "$sha" != "$current_main" ]; then
   ours="$(schema "$sha")"
   mains="$(schema "$current_main")"
   if [ "$ours" != "$mains" ]; then
-    echo "main (${current_main}) has migrations ${sha} lacks; its own run applies them" >&2
+    echo "main (${current_main}) has migrations ${sha} lacks; release a commit that has them" >&2
     exit 1
   fi
   echo "main moved to ${current_main} with no migration since ${sha}; migrating ${sha}"

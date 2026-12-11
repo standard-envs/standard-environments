@@ -221,9 +221,8 @@ def test_aggregate_accepts_only_expected_outcomes(
 
 
 def test_tests_run_only_on_dispatch_and_main_pushes_mark_the_merge() -> None:
-    """Tests are paused to save Actions minutes; a push to main still concludes
-    CI with success, which build-images.yml chains on, and migrate-database.yml
-    follows Build images."""
+    """Tests are paused; a main push still concludes CI with success, which Build chains
+    on, and migrate-database.yml follows a published release instead (ADR-0028)."""
     config = workflow()
     triggers = config.get("on", config.get(True))
     assert set(triggers) == {"push", "workflow_dispatch"}
@@ -239,7 +238,7 @@ def test_tests_run_only_on_dispatch_and_main_pushes_mark_the_merge() -> None:
         (ROOT / ".github/workflows/migrate-database.yml").read_text()
     )
     assert migrate.get("on", migrate.get(True))["workflow_run"]["workflows"] == [
-        "Build images"
+        "Release"
     ]
 
 

@@ -53,7 +53,7 @@ The merge chain builds the image (`scripts/build_hosted_image.py zero`); for a l
 
 The client uses a memory-only Zero replica; a full reload is not an offline persistent-cache guarantee.
 
-A schema change reaches an existing pilot through the merge chain alone (publication, image and replica resync); see "Schema changes ship with the merge" in `infra/zero/README.md`. After editing `schema.ts` run `npm run publication` and commit `publication.json`.
+A schema change reaches an existing pilot through the release chain alone (publication, image and replica resync); see "Schema changes ship with the release" in `infra/zero/README.md`. After editing `schema.ts` run `npm run publication` and commit `publication.json`.
 
 ## Server authorization experiment
 

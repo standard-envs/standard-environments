@@ -50,9 +50,9 @@ flowchart TB
 - **One copy of everything on the request path.** `ge-dev-main` runs web, a single `uvicorn` process, the worker and the identity sync (`infra/main-vm/compose.yaml`).
 - **Temporal is one e2-standard-2 (8 GB)** with 512 history shards, storing its data in the app's Cloud SQL instance. On Oct 7, as a 2 GB e2-small, it stopped answering for about nine hours, and a user noticed before anything alerted (`okf/runbooks/temporal-host-outage-2026-10-07.md`). On Oct 29 it ran past its CPU share and no job started for about an hour, so it moved to the current size (`okf/runbooks/temporal-server.md`).
 - **Postgres 18 on Cloud SQL, `ZONAL`, 2 vCPU / 8 GB.** Backups and 7-day point-in-time recovery are on; there is no standby.
-- **Every release restarts API and web in place** (`compose pull`, then `compose up -d` in `infra/main-vm/ge-release.sh`), so requests likely fail for a few seconds on each merge.
+- **Every release restarts API and web in place** (`compose pull`, then `compose up -d` in `infra/main-vm/ge-release.sh`), so requests likely fail for a few seconds on each release.
 - **Terraform defines one alert**, Cloud SQL connections above 300. Nothing in it watches uptime, CPU or Temporal.
-- **No staging.** Every merge to `main` deploys straight to production.
+- **No staging.** Every release of a `main` commit deploys straight to production; a merge only builds its images (ADR-0028).
 
 **Update (2026-10-28, after this draft):** Cloud SQL is now 2 vCPU / 13 GB, and the 300-connection alert was replaced by a memory alert (above 90% for 10 minutes) after Cloud SQL killed Postgres for running out of memory near 200 connections. Memory, not the connection count, is the database's ceiling, so read the database-connections risk below against "Development sizing" in `okf/architectures/gcp-control-plane.md`. Log, uptime and lock-wait alerts have also been added since.
 

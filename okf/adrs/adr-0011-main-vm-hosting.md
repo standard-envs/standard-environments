@@ -1,7 +1,7 @@
 ---
 type: adr
-title: "ADR-0011: Production on One Main VM, Released on Every Merge Through a Bucket"
-description: "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; every merge builds its images, migrates, and releases through a bucket the VM polls."
+title: "ADR-0011: Production on One Main VM, Released Through a Bucket"
+description: "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; every merge builds its images, and a published release migrates and ships through a bucket the VM polls (ADR-0028)."
 resource: "infra/control-plane/dev/main_vm.tf"
 tags:
   - adr
@@ -23,6 +23,7 @@ sources:
   - ".github/workflows/build-images.yml"
   - ".github/workflows/migrate-database.yml"
   - ".github/workflows/deploy.yml"
+  - ".github/workflows/release.yml"
 verified:
   by: "claude/deploy-plugin-job"
   at: "2026-10-12T11:30:00Z"
@@ -38,15 +39,17 @@ depends_on:
   - "okf/adrs/adr-0010-invite-only-hosted-dev.md"
 ---
 
-# ADR-0011: Production on One Main VM, Released on Every Merge Through a Bucket
+# ADR-0011: Production on One Main VM, Released Through a Bucket
 
 ## Status
 
 Accepted. Supersedes decision 4 of [ADR-0010](adr-0010-invite-only-hosted-dev.md).
+Decision 6 is superseded by [ADR-0028](adr-0028-deploys-ship-on-a-release.md): a merge
+builds its images, and a published GitHub release migrates and deploys.
 
 ## Date
 
-2026-09-28; decision 6 amended 2026-09-29.
+2026-09-28; decision 6 amended 2026-09-29 and superseded 2026-12-10.
 
 ## Context
 
@@ -88,7 +91,8 @@ nightly window this ADR first set.
    delete, so a revoked secret leaves no copy.
 5. **The dataset orchestrator runs natively on beast**, which builds images, from a
    worktree pinned to the released commit.
-6. **Every merge builds, migrates and releases.** Build images makes the release images
+6. **Every merge builds, migrates and releases** (superseded by ADR-0028 on 2026-12-10:
+   a merge builds only, and a published release starts Migrate, then Deploy). Build images makes the release images
    (control-plane and web, plus plugin-run since 2026-10-11) and an immutable
    egress sidecar tagged by commit. It triggers Migrate database, which triggers
    Deploy. Deploy reuses the merge's images by digest and releases the commit
@@ -116,7 +120,8 @@ nightly window this ADR first set.
 - **Tailscale on the VM to reach Temporal.** Rejected: peering needs no auth key on the
   VM and keeps Temporal's frontend on private addresses.
 - **A nightly release window.** Built in PR 527 because beast lagged, then dropped by
-  the owner on 2026-09-29: every merge deploys. Batching later needs more than a
+  the owner on 2026-09-29: every merge deploys (until ADR-0028 batched them by
+  release on 2026-12-10). Batching later needs more than a
   `schedule:` line: Migrate's `pending` condition and the migrator's GCP trust policy
   admit only `workflow_dispatch` and `workflow_run`, so both must accept the schedule.
 - **Releases through instance metadata.** Rejected in PR 525's review: `setMetadata`
@@ -127,14 +132,15 @@ nightly window this ADR first set.
 
 - The laptop runs no worker or orchestrator against production; local development
   uses its own deployment name or database and the local Temporal dev server.
-- A migration reaches production with its merge and the code that needs it; that
-  release waits for the owner to approve the migration environment. A merge that lands
-  while the approval waits makes that run refuse only when it adds a migration, and the
-  next merge asks again. A rollback reuses an earlier release's recorded digests. Any release is
+- A migration reaches production with the code that needs it, in the release that
+  carries both (ADR-0028), with no approval step: the migration environment has only a
+  `main` branch policy. A merge that adds a migration while that release runs makes it
+  refuse, and a later release of a commit carrying that migration ships it. A rollback reuses an earlier release's recorded digests. Any release is
   refused across a different Alembic head, or while the newest migration run's outcome
   leaves the head unknown.
-- The chain runs only for merges pushed by the owner, since CI's actor carries through
-  each workflow_run and Migrate database admits only the owner's actor id.
+- The chain runs only for merges pushed and releases published by the owner, since the
+  triggering actor carries through each workflow_run and Migrate database admits only
+  the owner's actor id.
 - A release waits up to 30 s for the VM's next poll; overlapping releases are refused
   rather than one replacing the other.
 - The VM has no docker worker, so gates and image builds stay on local stacks and beast.

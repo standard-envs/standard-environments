@@ -787,7 +787,7 @@ guard. Standalone current Make invocations still execute the guard; only that
 gate invocation reuses its completion path.
 
 `contracts-terraform` first runs the pushed tree's own `scripts/terraform_roots.py check`, the
-check Deploy's `terraform` job runs after the merge ([main VM runbook](main-vm.md)), so a
+check Deploy's `terraform` job runs on a release ([main VM runbook](main-vm.md)), so a
 problem it finds, such as a file read the selection below cannot follow, fails the push instead
 of Deploy; Deploy still runs it too. The tree's own script, called by relative path, judges
 each tree by that tree's rules, never by a newer Makefile's. The target
@@ -949,7 +949,7 @@ The check runs the PR's code on the merger's machine, with no sandbox, which is 
 same trust as checking out the branch and running its tests. It refuses a PR from a
 fork (`isCrossRepository` in `gh pr view`) before fetching anything, so it runs only
 branches that collaborators of this private repository pushed here. The hook already
-ran that code on their machines, and the merge deploys it to production.
+ran that code on their machines, and the next release deploys it to production.
 
 After both tiers it asks `gh pr view` for the base branch again and fetches that
 branch once more. If the PR was retargeted or its branch moved during the check,

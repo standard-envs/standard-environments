@@ -65,11 +65,6 @@ def changed_since(since: str, head: str, *, cwd: Path = REPO_ROOT) -> list[str]:
     return out.splitlines()
 
 
-def should_deploy(since: str, head: str, *, cwd: Path = REPO_ROOT) -> bool:
-    """With no successful production deployment on record, everything is new."""
-    return pending_decision(since, head, cwd=cwd)[0]
-
-
 def pending_decision(
     since: str, head: str, *, cwd: Path = REPO_ROOT, retry: bool = False
 ) -> tuple[bool, str]:

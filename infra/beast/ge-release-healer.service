@@ -1,5 +1,5 @@
-# Beast's release healer (okf/runbooks/main-vm.md): dispatches Migrate once for a merge
-# whose chain a dropped GitHub event stalled; a user unit run from the release worktree.
+# Beast's release healer (okf/runbooks/main-vm.md): re-runs CI or Build images once for
+# main's tip when a dropped event or a failure stalled it; run from the release worktree.
 [Unit]
 Description=GE release healer
 After=network-online.target
@@ -7,7 +7,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=%h/ge-release
-# gh is logged in as the owner, the one actor Migrate's trust policy accepts.
+# gh is logged in as the owner, the one actor the chain admits.
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/ge-release/.venv/bin/python scripts/release_healer.py
 # A tick takes about 8 s; a hung gh call must not hold the oneshot past the next tick.

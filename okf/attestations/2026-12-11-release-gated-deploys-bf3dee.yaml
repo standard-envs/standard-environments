@@ -1,0 +1,271 @@
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:06.310490Z"
+  kind: reread
+  status: pass
+  method: "Read each decision against release.yml, migrate-database.yml (Release workflow_run trigger, pending if, on-main step), deploy.yml, release_healer.py and require-migration-head.sh; the WIF condition against infra/control-plane/dev/github_migrations.tf and the environment's main-only branch policy read through gh api. Deployment counts from the GitHub Deployments API (task main-vm-release, 2026-12-08 and 2026-12-09 UTC). No release has been published, so no workflow ran."
+  details: "New ADR: a merge builds images only; a published release runs Release, Migrate database and Deploy for the tag's commit."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:07.475055Z"
+  kind: reread
+  status: pass
+  method: "Read the Status, Date, decision 6, the batching alternative and the two release consequences against ADR-0028 and migrate-database.yml's triggers; the other decisions were not re-read."
+  details: "Title and description drop 'on every merge'; decision 6 is marked superseded by ADR-0028; consequences name releases and the publishing actor."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:08.559872Z"
+  kind: reread
+  status: pass
+  method: "Read the Automatic builds and releases table and paragraphs, the healer section, the pause and rollback paragraph, the mid-chain bullets, Tracing a release, the failure routing and the Zero and terraform lines that named a merge's release against release.yml, migrate-database.yml, deploy.yml, build-images.yml and release_healer.py; ran the documented gh run list command read-only. Sections not naming the merge chain were not re-read."
+  details: "A merge builds only; a release runs Release, Migrate, Deploy; how to cut one and trace it; the healer re-runs only CI or Build; an unbuilt release fails at the sidecar lookup."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:09.646341Z"
+  kind: reread
+  status: pass
+  method: "Read the Release sequence and Running and verifying passages against migrate-database.yml (trigger, commit step, on-main step), github_migrations.tf and require-migration-head.sh; the guard and recovery passages were not re-read."
+  details: "Title is Migrations on Release; Migrate follows Release on main and reads the commit from Release's title; the healer no longer dispatches Migrate."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:40.213086Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because live-events.md changed one sentence; searched its body for merge, Migrate, Deploy and release-chain wording and found none. Not otherwise re-read."
+  details: "No change."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:41.302528Z"
+  kind: reread
+  status: pass
+  method: "Searched the body for merge, Migrate, Deploy and release-chain wording; read the two sentences that said the root applies after or on every merge against deploy.yml's terraform job and ADR-0028. The rest of the note was not re-read."
+  details: "Deploy's terraform job applies the root on every release, not every merge, and the plugin-trigger resources apply with the release that carries them (ADR-0028)."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:44:28.137602Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because gcp-control-plane.md changed two sentences; searched both bodies for merge, Migrate, Deploy and release-chain wording and found none. Not otherwise re-read."
+  details: "No change."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:44:28.137602Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because gcp-control-plane.md changed two sentences; searched both bodies for merge, Migrate, Deploy and release-chain wording and found none. Not otherwise re-read."
+  details: "No change."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:04:02.520520Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for merge, ships with and deploy after zero-display-sync.md's schema-change sentence moved from merge to release; no hit describes how a change reaches production. Not reread in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:04:02.520520Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for merge, ships with and deploy after zero-display-sync.md's schema-change sentence moved from merge to release; no hit describes how a change reaches production. Not reread in full."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:11:35.974508Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: re-read ADR-0028 decision 4 and the consequences, main-vm.md's Automatic builds and releases paragraph, pause and rollback paragraph and Tracing a release, and the migrations runbook's release sequence, against migrate-database.yml after its on-main step was dropped (Code rule 14) and require-migration-head.sh's compare check. Earlier records that cite the on-main step describe the prior head. Not reread elsewhere."
+  details: "Migrate no longer checks the release commit is on main; a commit off main fails on its own (no Build, so no sidecar; a migration on it is refused as not behind main). A release published while paused is cut again after unpausing."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:11:35.974508Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: re-read ADR-0028 decision 4 and the consequences, main-vm.md's Automatic builds and releases paragraph, pause and rollback paragraph and Tracing a release, and the migrations runbook's release sequence, against migrate-database.yml after its on-main step was dropped (Code rule 14) and require-migration-head.sh's compare check. Earlier records that cite the on-main step describe the prior head. Not reread elsewhere."
+  details: "Migrate no longer checks the release commit is on main; a commit off main fails on its own (no Build, so no sidecar; a migration on it is refused as not behind main). A release published while paused is cut again after unpausing."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:11:35.974508Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: re-read ADR-0028 decision 4 and the consequences, main-vm.md's Automatic builds and releases paragraph, pause and rollback paragraph and Tracing a release, and the migrations runbook's release sequence, against migrate-database.yml after its on-main step was dropped (Code rule 14) and require-migration-head.sh's compare check. Earlier records that cite the on-main step describe the prior head. Not reread elsewhere."
+  details: "Migrate no longer checks the release commit is on main; a commit off main fails on its own (no Build, so no sidecar; a migration on it is refused as not behind main). A release published while paused is cut again after unpausing."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:22:22.244553Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: re-read ADR-0028 decisions 4-5 and consequences, main-vm.md's release paragraphs, the migrations runbook's healer and refusal sentences, and platform-gateway-cloud-run.md lines 84 and 112-118, against migrate-database.yml (guard now before Open the Deployment; pending requires workflow_run.event == 'release') and deploy.yml (terraform and gateway need only pending). Not reread elsewhere."
+  details: "A refused release records no failed migration run; Migrate starts only from a release-event Release run; an unbuilt or off-main commit's terraform and gateway jobs still apply its infrastructure; a displaced gateway apply is applied by a new release."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:22:22.244553Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: re-read ADR-0028 decisions 4-5 and consequences, main-vm.md's release paragraphs, the migrations runbook's healer and refusal sentences, and platform-gateway-cloud-run.md lines 84 and 112-118, against migrate-database.yml (guard now before Open the Deployment; pending requires workflow_run.event == 'release') and deploy.yml (terraform and gateway need only pending). Not reread elsewhere."
+  details: "A refused release records no failed migration run; Migrate starts only from a release-event Release run; an unbuilt or off-main commit's terraform and gateway jobs still apply its infrastructure; a displaced gateway apply is applied by a new release."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:22:22.244553Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: re-read ADR-0028 decisions 4-5 and consequences, main-vm.md's release paragraphs, the migrations runbook's healer and refusal sentences, and platform-gateway-cloud-run.md lines 84 and 112-118, against migrate-database.yml (guard now before Open the Deployment; pending requires workflow_run.event == 'release') and deploy.yml (terraform and gateway need only pending). Not reread elsewhere."
+  details: "A refused release records no failed migration run; Migrate starts only from a release-event Release run; an unbuilt or off-main commit's terraform and gateway jobs still apply its infrastructure; a displaced gateway apply is applied by a new release."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:22:22.244553Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: re-read ADR-0028 decisions 4-5 and consequences, main-vm.md's release paragraphs, the migrations runbook's healer and refusal sentences, and platform-gateway-cloud-run.md lines 84 and 112-118, against migrate-database.yml (guard now before Open the Deployment; pending requires workflow_run.event == 'release') and deploy.yml (terraform and gateway need only pending). Not reread elsewhere."
+  details: "A refused release records no failed migration run; Migrate starts only from a release-event Release run; an unbuilt or off-main commit's terraform and gateway jobs still apply its infrastructure; a displaced gateway apply is applied by a new release."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:37:07.980552Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0028 decision 5, main-vm.md's terraform-job conditions (line 368) and unbuilt-release paragraph, platform-gateway-cloud-run.md's run conditions (line 121-122), and pre-push-reviews.md line 773, against deploy.yml's terraform and gateway jobs (needs [pending, build]; run when build succeeded or skipped). Not reread elsewhere."
+  details: "Deploy's terraform and gateway jobs wait for build and apply nothing when it failed; an infra-only release skips build and still applies."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:37:07.980552Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0028 decision 5, main-vm.md's terraform-job conditions (line 368) and unbuilt-release paragraph, platform-gateway-cloud-run.md's run conditions (line 121-122), and pre-push-reviews.md line 773, against deploy.yml's terraform and gateway jobs (needs [pending, build]; run when build succeeded or skipped). Not reread elsewhere."
+  details: "Deploy's terraform and gateway jobs wait for build and apply nothing when it failed; an infra-only release skips build and still applies."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:37:07.980552Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0028 decision 5, main-vm.md's terraform-job conditions (line 368) and unbuilt-release paragraph, platform-gateway-cloud-run.md's run conditions (line 121-122), and pre-push-reviews.md line 773, against deploy.yml's terraform and gateway jobs (needs [pending, build]; run when build succeeded or skipped). Not reread elsewhere."
+  details: "Deploy's terraform and gateway jobs wait for build and apply nothing when it failed; an infra-only release skips build and still applies."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:37:07.980552Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0028 decision 5, main-vm.md's terraform-job conditions (line 368) and unbuilt-release paragraph, platform-gateway-cloud-run.md's run conditions (line 121-122), and pre-push-reviews.md line 773, against deploy.yml's terraform and gateway jobs (needs [pending, build]; run when build succeeded or skipped). Not reread elsewhere."
+  details: "Deploy's terraform and gateway jobs wait for build and apply nothing when it failed; an infra-only release skips build and still applies."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T05:12:09.885593Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 threads: re-read ADR-0028 decisions 4-5, alternatives and consequences; ADR-0011's migration consequence; main-vm.md's release paragraphs (lines 676-716), mid-chain refusal bullet and failure routing; the migrations runbook's release sequence and Deployment-order paragraph; against migrate-database.yml's new preflight step (compare SHA...main, runbook Build query), the guard-before-Deployment order, and the database-migration-dev environment's protection rules (branch policy only, read via gh api). Not reread elsewhere."
+  details: "An off-main or unbuilt release is refused at Migrate's preflight before any checkout; no migration approval step exists; the first guard's refusal records nothing."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T05:12:09.885593Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 threads: re-read ADR-0028 decisions 4-5, alternatives and consequences; ADR-0011's migration consequence; main-vm.md's release paragraphs (lines 676-716), mid-chain refusal bullet and failure routing; the migrations runbook's release sequence and Deployment-order paragraph; against migrate-database.yml's new preflight step (compare SHA...main, runbook Build query), the guard-before-Deployment order, and the database-migration-dev environment's protection rules (branch policy only, read via gh api). Not reread elsewhere."
+  details: "An off-main or unbuilt release is refused at Migrate's preflight before any checkout; no migration approval step exists; the first guard's refusal records nothing."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T05:12:09.885593Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 threads: re-read ADR-0028 decisions 4-5, alternatives and consequences; ADR-0011's migration consequence; main-vm.md's release paragraphs (lines 676-716), mid-chain refusal bullet and failure routing; the migrations runbook's release sequence and Deployment-order paragraph; against migrate-database.yml's new preflight step (compare SHA...main, runbook Build query), the guard-before-Deployment order, and the database-migration-dev environment's protection rules (branch policy only, read via gh api). Not reread elsewhere."
+  details: "An off-main or unbuilt release is refused at Migrate's preflight before any checkout; no migration approval step exists; the first guard's refusal records nothing."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T05:12:09.885593Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 threads: re-read ADR-0028 decisions 4-5, alternatives and consequences; ADR-0011's migration consequence; main-vm.md's release paragraphs (lines 676-716), mid-chain refusal bullet and failure routing; the migrations runbook's release sequence and Deployment-order paragraph; against migrate-database.yml's new preflight step (compare SHA...main, runbook Build query), the guard-before-Deployment order, and the database-migration-dev environment's protection rules (branch policy only, read via gh api). Not reread elsewhere."
+  details: "An off-main or unbuilt release is refused at Migrate's preflight before any checkout; no migration approval step exists; the first guard's refusal records nothing."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T05:32:17.342860Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 push gate: re-read ADR-0028 decision 4 and main-vm.md's release paragraph against migrate-database.yml's pending steps after moving the preflight behind the hosted checkout"
+  details: "The preflight runs after pending's hosted checkout of the workflow's main commit (for scripts/retry_network.sh) and before any self-hosted checkout; Release sets no timeout (Code rule 12: no recorded incident)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T05:32:17.342860Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 push gate: re-read ADR-0028 decision 4 and main-vm.md's release paragraph against migrate-database.yml's pending steps after moving the preflight behind the hosted checkout"
+  details: "The preflight runs after pending's hosted checkout of the workflow's main commit (for scripts/retry_network.sh) and before any self-hosted checkout; Release sets no timeout (Code rule 12: no recorded incident)."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T05:59:03.437664Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 infra-only threads: re-read ADR-0028 decision 4 and its consequence, and main-vm.md's release paragraph and built-commit query note, against migrate-database.yml's preflight and build-images.yml's pending decision"
+  details: "The preflight admits a skipped build job only when deploy_decide.py pending, from the last production release to the commit, prints deploy=false; a skip while images were needed is refused."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T05:59:03.437664Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 infra-only threads: re-read ADR-0028 decision 4 and its consequence, and main-vm.md's release paragraph and built-commit query note, against migrate-database.yml's preflight and build-images.yml's pending decision"
+  details: "The preflight admits a skipped build job only when deploy_decide.py pending, from the last production release to the commit, prints deploy=false; a skip while images were needed is refused."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T06:27:03.956558Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 tag-binding and history-cap threads: re-read ADR-0028 decisions 2 and 4 and consequences, and main-vm.md's release command and preflight paragraph, against release.yml's check and migrate-database.yml's by-commit Build lookup"
+  details: "Release refuses a target that is not a full SHA or differs from the tag's commit; the preflight finds Build images runs by head_sha across every page with no count limit."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T06:27:03.956558Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 tag-binding and history-cap threads: re-read ADR-0028 decisions 2 and 4 and consequences, and main-vm.md's release command and preflight paragraph, against release.yml's check and migrate-database.yml's by-commit Build lookup"
+  details: "Release refuses a target that is not a full SHA or differs from the tag's commit; the preflight finds Build images runs by head_sha across every page with no count limit."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T07:32:34.959142Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 retry thread: re-read ADR-0028 decision 4 and main-vm.md's infra-only paragraph against migrate-database.yml's preflight, deploy.yml's pending check and last-release.sh pending-args"
+  details: "Both workflows take deploy_decide.py pending's arguments from last-release.sh pending-args; after a failed production attempt --retry makes Deploy build, so a skipped build is refused."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T07:32:34.959142Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 retry thread: re-read ADR-0028 decision 4 and main-vm.md's infra-only paragraph against migrate-database.yml's preflight, deploy.yml's pending check and last-release.sh pending-args"
+  details: "Both workflows take deploy_decide.py pending's arguments from last-release.sh pending-args; after a failed production attempt --retry makes Deploy build, so a skipped build is refused."

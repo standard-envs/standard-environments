@@ -1,16 +1,15 @@
 name: Migrate database
-# Deploy reads the commit from this title's last word: CI's, carried by Build's title.
+# Deploy reads the commit from this title's last word: the release's, carried by its title.
 run-name: Migrate database ${{ github.event.workflow_run.display_title || github.sha }}
 
 on:
-  # A hand deploy from the Mac: the same decision as a merge's, and Deploy follows.
+  # A hand deploy from the Mac: the same decision as a release's, and Deploy follows.
   workflow_dispatch:
-  # Every merge, once its images are built: migrate main if it added a migration, then
-  # Deploy follows, so prod's code and schema move together.
+  # A published release (ADR-0028), not a merge: migrate its commit if needed, then Deploy.
+  # No branch filter: a release run's head_branch is its tag, and this run is on main.
   workflow_run:
-    workflows: [Build images]
+    workflows: [Release]
     types: [completed]
-    branches: [main]
 
 permissions:
   actions: read
@@ -19,13 +18,13 @@ permissions:
 
 jobs:
   pending:
-    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.DEPLOY_PAUSED != 'true'))
+    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'release' && vars.DEPLOY_PAUSED != 'true'))
     runs-on: ubuntu-latest
     outputs:
       migrate: ${{ steps.check.outputs.migrate }}
       commit: ${{ steps.commit.outputs.sha }}
     steps:
-      - name: Name the commit CI tested, from Build's title (a dispatch uses main)
+      - name: Name the release's commit, from Release's title (a dispatch uses main)
         id: commit
         env:
           EVENT: ${{ github.event_name }}
@@ -35,12 +34,60 @@ jobs:
           # Each run's own head_sha is main's tip when it starts, which anyone may move.
           sha="${GITHUB_SHA}"
           [ "$EVENT" = workflow_dispatch ] || sha="${TITLE##* }"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Build run names no commit: $TITLE" >&2; exit 1; }
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Release run names no commit: $TITLE" >&2; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Runs right after naming the commit and this hosted checkout of the workflow's main
+      # commit (the retry helper and deploy_decide.py, with full history), before any
+      # self-hosted checkout, so an off-main or unbuilt release migrates nothing, and
+      # Deploy, which needs this run's success, never reaches beast.
+      - name: Refuse a release of a commit off main or without a built image
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          # main's tip equals or descends from SHA only when the compare reads ahead or identical.
+          status="$(scripts/retry_network.sh gh api "repos/${repo}/compare/${SHA}...main" --jq .status)"
+          case "$status" in
+            ahead|identical) ;;
+            *) echo "${SHA} is not on main (${status}); release a main commit" >&2; exit 1 ;;
+          esac
+          # Every successful Build images run for SHA, by commit, so no history window: a
+          # run that admitted SHA ran with main at SHA, so its head_sha and title both name it.
+          ids="$(scripts/retry_network.sh gh api --paginate \
+            "repos/${repo}/actions/workflows/build-images.yml/runs?head_sha=${SHA}&branch=main&status=success&per_page=100" \
+            --jq ".workflow_runs[] | select(.display_title == \"Build images ${SHA}\") | .id")"
+          skipped=false
+          for id in $ids; do
+            built="$(scripts/retry_network.sh gh run view "$id" -R "$repo" --json jobs \
+              --jq '[.jobs[] | select(.name == "build") | .conclusion][0] // ""')"
+            case "$built" in
+              success) exit 0 ;;
+              skipped) skipped=true ;;
+            esac
+          done
+          # A skipped build job published no images, so it stands only when Deploy's own
+          # decision, read from the same arguments (the last release, and --retry after a
+          # failed attempt), builds nothing; otherwise Deploy would ask for missing images.
+          if "$skipped"; then
+            pending="$(infra/main-vm/last-release.sh pending-args)"
+            mapfile -t args <<<"$pending"
+            decision="$(python3 scripts/deploy_decide.py pending "${args[@]}" --head "$SHA")"
+            if [ "$decision" = deploy=false ]; then
+              echo "${SHA} needs no new images (${args[*]}); its skipped build stands"
+              exit 0
+            fi
+            echo "${SHA} skipped its build job, but Deploy would build it (${args[*]}); release a built commit" >&2
+            exit 1
+          fi
+          echo "${SHA} has no Build images run whose build job succeeded; release a built commit" >&2
+          exit 1
       - name: Decide whether main has a migration the last applied run has not seen
         id: check
         env:
@@ -140,6 +187,13 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      # Before the Deployment opens, so a refusal that never touched the database records no
+      # failed migration run, which would hold every later release and rollback.
+      - name: Require main's migrations and successful CI before setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
+
       # Record MIGRATION_SHA in production (no branch policy; matches deploy.yml's tasks).
       # Actions' own database-migration-dev Deployment stamps GITHUB_SHA (main's tip, STA-245).
       - name: Open the Deployment
@@ -154,11 +208,6 @@ jobs:
             | gh api "repos/${GITHUB_REPOSITORY}/deployments" --input - --jq .id)"
           echo "DEPLOYMENT_ID=$id" >> "$GITHUB_ENV"
           "$retry_network" gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
-
-      - name: Require main's migrations and successful CI before setup
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
 
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:

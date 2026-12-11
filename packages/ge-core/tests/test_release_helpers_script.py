@@ -1045,6 +1045,40 @@ def test_newest_sha_is_the_latest_release_attempts_even_when_it_failed(
     assert done.stdout.strip() == FAILED
 
 
+def test_pending_args_ask_for_a_retry_after_a_failed_attempt(
+    github: dict[str, str],
+) -> None:
+    """Deploy and Migrate's preflight both pass these to deploy_decide.py pending: a
+    failed newest attempt (a rollback can move the VM, then fail) is released again."""
+    done = _last(github, "pending-args")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == [f"--since={NEW}", "--retry"]
+
+
+def test_pending_args_read_only_the_last_release_after_a_success(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """Once the newest attempt succeeded (GitHub retired it), it is the last release
+    and no retry is asked for."""
+    _retire(tmp_path, 3)
+
+    done = _last(github, "pending-args")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == [f"--since={FAILED}"]
+
+
+def test_pending_args_name_no_release_when_none_is_on_record(tmp_path: Path) -> None:
+    env = _github(tmp_path)
+    _api(tmp_path, "repos/davidbzyk/general-environments/deployments", [])
+
+    done = _last(env, "pending-args")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == ["--since="]
+
+
 def test_a_runner_without_a_session_still_reaches_the_user_bus(
     beast: dict[str, object],
 ) -> None:

@@ -317,9 +317,12 @@ def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
         for step in job["steps"]
     }
 
-    assert job["needs"] == "pending"
+    # ADR-0028: after build, so an unbuilt release's failed build applies no gateway.
+    assert job["needs"] == ["pending", "build"]
     assert job["if"] == (
-        "github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'"
+        "!cancelled() && needs.pending.result == 'success'"
+        " && (needs.build.result == 'success' || needs.build.result == 'skipped')"
+        " && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'"
     )
     assert job["concurrency"] == {"group": "gateway-apply", "cancel-in-progress": False}
     assert "last-release.sh gateway-sha" in steps["decide"]["run"]

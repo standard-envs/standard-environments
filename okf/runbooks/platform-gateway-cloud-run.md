@@ -81,8 +81,8 @@ first. `-target` picks the resource, not the attribute: with its other inputs (s
 only when the plan's one change is the in-place `deletion_policy` update, then restore
 the inputs and apply the replacement.
 
-A merge that changes anything under `infra/litellm/`, or the worker retention file its
-`call_records.tf` reads, is applied by Deploy's `gateway` job (2026-11-30); before that no workflow applied this root, and the callbacks secret
+A release whose commit changes anything under `infra/litellm/`, or the worker retention file
+its `call_records.tf` reads, is applied by Deploy's `gateway` job (2026-11-30); before that no workflow applied this root, and the callbacks secret
 stayed at its 2026-11-11 version while main moved on. The job runs on beast with
 beast's own gcloud login and reads both provider keys from the state's secret
 versions (`scripts/gateway_provider_keys.sh`), masked in the run's log. The keys still
@@ -116,12 +116,12 @@ the last success is empty, as after a revert of the failed change; a merge older
 that attempt applies nothing, since the failure may have left the newer commit partly
 live, and one older than the last apply applies nothing either. A failed attempt's commit
 that git cannot place in the job's full-history checkout is off main, so the job retries the
-merge's commit; any other git error stops the decision. When an older merge's job replaces a newer one
-waiting in `gateway-apply`, beast's release healer dispatches the tip's chain once, so the tip
-is applied (`okf/runbooks/main-vm.md`). The job holds only
+merge's commit; any other git error stops the decision. When an older release's job replaces a newer one
+waiting in `gateway-apply`, nothing retries it: a new release of the newer commit applies it
+(ADR-0028, `okf/runbooks/main-vm.md`). The job holds only
 `contents: read` and `deployments: write` (no OIDC grant, since beast's own gcloud login
 applies), and only its three Deployment steps get the GitHub token. It does not run on a rollback
-dispatch or while `DEPLOY_PAUSED` is set. The catalog-sync jobs, the call-records bucket,
+dispatch, while `DEPLOY_PAUSED` is set, or when Deploy's `build` job failed (ADR-0028). The catalog-sync jobs, the call-records bucket,
 Pub/Sub and IAM are outside the target. After the targeted apply, and also when the guard
 found nothing to apply, the job plans the whole root again with
 `scripts/terraform_apply_root.sh --check`, as the `terraform` job checks its roots: a

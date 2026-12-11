@@ -1198,13 +1198,15 @@ def _job() -> dict:
 
 
 def test_the_job_applies_merges_only_one_at_a_time_and_pauses_with_deploy() -> None:
-    """The job runs one apply at a time, after pending, and pauses with Deploy."""
+    """The job runs one apply at a time, after build (a failed one applies nothing, a
+    skipped one still applies, ADR-0028), and pauses with Deploy."""
     job = _job()
 
-    assert job["needs"] == "pending"
-    assert (
-        job["if"]
-        == "github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'"
+    assert job["needs"] == ["pending", "build"]
+    assert job["if"] == (
+        "!cancelled() && needs.pending.result == 'success'"
+        " && (needs.build.result == 'success' || needs.build.result == 'skipped')"
+        " && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'"
     )
     assert job["concurrency"] == {
         "group": "terraform-apply",

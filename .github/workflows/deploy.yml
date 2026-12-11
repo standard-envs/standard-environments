@@ -3,8 +3,8 @@ name: Deploy
 run-name: Deploy ${{ github.event.workflow_run.display_title || inputs.release }}
 
 on:
-  # Migrate database finished for a merge or a dispatch, whether or not it migrated:
-  # release the commit it decided on (KTD9).
+  # Migrate database finished for a published release or a dispatch, whether or not it
+  # migrated: release the commit it decided on (KTD9; a merge alone deploys nothing, ADR-0028).
   workflow_run:
     workflows: [Migrate database]
     types: [completed]
@@ -25,10 +25,8 @@ permissions:
 
 jobs:
   pending:
-    # A Migrate dispatched while DEPLOY_PAUSED is the owner migrating during a pause
-    # (the laptop runs production until cutover), so Deploy stays paused as asked; only
-    # a merge's Migrate, which decided before a later pause, deploys through it. A Migrate
-    # paused before deciding skips `pending` and so concludes `skipped`, not `success`.
+    # A Migrate dispatched while paused is the owner migrating, so Deploy stays paused; a release's
+    # Migrate that decided before a later pause deploys through it, and one paused first is skipped.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success'
@@ -63,13 +61,12 @@ jobs:
           HEAD_SHA="${TITLE##* }"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Migrate run names no commit: $TITLE" >&2; exit 1; }
           echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          since="$(infra/main-vm/last-release.sh sha)"
-          # A failed attempt (a rollback can change the VM, then fail on beast) is retried.
-          retry=()
-          state="$(infra/main-vm/last-release.sh newest-state)"
-          [ -n "$state" ] && [ "$state" != success ] && retry=(--retry)
+          # The last release, and --retry after a failed attempt; Migrate's preflight reads
+          # the same arguments, so it admits a skipped build only when this builds nothing.
+          pending="$(infra/main-vm/last-release.sh pending-args)"
+          mapfile -t args <<<"$pending"
           uv run --no-project python scripts/deploy_decide.py pending \
-            --since "$since" --head "$HEAD_SHA" "${retry[@]}" >> "$GITHUB_OUTPUT"
+            "${args[@]}" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
   build:
     needs: pending
@@ -126,7 +123,7 @@ jobs:
     # such as ge-zero-instance, that the job writes.
     needs: [pending, build, terraform]
     # One release at a time. A waiting release is replaced by the next arrival, which may be
-    # an older merge; the release healer then releases the tip (okf/runbooks/main-vm.md).
+    # an older release; a new release of the newer commit ships it (okf/runbooks/main-vm.md).
     concurrency:
       group: production-deploy
       cancel-in-progress: false
@@ -160,10 +157,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # This queue does not keep merge order, so an older merge arriving after a newer
+      # This queue does not keep release order, so an older commit arriving after a newer
       # release is skipped, and while paused so is a code-only one (it could undo a rollback).
       - &skip-superseded
-        name: Skip a merge a newer release already carries
+        name: Skip a release a newer release already carries
         if: github.event_name == 'workflow_run'
         env:
           PAUSED: ${{ vars.DEPLOY_PAUSED }}
@@ -611,9 +608,9 @@ jobs:
   billing:
     needs: [pending, build]
     # Its own group, so a release in apply never holds it.
-    # Review note (STA-66), finding shown invalid: as in apply, an older merge can replace a newer
-    # one's waiting run and write its image; the release healer then releases the tip, whose apply
-    # repoints the job, and check-head holds both merges to one schema.
+    # Review note (STA-66), finding shown invalid: as in apply, an older release can replace a newer
+    # one's waiting run and write its image; a new release of the newer commit then repoints the
+    # job in its apply, and check-head holds both releases to one schema.
     concurrency:
       group: billing-job-image
       cancel-in-progress: false
@@ -635,11 +632,16 @@ jobs:
   # The LiteLLM gateway's mounted files (config, header filter, callbacks) and the revision
   # that mounts them, applied when infra/litellm/ changed since the last apply.
   gateway:
-    needs: pending
-    # A rollback re-releases images only; the gateway is applied only from merges.
-    if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
-    # An older merge's job can replace a newer one waiting here; the release healer then
-    # dispatches the tip's chain, since it counts the tip served only once this applies it.
+    # After build, so a release whose build failed (an unbuilt commit) applies nothing;
+    # an infra-only release skips build and still applies (ADR-0028).
+    needs: [pending, build]
+    # A rollback re-releases images only; the gateway is applied only from releases.
+    if: >-
+      !cancelled() && needs.pending.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
+    # An older release's job can replace a newer one waiting here; a new release of the
+    # newer commit then applies it.
     concurrency:
       group: gateway-apply
       cancel-in-progress: false
@@ -698,9 +700,9 @@ jobs:
             | tar -x -C "$RUNNER_TEMP/target"
           root="$(uv run --no-project python scripts/terraform_roots.py deploy --job gateway --one \
             --repo "$RUNNER_TEMP/target")"
-          # Review 2026-12-01 (CWE-74, a newline in the registry path adds BASH_ENV): only a
-          # merge to main writes that path, and the terraform job already checks out that merge
-          # and runs its own scripts on beast, so the path grants nothing a merge does not.
+          # Review 2026-12-01 (CWE-74, a newline in the registry path adds BASH_ENV): only the
+          # owner's release names that commit, and the terraform job already checks it out and
+          # runs its own scripts on beast, so the path grants nothing a release does not.
           echo "TF_ROOT=$RUNNER_TEMP/target/$root" >> "$GITHUB_ENV"
 
       # mise.toml states the Terraform pin once; the merge's own pin, since its archived
@@ -797,9 +799,13 @@ jobs:
   # Each root infra/terraform-roots.toml gives this job, in order: plan it whole, check the saved
   # plan (terraform_roots.py check-plan), apply it if not empty, and fail red if a fresh plan differs.
   terraform:
-    needs: pending
-    # A rollback re-releases images only; Terraform is applied only from merges.
-    if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
+    # After build, as gateway is: a failed build applies no root; a skipped one still does.
+    needs: [pending, build]
+    # A rollback re-releases images only; Terraform is applied only from releases.
+    if: >-
+      !cancelled() && needs.pending.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
     concurrency:
       group: terraform-apply
       cancel-in-progress: false
