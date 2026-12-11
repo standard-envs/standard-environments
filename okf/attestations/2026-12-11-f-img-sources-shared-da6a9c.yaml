@@ -1,14 +1,14 @@
 - note: "okf/architectures/per-task-image-builds.md"
   by: "agy/f-img-sources-shared"
-  at: "2026-12-11T03:01:44.401622Z"
+  at: "2026-12-11T03:13:25.758957Z"
   kind: reread
   status: pass
-  method: "Read lines 60-118 of okf/architectures/per-task-image-builds.md against image_sources._inspect_image_sources and task_layout.step_verifier_separate; ran test_image_sources.py and test_sandbox_image_budget.py; the rest of the note was not re-read."
-  details: "F-ge-image-sources-shared: _inspect_image_sources now includes tests/ only when Harbor uses it as a separate verifier (single-step step_verifier_separate, or multi-step separate pass without its own steps/<name>/tests definition)."
+  method: "Read lines 60-118 of okf/architectures/per-task-image-builds.md against image_sources.executed_build_roles, _inspect_image_sources, task_layout.step_verifier_separate, and sandbox._compose_pull_policies; ran test_image_sources.py, test_sandbox_image_budget.py, and test_sandbox_compose_budget.py; the rest of the note was not re-read."
+  details: "F-ge-image-sources-shared: image_sources.executed_build_roles includes tests/ only when Harbor uses it as a separate verifier (single-step step_verifier_separate, or multi-step separate pass without its own steps/<name>/tests definition), shared by _inspect_image_sources and sandbox._compose_pull_policies."
 - note: "okf/runbooks/dataset-image-readiness.md"
   by: "agy/f-img-sources-shared"
-  at: "2026-12-11T03:01:47.966001Z"
+  at: "2026-12-11T03:13:27.774649Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched okf/runbooks/dataset-image-readiness.md for tests/, shared, verifier, image_sources, on_demand, build_on_run and read lines 365-415; lines 383-386 already scope verifier rebuilds to separate verify passes; the rest of the note was not re-read."
-  details: "Dependency-only: image_sources._inspect_image_sources skips tests/ for shared verifiers and unused multi-step roles; runbook text unchanged."
+  method: "Dependency-only: searched okf/runbooks/dataset-image-readiness.md for tests/, shared, verifier, image_sources, on_demand, build_on_run, pull_policy, _compose_pull_policies and read lines 220-230, 365-415; lines 223 and 383-386 match executed_build_roles; the rest of the note was not re-read."
+  details: "Dependency-only: image_sources.executed_build_roles skips tests/ for shared verifiers and unused multi-step roles in _inspect_image_sources and sandbox._compose_pull_policies; runbook text unchanged."

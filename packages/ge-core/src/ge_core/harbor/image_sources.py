@@ -888,17 +888,20 @@ def executed_build_roles(
 ) -> list[tuple[str, dict[str, Any]]]:
     """Roles Harbor runs as build contexts: `environment`, `tests` when separate,
     and existing `steps/<name>/tests` folders."""
-    verifier = raw.get("verifier") or {}
+    verifier = raw.get("verifier")
+    verifier_map = verifier if isinstance(verifier, Mapping) else {}
     all_steps = step_verifier_roles(raw)
     # A step's verifier folder is a role only when it exists; else Harbor uses `tests/`.
     steps = [(role, c) for role, c in all_steps if (root / role).is_dir()]
     listed = raw.get("steps")
-    step_envs = {
-        f"steps/{step['name']}/tests": (step.get("verifier") or {}).get("environment")
-        or {}
-        for step in (listed if isinstance(listed, list) else ())
-        if isinstance(step, Mapping) and isinstance(step.get("name"), str)
-    }
+    step_envs: dict[str, Mapping[str, Any]] = {}
+    for step in listed if isinstance(listed, list) else ():
+        if not isinstance(step, Mapping) or not isinstance(step.get("name"), str):
+            continue
+        sv = step.get("verifier")
+        se = sv.get("environment") if isinstance(sv, Mapping) else None
+        if isinstance(se, Mapping):
+            step_envs[f"steps/{step['name']}/tests"] = se
     tests_needed = (
         any(
             not (
@@ -914,11 +917,17 @@ def executed_build_roles(
             for role, _ in all_steps
         )
         if listed
-        else step_verifier_separate(verifier, {})
+        else step_verifier_separate(verifier_map, {})
     )
+    env = raw.get("environment")
+    verifier_env = verifier_map.get("environment")
     return [
-        ("environment", raw.get("environment") or {}),
-        *([("tests", verifier.get("environment") or {})] if tests_needed else []),
+        ("environment", dict(env) if isinstance(env, Mapping) else {}),
+        *(
+            [("tests", dict(verifier_env) if isinstance(verifier_env, Mapping) else {})]
+            if tests_needed
+            else []
+        ),
         *steps,
     ]
 
