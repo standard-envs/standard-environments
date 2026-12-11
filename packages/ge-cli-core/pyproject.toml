@@ -4,6 +4,16 @@ version = "0.1.0"
 description = "The contracts the se CLI shares with the general-environments platform."
 readme = "README.md"
 requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Standard Environments" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+keywords = ["harbor", "evaluation", "tasks", "cli"]
 dependencies = [
     "packaging==26.3",
     "pathspec==1.1.1",
@@ -12,9 +22,18 @@ dependencies = [
     "regex==2026.7.19",
 ]
 
+[project.urls]
+Homepage = "https://standardenvs.com/"
+Documentation = "https://dev.standardenvs.com/docs/cli"
+Repository = "https://github.com/davidbzyk/general-environments"
+Issues = "https://github.com/davidbzyk/general-environments/issues"
+
 [build-system]
 requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "README.md", "LICENSE"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ge_cli_core"]
