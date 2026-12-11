@@ -221,6 +221,7 @@ def _observations(output: Path, key: bytes) -> list[dict[str, Any]]:
                     "relative_path": relative,
                     "identity": identity,
                     "hmac_sha256": _artifact_hmac(key, relative, identity, payload),
+                    "raw_sha256": hashlib.sha256(payload).hexdigest(),
                 }
             )
         rows.append(

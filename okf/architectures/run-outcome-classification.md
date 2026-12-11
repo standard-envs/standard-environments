@@ -1825,6 +1825,10 @@ What each lane stamps, and why the rule changed on 2026-10-06. GCP Batch earns
 `batch_attested` from `batch_evidence.inspect_batch_runs`. The Docker lane runs
 through `LocalHarborRunner`, and `host_attested` needs `run-binding.json`,
 `reference-envelope.json` and `end-observation.json` in the run's state folder.
+The END reader verifies each observed reward file's exact bytes against `raw_sha256`
+before JSON parsing, then checks the existing HMAC with reserved fields excluded.
+A missing or malformed digest gives `observation_failed`. A digest mismatch gives
+`artifact_hmac_mismatch`.
 No production code writes those files, only the test stager, so every platform
 trial on the Docker lane is stamped `invalid / verifier_isolation_unproven`.
 Until 2026-10-06 that stamp hid every such run from the benchmark's graded-runs

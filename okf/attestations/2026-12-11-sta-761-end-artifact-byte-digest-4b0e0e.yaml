@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-761"
+  at: "2026-12-11T03:27:45.130869Z"
+  kind: reread
+  status: pass
+  method: "Read the Docker-lane host attestation paragraph and the evidence controls row against evidence._artifact_mutation_reason and the worker reference stager. Other passages were not re-read."
+  details: "The END reader verifies exact reward bytes before decoding. Missing or malformed digests refuse the observation and mismatches keep the existing HMAC-class refusal."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-761"
+  at: "2026-12-11T03:27:45.130869Z"
+  kind: reread
+  status: pass
+  method: "Read the Docker-lane host attestation paragraph and the evidence controls row against evidence._artifact_mutation_reason and the worker reference stager. Other passages were not re-read."
+  details: "The END reader verifies exact reward bytes before decoding. Missing or malformed digests refuse the observation and mismatches keep the existing HMAC-class refusal."
