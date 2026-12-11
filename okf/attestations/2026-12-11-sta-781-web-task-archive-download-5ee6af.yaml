@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched each note for fetchTaskBundleUrl, taskArchiveUrl, bundle_url, presigned and Download task bundle; no matches. The notes were not otherwise read."
   details: "The client change replaces only the task archive URL helper; these notes do not describe that helper."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-781"
+  at: "2026-12-11T05:13:15.994011Z"
+  kind: reread
+  status: pass
+  method: "Read the REST inventory note against the generator, the regenerated archive row and dataset-client.ts; the archive endpoint appears in openapi.json."
+  details: "The task archive row now lists dataset-client.ts as its web caller."
