@@ -154,6 +154,7 @@ export const CARDS: Card[] = [
   { sector: "time", id: "t-frontier", wide: true, scope: true, info: "time_frontier", title: "Reward against waiting time",
     build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median task wall time (log)" }) },
   { sector: "time", id: "t-spread", scope: true, info: "wall_seconds", title: "Wall time per trial",
+    detail: () => "Each bar is the median task wall time across tasks; hover a bar for the quartiles and the fastest and slowest tasks.",
     upright: (v, c, fit) => spread(v, "wall_seconds", c.scope, fit) },
   { sector: "time", id: "t-split", scope: true, info: "time_split", title: "Where the time goes",
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },

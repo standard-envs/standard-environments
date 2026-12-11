@@ -1415,7 +1415,8 @@ it("builds all six ranking cards as upright linear-from-0 bar charts with fitted
 
 it("draws wall time per trial as upright median bars with quartile spread in the tooltip", () => {
   const v = patched({});
-  const card = CARDS.find((c) => c.id === "t-spread") as { upright?: (v: View, c: { scope: string; metric: string; tau: string }, fit: typeof wide) => { opt: Option } };
+  const card = CARDS.find((c) => c.id === "t-spread") as { detail?: (v: View, metric: string, tau: string) => string | undefined; upright?: (v: View, c: { scope: string; metric: string; tau: string }, fit: typeof wide) => { opt: Option } };
+  expect(card.detail?.(v, "wall_seconds", "0.5")).toMatch(/median.*quartiles.*fastest and slowest/i);
   const built = card.upright!(v, { scope: "all", metric: "wall_seconds", tau: "0.5" }, wide);
   const [series] = built.opt.series as { type: string; data: { cfg: string; value: number }[] }[];
   expect(series.type).toBe("bar");
@@ -1426,6 +1427,16 @@ it("draws wall time per trial as upright median bars with quartile spread in the
   expect(tip).toContain("Upper quartile");
   expect(tip).toContain("Lower quartile");
   expect(tip).toContain("Lowest task");
+});
+
+it("keeps one-decimal compact minutes (1.5m) for 90s at a 40 px slot instead of rounding up to 2m", () => {
+  const [a] = stored.configurations;
+  const v = patched({});
+  const narrow = (n: number, chars: number[]) => rowFit(n, 40 * n + 16, { ringed: false, chars });
+  const built = ranked(v, [{ config: a.key, value: 90 }], "wall_seconds", { unit: "seconds", upright: narrow });
+  const [series] = built.opt.series as { label: { formatter: (p: { value: number }) => string } }[];
+  expect(series.label.formatter({ value: 90 })).toBe("1.5m");
+  expect(series.label.formatter({ value: 120 })).toBe("2m");
 });
 
 it("keeps every card free of card-face sub and why captions (UI rule 2)", () => {

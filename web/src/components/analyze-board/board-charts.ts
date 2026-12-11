@@ -146,8 +146,8 @@ function uprightLabels(unit: string, value: number): string[] {
   if (unit === "fraction" || unit === "reward") return [fmt(unit, value), value.toFixed(2), value.toFixed(1)];
   if (unit === "percent") return [fmt(unit, value), `${Math.round(value * 100)}%`];
   if (unit === "seconds") {
-    if (value >= 5400) return [fmt(unit, value), `${Math.round(value / 3600)}h`];
-    if (value >= 90) return [fmt(unit, value), `${Math.round(value / 60)}m`];
+    if (value >= 5400) return [fmt(unit, value), `${Number((value / 3600).toFixed(1))}h`, `${Math.round(value / 3600)}h`];
+    if (value >= 90) return [fmt(unit, value), `${Number((value / 60).toFixed(1))}m`, `${Math.round(value / 60)}m`];
     return [fmt(unit, value), `${Math.round(value)}s`];
   }
   if (unit === "tokens_per_second") return [fmt(unit, value), `${Math.round(value)}/s`, `${Math.round(value)}`];
