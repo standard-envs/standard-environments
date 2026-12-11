@@ -704,6 +704,17 @@ def test_mcp_catalog_guide_explains_the_cli_push_and_pull():
     assert "okf/architectures/mcp-catalog.md" in guide["source_refs"]
 
 
+def test_harnesses_guide_checks_pull_manifest_before_initializing():
+    """Catalog and private-version pulls get instructions matching their manifests."""
+    text = _section("harnesses", "harnesses-my-harnesses")
+    assert "Private-version pulls contain [harness] metadata" in text
+    assert "Catalog source pulls may lack [harness]" in text
+    assert (
+        "run se harness init [folder] --no-adapter only if the table is absent" in text
+    )
+    assert "If it is present, skip init and edit it directly" in text
+
+
 def test_plugins_guide_says_how_skill_refinement_is_reached():
     """Switch defaults match plugin_launch, and the controls named exist in the UI."""
     root = plugins_root()
