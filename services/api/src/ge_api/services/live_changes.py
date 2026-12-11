@@ -80,6 +80,7 @@ LIVE_KINDS: dict[
     "user": "self",
     "user_runs": "self",
     "credentials": "self",
+    "gateway_calls": "self",
     "endpoints": "self",
     "listings": "self",
     "repo_imports": "self",

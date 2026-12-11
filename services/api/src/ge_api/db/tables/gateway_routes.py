@@ -448,6 +448,12 @@ class GatewayCallRecord(Base):
             "started_at",
             postgresql_where=sa.text("se_key_prefix IS NOT NULL"),
         ),
+        sa.Index(
+            "ix_gateway_call_records_user_created_object",
+            "user_id",
+            "created_at",
+            "object_name",
+        ),
     )
 
     #: The object under `users/<user>/sessions/<session>/` in the call-records bucket.

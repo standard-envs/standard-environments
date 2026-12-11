@@ -17,6 +17,7 @@ sources:
   - resource: "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - resource: "services/api/migrations/versions/20261127_live_lane_readiness.py"
   - resource: "services/api/migrations/versions/20261202_credential_display_health.py"
+  - resource: "services/api/migrations/versions/20261211_gateway_call_records_live.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
@@ -556,6 +557,7 @@ writes send neither subject.
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
 | `credentials`, `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages; `useRepoImports` subscribes to `repo_imports` only on REST fallback while Zero streams live progress (`okf/architectures/zero-display-sync.md`); since 2026-11-21 no web page subscribes to `skill2env`, which the API still sends |
+| `gateway_calls` | user id | that user alone (`self` kind, no admin bypass; STA-774 / ADR-0029): statement-level `AFTER INSERT`, `AFTER UPDATE` and `AFTER DELETE` triggers on `gateway_call_records` (`20261211_gateway_call_records_live`) send `gateway_calls:<user_id>` once per affected owner per statement so live tailing clients re-read `GET /settings/gateway-calls/records` without polling |
 | `trace_folders` | user id | that user: a trace folder of theirs created, renamed, deleted, shared to them or unshared from them (2026-12-04, STA-284), queued with `trace_folder` by `notify_trace_folder` for the owner and every sharee |
 | `scores` | none | any signed-in viewer: the score drain finishing |
 | `lane_readiness` | none | any signed-in viewer: this deployment's runner policy selection or stored readiness result changed |

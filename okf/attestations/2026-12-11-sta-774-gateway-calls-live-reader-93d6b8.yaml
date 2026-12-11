@@ -1,0 +1,98 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:00.066093Z"
+  kind: reread
+  status: pass
+  method: "Read the Gateway call records, Reading records, and LIVE_KINDS sections against services/api/src/ge_api/services/gateway_calls.py, routers/gateway_calls.py, services/live_changes.py, and migrations/versions/20261211_gateway_call_records_live.py; other unrelated sections were not re-read."
+  details: "Added owner-scoped GET /settings/gateway-calls/records and /sessions, concurrent (user_id, created_at, object_name) index, statement-level ge_live_changes triggers, LIVE_KINDS gateway_calls:self, and ADR-0029."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:00.066093Z"
+  kind: reread
+  status: pass
+  method: "Read the Gateway call records, Reading records, and LIVE_KINDS sections against services/api/src/ge_api/services/gateway_calls.py, routers/gateway_calls.py, services/live_changes.py, and migrations/versions/20261211_gateway_call_records_live.py; other unrelated sections were not re-read."
+  details: "Added owner-scoped GET /settings/gateway-calls/records and /sessions, concurrent (user_id, created_at, object_name) index, statement-level ge_live_changes triggers, LIVE_KINDS gateway_calls:self, and ADR-0029."
+- note: "okf/adrs/adr-0029-cli-live-gateway-tracing.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:00.066093Z"
+  kind: reread
+  status: pass
+  method: "Read the Gateway call records, Reading records, and LIVE_KINDS sections against services/api/src/ge_api/services/gateway_calls.py, routers/gateway_calls.py, services/live_changes.py, and migrations/versions/20261211_gateway_call_records_live.py; other unrelated sections were not re-read."
+  details: "Added owner-scoped GET /settings/gateway-calls/records and /sessions, concurrent (user_id, created_at, object_name) index, statement-level ge_live_changes triggers, LIVE_KINDS gateway_calls:self, and ADR-0029."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:02.196373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten dependency notes for gateway_call, gateway-calls, and GatewayCall (0 matches); none describe gateway_call_records reads or live wakes; the rest of those notes were not read."
+  details: "Dependency-only impact from adding new gateway-calls OpenAPI operations, schemas, GatewayCallRecord index, and live-events row."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:02.196373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten dependency notes for gateway_call, gateway-calls, and GatewayCall (0 matches); none describe gateway_call_records reads or live wakes; the rest of those notes were not read."
+  details: "Dependency-only impact from adding new gateway-calls OpenAPI operations, schemas, GatewayCallRecord index, and live-events row."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:02.196373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten dependency notes for gateway_call, gateway-calls, and GatewayCall (0 matches); none describe gateway_call_records reads or live wakes; the rest of those notes were not read."
+  details: "Dependency-only impact from adding new gateway-calls OpenAPI operations, schemas, GatewayCallRecord index, and live-events row."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:02.196373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten dependency notes for gateway_call, gateway-calls, and GatewayCall (0 matches); none describe gateway_call_records reads or live wakes; the rest of those notes were not read."
+  details: "Dependency-only impact from adding new gateway-calls OpenAPI operations, schemas, GatewayCallRecord index, and live-events row."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:02.196373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten dependency notes for gateway_call, gateway-calls, and GatewayCall (0 matches); none describe gateway_call_records reads or live wakes; the rest of those notes were not read."
+  details: "Dependency-only impact from adding new gateway-calls OpenAPI operations, schemas, GatewayCallRecord index, and live-events row."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:02.196373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten dependency notes for gateway_call, gateway-calls, and GatewayCall (0 matches); none describe gateway_call_records reads or live wakes; the rest of those notes were not read."
+  details: "Dependency-only impact from adding new gateway-calls OpenAPI operations, schemas, GatewayCallRecord index, and live-events row."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:02.196373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten dependency notes for gateway_call, gateway-calls, and GatewayCall (0 matches); none describe gateway_call_records reads or live wakes; the rest of those notes were not read."
+  details: "Dependency-only impact from adding new gateway-calls OpenAPI operations, schemas, GatewayCallRecord index, and live-events row."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:02.196373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten dependency notes for gateway_call, gateway-calls, and GatewayCall (0 matches); none describe gateway_call_records reads or live wakes; the rest of those notes were not read."
+  details: "Dependency-only impact from adding new gateway-calls OpenAPI operations, schemas, GatewayCallRecord index, and live-events row."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:02.196373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten dependency notes for gateway_call, gateway-calls, and GatewayCall (0 matches); none describe gateway_call_records reads or live wakes; the rest of those notes were not read."
+  details: "Dependency-only impact from adding new gateway-calls OpenAPI operations, schemas, GatewayCallRecord index, and live-events row."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:02.196373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten dependency notes for gateway_call, gateway-calls, and GatewayCall (0 matches); none describe gateway_call_records reads or live wakes; the rest of those notes were not read."
+  details: "Dependency-only impact from adding new gateway-calls OpenAPI operations, schemas, GatewayCallRecord index, and live-events row."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-774-gateway-calls-live-reader"
+  at: "2026-12-11T04:14:04.350223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/docs-authoring.md for gateway_call and gateway-calls (0 matches) and settings-api-keys (4 matches at lines 69, 307, 319, 328 covering tab position, Call models, and ?docs=settings-api-keys, none affected by adding a Call records paragraph); the rest of the note was not read."
+  details: "Dependency-only impact from adding one paragraph to docs_seed/settings-api-keys.json."

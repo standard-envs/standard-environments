@@ -58,6 +58,7 @@ from ge_api.routers import (
     docs,
     draft_deletion,
     forks,
+    gateway_calls,
     github_repo_webhook,
     harbor_checks,
     harnesses,
@@ -838,6 +839,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(review.router)
     app.include_router(catalog.router)
     app.include_router(settings_router.router)
+    app.include_router(gateway_calls.router)
     app.include_router(endpoints_router.router)
     app.include_router(studio_control_router.router)
     app.include_router(relay_plugin_router.router)
