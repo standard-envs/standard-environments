@@ -412,12 +412,19 @@ export function useZeroDatasetFacetCounts(
   return Array.isArray(result) ? result[0] : result;
 }
 
-/** Read, per search word, the current publications whose stored word set holds it; pending until every word answers. */
+/** The most words one search asks Zero for. zero-cache posts every query it has not yet transformed in one
+ * request (`transform-query.ts`), and the transform endpoint takes at most 100 queries a request
+ * (`services/zero/src/handler.ts`), so one view per word must leave room for the app's other reads: the web app
+ * names 75 distinct Zero queries, and 20 words with all 75 stays under 100. A longer search goes to REST. */
+export const ZERO_SEARCH_WORDS = 20;
+
+/** Read, per search word, the current publications whose stored word set holds it; pending until every word answers.
+ * Off (undefined) past `ZERO_SEARCH_WORDS` words, so the caller reads the search from REST. */
 export function useZeroDatasetSearchWords(
   words: readonly string[],
   enabled: boolean,
 ): ReadonlyMap<string, ReadonlySet<string>> | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  const id = words.length > 0 ? JSON.stringify(words) : undefined;
+  const id = words.length > 0 && words.length <= ZERO_SEARCH_WORDS ? JSON.stringify(words) : undefined;
   const result = useZeroRows<ReadonlyMap<string, ReadonlySet<string>>>(
     id,
     openDatasetSearchWords,
