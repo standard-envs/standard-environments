@@ -649,7 +649,10 @@ async def test_encoded_path_confusion_is_rejected(path: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("marker", ["%3f", "%3F", "%23"])
-async def test_encoded_url_delimiters_are_not_forwarded(marker: str) -> None:
+@pytest.mark.parametrize("prefix", ["", "/k/demo"])
+async def test_encoded_url_delimiters_are_not_forwarded(
+    marker: str, prefix: str
+) -> None:
     """Reject decoded URL delimiters before constructing an upstream URL."""
     contacted = False
 
@@ -668,13 +671,16 @@ async def test_encoded_url_delimiters_are_not_forwarded(marker: str) -> None:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://runtime"
     ) as client:
-        response = await client.get(f"/v1/models/vendor{marker}model")
+        response = await client.get(
+            f"{prefix}/v1/models/vendor{marker}model", headers=_bearer()
+        )
     assert response.status_code == 404
     assert not contacted
 
 
 @pytest.mark.asyncio
-async def test_encoded_vendor_separator_keeps_model_lookup_working() -> None:
+@pytest.mark.parametrize("prefix", ["", "/k/demo"])
+async def test_encoded_vendor_separator_keeps_model_lookup_working(prefix: str) -> None:
     """An OpenAI SDK model lookup may encode the slash in a model ID."""
     seen: list[str] = []
 
@@ -692,7 +698,9 @@ async def test_encoded_vendor_separator_keeps_model_lookup_working() -> None:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://runtime"
     ) as client:
-        response = await client.get("/v1/models/vendor%2Fmodel")
+        response = await client.get(
+            f"{prefix}/v1/models/vendor%2Fmodel", headers=_bearer()
+        )
     assert response.status_code == 200
     assert seen == ["/v1/models/vendor/model"]
 
