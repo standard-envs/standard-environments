@@ -383,6 +383,63 @@ def test_an_empty_zero_tail_uses_the_server_date(login, monkeypatch) -> None:  #
     assert script.seen[3].url.params["created_after"] == "2026-12-11T00:00:30Z"
 
 
+def test_a_zero_tail_follows_the_overlap_cursor(login, monkeypatch) -> None:  # noqa: F811
+    """`--tail 0` remembers every overlap page, so the second page does not reprint."""
+    first = _record("old", "2026-12-11T00:00:31Z")
+    second = _record("older", "2026-12-11T00:00:39Z")
+    later = _record("c2", "2026-12-11T00:01:30Z")
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
+    script = _Script(
+        [
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+                headers={"date": "Fri, 11 Dec 2026 00:00:40 GMT"},
+            ),
+            _page(first, cursor="more"),
+            _page(second),
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(first, second, later),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=0))
+    lines = [next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert [line["call_id"] for line in lines] == ["c2"]
+    assert script.seen[2].url.params["cursor"] == "more"
+
+
+def test_a_failed_overlap_page_keeps_the_seen_set_empty(login, monkeypatch) -> None:  # noqa: F811
+    """A 503 on a later overlap page stores nothing from the page before it."""
+    first = _record("old", "2026-12-11T00:00:31Z")
+    waits: list[float] = []
+    monkeypatch.setattr(_gateway_trace.time, "sleep", waits.append)
+    script = _Script(
+        [
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+                headers={"date": "Fri, 11 Dec 2026 00:00:40 GMT"},
+            ),
+            _page(first, cursor="more"),
+            httpx.Response(503),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=0))
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert waits[0] == 2.0
+    records = [seen for seen in script.seen if seen.url.path.endswith("/records")]
+    assert len(records) == 2
+
+
 def test_an_empty_zero_tail_without_a_date_sends_no_bound(login, monkeypatch) -> None:  # noqa: F811
     """`--tail 0` with no Date header leaves the next wake unbounded."""
     later = _record("c2", "2026-12-11T00:01:30Z")
@@ -913,6 +970,21 @@ def test_ls_sends_filters_and_one_page(login, monkeypatch) -> None:  # noqa: F81
     assert first["limit"] == "1"
     assert "started_after" in first
     assert len(script.seen) == 1
+
+
+def test_a_fractional_since_keeps_its_microseconds(login, monkeypatch) -> None:  # noqa: F811
+    """`--since` with a fraction of a second is sent whole, not floored."""
+    script = _Script([_page()])
+    mock_platform(monkeypatch, script)
+
+    result = runner.invoke(
+        app, ["trace", "ls", "--since", "2026-12-11T00:00:40.400000Z"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert (
+        script.seen[0].url.params["started_after"] == "2026-12-11T00:00:40.400000+00:00"
+    )
 
 
 def test_sessions_lists_groups(login, monkeypatch) -> None:  # noqa: F811

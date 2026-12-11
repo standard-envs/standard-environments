@@ -106,7 +106,7 @@ class Filters:
             "saved_key": self.saved_key,
             "model": self.model,
             "status": self.status,
-            "started_after": _stamp(self.since) if self.since else None,
+            "started_after": self.since.isoformat() if self.since else None,
         }
         query = {name: value for name, value in values.items() if value is not None}
         query.update(extra)
@@ -410,18 +410,22 @@ def _remember(
     anchor: datetime,
 ) -> None:
     """Record the Date overlap. A row newer than *anchor* still prints."""
-    page = fetch_records(
-        login,
-        client,
-        filters,
-        order="asc",
-        created_after=_stamp(anchor - _OVERLAP),
-    )
-    for row in page["items"]:
-        created = _instant(row["created_at"])
-        if created > anchor:
-            continue
-        window.seen[row["call_id"]] = created
+    held: dict[str, datetime] = {}
+    cursor = ""
+    while True:
+        extra = {"order": "asc", "created_after": _stamp(anchor - _OVERLAP)}
+        if cursor:
+            extra["cursor"] = cursor
+        page = fetch_records(login, client, filters, **extra)
+        for row in page["items"]:
+            created = _instant(row["created_at"])
+            if created > anchor:
+                continue
+            held[row["call_id"]] = created
+        cursor = page.get("next_cursor") or ""
+        if not cursor:
+            window.seen.update(held)
+            return
 
 
 def _remember_older(
@@ -437,10 +441,11 @@ def _remember_older(
     """Record rows older than the tail. The cursor is already past them."""
     # Floor to the second the wake asks for, so that whole second stays held.
     bound = (anchor - _OVERLAP).replace(microsecond=0)
+    held: dict[str, datetime] = {}
     for row in extra:
         created = _instant(row["created_at"])
         if created >= bound and row["call_id"] not in shown:
-            window.seen[row["call_id"]] = created
+            held[row["call_id"]] = created
     while cursor:
         page = fetch_records(login, client, filters, cursor=cursor, order="desc")
         stopped = False
@@ -450,8 +455,9 @@ def _remember_older(
                 stopped = True
                 continue
             if row["call_id"] not in shown:
-                window.seen[row["call_id"]] = created
+                held[row["call_id"]] = created
         cursor = "" if stopped else page.get("next_cursor") or ""
+    window.seen.update(held)
 
 
 def _wake(

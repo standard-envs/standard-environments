@@ -1089,7 +1089,7 @@ def trace_ls(
             typer.echo(f"next cursor: {cursor_next}", err=True)
             if since and _gateway_trace._DURATION.match(since) and filters.since:
                 typer.echo(
-                    f"next page: --since {_gateway_trace._stamp(filters.since)}",
+                    f"next page: --since {filters.since.isoformat()}",
                     err=True,
                 )
 
