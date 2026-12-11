@@ -479,7 +479,7 @@ def test_seen_drops_ids_older_than_the_overlap() -> None:
 
 
 def test_a_full_tail_stays_out_of_the_next_wake(login, monkeypatch) -> None:  # noqa: F811
-    """A truncated tail remembers the overlap once, ascending, and skips those ids."""
+    """A truncated tail walks older rows from its cursor, and the wake skips them."""
     older = _record("old", "2026-12-11T00:00:39Z")
     newest = _record("new", "2026-12-11T00:00:40Z")
     monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
@@ -504,14 +504,14 @@ def test_a_full_tail_stays_out_of_the_next_wake(login, monkeypatch) -> None:  # 
 
     assert [line["call_id"] for line in lines] == ["new"]
     overlap = script.seen[2]
-    assert overlap.url.params["order"] == "asc"
-    assert overlap.url.params["created_after"] == "2026-12-11T00:00:30Z"
-    assert "cursor" not in overlap.url.params
+    assert overlap.url.params["order"] == "desc"
+    assert overlap.url.params["cursor"] == "older"
 
 
 def test_a_newer_row_on_the_overlap_page_is_printed(login, monkeypatch) -> None:  # noqa: F811
-    """A call newer than the tail, returned by the overlap page, still prints."""
+    """A call at 00:00:41 after a 00:00:40 tail is not on the older walk, and prints."""
     newest = _record("new", "2026-12-11T00:00:40Z")
+    older = _record("old", "2026-12-11T00:00:39Z")
     arrived = _record("arrived", "2026-12-11T00:00:41Z")
     monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
     script = _Script(
@@ -521,7 +521,7 @@ def test_a_newer_row_on_the_overlap_page_is_printed(login, monkeypatch) -> None:
                 f'data: ["gateway_calls:{USER}"]\n\n'
             ),
             _page(newest, cursor="older"),
-            _page(newest, arrived),
+            _page(older),
             _page(arrived),
             httpx.Response(401),
         ]
@@ -641,6 +641,35 @@ def test_snapshot_reads_one_page(login, monkeypatch) -> None:  # noqa: F811
     assert len(records) == 1
     assert records[0].url.params["limit"] == "7"
     assert records[0].url.params["order"] == "desc"
+
+
+def test_a_trimmed_tail_row_stays_out_of_the_wake(login, monkeypatch) -> None:  # noqa: F811
+    """A short page's extra rows are remembered, so the wake skips them."""
+    newest = _record("new", "2026-12-11T00:00:40Z")
+    middle = _record("mid", "2026-12-11T00:00:39Z")
+    kept = _record("kept", "2026-12-11T00:00:38Z")
+    trimmed = _record("trim", "2026-12-11T00:00:37Z")
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
+    script = _Script(
+        [
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'
+                f'data: ["gateway_calls:{USER}"]\n\n'
+            ),
+            _page(newest, middle, cursor="older"),
+            _page(kept, trimmed),
+            _page(trimmed),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=3))
+    lines = [next(found), next(found), next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert [line["call_id"] for line in lines] == ["kept", "mid", "new"]
 
 
 def test_a_follow_up_page_asks_only_for_the_rest(login, monkeypatch) -> None:  # noqa: F811

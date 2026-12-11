@@ -372,19 +372,19 @@ def _snapshot(
             _remember(login, client, filters, window, window.watermark)
         window.snapshotted = True
         return
-    rows, cursor = _tail_rows(login, client, filters)
-    if rows and cursor:
+    rows, overflow, cursor = _tail_rows(login, client, filters)
+    if rows and (cursor or overflow):
+        newest = max(_instant(row["created_at"]) for row in rows)
         shown = {row["call_id"] for row in rows}
-        oldest = min(_instant(row["created_at"]) for row in rows)
-        _remember(login, client, filters, window, oldest, shown)
+        _remember_older(login, client, filters, window, newest, cursor, overflow, shown)
     window.snapshotted = True
     yield from window.take(rows, anchor=True)
 
 
 def _tail_rows(
     login: Login, client: httpx.Client, filters: Filters
-) -> tuple[list[dict], str]:
-    """Newest rows until `--tail` is full. A short page follows its cursor."""
+) -> tuple[list[dict], list[dict], str]:
+    """Newest rows until `--tail` is full, plus any the last page had left over."""
     page = page_records(login, client, filters)
     rows = list(page["items"])
     cursor = page.get("next_cursor") or ""
@@ -399,7 +399,7 @@ def _tail_rows(
         )
         rows.extend(page["items"])
         cursor = page.get("next_cursor") or ""
-    return rows[: filters.tail], cursor
+    return rows[: filters.tail], rows[filters.tail :], cursor
 
 
 def _remember(
@@ -408,9 +408,8 @@ def _remember(
     filters: Filters,
     window: _Window,
     anchor: datetime,
-    shown: set[str] | None = None,
 ) -> None:
-    """Record one overlap page in `seen`. Ids in *shown* stay free to print."""
+    """Record the Date overlap. A row newer than *anchor* still prints."""
     page = fetch_records(
         login,
         client,
@@ -418,13 +417,41 @@ def _remember(
         order="asc",
         created_after=_stamp(anchor - _OVERLAP),
     )
-    skip = shown or set()
-    # A row newer than the anchor arrived after the tail page, so it still prints.
     for row in page["items"]:
         created = _instant(row["created_at"])
-        if row["call_id"] in skip or created > anchor:
+        if created > anchor:
             continue
         window.seen[row["call_id"]] = created
+
+
+def _remember_older(
+    login: Login,
+    client: httpx.Client,
+    filters: Filters,
+    window: _Window,
+    anchor: datetime,
+    cursor: str,
+    extra: list[dict],
+    shown: set[str],
+) -> None:
+    """Record rows older than the tail. The cursor is already past them."""
+    # Floor to the second the wake asks for, so that whole second stays held.
+    bound = (anchor - _OVERLAP).replace(microsecond=0)
+    for row in extra:
+        created = _instant(row["created_at"])
+        if created >= bound and row["call_id"] not in shown:
+            window.seen[row["call_id"]] = created
+    while cursor:
+        page = fetch_records(login, client, filters, cursor=cursor, order="desc")
+        stopped = False
+        for row in page["items"]:
+            created = _instant(row["created_at"])
+            if created < bound:
+                stopped = True
+                continue
+            if row["call_id"] not in shown:
+                window.seen[row["call_id"]] = created
+        cursor = "" if stopped else page.get("next_cursor") or ""
 
 
 def _wake(
