@@ -1,0 +1,21 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "antigravity/sta-567-litellm-missing-model"
+  at: "2026-12-09T16:39:38.963482Z"
+  kind: reread
+  status: pass
+  method: "Read lines 250-275 and 355-370 against web/src/data/hooks.ts (endpoints.refresh, endpoints.revoke, endpoints.setSampling), services/api/src/ge_api/routers/endpoints.py (_persist_partial call sites), and web/src/data/hooks.test.tsx. The rest of the note was not re-read."
+  details: "STA-567 (2026-12-09): documented that endpoints.refresh, endpoints.revoke, and endpoints.setSampling in web/src/data/hooks.ts invalidate private metadata in finally after a 409 partial commit."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-567-litellm-missing-model"
+  at: "2026-12-09T16:39:41.093754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by impact check via web/src/data/hooks.ts. Searched both notes for endpoints.refresh, endpoints.revoke, refreshEndpoint, revokeEndpoint, and invalidatePrivateMetadata (no matches); self-hosted hits in run-outcome-classification.md cover trial evaluation/funding, not Settings endpoint mutations. The rest of these notes was not read."
+  details: "Dependency-only (STA-567): web/src/data/hooks.ts wraps endpoints.refresh and endpoints.revoke in try/finally so 409 partial commits re-read private metadata."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "antigravity/sta-567-litellm-missing-model"
+  at: "2026-12-09T16:39:41.093754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by impact check via web/src/data/hooks.ts. Searched both notes for endpoints.refresh, endpoints.revoke, refreshEndpoint, revokeEndpoint, and invalidatePrivateMetadata (no matches); self-hosted hits in run-outcome-classification.md cover trial evaluation/funding, not Settings endpoint mutations. The rest of these notes was not read."
+  details: "Dependency-only (STA-567): web/src/data/hooks.ts wraps endpoints.refresh and endpoints.revoke in try/finally so 409 partial commits re-read private metadata."

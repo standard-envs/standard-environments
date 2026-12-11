@@ -259,7 +259,7 @@ rows are never rewritten.
    is logged by alias alone, since there is no response. Each log line names the
    deployment that failed, the current alias or the legacy one. A refused model
    first seen in this refresh is removed; a refused existing one, and any
-   timed-out one, is hidden (`disappeared_at`). All are named in the refresh's 409. `last_probe_at` dates the catalog, so only a successful probe
+   timed-out one, is hidden (`disappeared_at`). All are named in the refresh's 409. Every endpoint mutation whose 409 commits partial state (`endpoints.refresh`, `endpoints.revoke`, and `endpoints.setSampling` in `web/src/data/hooks.ts`) invalidates private metadata in `finally` so the UI re-reads the updated server list even on refusal. `last_probe_at` dates the catalog, so only a successful probe
    writes it; a failure clears it to null and records `probe_reason` instead,
    which drops the endpoint off the run surface rather than certifying a
    model list nobody observed. A probe whose connector was replaced while it
