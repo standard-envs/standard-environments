@@ -1,6 +1,11 @@
 """The task exec mask blanks every model field pinned Harbor reads."""
 
 from ge_core.benchmark_agents.exec_env import model_exec_mask
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
+
+# Preload the Harbor module that defines the AWS and Vertex environment fields.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config  # noqa: F401
 
 
 def test_the_mask_blanks_cloud_identities_harbor_reads_outside_its_provider_table():

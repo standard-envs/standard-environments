@@ -26,6 +26,7 @@ from ge_core.gcp_batch.gpus import (
     builtin_memory_mib,
     builtin_vcpus,
 )
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.launch_options import user_facing_launch_options
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.harbor.reviewed_hosts import REVIEWED_HOSTS
@@ -39,6 +40,10 @@ from ge_core.metering.payer import (
 from ge_core.models.credential import PROVIDER_DISPLAY_NAMES
 from ge_core.ports.identity import ADMIN_ROLES, Role
 from ge_core.run_plugins import load_plugins, plugins_root
+
+# Preload Harbor's LiteLLM dependency before reading the pinned option declarations.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config  # noqa: F401
 
 
 def test_plugins_guide_names_the_saved_mail_source_checks():

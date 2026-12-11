@@ -8,6 +8,7 @@ import pytest
 from harbor.models.agent.name import AgentName
 
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
@@ -21,6 +22,11 @@ from ge_core.native_projection_registry import (
     incremental_projector_for,
     live_profile_for,
 )
+
+# Preload the shared dependency before comparing log names with real Harbor classes.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config  # noqa: F401
+    from harbor.agents.factory import AgentFactory
 
 
 def _every_runnable_harness() -> list[str]:
@@ -210,8 +216,6 @@ def test_universal_projectors_name_their_agent() -> None:
 def test_every_live_log_name_is_the_file_the_harbor_agent_writes() -> None:
     """An agent that declares its output file (`_OUTPUT_FILENAME` or `_EVENTS_FILENAME`)
     is tailed from that file; muse-code, fx, fx-dev, strands and eve once were not."""
-    from harbor.agents.factory import AgentFactory
-
     from ge_core.harbor.launch_options import _agent_class
     from ge_core.native_projection_registry import agent_log_name
 

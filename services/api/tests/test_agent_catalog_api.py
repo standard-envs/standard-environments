@@ -30,7 +30,7 @@ from ge_api.services.harness_releases import (
 from ge_api.services.model_catalogs import ListingVersionRefused
 from ge_core.agent_catalog import load_agent_catalog
 from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
-from ge_core.models.credential import CredentialProvider
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -41,7 +41,33 @@ from ge_core.ports.model_gateway import (
 )
 
 
-def test_catalog_combines_native_discovery_and_maintained_sources():
+@pytest.fixture
+def native_catalog_rows(monkeypatch: pytest.MonkeyPatch) -> list[NativeAgentDefinition]:
+    """Supply discovered native and direct agents to the catalog merge."""
+    rows = [
+        NativeAgentDefinition("nop", None, (), ModelCatalogState.UNKNOWN),
+        NativeAgentDefinition("oracle", None, (), ModelCatalogState.UNKNOWN),
+        NativeAgentDefinition(
+            "codex",
+            CredentialProvider.OPENAI,
+            (CredentialKind.API_KEY, CredentialKind.OAUTH_SUBSCRIPTION),
+            ModelCatalogState.RUNTIME_DEFAULT,
+        ),
+        NativeAgentDefinition(
+            "archipelago-loop",
+            CredentialProvider.OPENROUTER,
+            (CredentialKind.API_KEY,),
+            ModelCatalogState.RUNTIME_DEFAULT,
+        ),
+    ]
+    monkeypatch.setattr(
+        catalog_service, "native_agent_definitions", lambda: tuple(rows)
+    )
+    return rows
+
+
+def test_catalog_combines_native_discovery_and_maintained_sources(native_catalog_rows):
+    """Merge native and maintained source rows with their proper origins."""
     catalog = list_agent_catalog()
     ids = {item.id for item in catalog.items}
     assert {item.id for item in load_agent_catalog().items} <= ids
@@ -53,11 +79,13 @@ def test_catalog_combines_native_discovery_and_maintained_sources():
     )
 
 
-def test_catalog_preserves_a_direct_agent_import_failure(monkeypatch):
-    definitions = list(catalog_service.native_agent_definitions())
+def test_catalog_preserves_a_direct_agent_import_failure(native_catalog_rows):
+    """A maintained direct agent surfaces its discovery failure."""
     failed_name = "archipelago-loop"
-    definitions = [item for item in definitions if item.name != failed_name]
-    definitions.append(
+    native_catalog_rows[:] = [
+        row for row in native_catalog_rows if row.name != failed_name
+    ]
+    native_catalog_rows.append(
         NativeAgentDefinition(
             name=failed_name,
             credential_provider=None,
@@ -66,10 +94,6 @@ def test_catalog_preserves_a_direct_agent_import_failure(monkeypatch):
             error="ValueError while loading the pinned Harbor agent class",
         )
     )
-    monkeypatch.setattr(
-        catalog_service, "native_agent_definitions", lambda: tuple(definitions)
-    )
-
     item = next(item for item in list_agent_catalog().items if item.id == failed_name)
 
     assert item.status == "blocked"
@@ -78,16 +102,13 @@ def test_catalog_preserves_a_direct_agent_import_failure(monkeypatch):
     )
 
 
-def test_catalog_blocks_native_and_direct_fallback_discovery(monkeypatch):
-    definitions = list(catalog_service.native_agent_definitions())
+def test_catalog_blocks_native_and_direct_fallback_discovery(native_catalog_rows):
+    """Both catalog origins surface the pinned fallback as a blocker."""
     fallback_names = {"nop", "archipelago-loop"}
-    definitions = [
+    native_catalog_rows[:] = [
         replace(item, discovery_fallback=True) if item.name in fallback_names else item
-        for item in definitions
+        for item in native_catalog_rows
     ]
-    monkeypatch.setattr(
-        catalog_service, "native_agent_definitions", lambda: tuple(definitions)
-    )
 
     by_id = {item.id: item for item in list_agent_catalog().items}
 
@@ -98,7 +119,10 @@ def test_catalog_blocks_native_and_direct_fallback_discovery(monkeypatch):
         )
 
 
-def test_catalog_route_has_documented_response_and_requires_identity():
+def test_catalog_route_has_documented_response_and_requires_identity(
+    native_catalog_rows,
+):
+    """The catalog route requires identity and declares its response schema."""
     app = FastAPI()
     app.include_router(agents.router)
 

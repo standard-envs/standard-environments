@@ -8,6 +8,8 @@ import pytest
 from test_local_runner import _unrouted_spec
 
 from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeModelRoute
+from ge_core.harbor import custom_agent_loader, launch_options
+from ge_core.harbor.custom_agents import CustomAgentBinding
 from ge_core.harbor.launch_options import LaunchOptionRefused
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs, split_sampling_kwargs
 
@@ -49,7 +51,9 @@ def test_split_refuses_a_value_outside_the_registry(value: object) -> None:
         split_sampling_kwargs("enterprisebench-react", {"sampling_temperature": value})
 
 
-def test_the_runner_passes_a_declared_agents_sampling_to_harbor(tmp_path: Path) -> None:
+def test_the_runner_passes_a_declared_agents_sampling_to_harbor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Rendered config keeps a declaring agent's sampling kwargs."""
     entry = {
         "name": "enterprisebench-react",
@@ -58,6 +62,15 @@ def test_the_runner_passes_a_declared_agents_sampling_to_harbor(tmp_path: Path) 
     }
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
+    def load_agent(binding: CustomAgentBinding) -> type[object]:
+        """Stand in for the runner's separate validation of the custom import."""
+        assert binding.name == "enterprisebench-react"
+        return object
+
+    monkeypatch.setattr(custom_agent_loader, "load_custom_agent_class", load_agent)
+    monkeypatch.setattr(
+        launch_options, "user_facing_launch_options", lambda _harness, _policy: ()
+    )
     config = runner._render_config(_unrouted_spec(entry))
 
     assert config["agents"][0]["kwargs"] == {

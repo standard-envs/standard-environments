@@ -17,6 +17,7 @@ from ge_api.services.evaluation_config import (
     same_judge_selectors,
     same_options,
 )
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.launch_options import LaunchOptionRefused
 from ge_core.harbor.provider_support import (
     gateway_channel_for,
@@ -25,6 +26,11 @@ from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
+
+# Preload Harbor's parser once before checking each agent's real record.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config  # noqa: F401
+    from harbor.agents.factory import AgentFactory
 
 evaluation_config_module = import_module("ge_api.services.evaluation_config")
 
@@ -1327,8 +1333,6 @@ def test_the_record_the_pinned_harbor_writes_is_this_rows_model(
 ) -> None:
     """A pin move that changes what Harbor records for a native run fails here, not as
     scored runs that count nowhere."""
-    from harbor.agents.factory import AgentFactory
-
     row = MODEL_PROVIDERS[row_id]
     slug = f"{row.harbor_model_prefix}/{_ROW_MODELS[row_id]}"
     recorded = AgentFactory.create_agent_from_name(

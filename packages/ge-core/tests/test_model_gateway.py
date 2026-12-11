@@ -149,15 +149,25 @@ def _credential_ref():
     )
 
 
-async def test_direct_openrouter_route_binds_exact_matrix_snapshot_and_runtime() -> (
-    None
-):
+async def test_direct_openrouter_route_binds_exact_matrix_snapshot_and_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Prepare an immutable route for the admitted targets and runtime."""
     module = _gateway_module()
+    from ge_core.adapters import direct_openrouter_gateway
     from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
     from ge_core.models.credential import CredentialProvider
     from ge_core.models.market import CredentialSource
     from ge_core.ports.meter import SpendCeiling
 
+    def supported(harness: str, model: str) -> bool:
+        """Admit only the two known OpenRouter targets for this matrix."""
+        return (
+            harness in {"grok-build", "deerflow"}
+            and model == "openrouter/openai/gpt-4.1"
+        )
+
+    monkeypatch.setattr(direct_openrouter_gateway, "_harbor_compatible", supported)
     transport = _Transport()
     gateway = DirectOpenRouterGateway(
         secret_store=_SecretStore(),
