@@ -266,9 +266,10 @@ mise task on uv's Python, so a push needs mise and uv installed:
 
 CI (`.github/workflows/ci.yml`) keeps the full planner and test matrix, which runs
 only when dispatched by hand. A push to `main` runs one marker job. When the owner
-account made that push, the release chain follows it: Build images (on beast), then
-Migrate database, then Deploy. Build images' `pending` job checks `github.actor_id`,
-so another actor's push starts no release.
+account made that push, Build images follows it on beast and stops. Production moves
+when the owner publishes a GitHub release of a built `main` commit (ADR-0028): Release,
+then Migrate database, then Deploy. Build images' and Migrate's `pending` jobs check
+`github.actor_id`, so another actor's push or release starts nothing.
 
 ## Database migrations
 
@@ -279,10 +280,10 @@ different revision. A new migration also writes its revision to
 `services/api/migrations/HEAD`; the failing test names the value, and two migration PRs
 off one head conflict there.
 
-When the owner account merges a migration and Build images on `main` succeeds,
+When the owner account publishes a release whose commit carries a migration,
 `migrate-database.yml` upgrades the development database on its own, unless the
-`DEPLOY_PAUSED` variable is `true`. Its `pending`
-job checks `github.actor_id`, so a migration merged by anyone else waits for the
+`DEPLOY_PAUSED` variable is `true`; a merge alone migrates nothing. Its `pending`
+job checks `github.actor_id`, so a release published by anyone else waits for the
 owner to dispatch the workflow or run it by hand. Its `database-migration-dev`
 environment has a branch policy and no required reviewers, so no approval step
 holds the run. To migrate by hand, run

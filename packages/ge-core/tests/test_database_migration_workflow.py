@@ -29,18 +29,15 @@ def test_automatic_migration_requires_a_successful_build() -> None:
     )
 
 
-def test_migration_runs_on_owner_dispatch_or_after_build_images() -> None:
-    """Every merge migrates once Build images succeeds, unless releases are paused;
+def test_migration_runs_on_owner_dispatch_or_after_a_release() -> None:
+    """ADR-0028: a published release migrates, not a merge, unless releases are paused;
     the `pending` job starts the approval-gated migrate job only when a migration is
     pending since the last applied run (PR 426)."""
     config = workflow()
+    # No branch filter: a release run's head_branch is its tag, never main.
     assert config["on"] == {
         "workflow_dispatch": "",
-        "workflow_run": {
-            "workflows": ["Build images"],
-            "types": ["completed"],
-            "branches": ["main"],
-        },
+        "workflow_run": {"workflows": ["Release"], "types": ["completed"]},
     }
     pending = config["jobs"]["pending"]
     assert "environment" not in pending
@@ -474,3 +471,47 @@ fi
             "-f log_url=https://github.com/davidbzyk/general-environments/actions/runs/12345"
         ),
     ]
+
+
+def _on_main_step() -> dict[str, str]:
+    """`pending`'s step that checks the release's commit is on main."""
+    (step,) = [
+        s
+        for s in workflow()["jobs"]["pending"]["steps"]
+        if s.get("name") == "Require the release's commit on main"
+    ]
+    return step
+
+
+def _on_main(clone: Path, sha: str) -> subprocess.CompletedProcess:
+    """Run the on-main step as Actions would, in a checkout of `origin`."""
+    return subprocess.run(
+        ["bash", "-c", _on_main_step()["run"]],
+        cwd=clone,
+        env={**os.environ, "SHA": sha},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_a_release_ships_only_a_commit_main_carries(tmp_path: Path, main: Path) -> None:
+    """ADR-0028: Migrate runs on main whatever the tag names, so `github.ref` no longer
+    says the commit is on main; a tag on a side branch's commit stops at this step."""
+    git = ["git", "-C", str(main)]
+    subprocess.run([*git, "checkout", "-qb", "side", "docs"], check=True)
+    (main / "side.txt").write_text("side\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "side"], check=True)
+    side = _sha(main, "side")
+    subprocess.run([*git, "checkout", "-q", "main"], check=True)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(main), str(clone)], check=True)
+
+    behind = _on_main(clone, _sha(main, "docs"))
+    tip = _on_main(clone, _sha(main, "migration"))
+    stray = _on_main(clone, side)
+
+    assert (behind.returncode, tip.returncode) == (0, 0), behind.stderr + tip.stderr
+    assert stray.returncode == 1
+    assert f"{side} is not on main" in stray.stderr
+    assert _on_main_step()["if"] == "github.event_name == 'workflow_run'"

@@ -367,7 +367,7 @@ on the named secrets. Nothing is pushed to the app: the existing push subscripti
 keeps serving the standalone listener until alert triage's cutover. The worker consumes these
 only where `GE_WORKER_PLUGIN_TRIGGER_PROJECT` is set (`okf/runbooks/worker-loop.md`, "Trigger-started
 runs"). `tests/plugin_trigger.tftest.hcl` pins the names, the pull-only subscription and the grants, each to `ge-batch-worker`.
-Applied after the merge, never from a lane.
+Applied by the release that carries it (ADR-0028), never from a lane.
 
 ### Alert triage's steps (2026-11-08)
 
@@ -627,4 +627,4 @@ only when Zero cannot answer (`!fromZero && !zeroPending`).
 
 `infra/control-plane/dev/zero.tf` defaults the pilot off. Enabling it creates a separate e2-standard-2 in us-east1-b with a 50 GiB SSD and dedicated Cloud SQL IAM identity, and adds `cloudsql.logical_decoding=on` through the database module. Connector enforcement stays REQUIRED; the Node application owns the Cloud SQL connector's Unix-socket adapter for Zero's postgres.js driver. The change needs a reviewed Cloud SQL restart window and a current cost check before applying. The [Zero display sync note](zero-display-sync.md) defines publication and authorization boundaries, and [pilot operations](../../infra/zero/README.md) records deployment and rollback. Production runs it: `dev.auto.tfvars` has set `zero_enabled = true` since 2026-10-19 (#1086).
 
-`infra/control-plane/dev/dev.auto.tfvars` records the explicitly approved pilot enablement and managed Linux image digest. The final plan must be regenerated and reviewed after configuration changes, before merging: Deploy's `terraform` job applies this root on every merge. The enabled pilot's capacity alert emails the existing channel when WAL stays above 3 GiB for five minutes; individual slot retained bytes and consumer backlog require the operator SQL checks.
+`infra/control-plane/dev/dev.auto.tfvars` records the explicitly approved pilot enablement and managed Linux image digest. The final plan must be regenerated and reviewed after configuration changes, before merging: Deploy's `terraform` job applies this root on every release (ADR-0028). The enabled pilot's capacity alert emails the existing channel when WAL stays above 3 GiB for five minutes; individual slot retained bytes and consumer backlog require the operator SQL checks.

@@ -227,8 +227,8 @@ that public documentation or a hosted service rollout is complete.
 Paused (2026-09-25): to save Actions minutes, `ci.yml` has no `pull_request`
 trigger and its test jobs (`plan`, the suites, `lint`, `full-tests`) run only on
 `workflow_dispatch`. A push to `main` runs only `merged`, so CI still concludes
-success for the `workflow_run` that `build-images.yml` follows, and `migrate-database.yml`
-then `deploy.yml` follow Build images for every merge ([main VM runbook](../runbooks/main-vm.md)). The local
+success for the `workflow_run` that `build-images.yml` follows; a published release's `release.yml`
+then starts `migrate-database.yml` and `deploy.yml` (ADR-0028, [main VM runbook](../runbooks/main-vm.md)). The local
 pre-push gate is the test record meanwhile. It also refuses a branch's first
 push unless some `.review/*.json` passes `scripts/review_receipt.py`: the last
 result event succeeded on Sonnet 5.5 (an earlier Opus 5.5 receipt still counts), and its report (the built-in `/review` findings array, bare or fenced, which counts as complete and binds through the receipt's file name, or the result's JSON, bare or in a ```json fence that prose may surround (the last fence that sets a `status` wins; the LifeOS output format leaks such prose into `claude -p`), or, only when the result is a prose summary, the session's own latest top-level JSON message, else the `review.json` in a run folder the session's own tool calls name when its `scope.head_sha` is the commit the receipt file is named for (a report leaf run in the background returns off the stream); each is judged as it stands, and a subagent's message does not count) says `complete` (or `ok` with no findings) and names a commit (`scope.head_sha`, else the commit the receipt file is named for, `.review/<short sha>.json`; a full SHA, or a

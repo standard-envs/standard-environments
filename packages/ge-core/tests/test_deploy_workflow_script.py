@@ -9,7 +9,6 @@ import os
 import re
 import subprocess
 import sys
-from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -211,11 +210,15 @@ def test_deploys_run_after_migrations_one_at_a_time_and_can_be_paused() -> None:
     assert "vars.DEPLOY_PAUSED != 'true'" in workflow["jobs"]["pending"]["if"]
 
 
-CHAIN = ("ci.yml", "build-images.yml", "migrate-database.yml", "deploy.yml")
+#: What a merge runs, and what a published release runs (ADR-0028).
+MERGE_CHAIN = ("ci.yml", "build-images.yml")
+RELEASE_CHAIN = ("release.yml", "migrate-database.yml", "deploy.yml")
+CHAIN = (*MERGE_CHAIN, *RELEASE_CHAIN)
 
 
 def test_releases_have_no_window_or_schedule() -> None:
-    """Principal, 2026-09-29: every merge deploys, so the nightly window is gone."""
+    """ADR-0028: the orchestrator cuts a release when a batch is ready, so no window
+    or schedule starts one."""
     assert not (WORKFLOWS / "release-window.yml").exists()
     for name in CHAIN:
         triggers = _workflow(WORKFLOWS / name)["on"]
@@ -225,16 +228,29 @@ def test_releases_have_no_window_or_schedule() -> None:
         ), name
 
 
-def test_every_merge_chains_ci_build_migrate_deploy() -> None:
-    """Each hop names the previous workflow's `name:`, so a rename cannot silently
-    cut a merge off from production."""
-    for upstream, downstream in pairwise(CHAIN):
-        run = _workflow(WORKFLOWS / downstream)["on"]["workflow_run"]
-        assert run == {
-            "workflows": [_workflow(WORKFLOWS / upstream)["name"]],
-            "types": ["completed"],
-            "branches": ["main"],
-        }, downstream
+def _follows(downstream: str) -> dict[str, object]:
+    """The workflow_run trigger `downstream` follows."""
+    return _workflow(WORKFLOWS / downstream)["on"]["workflow_run"]
+
+
+def _name(upstream: str) -> str:
+    """The `name:` a workflow_run trigger names `upstream` by."""
+    return _workflow(WORKFLOWS / upstream)["name"]
+
+
+def test_a_merge_builds_images_and_a_release_migrates_and_deploys() -> None:
+    """ADR-0028: each hop names the previous workflow's `name:`, so a rename cannot
+    silently cut a release off from production; a merge reaches only Build images."""
+    ci, build = MERGE_CHAIN
+    release, migrate, deploy = RELEASE_CHAIN
+    on_main = {"types": ["completed"], "branches": ["main"]}
+    assert _follows(build) == {"workflows": [_name(ci)], **on_main}
+    assert _workflow(WORKFLOWS / release)["on"] == {"release": {"types": ["published"]}}
+    # A release run's head_branch is its tag, so Migrate filters no branch.
+    assert _follows(migrate) == {"workflows": [_name(release)], "types": ["completed"]}
+    assert _follows(deploy) == {"workflows": [_name(migrate)], **on_main}
+    for name in CHAIN:
+        assert _name(build) not in str(_workflow(WORKFLOWS / name)["on"]), name
 
 
 def test_a_release_reuses_the_images_the_merge_built() -> None:
@@ -286,12 +302,16 @@ def test_a_rollback_runs_while_releases_are_paused() -> None:
     assert "DEPLOY_PAUSED" not in dispatch
 
 
-def test_a_merge_migrates_and_deploys_the_commit_ci_built() -> None:
-    """#532 review: each run's own head_sha is main's tip when it starts; the commit CI
-    tested rides Build's and Migrate's run names down to Deploy."""
+def test_a_release_migrates_and_deploys_its_tag_commit() -> None:
+    """#532 review: each run's own head_sha is main's tip when it starts; the release's
+    tag commit rides Release's and Migrate's run names down to Deploy (ADR-0028)."""
     build = _workflow(WORKFLOWS / "build-images.yml")
+    release = _workflow(WORKFLOWS / "release.yml")
     migrate = _workflow(WORKFLOWS / "migrate-database.yml")
     assert build["run-name"] == "Build images ${{ github.event.workflow_run.head_sha }}"
+    assert release["run-name"] == (
+        "Release ${{ github.event.release.tag_name }} ${{ github.sha }}"
+    )
     assert migrate["run-name"] == (
         "Migrate database ${{ github.event.workflow_run.display_title || github.sha }}"
     )
@@ -335,8 +355,8 @@ def _name_commit(tmp_path: Path, event: str, title: str) -> subprocess.Completed
     )
 
 
-def test_migrate_takes_the_commit_from_builds_title(tmp_path: Path) -> None:
-    done = _name_commit(tmp_path, "workflow_run", f"Build images {'a' * 40}")
+def test_migrate_takes_the_commit_from_releases_title(tmp_path: Path) -> None:
+    done = _name_commit(tmp_path, "workflow_run", f"Release r20261210-1200 {'a' * 40}")
     assert done.returncode == 0, done.stderr
     assert (tmp_path / "output").read_text() == f"sha={'a' * 40}\n"
 
@@ -347,10 +367,10 @@ def test_a_dispatched_migrate_takes_main(tmp_path: Path) -> None:
     assert (tmp_path / "output").read_text() == f"sha={'b' * 40}\n"
 
 
-def test_a_build_title_without_a_commit_is_refused(tmp_path: Path) -> None:
-    done = _name_commit(tmp_path, "workflow_run", "Build images")
+def test_a_release_title_without_a_commit_is_refused(tmp_path: Path) -> None:
+    done = _name_commit(tmp_path, "workflow_run", "Release r20261210-1200")
     assert done.returncode == 1
-    assert "names no commit" in done.stderr
+    assert "Release run names no commit" in done.stderr
 
 
 def test_an_older_merge_never_rolls_back_a_newer_release(repo: Path) -> None:

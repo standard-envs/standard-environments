@@ -1445,8 +1445,8 @@ authorization and durable evidence rules.
   `scripts/cli-run-followup.sh` every 5 min to find publication candidates and retained
   runs.
 - `infra/beast/ge-release-healer.timer` runs `scripts/release_healer.py` every 5 min to
-  repair a stalled GitHub release chain. Release and workflow events must own normal
-  checks; bounded shared repair must retain recovery for a chain that stops moving.
+  re-run a stalled CI or Build images run for `main`'s tip (a release, not the healer,
+  migrates and deploys). Workflow events own normal checks; this bounded repair keeps a build that stops moving recoverable.
 - `services/orchestrator/src/ge_orchestrator/runner_build_executor.py` subscribes before
   its authoritative Cloud Build snapshot, then waits for provider events for completion
   and uncertain-submit adoption. Durable GCS intents retain the duplicate-build fence.

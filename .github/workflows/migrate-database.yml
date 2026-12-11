@@ -1,16 +1,16 @@
 name: Migrate database
-# Deploy reads the commit from this title's last word: CI's, carried by Build's title.
+# Deploy reads the commit from this title's last word: the release's, carried by its title.
 run-name: Migrate database ${{ github.event.workflow_run.display_title || github.sha }}
 
 on:
-  # A hand deploy from the Mac: the same decision as a merge's, and Deploy follows.
+  # A hand deploy from the Mac: the same decision as a release's, and Deploy follows.
   workflow_dispatch:
-  # Every merge, once its images are built: migrate main if it added a migration, then
-  # Deploy follows, so prod's code and schema move together.
+  # A published release (ADR-0028): migrate its commit if it added a migration, then
+  # Deploy follows, so prod's code and schema move together. A merge only builds images.
+  # No branch filter: a release run's head_branch is its tag, and this run is on main.
   workflow_run:
-    workflows: [Build images]
+    workflows: [Release]
     types: [completed]
-    branches: [main]
 
 permissions:
   actions: read
@@ -25,7 +25,7 @@ jobs:
       migrate: ${{ steps.check.outputs.migrate }}
       commit: ${{ steps.commit.outputs.sha }}
     steps:
-      - name: Name the commit CI tested, from Build's title (a dispatch uses main)
+      - name: Name the release's commit, from Release's title (a dispatch uses main)
         id: commit
         env:
           EVENT: ${{ github.event_name }}
@@ -35,12 +35,20 @@ jobs:
           # Each run's own head_sha is main's tip when it starts, which anyone may move.
           sha="${GITHUB_SHA}"
           [ "$EVENT" = workflow_dispatch ] || sha="${TITLE##* }"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Build run names no commit: $TITLE" >&2; exit 1; }
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Release run names no commit: $TITLE" >&2; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      # This run's own ref is main, but a release tag can name any commit.
+      - name: Require the release's commit on main
+        if: github.event_name == 'workflow_run'
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "${SHA} is not on main" >&2; exit 1; }
       - name: Decide whether main has a migration the last applied run has not seen
         id: check
         env:

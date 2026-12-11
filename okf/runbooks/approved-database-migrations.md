@@ -1,7 +1,7 @@
 ---
 type: runbook
-title: "Runbook: Cloud SQL Migrations on Merge"
-description: "Migrate the GE database after a merge whose migrations, schema revision or Zero publication changed since the last applied run (or while no migration run has succeeded yet, or the newest one did not), or on an owner dispatch that makes the same decision; Deploy follows."
+title: "Runbook: Cloud SQL Migrations on Release"
+description: "Migrate the GE database for a published release whose commit's migrations, schema revision or Zero publication changed since the last applied run (or while no migration run has succeeded yet, or the newest one did not), or on an owner dispatch that makes the same decision; Deploy follows."
 resource: ".github/workflows/migrate-database.yml"
 tags:
   - runbook
@@ -52,12 +52,13 @@ implements: []
 supersedes: []
 ---
 
-# Runbook: Cloud SQL Migrations on Merge
+# Runbook: Cloud SQL Migrations on Release
 
 ## Release sequence
 
-Every merge runs `Migrate database` once its `Build images` run succeeds (a merge's
-run is skipped while `DEPLOY_PAUSED` is `true`). Its `pending` job starts the migrate
+A merge only builds its images. Publishing a GitHub release runs `Release`, and
+`Migrate database` follows it for the tag's commit (ADR-0028; a release's run is skipped
+while `DEPLOY_PAUSED` is `true`, and refuses a commit that is not on `main`). Its `pending` job starts the migrate
 job when `services/api/migrations/versions/` (whose scripts name the schema head) or
 `services/zero/publication.json` changed since the last successful `task=database-migration`
 deployment in `production`, or when the newest such
@@ -70,23 +71,24 @@ its `main`-only branch policy, and opens its explicit `task=database-migration` 
 checking out the migration guard (before the first guard check, so any refusal or failure from the guard
 onward records `failure` and holds releases) and posts its `always()` outcome status; if that final status
 POST fails or the runner is lost, the deployment stays `in_progress` and releases wait until a later
-Migrate run (the next merge's, or a dispatch while paused or with no merge coming) succeeds. GitHub Actions also emits a `task=deploy` deployment on `database-migration-dev` stamped
+Migrate run (the next release's, or a dispatch) succeeds. GitHub Actions also emits a `task=deploy` deployment on `database-migration-dev` stamped
 with `GITHUB_SHA` (`main`'s tip), which `pending` and `schema-sha` ignore (`STA-245`). `pending` reads
 those `task=database-migration` deployment records, which only real migrate runs create, and
-diffs that range with `git` (no file cap) up to the commit it migrates: the commit CI
-tested, read from `Build images`' run name, never `main`'s tip, which another actor may
-have moved. A deployment whose newest status is `inactive` counts as successful, since
+diffs that range with `git` (no file cap) up to the commit it migrates: the release's
+commit, read from `Release`'s run name, never `main`'s tip, which may have moved on. A
+deployment whose newest status is `inactive` counts as successful, since
 GitHub writes that status only over a `success` ([main VM runbook](main-vm.md)).
 Otherwise it starts nothing. `Deploy` follows it, so production's code and schema change
-with the same merge ([main VM runbook](main-vm.md)). The repository owner can also
+with the same release ([main VM runbook](main-vm.md)). The repository owner can also
 dispatch it from `main` to deploy by hand; a dispatch makes the same decision, so it
 migrates only when a migration is pending. Beast's release healer
-(`scripts/release_healer.py`) repairs `main`'s tip once when its chain stopped without
-releasing it: it re-runs a missing or failed Build (or the CI it follows) and otherwise
-dispatches Migrate as the owner, and it does nothing while `DEPLOY_PAUSED` is `true`
-([main VM runbook](main-vm.md)). Either way the workflow and GCP
-trust policy bind the run to immutable actor ID `130847618` (for a merge, the actor
-who pushed it) and to the `workflow_dispatch` or `workflow_run` event. The job refuses
+(`scripts/release_healer.py`) re-runs a missing or failed Build for `main`'s tip (or the CI
+it follows) so a release can name it, never dispatches Migrate, and does nothing while
+`DEPLOY_PAUSED` is `true` ([main VM runbook](main-vm.md)). Either way the workflow and GCP
+trust policy bind the run to immutable actor ID `130847618` (for a release, the actor
+who published it) and to the `workflow_dispatch` or `workflow_run` event; a release's
+Migrate runs by `workflow_run` on `main`, because a run on the `release` event would carry
+the tag's ref, which that trust policy and the environment's branch policy refuse. The job refuses
 any other actor, ref, or rerun. `infra/main-vm/require-migration-head.sh` rechecks that the commit is `main`, or one
 `main` has moved past whose migrations versions tree and Zero publication
 list (`services/zero/publication.json`) still match `main`'s (GitHub queued runs 15-30 minutes on 2026-10-19 while later merges landed), and
@@ -100,7 +102,7 @@ workflow's own commit that holds the script and `scripts/retry_network.sh`, so e
 GitHub reads (like the `pending` job's deployment scan and the `migrate` job's deployment status POSTs) runs again after a network blip, at
 2, 4 and 8 seconds ([main VM runbook](main-vm.md)), instead of refusing the migration.
 A newer migration on `main` refuses the run and
-is applied by its own commit's run. A merge's release waits on
+is applied by a release that carries it. A release's Deploy waits on
 its migrate run. The `database-migration-dev` environment has a `main` branch policy and no
 required reviewers (GitHub API, 2026-11-02), so nothing waits on a person: the owner actor
 and workflow restrictions are the authorization boundary.
@@ -117,7 +119,7 @@ locked API environment, runs `scripts/migrate.py`, and requires
 `migrations_report.py` to report the repository head with zero pending
 migrations. After Alembic, `scripts/migrate.py` also converges Zero's publication to `services/zero/publication.json` (`ge_api.db.zero_publication`); that step is skipped when the publication does not exist, and any failure prints a `::warning` annotation and never fails the job, so the next migrate run retries. The `migrate` job queues alone (`production-migrate`) and an in-progress
 migration is never cancelled; a newer migration replacing a waiting one covers it. It no
-longer shares Deploy's queue, where a Deploy joining could cancel the newer merge's waiting
+longer shares Deploy's queue, where a Deploy joining could cancel the newer release's waiting
 Migrate (#532). Deploy refuses a release whose Alembic head is not the database's, and
 treats the head as unknown after a failed migration run, so older code never releases
 onto a newer schema; a migration landing mid-rollout fails that release's health check
@@ -262,8 +264,8 @@ migration authority.
 
 ## Running and verifying
 
-When a merge carries a migration, the run appears under **Actions → Migrate
-database** by itself and starts with no approval step; `Deploy` releases once
+When a release carries a migration, the run appears under **Actions → Migrate
+database** after its **Release** run and starts with no approval step; `Deploy` releases once
 it succeeds. To run it by hand, open **Run workflow**, select `main`, inspect that
 commit's migrations, and dispatch it. The job summary records the ordered migration
 chain and must end with the repository head and `0 pending`; that last line is the whole
@@ -272,7 +274,9 @@ the same way.
 
 If a newer migration landed on `main` before the job runs, the job fails
 before GCP authentication and releases wait, since the newest migration run failed; a
-later merge with no migration does not stop it (`require-migration-head.sh`). The next merge's run migrates again; with no merge coming, wait for CI on the newer commit and dispatch a new run.
+later merge with no migration does not stop it (`require-migration-head.sh`). Cut a release
+of a commit that carries the newer migration, or dispatch a new run once CI passes on
+`main`'s tip.
 Do not rerun the stale job.
 If Alembic fails, leave application deployment stopped, inspect the migration
 and proxy diagnostics, and use the migration's tested recovery procedure before

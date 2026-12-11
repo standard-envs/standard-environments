@@ -949,7 +949,7 @@ The check runs the PR's code on the merger's machine, with no sandbox, which is 
 same trust as checking out the branch and running its tests. It refuses a PR from a
 fork (`isCrossRepository` in `gh pr view`) before fetching anything, so it runs only
 branches that collaborators of this private repository pushed here. The hook already
-ran that code on their machines, and the merge deploys it to production.
+ran that code on their machines, and the next release deploys it to production.
 
 After both tiers it asks `gh pr view` for the base branch again and fetches that
 branch once more. If the PR was retargeted or its branch moved during the check,

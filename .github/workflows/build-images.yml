@@ -1,8 +1,8 @@
 name: Build images
-# Migrate reads the commit from this title: CI's, which this run builds, not main's tip.
+# Names the commit CI tested, which this run builds, not main's tip; a release names it.
 run-name: Build images ${{ github.event.workflow_run.head_sha }}
 
-# Build the current main commit on beast. Deploy reuses its images by tag.
+# Build every merged main commit on beast; a release of it later deploys these images by tag.
 on:
   workflow_run:
     workflows: [CI]
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   pending:
-    # When both jobs skip, Build concludes skipped. Migrate requires Build success.
+    # When both jobs skip, Build concludes skipped. A release should name a Build success.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && github.event.workflow_run.event == 'push'
@@ -97,8 +97,8 @@ jobs:
           fi
           jq -s --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             '{run_attempt: $attempt, images: .}' "$rows"/*.json > "$RUNNER_TEMP/hosted-image-build.json"
-      # Release-critical, immutable: a failed sidecar build fails Build before
-      # Migrate and Deploy. Deploy alone moves the live :main tag.
+      # Release-critical, immutable: a failed sidecar build fails Build, and a release of
+      # that commit fails in Deploy's sidecar lookup. Deploy alone moves the live :main tag.
       - name: Build and push the egress sidecar
         run: |
           set -euo pipefail

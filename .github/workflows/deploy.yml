@@ -3,8 +3,8 @@ name: Deploy
 run-name: Deploy ${{ github.event.workflow_run.display_title || inputs.release }}
 
 on:
-  # Migrate database finished for a merge or a dispatch, whether or not it migrated:
-  # release the commit it decided on (KTD9).
+  # Migrate database finished for a published release or a dispatch, whether or not it
+  # migrated: release the commit it decided on (KTD9; a merge alone deploys nothing, ADR-0028).
   workflow_run:
     workflows: [Migrate database]
     types: [completed]
@@ -27,7 +27,7 @@ jobs:
   pending:
     # A Migrate dispatched while DEPLOY_PAUSED is the owner migrating during a pause
     # (the laptop runs production until cutover), so Deploy stays paused as asked; only
-    # a merge's Migrate, which decided before a later pause, deploys through it. A Migrate
+    # a release's Migrate, which decided before a later pause, deploys through it. A Migrate
     # paused before deciding skips `pending` and so concludes `skipped`, not `success`.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
@@ -126,7 +126,7 @@ jobs:
     # such as ge-zero-instance, that the job writes.
     needs: [pending, build, terraform]
     # One release at a time. A waiting release is replaced by the next arrival, which may be
-    # an older merge; the release healer then releases the tip (okf/runbooks/main-vm.md).
+    # an older release; a new release of the newer commit ships it (okf/runbooks/main-vm.md).
     concurrency:
       group: production-deploy
       cancel-in-progress: false
@@ -160,7 +160,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # This queue does not keep merge order, so an older merge arriving after a newer
+      # This queue does not keep release order, so an older commit arriving after a newer
       # release is skipped, and while paused so is a code-only one (it could undo a rollback).
       - &skip-superseded
         name: Skip a merge a newer release already carries
@@ -611,9 +611,9 @@ jobs:
   billing:
     needs: [pending, build]
     # Its own group, so a release in apply never holds it.
-    # Review note (STA-66), finding shown invalid: as in apply, an older merge can replace a newer
-    # one's waiting run and write its image; the release healer then releases the tip, whose apply
-    # repoints the job, and check-head holds both merges to one schema.
+    # Review note (STA-66), finding shown invalid: as in apply, an older release can replace a newer
+    # one's waiting run and write its image; a new release of the newer commit then repoints the
+    # job in its apply, and check-head holds both releases to one schema.
     concurrency:
       group: billing-job-image
       cancel-in-progress: false
@@ -636,10 +636,10 @@ jobs:
   # that mounts them, applied when infra/litellm/ changed since the last apply.
   gateway:
     needs: pending
-    # A rollback re-releases images only; the gateway is applied only from merges.
+    # A rollback re-releases images only; the gateway is applied only from releases.
     if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
-    # An older merge's job can replace a newer one waiting here; the release healer then
-    # dispatches the tip's chain, since it counts the tip served only once this applies it.
+    # An older release's job can replace a newer one waiting here; a new release of the
+    # newer commit then applies it.
     concurrency:
       group: gateway-apply
       cancel-in-progress: false
@@ -798,7 +798,7 @@ jobs:
   # plan (terraform_roots.py check-plan), apply it if not empty, and fail red if a fresh plan differs.
   terraform:
     needs: pending
-    # A rollback re-releases images only; Terraform is applied only from merges.
+    # A rollback re-releases images only; Terraform is applied only from releases.
     if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
     concurrency:
       group: terraform-apply

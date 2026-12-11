@@ -1,0 +1,98 @@
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:06.310490Z"
+  kind: reread
+  status: pass
+  method: "Read each decision against release.yml, migrate-database.yml (Release workflow_run trigger, pending if, on-main step), deploy.yml, release_healer.py and require-migration-head.sh; the WIF condition against infra/control-plane/dev/github_migrations.tf and the environment's main-only branch policy read through gh api. Deployment counts from the GitHub Deployments API (task main-vm-release, 2026-12-08 and 2026-12-09 UTC). No release has been published, so no workflow ran."
+  details: "New ADR: a merge builds images only; a published release runs Release, Migrate database and Deploy for the tag's commit."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:07.475055Z"
+  kind: reread
+  status: pass
+  method: "Read the Status, Date, decision 6, the batching alternative and the two release consequences against ADR-0028 and migrate-database.yml's triggers; the other decisions were not re-read."
+  details: "Title and description drop 'on every merge'; decision 6 is marked superseded by ADR-0028; consequences name releases and the publishing actor."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:08.559872Z"
+  kind: reread
+  status: pass
+  method: "Read the Automatic builds and releases table and paragraphs, the healer section, the pause and rollback paragraph, the mid-chain bullets, Tracing a release, the failure routing and the Zero and terraform lines that named a merge's release against release.yml, migrate-database.yml, deploy.yml, build-images.yml and release_healer.py; ran the documented gh run list command read-only. Sections not naming the merge chain were not re-read."
+  details: "A merge builds only; a release runs Release, Migrate, Deploy; how to cut one and trace it; the healer re-runs only CI or Build; an unbuilt release fails at the sidecar lookup."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:09.646341Z"
+  kind: reread
+  status: pass
+  method: "Read the Release sequence and Running and verifying passages against migrate-database.yml (trigger, commit step, on-main step), github_migrations.tf and require-migration-head.sh; the guard and recovery passages were not re-read."
+  details: "Title is Migrations on Release; Migrate follows Release on main and reads the commit from Release's title; the healer no longer dispatches Migrate."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:10.852018Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited sentence in each note against migrate-database.yml's Release trigger and deploy.yml's terraform job (it still applies on each Deploy, now started by a release); the rest of each note was not re-read."
+  details: "Each sentence that said a merge migrates, deploys or applies Terraform now says a release does (ADR-0028)."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:40.213086Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because live-events.md changed one sentence; searched its body for merge, Migrate, Deploy and release-chain wording and found none. Not otherwise re-read."
+  details: "No change."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:43:41.302528Z"
+  kind: reread
+  status: pass
+  method: "Searched the body for merge, Migrate, Deploy and release-chain wording; read the two sentences that said the root applies after or on every merge against deploy.yml's terraform job and ADR-0028. The rest of the note was not re-read."
+  details: "Deploy's terraform job applies the root on every release, not every merge, and the plugin-trigger resources apply with the release that carries them (ADR-0028)."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:44:28.137602Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because gcp-control-plane.md changed two sentences; searched both bodies for merge, Migrate, Deploy and release-chain wording and found none. Not otherwise re-read."
+  details: "No change."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T03:44:28.137602Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because gcp-control-plane.md changed two sentences; searched both bodies for merge, Migrate, Deploy and release-chain wording and found none. Not otherwise re-read."
+  details: "No change."

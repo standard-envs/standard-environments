@@ -1,0 +1,21 @@
+name: Release
+# Migrate reads the commit from this title's last word: the release tag's commit.
+run-name: Release ${{ github.event.release.tag_name }} ${{ github.sha }}
+
+# A published release ships its tag's commit: Migrate database follows this run, then
+# Deploy. A release run cannot migrate itself, since the migrator's GCP trust policy and
+# the database-migration-dev environment admit only main (ADR-0028).
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  named:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: echo "release ${TAG} ships ${GITHUB_SHA}; Migrate database follows"

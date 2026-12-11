@@ -139,8 +139,8 @@ def _tier_one() -> int:
     """Import the image's entry points, then collect each test suite on its own."""
     # Review finding shown invalid: this runs PR code unsandboxed, but a fork PR
     # is refused (`_base_branch`), so only a branch a collaborator pushed here runs, as
-    # when checking it out to run its tests; the merge this guards deploys that code to
-    # production, so a PR not trusted to run here is not one to merge.
+    # when checking it out to run its tests; the merge this guards ships that code to
+    # production in a release, so a PR not trusted to run here is not one to merge.
     # Review finding shown invalid: this imports from source, not the image's
     # wheels, but each wheel packs its whole `src/<package>` (ge-core adds one catalog
     # file), so the same modules load; packaging is built and checked by Build images.

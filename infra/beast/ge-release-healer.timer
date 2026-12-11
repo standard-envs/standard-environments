@@ -1,5 +1,5 @@
 [Unit]
-Description=Check every 5 minutes for a stalled release chain
+Description=Check every 5 minutes for a stalled build of main
 
 [Timer]
 OnBootSec=2min

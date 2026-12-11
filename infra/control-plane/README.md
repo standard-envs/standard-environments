@@ -25,7 +25,7 @@ mise run control-plane:tf:plan
 
 `backend.hcl` names the existing state bucket; Terraform uses the independent
 `control-plane/dev` prefix. Review `ge-dev.tfplan` and merge: Deploy's
-`terraform` job applies this root on every merge (`infra/terraform-roots.toml`)
+`terraform` job applies this root on every release (`infra/terraform-roots.toml`, ADR-0028)
 and turns red when a fresh plan still shows changes. The confirmed
 `mise run control-plane:tf:apply` (with
 `GE_CONTROL_PLANE_APPLY_CONFIRM=create-ge-dev-pg`) is only for bringing up a new

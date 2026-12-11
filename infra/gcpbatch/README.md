@@ -13,9 +13,9 @@ cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform ap
 terraform output            # names -> GE_GCPBATCH__* (see below)
 ```
 
-That is a new project's first bring-up. After it, every merge's Deploy applies this root
+That is a new project's first bring-up. After it, every release's Deploy applies this root
 (`infra/terraform-roots.toml`, okf/runbooks/main-vm.md "After a merge that changes the VM's
-config"), so a change here goes live by merging it, not by a hand `terraform apply`.
+config"), so a change here goes live with the release that carries it, not by a hand `terraform apply`.
 
 Runtime settings, all names:
 

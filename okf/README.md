@@ -150,7 +150,7 @@ Immutable historical records of key engineering decisions:
 - [ADR-0008: Subscription Tokens in the Vault Are Refreshed by the Platform](adrs/adr-0008-platform-owned-subscription-refresh.md)
 - [ADR-0009: Retries Preserve the Original Credential Identity](adrs/adr-0009-explicit-credential-retry.md)
 - [ADR-0010: Invite-Only Access with a Dev Role, on One Hosted VM](adrs/adr-0010-invite-only-hosted-dev.md)
-- [ADR-0011: Production on One Main VM, Released on Every Merge Through a Bucket](adrs/adr-0011-main-vm-hosting.md)
+- [ADR-0011: Production on One Main VM, Released Through a Bucket](adrs/adr-0011-main-vm-hosting.md)
 - [ADR-0012: Users' CLI Model Lists Are Listed on the Main VM and Stored](adrs/adr-0012-user-model-lists-on-main-vm.md)
 - [ADR-0013: Self-Service CLI Keys Expire, Need OIDC and a Push-Capable Role](adrs/adr-0013-self-service-api-keys.md)
 - [ADR-0014: Private Means Everyone in the Organization](adrs/adr-0014-private-means-organization.md)
@@ -160,6 +160,7 @@ Immutable historical records of key engineering decisions:
 - [ADR-0023: The Alert-Triage Eval Is Graded From World State With Tiered Rubrics](adrs/adr-0023-alert-triage-eval-graded-from-world-state.md)
 - [ADR-0024: Alert-Triage Seats Run Live and Talk Over Messaging, With No Needs-You Ending](adrs/adr-0024-alert-triage-seats-talk-over-messaging.md)
 - [ADR-0025: The Alert-Triage Eval's Sandbox Comes From the Task's Sandbox Spec, on Linux](adrs/adr-0025-alert-triage-sandbox-from-the-task-spec.md)
+- [ADR-0028: Production Deploys Ship on a GitHub Release, Not on Every Merge](adrs/adr-0028-deploys-ship-on-a-release.md)
 
 ### 3. [Runbooks](runbooks/)
 Operational procedures, validation checklists, and execution workflows:
@@ -174,7 +175,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: GE Development Database Cloud SQL Cutover](runbooks/cloud-sql-database-cutover.md)
 - [Runbook: Main VM](runbooks/main-vm.md)
 - [Runbook: Nightly Database Dumps](runbooks/nightly-database-dumps.md)
-- [Runbook: Cloud SQL Migrations on Merge](runbooks/approved-database-migrations.md)
+- [Runbook: Cloud SQL Migrations on Release](runbooks/approved-database-migrations.md)
 - [Runbook: Controlled Taxonomy Rollout](runbooks/controlled-taxonomy-rollout.md)
 - [Runbook: Dataset Image Readiness and Pre-Publish](runbooks/dataset-image-readiness.md)
 - [Runbook: Local WorkOS Setup](runbooks/local-workos-setup.md)
