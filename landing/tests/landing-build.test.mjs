@@ -585,9 +585,9 @@ test("llms.txt ships at the site root, headed by the site name", () => {
   assert.ok((readBuilt(site.out, "llms.txt") ?? "").startsWith(`# ${workerVars().SITE_NAME}\n`), "llms.txt is missing or not headed by the site name");
 });
 
-/** Checks every claim in llms.txt that a task runs under stock `harbor run` names the exception: a task relying on a platform change to Harbor. */
+/** Checks that llms.txt names the exception wherever it says a task runs under stock `harbor run`: a task relying on a platform change to Harbor. */
 test("llms.txt qualifies each claim that a task runs under stock harbor run", () => {
-  const claims = (readBuilt(site.out, "llms.txt") ?? "").match(/runs under stock `harbor run`[^.]*\./g) ?? [];
+  const claims = (readBuilt(site.out, "llms.txt") ?? "").match(/stock `harbor run`[^.]*\./g) ?? [];
   assert.ok(claims.length > 0, "llms.txt no longer says a task runs under stock harbor run");
   for (const claim of claims) assert.match(claim, /, unless it relies on a change the platform has made to Harbor\.$/, `unqualified: ${claim}`);
 });
