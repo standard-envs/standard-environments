@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -337,6 +338,107 @@ def task_validate(
 
     if not gate.satisfied:
         raise typer.Exit(code=1)
+
+
+# --- se task ls / se task pull -----------------------------------------------
+
+
+@task_app.command("ls")
+def task_ls(
+    scope: str = typer.Option(
+        "visible",
+        "--scope",
+        help="Task scope: mine, benchmark, or visible.",
+    ),
+    query: str | None = typer.Option(
+        None, "--query", help="Filter by task title or name."
+    ),
+    limit: int = typer.Option(50, "--limit", min=1, help="Maximum tasks per page."),
+    offset: int = typer.Option(0, "--offset", min=0, help="Page offset."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON response."),
+) -> None:
+    """List visible, benchmark, or owned tasks from the platform."""
+    from ge_cli import _task_io
+
+    try:
+        parsed_scope = _task_io.TaskScope(scope)
+    except ValueError as exc:
+        raise typer.BadParameter(
+            "scope must be one of: mine, benchmark, visible", param_hint="--scope"
+        ) from exc
+    try:
+        login = _push.load_login()
+        with _push.client() as http:
+            page = _task_io.list_tasks(
+                login,
+                http,
+                scope=parsed_scope,
+                query=query,
+                limit=limit,
+                offset=offset,
+            )
+    except (_push.PushRefused, httpx.HTTPError, ValueError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+
+    if as_json:
+        typer.echo(json.dumps(page, indent=2))
+        return
+
+    items = page["items"]
+    total = int(page.get("total", len(items)))
+    if not items:
+        if total > 0:
+            typer.echo(f"No tasks on this page ({total} total).")
+        else:
+            typer.echo("No tasks found.")
+        return
+    for item in items:
+        typer.echo(
+            f"{item['org']}/{item['name']}  v{item['version']}  "
+            f"{item['visibility']}/{item['provenance']}  {item['task_id']}"
+        )
+    shown_end = offset + len(items)
+    if shown_end < total:
+        query_flag = f" --query {shlex.quote(query)}" if query else ""
+        typer.echo(
+            f"Showing {offset + 1}-{shown_end} of {total}; "
+            f"next: {COMMAND} task ls --scope {parsed_scope.value}"
+            f"{query_flag} --limit {limit} --offset {shown_end}"
+        )
+
+
+@task_app.command("pull")
+def task_pull(
+    ref: str = typer.Argument(..., help="Task `org/name` or exact task UUID."),
+    destination: Path | None = typer.Argument(
+        None, help="New destination path that does not exist (defaults to task name)."
+    ),
+    version: int | None = typer.Option(
+        None, "--version", min=1, help="Exact version number for `org/name`."
+    ),
+) -> None:
+    """Download a visible immutable task archive to a new directory."""
+    from ge_cli import _task_io
+
+    try:
+        login = _push.load_login()
+        with _push.client() as http:
+            pulled = _task_io.pull_task(login, http, ref, destination, version=version)
+    except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+
+    typer.echo(
+        f"Pulled {pulled.qualified_name} v{pulled.version} "
+        f"({pulled.task_id}) to {pulled.destination}"
+    )
+    if not pulled.owned:
+        typer.echo(
+            f"Note: {pulled.qualified_name} belongs to another author; "
+            f"fork it on the task page ({login.task_link(pulled.task_id)}) "
+            "and pull your fork before editing and pushing."
+        )
 
 
 def _render_gate(gate: LocalGate, *, skip_run: bool, skip_quality: bool) -> None:

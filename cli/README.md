@@ -16,6 +16,8 @@ commands also use Harbor.
 | --- | --- | --- |
 | `se task init <org/name>` or `se task init <name> --org <org>` | Write the shared pinned Harbor-native scaffold used by API authoring | — |
 | `se task validate [dir]` | The §3.4 validity gate — five checks, non-zero exit on failure | `harbor run -a nop`, `harbor run -a oracle`, `harbor check` |
+| `se task ls` | List visible, benchmark, or owned tasks (`--scope`, `--query`, `--limit`, `--offset`, `--json`) | — |
+| `se task pull <ref> [dir]` | Download a visible task version by `org/name` or UUID (`--version N`) | — |
 | `se run -t <task> -a <agent> -m <model> [--jobs-dir <dir>]` | Run a task and write the `runs/` sidecar, or the directory passed to `--jobs-dir` | `harbor run` |
 | `se grade [tests] [--workspace <dir>] [--output <file>]` | Score a workspace; also what a generated `test.sh` calls in-container | `ge-rewardkit` |
 | `se criteria list` | Every criterion a rubric can call, built-in and ge-criteria | — |
