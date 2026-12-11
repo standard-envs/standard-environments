@@ -182,8 +182,7 @@ def gate_passed(
     Conjunct-for-conjunct the generated `passed` column on
     `validity_gate_results`. A divergence here means the answer depends on who
     is asked, and `alembic check` cannot catch it -- it warns "Computed default
-    ... cannot be modified" and moves on. `test_generated_passed_matches_ge_core`
-    is what actually holds the two together.
+    ... cannot be modified" and moves on.
     """
     return (
         gate_error is None
