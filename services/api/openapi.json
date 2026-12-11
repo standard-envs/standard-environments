@@ -225,146 +225,6 @@
         "title": "AgentAvailability",
         "type": "string"
       },
-      "AgentCatalog": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/AgentCatalogItem"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "schema_version": {
-            "const": 1,
-            "default": 1,
-            "title": "Schema Version",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "AgentCatalog",
-        "type": "object"
-      },
-      "AgentCatalogItem": {
-        "additionalProperties": false,
-        "properties": {
-          "benchmark_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Benchmark Ids",
-            "type": "array"
-          },
-          "blockers": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Blockers",
-            "type": "array"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "docs_path": {
-            "title": "Docs Path",
-            "type": "string"
-          },
-          "evidence": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Evidence",
-            "type": "array"
-          },
-          "family": {
-            "title": "Family",
-            "type": "string"
-          },
-          "id": {
-            "pattern": "^[a-z0-9][a-z0-9-]*$",
-            "title": "Id",
-            "type": "string"
-          },
-          "license": {
-            "title": "License",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "origin": {
-            "enum": [
-              "benchmark_native",
-              "harbor_native"
-            ],
-            "title": "Origin",
-            "type": "string"
-          },
-          "runtime_requirements": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Runtime Requirements",
-            "type": "array"
-          },
-          "source_paths": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Source Paths",
-            "type": "array"
-          },
-          "status": {
-            "enum": [
-              "discovered",
-              "adapting",
-              "validated",
-              "blocked"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "upstream_revision": {
-            "title": "Upstream Revision",
-            "type": "string"
-          },
-          "upstream_url": {
-            "title": "Upstream Url",
-            "type": "string"
-          },
-          "variants": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Variants",
-            "type": "array"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "family",
-          "origin",
-          "description",
-          "upstream_url",
-          "upstream_revision",
-          "source_paths",
-          "license",
-          "benchmark_ids",
-          "status",
-          "blockers",
-          "runtime_requirements",
-          "evidence",
-          "docs_path"
-        ],
-        "title": "AgentCatalogItem",
-        "type": "object"
-      },
       "AgentCatalogModelRead": {
         "description": "One model entry in an agent or credential model catalog.",
         "properties": {
@@ -15151,6 +15011,170 @@
           "oracle_trial_id"
         ],
         "title": "HarborChecksRunRead",
+        "type": "object"
+      },
+      "HarnessCatalogItemRead": {
+        "additionalProperties": false,
+        "description": "A catalog entry and why each source view cannot be browsed here, None when it\ncan; the source page opens on one it can browse and asks nothing of one it can't.",
+        "properties": {
+          "adapter_unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adapter Unavailable"
+          },
+          "benchmark_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Benchmark Ids",
+            "type": "array"
+          },
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "docs_path": {
+            "title": "Docs Path",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "title": "Id",
+            "type": "string"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "benchmark_native",
+              "harbor_native"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "original_unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Unavailable"
+          },
+          "runtime_requirements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Runtime Requirements",
+            "type": "array"
+          },
+          "source_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Paths",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "discovered",
+              "adapting",
+              "validated",
+              "blocked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "upstream_revision": {
+            "title": "Upstream Revision",
+            "type": "string"
+          },
+          "upstream_url": {
+            "title": "Upstream Url",
+            "type": "string"
+          },
+          "variants": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Variants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "family",
+          "origin",
+          "description",
+          "upstream_url",
+          "upstream_revision",
+          "source_paths",
+          "license",
+          "benchmark_ids",
+          "status",
+          "blockers",
+          "runtime_requirements",
+          "evidence",
+          "docs_path"
+        ],
+        "title": "HarnessCatalogItemRead",
+        "type": "object"
+      },
+      "HarnessCatalogRead": {
+        "additionalProperties": false,
+        "description": "Every catalog entry, Harbor's own first, as `harness_catalog` stores them.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HarnessCatalogItemRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "HarnessCatalogRead",
         "type": "object"
       },
       "HarnessRoutingClass": {
@@ -37669,13 +37693,14 @@
     },
     "/agents/catalog": {
       "get": {
+        "description": "Every catalog entry with why each source view can't be browsed; the web reads\nthe same rows from Zero (`harness_catalog`) and asks here only without them.",
         "operationId": "agentCatalog",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentCatalog"
+                  "$ref": "#/components/schemas/HarnessCatalogRead"
                 }
               }
             },

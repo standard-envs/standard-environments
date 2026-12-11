@@ -13,7 +13,7 @@ export default async function HarnessPage({
     <HarnessSource
       name={(await params).name}
       initialPath={query.path}
-      initialView={query.view === "adapter" ? "adapter" : "original"}
+      initialView={query.view === "adapter" || query.view === "original" ? query.view : undefined}
       initialRevision={query.revision}
     />
   );

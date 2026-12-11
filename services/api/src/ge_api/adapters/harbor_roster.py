@@ -138,6 +138,11 @@ def _provider(value: object) -> CredentialProvider | None:
     return None
 
 
+def class_load_failure(exc: Exception) -> str:
+    """Why a pinned Harbor agent class did not load, in the roster and source views."""
+    return f"{type(exc).__name__} while loading the pinned Harbor agent class"
+
+
 def load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
     """Load every factory entry, retaining rows whose class import fails.
 
@@ -175,10 +180,7 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
                     credential_provider=None,
                     credential_kinds=(),
                     model_catalog_state=ModelCatalogState.UNKNOWN,
-                    error=(
-                        f"{type(exc).__name__} while loading the pinned Harbor "
-                        "agent class"
-                    ),
+                    error=class_load_failure(exc),
                 )
             )
             continue

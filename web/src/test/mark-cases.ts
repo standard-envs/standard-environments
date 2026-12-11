@@ -132,6 +132,7 @@ export const MARK_CASES: MarkCase[] = [
   { page: "harnesses-source", state: "tree and file read", marks: 1 },
   { page: "harnesses-source", state: "tree cached with a retained failure", marks: 1 },
   { page: "harnesses-source", state: "external-only original source", marks: 1 },
+  { page: "harnesses-source", state: "view with no source here", marks: 1 },
   { page: "harnesses-source", state: "private version metadata pending", marks: 0 },
   { page: "harnesses-source", state: "private version metadata failed", marks: 0 },
   { page: "harnesses-source", state: "private version tree and file read", marks: 1 },

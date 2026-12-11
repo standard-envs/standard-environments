@@ -1098,6 +1098,8 @@ describe("withCatalogHarnesses (STA-108)", () => {
         docsPath: null,
         evidence: [],
         variants: [],
+        originalUnavailable: null,
+        adapterUnavailable: null,
       },
       {
         id: "broken-agent",
@@ -1116,6 +1118,8 @@ describe("withCatalogHarnesses (STA-108)", () => {
         docsPath: null,
         evidence: [],
         variants: [],
+        originalUnavailable: null,
+        adapterUnavailable: null,
       },
       {
         id: "ale-claw",
@@ -1134,6 +1138,8 @@ describe("withCatalogHarnesses (STA-108)", () => {
         docsPath: null,
         evidence: [],
         variants: [],
+        originalUnavailable: null,
+        adapterUnavailable: null,
       },
       {
         id: "handbook-openhands",
@@ -1152,6 +1158,8 @@ describe("withCatalogHarnesses (STA-108)", () => {
         docsPath: null,
         evidence: [],
         variants: [],
+        originalUnavailable: null,
+        adapterUnavailable: null,
       },
       {
         id: "validated-unrouted",
@@ -1170,6 +1178,8 @@ describe("withCatalogHarnesses (STA-108)", () => {
         docsPath: null,
         evidence: [],
         variants: [],
+        originalUnavailable: null,
+        adapterUnavailable: null,
       },
       {
         id: "harbor-unrouted",
@@ -1188,6 +1198,8 @@ describe("withCatalogHarnesses (STA-108)", () => {
         docsPath: null,
         evidence: [],
         variants: [],
+        originalUnavailable: null,
+        adapterUnavailable: null,
       },
     ];
     expect(withCatalogHarnesses(base, undefined)).toBe(base);
@@ -1246,6 +1258,8 @@ describe("withCatalogHarnesses (STA-108)", () => {
           docsPath: null,
           evidence: [],
           variants: [],
+          originalUnavailable: null,
+          adapterUnavailable: null,
         },
       ];
       expect(

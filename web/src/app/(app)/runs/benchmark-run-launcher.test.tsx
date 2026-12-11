@@ -5079,6 +5079,8 @@ describe("BenchmarkRunLauncher catalog harnesses (STA-108)", () => {
           docsPath: null,
           evidence: [],
           variants: [],
+          originalUnavailable: null,
+          adapterUnavailable: null,
         },
         {
           id: "handbook-openhands",
@@ -5097,6 +5099,8 @@ describe("BenchmarkRunLauncher catalog harnesses (STA-108)", () => {
           docsPath: null,
           evidence: [],
           variants: [],
+          originalUnavailable: null,
+          adapterUnavailable: null,
         },
         {
           id: "ale-claw",
@@ -5115,6 +5119,8 @@ describe("BenchmarkRunLauncher catalog harnesses (STA-108)", () => {
           docsPath: null,
           evidence: [],
           variants: [],
+          originalUnavailable: null,
+          adapterUnavailable: null,
         },
       ],
     });
@@ -5157,6 +5163,8 @@ describe("BenchmarkRunLauncher catalog harnesses (STA-108)", () => {
             docsPath: null,
             evidence: [],
             variants: [],
+            originalUnavailable: null,
+            adapterUnavailable: null,
           },
         ],
       });
@@ -5219,6 +5227,8 @@ describe("BenchmarkRunLauncher catalog harnesses (STA-108)", () => {
             docsPath: null,
             evidence: [],
             variants: [],
+            originalUnavailable: null,
+            adapterUnavailable: null,
           },
         ],
       });

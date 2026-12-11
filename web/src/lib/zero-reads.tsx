@@ -11,6 +11,7 @@ import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs, type ChargeRunsAr
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
 import type { BoardPart } from "@/data/analyze-board";
 import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
+import type { ZeroHarnessCatalogRow } from "@/data/agent-catalog-client";
 import type { CampaignTask } from "@/data/campaigns-client";
 import type { RepoSnapshot } from "@/data/repo-sources-client";
 import type { ChargeTotal, ChargeRun } from "@/data/charges-client";
@@ -899,6 +900,16 @@ export function useZeroPluginSettings(enabled: boolean) {
 /** The shared role picks; an empty list is an answer. */
 export function useZeroPluginRoleSettings(enabled: boolean) {
   return useZeroRows<ZeroRolePick>("plugin-role-settings", openPluginRoleSettings, pickPluginRow, enabled, { emptyIsAnswer: true, read: "plugins.roleSettings" });
+}
+
+/** The stored harness catalog in REST order. */
+const openHarnessCatalog = (zero: Zero<Schema>) => zero.materialize(queries.harnesses.catalog({}), { ttl: 60 }) as FileView;
+/** A catalog row unchanged; `agent-catalog-client` decodes its entry. */
+const pickHarnessCatalogRow = (row: ZeroHarnessCatalogRow) => row;
+
+/** The stored harness catalog; none means the API has not written it, so REST answers. */
+export function useZeroHarnessCatalog(enabled: boolean) {
+  return useZeroRows<ZeroHarnessCatalogRow>("harness-catalog", openHarnessCatalog, pickHarnessCatalogRow, enabled, { read: "harnesses.catalog" });
 }
 
 /** One admin-authorized plugin source display. A null view could not be decoded. */

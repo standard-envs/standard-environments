@@ -33,7 +33,7 @@ export function HarnessSource({
   name,
   privateVersion = false,
   initialPath = null,
-  initialView = "original",
+  initialView,
   initialRevision = "",
 }: {
   name: string;
@@ -54,14 +54,22 @@ export function HarnessSource({
     enabled: privateVersion,
   });
   const [baseline, setBaseline] = useState<string | null>(null);
-  const [view, setView] = useState<HarnessView>(initialView);
+  // With no view in the address, open on the adapter when only the adapter has source here.
+  const defaultView: HarnessView = harness?.originalUnavailable && !harness.adapterUnavailable ? "adapter" : "original";
+  const [chosen, setView] = useState<HarnessView | undefined>(initialView);
+  const view = chosen ?? defaultView;
   const [refresh, setRefresh] = useState(false);
   const [selected, setSelected] = useState<string | null>(initialPath);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const external = !privateVersion && view === "original"
     ? safeHttpsUrl(harness?.upstreamUrl, ["github.com"]) : null;
+  // The catalog's reason a view has no source here: shown as status, with no request that would fail.
+  const reason = view === "original" ? harness?.originalUnavailable : harness?.adapterUnavailable;
+  const unavailable = privateVersion || external ? null : reason ?? null;
+  const browsable = !external && !unavailable;
   const tree = useQuery({
+    // Keyed on browsable so a view the live catalog stops browsing leaves the tree it cached behind.
     queryKey: [
       "harness-source",
       identity.userId,
@@ -69,13 +77,17 @@ export function HarnessSource({
       view,
       refresh,
       initialRevision,
+      browsable,
     ],
+    // Review finding (an unqualified revision should mean original) does not hold: the page
+    // writes `view` beside every `revision` (selectFile, since #946), and a harness that opens
+    // on its adapter never showed an original tree, so no link pairs it with an original revision.
     queryFn: /** Load the selected source tree with request cancellation. */ ({ signal }) =>
       harnessRequest(
-        `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(initialRevision && !refresh && view === initialView ? { revision: initialRevision } : {}) })}`,
+        `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(initialRevision && !refresh && view === (initialView ?? defaultView) ? { revision: initialRevision } : {}) })}`,
         harnessTreeSchema, { signal },
       ),
-    enabled: (privateVersion || !catalog.isPending) && !external,
+    enabled: (privateVersion || !catalog.isPending) && browsable,
     retry: false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
@@ -101,10 +113,10 @@ export function HarnessSource({
   const treeReady =
     queryView(tree, { keepsData: true }) === "content" &&
     (!path || (queryView(file) === "content" && !file.isFetching));
-  // Wait for catalog before marking public sources so external-only or future default-view rules cannot mark early.
+  // Wait for catalog before marking public sources: it picks the view and says which views have no source here.
   const sourceReady = privateVersion
     ? queryView(version, { keepsData: true }) === "content" && treeReady
-    : !catalog.isPending && (Boolean(external) || treeReady);
+    : !catalog.isPending && (Boolean(external) || Boolean(unavailable) || treeReady);
   useMarkContent(sourceReady);
   const installedSource = tree.data?.kind === "harbor" || tree.data?.kind === "ge";
   const repository = tree.data?.repository.startsWith("https://github.com/")
@@ -216,7 +228,7 @@ export function HarnessSource({
                 {tab === "original" ? "Original source" : "Harbor adapter"}
               </button>
             ))}
-            {!external && <button
+            {browsable && <button
               className="ml-auto text-sm text-muted"
               onClick={/** Fetch the latest upstream revision while retaining the comparison baseline. */ () => {
                 if (!refresh) {
@@ -258,7 +270,8 @@ export function HarnessSource({
         {external && <p className="rounded-lg border border-border p-5 text-sm text-muted">
           In-app source browsing currently supports GitHub repositories and installed packages. Use Upstream to browse this provider’s source.
         </p>}
-        {tree.isPending && !external && <p className="text-muted">Reading source tree…</p>}
+        {unavailable && <p className="rounded-lg border border-border p-5 text-sm text-muted">{unavailable}</p>}
+        {tree.isPending && browsable && <p className="text-muted">Reading source tree…</p>}
         {tree.data && (
           <>
             <div className="flex flex-wrap justify-between gap-3 text-xs text-muted">
