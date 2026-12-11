@@ -187,6 +187,21 @@ def test_a_bad_since_exits_2(login, monkeypatch) -> None:  # noqa: F811
     assert "Traceback" not in result.stderr + result.stdout
 
 
+def test_a_zero_limit_exits_2(login, monkeypatch) -> None:  # noqa: F811
+    """`--limit 0` is refused before a request, for both pages of calls."""
+    script = _Script([])
+    mock_platform(monkeypatch, script)
+
+    listed = runner.invoke(app, ["trace", "ls", "--limit", "0"])
+    grouped = runner.invoke(app, ["trace", "sessions", "--limit", "0"])
+
+    assert listed.exit_code == 2
+    assert grouped.exit_code == 2
+    assert "limit" in listed.stderr
+    assert "limit" in grouped.stderr
+    assert script.seen == []
+
+
 def test_a_huge_since_exits_2(login, monkeypatch) -> None:  # noqa: F811
     """A duration past what a timestamp can hold is a refusal, exit 2."""
     mock_platform(monkeypatch, _Script([]))

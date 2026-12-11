@@ -971,6 +971,12 @@ def _trace_filters(
     )
 
 
+def _page_limit(limit: int) -> None:
+    """Refuse a page size below one before any request is sent."""
+    if limit < 1:
+        _trace_error(ValueError("give --limit a number of 1 or more"))
+
+
 def _trace_error(exc: Exception) -> None:
     """Report *exc* and exit 2."""
     typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
@@ -1055,6 +1061,7 @@ def trace_ls(
     """List your recorded gateway calls, newest first."""
     from ge_cli import _gateway_trace
 
+    _page_limit(limit)
     login, filters = _trace_filters(
         this_key, key_prefix, key_kind, session, saved_key, model, status, since
     )
@@ -1094,6 +1101,7 @@ def trace_sessions(
     """List your gateway calls grouped by key and session."""
     from ge_cli import _gateway_trace
 
+    _page_limit(limit)
     login, filters = _trace_filters(
         this_key, key_prefix, key_kind, None, None, None, None, None
     )

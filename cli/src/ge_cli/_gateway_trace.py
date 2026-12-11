@@ -196,7 +196,7 @@ def fetch_sessions(
             "se_key_prefix": se_key_prefix,
             "key_kind": key_kind,
             "cursor": cursor,
-            "limit": str(limit) if limit else None,
+            "limit": str(limit) if limit is not None else None,
         }.items()
         if value is not None
     }
