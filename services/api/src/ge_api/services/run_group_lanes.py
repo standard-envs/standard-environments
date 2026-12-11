@@ -11,14 +11,11 @@ import shutil
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import RunnerContractCheck, RunnerPreparationPolicy
-from ge_api.services.jobs import JobSubmissionRefused
-from ge_core.adapters.factory import Services
-from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
 from ge_core.config import RunnerEnvironment, StorageBackend
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
@@ -26,6 +23,11 @@ from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.models.sandbox_images import ImagePullPolicy
 from ge_core.process_logging import info_line
 from ge_core.runner_images import repairable
+
+# Every API test's conftest loads this module, and jobs, db.tables and the adapters
+# package cost ~2 s to import, so only the functions that use them do (STA-749).
+if TYPE_CHECKING:
+    from ge_core.adapters.factory import Services
 
 #: The contract-check line reaches the log under the API's WARNING root, as
 #: sandbox's stage lines do.
@@ -47,6 +49,8 @@ async def _stop_probe(process: asyncio.subprocess.Process) -> None:
 
 async def require_local_docker() -> None:
     """Refuse unless the configured Docker client can reach its daemon."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
     environment = docker_client_environment()
     executable = shutil.which("docker", path=environment.get("PATH", os.defpath))
     if executable is None:
@@ -98,6 +102,8 @@ async def require_local_docker() -> None:
 
 async def require_docker_lane(services: Services) -> None:
     """The docker lane needs a worker serving it and a reachable daemon."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
     if services.runner_for(RunnerEnvironment.DOCKER.value) is None:
         raise JobSubmissionRefused(
             "Local Docker is unavailable: no worker serves Docker jobs"
@@ -106,6 +112,9 @@ async def require_docker_lane(services: Services) -> None:
 
 
 async def _docker_reasons(services: Services, session: AsyncSession) -> list[str]:
+    """The docker lane's refusal as a reason, or none when it can run."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
     del session
     try:
         await require_docker_lane(services)
@@ -116,6 +125,9 @@ async def _docker_reasons(services: Services, session: AsyncSession) -> list[str
 
 async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
     """Return configuration refusals or the completed check for the selected policy."""
+    from ge_api.db.tables import RunnerContractCheck, RunnerPreparationPolicy
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
+
     settings = services.settings
     task_cas = (
         CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
