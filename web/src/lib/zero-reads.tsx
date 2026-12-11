@@ -37,9 +37,11 @@ import {
 import {
   openDatasetFacetCountsSnapshot,
   openDatasetFacetsSnapshot,
+  openDatasetSearchWords,
   pickDatasetFacetCountsSnapshot,
   pickDatasetFacetsSnapshot,
   pickDatasetPublication,
+  pickSearchWordMatches,
   type ZeroBenchmarkFacetCount,
   type ZeroBenchmarkFacetPair,
   type ZeroDatasetFacetCountsSnapshot,
@@ -406,6 +408,27 @@ export function useZeroDatasetFacetCounts(
     pickDatasetFacetCountsSnapshot,
     enabled && hasFilter,
     { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "datasets.facetCounts" },
+  );
+  return Array.isArray(result) ? result[0] : result;
+}
+
+/** Most words one search asks Zero for: one transform request holds at most 100 queries (`handler.ts`),
+ * and 20 word views beside the app's 75 named queries stay under it. A longer search goes to REST. */
+export const ZERO_SEARCH_WORDS = 20;
+
+/** Read, per search word, the current publications whose stored word set holds it; pending until every
+ * word answers, and off (undefined) past `ZERO_SEARCH_WORDS` words so the caller reads REST. */
+export function useZeroDatasetSearchWords(
+  words: readonly string[],
+  enabled: boolean,
+): ReadonlyMap<string, ReadonlySet<string>> | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const id = words.length > 0 && words.length <= ZERO_SEARCH_WORDS ? JSON.stringify(words) : undefined;
+  const result = useZeroRows<ReadonlyMap<string, ReadonlySet<string>>>(
+    id,
+    openDatasetSearchWords,
+    pickSearchWordMatches,
+    enabled && id !== undefined,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "datasets.searchWord" },
   );
   return Array.isArray(result) ? result[0] : result;
 }

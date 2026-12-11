@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Catalog search index"
-description: "A Tantivy index of the public catalog and published Community benchmark members, copied to each API process, so a text search reads no task text from Postgres; how it is built, stored, refreshed and rebuilt by hand."
+description: "A Tantivy index of the public catalog and published Community benchmark members, copied to each API process, so a text search reads no task text from Postgres, and the per-benchmark word sets the same build stores for the Library search; how they are built, stored, refreshed and rebuilt by hand."
 resource: "services/api/src/ge_api/services/catalog_search.py"
 status: draft
 tags: [architecture, search, catalog, benchmark-builder, performance]
@@ -19,6 +19,9 @@ covers:
   - "services/api/tests/test_catalog_search_index.py"
   - "services/api/tests/test_catalog_search_build.py"
   - "services/api/tests/test_catalog_search_holder.py"
+  - "services/api/src/ge_api/services/publication_search.py"
+  - "services/api/migrations/versions/20261209_benchmark_search_chunks.py"
+  - "services/api/tests/test_publication_search.py"
 ---
 
 # Catalog search index
@@ -66,9 +69,9 @@ found in at least one of them, and every word must be found.
 | Benchmarks page and its facets | `names`, `body`, `bench` |
 | Builder `search_benchmarks` | all four |
 
-The Benchmarks page uses `BENCHMARKS_PAGE` for every nonblank query and ignores
-`search_tasks=false` in legacy URLs. The builder's `search_tasks` keeps its separate
-`BUILDER_BENCHMARKS` scope.
+Since 2026-12-09 (STA-469) the Benchmarks page does not read this index: its one search
+reads the Library word sets below. `BENCHMARKS_PAGE` stays for `GET /datasets?search_tasks=true`
+callers, and the builder's `search_tasks` keeps its separate `BUILDER_BENCHMARKS` scope.
 
 Filters live in the index too, so a common word needs no 100,000-row join in Postgres. A raw `facet`
 field holds taxonomy, benchmark and flag terms, and each `LIMIT_COLUMNS` row gets a numeric field. The
@@ -114,6 +117,46 @@ On 2026-11-09 the production catalog of 203,095 tasks built in 28.5 s into 54.3 
 `catalog_search_index_ready` announces it. The worker keeps the newest two versions and deletes older
 rows and objects. An empty catalog builds byte-identical files, so a repeated digest refreshes its row.
 
+## Library word sets
+
+[ADR-0026](../adrs/adr-0026-library-search-over-zero-word-sets.md) records why the Library
+searches these sets. The same build writes, from the same snapshot, a word set for each current canonical
+publication: the unique lowercased whitespace tokens of its `benchmark` members' `names`,
+`body` and `meta` text (MCP server names included) and of its own name, organization and
+description, sorted and packed into chunks of at most 256 bytes (`publication_search.CHUNK_BYTES`).
+A token over 256 bytes is stored in windows of up to 200 code points with 99-code-point overlap.
+The windows derive from `SEARCH_WORD_CHARACTERS`, the 100-code-point Library term width, and
+hold at most 800 UTF-8 bytes of text per row. Community
+benchmarks get none. The chunks live in `benchmark_search_chunks`, under one
+`benchmark_search_documents` row per publication whose digest lets a build rewrite only
+the sets that changed, in the transaction that announces the index version. A publication
+no longer current loses its rows. The write locks the changed sets' publications
+(`FOR KEY SHARE`) and skips one deleted since the snapshot, so a deletion cannot fail the
+announce. `member_texts` streams the current members in one query ordered by publication ID.
+It joins the same assignments grouped by task that `task_rows` uses for Tantivy.
+The build groups the stream across fetches, keeping one benchmark's task text plus the active
+fetch partition and the chunks of the sets that changed. A publication with no eligible members
+still gets a word set from its own metadata. `test_member_texts_reads_only_columns_the_index_triggers_announce`
+holds the read to the columns the triggers above name. The build logs
+`search word sets: N benchmarks, B bytes, C changed`.
+
+A Library term matches a chunk exactly when it lies inside one of the benchmark's tokens, even
+when it crosses a window boundary (`test_chunks_bound_long_tokens_and_keep_matches_across_windows`).
+Every term may appear anywhere in the benchmark. Zero publishes the chunks and
+`datasets.searchWord` matches one word per query and rejects tokens containing a separator
+(`zero-display-sync.md`). Python's `search_tokens` splits on whitespace and NUL for both
+`word_set` and `split_words`. REST's `document_match` reads those chunks for a keyword without
+`search_tasks`. The named Zero query also accepts longer terms and matches them within a single
+stored chunk. On 2026-12-09 the ordinary packing size was chosen by timing that query's SQL on
+zero-cache's SQLite build over synthetic sets: 12, 30 and 58 ms per word absent from
+10, 30 and 60 MB, against 86, 252 and 497 ms
+for one token per row, with at most 216 KB of chunks synced for a word every synthetic benchmark held.
+Production's total was not yet measured.
+
+On 2026-12-11, a single zqlite view with matching chunks preserved the per-word publication IDs
+for three synthetic terms. Its results serialized to 6.51 MB of JSON when those terms matched,
+compared with 29.9 KB for the separate publication views. The Library keeps the per-word views.
+
 ## Serving
 
 Each API process extracts the newest version under `data_dir/catalog-search/` (the container's
@@ -157,6 +200,10 @@ built_at DESC` shows the versions.
 These apply to every builder chat on every harness, the benchmarks page and the task list.
 
 - Several words find tasks holding all of them, in any order, and each may match inside a longer word.
+- On the Benchmarks page several words find benchmarks holding all of them anywhere in their own
+  text or their tasks' text, generated metadata included; a new task text is found after the next build.
+  Right after the migration that adds the word sets, until the first build commits (about 60 s
+  plus a build, 28.5 s on 2026-11-09), a search finds benchmarks only by name, organization and description.
 - A task imported into the public catalog appears shortly after the import finishes. No time is
   promised, and counts may lag until the next version is swapped in.
 - A published Community benchmark's members appear in builder searches shortly after it is

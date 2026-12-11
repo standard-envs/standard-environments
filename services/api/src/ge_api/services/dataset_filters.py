@@ -8,13 +8,14 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import InstrumentedAttribute
 
-from ge_api.db.tables import CanonicalDatasetPublication as Publication
-from ge_api.db.tables import CanonicalDatasetTask as Membership
 from ge_api.db.tables import (
+    BenchmarkSearchChunk,
     Dataset,
     Task,
     TaskTaxonomyAssignment,
 )
+from ge_api.db.tables import CanonicalDatasetPublication as Publication
+from ge_api.db.tables import CanonicalDatasetTask as Membership
 from ge_api.services.catalog_search import (
     PUBLISHED,
     CatalogQuery,
@@ -181,15 +182,38 @@ async def with_text_task_ids(filters: PublicationFilters) -> PublicationFilters:
     return replace(filters, text_task_ids=found)
 
 
+def _metadata_holds(word: str) -> sa.ColumnElement[bool]:
+    """The benchmark's name, organization or description holds *word*."""
+    return sa.or_(
+        Publication.name.icontains(word, autoescape=True),
+        Dataset.org.icontains(word, autoescape=True),
+        Dataset.description.icontains(word, autoescape=True),
+    )
+
+
 def metadata_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
     """A benchmark whose name, organization or description holds every word."""
+    return sa.and_(
+        sa.true(), *[_metadata_holds(word) for word in split_words(filters.q)]
+    )
+
+
+def document_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
+    """A benchmark whose metadata or stored word set holds every word, as the Library's
+    Zero search matches it."""
     return sa.and_(
         sa.true(),
         *[
             sa.or_(
-                Publication.name.icontains(word, autoescape=True),
-                Dataset.org.icontains(word, autoescape=True),
-                Dataset.description.icontains(word, autoescape=True),
+                _metadata_holds(word),
+                # Review findings (unindexed substring scan) measured, stand: 39-50 ms
+                # a word over 48 MB on Postgres 18 (2026-12-09), zero-cache 12-58 ms.
+                # A trigram index adds 120 MB and a plain copy in zero-cache's replica;
+                # a word limit would be a cap (Code rule 12).
+                sa.exists().where(
+                    BenchmarkSearchChunk.dataset_id == Publication.dataset_id,
+                    BenchmarkSearchChunk.words.contains(word, autoescape=True),
+                ),
             )
             for word in split_words(filters.q)
         ],
@@ -240,7 +264,7 @@ def publication_conditions(
         Publication.dataset_id.in_(current_publication_ids())
     ]
     if filters.q and not filters.search_tasks:
-        conditions.append(metadata_match(filters))
+        conditions.append(document_match(filters))
     if filters.filters_tasks and not membership_joined:
         if filters.q and filters.search_tasks:
             assert filters.text_counts is not None, "resolve the text first"

@@ -54,7 +54,7 @@ CURRENT, PUBLISHED, COMMUNITY, ADMITTED, NO_KEYS = (
 )
 
 #: Tantivy refuses a regex over 1,000 states; 100 four-byte characters stay under it.
-_CHUNK_CHARACTERS = 100
+SEARCH_WORD_CHARACTERS = 100
 #: Scrambles the stored hash so each seed gives its own order (64-bit golden ratio).
 _MIX = 0x9E3779B97F4A7C15
 #: Failure-only: nothing announces that storage or Temporal is back.
@@ -84,6 +84,11 @@ class CatalogSearchUnavailable(HTTPException):
         )
 
 
+def search_tokens(text: str) -> list[str]:
+    """The whole lowercase tokens of *text*, delimited by whitespace or NUL."""
+    return text.lower().replace("\x00", " ").split()
+
+
 def split_words(q: str) -> tuple[str, ...]:
     """The lowercase words of *q*, each a substring a task must hold; one too long for
     one regex becomes consecutive pieces, each of which must appear."""
@@ -92,9 +97,9 @@ def split_words(q: str) -> tuple[str, ...]:
     # the text, which the index does not store.
     return tuple(
         dict.fromkeys(
-            word[start : start + _CHUNK_CHARACTERS]
-            for word in q.lower().split()
-            for start in range(0, len(word), _CHUNK_CHARACTERS)
+            word[start : start + SEARCH_WORD_CHARACTERS]
+            for word in search_tokens(q)
+            for start in range(0, len(word), SEARCH_WORD_CHARACTERS)
         )
     )
 

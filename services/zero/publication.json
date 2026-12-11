@@ -264,6 +264,14 @@
       ]
     },
     {
+      "table": "benchmark_search_chunks",
+      "columns": [
+        "chunk",
+        "dataset_id",
+        "words"
+      ]
+    },
+    {
       "table": "campaign_comparisons",
       "columns": [
         "campaign_id",

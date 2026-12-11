@@ -1,0 +1,82 @@
+---
+type: adr
+title: "ADR-0026: The Library Has One Keyword Search, Read Over Zero From Stored Per-Benchmark Word Sets"
+description: "The Benchmark Library's keyword search reads over Zero, with no REST call, from word sets the catalog-index build stores per current benchmark, holding its name, organization, description and every member task's names, text and metadata (MCP server names included); a benchmark matches when each word is somewhere in it."
+tags:
+  - adr
+  - search
+  - zero
+  - catalog
+  - performance
+timestamp: "2026-12-09"
+status: stable
+related:
+  - "okf/architectures/catalog-search-index.md"
+  - "okf/architectures/zero-display-sync.md"
+  - "okf/datasets/dataset-taxonomy-publication.md"
+depends_on:
+  - "okf/architectures/catalog-search-index.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-469"
+---
+
+# ADR-0026: The Library Has One Keyword Search, Read Over Zero From Stored Per-Benchmark Word Sets
+
+## Status
+
+Accepted on 2026-12-09 on [STA-469](https://linear.app/standard-environments/issue/STA-469). The
+principal's two rulings that day are the agreement, quoted as written:
+
+> 262 did the opposite then it removed the zero search 262 was the make the checkbox on search the
+> only option and over zero by creating an elasitc search type index on the zero read
+
+> yeah we want to be able to pull all the metadata, mcp names etc so its useful liek elastic search
+> and fast
+
+Matching per benchmark (decision 3) was settled on 2026-12-09 by research ticket R-469U, under the
+principal's ruling that day that the run settles such design questions by research. It accepts two
+trade-offs: a two-word query can match a benchmark whose two words are in different tasks, and a plain
+keyword search drops the "N matching tasks" line from the cards.
+
+## Date
+
+2026-12-09
+
+## Context
+
+Every keyword on `/benchmarks` went to REST as `search_tasks` and read the Tantivy index, whose page
+scope (`BENCHMARKS_PAGE`) holds no generated metadata, so an MCP server name found nothing. A trial
+that matched each task's text with `ILIKE` inside zero-cache took 3.4–6.5 s a search (#3305).
+
+## Decision
+
+1. **One stored word set per current benchmark.** The catalog-index build writes, from its snapshot,
+   the unique lowercased whitespace tokens of each current publication and its `benchmark` members
+   into `benchmark_search_chunks`, rewriting only sets whose digest changed. Ordinary tokens pack
+   into rows of at most 256 bytes. Oversized tokens use 200-code-point windows with 99-code-point
+   overlap and at most 800 UTF-8 text bytes per row. Every Library term of at most 100 code points
+   fits wholly in a window wherever it occurs in the source token.
+2. **Read over Zero.** Zero publishes the chunks, and the page runs `datasets.searchWord` once per
+   word: the current publications with a chunk containing that word. Direct longer terms are still
+   accepted and match when a single stored chunk contains them.
+3. **Per-benchmark matching.** A benchmark matches when each word is in its name, organization or
+   description, or in one of its chunks; the words may come from different tasks. `GET /datasets?q=`
+   applies the same rule. The builder's `search_tasks` keeps Tantivy.
+4. **The page sends no `search_tasks`.** A link that carries it searches the same way; the flag stays
+   for the builder and API callers.
+
+## Alternatives considered
+
+- **Per-task `ILIKE` in zero-cache** (#3305): 3.4–6.5 s a search, and 340.6 MB more replica.
+- **One row per word** in zero-cache's SQLite: 86–497 ms a word over 10–60 MB of word sets, against
+  12–58 ms for 256-byte chunks (measured 2026-12-09, `publication_search.CHUNK_BYTES`).
+- **One row per benchmark holding its whole set**: 7–32 ms, but a common word syncs 9.7–58 MB to the
+  browser, against at most 216 KB for chunks.
+- **Per-task matching**, where every word must be in one task: needs a word set per task, many times
+  larger; left for the principal to choose.
+
+## Consequences
+
+- A keyword search lists benchmarks and shows no count of matching tasks.
+- A search sees an edit after the next index build that edit starts.
+- Each build logs how many bytes of word sets it holds (`search word sets: N benchmarks, B bytes`).

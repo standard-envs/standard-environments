@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING } from "./zero-connection";
-import { ZeroReadProvider, useZeroDatasetFacetCounts, useZeroDatasetFacets } from "./zero-reads";
+import { ZERO_SEARCH_WORDS, ZeroReadProvider, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetSearchWords } from "./zero-reads";
 import { resetSync, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", /** Reuse shared Zero read test identity mock. */ async () =>
@@ -305,4 +305,53 @@ it("opens narrowed datasets.facetCounts only when a single-taxonomy filter is ac
   }
   expect(sync.unsubscribe).toHaveBeenCalledTimes(3);
   expect(sync.destroy).toHaveBeenCalledTimes(3);
+});
+
+it("composes one stored word-set read per search word and answers only once every word is complete", /** Verify `useZeroDatasetSearchWords` opens one `datasets.searchWord` per word and maps each to its publication ids. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  /** Render the composed matches as word=ids pairs. */
+  function Probe() {
+    const matches = useZeroDatasetSearchWords(["gair", "playwright"], true);
+    const text = matches instanceof Map
+      ? [...matches].map(/** One word and its sorted ids. */ ([word, ids]) => `${word}=${[...ids].sort().join(",")}`).join(";")
+      : matches === ZERO_PENDING ? "pending" : String(matches);
+    return <span data-testid="words">{text}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  try {
+    await waitFor(/** Wait for both word subscriptions to open. */ () => expect(sync.listeners).toHaveLength(2));
+    expect(sync.queries).toEqual([{ searchWord: { word: "gair" } }, { searchWord: { word: "playwright" } }]);
+    await act(/** Answer only the first word. */ async () => {
+      sync.listeners[0]([{ datasetId: "a" }, { datasetId: "b" }], "complete");
+    });
+    expect(screen.getByTestId("words")).toHaveTextContent("pending");
+    await act(/** Answer the second word with no match. */ async () => {
+      sync.listeners[1]([], "complete");
+    });
+    await waitFor(/** Both words answered. */ () => expect(screen.getByTestId("words")).toHaveTextContent("gair=a,b;playwright="));
+  } finally {
+    view.unmount();
+  }
+});
+
+it("reads a search past ZERO_SEARCH_WORDS words from REST, opening no word views", /** Verify an over-long search leaves `useZeroDatasetSearchWords` off, so the transform request stays within its query limit. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  const words = Array.from({ length: ZERO_SEARCH_WORDS + 1 }, /** One distinct word. */ (_, i) => `w${i}`);
+  /** Render whether the read answered. */
+  function Probe({ n }: { n: number }) {
+    const matches = useZeroDatasetSearchWords(words.slice(0, n), true);
+    return <span data-testid="words">{matches === undefined ? "off" : matches === ZERO_PENDING ? "pending" : "answered"}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe n={ZERO_SEARCH_WORDS + 1} /></ZeroReadProvider>);
+  try {
+    await waitFor(/** The Zero client mounts. */ () => expect(sync.options).toHaveLength(1));
+    expect(sync.listeners).toHaveLength(0);
+    expect(screen.getByTestId("words")).toHaveTextContent("off");
+    view.rerender(<ZeroReadProvider><Probe n={ZERO_SEARCH_WORDS} /></ZeroReadProvider>);
+    await waitFor(/** At the limit, every word opens its view. */ () => expect(sync.listeners).toHaveLength(ZERO_SEARCH_WORDS));
+  } finally {
+    view.unmount();
+  }
 });

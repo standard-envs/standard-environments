@@ -610,7 +610,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'datasets.facets', args: {}}, {name: 'datasets.facetSummaries', args: {}},
     {name: 'datasets.facetCounts', args: {domainKey: 'finance_accounting', capabilityKey: null}},
     {name: 'datasets.facetState', args: {}},
-    {name: 'datasets.viewerOnlyFacetMemberCount', args: {}},
+    {name: 'datasets.viewerOnlyFacetMemberCount', args: {}}, {name: 'datasets.searchWord', args: {word: 'playwright'}},
     {name: 'canonicalBenchmarks.tasks', args: {datasetId: taskId, limit: 50}}, {name: 'canonicalBenchmarks.taskCount', args: {datasetId: taskId}},
     {name: 'canonicalBenchmarks.taskFacets', args: {datasetId: taskId, field: 'domain'}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
@@ -619,7 +619,7 @@ test('a key taken from the stored list between two transforms is gone from the s
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.sources', 'plugins.cards', 'plugins.picks', 'plugins.settings', 'plugins.roleSettings',
     'plugins.runs', 'plugins.conversations', 'harnesses.catalog', 'datasets.list', 'datasets.get',
-    'datasets.facets', 'datasets.facetSummaries', 'datasets.facetCounts', 'datasets.facetState',
+    'datasets.facets', 'datasets.facetSummaries', 'datasets.facetCounts', 'datasets.facetState', 'datasets.searchWord',
     'organizations.named', 'organizations.github', 'githubOrganizations.own',
     'billingOrganizations.usable', 'billingOrganizations.detail', 'billingOrganizations.received',
     'people.accounts', 'people.invitations', 'people.state',

@@ -1,6 +1,6 @@
 "use client";
 
-import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay, useZeroTaskFacets } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetSearchWords, useZeroDatasets, useZeroTaskDisplay, useZeroTaskFacets } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
@@ -78,7 +78,7 @@ import type { RunLaunchRequest } from "./run-setup";
 import * as authoringApi from "./authoring-client";
 import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
-import { classifyDatasetFilters, datasetFacetsFromZero } from "./dataset-facets-zero";
+import { classifyDatasetFilters, datasetFacetsFromZero, splitSearchWords } from "./dataset-facets-zero";
 import { taskFacetsFromGroups } from "./task-facets-zero";
 import { useDatasetRestFallback } from "./dataset-zero-fallback";
 import {
@@ -604,14 +604,17 @@ export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetF
   const taskTextSearch = Boolean(filters.q?.trim()) && Boolean(filters.searchTasks);
   const zeroEnabled = Boolean(devUserId) && !taskTextSearch;
   const zero = useZeroDatasetFacets(zeroEnabled);
+  const words = useMemo(/** The search words the stored word sets are asked for. */ () => splitSearchWords(filters.q ?? ""), [filters.q]);
+  const zeroWords = useZeroDatasetSearchWords(words, zeroEnabled);
+  const found = zeroWords instanceof Map ? zeroWords : undefined;
   const zeroSnapshot = zero && typeof zero === "object" && "pairs" in zero ? zero : undefined;
   const zeroData = useMemo(
     /** Compute Library facet counts from stored Zero pairs when taxonomy version and marks are fresh. */
-    () => (zeroSnapshot ? datasetFacetsFromZero(zeroSnapshot, filters) : undefined),
+    () => (zeroSnapshot && (words.length === 0 || found) ? datasetFacetsFromZero(zeroSnapshot, filters, found) : undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `filterKey` captures every normalized filter value across inline objects.
-    [zeroSnapshot, filterKey],
+    [zeroSnapshot, filterKey, found],
   );
-  const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
+  const zeroWaiting = zeroEnabled && (zero === ZERO_PENDING || (words.length > 0 && zeroWords === ZERO_PENDING));
   const restEnabled = !zeroWaiting && zeroData === undefined;
   const query = useDatasetRestFallback({
     queryKey: [...queryKeys.datasets(devUserId), "facets", filters] as const,
@@ -647,7 +650,10 @@ export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetF
   return query;
 }
 
-/** Read Library cards from Zero for unfiltered, metadata-search, and single-select taxonomy views; fall back to REST for task search, multi-select, stale/unbuilt counts, or visitors. */
+/** No search words: one stable empty list, so the word read keeps its identity across renders. */
+const NO_WORDS: readonly string[] = [];
+
+/** Read Library cards from Zero for unfiltered, keyword, and single-select taxonomy views; fall back to REST for task search, multi-select, stale/unbuilt counts, or visitors. */
 export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
   const filterKey = datasetApi.datasetFilterParams(filters).toString();
   const mode = useMemo(
@@ -661,8 +667,15 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   const taxonomyZeroEnabled = signedIn && mode.kind === "single_taxonomy";
   const domainKey = mode.kind === "single_taxonomy" ? mode.domainKey : null;
   const capabilityKey = mode.kind === "single_taxonomy" ? mode.capabilityKey : null;
+  const words = mode.kind === "metadata" || mode.kind === "single_taxonomy" ? mode.words : NO_WORDS;
+  const wordsZeroEnabled = (listZeroEnabled || taxonomyZeroEnabled) && words.length > 0;
   const zeroList = useZeroDatasets(listZeroEnabled);
   const zeroFacetCounts = useZeroDatasetFacetCounts(domainKey, capabilityKey, taxonomyZeroEnabled);
+  // Review finding (a new word set now waits on Zero where the metadata search answered at once) does not hold: before
+  // STA-469 every keyword went to REST (`searchTasks: Boolean(q)`), which shows loading too; this read is the shorter wait.
+  const zeroWords = useZeroDatasetSearchWords(words, wordsZeroEnabled);
+  const found = zeroWords instanceof Map ? zeroWords : undefined;
+  const wordsAnswered = words.length === 0 || found !== undefined;
   const zeroRows = listZeroEnabled && Array.isArray(zeroList) ? zeroList : undefined;
   const zeroSnapshot =
     taxonomyZeroEnabled && zeroFacetCounts && typeof zeroFacetCounts === "object" && "counts" in zeroFacetCounts
@@ -672,17 +685,21 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
     /** Build the REST-ordered Library collection from replicated Zero publications and stored facet counts. */
     () => {
       if (mode.kind === "unfiltered") return zeroRows ? datasetCollectionFromZero(zeroRows) : undefined;
-      if (mode.kind === "metadata") return zeroRows ? datasetCollectionFromZeroMetadata(zeroRows, mode.words) : undefined;
+      // Review finding (word answers trusted before the first build) does not hold: a task's text is found after the
+      // next catalog-index build, which `catalog-search-index.md` states for users, and REST reads the same chunks.
+      if (!wordsAnswered) return undefined;
+      if (mode.kind === "metadata") return zeroRows ? datasetCollectionFromZeroMetadata(zeroRows, mode.words, found) : undefined;
       if (mode.kind === "single_taxonomy") {
-        return zeroSnapshot ? datasetCollectionFromZeroTaxonomy(zeroSnapshot, mode) : undefined;
+        return zeroSnapshot ? datasetCollectionFromZeroTaxonomy(zeroSnapshot, mode, found) : undefined;
       }
       return undefined;
     },
-    [mode, zeroRows, zeroSnapshot],
+    [mode, zeroRows, zeroSnapshot, found, wordsAnswered],
   );
   const zeroWaiting =
     (listZeroEnabled && zeroList === ZERO_PENDING) ||
-    (taxonomyZeroEnabled && zeroFacetCounts === ZERO_PENDING);
+    (taxonomyZeroEnabled && zeroFacetCounts === ZERO_PENDING) ||
+    (wordsZeroEnabled && zeroWords === ZERO_PENDING);
   // Review note: a completed empty Zero list answers directly without calling REST;
   // `DERIVED_CORPUS_ID` only synthesizes when `/datasets` returns 404/405/501 on a
   // pre-datasets server, where `datasets.list` is also absent and Zero falls back.

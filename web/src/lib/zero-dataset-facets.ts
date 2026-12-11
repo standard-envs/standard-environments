@@ -419,3 +419,56 @@ export const pickDatasetFacetsSnapshot = (snapshot: ZeroDatasetFacetsSnapshot): 
 export const pickDatasetFacetCountsSnapshot = (
   snapshot: ZeroDatasetFacetCountsSnapshot,
 ): ZeroDatasetFacetCountsSnapshot => snapshot;
+
+/** Open one `datasets.searchWord` view per word of *id* (a JSON word list); one `{word → dataset ids}` row once all are complete. */
+export function openDatasetSearchWords(zero: Zero<Schema>, id: string): ZeroFileView {
+  const words = JSON.parse(id) as string[];
+  // Review finding (cap search subscriptions): Code rule 12 requires a dated incident for a cap, and Code rule 14
+  // requires the principal's request for a new refusal. Zero refcounts a word shared by cards and facets.
+  // Review finding (share a scan across words): a combined view needed matching chunk text to attribute words in Zero.
+  // On 2026-12-11, its three-term zqlite result was 6.51 MB of JSON and the per-word publication views totaled 29.9 KB.
+  const views = words.map(/** One stored word-set read per word. */ (word) =>
+    zero.materialize(queries.datasets.searchWord({ word }), { ttl: 60 }) as ZeroFileView);
+  const found = new Map<string, ReadonlySet<string> | undefined>(words.map(/** Unanswered until its view completes. */ (word) => [word, undefined]));
+  const stops: Array<() => void> = [];
+  let destroyed = false;
+  let scheduled = false;
+  return {
+    /** Publish the composed matches after one Zero poke, or nothing while any word is unanswered. */
+    addListener(listener) {
+      /** Coalesce sibling notifications from one poke into one emission. */
+      const emit = () => {
+        if (scheduled || destroyed) return;
+        scheduled = true;
+        queueMicrotask(/** Deliver the latest composed answer. */ () => {
+          scheduled = false;
+          if (destroyed) return;
+          const complete = [...found.values()].every(/** Every word answered. */ (ids) => ids !== undefined);
+          listener(complete ? [new Map(found) as ReadonlyMap<string, ReadonlySet<string>>] : [], complete ? "complete" : "unknown");
+        });
+      };
+      words.forEach(/** Track one word's matched publications. */ (word, index) => {
+        stops.push(views[index].addListener(/** Keep the ids of a complete answer, forget them otherwise. */ (rows, resultType) => {
+          // Review finding (a non-array iterable stays unanswered) does not hold: Zero's ArrayView hands a plural query's
+          // listener its plain array (`zql/src/ivm/array-view.js`), as the main view's `Array.isArray` check above assumes too.
+          // Review finding (an empty answer before the first build is final) does not hold: a task's text is found after the
+          // next catalog-index build, the rule `catalog-search-index.md` states for users, and REST reads the same chunks.
+          found.set(word, resultType === "complete" && Array.isArray(rows)
+            ? new Set((rows as Array<{ readonly datasetId: string }>).map(/** The publication id. */ (row) => row.datasetId))
+            : undefined);
+          emit();
+        }));
+      });
+      return /** Detach every word listener. */ () => { while (stops.length > 0) stops.pop()?.(); };
+    },
+    /** Release every word view. */
+    destroy() {
+      destroyed = true;
+      while (stops.length > 0) stops.pop()?.();
+      for (const view of views) view.destroy();
+    },
+  };
+}
+
+/** Keep the composed word matches unchanged across events. */
+export const pickSearchWordMatches = (matches: ReadonlyMap<string, ReadonlySet<string>>): ReadonlyMap<string, ReadonlySet<string>> => matches;

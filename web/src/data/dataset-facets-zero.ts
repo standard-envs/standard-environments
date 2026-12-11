@@ -1,11 +1,12 @@
 import type { ZeroBenchmarkFacetPair, ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
+import { splitSearchWords } from "../../../services/zero/src/search-words";
 
 import type { DatasetFacets, DatasetFilters } from "./dataset-client";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 
-type FacetAxis = "domain" | "capability";
+export { splitSearchWords };
 
-const CHUNK_CHARACTERS = 100;
+type FacetAxis = "domain" | "capability";
 
 /** Lookup registry terms by key and label for one Library facet axis. */
 function registryMaps(axis: FacetAxis): {
@@ -74,24 +75,6 @@ export function classifyDatasetFilters(filters: DatasetFilters = {}): DatasetFil
   return { kind: "unfiltered" };
 }
 
-/** Split *q* into deduplicated lowercase chunks matching `catalog_search.split_words`. */
-export function splitSearchWords(q: string): string[] {
-  const seen = new Set<string>();
-  const words: string[] = [];
-  for (const rawWord of q.toLowerCase().split(/\s+/)) {
-    if (!rawWord) continue;
-    const characters = Array.from(rawWord);
-    for (let start = 0; start < characters.length; start += CHUNK_CHARACTERS) {
-      const piece = characters.slice(start, start + CHUNK_CHARACTERS).join("");
-      if (!seen.has(piece)) {
-        seen.add(piece);
-        words.push(piece);
-      }
-    }
-  }
-  return words;
-}
-
 /** Map selected registry labels on *axis* to keys, preserving unknown legacy values. */
 export function controlledFilterKeys(axis: FacetAxis, values: readonly string[]): string[] {
   const { labelToKey } = REGISTRY_BY_AXIS[axis];
@@ -109,15 +92,18 @@ export function controlledFilterKeys(axis: FacetAxis, values: readonly string[])
   return keys;
 }
 
-/** Check whether a replicated publication matches every keyword in name, org, or description. */
-export function metadataMatchesDataset(row: ZeroDatasetPublication, words: readonly string[]): boolean {
+/** The publications each search word's stored word-set read found, keyed by the word. */
+export type SearchWordMatches = ReadonlyMap<string, ReadonlySet<string>>;
+
+/** Check whether a replicated publication holds every keyword in name, org, description or its stored word set. */
+export function metadataMatchesDataset(row: ZeroDatasetPublication, words: readonly string[], found?: SearchWordMatches): boolean {
   if (words.length === 0) return true;
   if (!row.dataset) return false;
   const name = row.name.toLowerCase();
   const org = row.dataset.org.toLowerCase();
   const description = (row.dataset.description ?? "").toLowerCase();
-  return words.every(/** Match every keyword across the three benchmark metadata fields. */ (word) =>
-    name.includes(word) || org.includes(word) || description.includes(word),
+  return words.every(/** Match every keyword in the live metadata or the word set Zero matched. */ (word) =>
+    name.includes(word) || org.includes(word) || description.includes(word) || Boolean(found?.get(word)?.has(row.datasetId)),
   );
 }
 
@@ -187,6 +173,7 @@ function countAxisFacets(
 export function datasetFacetsFromZero(
   snapshot: ZeroDatasetFacetsSnapshot,
   filters: DatasetFilters = {},
+  found?: SearchWordMatches,
 ): DatasetFacets | undefined {
   if (
     snapshot.taxonomyVersion !== BUNDLED_TAXONOMY_REGISTRY.version ||
@@ -206,7 +193,7 @@ export function datasetFacetsFromZero(
   const allowedDatasetIds = new Set<string>();
   for (const publication of snapshot.publications) {
     if (!publication.dataset) return undefined;
-    if (metadataMatchesDataset(publication, words)) {
+    if (metadataMatchesDataset(publication, words, found)) {
       allowedDatasetIds.add(publication.datasetId);
     }
   }
