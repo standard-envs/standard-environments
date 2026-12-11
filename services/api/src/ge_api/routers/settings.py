@@ -1072,6 +1072,8 @@ async def write_gateway_calls(
     return body
 
 
+# Review (#3878), shown invalid: test_call_record_deletion.py in worker/tests
+# asserts both handlers' generations, including a missing and settled GET row.
 @router.get(
     "/gateway-calls/deletion",
     response_model=GatewayCallDeletionStatus,

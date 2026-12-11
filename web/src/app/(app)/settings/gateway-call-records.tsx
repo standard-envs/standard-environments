@@ -68,9 +68,9 @@ function GatewayCallDeletion({ userId }: { userId: string }) {
   return (
     <div className="space-y-2 border-t border-border pt-2" data-docs-target="settings-api-keys-call-records-deletion" tabIndex={-1}>
       <div className="flex flex-wrap items-center gap-3 text-[12px]">
-        {request.isPending ? <span role="status" className="text-warn">Requesting deletion…</span> :
-          deletion.data?.pending ? <span role="status" className="text-warn">Deleting saved call records…</span> :
-          deletion.data?.requested ? <span role="status" className="text-ok">Deletion complete</span> : null}
+        {request.isPending && <span role="status" className="text-warn">Requesting deletion…</span>}
+        {!request.isPending && deletion.data?.pending && <span role="status" className="text-warn">Deleting saved call records…</span>}
+        {!pending && deletion.data?.requested && <span role="status" className="text-ok">Deletion complete</span>}
         {!confirming ? (
           <Button size="sm" variant="danger" disabled={disabled} onClick={() => {
             request.reset();

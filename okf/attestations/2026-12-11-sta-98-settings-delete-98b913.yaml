@@ -124,3 +124,10 @@
   status: pass
   method: "Read Following app context against the new DOCS_TARGETS row, seed binding, deletion region and docs-context handlers. Other rendering contracts not reread."
   details: "Deletion target follows its bound guide and reveals the Settings region."
+- note: "okf/adrs/adr-0027-gateway-call-record-deletion-status.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T08:48:50.337194Z"
+  kind: reread
+  status: pass
+  method: "Read the complete ADR against settings GET/POST, upsert RETURNING, generation BEFORE UPDATE and worker settle/requeue, Zero owner query/publication, live trigger and generation reducer. Handler and hook tests run on a791300674; prior isolated browser/worker test used fake storage, no live GCS."
+  details: "Same-generation ties are identical by the database trigger; status rendering has no changed precedence."

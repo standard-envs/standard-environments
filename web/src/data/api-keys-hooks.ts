@@ -178,6 +178,8 @@ export function newestGatewayCallDeletion(
 ): GatewayCallDeletionStatus | undefined {
   if (!held) return incoming;
   if (!incoming) return held;
+  // Review (#3878), shown invalid: 20261201_gateway_call_deletion bumps generation
+  // in a BEFORE UPDATE trigger for every row update, including worker settlement.
   return (incoming.generation ?? -1) > (held.generation ?? -1) ? incoming : held;
 }
 
