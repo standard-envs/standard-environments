@@ -79,6 +79,7 @@ chooses a batch.
 7. **Beast's release healer repairs only CI and Build images.** It re-runs a lost or
    failed Build for `main`'s tip so a release can name it, and no longer dispatches
    Migrate when the tip is not live, which would deploy every merge 20 minutes late.
+   `DEPLOY_PAUSED` no longer stops that repair, since CI and Build never read it.
 
 ## Alternatives considered
 
@@ -100,8 +101,16 @@ chooses a batch.
 - Only a commit whose tree has `release.yml` can be released, so the first release names
   a commit at or after the one that added it.
 - A release of an unbuilt commit may apply its migration before Deploy fails at the
-  sidecar lookup; production then runs the old code on the new schema until a release
+  sidecar lookup. Running containers keep the old code on the new schema, and any worker
+  that restarts refuses to start (its schema gate needs the exact head) until a release
   of a built commit ships. Name a commit whose Build images run succeeded.
+- A release of a commit that lacks a migration already on `main` is refused before it
+  touches the database, but the refusal records a failed migration run, so every later
+  release migrates and is refused the same way until one carries all of `main`'s
+  migrations. Release `main`'s newest built commit, or wait for a migration's Build.
+- Releases published close together can cancel the newer one's waiting `terraform` or
+  `gateway` job, as merges could. The healer no longer retries it, so the next release
+  applies it; check both jobs ran when following a release.
 - Prereleases count: publishing one ships it like any other release.
 - The landing site's `deploy-landing.yml` still deploys on merges that touch
   `landing/`, since it is a separate Worker this decision does not cover.

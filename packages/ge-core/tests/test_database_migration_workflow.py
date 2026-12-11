@@ -18,8 +18,9 @@ def workflow() -> dict[str, object]:
     return yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
 
 
-def test_automatic_migration_requires_a_successful_build() -> None:
-    """A cancelled or failed Build cannot start automatic migration work."""
+def test_automatic_migration_requires_a_successful_release_run() -> None:
+    """A cancelled or failed Release run cannot start automatic migration work; nothing
+    here checks the commit was built (ADR-0028)."""
     pending = workflow()["jobs"]["pending"]
     assert pending["if"] == (
         "github.ref == 'refs/heads/main' && github.actor_id == '130847618' "

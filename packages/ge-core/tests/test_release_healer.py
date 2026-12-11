@@ -167,13 +167,32 @@ def test_a_tip_with_no_push_ci_is_only_logged() -> None:
     assert decision == healer.Decision(None, f"no push CI run for {HEALTHY}")
 
 
-def test_a_pause_holds_both_decisions() -> None:
-    """DEPLOY_PAUSED stops the healer before any landing check."""
-    snap = _snap(INCIDENT, "2026-10-19T16:10:00Z", overrides=STUCK_BUILD, paused=True)
+def test_a_pause_holds_only_the_landing_deploy() -> None:
+    """Review: CI and Build images never read DEPLOY_PAUSED, so a lost Build is still
+    repaired while paused, and only the landing check waits."""
+    moment = "2026-10-19T16:30:00Z"
+    snap = _snap(INCIDENT, moment, drop=LOST_BUILD, paused=True)
 
-    decisions = list(healer.decide(snap, _at("2026-10-19T16:10:00Z"), _never))
+    decisions = list(healer.decide(snap, _at(moment), _never))
 
-    assert decisions == [healer.Decision(None, "DEPLOY_PAUSED is true")]
+    assert [decision.dispatch for decision in decisions] == [healer.CI, None]
+    assert decisions[1].reason == "DEPLOY_PAUSED is true; the landing deploy waits"
+
+
+def test_a_pause_set_before_the_send_stops_only_landing() -> None:
+    """The send re-reads the pause for landing alone; a Build re-run still goes."""
+    ran: list[list[str]] = []
+
+    def run(command: list[str], check: bool) -> None:
+        """Record the command instead of running it."""
+        ran.append(command)
+
+    gh = _gh_answers(INCIDENT, "true")
+    landing = healer.dispatch(healer.REPO, INCIDENT, healer.LANDING, gh, run)
+    build = healer.dispatch(healer.REPO, INCIDENT, healer.BUILD, gh, run, rerun=7)
+
+    assert (landing, build) == (False, True)
+    assert ran == [["gh", "run", "rerun", "7", "-R", healer.REPO]]
 
 
 def test_a_landing_change_with_no_deploy_dispatches_landing() -> None:
@@ -378,7 +397,7 @@ def test_dispatch_sends_only_while_the_tip_and_pause_still_hold() -> None:
 
 
 def test_a_re_run_is_sent_as_a_run_re_run_and_recorded_once(tmp_path: Path) -> None:
-    """A re-run goes through `gh run rerun` under the same tip and pause checks, and is
+    """A re-run goes through `gh run rerun` under the same tip check, and is
     recorded under its workflow so the tip gets one."""
     ran: list[list[str]] = []
 

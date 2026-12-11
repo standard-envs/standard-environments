@@ -2,9 +2,8 @@ name: Release
 # Migrate reads the commit from this title's last word: the release tag's commit.
 run-name: Release ${{ github.event.release.tag_name }} ${{ github.sha }}
 
-# A published release ships its tag's commit: Migrate database follows this run, then
-# Deploy. A release run cannot migrate itself, since the migrator's GCP trust policy and
-# the database-migration-dev environment admit only main (ADR-0028).
+# A published release ships its tag's commit through Migrate database, then Deploy, which
+# run on main: the migrator's trust policy and environment refuse a tag (ADR-0028).
 on:
   release:
     types: [published]

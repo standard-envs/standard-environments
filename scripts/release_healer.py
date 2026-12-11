@@ -17,10 +17,10 @@ from deploy_decide import changed_since
 
 REPO = "davidbzyk/general-environments"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-#: The one actor the chain and Migrate's GCP trust policy accept.
+#: The one actor the chain admits (Build's and Migrate's `pending` check it).
 OWNER_ID = 130847618
-#: Healthy chains started Migrate within 13.6 min of CI starting (56 merges,
-#: 2026-10-17..19); the 2026-10-19 Actions incident held one 52 min.
+#: Healthy chains had finished Build and started Migrate within 13.6 min of CI starting
+#: (56 merges, 2026-10-17..19); the 2026-10-19 Actions incident held one 52 min.
 STALL = timedelta(minutes=20)
 #: Healthy runs closed within 8 s of their last job (69 runs, 2026-10-19); the
 #: incident's Build stayed open 22 min after its jobs ended.
@@ -191,10 +191,11 @@ def decide(
 ) -> Iterator[Decision]:
     """The tick's decisions, lazily: the chain is acted on before landing's git
     check runs, so a failed fetch there cannot cost the Build repair."""
-    if snap.paused:
-        yield Decision(None, "DEPLOY_PAUSED is true")
-        return
+    # CI and Build images never read DEPLOY_PAUSED, so a pause holds only landing.
     yield chain_decision(snap, now)
+    if snap.paused:
+        yield Decision(None, "DEPLOY_PAUSED is true; the landing deploy waits")
+        return
     yield landing_decision(snap, now, changed)
 
 
@@ -242,11 +243,11 @@ def dispatch(
     rerun: int | None = None,
 ) -> bool:
     """Dispatch `workflow` on main (or re-run its run `rerun`) as the owner's gh login,
-    unless main moved past the tip or a pause was set since; the next tick re-judges."""
+    unless main moved past the tip or, for landing, a pause was set since."""
     if str(gh(f"repos/{repo}/commits/main")["sha"]) != tip:
         print(f"release-healer: main moved past {tip}; not dispatched", flush=True)
         return False
-    if _paused(repo, gh):
+    if workflow == LANDING and _paused(repo, gh):
         print("release-healer: DEPLOY_PAUSED was set; not dispatched", flush=True)
         return False
     if rerun is not None:

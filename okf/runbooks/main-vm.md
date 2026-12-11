@@ -730,8 +730,9 @@ through beast's `gh` login, chosen by where the chain stopped:
 The healer repairs each workflow at most once per commit. It records each repair under the
 worktree's `.ge-data/release-healer/`, because a re-run can appear late. A second failure is
 in the journal for the owner. Just before sending, the healer re-reads `main`'s tip and
-`DEPLOY_PAUSED` and sends nothing if either changed, so the next tick judges again. Nothing
-runs while `DEPLOY_PAUSED` is `true`; an unset variable reads as not paused, as in the
+sends nothing if it moved, so the next tick judges again. `DEPLOY_PAUSED` does not stop a
+CI or Build repair, since neither workflow reads it; it holds only the landing dispatch
+below, and an unset variable reads as not paused, as in the
 workflows. A tip with no push CI is only logged. The landing site gets its own rule, since
 `deploy-landing.yml` still deploys on merge: when `landing/` changed since the last
 successful `deploy-landing.yml` run and the tip has no landing run, the healer dispatches
@@ -836,7 +837,16 @@ repository head and `0 pending` or by its pending job deciding nothing changed, 
 by the released commit or by its `pending` job deciding `deploy=false` (its `apply` job
 skipped). Never infer a no-op from the release's own paths: `pending` diffs everything since
 the last successful release and retries a failed one. Report build, migrate, deploy and browser checks separately, and keep
-following a run that is still going.
+following a run that is still going. Check that the release's `terraform` and `gateway`
+jobs ran: an older release published close behind it can replace either while it waits
+(the job shows `cancelled` with no steps), and since the healer no longer retries that,
+cut a new release of the newest built commit to apply it.
+
+A release of a commit that lacks a migration already on `main` is refused by
+`require-migration-head.sh` before it touches the database, but the refusal records a
+failed migration run, so every later release migrates and is refused the same way until
+one carries all of `main`'s migrations: release `main`'s newest built commit, waiting for
+a fresh migration's Build images run if needed.
 
 When a failed-job Deploy rerun reports that it deferred to a newer migration,
 follow that commit's Migrate and the Deploy triggered by its successful

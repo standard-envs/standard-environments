@@ -5,8 +5,7 @@ run-name: Migrate database ${{ github.event.workflow_run.display_title || github
 on:
   # A hand deploy from the Mac: the same decision as a release's, and Deploy follows.
   workflow_dispatch:
-  # A published release (ADR-0028): migrate its commit if it added a migration, then
-  # Deploy follows, so prod's code and schema move together. A merge only builds images.
+  # A published release (ADR-0028), not a merge: migrate its commit if needed, then Deploy.
   # No branch filter: a release run's head_branch is its tag, and this run is on main.
   workflow_run:
     workflows: [Release]
