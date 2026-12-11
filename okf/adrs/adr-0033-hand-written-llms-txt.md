@@ -57,7 +57,9 @@ file when the change alters what it says.
 ## Consequences
 
 The file goes stale only when a feature PR skips the rule. One test checks that the build ships
-it headed by the site name.
+it headed by the site name. Another checks that each claim that a task runs under stock
+`harbor run` names the exception, a task relying on a change the platform has made to Harbor
+(2026-12-11: Open Code Review's exit 78 and alert-triage's `HARBOR_AGENT_EXCEPTION` need the fork).
 
 Its Blog and feed links assume a published post, though every page's own blog links follow
 `hasPublicBlog()`. The change that unpublishes the last post removes them from this file; no test

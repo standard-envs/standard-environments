@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent2/sta-565-f3-harbor-run"
+  at: "2026-12-11T13:10:20.048257Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because cli/src/ge_cli/main.py changed, and only the app's help string (it now names the platform-Harbor exception). Searched the ADR for stock, harbor run, portab, runnable and --help: its --help lines are about which packages se --help imports and how long it takes, never the help text. The rest of the ADR was not re-read."
+  details: "No ADR text changes: the help string's wording is not part of the packaging decision."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "agent2/sta-565-f3-harbor-run"
+  at: "2026-12-11T13:10:21.290505Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because cli/src/ge_cli/main.py changed, and only the app's help string. Searched the ADR for stock, harbor run, portab, runnable and --help: one match, line 50 (the server refusing unrunnable versions), unrelated to the help text. The rest of the ADR was not re-read."
+  details: "No ADR text changes: se task fork is untouched."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent2/sta-565-f3-harbor-run"
+  at: "2026-12-11T13:10:22.675244Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because landing/public/llms.txt and landing/tests/landing-build.test.mjs changed. Searched the runbook for llms, stock, harbor run and portab: only line 290, which says /llms.txt is the hand-written landing/public/llms.txt copied into the build (ADR-0033), still true. The rest of the runbook was not re-read."
+  details: "No runbook text changes: llms.txt is still hand-written and served as a static file."

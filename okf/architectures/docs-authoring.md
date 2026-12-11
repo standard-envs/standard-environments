@@ -299,6 +299,8 @@ Its sign-in table names that file for Codex and a separate grok login for Grok, 
 load is shown after its reservation expires and that the owner or a queued run can start a new load.
 The CLI guide's Set up says `se` is not published and
 runs from a checkout with the Python `cli/pyproject.toml` declares.
+The CLI guide's and Task format guide's opening paragraphs say a task also runs under stock `harbor run` unless it
+relies on a change the platform has made to Harbor (2026-12-11; `test_docs_seed_content.py` checks both).
 The CLI and Validate and push guides cover `se task fork` (STA-783), including exact
 source versions, the vacant checkout path, recovery after an acknowledged or
 uncertain write, and keeping the assigned identity when pushing private edits.
