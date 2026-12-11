@@ -41,6 +41,7 @@ _SIDECAR_READY_MARKER = "harbor-docker-egress-control-sidecar ready:"
 # default timeout (harbor/environments/docker/docker.py:1565, timeout_sec=60).
 _SIDECAR_READY_TIMEOUT_SEC: float = 60.0
 _HUB_PORT_TABLE = "ge_team_hub_port"
+_HUB_SECRET_DIR = "/run/multi-agent-harness"
 _DEFAULT_HUB_RUNTIME_TAR = "/opt/ge/hub-runtime.tar"
 _PRIVATE_DENY_CIDRS: tuple[str, ...] = (
     "0.0.0.0/8",
@@ -244,7 +245,7 @@ def _cleanup_partial(
     """Best-effort teardown of partially created sandbox containers and networks."""
     if container is not None:
         with contextlib.suppress(Exception):
-            container.remove(force=True)
+            container.remove(force=True, v=True)
     if owner is not None:
         with contextlib.suppress(Exception):
             owner.remove(force=True)
@@ -545,6 +546,9 @@ class GeDockerClient(DockerClient):
                 for key, value in config.backend_options.items():
                     if key in _ALLOWED_BACKEND_OPTIONS:
                         create_kwargs[key] = value
+            if hub_link is None:
+                # Separate mount excludes hub secrets from Harbor state/files.
+                create_kwargs["volumes"] = [_HUB_SECRET_DIR]
 
             container = docker_client.containers.run(**create_kwargs)
             session._container = container
@@ -637,6 +641,7 @@ class GeDockerSession(DockerSession):
     ) -> None:
         """Bind a workload container and its netns-owner sidecar resources."""
         super().__init__(container=container, timeout=timeout)
+        self._container: Any = container
         self._backend_client = client
         self._docker_client = docker_client
         self._owner = owner
@@ -848,7 +853,13 @@ class GeDockerSession(DockerSession):
         if self._exposed_port is not None:
             self._backend_client._unregister_hub(self._hub_hostname)
         try:
-            super().destroy()
+            if self._container is not None:
+                try:
+                    self._container.remove(force=True, v=True)
+                except Exception as exc:
+                    if exc.__class__.__name__ != "NotFound":
+                        raise
+                self._container = None
         finally:
             if self._owner is not None:
                 with contextlib.suppress(Exception):

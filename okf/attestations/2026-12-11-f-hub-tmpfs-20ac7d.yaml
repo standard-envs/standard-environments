@@ -1,0 +1,7 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent7/f-hub-tmpfs"
+  at: "2026-12-11T02:04:22.339103Z"
+  kind: reread
+  status: pass
+  method: "Read Multi-Sandbox Team Runner item 1 against ge_docker_backend.py, test_ge_docker_backend.py, verify_team_docker_isolation.py, harbor/trial/container_state.py, multi_agent_harness/harbor/{environment.py,sandbox.py}, and live Docker verification (19 passed, 5 skipped, 0 failed)."
+  details: "Documented anonymous Docker volume at /run/multi-agent-harness for hub_link is None containers and v=True teardown (retaining _container on non-NotFound errors)."

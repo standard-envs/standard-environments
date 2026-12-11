@@ -20,6 +20,7 @@ import hashlib
 import http.server
 import ipaddress
 import json
+import pathlib
 import socketserver
 import subprocess
 import sys
@@ -90,6 +91,33 @@ def _docker_net_ids() -> set[str]:
     """Return the set of all Docker network IDs currently known to the daemon."""
     out = subprocess.check_output(["docker", "network", "ls", "-q"], text=True).strip()
     return set(out.splitlines()) if out else set()
+
+
+def _docker_volume_names() -> set[str]:
+    """Return the set of all Docker volume names currently known to the daemon."""
+    out = subprocess.check_output(["docker", "volume", "ls", "-q"], text=True).strip()
+    return set(out.splitlines()) if out else set()
+
+
+def _hub_secret_volume_names(container_id: str) -> list[str]:
+    """Return volume names mounted at `/run/multi-agent-harness` on *container_id*."""
+    raw = subprocess.check_output(
+        ["docker", "inspect", "--format", "{{json .Mounts}}", container_id],
+        text=True,
+    )
+    mounts = json.loads(raw)
+    names: list[str] = []
+    for mount in mounts or []:
+        if (
+            mount.get("Type") == "volume"
+            and mount.get("Destination") == "/run/multi-agent-harness"
+        ):
+            name = mount.get("Name") or (
+                pathlib.Path(mount["Source"]).parent.name if mount.get("Source") else ""
+            )
+            if name:
+                names.append(name)
+    return names
 
 
 def _prime_docker_nft_tables(image: str) -> None:
@@ -300,6 +328,7 @@ def main() -> int:
     before_containers = _docker_ps_ids()
     before_networks = _docker_net_ids()
     before_fw = _host_network_fingerprint()
+    hub_volumes: list[str] = []
 
     # Positive control: unrestricted bridge container reaches host listener + internet
     ctrl_cmd = [
@@ -385,6 +414,26 @@ def main() -> int:
                 f"rc={hub_stat.exit_code} stat={hub_stat.stdout.strip()!r}",
             )
         )
+        if args.backend == "ge-docker":
+            hub_volumes = _hub_secret_volume_names(
+                str(hub.session_state().data["container_id"])
+            )
+            mount_res = hub.execute_command(
+                "grep -q ' /run/multi-agent-harness ' /proc/self/mountinfo"
+            )
+            board_read = hub.read_file("/run/multi-agent-harness/board.env")
+            checks.append(
+                CheckResult(
+                    "isolation:hub_secret_dir_mounted_and_readable",
+                    _status(
+                        bool(hub_volumes)
+                        and mount_res.exit_code == 0
+                        and board_read == b"BOARD_ADMIN_TOKEN=SECRET_HUB_TOKEN_XYZ\n"
+                    ),
+                    f"vols={hub_volumes} mount_rc={mount_res.exit_code} "
+                    f"bytes={len(board_read)}",
+                )
+            )
         _start_http_in_sandbox(hub, 8080, "HUB_HEALTHZ_OK")
         _start_http_in_sandbox(hub, 9999, "HUB_PRIVATE_PORT")
         exposed = hub.expose_port(8080)
@@ -683,14 +732,23 @@ def main() -> int:
 
     after_containers = _docker_ps_ids()
     after_networks = _docker_net_ids()
+    after_volumes = _docker_volume_names()
     after_fw = _host_network_fingerprint()
     leaked_c = sorted(after_containers - before_containers)
     leaked_n = sorted(after_networks - before_networks)
+    leaked_v = [v for v in hub_volumes if v in after_volumes]
     checks.append(
         CheckResult(
             "cleanup:zero_leaked_containers_and_networks",
             _status(not leaked_c and not leaked_n),
             f"leaked_containers={leaked_c} leaked_networks={leaked_n}",
+        )
+    )
+    checks.append(
+        CheckResult(
+            "cleanup:zero_leaked_volumes",
+            _status(not leaked_v),
+            f"leaked_volumes={leaked_v}",
         )
     )
     routes_readable = (
