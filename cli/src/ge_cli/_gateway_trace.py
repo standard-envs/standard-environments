@@ -313,7 +313,7 @@ def _read(
     try:
         ready = False
         for name, data in iter_sse_events(response.iter_lines()):
-            if name == "ready":
+            if name == "ready" and _names(data, subject):
                 ready = True
                 reset()
                 if window.watermark is None:

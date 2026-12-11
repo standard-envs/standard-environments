@@ -1110,6 +1110,9 @@ def trace_sessions(
         )
         for row in page["items"]:
             typer.echo(_gateway_trace.render_session(row, as_json=as_json))
+        cursor_next = page.get("next_cursor")
+        if cursor_next:
+            typer.echo(f"next cursor: {cursor_next}", err=True)
 
     _traced(login, run)
 

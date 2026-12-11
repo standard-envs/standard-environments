@@ -217,6 +217,34 @@ def test_sse_parser_frames() -> None:
     ]
 
 
+def test_an_empty_ready_waits_for_the_subject(login, monkeypatch) -> None:  # noqa: F811
+    """A ready that omits this subject does not snapshot or reset the wait."""
+    row = _record("c1", "2026-12-11T00:00:01Z")
+    waits: list[float] = []
+    monkeypatch.setattr(_gateway_trace.time, "sleep", waits.append)
+    script = _Script(
+        [
+            _sse(
+                "event: ready\ndata: []\n\n",
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+            ),
+            _page(row),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters())
+    lines = [next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert [line["call_id"] for line in lines] == ["c1"]
+    records = [seen for seen in script.seen if seen.url.path.endswith("/records")]
+    assert len(records) == 1
+    assert waits == [2.0]
+
+
 def test_stream_subscribes_before_snapshot(login, monkeypatch) -> None:  # noqa: F811
     """The live stream opens and reaches `ready` before the first records read."""
     order: list[str] = []
@@ -512,7 +540,7 @@ def test_sessions_lists_groups(login, monkeypatch) -> None:  # noqa: F811
                         }
                     ],
                     "limit": 50,
-                    "next_cursor": None,
+                    "next_cursor": "sess-next",
                 },
             )
         ]
@@ -524,6 +552,7 @@ def test_sessions_lists_groups(login, monkeypatch) -> None:  # noqa: F811
     assert result.exit_code == 0, result.output
     assert "sess-1" in result.stdout
     assert "3" in result.stdout
+    assert "next cursor: sess-next" in result.stderr
     assert script.seen[0].url.params["se_key_prefix"] == "0123456789ab"
 
 
