@@ -379,8 +379,10 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && hasCard(c));
   const mainCards = (sector: string) => cards(sector).filter((c) => !c.detailed);
   const detailedSectorIds = new Set(SECTORS.filter((s) => s.detailed).map((s) => s.id));
-  const foldedCards = CARDS.filter((c) => !detailedSectorIds.has(c.sector) && c.detailed && hasCard(c));
-  const detailedSectors = SECTORS.filter((s) => s.detailed).map((s) => ({ sector: s, list: cards(s.id) })).filter(({ list }) => list.length > 0);
+  const hasMain = (sector: string) => !detailedSectorIds.has(sector) && mainCards(sector).length > 0;
+  const detailedSectors = SECTORS.filter((s) => s.detailed || !hasMain(s.id)).map((s) => ({ sector: s, list: cards(s.id) })).filter(({ list }) => list.length > 0);
+  const foldedSectorIds = new Set(detailedSectors.map(({ sector }) => sector.id));
+  const foldedCards = CARDS.filter((c) => !foldedSectorIds.has(c.sector) && c.detailed && hasCard(c));
   const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>;
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
@@ -432,8 +434,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
       </div> : null}
       </div>
       {collapsed ? null : guidance}
-      <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => (s.detailed ? cards(s.id) : mainCards(s.id)).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent"
-        onClick={() => { if (s.detailed) { if (detailsRef.current) detailsRef.current.open = true; setDetailed(true); } }}>{s.name}</a>)}</nav>
+      <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent"
+        onClick={() => { if (foldedSectorIds.has(s.id)) { if (detailsRef.current) detailsRef.current.open = true; setDetailed(true); } }}>{s.name}</a>)}</nav>
     </section>
 
     {/* Review findings do not hold. The docs anchor is not missing on a gated-out board: the gate card and

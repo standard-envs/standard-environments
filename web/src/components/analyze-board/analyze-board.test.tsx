@@ -948,3 +948,32 @@ it("lets in-app guides reveal a folded section inside Show detailed statistics b
   expect(section.closest("details")?.open).toBe(true);
   expect(document.activeElement).toBe(section);
 });
+
+it("keeps a Sector section, nav link, and analyze-sectors docs target inside Show detailed statistics when mixAxes is empty", async () => {
+  const sectors = { gate: { ok: true, tasks: 100, labelled: 36, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [], cross: [] };
+  serve({ board: { ...stored, sectors } });
+  Element.prototype.scrollIntoView = vi.fn();
+  /** Trigger DocsProvider.showInApp for analyze-sectors when all sector cards are folded. */
+  function RevealSector() {
+    const docs = useDocs();
+    return <button type="button" onClick={() => docs.showInApp("analyze-sectors")}>Reveal sectors</button>;
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<DocsProvider><RevealSector /><QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A), row(B)]} select={vi.fn()} limit={20} /></QueryClientProvider></DocsProvider>);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  const nav = screen.getByRole("navigation", { name: "Sectors" });
+  const navLink = within(nav).getByRole("link", { name: "Sector" });
+  expect(navLink.getAttribute("href")).toBe("#analyze-sectors");
+  const section = view.container.querySelector("section#analyze-sectors[data-docs-target='analyze-sectors']");
+  expect(section).not.toBeNull();
+  const details = section!.closest("details");
+  expect(details?.open).toBe(false);
+  expect(screen.getAllByRole("heading", { name: /^Strong and weak sectors/ })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Reveal sectors" }));
+  expect(details?.open).toBe(true);
+  expect(document.activeElement).toBe(section);
+  fireEvent.click(await screen.findByText("Hide detailed statistics"));
+  expect(details?.open).toBe(false);
+  fireEvent.click(navLink);
+  expect(details?.open).toBe(true);
+});
