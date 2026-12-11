@@ -442,6 +442,13 @@ def test_session_cursor_handles_null_prefix_and_null_session() -> None:
         token = svc.encode_session_cursor(T0, prefix, sess)
         assert svc.decode_session_cursor(token) == (T0, prefix, sess)
 
+    record_token = svc.encode_record_cursor(T0, "obj-1", order="desc")
+    with pytest.raises(svc.InvalidGatewayCallCursor):
+        svc.decode_session_cursor(record_token)
+    session_token = svc.encode_session_cursor(T0, "aabbccddeeff", "sess-1")
+    with pytest.raises(svc.InvalidGatewayCallCursor):
+        svc.decode_record_cursor(session_token, expected_order="desc")
+
     stmt = svc.build_sessions_query(
         OWNER.user_id,
         se_key_prefix=None,

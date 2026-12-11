@@ -38,8 +38,8 @@ Users authenticating with `ge-sk-` SE API keys already route inference through t
 ## Decision
 
 1. **Reuse `ge-sk-` auth and `GET /live/stream`:** Add `"gateway_calls": "self"` to `LIVE_KINDS` and statement-level `AFTER INSERT`/`AFTER DELETE` triggers on `gateway_call_records` emitting `pg_notify('ge_live_changes', 'gateway_calls:' || user_id)` once per affected owner per statement.
-2. **Owner-scoped REST reader with immediate deletion cutoff:** Mount `GET /settings/gateway-calls/records` and `/sessions` under `/settings/gateway-calls` (`Cache-Control: private, no-store`), scoped strictly to `principal.user_id` with no admin bypass, honoring `gateway_call_deletions`, and omitting raw GCS `object_name` paths.
-3. **Keyset ordering by `(created_at, object_name)`:** Add concurrent index `ix_gateway_call_records_user_created_object` and opaque base64url keyset cursors on index insertion time so slow-finishing streaming calls are never skipped.
+2. **Owner-scoped REST reader with immediate deletion cutoff:** Mount `GET /settings/gateway-calls/records` and `/sessions` under `/settings/gateway-calls` (`Cache-Control: private, no-store`), scoped strictly to `principal.user_id` with no admin bypass, honoring `gateway_call_deletions` on REST reads immediately (while live streams wake when the worker deletes the rows), and omitting raw GCS `object_name` paths.
+3. **Keyset ordering by `(created_at, object_name)`:** Add concurrent index `ix_gateway_call_records_user_created_object` and opaque base64url keyset cursors on index insertion time; live tailers pair `created_after` overlap windows with `call_id` deduplication so neither slow-finishing calls nor out-of-order concurrent worker commits are skipped.
 4. **Metadata-only Phase 1:** Defer GCS body reads pending API `storage.objects.get` IAM and `ge_core.scrubber`; keep live gateway tracing separate from offline `se traces` and Zero-synced key-run summaries.
 
 ## Alternatives considered

@@ -93,8 +93,8 @@ def decode_record_cursor(
 ) -> tuple[datetime, str]:
     """Decode and validate a record cursor against *expected_order*."""
     data, created_at = _decode_cursor(token)
-    if data.get("o") != expected_order:
-        raise InvalidGatewayCallCursor("cursor order does not match query order")
+    if set(data) != {"v", "o", "t", "k"} or data.get("o") != expected_order:
+        raise InvalidGatewayCallCursor("invalid or mismatched record cursor")
     key = data.get("k")
     if not isinstance(key, str) or not key:
         raise InvalidGatewayCallCursor("invalid cursor key")
@@ -118,6 +118,8 @@ def encode_session_cursor(
 def decode_session_cursor(token: str) -> tuple[datetime, str | None, str | None]:
     """Decode and validate a grouped-session pagination cursor."""
     data, last_created_at = _decode_cursor(token)
+    if set(data) != {"v", "t", "p", "s"}:
+        raise InvalidGatewayCallCursor("invalid session cursor")
     prefix, session_id = data.get("p"), data.get("s")
     if (prefix is not None and not isinstance(prefix, str)) or (
         session_id is not None and not isinstance(session_id, str)
