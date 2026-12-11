@@ -5249,6 +5249,49 @@ def test_full_validation_refuses_a_same_tick_edit_before_final_walk(
     )
 
 
+def test_full_validation_refuses_a_coarse_quantum_edit_before_final_walk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A coarse-quantum same-sidecar edit before final walk must be refused."""
+    definition, task_root = _admit_with_task_tree_manifest(tmp_path)
+    original_walk = admission_module._task_tree_stat_index
+    calls = {"n": 0}
+    initial_toml_stat = (task_root / "task.toml").lstat()
+    target_ts_ns = max(initial_toml_stat.st_mtime_ns, initial_toml_stat.st_ctime_ns)
+    # Pin sidecar to the file's quantum and now 500 ms later (past 4 ms tick_ns),
+    # simulating a 1 s filesystem quantum where now exceeds floor(Q) + tick_ns.
+    _pin_tree_clocks(
+        monkeypatch, sidecar_ts_ns=target_ts_ns, now_ns=target_ts_ns + 500_000_000
+    )
+
+    def edit_in_coarse_quantum(
+        root_fd: int, logical: PurePosixPath
+    ) -> dict[str, os.stat_result] | None:
+        """Rewrite task.toml before final walk while keeping its first-loop stat."""
+        calls["n"] += 1
+        if calls["n"] == 2:
+            target = task_root / "task.toml"
+            content = target.read_bytes()
+            target.write_bytes(content[:-1] + b"#")
+            index = original_walk(root_fd, logical)
+            assert index is not None
+            index["task.toml"] = initial_toml_stat
+            return index
+        return original_walk(root_fd, logical)
+
+    monkeypatch.setattr(
+        admission_module, "_task_tree_stat_index", edit_in_coarse_quantum
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "changed during validation" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
 def test_full_validation_skips_hashing_settled_unsampled_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

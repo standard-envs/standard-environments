@@ -2133,6 +2133,21 @@ def _spot_check_sample(
     return ranked[:count]
 
 
+def _is_racy_clean(
+    stat_result: os.stat_result,
+    sidecar_ts_ns: int | None,
+    validation_start_ns: int,
+    tick_ns: int,
+) -> bool:
+    """True when stat timestamps sit within one tick of sidecar or validation."""
+    member_ts_ns = max(stat_result.st_mtime_ns, stat_result.st_ctime_ns)
+    return (
+        sidecar_ts_ns is None
+        or member_ts_ns + tick_ns >= sidecar_ts_ns
+        or member_ts_ns + tick_ns >= validation_start_ns
+    )
+
+
 def _task_tree_resources(
     context: _ValidationContext,
     task_logical: PurePosixPath,
@@ -2247,15 +2262,12 @@ def _task_tree_resources(
         if member is None or member.st_size != f.size:
             return [changed], None
         checked[path_key] = _stat_identity(member)
-        member_ts_ns = max(member.st_mtime_ns, member.st_ctime_ns)
         # Covers any same-tick rewrite at or after sidecar write and during
         # validation. A same-tick rewrite right after bin/build-admission-receipt
         # hashed a file, before the sidecar closed later, stays a residual
         # because the external manifest schema has no per-entry capture time.
-        racy_clean = (
-            manifests.sidecar_ts_ns is None
-            or member_ts_ns + tick_ns >= manifests.sidecar_ts_ns
-            or member_ts_ns + tick_ns >= validation_start_ns
+        racy_clean = _is_racy_clean(
+            member, manifests.sidecar_ts_ns, validation_start_ns, tick_ns
         )
         if (
             member.st_mtime_ns != f.mtime_ns
@@ -2303,8 +2315,9 @@ def _task_tree_resources(
                     f"task tree file changed during validation: {path}", evidence_path
                 )
             ], None
-        final_ts_ns = max(final_stat.st_mtime_ns, final_stat.st_ctime_ns)
-        if final_ts_ns + tick_ns >= validation_start_ns:
+        if _is_racy_clean(
+            final_stat, manifests.sidecar_ts_ns, validation_start_ns, tick_ns
+        ):
             declared = declared_by_path[path]
             actual = _digest_regular_streaming(
                 context.root_fd, task_logical / declared.path, max_file_bytes
