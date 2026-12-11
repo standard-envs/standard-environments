@@ -41,6 +41,7 @@ from ge_api.services.board_inputs import (
     input_rows,
 )
 from ge_api.services.dataset_leaderboard import RoundScope, family_round_rows
+from ge_api.services.gateway_ttft import trial_ttft
 from ge_api.services.leaderboard_usage import usage_by_root
 from ge_api.services.lock_order import (
     PLAN_OWNERS,
@@ -467,12 +468,14 @@ async def _metric_values(
             .group_by(Trial.job_id)
         )
     }
+    ttft = await trial_ttft(session, {t.job_id for t in trials})
     by_trial = {t.trial_id: t for t in trials}
     values: dict[tuple[UUID, str], dict[str, Any]] = {}
 
     def record(trial: Any, trace: Any) -> None:
         """Store what the registry extracts for one trial and its current trace."""
         runtime = trial.runtime_seconds
+        placed = ttft.get(trial.trial_id)
         source = TrialMetricInput(
             agent_name=trial.agent_name,
             n_input_tokens=trial.n_input_tokens,
@@ -489,6 +492,8 @@ async def _metric_values(
                 for r in rewards[trial.trial_id]
             ],
             trace=trace,
+            ttft_ms=placed.delays_ms if placed else (),
+            gateway_model_calls=placed.calls if placed else 0,
         )
         for key, measured in extract_metrics(source).items():
             values[(trial.trial_id, key)] = {

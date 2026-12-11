@@ -1015,6 +1015,12 @@ Each configuration also lists `trial_ids`, every trial the board counts for that
 group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
 Gap intervals and the smallest detectable gap use the paired t distribution.
+Since STA-121 (ADR-0033) the registry's `ttft_p50_ms` and `ttft_p90_ms` rows (Efficiency and cost,
+unit `milliseconds`, lower is better, median across tasks) hold each trial's median and 90th
+percentile first-token delay from `gateway_ttft`, as `platform-gateway.md` describes. Only a trial of a
+job with a gateway route and at least one placed streamed call to the route's model has them, so a
+run whose agent did not call its model through the gateway shows neither row. A value is
+incomplete when some placed call to that model has no `first_token_at` (a non-streamed call).
 A grader's reward dimension (`reward:<dimension>`, `metric_registry.REWARD_PREFIX`) is stored
 only when some run group has it on two or more tasks, or on every task the board covers. A key
 graded on a single case, such as each of APEX's `reward:ver_*` rubric items, compares no run
@@ -2455,7 +2461,8 @@ measure (recall can be weighted). The single-measure chip remains visible, All/L
 chooses the groups, bar hover gives task and trial counts, and (i) gives group coverage.
 No other picker offers a grader's reward dimensions, and the board stores no `judge:`
 criterion or Rubric row. Failure signals offers the failure rate and the registry's
-Reliability rows, Time and speed's By task offers the registry's timed Efficiency rows, Behaviour's
+Reliability rows, Time and speed's By task offers the registry's timed Efficiency rows (units `seconds`,
+`milliseconds` and `tokens_per_second`, `TIMED` in `board-cards.tsx`), Behaviour's
 cards offer its Behaviour rows, and Per round and Retries per round offer the round usage.
 The page's code names no grader criterion or benchmark. Apart from the three native reward
 dimensions above, the measures it names itself (reward, cost, time, pass@k and the like)

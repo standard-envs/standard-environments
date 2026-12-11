@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-121-ttft-judge"
+  at: "2026-12-11T12:11:55.255058Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched campaigns.md for ttft, first token, milliseconds, TIMED, Time and speed, analyze-time, metric_registry, Efficiency rows, gateway_call: one hit (line 161, campaign reconcile), unrelated. Rest of the note not read."

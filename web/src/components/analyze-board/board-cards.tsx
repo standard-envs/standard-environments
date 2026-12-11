@@ -48,7 +48,7 @@ const overSet = (v: View) => (v.m.compared.length < 3 ? "" : `Over ${v.m.compare
 const bySize = (v: View, k: string) => (meta(v.m, k).direction === "neutral" ? "Neither direction is better, so the order is by size alone." : undefined);
 
 /** Units that measure time or speed, which the Time sector draws instead of Cost. */
-const TIMED = new Set(["seconds", "tokens_per_second"]);
+const TIMED = new Set(["seconds", "milliseconds", "tokens_per_second"]);
 /** The stored registry rows of one group, in registry order; `timed` splits time and speed from cost. */
 const registry = (v: View, group: string, timed?: boolean) =>
   v.m.d.metrics.filter((r) => r.group === group && (timed === undefined || TIMED.has(r.unit) === timed)).map((r) => r.key);

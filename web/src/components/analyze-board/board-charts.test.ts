@@ -804,6 +804,20 @@ it("prints a rate under 0.1 with a third decimal, so it neither reads as zero no
   expect([0.0002175, 0.00005038, -0.0003].map((x) => fmt("fraction", x))).toEqual(["0.0002", "0.00005", "-0.0003"]);
 });
 
+it("prints a first-token delay in milliseconds below a second and in seconds above", () => {
+  // Gateway calls' median first-token delays run 579 to 721 ms (production, 2026-12-11).
+  expect([554, 999.4, 1234, 12345].map((x) => fmt("milliseconds", x))).toEqual(["554 ms", "999 ms", "1.23 s", "12.3 s"]);
+});
+
+it("offers a millisecond measure in Time and speed's By task, beside the seconds ones", () => {
+  const wall = stored.metrics.find((r) => r.key === "wall_seconds")!;
+  const row = { ...wall, key: "ttft_p50_ms", label: "Time to first token, p50", unit: "milliseconds", config_aggregate: "median" };
+  const base = stored.configs.find((c) => c.key === "wall_seconds")!;
+  const values = ["c0", "c1"].map((config, i) => ({ ...base, key: row.key, config, value: 600 + 100 * i, mean: 600 + 100 * i, median: 600 + 100 * i }));
+  const v = patched({ metrics: [...stored.metrics, row], configs: [...stored.configs, ...values] });
+  expect(CARDS.find((c) => c.id === "t-task")!.list!(v, null)).toContain("ttft_p50_ms");
+});
+
 it("prints a fraction under 0.001 with one significant digit, not rounded up to 0.001", () => {
   // 41 stored cell means lie between 0.0005 and 0.001, such as edit shares of 0.000504 and 0.000844 (production, 2026-11-02).
   expect([0.0005037783375314861, 0.0008438818565400843, 0.0005].map((x) => fmt("fraction", x))).toEqual(["0.0005", "0.0008", "0.0005"]);

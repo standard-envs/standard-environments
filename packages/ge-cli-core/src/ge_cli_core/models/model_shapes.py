@@ -210,8 +210,20 @@ def is_openrouter_judge_route(value: str) -> bool:
 def login_deployment_alias(credential_id: UUID, upstream_model: str) -> str:
     """The gateway's housekeeping name for one login's entry for one model; it
     never leaves the gateway and its registration row (jobs carry the real model)."""
-    digest = hashlib.sha256(upstream_model.encode()).hexdigest()[:12]
-    return f"ge-own-{credential_id.hex}-{digest}"
+    return f"ge-own-{credential_id.hex}-{_login_digest(upstream_model)}"
+
+
+def _login_digest(upstream_model: str) -> str:
+    """The model part of every login's deployment alias for *upstream_model*."""
+    return hashlib.sha256(upstream_model.encode()).hexdigest()[:12]
+
+
+def serves_model(stored: str, upstream_model: str) -> bool:
+    """Whether a gateway call record's model is *upstream_model*: the gateway stores a
+    login-routed call under that login's `login_deployment_alias`."""
+    return stored == upstream_model or bool(
+        re.fullmatch(rf"ge-own-[0-9a-f]{{32}}-{_login_digest(upstream_model)}", stored)
+    )
 
 
 def is_self_hosted_alias(value: str) -> bool:

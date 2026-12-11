@@ -338,6 +338,8 @@ export function fmt(unit: string, v: number | null | undefined): string {
   if (unit === "percent") return v === 0 ? "0%" : `${(v * 100).toFixed(Math.abs(v) < 0.1 ? 1 : 0)}%`;
   if (unit === "usd") return v === 0 ? "$0" : v < 0.1 ? `$${v.toFixed(3)}` : v < 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(0)}`;
   if (unit === "seconds") return v < 90 ? `${v.toFixed(0)} s` : v < 5400 ? `${(v / 60).toFixed(1)} min` : `${(v / 3600).toFixed(1)} h`;
+  // A first-token delay is often under a second, which the seconds unit would print as "1 s".
+  if (unit === "milliseconds") return v < 1000 ? `${v.toFixed(0)} ms` : `${(v / 1000).toFixed(v < 10000 ? 2 : 1)} s`;
   if (unit === "tokens") return v >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : v.toFixed(0);
   if (unit === "tokens_per_second") return `${v < 10 ? v.toFixed(1) : v.toFixed(0)} tok/s`;
   if (unit === "ratio") return `${v.toFixed(1)}×`;

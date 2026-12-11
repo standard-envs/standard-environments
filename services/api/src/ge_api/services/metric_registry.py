@@ -4,6 +4,7 @@ trial's stored facts produce its value, so a new metric is a row and not a reade
 from __future__ import annotations
 
 import math
+import statistics
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -77,6 +78,10 @@ class TrialMetricInput:
     rewards: Sequence[RewardInput] = ()
     #: The current `trial_metric_projections.document`; None when there is none.
     trace: Mapping[str, Any] | None = None
+    #: First-token delays of the trial's streamed gateway calls to its own model, and
+    #: how many of its calls to that model the gateway placed in it (`gateway_ttft`).
+    ttft_ms: Sequence[float] = ()
+    gateway_model_calls: int = 0
 
     @cached_property
     def tool_counts(self) -> Counter[str]:
@@ -226,6 +231,24 @@ def _gateway(field_name: str) -> Callable[[TrialMetricInput], Measured | None]:
             return None
         number = _number(usage.get(field_name))
         return None if number is None else Measured(number)
+
+    return extract
+
+
+def _ttft(quantile: int) -> Callable[[TrialMetricInput], Measured | None]:
+    """An extractor for one percentile of the trial's first-token delays."""
+
+    def extract(source: TrialMetricInput) -> Measured | None:
+        """Complete when every placed call to the model streamed a first token."""
+        delays = list(source.ttft_ms)
+        if not delays:
+            return None
+        value = (
+            statistics.quantiles(delays, n=100, method="inclusive")[quantile - 1]
+            if len(delays) > 1
+            else delays[0]
+        )
+        return Measured(value, len(delays) == source.gateway_model_calls)
 
     return extract
 
@@ -610,6 +633,21 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "Output tokens divided by agent time. Agent time includes tool runs, so this "
         "is the agent's output rate, not the model's raw generation speed.",
         _output_speed,
+    ),
+    *(
+        _row(
+            f"ttft_p{quantile}_ms",
+            f"Time to first token, p{quantile}",
+            "milliseconds",
+            "lower",
+            _EFFICIENCY,
+            f"The {quantile}th percentile, over the trial's streamed gateway calls to "
+            "its own model, of the time from a call's start to its first token; only "
+            "runs whose agent called the model through the gateway record it.",
+            _ttft(quantile),
+            "median",
+        )
+        for quantile in (50, 90)
     ),
     _row(
         "setup_seconds",
