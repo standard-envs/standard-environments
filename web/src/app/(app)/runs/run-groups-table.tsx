@@ -319,6 +319,8 @@ function GroupRow({
   ]);
   const [lineagePageIndex, setLineagePageIndex] = useState(0);
   // A replica row with nothing running skips its panel's ready re-read; a frame still re-reads it.
+  // Review note: a change committed between the panel's first reads and the stream's ready then waits
+  // for the group's next frame; the STA-757 ruling (2026-12-11) accepted that window to read once.
   const catchUp = !listed.summaryFacts || listed.summaryFacts.hasNonterminalChild;
   // A row from the replica carries no children, so an expanded one reads them over REST.
   const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined, catchUp);

@@ -110,3 +110,10 @@
   status: unknown
   method: "Dependency-only: searched each note for catchUp, useLiveSubjects, useRunGroup, run-groups-hooks, run-groups-table and ready re-read; no hit describes the catch-up rule or the four hooks' signatures. Did not re-read the notes."
   details: "Dependency-only: live-events.tsx gained an optional catchUp on subscriptions; the run-group hooks gained an optional trailing catchUp."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T04:35:55.852684Z"
+  kind: reread
+  status: pass
+  method: "Read live-events.md lines 1005-1025 (the ready catch-up rule and the catchUp paragraph) against web/src/lib/live-events.tsx onReady and readBefore after the local-review fix. Rest of the note not re-read."
+  details: "STA-757: a catchUp-false subscription still re-reads at ready when its query's read began before it subscribed."

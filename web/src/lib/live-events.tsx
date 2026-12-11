@@ -13,6 +13,7 @@ type Subscription = {
   readonly key: QueryKey | (() => void);
   readonly since?: number;
   readonly catchUp: boolean;
+  readonly added: number;
 };
 
 /** Let reads begun before a change settle before requesting its fresh result. */
@@ -76,7 +77,7 @@ export class LiveEvents {
   /** Register one query's subjects; the returned function removes them again. A
    *  subscriber that read before a change its stream already delivered re-reads now. */
   add(subjects: readonly string[], key: QueryKey | (() => void), since?: number, catchUp = true): () => void {
-    const subscription = { subjects: new Set(subjects), key, since, catchUp };
+    const subscription = { subjects: new Set(subjects), key, since, catchUp, added: Date.now() };
     this.stopCache ??= this.client.getQueryCache().subscribe((event) => {
       if (event.type === "updated" && event.action.type === "fetch") this.fetchedAt.set(event.query.queryHash, Date.now());
       else if (event.type === "removed") this.fetchedAt.delete(event.query.queryHash);
@@ -165,13 +166,21 @@ export class LiveEvents {
     else this.rerun((s) => [...s.subjects].some((subject) => subjects.has(subject)));
   }
 
-  /** Re-read, or hold while hidden, each subscription a ready stream newly hears; one asking for no
-   *  catch-up re-reads only for a subject an earlier ready left out, since nothing listened meanwhile. */
+  /** Re-read, or hold while hidden, each subscription a ready stream newly hears; one asking for no catch-up
+   *  re-reads only for a subject an earlier ready left out or a read begun before it subscribed. */
   private onReady(fresh: ReadonlySet<string>, unheard: ReadonlySet<string>): void {
-    const due = new Set([...this.subscriptions].filter((s) =>
-      [...s.subjects].some((subject) => fresh.has(subject) && (s.catchUp || unheard.has(subject)))));
+    const due = new Set([...this.subscriptions].filter((s) => [...s.subjects].some((subject) =>
+      fresh.has(subject) && (s.catchUp || unheard.has(subject) || this.readBefore(s)))));
     if (this.hidden) for (const subscription of due) this.heldReads.add(subscription);
     else this.rerun((s) => due.has(s));
+  }
+
+  /** Whether a query under the subscription's key last began its read before the subscription was added,
+   *  as a cached read does after its panel closed, when no stream heard its subject. */
+  private readBefore(subscription: Subscription): boolean {
+    if (typeof subscription.key === "function") return true;
+    return this.client.getQueryCache().findAll({ queryKey: subscription.key })
+      .some((query) => (this.fetchedAt.get(query.queryHash) ?? 0) < subscription.added);
   }
 
   /** Reopen once per tick however many queries mounted or left in it. */

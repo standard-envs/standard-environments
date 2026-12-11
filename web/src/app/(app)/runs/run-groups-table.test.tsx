@@ -3509,8 +3509,12 @@ function stubExpandReads(running: boolean, cohortRefusal?: string, listed?: Retu
 }
 
 /** Mount the table inside the tab's live stream, expand the group, and wait for its stream to hear it. */
-async function expandLive(counts: ReturnType<typeof stubExpandReads>, first: Partial<ReturnType<typeof stubExpandReads>>) {
-  const { Wrapper } = liveWrapper();
+async function expandLive(
+  counts: ReturnType<typeof stubExpandReads>,
+  first: Partial<ReturnType<typeof stubExpandReads>>,
+  client?: QueryClient,
+) {
+  const { Wrapper } = liveWrapper(client);
   render(<Wrapper><RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} /></Wrapper>);
   fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
   await waitFor(() => expect(counts).toMatchObject(first));
@@ -3533,6 +3537,24 @@ it.each([
   await act(async () => { emitChange([`run_group_retry:${GROUP_ID}`]); });
   await waitFor(() => expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 2, lineage: 1 }));
   await act(async () => { emitChange([`run_group:${GROUP_ID}`]); });
+  await waitFor(() => expect(counts).toEqual({ detail: 2, cohort: 2, retryState: 2, lineage: 2 }));
+});
+
+it("re-reads a settled Zero row's cached panel at ready after a collapse, since no stream heard it meanwhile", async () => {
+  installFakeEventSource();
+  replica.rows = [zeroGroupRow(false)];
+  const counts = stubExpandReads(false);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000 } } });
+  await expandLive(counts, { detail: 1, cohort: 1, retryState: 1, lineage: 1 }, client);
+  await act(async () => { markReady(); await new Promise((resolve) => setTimeout(resolve)); });
+
+  fireEvent.click(screen.getByText(GROUP_ID.slice(0, 8)));
+  await waitFor(() => expect(streamSubjects()).toEqual([]));
+  fireEvent.click(screen.getByText(GROUP_ID.slice(0, 8)));
+  await waitFor(() => expect(streamSubjects()).toEqual(expect.arrayContaining([`run_group:${GROUP_ID}`, `run_group_retry:${GROUP_ID}`])));
+  expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 1, lineage: 1 });
+
+  await act(async () => { markReady(); });
   await waitFor(() => expect(counts).toEqual({ detail: 2, cohort: 2, retryState: 2, lineage: 2 }));
 });
 

@@ -314,6 +314,24 @@ describe("LiveEvents", () => {
     expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread]]);
   });
 
+  it("re-reads a subscription that asks for no catch-up when its query's read began before it subscribed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const live = new LiveEvents(client, "/live");
+    try {
+      live.add(["user:me"], ["user"]);
+      await client.fetchQuery({ queryKey: ["job", "a"], queryFn: () => "read before the panel subscribed" });
+      vi.setSystemTime(Date.now() + 1000);
+      live.add(["job:a"], ["job", "a"], undefined, false);
+      await tick();
+      invalidate.mockClear();
+      FakeSource.instances.at(-1)!.emit("ready");
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "a"] }, reread);
+    } finally {
+      live.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("holds a hidden tab's ready re-read until it is shown, still skipping a subscription that asks for none", async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"], undefined, false);
