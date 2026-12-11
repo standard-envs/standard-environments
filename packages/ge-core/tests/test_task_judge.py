@@ -6,6 +6,8 @@ from __future__ import annotations
 import tomllib
 
 import pytest
+from rewardkit.models import JudgeConfig
+from rewardkit.runner import NoJudgeError, _choose_judge_name
 
 from ge_core.models.credential import CredentialKind
 from ge_core.task_judge import (
@@ -178,9 +180,6 @@ def test_reward_kit_refuses_to_guess_a_judge_a_selector_driven_rubric_never_got(
 ) -> None:
     """A rubric naming no judge is unjudged on main with or without a saved key: Reward
     Kit raises when neither the launch nor `[judge].judge` names one."""
-    from rewardkit.models import JudgeConfig
-    from rewardkit.runner import NoJudgeError, _choose_judge_name
-
     monkeypatch.delenv("REWARDKIT_JUDGE", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-saved-key")
     with pytest.raises(NoJudgeError):
