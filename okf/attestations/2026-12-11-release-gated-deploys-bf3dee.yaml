@@ -241,3 +241,17 @@
   status: pass
   method: "PR 3861 infra-only threads: re-read ADR-0028 decision 4 and its consequence, and main-vm.md's release paragraph and built-commit query note, against migrate-database.yml's preflight and build-images.yml's pending decision"
   details: "The preflight admits a skipped build job only when deploy_decide.py pending, from the last production release to the commit, prints deploy=false; a skip while images were needed is refused."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T06:27:03.956558Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 tag-binding and history-cap threads: re-read ADR-0028 decisions 2 and 4 and consequences, and main-vm.md's release command and preflight paragraph, against release.yml's check and migrate-database.yml's by-commit Build lookup"
+  details: "Release refuses a target that is not a full SHA or differs from the tag's commit; the preflight finds Build images runs by head_sha across every page with no count limit."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T06:27:03.956558Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 tag-binding and history-cap threads: re-read ADR-0028 decisions 2 and 4 and consequences, and main-vm.md's release command and preflight paragraph, against release.yml's check and migrate-database.yml's by-commit Build lookup"
+  details: "Release refuses a target that is not a full SHA or differs from the tag's commit; the preflight finds Build images runs by head_sha across every page with no count limit."

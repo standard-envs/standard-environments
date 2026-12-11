@@ -698,12 +698,18 @@ for id in $(gh run list --workflow build-images.yml --branch main --status succe
   gh run view "$id" --json displayTitle,jobs \
     --jq 'select(any(.jobs[]; .name == "build" and .conclusion == "success")) | .displayTitle'
 done                                                 # "Build images <sha>"
-gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes
+gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes  # full 40-character SHA
 ```
 
+`--target` takes that full SHA, never `main` or a short SHA: GitHub creates the new tag
+at it, and Release refuses a release whose target is not a full SHA or whose tag sits on
+another commit (a tag that already existed keeps its own commit), so Migrate never starts;
+cut it again under a new tag.
+
 A release of a commit that was not built, or is not on `main`, is refused up front by
-Migrate's preflight, which runs the query above for the release commit (the newest 100
-successful Build runs), so it changes nothing; release the newest built commit instead.
+Migrate's preflight, which looks up that commit's successful Build images runs by commit
+(every page, so an old built commit still passes), so it changes nothing; release the
+newest built commit instead.
 An infra-only batch (Terraform roots, `infra/litellm/`) needs no build: the preflight
 admits a commit whose `build` job skipped when `deploy_decide.py pending`, run from the
 last production release to it as Build runs it, finds nothing the images carry changed,

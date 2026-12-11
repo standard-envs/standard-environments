@@ -55,9 +55,13 @@ chooses a batch.
    it skips a commit a newer merge superseded, and its `build` job skips when nothing
    changed since the last release. Migrate database no longer follows Build images.
 2. **A published GitHub release ships its tag's commit.** The orchestrator cuts one with
-   `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <main commit> --generate-notes`,
-   naming a `main` commit whose Build images `build` job succeeded, usually after 5 to 10
-   merged PRs, or sooner when a merged PR needs another live first.
+   `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes`, where
+   `<sha>` is the full 40-character SHA of a `main` commit whose Build images `build`
+   job succeeded, usually after 5 to 10 merged PRs, or sooner when a merged PR needs
+   another live first. GitHub creates the new tag at that SHA. A tag that already existed keeps its own commit whatever
+   `--target` says, so Release refuses a release whose `target_commitish` is not a full
+   SHA (the event carries none for a branch) or differs from the tag's commit
+   (`github.sha`); a failed Release starts no Migrate.
 3. **The release goes through a `Release` workflow.** `release.yml` runs on
    `release: published` and names the tag's commit in its run title. Migrate database
    follows it by `workflow_run` and Deploy follows Migrate as before. Migrate cannot run
@@ -71,10 +75,11 @@ chooses a batch.
    `require-migration-head.sh`). Right after naming the commit and checking out the
    workflow's own `main` commit on a hosted runner, before any self-hosted checkout,
    `pending` requires that `main` equals or descends from the commit (the compare API
-   reads `ahead` or `identical`) and that a successful Build images run titled with it
-   has a `build` job that succeeded (the runbook's query), or one that skipped while
-   `deploy_decide.py pending`, the decision Build makes, finds nothing the images carry
-   changed from the last production release to the commit (an infra-only release, which
+   reads `ahead` or `identical`) and that a successful Build images run for it (looked
+   up by commit, every page, and matched by title) has a `build` job that succeeded, or
+   one that skipped while `deploy_decide.py pending`, the decision Build makes, finds
+   nothing the images carry changed from the last production release to the commit (an
+   infra-only release, which
    Deploy's `terraform` and `gateway` jobs then ship). A `build` job skipped while images
    were needed, as a superseded run's is, is refused. It runs for every release,
    migration or not; a refusal fails Migrate, so Deploy never runs and nothing reaches
@@ -120,9 +125,10 @@ chooses a batch.
 - A release of an unbuilt or off-main commit is refused at Migrate's preflight and
   changes nothing; cut a release of a built `main` commit instead. An infra-only
   release needs no build: its skipped `build` job passes when nothing the images carry
-  changed since the last production release. The preflight reads
-  the newest 100 successful Build images runs, so a commit older than that is refused
-  too and needs a newer one.
+  changed since the last production release. The preflight looks the Build images
+  runs up by commit, so a built commit stays releasable however many builds follow it.
+- A release whose tag already existed at another commit fails at Release and ships
+  nothing; delete that tag or cut the release under a new one.
 - A release of a commit that lacks a migration already on `main` is refused before
   Migrate opens its production Deployment, so it records no failed migration run and
   holds no later release or rollback. Release `main`'s newest built commit, or wait for a

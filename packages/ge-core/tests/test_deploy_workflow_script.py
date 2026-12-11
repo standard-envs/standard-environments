@@ -372,6 +372,53 @@ def test_a_dispatched_migrate_takes_main(tmp_path: Path) -> None:
     assert (tmp_path / "output").read_text() == f"sha={'b' * 40}\n"
 
 
+def _release_check(target: str, tag_commit: str) -> subprocess.CompletedProcess:
+    """Release's one step, as the `release` event runs it: `GITHUB_SHA` is the tag's
+    commit and `TARGET` the `--target` the release was cut with."""
+    (step,) = _workflow(WORKFLOWS / "release.yml")["jobs"]["named"]["steps"]
+    return subprocess.run(
+        ["bash", "-c", step["run"]],
+        env={
+            **dict(os.environ),
+            "TAG": "r20261211-1200",
+            "TARGET": target,
+            "GITHUB_SHA": tag_commit,
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_release_reads_its_target_and_tag_from_the_event() -> None:
+    (step,) = _workflow(WORKFLOWS / "release.yml")["jobs"]["named"]["steps"]
+    assert step["env"] == {
+        "TAG": "${{ github.event.release.tag_name }}",
+        "TARGET": "${{ github.event.release.target_commitish }}",
+    }
+
+
+def test_a_release_whose_tag_sits_on_its_target_passes() -> None:
+    done = _release_check("a" * 40, "a" * 40)
+    assert done.returncode == 0, done.stderr
+    assert f"ships {'a' * 40}" in done.stdout
+
+
+def test_a_tag_that_already_existed_at_another_commit_is_refused() -> None:
+    """PR 3861: `--target B` with a tag someone made at A first releases A; Release
+    fails, so Migrate and Deploy never ship A."""
+    done = _release_check("b" * 40, "a" * 40)
+    assert done.returncode == 1
+    assert f"is at {'a' * 40}, not the requested {'b' * 40}" in done.stderr
+
+
+@pytest.mark.parametrize("target", ["main", "a" * 12, "A" * 40, ""])
+def test_a_release_not_cut_at_a_full_commit_is_refused(target: str) -> None:
+    """The event carries no SHA for a branch target, so only a full SHA is accepted."""
+    done = _release_check(target, "a" * 40)
+    assert done.returncode == 1
+    assert "not a full commit SHA" in done.stderr
+
+
 def test_a_release_title_without_a_commit_is_refused(tmp_path: Path) -> None:
     """A Release title with no commit as its last word stops Migrate."""
     done = _name_commit(tmp_path, "workflow_run", "Release r20261210-1200")

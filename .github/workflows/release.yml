@@ -15,6 +15,21 @@ jobs:
   named:
     runs-on: ubuntu-latest
     steps:
-      - env:
+      # A tag that already existed keeps its own commit whatever `--target` named, and the
+      # event carries no SHA for a branch target, so the release must name a full commit
+      # and its tag must sit on it; a failed Release starts no Migrate (ADR-0028).
+      - name: Refuse a tag that is not at the commit the release named
+        env:
           TAG: ${{ github.event.release.tag_name }}
-        run: echo "release ${TAG} ships ${GITHUB_SHA}; Migrate database follows"
+          TARGET: ${{ github.event.release.target_commitish }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "release ${TAG} targets '${TARGET}', not a full commit SHA; cut it with --target <40-character sha>" >&2
+            exit 1
+          fi
+          if [ "$TARGET" != "$GITHUB_SHA" ]; then
+            echo "tag ${TAG} is at ${GITHUB_SHA}, not the requested ${TARGET}; it already existed, so cut a new tag" >&2
+            exit 1
+          fi
+          echo "release ${TAG} ships ${GITHUB_SHA}; Migrate database follows"

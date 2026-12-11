@@ -58,10 +58,11 @@ jobs:
             ahead|identical) ;;
             *) echo "${SHA} is not on main (${status}); release a main commit" >&2; exit 1 ;;
           esac
-          # The runbook's query: a successful Build images run titled with SHA, and its build job.
-          ids="$(scripts/retry_network.sh gh run list -R "$repo" --workflow build-images.yml --branch main \
-            --status success --limit 100 --json databaseId,displayTitle \
-            --jq ".[] | select(.displayTitle == \"Build images ${SHA}\") | .databaseId")"
+          # Every successful Build images run for SHA, by commit, so no history window: a
+          # run that admitted SHA ran with main at SHA, so its head_sha and title both name it.
+          ids="$(scripts/retry_network.sh gh api --paginate \
+            "repos/${repo}/actions/workflows/build-images.yml/runs?head_sha=${SHA}&branch=main&status=success&per_page=100" \
+            --jq ".workflow_runs[] | select(.display_title == \"Build images ${SHA}\") | .id")"
           skipped=false
           for id in $ids; do
             built="$(scripts/retry_network.sh gh run view "$id" -R "$repo" --json jobs \

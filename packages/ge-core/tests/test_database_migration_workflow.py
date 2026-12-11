@@ -481,7 +481,7 @@ STUB_GH = """#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$1 $2" in
   "api repos/"*) echo "$COMPARE" ;;
-  "run list") printf '%s\\n' $RUN_IDS ;;
+  "api --paginate") printf '%s\\n' $RUN_IDS ;;
   "run view") eval "echo \\"\\$BUILT_$3\\"" ;;
   *) exit 2 ;;
 esac
@@ -611,7 +611,7 @@ def test_the_release_preflight_admits_a_built_main_commit(
     tmp_path: Path, compare: str
 ) -> None:
     """A commit on main (its tip or behind it) with a successful build job passes; the
-    compare runs SHA...main and the Build lookup matches the runbook's query."""
+    compare runs SHA...main and the Build lookup asks for SHA's runs on every page."""
     done = _preflight(
         tmp_path, COMPARE=compare, RUN_IDS="7 8", BUILT_7="failure", BUILT_8="success"
     )
@@ -621,7 +621,13 @@ def test_the_release_preflight_admits_a_built_main_commit(
     assert log[0].startswith(
         f"api repos/davidbzyk/general-environments/compare/{'a' * 40}...main"
     )
-    assert "--workflow build-images.yml --branch main --status success" in log[1]
+    # By commit, every page: no --limit, so an old built commit is still found.
+    assert log[1] == (
+        "api --paginate repos/davidbzyk/general-environments/actions/workflows/"
+        f"build-images.yml/runs?head_sha={'a' * 40}&branch=main&status=success"
+        "&per_page=100 --jq .workflow_runs[] | select(.display_title == "
+        f'"Build images {"a" * 40}") | .id'
+    )
     assert log[2:] == [
         f"run view 7 -R davidbzyk/general-environments --json jobs --jq {BUILD_JOB}",
         f"run view 8 -R davidbzyk/general-environments --json jobs --jq {BUILD_JOB}",
