@@ -668,6 +668,45 @@ async def test_a_large_stored_team_ledger_keeps_checkout_failure() -> None:
     assert store.opened
 
 
+async def test_a_stored_file_over_the_old_cap_is_read_whole() -> None:
+    """A mocked stored file over 64 MiB is returned whole by Batch ingest."""
+    from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
+
+    payload = b'{"steps": []}' + b" " * (64 * 1024 * 1024)
+    entry = LayerEntry(
+        path="jobs/trial/agent/trajectory.json",
+        digest=digest_bytes(payload),
+        size=len(payload),
+    )
+    manifest = encode_layer_manifest([entry])
+
+    class Store:
+        """Serve the mocked phase manifest and the whole stored file."""
+
+        async def get_prefix(self, digest: str, size: int) -> bytes:
+            """Return the phase manifest."""
+            return manifest[:size]
+
+        def open_reader(self, digest: str, *, expected_size: int) -> io.BytesIO:
+            """Return the stored file a whole read asks for."""
+            return io.BytesIO(payload)
+
+    job_id = uuid4()
+    phases = [(BatchPhase.AGENT, Store(), digest_bytes(manifest))]
+    tree = await load_phase_tree(job_id, phases, "{}")  # type: ignore[arg-type]
+    stored = (
+        tree.root
+        / str(job_id)
+        / "agent"
+        / "jobs"
+        / "trial"
+        / "agent"
+        / "trajectory.json"
+    )
+
+    assert stored.read_bytes() == payload
+
+
 async def test_a_manifest_the_handle_does_not_name_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

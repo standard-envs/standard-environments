@@ -84,8 +84,8 @@ async def test_an_over_cap_file_is_refused_before_any_transfer(tmp_path: Path) -
 async def test_a_streamed_over_cap_file_is_refused_before_any_transfer(
     tmp_path: Path,
 ) -> None:
-    """Review (layer 5): `open("rb")` honours the per-file cap too, so a huge
-    verifier stdout reads as unreadable instead of pulling the whole object."""
+    """Review (layer 5): a capped `LazyFiles` refuses `open("rb")` over its cap
+    too, so a huge verifier stdout reads as unreadable instead of being pulled."""
     from ge_core.harbor.attempt_outcome import collect_verifier_stdout
     from ge_core.task_tree import FileTooLarge
 
