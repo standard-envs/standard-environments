@@ -13,6 +13,7 @@ from typing import Any, cast
 
 from ge_api.services.evaluation_config import explicit_reasoning_effort
 from ge_cli_core.harbor.safe_read import (
+    MAX_INGEST_JSON_BYTES,
     open_confined_bytes,
     open_confined_text,
     read_confined_text,
@@ -30,7 +31,9 @@ from ge_core.models.model_providers import effort_log_field
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath, TaskPath
 
-_MAX_ATIF_BYTES = 64 * 1024 * 1024
+#: One trajectory or session file (it can be a single line) read whole; never a
+#: total across files. The measurement is beside `MAX_INGEST_JSON_BYTES`.
+_MAX_ATIF_BYTES = MAX_INGEST_JSON_BYTES
 _MAX_RETAINED_SESSION_FILES = 1024
 _MAX_RETAINED_SESSION_ENTRIES = 4096
 _MAX_RETAINED_STEP_ENTRIES = 1024
@@ -54,13 +57,12 @@ class _RetainedSessionBudget:
     """Session-object reads remaining across one ingestion's metadata projection."""
 
     remaining_files: int
-    remaining_bytes: int
     remaining_entries: int = _MAX_RETAINED_SESSION_ENTRIES
 
     @classmethod
     def create(cls) -> _RetainedSessionBudget:
         """Start one shared ingestion budget from the current reader limits."""
-        return cls(_MAX_RETAINED_SESSION_FILES, _MAX_ATIF_BYTES)
+        return cls(_MAX_RETAINED_SESSION_FILES)
 
 
 class _EffortScan:
@@ -232,6 +234,8 @@ def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
         return None
     path = agent_dir / "trajectory.json"
     try:
+        if path.stat().st_size > _MAX_ATIF_BYTES:
+            return None  # before a stored tree sends any of it
         with open_confined_bytes(path, root=_trial_boundary(agent_dir)) as stream:
             payload = stream.read(_MAX_ATIF_BYTES + 1)
         if len(payload) > _MAX_ATIF_BYTES:
@@ -243,26 +247,8 @@ def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
 
 
 def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None]:
-    """Bound all retained step trajectories before parsing any of their payloads."""
-    remaining = _MAX_ATIF_BYTES
-    for agent in agents:
-        if _local_agent_dir_is_linked(agent):
-            continue
-        path = agent / "trajectory.json"
-        try:
-            if isinstance(path, ManifestPath):
-                if path.is_file():
-                    remaining -= path.stat().st_size
-            else:
-                with open_confined_bytes(path, root=_trial_boundary(agent)) as stream:
-                    remaining -= os.fstat(stream.fileno()).st_size
-        except OSError:
-            continue
-        if remaining < 0:
-            yield from (None for _agent in agents)
-            return
-    for agent in agents:
-        yield _atif_document(agent)
+    """Parse the retained step trajectories one at a time, as each is asked for."""
+    return (_atif_document(agent) for agent in agents)
 
 
 def _session_metrics(
@@ -280,7 +266,7 @@ def _session_metrics(
     )
     if _local_agent_dir_is_linked(agent_dir):
         return {}
-    if budget.remaining_files <= 0 or budget.remaining_bytes <= 0:
+    if budget.remaining_files <= 0:
         return {}
     if paths is None:
         paths = list(
@@ -298,23 +284,18 @@ def _session_metrics(
         latest = None
         session_id = path.name
         try:
-            if isinstance(path, ManifestPath):
-                size = path.stat().st_size
-                if size > budget.remaining_bytes:
-                    budget.remaining_bytes = 0
-                    invalid_usage = True
-                    break
-                budget.remaining_bytes -= size
+            if isinstance(path, ManifestPath) and path.stat().st_size > _MAX_ATIF_BYTES:
+                invalid_usage = True
+                continue
             with open_confined_text(
                 path, root=_trial_boundary(agent_dir), encoding="utf-8"
             ) as session:
-                if not isinstance(path, ManifestPath):
-                    size = os.fstat(session.fileno()).st_size
-                    if size > budget.remaining_bytes:
-                        budget.remaining_bytes = 0
-                        invalid_usage = True
-                        break
-                    budget.remaining_bytes -= size
+                if (
+                    not isinstance(path, ManifestPath)
+                    and os.fstat(session.fileno()).st_size > _MAX_ATIF_BYTES
+                ):
+                    invalid_usage = True
+                    continue
                 for line in session:
                     try:
                         event = json.loads(line)
@@ -393,7 +374,9 @@ def _collect_agent_metadata(
     scans: dict[str, _EffortScan] = {}
     projections: list[Mapping[str, Any] | None] = []
     metrics: list[dict[str, Any]] = []
-    for path, document in zip(agents, documents, strict=True):
+    parsed = iter(documents)
+    for path in agents:
+        document = next(parsed)
         measured = trajectory_metrics(document)
         agent = document.get("agent") if document is not None else None
         identity = (
@@ -446,6 +429,7 @@ def _collect_agent_metadata(
                     elif atif_count(measured, field) is None:
                         measured[field] = value
         metrics.append(measured)
+        del document  # one parsed trajectory is held at a time
     if not agents:
         return None, (), None
     for scan in scans.values():
@@ -524,8 +508,8 @@ def _collect_reasoning_efforts(
 def _trajectory_agent(trial_dir: TaskPath) -> Mapping[str, Any] | None:
     """The trajectory's `agent` object, or None when absent, oversized or unreadable."""
     agents = [
-        (document or {}).get("agent")
-        for document in _atif_documents(_agent_directories(trial_dir))
+        (_atif_document(agent) or {}).get("agent")
+        for agent in _agent_directories(trial_dir)
     ]
     return _consistent_trajectory_agent(agents)
 

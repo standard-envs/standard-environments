@@ -391,7 +391,7 @@ def encode_layer_manifest(entries: Sequence[LayerEntry]) -> bytes:
 
 
 _VERSIONS = frozenset({LEGACY_VERSION, VERSION, LINK_VERSION})
-_MANIFEST_HEAD = '{"entries":['
+MANIFEST_HEAD = '{"entries":['
 _MANIFEST_TAIL = re.compile(r'\],"version":([0-9]+)\}\Z')
 
 
@@ -403,12 +403,12 @@ def _manifest_items(data: bytes) -> tuple[int, Iterator[Mapping[str, Any]]]:
     except UnicodeDecodeError as exc:
         raise LayerManifestError("layer manifest is not UTF-8 JSON") from exc
     tail = _MANIFEST_TAIL.search(text)
-    if not text.startswith(_MANIFEST_HEAD) or tail is None:
+    if not text.startswith(MANIFEST_HEAD) or tail is None:
         raise LayerManifestError("layer manifest is not UTF-8 JSON in canonical form")
     version = int(tail[1])
     if version not in _VERSIONS:
         raise LayerManifestError(f"unsupported layer manifest version {version!r}")
-    return version, _items(text, len(_MANIFEST_HEAD), tail.start())
+    return version, _items(text, len(MANIFEST_HEAD), tail.start())
 
 
 def _items(text: str, at: int, end: int) -> Iterator[Mapping[str, Any]]:

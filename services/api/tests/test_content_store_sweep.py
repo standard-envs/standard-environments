@@ -10,6 +10,8 @@ import pytest
 from ge_api import cli  # collection pays this import, not one test's call
 from ge_api.services.content_store_sweep import (
     SweepRefused,
+    expand_manifest_leaves,
+    reachable_digests,
     sweep_content_store,
 )
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
@@ -289,3 +291,123 @@ async def test_cli_refuses_delete_without_writer_confirmation(
     args = cli.build_parser().parse_args(["content-store-sweep", "--delete"])
     assert await cli._run_content_store_sweep(args) == 2
     assert "--writers-stopped" in capsys.readouterr().err
+
+
+async def test_a_manifest_over_64_mib_still_names_its_files() -> None:
+    """A skipped manifest's files read as unreferenced, which `--delete` removes."""
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    root, leaf = ("sha256:" + value * 64 for value in "ab")
+    manifest = encode_layer_manifest(
+        [LayerEntry(path="a" * (64 * 1024 * 1024), digest=leaf, size=3)]
+    )
+    storage = _MemoryStore({root: len(manifest)}, {root: manifest})
+
+    assert await expand_manifest_leaves(storage, root) == {leaf}
+
+
+async def test_an_archive_is_read_no_further_than_a_manifest_head() -> None:
+    """With no size limit, the first bytes are what keep an archive out of memory."""
+    from unittest.mock import AsyncMock
+
+    root = "sha256:" + "a" * 64
+    archive = b"\x1f\x8b" + b"x" * 100
+    storage = _MemoryStore({root: len(archive)}, {root: archive})
+    storage.get_prefix = AsyncMock(wraps=storage.get_prefix)
+
+    assert await expand_manifest_leaves(storage, root) == frozenset()
+    storage.get_prefix.assert_awaited_once_with(root, len(b'{"entries":['))
+
+
+async def test_a_receipt_over_one_mib_still_keeps_what_it_names(monkeypatch) -> None:
+    """A skipped receipt's snapshot reads as unreferenced, which `--delete` removes."""
+    import json
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import content_store_sweep
+
+    receipt_digest, snapshot = ("sha256:" + value * 64 for value in "ab")
+    receipt = json.dumps(
+        {
+            "project_input": {"snapshot_digest": snapshot},
+            "padding": "x" * (1024 * 1024),
+        }
+    ).encode()
+    storage = _MemoryStore({receipt_digest: len(receipt)}, {receipt_digest: receipt})
+    for name in ("live_root_digests", "_skill2env_evidence_digests"):
+        monkeypatch.setattr(
+            content_store_sweep, name, AsyncMock(return_value={receipt_digest})
+        )
+
+    assert snapshot in await reachable_digests(None, storage)
+
+
+@pytest.mark.parametrize("short", ["head", "whole"])
+async def test_a_short_read_stops_the_sweep_before_any_delete(
+    monkeypatch, short
+) -> None:
+    """A live manifest read short must not read as naming no files, then `--delete`."""
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.services import content_store_sweep
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    live, purged, shared = ("sha256:" + value * 64 for value in "abc")
+    manifests = {
+        name: encode_layer_manifest([LayerEntry(path=path, digest=shared, size=3)])
+        for name, path in ((live, "kept.txt"), (purged, "output.txt"))
+    }
+    storage = _MemoryStore(
+        {live: len(manifests[live]), purged: len(manifests[purged]), shared: 3},
+        manifests,
+    )
+    read = storage.get_prefix
+    cut = len(b'{"entries":[') if short == "head" else len(manifests[live])
+
+    async def get_prefix(digest, limit):
+        """Fail one read of the live manifest the way the GCS adapter does."""
+        if digest == live and limit == cut:
+            raise ValueError(f"object prefix size does not match for {digest}")
+        return await read(digest, limit)
+
+    storage.get_prefix = get_prefix
+    monkeypatch.setattr(
+        content_store_sweep, "live_root_digests", AsyncMock(return_value={live})
+    )
+    monkeypatch.setattr(
+        content_store_sweep,
+        "_skill2env_evidence_digests",
+        AsyncMock(return_value=set()),
+    )
+    job_id = uuid4()
+    session = _purged_handle_session(job_id, _handle(job_id, agent=purged))
+
+    with pytest.raises(ValueError, match="prefix size does not match"):
+        await sweep_content_store(session, storage, delete=True, writers_stopped=True)
+
+    assert storage.deleted == []
+
+
+async def test_a_short_receipt_read_stops_the_sweep(monkeypatch) -> None:
+    """A receipt read short must not read as naming nothing."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import content_store_sweep
+
+    receipt = "sha256:" + "a" * 64
+    storage = _MemoryStore({receipt: 10}, {})
+    storage.get_prefix = AsyncMock(
+        side_effect=ValueError("object prefix size does not match")
+    )
+    monkeypatch.setattr(
+        content_store_sweep, "live_root_digests", AsyncMock(return_value=set())
+    )
+    monkeypatch.setattr(
+        content_store_sweep,
+        "_skill2env_evidence_digests",
+        AsyncMock(return_value={receipt}),
+    )
+
+    with pytest.raises(ValueError, match="prefix size does not match"):
+        await reachable_digests(None, storage)
