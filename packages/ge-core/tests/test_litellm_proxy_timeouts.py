@@ -8,8 +8,8 @@ import httpx
 import pytest
 from test_litellm_proxy import _platform_row
 
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 
 
 # Review finding shown invalid: proving no 2 s cap needs an answer past 2 s; a

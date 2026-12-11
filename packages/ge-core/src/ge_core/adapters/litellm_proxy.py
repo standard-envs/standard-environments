@@ -18,6 +18,10 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, SecretStr
 
+from ge_cli_core.models.platform_gateway_providers import (
+    CACHE_CONTROL_INJECTION_POINTS,
+    PlatformGatewayProvider,
+)
 from ge_cli_core.scrubber import (
     CredentialTooShort,
     is_sensitive_key,
@@ -28,10 +32,6 @@ from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
 from ge_core.gateway_urls import GatewayUrlUserinfoError, reject_gateway_url_userinfo
-from ge_core.models.platform_gateway_providers import (
-    CACHE_CONTROL_INJECTION_POINTS,
-    PlatformGatewayProvider,
-)
 from ge_core.models.sampling import SamplingValues, gateway_defaults
 from ge_core.ports.gateway_route import (
     RESERVED_LITELLM_MODEL_ALIASES,

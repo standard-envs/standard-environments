@@ -9,13 +9,13 @@ from enum import StrEnum
 from typing import Literal, Protocol, cast, runtime_checkable
 from uuid import UUID
 
+from ge_cli_core.models.model_shapes import gateway_selection_id
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
     CredentialProvider,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_shapes import gateway_selection_id
 from ge_core.ports.meter import SpendCeiling
 
 #: The route columns' scale (`Numeric(30, 18)`); every price is bounded to it.

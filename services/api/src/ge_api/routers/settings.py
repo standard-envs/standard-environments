@@ -175,6 +175,9 @@ from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.task_qa import artifact_download, conversational_plugin
 from ge_api.services.user_cli_models import listing_groups, request_sign_in_listings
+from ge_cli_core.models.model_providers import (
+    gateway_only_credential_providers,
+)
 from ge_cli_core.scrubber import (
     CredentialTooShort,
     fingerprint,
@@ -192,9 +195,6 @@ from ge_core.models.credential import (
     credential_source_for,
     provider_display_name,
     subscription_max_concurrency_default,
-)
-from ge_core.models.model_providers import (
-    gateway_only_credential_providers,
 )
 from ge_core.models.saved_key_routes import saved_key_route
 

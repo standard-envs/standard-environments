@@ -88,7 +88,7 @@ def test_gateway_only_providers_derive_from_the_litellm_byok_rows() -> None:
     one that also has a direct row (OpenRouter) is not swept in."""
     import dataclasses
 
-    from ge_core.models.model_providers import (
+    from ge_cli_core.models.model_providers import (
         MODEL_PROVIDERS,
         DeliveryMode,
         gateway_only_credential_providers,

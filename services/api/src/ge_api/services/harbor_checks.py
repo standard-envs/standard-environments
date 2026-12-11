@@ -77,6 +77,8 @@ from ge_api.services.plugin_runs import (
     refuse_keyless_own_picks,
 )
 from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION
+from ge_cli_core.models.job_env import with_default_judge_effort
+from ge_cli_core.models.model_providers import own_key_judge_row, provider_for_harness
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference
@@ -97,8 +99,6 @@ from ge_core.harbor_checks import (
     line_items,
 )
 from ge_core.models.credential import CredentialRole
-from ge_core.models.job_env import with_default_judge_effort
-from ge_core.models.model_providers import own_key_judge_row, provider_for_harness
 from ge_core.models.task import GateRung
 from ge_core.pinned_clis import plugin_harnesses_for
 from ge_core.ports.gateway_route import GatewayRouteLifecycle

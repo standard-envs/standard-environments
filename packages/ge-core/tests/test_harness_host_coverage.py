@@ -8,6 +8,7 @@ from harbor.agents.agent_auth_resolution import PROVIDERS
 from harbor.agents.factory import AgentFactory
 from harbor.agents.installed.base import BaseInstalledAgent
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.harness_hosts import (
     INSTALLER_HOSTS,
@@ -19,7 +20,6 @@ from ge_core.harbor.harness_hosts import (
 from ge_core.harbor.host_companions import COMPANIONS
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
-from ge_core.models.model_providers import MODEL_PROVIDERS
 
 # Pre-load Harbor's LiteLLM module at collection so the one-time import is not
 # charged to `test_installed_agents_are_all_covered`.

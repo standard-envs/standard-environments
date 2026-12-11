@@ -11,13 +11,13 @@ from enum import StrEnum
 
 import httpx
 
-from ge_core.models.compute_providers import COMPUTE_PROVIDERS, ComputeProvider
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import (
+from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     DeliveryMode,
     ModelProvider,
 )
+from ge_core.models.compute_providers import COMPUTE_PROVIDERS, ComputeProvider
+from ge_core.models.credential import CredentialKind, CredentialProvider
 
 ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models?limit=1"
 ANTHROPIC_VERSION = "2023-06-01"

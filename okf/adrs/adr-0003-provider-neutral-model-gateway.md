@@ -16,7 +16,7 @@ status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/model_gateway.py"
   - "packages/ge-core/src/ge_core/adapters/cheaperinference_catalog.py"
-  - "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/platform_gateway_providers.py"
 verified:
   by: "claude/fold-docs-into-okf"
   at: "2026-10-03T18:32:42Z"

@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.adapters.direct_openrouter_gateway import (
     CatalogTransport,
     DirectOpenRouterGateway,
@@ -27,7 +28,6 @@ from ge_core.models.credential import (
     CredentialProvider,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
@@ -343,8 +343,8 @@ class _StoredRow:
 
 async def _stored_source(transport):
     """A catalog source over *transport* whose stored row holds a real snapshot."""
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.adapters.model_catalogs import GatewayCatalogSource
-    from ge_core.models.model_providers import MODEL_PROVIDERS
 
     snapshot = await _gateway(
         _RecordingTransport(_OPENROUTER_FIXTURE.read_bytes()),
@@ -382,8 +382,8 @@ async def test_admission_keeps_its_live_fetch_beside_a_stored_row() -> None:
 
 async def test_a_missing_row_answers_unavailable_without_fetching() -> None:
     """37: before the first sync there is no row; a read says so and never fetches."""
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.adapters.model_catalogs import GatewayCatalogSource
-    from ge_core.models.model_providers import MODEL_PROVIDERS
 
     transport = _RaisingTransport()
     source = GatewayCatalogSource(
@@ -432,8 +432,8 @@ class _RecordingGateway:
 
     async def list_models(self, credential, freshness):
         self.credentials.append(credential)
+        from ge_cli_core.models.model_providers import MODEL_PROVIDERS
         from ge_core.adapters.model_catalogs import unavailable_catalog
-        from ge_core.models.model_providers import MODEL_PROVIDERS
         from ge_core.ports.model_gateway import CatalogUnavailableReason
 
         return unavailable_catalog(
@@ -448,8 +448,8 @@ async def test_public_row_is_fetched_anonymously_even_when_the_caller_holds_a_ke
 ):
     """193 (Devin, Macroscope): one shared public catalog; a caller's key is
     never sent, read from the vault, or used as a cache key."""
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.adapters.model_catalogs import GatewayCatalogSource
-    from ge_core.models.model_providers import MODEL_PROVIDERS
 
     gateway = _RecordingGateway()
     source = GatewayCatalogSource(MODEL_PROVIDERS["openrouter"], gateway)

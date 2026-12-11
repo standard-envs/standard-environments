@@ -15,8 +15,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_api.db.load_setting_columns import read_load_settings, write_load_settings
 from ge_api.db.sampling_columns import read_sampling, write_sampling
+from ge_cli_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
 from ge_core.models.load_settings import LoadSettingValues
-from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
 from ge_core.models.quantization import rejection_state, stated_quantization
 from ge_core.models.sampling import (
     SamplingValues,

@@ -38,7 +38,7 @@ exactly the one its suffix names -- that asymmetry is the same one Harbor's
 adapter already encodes independently in ``_FLASH_ONLY_REASONING_EFFORTS``
 (Pro offers high/low while Flash offers high/medium/low): two sources
 agreeing rather than one being copied. ``AGY_EFFORT_SUFFIX_PATTERN``
-(``ge_core.models.model_shapes``) is that rule, applied to whatever slug the
+(``ge_cli_core.models.model_shapes``) is that rule, applied to whatever slug the
 CLI returns rather than to a list typed here.
 
 **Since 2026-10-02 a base takes the tier through `--effort`.** The measurement above

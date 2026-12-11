@@ -12,6 +12,25 @@ from pathlib import PurePath
 from typing import Any
 from uuid import UUID
 
+from ge_cli_core.models.job_env import (
+    JOB_ENV_SELECTOR_NAMES,
+    api_judge_model_fill,
+    effort_selector,
+    judge_provider_for_selector,
+    safe_job_env_selectors,
+    with_default_judge_effort,
+)
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, JudgeSelector
+from ge_cli_core.models.model_shapes import (
+    is_own_key_judge_route,
+    is_self_hosted_alias,
+    is_self_hosted_judge_route,
+    is_self_hosted_model,
+)
+from ge_cli_core.models.platform_gateway_providers import (
+    gateway_provider_for_model,
+    is_platform_gateway_model,
+)
 from ge_core.bundle import materialised_skill_parts
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
@@ -41,27 +60,8 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
 )
-from ge_core.models.job_env import (
-    JOB_ENV_SELECTOR_NAMES,
-    api_judge_model_fill,
-    effort_selector,
-    judge_provider_for_selector,
-    safe_job_env_selectors,
-    with_default_judge_effort,
-)
 from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import MODEL_PROVIDERS, JudgeSelector
-from ge_core.models.model_shapes import (
-    is_own_key_judge_route,
-    is_self_hosted_alias,
-    is_self_hosted_judge_route,
-    is_self_hosted_model,
-)
-from ge_core.models.platform_gateway_providers import (
-    gateway_provider_for_model,
-    is_platform_gateway_model,
-)
 from ge_core.models.sampling import REASONING
 from ge_core.pinned_clis import UPDATE_OFF, VERIFIER_RUNNER_ENV
 from ge_core.ports.gateway_route import (

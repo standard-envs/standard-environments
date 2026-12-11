@@ -8,9 +8,13 @@ import pytest
 from litellm import REASONING_EFFORT
 from rewardkit.judge_clis import JUDGE_CLIS, JUDGE_EFFORT_ENV
 
-from ge_core.models import job_env
-from ge_core.models.model_providers import MODEL_PROVIDERS, JudgeSelector, ModelSurface
-from ge_core.models.model_shapes import (
+from ge_cli_core.models import job_env
+from ge_cli_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    JudgeSelector,
+    ModelSurface,
+)
+from ge_cli_core.models.model_shapes import (
     MODEL_JUDGE_EFFORT_ENV,
     MODEL_JUDGE_EFFORT_VALUES,
 )

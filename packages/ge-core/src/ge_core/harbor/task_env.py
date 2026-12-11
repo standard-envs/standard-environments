@@ -14,11 +14,11 @@ from typing import Any
 from harbor.utils.env import get_required_host_vars
 from harbor.utils.env import is_sensitive_env_key as sensitive
 
+from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
     PROVIDER_CREDENTIAL_ENV_NAMES,
 )
-from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.ports.gateway_route import GATEWAY_PROTOCOL_DEFINITIONS
 
 __all__ = [

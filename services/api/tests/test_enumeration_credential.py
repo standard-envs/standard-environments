@@ -8,8 +8,8 @@ import pytest
 
 from ge_api.db.tables import UserCredential
 from ge_api.services.model_catalogs import enumeration_credential
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import MODEL_PROVIDERS
 
 API = CredentialKind.API_KEY
 OAUTH = CredentialKind.OAUTH_SUBSCRIPTION

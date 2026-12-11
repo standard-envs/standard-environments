@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from ge_core.models.platform_gateway_providers import (
+from ge_cli_core.models.platform_gateway_providers import (
     PLATFORM_GATEWAY_PROVIDERS,
     gateway_provider_for_model,
     is_platform_gateway_model,

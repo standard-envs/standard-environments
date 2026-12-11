@@ -1,12 +1,10 @@
 [project]
 name = "ge-cli-core"
 version = "0.1.0"
-description = "The contracts the se CLI shares with the general-environments platform, on the standard library alone."
+description = "The contracts the se CLI shares with the general-environments platform."
 readme = "README.md"
 requires-python = ">=3.12"
-# Standard library only: `se` installs this without Harbor, Google Cloud or the
-# platform's own packages (ADR-0030).
-dependencies = []
+dependencies = ["pydantic==2.14.4"]
 
 [build-system]
 requires = ["hatchling==1.33.0"]

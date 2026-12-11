@@ -20,6 +20,7 @@ from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import MCPServerConfig
 from litellm.exceptions import Timeout as LiteLLMTimeout
 
+from ge_cli_core.models.model_shapes import names_self_hosted_model
 from ge_core.benchmark_agents.artifacts import write_port_artifacts
 from ge_core.benchmark_agents.exec_env import task_exec_scope
 from ge_core.benchmark_agents.mcp_messages import mcp_result_messages
@@ -35,7 +36,6 @@ from ge_core.harbor.source_identity import (
     begin_direct_port_source,
     finish_direct_port_source,
 )
-from ge_core.models.model_shapes import names_self_hosted_model
 
 UPSTREAM_REVISION = "5e39dbe398fefccd1590e4f8b2c71a47bca11ec1"
 

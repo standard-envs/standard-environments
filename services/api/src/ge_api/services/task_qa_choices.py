@@ -54,10 +54,10 @@ from ge_api.services.visibility import (
     trial_visible_to,
 )
 from ge_api.task_qa_schemas import MAX_SELECTED_RUNS
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
+from ge_cli_core.models.model_shapes import SELF_HOSTED_MODEL_PREFIX
 from ge_core.harbor.harness_releases import pinned_version
 from ge_core.harbor.launch_options import provider_row_for_harness
-from ge_core.models.model_providers import MODEL_PROVIDERS
-from ge_core.models.model_shapes import SELF_HOSTED_MODEL_PREFIX
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 

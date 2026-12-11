@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import pytest
 
-from ge_core.gcp_batch.manifest import SecretPayload
-from ge_core.models.job_env import (
+from ge_cli_core.models.job_env import (
     ROUTED_JUDGE_PREFIXES,
     is_approved_job_env_selector,
     judge_provider_for_selector,
     refused_job_env_selector_names,
 )
-from ge_core.models.model_providers import (
+from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     ModelSurface,
     own_key_judge_model,
     own_key_judge_row,
 )
+from ge_core.gcp_batch.manifest import SecretPayload
 from ge_core.ports.gateway_route import GatewayRuntime
 
 #: One real model per key the vault holds in production (2026-11-09).

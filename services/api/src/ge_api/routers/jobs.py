@@ -109,12 +109,12 @@ from ge_api.services.visibility import (
     job_evidence_allowed,
     runnable_to,
 )
-from ge_cli_core.scrubber import Scrubber
-from ge_core.lanes import VM_LANES
-from ge_core.models.job_env import (
+from ge_cli_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
+from ge_cli_core.scrubber import Scrubber
+from ge_core.lanes import VM_LANES
 from ge_core.models.load_settings import published_load_settings
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused

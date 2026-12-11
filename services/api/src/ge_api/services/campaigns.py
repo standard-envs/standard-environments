@@ -104,13 +104,13 @@ from ge_api.services.visibility import (
     public_task_clause,
     public_task_trial_clause,
 )
-from ge_core.harbor.harness_releases import UNPINNED_VERSION
-from ge_core.harbor.launch_options import provider_row_for_harness
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_shapes import (
+from ge_cli_core.models.model_shapes import (
     is_self_hosted_alias,
     is_self_hosted_model,
 )
+from ge_core.harbor.harness_releases import UNPINNED_VERSION
+from ge_core.harbor.launch_options import provider_row_for_harness
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
 
 if TYPE_CHECKING:

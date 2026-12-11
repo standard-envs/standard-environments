@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import CredentialVaultOptions
 from ge_api.schemas import CredentialOptionRead
 from ge_api.services.user_cli_models import listing_groups
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
 from ge_core.adapters.factory import Services
 from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS
 from ge_core.models.compute_providers import COMPUTE_DELIVERY, COMPUTE_PROVIDERS
@@ -23,7 +24,6 @@ from ge_core.models.credential import (
     provider_display_name,
     subscription_max_concurrency_default,
 )
-from ge_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
 from ge_core.models.saved_key_routes import saved_key_route
 from ge_core.models.task_secrets import TASK_SECRET_DELIVERY, TASK_SECRETS
 

@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from time import monotonic as _monotonic
 
+from ge_cli_core.models.model_providers import provider_for_harness
 from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
     load_custom_agent_class,
@@ -31,7 +32,6 @@ from ge_core.models.agent_roster import (
     NativeAgentDefinition,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import provider_for_harness
 
 __all__ = [
     "AgentCredentialMappingUnavailable",

@@ -35,11 +35,11 @@ from ge_cli_core.harbor.safe_read import (
     resolve_chosen_root,
 )
 from ge_cli_core.harbor.scoring import NoMainScore, main_score
-from ge_core.models.credential import (
+from ge_cli_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
     PROVIDER_ENV_SURFACE,
 )
-from ge_core.models.job_env import (
+from ge_cli_core.models.job_env import (
     effort_selector,
     refused_job_env_selector_names,
     with_default_judge_effort,

@@ -10,12 +10,12 @@ from dataclasses import asdict
 
 import httpx
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.cheaperinference_sync import SYNC_GATEWAY_TIMEOUT_SECONDS
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.provider_sync import sync_provider_catalog
-from ge_core.models.model_providers import MODEL_PROVIDERS
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 
 
 def _required(name: str) -> str:

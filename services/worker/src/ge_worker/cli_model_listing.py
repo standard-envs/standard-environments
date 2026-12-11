@@ -41,6 +41,7 @@ from ge_api.services.user_cli_models import (
     unusable_sign_ins,
 )
 from ge_api.services.worker_wakes import worker_wakes
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.adapters.cheaperinference_catalog import contains_secret
 from ge_core.cli_listing import (
     ListingCause,
@@ -65,7 +66,6 @@ from ge_core.models.credential import (
     CredentialKind,
     credential_source_for,
 )
-from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.pinned_clis import sweep_homes
 from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,

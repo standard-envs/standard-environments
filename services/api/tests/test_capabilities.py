@@ -149,9 +149,9 @@ async def test_the_boot_report_reads_a_stored_list_and_asks_no_provider(
 
     import httpx
 
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.adapters.provider_http_catalogs import OpenAIModelsCatalog
-    from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.secrets import SecretStore
 
     asked: list[str] = []

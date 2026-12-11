@@ -68,6 +68,8 @@ from ge_api.services.plugin_runs import (
     route_price,
 )
 from ge_api.services.skill_refinement import announce_run, collect_run
+from ge_cli_core.models.model_providers import litellm_byok_provider
+from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_cli_core.scrubber import scrub
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.cloud_run_jobs import (
@@ -87,8 +89,6 @@ from ge_core.models.credential import (
     CredentialProvider,
     agent_secret,
 )
-from ge_core.models.model_providers import litellm_byok_provider
-from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.pinned_clis import PluginRun, pinned_cli
 from ge_core.plugin_exec import (
     ORDER_ENV,

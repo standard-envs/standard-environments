@@ -12,11 +12,11 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import Protocol
 
-from ge_core.harbor.agy_models import ANTIGRAVITY_ROUTE_PREFIX
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_shapes import (
+from ge_cli_core.harbor.agy_models import ANTIGRAVITY_ROUTE_PREFIX
+from ge_cli_core.models.credential import CredentialKind, CredentialProvider
+from ge_cli_core.models.model_shapes import (
     AGY_EFFORT_SUFFIX_PATTERN,
     AGY_EFFORT_VALUES,
     CLAUDE_CODE_EFFORT_VALUES,
@@ -42,11 +42,23 @@ from ge_core.models.model_shapes import (
     is_own_key_judge_route,
     is_self_hosted_judge_route,
 )
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
-from ge_core.models.provider_upstreams import ProviderUpstream, provider_upstream
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_cli_core.models.provider_upstreams import ProviderUpstream, provider_upstream
 
-if TYPE_CHECKING:
-    from ge_core.ports.model_gateway import CatalogModel
+
+class _CatalogModelEfforts(Protocol):
+    """The catalog fields used to recover legacy model names."""
+
+    @property
+    def provider_model_id(self) -> str:
+        """Return the base provider model ID."""
+        ...
+
+    @property
+    def efforts(self) -> tuple[str, ...]:
+        """Return the effort suffixes offered for this model."""
+        ...
+
 
 __all__ = [
     "MODEL_PROVIDERS",
@@ -351,7 +363,7 @@ class ModelProvider:
         """The `provider/model` name Harbor takes for `slug`."""
         return f"{self.harbor_model_prefix}/{slug}"
 
-    def legacy_model_names(self, model: CatalogModel) -> tuple[str, ...]:
+    def legacy_model_names(self, model: _CatalogModelEfforts) -> tuple[str, ...]:
         """Harbor names of the tier-suffixed slugs a folded base replaced, as earlier
         runs stored them; empty for a row whose listing names no tier in its slugs."""
         if self.effort_suffix_pattern is None:

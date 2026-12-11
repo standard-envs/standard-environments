@@ -8,8 +8,19 @@ from uuid import UUID
 
 import pytest
 
+from ge_cli_core.models import job_env
+from ge_cli_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    AccessMode,
+    CatalogSource,
+    JudgeSelector,
+    ModelSurface,
+)
+from ge_cli_core.models.model_shapes import (
+    is_self_hosted_alias,
+    is_self_hosted_judge_route,
+)
 from ge_core.config import RelaySettings
-from ge_core.models import job_env
 from ge_core.models.credential import (
     CredentialKind,
     CredentialNotMaterialisable,
@@ -17,17 +28,6 @@ from ge_core.models.credential import (
     env_for,
     provider_display_name,
     usable_kinds_for,
-)
-from ge_core.models.model_providers import (
-    MODEL_PROVIDERS,
-    AccessMode,
-    CatalogSource,
-    JudgeSelector,
-    ModelSurface,
-)
-from ge_core.models.model_shapes import (
-    is_self_hosted_alias,
-    is_self_hosted_judge_route,
 )
 from ge_core.models.self_hosted import (
     DEFAULT_LOCAL_PORTS,

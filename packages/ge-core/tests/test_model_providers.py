@@ -8,10 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.adapters.model_catalogs import build_model_catalog_service
-from ge_core.models import job_env
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import (
+from ge_cli_core.models import job_env
+from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     AccessMode,
     CatalogSource,
@@ -24,7 +22,9 @@ from ge_core.models.model_providers import (
     effort_log_field,
     serves_judge,
 )
-from ge_core.models.model_shapes import OWN_KEY_JUDGE_WRAPPER
+from ge_cli_core.models.model_shapes import OWN_KEY_JUDGE_WRAPPER
+from ge_core.adapters.model_catalogs import build_model_catalog_service
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.model_gateway import CatalogFreshness
 
 #: The migration whose trigger restates provider membership as SQL literals.

@@ -12,12 +12,12 @@ import pytest
 import yaml
 from pydantic import SecretStr
 
+from ge_cli_core.models.model_providers import own_key_gateway_providers
+from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.litellm_route_lifecycle import LiteLlmRouteLifecycle
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialProvider
-from ge_core.models.model_providers import own_key_gateway_providers
-from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.models.saved_key_routes import (
     RECORD_SWITCH_FIELD,
     REVOKED_CREDENTIAL_VALUE,

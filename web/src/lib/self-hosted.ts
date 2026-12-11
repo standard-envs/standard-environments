@@ -12,18 +12,18 @@ import type {
   ServerKind,
 } from "@/contracts";
 
-/** Mirrors `SELF_HOSTED_ALIAS_PATTERN` in `ge_core.models.model_shapes`. */
+/** Mirrors `SELF_HOSTED_ALIAS_PATTERN` in `ge_cli_core.models.model_shapes`. */
 const SELF_HOSTED_ALIAS = /^sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$/;
 
 export function isSelfHostedAlias(providerModelId: string): boolean {
   return SELF_HOSTED_ALIAS.test(providerModelId);
 }
 
-/** Mirrors `SELF_HOSTED_MODEL_PREFIX` in `ge_core.models.model_shapes` (the provider name). */
+/** Mirrors `SELF_HOSTED_MODEL_PREFIX` in `ge_cli_core.models.model_shapes` (the provider name). */
 const SELF_HOSTED_PROVIDER = "self-hosted";
 const SELF_HOSTED_MODEL_PREFIX = `${SELF_HOSTED_PROVIDER}/`;
 /** The `openai/byok/` prefix of OWN_KEY_JUDGE_ROUTE_PATTERN in
- * ge_core.models.model_shapes. */
+ * ge_cli_core.models.model_shapes. */
 const BYOK_MODEL_ROUTE = /^openai\/byok\//;
 
 /** The last path segment of a self-hosted server's model id (`unsloth/<model>` → `<model>`). */

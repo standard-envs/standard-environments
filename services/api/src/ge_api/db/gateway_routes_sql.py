@@ -5,11 +5,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from ge_core.models.model_providers import (
+from ge_cli_core.models.model_providers import (
     ModelProvider,
     own_key_gateway_providers,
 )
-from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
+from ge_cli_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
 
 __all__ = ["render_funding_route_check"]
 

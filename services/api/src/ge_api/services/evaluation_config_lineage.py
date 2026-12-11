@@ -12,9 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import EndpointModel, JobGatewayRoute, JobSubmission, Trial
+from ge_cli_core.models.model_shapes import self_hosted_canonical_model
 from ge_core.harbor.compaction import compaction_values
 from ge_core.models.load_settings import LOAD_SETTINGS
-from ge_core.models.model_shapes import self_hosted_canonical_model
 from ge_core.models.sampling import SAMPLING_FIELDS
 
 #: What a route froze for its model: the context window, the token count its agents

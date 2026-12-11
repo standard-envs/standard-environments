@@ -36,6 +36,7 @@ from process_support import pid_dead
 
 import ge_core.adapters.local_runner as local_runner_module
 from ge_cli_core.credential_channel import RoleCredentialChannel
+from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.adapters.local_runner import (
     LocalHarborRunner,
     UnsafeJobEnvironment,
@@ -55,7 +56,6 @@ from ge_core.models.credential import (
     CredentialProvider,
     env_for,
 )
-from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.models.market import CredentialSource
 from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.model_gateway import (
@@ -4508,7 +4508,10 @@ def test_extra_env_refuses_credential_shaped_values_under_an_allowed_name(
 
 
 def test_shape_helpers_refuse_trailing_newlines() -> None:
-    from ge_core.models.job_env import is_codex_judge_model, is_openrouter_judge_route
+    from ge_cli_core.models.job_env import (
+        is_codex_judge_model,
+        is_openrouter_judge_route,
+    )
 
     assert not is_codex_judge_model("gpt-5.6\n")
     assert not is_openrouter_judge_route("openrouter/openai/gpt-5.6\n")

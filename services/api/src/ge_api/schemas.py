@@ -72,6 +72,24 @@ from ge_api.services.evaluation_config import (
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
+from ge_cli_core.models.job_env import (
+    is_claude_judge_model,
+    is_codex_judge_model,
+    is_openrouter_judge_route,
+)
+from ge_cli_core.models.model_providers import (
+    CODEX_MODEL_EFFORTS,
+    admits_own_key_judge,
+    gateway_only_credential_providers,
+)
+from ge_cli_core.models.model_shapes import (
+    CLAUDE_CODE_EFFORT_VALUES,
+    MODEL_JUDGE_EFFORT_VALUES,
+    agy_model_efforts,
+    is_agy_model_id,
+    is_cheaperinference_judge_route,
+    is_self_hosted_judge_route,
+)
 from ge_cli_core.scrubber import without_stray_whitespace
 from ge_cli_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
 from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
@@ -96,26 +114,8 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
 )
-from ge_core.models.job_env import (
-    is_claude_judge_model,
-    is_codex_judge_model,
-    is_openrouter_judge_route,
-)
 from ge_core.models.load_settings import LOAD_SETTINGS, LoadSettingValues
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import (
-    CODEX_MODEL_EFFORTS,
-    admits_own_key_judge,
-    gateway_only_credential_providers,
-)
-from ge_core.models.model_shapes import (
-    CLAUDE_CODE_EFFORT_VALUES,
-    MODEL_JUDGE_EFFORT_VALUES,
-    agy_model_efforts,
-    is_agy_model_id,
-    is_cheaperinference_judge_route,
-    is_self_hosted_judge_route,
-)
 from ge_core.models.review import (
     AuthoredRunStatus,
     ReviewDecision,

@@ -14,6 +14,7 @@ import pytest
 import yaml
 from pydantic import SecretStr
 
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.adapters.litellm_proxy import (
     ByokModelRegistration,
     LiteLlmProxyClient,
@@ -22,7 +23,6 @@ from ge_core.adapters.litellm_proxy import (
     ModelRegistration,
     VirtualKeyRequest,
 )
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 
 JOB_ID = UUID("11111111-1111-1111-1111-111111111111")
 TRIAL_ID = UUID("22222222-2222-2222-2222-222222222222")

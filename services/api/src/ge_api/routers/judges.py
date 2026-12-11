@@ -34,8 +34,7 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import stored_gateway_models
-from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
-from ge_core.models.model_providers import (
+from ge_cli_core.models.model_providers import (
     AccessMode,
     CatalogSource,
     JudgeSelector,
@@ -43,7 +42,8 @@ from ge_core.models.model_providers import (
     ModelSurface,
     judge_billed_by_platform_gateway,
 )
-from ge_core.models.model_shapes import DEFAULT_JUDGE_EFFORT, OWN_KEY_JUDGE_WRAPPER
+from ge_cli_core.models.model_shapes import DEFAULT_JUDGE_EFFORT, OWN_KEY_JUDGE_WRAPPER
+from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,

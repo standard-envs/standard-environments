@@ -11,9 +11,9 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.adapters.provider_http_catalogs import MuseModelsCatalog
 from ge_core.models.credential import CredentialKind
-from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 
 

@@ -23,8 +23,8 @@ from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from litellm.proxy._types import UserAPIKeyAuth
 from litellm.types.utils import CredentialItem
 
+from ge_cli_core.models.provider_upstreams import PROVIDER_UPSTREAMS, ProviderUpstream
 from ge_core.models.credential import CredentialProvider
-from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS, ProviderUpstream
 from ge_core.models.saved_key_routes import (
     REVOKED_CREDENTIAL_VALUE,
     URL_REASONING_LEVELS,
@@ -625,7 +625,7 @@ def test_the_hook_marks_every_upstream_as_the_one_cache_rule_does(
 def test_the_hooks_rules_file_is_generated_from_the_registry() -> None:
     """The file beside the hook states nothing itself: it is what
     `scripts/gateway_cache_rules.py` writes from the upstream registry."""
-    from ge_core.models.provider_upstreams import gateway_cache_rules
+    from ge_cli_core.models.provider_upstreams import gateway_cache_rules
 
     written = ROOT / "infra" / "litellm" / "callbacks" / "ge_cache_rules.json"
 

@@ -9,7 +9,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ge_core.models.model_shapes import is_cheaperinference_model_id
+from ge_cli_core.models.model_shapes import is_cheaperinference_model_id
 from ge_core.ports.model_gateway import CatalogModel, ModelPrice, bound_price
 
 PRICE_MAX_AGE = timedelta(hours=24)

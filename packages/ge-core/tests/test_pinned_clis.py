@@ -1124,7 +1124,7 @@ def test_an_artifact_without_a_member_or_for_another_os_is_not_offered(monkeypat
 
 def test_every_cli_judge_selector_has_a_pinned_minimum():
     """Every CLI judge the API accepts has a pinned row to read its minimum from."""
-    from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+    from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_VALUES
     from ge_core.pinned_clis import judge_minimum_env
 
     for judge in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]:

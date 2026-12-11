@@ -126,6 +126,7 @@ from ge_api.services.task_reads import task_read as serialize_task
 from ge_api.services.task_reads import task_reads
 from ge_api.services.task_workspace import parsed_task_toml
 from ge_api.services.task_workspace import read_task_workspace as load_task_workspace
+from ge_cli_core.models.job_env import safe_job_env_selectors
 from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.models.catalog import (
     ComponentKind,
@@ -135,7 +136,6 @@ from ge_core.models.catalog import (
     McpTransport,
     SecurityReviewState,
 )
-from ge_core.models.job_env import safe_job_env_selectors
 from ge_core.models.review import ReviewState
 from ge_core.models.task import GateCredentialPolicy
 from ge_core.ports.meter import SpendRefused

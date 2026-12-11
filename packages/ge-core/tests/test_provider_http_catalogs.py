@@ -17,6 +17,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.adapters.provider_http_catalogs import (
     HTTP_CATALOG_ADAPTERS,
@@ -33,7 +34,6 @@ from ge_core.models.credential import (
     CredentialProvider,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
@@ -563,8 +563,8 @@ def test_a_byok_row_without_a_catalog_path_gets_no_listing_adapter(
     """An upstream row with no listing path gives its own-key row no listing adapter."""
     import dataclasses
 
+    from ge_cli_core.models import provider_upstreams
     from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
-    from ge_core.models import provider_upstreams
 
     row = MODEL_PROVIDERS["deepseek"]
     assert http_catalog_adapter(row) is OpenAICompatibleModelsCatalog
@@ -1379,10 +1379,10 @@ async def test_a_static_price_past_its_verification_window_is_not_re_attested() 
     from dataclasses import replace as dc_replace
     from datetime import date
 
+    from ge_cli_core.models.model_providers import ProviderPrice
     from ge_core.adapters.cheaperinference_catalog import (
         cheaperinference_price_is_fresh,
     )
-    from ge_core.models.model_providers import ProviderPrice
 
     row = MODEL_PROVIDERS["deepseek"]
     stale_row = dc_replace(
@@ -1426,12 +1426,12 @@ async def test_a_re_attested_static_price_never_outlives_its_verification_cutoff
     24 hours past it; the stamp is capped at cutoff minus the admission window."""
     from dataclasses import replace as dc_replace
 
+    from ge_cli_core.models.model_providers import ProviderPrice
     from ge_core.adapters.cheaperinference_catalog import (
         PRICE_MAX_AGE,
         cheaperinference_price_is_fresh,
     )
     from ge_core.adapters.provider_http_catalogs import STATIC_PRICE_MAX_AGE
-    from ge_core.models.model_providers import ProviderPrice
 
     # Cutoff is tomorrow 00:00 UTC at any run time: in the future, under a day away.
     verified_on = (datetime.now(UTC) - STATIC_PRICE_MAX_AGE).date() + timedelta(days=1)

@@ -22,16 +22,16 @@ from uuid import UUID
 
 import httpx
 
+from ge_cli_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    CatalogSource,
+    ModelProvider,
+)
 from ge_core.adapters.provider_http_catalogs import (
     http_catalog_adapter,
     normalize_context_windows,
 )
 from ge_core.models.credential import CredentialKind
-from ge_core.models.model_providers import (
-    MODEL_PROVIDERS,
-    CatalogSource,
-    ModelProvider,
-)
 from ge_core.pinned_clis import (
     PinnedCli,
     child_env,

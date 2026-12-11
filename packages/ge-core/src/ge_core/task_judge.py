@@ -12,20 +12,20 @@ import tomllib
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from ge_core.models.credential import CredentialKind
-from ge_core.models.job_env import (
+from ge_cli_core.models.job_env import (
     effort_selector,
     judge_effort_levels,
     refused_job_env_selector_names,
     with_default_judge_effort,
 )
-from ge_core.models.model_providers import (
+from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     JudgeSelector,
     ModelProvider,
     ModelSurface,
     own_key_judge_row,
 )
+from ge_core.models.credential import CredentialKind
 
 #: The selector a verifier env forwards to receive the launch's judge.
 JUDGE_SELECTOR = "REWARDKIT_JUDGE"

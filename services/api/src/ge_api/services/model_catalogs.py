@@ -33,19 +33,19 @@ from ge_api.services.user_cli_models import (
     request_covers,
     unusable_sign_ins,
 )
+from ge_cli_core.models.model_providers import (
+    AccessMode,
+    CatalogSource,
+    ModelProvider,
+    ModelSurface,
+    litellm_byok_provider,
+)
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
 from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
 from ge_core.cli_listing import listing_provider_id, model_from_json
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     credential_source_for,
-)
-from ge_core.models.model_providers import (
-    AccessMode,
-    CatalogSource,
-    ModelProvider,
-    ModelSurface,
-    litellm_byok_provider,
 )
 from ge_core.ports.model_gateway import (
     CatalogFreshness,

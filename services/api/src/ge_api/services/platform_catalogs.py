@@ -16,12 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.clock import database_now
 from ge_api.db.tables import GatewayPlatformCatalog, PlatformCatalog
 from ge_api.services.live_changes import notify_platform_model_pages
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.adapters.cheaperinference_catalog import PRICE_MAX_AGE
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
 from ge_core.adapters.model_catalogs import ModelCatalogService, StoredCatalog
 from ge_core.models.credential import CredentialProvider
-from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,

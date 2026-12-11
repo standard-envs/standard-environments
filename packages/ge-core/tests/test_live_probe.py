@@ -5,6 +5,7 @@ import dataclasses
 import httpx
 import pytest
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
 from ge_core.credentials.live_probe import (
     ANTHROPIC_OAUTH_BETA,
     LIVE_PROBES,
@@ -13,7 +14,6 @@ from ge_core.credentials.live_probe import (
     probe_credential,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
 
 
 def _client(status: int, seen: list[httpx.Request]) -> httpx.AsyncClient:
@@ -170,7 +170,7 @@ async def test_the_next_byok_row_gets_a_probe_from_its_own_endpoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """PR 476 round 5 (Codex): the provider's upstream row carries the endpoint."""
-    from ge_core.models import provider_upstreams
+    from ge_cli_core.models import provider_upstreams
 
     upstream = provider_upstreams.ProviderUpstream(
         CredentialProvider.DEEPSEEK,

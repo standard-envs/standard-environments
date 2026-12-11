@@ -7,15 +7,15 @@ from dataclasses import dataclass
 
 import httpx
 
+from ge_cli_core.models.platform_gateway_providers import (
+    PLATFORM_GATEWAY_PROVIDERS,
+    PlatformGatewayProvider,
+)
 from ge_core.adapters.cheaperinference_catalog import (
     CheaperInferenceCatalog,
     normalize_cheaperinference_catalog,
 )
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
-from ge_core.models.platform_gateway_providers import (
-    PLATFORM_GATEWAY_PROVIDERS,
-    PlatformGatewayProvider,
-)
 
 _PROVIDER = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
 

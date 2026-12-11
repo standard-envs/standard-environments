@@ -21,6 +21,10 @@ from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_cli_core.harbor.pin import running_harbor_commit
+from ge_cli_core.models.model_shapes import (
+    is_cheaperinference_judge_route,
+    is_self_hosted_judge_route,
+)
 from ge_core.bundle import read_bundle_files
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.gcp_batch.manifest import BatchPhase
@@ -42,10 +46,6 @@ from ge_core.harbor.regrade_policy import (
     source_agent_failure_refusal,
     source_agent_refusal,
     source_gateway_requests,
-)
-from ge_core.models.model_shapes import (
-    is_cheaperinference_judge_route,
-    is_self_hosted_judge_route,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage

@@ -59,6 +59,15 @@ from ge_cli_core.credential_channel import (
     SERVICE_CHANNEL_PATH_ENV,
     RoleCredentialChannel,
 )
+from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_NAMES, api_judge_model_fill
+from ge_cli_core.models.model_providers import litellm_byok_provider_for_model
+from ge_cli_core.models.model_shapes import (
+    is_cheaperinference_judge_route,
+    is_self_hosted_judge_route,
+    names_self_hosted_model,
+)
+from ge_cli_core.models.platform_gateway_providers import is_platform_gateway_model
+from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_cli_core.scrubber import SHAPES
 from ge_core.adapters.local_runner_waiters import (
     LocalSupervisorWaiters,
@@ -124,15 +133,6 @@ from ge_core.harbor_runtime import (
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
-from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES, api_judge_model_fill
-from ge_core.models.model_providers import litellm_byok_provider_for_model
-from ge_core.models.model_shapes import (
-    is_cheaperinference_judge_route,
-    is_self_hosted_judge_route,
-    names_self_hosted_model,
-)
-from ge_core.models.platform_gateway_providers import is_platform_gateway_model
-from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.gateway_route import (
     GatewayChannel,

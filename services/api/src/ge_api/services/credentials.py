@@ -78,6 +78,12 @@ from ge_api.services.user_cli_models import (
     record_listing,
     request_sign_in_listings,
 )
+from ge_cli_core.models.model_providers import (
+    gateway_only_credential_providers,
+    litellm_byok_provider,
+    own_key_gateway_providers,
+    serves_judge,
+)
 from ge_cli_core.scrubber import (
     CredentialTooShort,
     fingerprint,
@@ -122,12 +128,6 @@ from ge_core.models.credential import (
     reject_wrong_cursor_login,
     reject_wrong_grok_session,
     reject_wrong_muse_login,
-)
-from ge_core.models.model_providers import (
-    gateway_only_credential_providers,
-    litellm_byok_provider,
-    own_key_gateway_providers,
-    serves_judge,
 )
 from ge_core.models.saved_key_routes import saved_key_name
 from ge_core.models.task_secrets import provider_for_env

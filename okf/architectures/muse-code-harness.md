@@ -2,7 +2,7 @@
 type: architecture
 title: "Muse Code Harness: Credentials, Model List and Launch Options"
 description: "The muse provider row, Meta credentials, the model list read from Meta's /muse-code/models, launch options, tasks with skills and the unpinned install."
-resource: "packages/ge-core/src/ge_core/models/model_providers.py"
+resource: "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
 tags:
   - architecture
   - harbor
@@ -12,13 +12,13 @@ tags:
 timestamp: "2026-11-28T20:24:30Z"
 status: stable
 sources:
-  - "packages/ge-core/src/ge_core/models/model_providers.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
   - "packages/ge-core/src/ge_core/models/credential.py"
   - "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
   - "services/api/src/ge_api/services/model_catalogs.py"
   - "services/api/src/ge_api/services/jobs.py"
   - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
-  - "packages/ge-core/src/ge_core/models/model_shapes.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/model_shapes.py"
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
   - "packages/ge-core/src/ge_core/harbor/reviewed_hosts.py"
   - "packages/ge-core/tests/test_muse_models_catalog.py"

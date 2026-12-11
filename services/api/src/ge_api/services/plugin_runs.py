@@ -75,6 +75,15 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.task_tree import TaskFileNotFound
 from ge_api.settings import ApiSettings
+from ge_cli_core.models.model_providers import (
+    ModelProvider,
+    litellm_byok_provider,
+    own_key_judge_model,
+    own_key_judge_row,
+    own_key_model,
+    provider_for_harness,
+)
+from ge_cli_core.models.model_shapes import login_deployment_alias
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.credentials.oauth_refresh import (
@@ -89,15 +98,6 @@ from ge_core.models.credential import (
     agent_secret,
     provider_display_name,
 )
-from ge_core.models.model_providers import (
-    ModelProvider,
-    litellm_byok_provider,
-    own_key_judge_model,
-    own_key_judge_row,
-    own_key_model,
-    provider_for_harness,
-)
-from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.pinned_clis import pinned_cli, plugin_harnesses_for
 from ge_core.plugin_exec import gateway_channel, gateway_env, gateway_file_texts
 from ge_core.ports.gateway_route import (

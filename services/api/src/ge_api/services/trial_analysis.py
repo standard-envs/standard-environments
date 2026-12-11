@@ -46,6 +46,7 @@ from ge_api.services.trial_artifacts import (
     resolve_job_trial,
     trial_present,
 )
+from ge_cli_core.models.model_shapes import names_self_hosted_model
 from ge_cli_core.scrubber import scrub
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import (
@@ -62,7 +63,6 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialRole,
 )
-from ge_core.models.model_shapes import names_self_hosted_model
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus

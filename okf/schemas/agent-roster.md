@@ -22,7 +22,7 @@ sources:
   - "services/api/src/ge_api/db/tables/agent_verdicts.py"
   - "services/api/src/ge_api/services/own_key_catalogs.py"
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
-  - "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/platform_gateway_providers.py"
 verified:
   - by: "claude/benchmark-create-with-tasks"
     at: "2026-10-12T00:14:40Z"

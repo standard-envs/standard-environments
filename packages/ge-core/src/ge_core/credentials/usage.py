@@ -15,6 +15,7 @@ from typing import cast
 
 import httpx
 
+from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_core.config import get_settings
 from ge_core.credentials.grok_session import (
     GrokSessionInvalid,
@@ -23,7 +24,6 @@ from ge_core.credentials.grok_session import (
 )
 from ge_core.credentials.live_probe import PROBE_TIMEOUT_SECONDS
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.pinned_clis import _mkdir_private
 
 #: One Agent SDK turn. `claude-agent-sdk` 0.2.169 reports plan windows only there.

@@ -11,12 +11,12 @@ from dataclasses import dataclass, replace
 from functools import cache
 from typing import Any, Literal, Union, cast, get_args, get_origin
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
     load_custom_agent_class,
 )
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
-from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.ports.model_gateway import CatalogModel
 
 __all__ = [

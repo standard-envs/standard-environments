@@ -14,7 +14,7 @@ tags:
 timestamp: "2026-10-12T11:52:41.563133+00:00"
 status: stable
 sources:
-  - "packages/ge-core/src/ge_core/models/model_providers.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
 verified:
   - by: "claude/upload-targets-lock"
     at: "2026-10-12T11:52:41Z"
@@ -56,8 +56,8 @@ covers:
   - "web/src/components/openrouter-model-combobox.tsx"
   - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
   - "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
-  - "packages/ge-core/src/ge_core/models/model_providers.py"
-  - "packages/ge-core/src/ge_core/models/model_shapes.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/model_shapes.py"
   - "packages/ge-core/src/ge_core/benchmark_agents/model.py"
   - "services/api/src/ge_api/deps.py"
   - "services/api/src/ge_api/routers/settings.py"

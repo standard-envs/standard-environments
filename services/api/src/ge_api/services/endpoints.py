@@ -40,6 +40,7 @@ from ge_api.services.relay_slots import (
     allocate_slot,
     release_slot,
 )
+from ge_cli_core.models.model_shapes import is_self_hosted_alias
 from ge_cli_core.scrubber import require_credential_shape
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyClient,
@@ -66,7 +67,6 @@ from ge_core.models.load_settings import (
     describe_load_setting,
     over_copied_budget,
 )
-from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.quantization import parse_quantization, rejection_state
 from ge_core.models.sampling import (
     REASONING,

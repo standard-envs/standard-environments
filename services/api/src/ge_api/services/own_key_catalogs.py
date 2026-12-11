@@ -12,13 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import credential_health, preferred_credential
 from ge_api.services.model_catalogs import StoredAccountCatalogs, credential_ref
+from ge_cli_core.models.model_providers import ModelProvider, litellm_byok_provider
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
     CredentialProvider,
 )
-from ge_core.models.model_providers import ModelProvider, litellm_byok_provider
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     FreshnessRequirement,

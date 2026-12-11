@@ -21,6 +21,7 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
     load_custom_agent_class,
@@ -37,7 +38,6 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
 )
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.meter import SpendCeiling, SpendRefused
 from ge_core.ports.model_gateway import (
     MODEL_LIST_REFRESH_SECONDS,

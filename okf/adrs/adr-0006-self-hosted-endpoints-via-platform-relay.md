@@ -15,7 +15,7 @@ timestamp: "2026-10-11T01:30:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/models/self_hosted.py"
-  - "packages/ge-core/src/ge_core/models/model_providers.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
   - "services/api/src/ge_api/services/endpoints.py"
   - "services/api/src/ge_api/services/relay_plugin.py"
   - "infra/relay/frps.toml"

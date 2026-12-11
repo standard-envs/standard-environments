@@ -110,7 +110,7 @@ from ge_api.services.visibility import (
     set_visibility,
     visible_to,
 )
-from ge_core.models.job_env import safe_job_env_selectors
+from ge_cli_core.models.job_env import safe_job_env_selectors
 from ge_core.models.review import ReviewState
 from ge_core.models.task import GateCredentialPolicy, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal

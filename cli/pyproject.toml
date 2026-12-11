@@ -15,7 +15,7 @@ dependencies = [
     # second copy would let a task pass locally and fail on the server with no
     # way to say which verdict was real. `ge-core` is where both can reach it.
     "ge-core",
-    # The same contracts on the standard library alone; `ge-core` goes in PR 2c (ADR-0030).
+    # Shared contracts from ADR-0030. The CLI dependency cutover is PR 2d.
     "ge-cli-core",
 ]
 

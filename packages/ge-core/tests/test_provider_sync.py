@@ -11,10 +11,10 @@ from pathlib import Path
 import httpx
 import pytest
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.provider_sync import SyncResult, sync_provider_catalog
-from ge_core.models.model_providers import MODEL_PROVIDERS
 
 
 def _cheaperinference_catalog_page() -> dict:

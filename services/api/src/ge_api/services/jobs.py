@@ -147,6 +147,33 @@ from ge_api.services.trial_policy import (
 )
 from ge_api.services.visibility import runnable_to, trial_readable_to
 from ge_api.settings import CredentialModelCatalog
+from ge_cli_core.models.job_env import (
+    JOB_ENV_SELECTOR_NAMES,
+    effort_selector,
+    judge_provider_for_selector,
+    with_default_judge_effort,
+)
+from ge_cli_core.models.model_providers import (
+    CatalogSource,
+    ModelProvider,
+    ModelSurface,
+    gateway_only_credential_providers,
+    judge_billed_by_platform_gateway,
+    litellm_byok_provider,
+    litellm_byok_provider_for_model,
+    own_key_gateway_providers,
+    own_key_judge_row,
+    own_key_model,
+)
+from ge_cli_core.models.model_shapes import (
+    is_self_hosted_alias,
+    login_deployment_alias,
+    self_hosted_canonical_model,
+)
+from ge_cli_core.models.platform_gateway_providers import (
+    is_platform_gateway_model,
+    normalize_platform_gateway_model,
+)
 from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
@@ -219,34 +246,7 @@ from ge_core.models.credential import (
     credential_source_for,
     provider_display_name,
 )
-from ge_core.models.job_env import (
-    JOB_ENV_SELECTOR_NAMES,
-    effort_selector,
-    judge_provider_for_selector,
-    with_default_judge_effort,
-)
 from ge_core.models.load_settings import LoadSettingValues, configuration_settings
-from ge_core.models.model_providers import (
-    CatalogSource,
-    ModelProvider,
-    ModelSurface,
-    gateway_only_credential_providers,
-    judge_billed_by_platform_gateway,
-    litellm_byok_provider,
-    litellm_byok_provider_for_model,
-    own_key_gateway_providers,
-    own_key_judge_row,
-    own_key_model,
-)
-from ge_core.models.model_shapes import (
-    is_self_hosted_alias,
-    login_deployment_alias,
-    self_hosted_canonical_model,
-)
-from ge_core.models.platform_gateway_providers import (
-    is_platform_gateway_model,
-    normalize_platform_gateway_model,
-)
 from ge_core.models.review import ReviewState
 from ge_core.models.sampling import SamplingValues, carried_sampling
 from ge_core.ports.gateway_route import (

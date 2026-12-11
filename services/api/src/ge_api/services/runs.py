@@ -122,18 +122,18 @@ from ge_api.services.visibility import (
     trial_visible_to,
     visible_to,
 )
-from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
-from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
-from ge_core.models.job_env import (
+from ge_cli_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
+from ge_cli_core.models.model_shapes import is_self_hosted_alias
+from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.load_settings import (
     LOAD_SETTINGS,
     LoadSettingValues,
     published_load_settings,
 )
-from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.sampling import SamplingValues
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.identity import Principal
