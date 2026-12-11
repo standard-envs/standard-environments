@@ -61,13 +61,12 @@ jobs:
           HEAD_SHA="${TITLE##* }"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Migrate run names no commit: $TITLE" >&2; exit 1; }
           echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          since="$(infra/main-vm/last-release.sh sha)"
-          # A failed attempt (a rollback can change the VM, then fail on beast) is retried.
-          retry=()
-          state="$(infra/main-vm/last-release.sh newest-state)"
-          [ -n "$state" ] && [ "$state" != success ] && retry=(--retry)
+          # The last release, and --retry after a failed attempt; Migrate's preflight reads
+          # the same arguments, so it admits a skipped build only when this builds nothing.
+          pending="$(infra/main-vm/last-release.sh pending-args)"
+          mapfile -t args <<<"$pending"
           uv run --no-project python scripts/deploy_decide.py pending \
-            --since "$since" --head "$HEAD_SHA" "${retry[@]}" >> "$GITHUB_OUTPUT"
+            "${args[@]}" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
   build:
     needs: pending

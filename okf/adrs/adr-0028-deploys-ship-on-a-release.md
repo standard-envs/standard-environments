@@ -77,11 +77,13 @@ chooses a batch.
    `pending` requires that `main` equals or descends from the commit (the compare API
    reads `ahead` or `identical`) and that a successful Build images run for it (looked
    up by commit, every page, and matched by title) has a `build` job that succeeded, or
-   one that skipped while `deploy_decide.py pending`, the decision Build makes, finds
-   nothing the images carry changed from the last production release to the commit (an
-   infra-only release, which
-   Deploy's `terraform` and `gateway` jobs then ship). A `build` job skipped while images
-   were needed, as a superseded run's is, is refused. It runs for every release,
+   one that skipped while `deploy_decide.py pending`, given the arguments Deploy's own
+   decision reads from `last-release.sh pending-args` (the last production release, and
+   `--retry` after a failed attempt), finds nothing to build (an infra-only release,
+   which Deploy's `terraform` and `gateway` jobs then ship). A `build` job skipped while
+   images were needed, as a superseded run's is, or after a failed production attempt,
+   when Deploy builds every release and the skipped run published no sidecar image, is
+   refused. It runs for every release,
    migration or not; a refusal fails Migrate, so Deploy never runs and nothing reaches
    beast, the database or the infrastructure. Without it a tag can name any commit,
    since Migrate's ref no longer says so, and a release could migrate ahead of its code

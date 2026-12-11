@@ -477,19 +477,16 @@ fi
 
 
 PREFLIGHT = "Refuse a release of a commit off main or without a built image"
+#: The preflight's own reads answer from the test; the real last-release.sh's
+#: Deployments reads go to FAKE_GH, which serves the releases the test recorded.
 STUB_GH = """#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
-case "$1 $2" in
-  "api repos/"*) echo "$COMPARE" ;;
-  "api --paginate") printf '%s\\n' $RUN_IDS ;;
-  "run view") eval "echo \\"\\$BUILT_$3\\"" ;;
-  *) exit 2 ;;
+case "$*" in
+  "api repos/"*/compare/*) echo "$COMPARE" ;;
+  "api --paginate repos/"*/actions/workflows/*) printf '%s\\n' $RUN_IDS ;;
+  "run view "*) eval "echo \\"\\$BUILT_$3\\"" ;;
+  *) exec "$(dirname "$0")/fake-gh" "$@" ;;
 esac
-"""
-#: Stands in for `last-release.sh sha`: the last production release Deploy recorded.
-STUB_LAST_RELEASE = """#!/usr/bin/env bash
-[ "$1" = sha ] || exit 2
-echo "$SINCE"
 """
 BUILD_JOB = '[.jobs[] | select(.name == "build") | .conclusion][0] // ""'
 
@@ -512,9 +509,9 @@ def _commit(repo: Path, path: str) -> str:
 
 @pytest.fixture
 def release_repo(tmp_path: Path) -> dict[str, str]:
-    """A checkout like the preflight's: the real deploy_decide.py and retry helper, a
-    stubbed last-release.sh, and main as a release, then an infra-only commit, then an
-    app commit on top of it."""
+    """A checkout like the preflight's: the real deploy_decide.py, retry helper and
+    last-release.sh, and main as a release, then an infra-only commit, then an app
+    commit on top of it."""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
@@ -525,8 +522,7 @@ def release_repo(tmp_path: Path) -> dict[str, str]:
         shutil.copy2(ROOT / "scripts" / name, repo / "scripts" / name)
     last = repo / "infra" / "main-vm" / "last-release.sh"
     last.parent.mkdir(parents=True)
-    last.write_text(STUB_LAST_RELEASE)
-    last.chmod(0o755)
+    shutil.copy2(LAST_RELEASE, last)
     released = _commit(repo, "README.md")
     infra = _commit(repo, "infra/control-plane/dev/main.tf")
     app = _commit(repo, "services/api/src/ge_api/main.py")
@@ -534,26 +530,45 @@ def release_repo(tmp_path: Path) -> dict[str, str]:
 
 
 def _preflight(
-    tmp_path: Path, cwd: Path = ROOT, **answers: str
+    tmp_path: Path,
+    cwd: Path = ROOT,
+    releases: Sequence[tuple[str, str]] = (),
+    **answers: str,
 ) -> subprocess.CompletedProcess:
-    """Run the release preflight as Actions would, `gh` answering from `answers`."""
+    """Run the release preflight as Actions would, `gh` answering from `answers`, and
+    Deploy's production releases, newest first as (commit, state), from `releases`."""
     (step,) = [
         s for s in workflow()["jobs"]["pending"]["steps"] if s.get("name") == PREFLIGHT
     ]
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
-    gh = bin_dir / "gh"
-    gh.write_text(STUB_GH)
-    gh.chmod(0o755)
+    for name, text in (("gh", STUB_GH), ("fake-gh", FAKE_GH)):
+        (bin_dir / name).write_text(text)
+        (bin_dir / name).chmod(0o755)
+    api = tmp_path / "api"
+    api.mkdir(exist_ok=True)
+    listed = [
+        {
+            "id": len(releases) - i,
+            "sha": sha,
+            "environment": "production",
+            "task": "main-vm-release",
+        }
+        for i, (sha, _) in enumerate(releases)
+    ]
+    (api / f"{REPO.replace('/', '_')}_deployments.json").write_text(json.dumps(listed))
+    for deployment, (_, state) in zip(listed, releases, strict=True):
+        name = f"{REPO}/deployments/{deployment['id']}/statuses".replace("/", "_")
+        (api / f"{name}.json").write_text(json.dumps([{"state": state}]))
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "GH_LOG": str(tmp_path / "gh.log"),
+        "FAKE_API": str(api),
         "GITHUB_REPOSITORY": "davidbzyk/general-environments",
         "SHA": "a" * 40,
         "COMPARE": "ahead",
         "RUN_IDS": "",
-        "SINCE": "",
         **answers,
     }
     return subprocess.run(
@@ -643,8 +658,8 @@ def test_the_release_preflight_admits_an_infra_only_release_whose_build_skipped(
     done = _preflight(
         tmp_path,
         cwd=Path(release_repo["cwd"]),
+        releases=[(release_repo["released"], "success")],
         SHA=release_repo["infra"],
-        SINCE=release_repo["released"],
         RUN_IDS="7",
         BUILT_7="skipped",
     )
@@ -662,15 +677,39 @@ def test_the_release_preflight_refuses_a_skipped_build_while_images_were_needed(
     done = _preflight(
         tmp_path,
         cwd=Path(release_repo["cwd"]),
+        releases=[(release_repo["released"], "success")],
         SHA=release_repo["app"],
-        SINCE=release_repo["released"],
         RUN_IDS="7",
         BUILT_7="skipped",
     )
 
     assert done.returncode == 1
-    assert "skipped its build job but changes what the images carry" in done.stderr
+    assert "skipped its build job, but Deploy would build it" in done.stderr
     assert "services/api/src/ge_api/main.py" in done.stderr
+
+
+def test_the_release_preflight_refuses_a_skipped_build_after_a_failed_deploy(
+    tmp_path: Path, release_repo: dict[str, str]
+) -> None:
+    """After a failed production attempt Deploy passes --retry and builds even an
+    infra-only commit, but a skipped Build published no sidecar image for it, so the
+    preflight reads the same arguments and refuses it."""
+    done = _preflight(
+        tmp_path,
+        cwd=Path(release_repo["cwd"]),
+        releases=[
+            (release_repo["app"], "failure"),
+            (release_repo["released"], "success"),
+        ],
+        SHA=release_repo["infra"],
+        RUN_IDS="7",
+        BUILT_7="skipped",
+    )
+
+    assert done.returncode == 1
+    assert "skipped its build job, but Deploy would build it" in done.stderr
+    assert "--retry" in done.stderr
+    assert "the newest release attempt did not succeed" in done.stderr
 
 
 def test_the_release_preflight_refuses_a_skipped_build_with_no_release_on_record(
@@ -687,7 +726,7 @@ def test_the_release_preflight_refuses_a_skipped_build_with_no_release_on_record
     )
 
     assert done.returncode == 1
-    assert "since the first release" in done.stderr
+    assert "no successful production release on record" in done.stderr
 
 
 def test_the_release_preflight_takes_a_built_run_over_a_skipped_one(
@@ -697,8 +736,8 @@ def test_the_release_preflight_takes_a_built_run_over_a_skipped_one(
     done = _preflight(
         tmp_path,
         cwd=Path(release_repo["cwd"]),
+        releases=[(release_repo["released"], "success")],
         SHA=release_repo["app"],
-        SINCE=release_repo["released"],
         RUN_IDS="7 8",
         BUILT_7="skipped",
         BUILT_8="success",
@@ -706,3 +745,22 @@ def test_the_release_preflight_takes_a_built_run_over_a_skipped_one(
 
     assert done.returncode == 0, done.stderr
     assert "needs no new images" not in done.stdout
+
+
+def test_deploy_and_the_preflight_read_one_set_of_pending_arguments() -> None:
+    """Deploy and the preflight must agree on whether Deploy builds, so both
+    take `deploy_decide.py pending`'s arguments from last-release.sh pending-args and
+    neither works out the retry condition itself."""
+    (preflight,) = [
+        s for s in workflow()["jobs"]["pending"]["steps"] if s.get("name") == PREFLIGHT
+    ]
+    deploy = yaml.load(
+        (ROOT / ".github/workflows/deploy.yml").read_text(), Loader=yaml.BaseLoader
+    )
+    (check,) = [s for s in deploy["jobs"]["pending"]["steps"] if s.get("id") == "check"]
+    for run in (preflight["run"], check["run"]):
+        assert "infra/main-vm/last-release.sh pending-args" in run
+        assert "deploy_decide.py pending" in run
+        assert '"${args[@]}" --head' in run
+        assert "newest-state" not in run
+        assert "!= success" not in run

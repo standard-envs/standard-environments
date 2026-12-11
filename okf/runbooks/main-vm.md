@@ -711,9 +711,11 @@ Migrate's preflight, which looks up that commit's successful Build images runs b
 (every page, so an old built commit still passes), so it changes nothing; release the
 newest built commit instead.
 An infra-only batch (Terraform roots, `infra/litellm/`) needs no build: the preflight
-admits a commit whose `build` job skipped when `deploy_decide.py pending`, run from the
-last production release to it as Build runs it, finds nothing the images carry changed,
-and refuses a skip made while images were needed, such as a superseded run's.
+admits a commit whose `build` job skipped when `deploy_decide.py pending`, given the
+arguments Deploy's decision reads from `last-release.sh pending-args`, finds nothing to
+build, and refuses a skip made while images were needed, such as a superseded run's. After
+a failed production attempt those arguments carry `--retry`, Deploy builds every release,
+and a skipped build is refused, so release a built commit until a release succeeds.
 Behind it, Deploy's `terraform` and `gateway` jobs run after `build` and only when it
 succeeded or skipped (an infra-only release skips it), so a failed build still applies no
 infrastructure. Only a

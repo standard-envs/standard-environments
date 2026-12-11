@@ -72,17 +72,18 @@ jobs:
               skipped) skipped=true ;;
             esac
           done
-          # Build skips its build job when deploy_decide.py finds nothing the images carry
-          # changed since the last production release; the same decision over the same
-          # range admits that skip now, and refuses one made while images were needed.
+          # A skipped build job published no images, so it stands only when Deploy's own
+          # decision, read from the same arguments (the last release, and --retry after a
+          # failed attempt), builds nothing; otherwise Deploy would ask for missing images.
           if "$skipped"; then
-            since="$(infra/main-vm/last-release.sh sha)"
-            decision="$(python3 scripts/deploy_decide.py pending --since "$since" --head "$SHA")"
+            pending="$(infra/main-vm/last-release.sh pending-args)"
+            mapfile -t args <<<"$pending"
+            decision="$(python3 scripts/deploy_decide.py pending "${args[@]}" --head "$SHA")"
             if [ "$decision" = deploy=false ]; then
-              echo "${SHA} needs no new images since ${since}; its skipped build stands"
+              echo "${SHA} needs no new images (${args[*]}); its skipped build stands"
               exit 0
             fi
-            echo "${SHA} skipped its build job but changes what the images carry since ${since:-the first release}; release a built commit" >&2
+            echo "${SHA} skipped its build job, but Deploy would build it (${args[*]}); release a built commit" >&2
             exit 1
           fi
           echo "${SHA} has no Build images run whose build job succeeded; release a built commit" >&2

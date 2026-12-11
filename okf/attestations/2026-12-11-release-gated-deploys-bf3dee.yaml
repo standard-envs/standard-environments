@@ -255,3 +255,17 @@
   status: pass
   method: "PR 3861 tag-binding and history-cap threads: re-read ADR-0028 decisions 2 and 4 and consequences, and main-vm.md's release command and preflight paragraph, against release.yml's check and migrate-database.yml's by-commit Build lookup"
   details: "Release refuses a target that is not a full SHA or differs from the tag's commit; the preflight finds Build images runs by head_sha across every page with no count limit."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T07:32:34.959142Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 retry thread: re-read ADR-0028 decision 4 and main-vm.md's infra-only paragraph against migrate-database.yml's preflight, deploy.yml's pending check and last-release.sh pending-args"
+  details: "Both workflows take deploy_decide.py pending's arguments from last-release.sh pending-args; after a failed production attempt --retry makes Deploy build, so a skipped build is refused."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T07:32:34.959142Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 retry thread: re-read ADR-0028 decision 4 and main-vm.md's infra-only paragraph against migrate-database.yml's preflight, deploy.yml's pending check and last-release.sh pending-args"
+  details: "Both workflows take deploy_decide.py pending's arguments from last-release.sh pending-args; after a failed production attempt --retry makes Deploy build, so a skipped build is refused."

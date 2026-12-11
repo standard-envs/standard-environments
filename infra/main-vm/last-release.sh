@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One fact about production releases from GitHub Deployments (KTD9), per mode: a release's
 # commit or payload, the newest attempt, the database's schema, or a gateway or Terraform apply.
-# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | state <id>
+# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | state <id>
 set -euo pipefail
 
 # GitHub API reads use the helper to retry transient network failures (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
-mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -101,6 +101,19 @@ success_with_billing() {
     fi
   done
 }
+
+if [[ "${mode}" == pending-args ]]; then
+  # `deploy_decide.py pending`'s arguments, one per line, read by Deploy's decision and by
+  # Migrate's preflight, which must agree on whether Deploy builds images: the last
+  # successful release, and --retry when the newest attempt did not succeed (a rollback
+  # can change the VM, then fail on beast).
+  self="${BASH_SOURCE[0]}"
+  since="$("${self}" sha)"
+  state="$("${self}" newest-state)"
+  echo "--since=${since}"
+  [[ -n "${state}" && "${state}" != success ]] && echo "--retry"
+  exit 0
+fi
 
 if [[ "${mode}" == newest-state || "${mode}" == newest-sha ]]; then
   # The newest deploy.yml attempt, successful or not; empty with none on record.

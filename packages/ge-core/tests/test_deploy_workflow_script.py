@@ -724,7 +724,7 @@ def test_after_a_failed_release_the_next_merge_releases_again(
     check = next(
         s for s in _workflow()["jobs"]["pending"]["steps"] if s.get("id") == "check"
     )
-    assert "last-release.sh newest-state" in check["run"]
+    assert "last-release.sh pending-args" in check["run"]
 
 
 def test_a_forward_release_is_judged_against_the_database_head_too() -> None:
