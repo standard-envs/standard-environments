@@ -38,8 +38,6 @@ from ge_api.testing import API_ROOT, SHARED_TASK_BUNDLE_DIR, write_bundle
 from ge_core.layer_manifest import tree_entries
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.task_taxonomy import TaxonomyEvidence
-from ge_core.taxonomy_evidence import taxonomy_evidence_digest
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
@@ -189,26 +187,13 @@ def test_bundle_keeps_semantic_tags_without_inferring_a_domain(
     assert metadata.domain is None
 
 
-def test_synthesized_summary_keeps_taxonomy_digest_across_task_counts() -> None:
-    """An unchanged task keeps its evidence when only membership changes."""
-    summaries = [
-        infer_dataset_summary(
-            "aa-briefcase/lite", None, [Path(str(i)) for i in range(n)]
-        )
-        for n in (0, 1, 2)
-    ]
-    digests = [
-        taxonomy_evidence_digest(
-            TaxonomyEvidence(task_id="a", benchmark_id="lite", summary=summary)
-        )
-        for summary in summaries
-    ]
-    assert digests[0] == digests[1] == digests[2]
-    assert summaries == ["Lite is a benchmark."] * 3
-    assert infer_dataset_summary("aa-briefcase/lite", "  Source prose.  ", []) == (
+def test_synthesized_summary_and_source_prose() -> None:
+    """Use the name for missing prose and preserve supplied prose."""
+    assert infer_dataset_summary("aa-briefcase/lite", None) == "Lite is a benchmark."
+    assert infer_dataset_summary("aa-briefcase/lite", "  Source prose.  ") == (
         "Source prose."
     )
-    assert infer_dataset_summary("aa-briefcase/lite", "  ", []) == summaries[0]
+    assert infer_dataset_summary("aa-briefcase/lite", "  ") == "Lite is a benchmark."
 
 
 def test_dataset_summary_does_not_invent_a_domain(
@@ -233,7 +218,6 @@ def test_dataset_summary_does_not_invent_a_domain(
         infer_dataset_summary(
             "aa-briefcase/lite",
             None,
-            roots,
         )
         == "Lite is a benchmark."
     )

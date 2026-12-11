@@ -551,7 +551,6 @@ def _words(value: str) -> tuple[str, ...]:
 def infer_dataset_summary(
     name: str,
     description: str | None,
-    task_roots: list[Path],
 ) -> str:
     """Keep source prose or synthesize one bounded deterministic summary."""
     if description is not None and description.strip():

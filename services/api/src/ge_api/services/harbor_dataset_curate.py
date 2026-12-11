@@ -1490,7 +1490,6 @@ def curate_dataset(
                 "description": infer_dataset_summary(
                     dataset.name,
                     dataset.description,
-                    [root / task.bundle_path for task in tasks],
                 )
             }
         )
