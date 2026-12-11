@@ -2437,6 +2437,69 @@ class GatewayCallDeletionStatus(BaseModel):
     pending: bool
 
 
+class GatewayCallRecordRead(ORMModel):
+    """One indexed gateway call owned by the caller, omitting its raw GCS path."""
+
+    call_id: str
+    key_kind: str
+    se_key_prefix: str | None = None
+    job_id: str | None = None
+    trial_id: str | None = None
+    saved_key: str | None = None
+    session: str | None = None
+    agent: str | None = None
+    parent_agent: str | None = None
+    trace_id: str | None = None
+    traceparent: str | None = None
+    model: str | None = None
+    provider: str | None = None
+    status: str
+    error_code: str | None = None
+    started_at: datetime | None = None
+    first_token_at: datetime | None = None
+    ended_at: datetime | None = None
+    duration_ms: int | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    cost_usd: float | None = None
+    size_bytes: int | None = None
+    created_at: datetime
+
+
+class GatewayCallRecordPage(BaseModel):
+    """One keyset-paginated page of the caller's indexed gateway calls."""
+
+    items: list[GatewayCallRecordRead]
+    limit: int
+    next_cursor: str | None = None
+
+
+class GatewayCallSessionRead(ORMModel):
+    """One grouped gateway-call session summary for the caller."""
+
+    se_key_prefix: str | None = None
+    session: str | None = None
+    call_count: int
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    cost_usd: float | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    last_created_at: datetime
+
+
+class GatewayCallSessionPage(BaseModel):
+    """One keyset-paginated page of the caller's grouped gateway-call sessions."""
+
+    items: list[GatewayCallSessionRead]
+    limit: int
+    next_cursor: str | None = None
+
+
 FollowOriginMode = Literal["manual", "auto"]
 
 

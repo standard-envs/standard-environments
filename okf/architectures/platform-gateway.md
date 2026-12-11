@@ -57,6 +57,9 @@ sources:
   - resource: "services/api/migrations/versions/20261114_serving_provider_calls_only.py"
   - resource: "services/api/migrations/versions/20261119_gateway_call_record_trace_fields.py"
   - resource: "services/api/migrations/versions/20261119_se_key_access_minted_at.py"
+  - resource: "services/api/migrations/versions/20261211_gateway_call_records_live.py"
+  - resource: "services/api/src/ge_api/services/gateway_calls.py"
+  - resource: "services/api/src/ge_api/routers/gateway_calls.py"
 verified:
   - by: "claude/docker-auto-publish"
     at: "2026-10-12T17:00:00Z"
@@ -1748,7 +1751,10 @@ notification on `users/` (`JSON_API_V1`, which carries the object's metadata) pu
 (`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`) adds an eligible `gateway_call_records` row from the notice's metadata, size and creation time,
 never reading the object body, with `on conflict do nothing` on `object_name`, and acks after
 the insert and post-commit check. A notice with no valid creation time is stored without one and acked, because a redelivery repeats the same payload. With the subscription unset, records stay in GCS
-unindexed. No page reads records yet. `POST /settings/gateway-calls/deletion` asks to remove the
+unindexed. `GET /settings/gateway-calls/records` and `GET /settings/gateway-calls/sessions`
+provide owner-scoped metadata reads (no admin bypass, `Cache-Control: private, no-store`,
+immediately excluding rows covered by a caller's pending `gateway_call_deletions` cutoff or
+account tombstone, and omitting raw GCS `object_name` paths). `POST /settings/gateway-calls/deletion` asks to remove the
 caller's objects created through the request and `GET` reports whether the request is pending.
 Account tombstones ask for every owned record to be removed. The worker checks each object's
 original owner metadata because owner path sanitization can collide, deletes with a generation
@@ -1797,7 +1803,13 @@ sockets do not wait for garbage collection.
 **Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`,
 `se_key_prefix` (partial index `ix_gateway_call_records_user_se_key_started` on
 `(user_id, se_key_prefix, started_at)` where `se_key_prefix IS NOT NULL`), `job_id`, `trial_id`,
-`saved_key`, `session`, `model`, `status` or `started_at`. Each row also holds `trace_id`,
+`saved_key`, `session`, `model`, `status`, `started_at` or index arrival `(created_at, object_name)`
+(concurrent index `ix_gateway_call_records_user_created_object`, migration `e4c81b9a2f07`,
+used by `GET /settings/gateway-calls/records` for opaque keyset pagination so slow-finishing
+streaming calls are not skipped during live tailing). Statement-level `AFTER INSERT` and
+`AFTER DELETE` triggers on `gateway_call_records` emit `ge_live_changes` notices for
+`gateway_calls:<user_id>` once per distinct affected owner per statement (ADR-0027).
+Each row also holds `trace_id`,
 `traceparent`, `error_code`, `first_token_at`, `ended_at`, `duration_ms`, token counts
 (`prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_write_tokens`) and `cost_usd`;
 `object_name` is the object to fetch. Migration `9a3c7e51d2f4` added the nullable SE-key, trace,

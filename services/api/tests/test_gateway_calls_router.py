@@ -1,0 +1,670 @@
+"""DB-free unit tests for owner-scoped gateway call reader, cursors, live wakes,
+and migration DDL (STA-774)."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import io
+import json
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+import sqlalchemy as sa
+from alembic import command
+from alembic.config import Config
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
+from starlette.responses import Response
+
+from ge_api.db.tables.gateway_routes import GatewayCallDeletion, GatewayCallRecord
+from ge_api.main import _apply_private_cache_boundary, fastapi_app
+from ge_api.routers import gateway_calls as routes
+from ge_api.schemas import GatewayCallRecordRead
+from ge_api.services import gateway_calls as svc
+from ge_api.services.live_changes import LIVE_KINDS, readable_subjects
+from ge_api.settings import ApiSettings
+from ge_api.testing import API_ROOT
+from ge_core.ports.identity import Principal, Role
+
+T0 = datetime(2026, 12, 11, 1, 0, 0, tzinfo=UTC)
+OWNER = Principal(user_id="user-owner", role=Role.CONTRIBUTOR)
+ADMIN = Principal(user_id="user-admin", role=Role.ADMIN)
+
+
+def _record(
+    object_name: str = "users/user-owner/sessions/s1/call-1.json.gz",
+    *,
+    call_id: str = "call-1",
+    user_id: str = "user-owner",
+    key_kind: str = "se",
+    se_key_prefix: str | None = "aabbccddeeff",
+    saved_key: str | None = "anthro_main",
+    session: str | None = "sess-1",
+    model: str | None = "claude-sonnet-5-5",
+    provider: str | None = "anthropic",
+    status: str = "success",
+    error_code: str | None = None,
+    started_at: datetime | None = T0,
+    ended_at: datetime | None = T0 + timedelta(seconds=2),
+    prompt_tokens: int | None = 100,
+    completion_tokens: int | None = 50,
+    cache_read_tokens: int | None = 20,
+    cache_write_tokens: int | None = 10,
+    cost_usd: Decimal | None = Decimal("0.0125"),
+    object_created_at: datetime | None = T0 + timedelta(seconds=3),
+    created_at: datetime = T0 + timedelta(seconds=4),
+) -> GatewayCallRecord:
+    """Build a schema-valid GatewayCallRecord row satisfying all NOT NULL columns."""
+    return GatewayCallRecord(
+        object_name=object_name,
+        call_id=call_id,
+        user_id=user_id,
+        key_kind=key_kind,
+        se_key_prefix=se_key_prefix,
+        job_id=None,
+        trial_id=None,
+        saved_key=saved_key,
+        session=session,
+        agent=None,
+        parent_agent=None,
+        trace_id="tr-1",
+        traceparent=None,
+        model=model,
+        provider=provider,
+        status=status,
+        error_code=error_code,
+        started_at=started_at,
+        first_token_at=started_at,
+        ended_at=ended_at,
+        duration_ms=2000,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_write_tokens=cache_write_tokens,
+        cost_usd=cost_usd,
+        size_bytes=512,
+        object_created_at=object_created_at,
+        created_at=created_at,
+    )
+
+
+def _deletion(
+    *,
+    user_id: str = "user-owner",
+    cutoff: datetime = T0 + timedelta(seconds=10),
+    account_deleted: bool = False,
+    pending: bool = True,
+) -> GatewayCallDeletion:
+    """Build a schema-valid GatewayCallDeletion row."""
+    return GatewayCallDeletion(
+        user_id=user_id,
+        cutoff=cutoff,
+        account_deleted=account_deleted,
+        pending=pending,
+        generation=1,
+    )
+
+
+def _compile(stmt: Any) -> tuple[str, dict[str, Any]]:
+    """Compile a SQLAlchemy statement with the PostgreSQL dialect and return params."""
+    compiled = stmt.compile(dialect=postgresql.dialect())
+    return str(compiled), dict(compiled.params)
+
+
+def _fake_session_scalars(
+    rows: list[Any], *, deletion: GatewayCallDeletion | None = None
+) -> tuple[AsyncMock, list[Any]]:
+    """Return an AsyncSession mock capturing executed statements and yielding *rows*."""
+    captured: list[Any] = []
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = deletion
+
+    async def execute(stmt: Any, *_args: Any, **_kwargs: Any) -> MagicMock:
+        """Record the executed statement and return a fake scalar/row result."""
+        captured.append(stmt)
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = rows
+        result.all.return_value = rows
+        return result
+
+    session.execute.side_effect = execute
+    return session, captured
+
+
+@pytest.mark.anyio
+async def test_records_route_scopes_strictly_to_caller_even_for_admin() -> None:
+    """Admin callers see only their own user_id with no admin bypass in SQL."""
+    row = _record(user_id=ADMIN.user_id)
+    session, captured = _fake_session_scalars([row])
+    page = await routes.get_gateway_call_records(
+        principal=ADMIN,
+        session=cast(AsyncSession, session),
+        settings=ApiSettings(),
+    )
+    assert len(page.items) == 1
+    assert page.next_cursor is None
+    session.get.assert_awaited_once_with(GatewayCallDeletion, ADMIN.user_id)
+    sql, params = _compile(captured[0])
+    assert "gateway_call_records.user_id = %(user_id_1)s" in sql
+    assert params["user_id_1"] == ADMIN.user_id
+    assert "object_name" not in page.items[0].model_dump()
+
+
+@pytest.mark.anyio
+async def test_sessions_route_scopes_strictly_to_caller_even_for_admin() -> None:
+    """Sessions endpoint scopes strictly to principal.user_id with no admin bypass."""
+    session, captured = _fake_session_scalars([])
+    page = await routes.get_gateway_call_sessions(
+        principal=ADMIN,
+        session=cast(AsyncSession, session),
+        settings=ApiSettings(),
+    )
+    assert page.items == []
+    assert page.next_cursor is None
+    session.get.assert_awaited_once_with(GatewayCallDeletion, ADMIN.user_id)
+    sql, params = _compile(captured[0])
+    assert "gateway_call_records.user_id = %(user_id_1)s" in sql
+    assert params["user_id_1"] == ADMIN.user_id
+    assert (
+        "GROUP BY gateway_call_records.se_key_prefix, gateway_call_records.session"
+        in sql
+    )
+
+
+@pytest.mark.anyio
+async def test_deletion_cutoff_and_account_tombstone_in_queries() -> None:
+    """Account deletion short-circuits; pending/settled cutoffs emit scalar filters."""
+    tombstone = _deletion(user_id=OWNER.user_id, account_deleted=True, pending=False)
+    session_tomb, captured_tomb = _fake_session_scalars([_record()], deletion=tombstone)
+    page_tomb = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, session_tomb),
+        settings=ApiSettings(),
+    )
+    assert page_tomb.items == []
+    assert page_tomb.next_cursor is None
+    assert captured_tomb == []
+
+    pending = _deletion(user_id=OWNER.user_id, account_deleted=False, pending=True)
+    session_pend, captured_pend = _fake_session_scalars([], deletion=pending)
+    await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, session_pend),
+        settings=ApiSettings(),
+    )
+    sql_pend, params_pend = _compile(captured_pend[0])
+    assert "gateway_call_records.object_created_at >" in sql_pend
+    assert "IS NULL" not in sql_pend
+    assert pending.cutoff in params_pend.values()
+
+    settled = _deletion(user_id=OWNER.user_id, account_deleted=False, pending=False)
+    sql_set, _ = _compile(svc.build_records_query(OWNER.user_id, deletion=settled))
+    assert "gateway_call_records.object_created_at IS NULL OR" in sql_set
+    assert "gateway_call_records.object_created_at >" in sql_set
+
+
+def _is_visible(
+    record: GatewayCallRecord, user_id: str, deletion: GatewayCallDeletion | None
+) -> bool:
+    """Pure mirror of owner scoping and deletion-cutoff SQL visibility rules."""
+    if record.user_id != user_id:
+        return False
+    if deletion is None or deletion.user_id != user_id:
+        return True
+    if deletion.account_deleted:
+        return False
+    if record.object_created_at is None:
+        return not deletion.pending
+    return record.object_created_at > deletion.cutoff
+
+
+def test_deletion_visibility_mirror_covers_cutoff_account_deleted_and_nulls() -> None:
+    """Pending cutoff, account deletion, and NULL object_created_at follow rules."""
+    cutoff = T0 + timedelta(seconds=10)
+    before = _record("obj-before", object_created_at=cutoff - timedelta(seconds=1))
+    at_cutoff = _record("obj-at", object_created_at=cutoff)
+    after = _record("obj-after", object_created_at=cutoff + timedelta(seconds=1))
+    null_time = _record("obj-null", object_created_at=None)
+    other_owner = _record(
+        "obj-other",
+        user_id="other-user",
+        object_created_at=cutoff + timedelta(seconds=5),
+    )
+
+    assert _is_visible(before, OWNER.user_id, None) is True
+    assert _is_visible(other_owner, OWNER.user_id, None) is False
+
+    pending_del = _deletion(cutoff=cutoff, pending=True, account_deleted=False)
+    assert _is_visible(before, OWNER.user_id, pending_del) is False
+    assert _is_visible(at_cutoff, OWNER.user_id, pending_del) is False
+    assert _is_visible(null_time, OWNER.user_id, pending_del) is False
+    assert _is_visible(after, OWNER.user_id, pending_del) is True
+
+    settled_del = _deletion(cutoff=cutoff, pending=False, account_deleted=False)
+    assert _is_visible(at_cutoff, OWNER.user_id, settled_del) is False
+    assert _is_visible(null_time, OWNER.user_id, settled_del) is True
+    assert _is_visible(after, OWNER.user_id, settled_del) is True
+
+    tombstoned = _deletion(cutoff=cutoff, pending=False, account_deleted=True)
+    assert _is_visible(after, OWNER.user_id, tombstoned) is False
+    assert _is_visible(null_time, OWNER.user_id, tombstoned) is False
+
+    other_user_del = _deletion(user_id="other-user", account_deleted=True)
+    assert _is_visible(before, OWNER.user_id, other_user_del) is True
+
+
+def test_record_cursor_round_trip_and_strict_validation() -> None:
+    """Opaque cursor round-trips cleanly and rejects tampered or mismatched tokens."""
+    token = svc.encode_record_cursor(T0, "users/u/sessions/s/1.json.gz", order="asc")
+    assert "users/u/sessions" not in token
+    parsed = svc.decode_record_cursor(token, expected_order="asc")
+    assert parsed == (T0, "users/u/sessions/s/1.json.gz")
+
+    with pytest.raises(svc.InvalidGatewayCallCursor):
+        svc.decode_record_cursor(token, expected_order="desc")
+
+    bad_payloads = [
+        "not-valid-base64!!!",
+        base64.urlsafe_b64encode(b"not-json").decode().rstrip("="),
+        base64.urlsafe_b64encode(
+            json.dumps({"v": 2, "o": "asc", "t": T0.isoformat(), "k": "a"}).encode()
+        )
+        .decode()
+        .rstrip("="),
+        base64.urlsafe_b64encode(
+            json.dumps(
+                {"v": 1, "o": "asc", "t": "2026-12-11T01:00:00", "k": "a"}
+            ).encode()
+        )
+        .decode()
+        .rstrip("="),
+        base64.urlsafe_b64encode(
+            json.dumps({"v": 1, "o": "asc", "t": T0.isoformat(), "k": ""}).encode()
+        )
+        .decode()
+        .rstrip("="),
+    ]
+    for bad in bad_payloads:
+        with pytest.raises(svc.InvalidGatewayCallCursor):
+            svc.decode_record_cursor(bad, expected_order="asc")
+
+
+@pytest.mark.anyio
+async def test_records_route_returns_422_on_invalid_cursor() -> None:
+    """Router translates InvalidGatewayCallCursor into HTTP 422 without hitting DB."""
+    session = AsyncMock(spec=AsyncSession)
+    with pytest.raises(HTTPException) as exc:
+        await routes.get_gateway_call_records(
+            principal=OWNER,
+            session=cast(AsyncSession, session),
+            settings=ApiSettings(),
+            cursor="bad-cursor",
+        )
+    assert exc.value.status_code == 422
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_records_pagination_boundary_and_limit_cap() -> None:
+    """Exact limit omits cursor; overflow emits cursor and caps at max_page_size."""
+    r1 = _record("obj-1", call_id="c1", created_at=T0 + timedelta(seconds=1))
+    r2 = _record("obj-2", call_id="c2", created_at=T0 + timedelta(seconds=2))
+    r3 = _record("obj-3", call_id="c3", created_at=T0 + timedelta(seconds=2))
+
+    # Exact boundary: 2 rows returned for limit=2 -> next_cursor is None
+    session, captured = _fake_session_scalars([r1, r2])
+    page = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, session),
+        settings=ApiSettings(max_page_size=2),
+        order="asc",
+        limit=999,
+    )
+    assert [item.call_id for item in page.items] == ["c1", "c2"]
+    assert page.limit == 2
+    assert page.next_cursor is None
+    sql, params = _compile(captured[0])
+    assert "LIMIT %(param_1)s" in sql
+    assert params["param_1"] == 3  # effective_limit + 1
+
+    # Overflow boundary: 3 rows for limit=2 slices to 2 and emits cursor for r2.
+    session2, _ = _fake_session_scalars([r1, r2, r3])
+    page2 = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, session2),
+        settings=ApiSettings(max_page_size=500),
+        order="asc",
+        limit=2,
+    )
+    assert [item.call_id for item in page2.items] == ["c1", "c2"]
+    assert page2.next_cursor is not None
+    assert svc.decode_record_cursor(page2.next_cursor, expected_order="asc") == (
+        r2.created_at,
+        r2.object_name,
+    )
+
+
+def test_build_records_query_filters_escaping_and_keyset_direction() -> None:
+    """SQL builder binds filters, escapes LIKE wildcards, and flips keyset order."""
+    cursor = (T0 + timedelta(seconds=5), "obj-5")
+    naive_ts = datetime(2026, 12, 11, 0, 30, 0)
+    stmt_asc = svc.build_records_query(
+        OWNER.user_id,
+        filters=svc.GatewayCallRecordFilters(
+            se_key_prefix="aabbccddeeff",
+            key_kind="se",
+            session_id="sess-1",
+            saved_key="anthro_main",
+            model="claude_50%\\x",
+            status="failure",
+            started_after=naive_ts,
+            created_after=naive_ts,
+        ),
+        after=cursor,
+        order="asc",
+        limit=25,
+    )
+    sql_asc, params_asc = _compile(stmt_asc)
+    assert (
+        "(gateway_call_records.created_at, gateway_call_records.object_name) >"
+        in sql_asc
+    )
+    assert (
+        "ORDER BY gateway_call_records.created_at ASC, "
+        "gateway_call_records.object_name ASC" in sql_asc
+    )
+    assert "ESCAPE '\\\\'" in sql_asc
+    assert "%claude\\_50\\%\\\\x%" in params_asc.values()
+    assert naive_ts.replace(tzinfo=UTC) in params_asc.values()
+
+    stmt_desc = svc.build_records_query(
+        OWNER.user_id,
+        after=cursor,
+        order="desc",
+        limit=10,
+    )
+    sql_desc, _ = _compile(stmt_desc)
+    assert (
+        "(gateway_call_records.created_at, gateway_call_records.object_name) <"
+        in sql_desc
+    )
+    assert (
+        "ORDER BY gateway_call_records.created_at DESC, "
+        "gateway_call_records.object_name DESC" in sql_desc
+    )
+
+
+def test_keyset_order_handles_slow_finishing_call_tail_protocol() -> None:
+    """Ordering by (created_at, object_name) never misses a slow-finishing call."""
+    slow_call = _record(
+        "obj-slow",
+        call_id="slow",
+        started_at=T0,
+        created_at=T0 + timedelta(seconds=60),
+    )
+    fast_call = _record(
+        "obj-fast",
+        call_id="fast",
+        started_at=T0 + timedelta(seconds=5),
+        created_at=T0 + timedelta(seconds=6),
+    )
+    tie_a = _record("obj-a", call_id="tie-a", created_at=T0 + timedelta(seconds=60))
+    tie_b = _record("obj-b", call_id="tie-b", created_at=T0 + timedelta(seconds=60))
+
+    cursor = (fast_call.created_at, fast_call.object_name)
+    kept = [
+        row
+        for row in [slow_call, fast_call, tie_b, tie_a]
+        if _is_visible(row, OWNER.user_id, None)
+        and (row.created_at, row.object_name) > cursor
+    ]
+    kept.sort(key=lambda row: (row.created_at, row.object_name))
+    assert [row.call_id for row in kept] == ["tie-a", "tie-b", "slow"]
+
+
+def test_session_cursor_handles_null_prefix_and_null_session() -> None:
+    """Session cursor round-trips NULL prefix/session buckets without collision."""
+    cases: list[tuple[str | None, str | None]] = [
+        ("aabbccddeeff", "sess-1"),
+        ("aabbccddeeff", None),
+        (None, "sess-job"),
+        (None, None),
+        ("aabbccddeeff", ""),
+    ]
+    for prefix, sess in cases:
+        token = svc.encode_session_cursor(T0, prefix, sess)
+        assert svc.decode_session_cursor(token) == (T0, prefix, sess)
+
+    stmt = svc.build_sessions_query(
+        OWNER.user_id,
+        se_key_prefix=None,
+        key_kind="job",
+        after=(T0, None, None),
+        limit=10,
+    )
+    sql, _ = _compile(stmt)
+    assert "HAVING (" in sql
+    assert "coalesce(gateway_call_records.se_key_prefix" in sql
+    assert "coalesce(gateway_call_records.session" in sql
+
+
+@pytest.mark.anyio
+async def test_sessions_route_preserves_null_metric_sums() -> None:
+    """Sessions route preserves NULL token/cost sums when all calls lack metrics."""
+    null_row = SimpleNamespace(
+        se_key_prefix="aaa",
+        session="s1",
+        call_count=2,
+        prompt_tokens=None,
+        completion_tokens=None,
+        cache_read_tokens=None,
+        cache_write_tokens=None,
+        cost_usd=None,
+        started_at=T0,
+        ended_at=T0 + timedelta(seconds=1),
+        last_created_at=T0 + timedelta(seconds=5),
+    )
+    filled_row = SimpleNamespace(
+        se_key_prefix="bbb",
+        session=None,
+        call_count=1,
+        prompt_tokens=10,
+        completion_tokens=5,
+        cache_read_tokens=0,
+        cache_write_tokens=0,
+        cost_usd=Decimal("0.02"),
+        started_at=T0 + timedelta(seconds=2),
+        ended_at=T0 + timedelta(seconds=3),
+        last_created_at=T0 + timedelta(seconds=10),
+    )
+    session, _ = _fake_session_scalars([filled_row, null_row])
+    page = await routes.get_gateway_call_sessions(
+        principal=OWNER,
+        session=cast(AsyncSession, session),
+        settings=ApiSettings(),
+    )
+    assert len(page.items) == 2
+    assert page.items[0].se_key_prefix == "bbb"
+    assert page.items[0].session is None
+    assert page.items[0].prompt_tokens == 10
+    assert page.items[0].cost_usd == pytest.approx(0.02)
+    assert page.items[1].se_key_prefix == "aaa"
+    assert page.items[1].session == "s1"
+    assert page.items[1].prompt_tokens is None
+    assert page.items[1].cost_usd is None
+
+
+@pytest.mark.anyio
+async def test_live_subjects_gateway_calls_is_strictly_self_scoped() -> None:
+    """LIVE_KINDS admits gateway_calls:<self> and drops <other>, even for admins."""
+    assert LIVE_KINDS["gateway_calls"] == "self"
+    session = AsyncMock(spec=AsyncSession)
+    subjects = [
+        f"gateway_calls:{OWNER.user_id}",
+        f"gateway_calls:{ADMIN.user_id}",
+        "gateway_calls:",
+    ]
+    owner_allowed = await readable_subjects(
+        cast(AsyncSession, session), OWNER, subjects
+    )
+    assert owner_allowed == frozenset({f"gateway_calls:{OWNER.user_id}"})
+
+    admin_allowed = await readable_subjects(
+        cast(AsyncSession, session), ADMIN, subjects
+    )
+    assert admin_allowed == frozenset({f"gateway_calls:{ADMIN.user_id}"})
+
+
+@pytest.mark.anyio
+async def test_sessions_pagination_boundary_and_invalid_cursor() -> None:
+    """Sessions route caps limit, emits overflow cursor, and 422s on bad cursor."""
+    row1 = SimpleNamespace(
+        se_key_prefix="aaa",
+        session="s1",
+        call_count=2,
+        prompt_tokens=10,
+        completion_tokens=5,
+        cache_read_tokens=None,
+        cache_write_tokens=None,
+        cost_usd=Decimal("0.01"),
+        started_at=T0,
+        ended_at=T0 + timedelta(seconds=2),
+        last_created_at=T0 + timedelta(seconds=5),
+    )
+    row2 = SimpleNamespace(
+        se_key_prefix=None,
+        session=None,
+        call_count=1,
+        prompt_tokens=None,
+        completion_tokens=None,
+        cache_read_tokens=None,
+        cache_write_tokens=None,
+        cost_usd=None,
+        started_at=None,
+        ended_at=None,
+        last_created_at=T0 + timedelta(seconds=1),
+    )
+    session, _ = _fake_session_scalars([row1, row2])
+    page = await routes.get_gateway_call_sessions(
+        principal=OWNER,
+        session=cast(AsyncSession, session),
+        settings=ApiSettings(max_page_size=1),
+        limit=50,
+    )
+    assert page.limit == 1
+    assert len(page.items) == 1
+    assert page.next_cursor is not None
+    assert svc.decode_session_cursor(page.next_cursor) == (
+        row1.last_created_at,
+        "aaa",
+        "s1",
+    )
+
+    bad_session = AsyncMock(spec=AsyncSession)
+    with pytest.raises(HTTPException) as exc:
+        await routes.get_gateway_call_sessions(
+            principal=OWNER,
+            session=cast(AsyncSession, bad_session),
+            settings=ApiSettings(),
+            cursor="not-valid-cursor",
+        )
+    assert exc.value.status_code == 422
+    bad_session.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/settings/gateway-calls/records", "/settings/gateway-calls/sessions"],
+)
+def test_routes_mounted_and_protected_by_private_cache_boundary(path: str) -> None:
+    """Gateway-calls routes are mounted and receive private, no-store headers."""
+    paths: set[str] = set()
+    for route in fastapi_app.routes:
+        direct = getattr(route, "path", None)
+        if isinstance(direct, str):
+            paths.add(direct)
+        original = getattr(route, "original_router", None)
+        if original is not None:
+            for sub in getattr(original, "routes", ()):
+                sub_path = getattr(sub, "path", None)
+                if isinstance(sub_path, str):
+                    paths.add(sub_path)
+    assert path in paths
+
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": path,
+            "headers": [],
+            "query_string": b"",
+            "server": ("test", 80),
+            "scheme": "http",
+        }
+    )
+    response = _apply_private_cache_boundary(request, Response())
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "X-Dev-User" in response.headers["vary"]
+
+
+def test_record_schema_never_exposes_object_name() -> None:
+    """GatewayCallRecordRead serializes call_id and metrics without GCS object_name."""
+    data = GatewayCallRecordRead.model_validate(_record()).model_dump()
+    assert "object_name" not in data
+    assert "user_id" not in data
+    assert data["call_id"] == "call-1"
+    assert data["cost_usd"] == pytest.approx(0.0125)
+
+
+def test_migration_sql_emits_concurrent_index_and_statement_triggers() -> None:
+    """Offline Alembic SQL includes CONCURRENTLY index and statement triggers."""
+    index_names = {
+        idx.name for idx in cast(sa.Table, GatewayCallRecord.__table__).indexes
+    }
+    assert "ix_gateway_call_records_user_created_object" in index_names
+
+    buf = io.StringIO()
+    config = Config(
+        str(API_ROOT / "alembic.ini"),
+        cmd_opts=argparse.Namespace(x=["url=postgresql+psycopg://unused/unused"]),
+    )
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    config.output_buffer = buf
+    command.upgrade(config, "d9a5b3f82c14:e4c81b9a2f07", sql=True)
+    sql = buf.getvalue()
+
+    assert (
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS "
+        "ix_gateway_call_records_user_created_object" in sql
+    )
+    assert "(user_id, created_at, object_name)" in sql
+    assert "AFTER INSERT ON gateway_call_records" in sql
+    assert "REFERENCING NEW TABLE AS inserted" in sql
+    assert "AFTER DELETE ON gateway_call_records" in sql
+    assert "REFERENCING OLD TABLE AS deleted" in sql
+    assert "FOR EACH STATEMENT" in sql
+    assert "pg_notify('ge_live_changes', 'gateway_calls:' ||" in sql
+
+    down_buf = io.StringIO()
+    config.output_buffer = down_buf
+    command.downgrade(config, "e4c81b9a2f07:d9a5b3f82c14", sql=True)
+    down_sql = down_buf.getvalue()
+    assert "DROP TRIGGER IF EXISTS live_change_gateway_call_records_delete" in down_sql
+    assert "DROP TRIGGER IF EXISTS live_change_gateway_call_records_insert" in down_sql
+    assert (
+        "DROP FUNCTION IF EXISTS live_change_gateway_call_records_delete()" in down_sql
+    )
+    assert (
+        "DROP FUNCTION IF EXISTS live_change_gateway_call_records_insert()" in down_sql
+    )
+    assert (
+        "DROP INDEX IF EXISTS ix_gateway_call_records_user_created_object" in down_sql
+    )
+    assert "CONCURRENTLY" not in down_sql

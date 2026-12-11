@@ -1,0 +1,313 @@
+"""Owner-scoped reader and keyset pagination for indexed `gateway_call_records`."""
+
+from __future__ import annotations
+
+import base64
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables.gateway_routes import GatewayCallDeletion, GatewayCallRecord
+from ge_api.schemas import GatewayCallSessionRead
+
+GatewayCallKeyKind = Literal["se", "job"]
+GatewayCallStatus = Literal["success", "failure", "client_disconnected"]
+GatewayCallOrder = Literal["asc", "desc"]
+_CURSOR_VERSION = 1
+
+
+class InvalidGatewayCallCursor(ValueError):
+    """Raised when a gateway-call pagination cursor is malformed or mismatched."""
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayCallRecordFilters:
+    """Optional owner-scoped filters for `GET /settings/gateway-calls/records`."""
+
+    se_key_prefix: str | None = None
+    key_kind: GatewayCallKeyKind | None = None
+    session_id: str | None = None
+    saved_key: str | None = None
+    model: str | None = None
+    status: GatewayCallStatus | None = None
+    started_after: datetime | None = None
+    created_after: datetime | None = None
+
+
+_NO_FILTERS = GatewayCallRecordFilters()
+
+
+def _utc(value: datetime) -> datetime:
+    """Normalize *value* to UTC, treating a naive timestamp as UTC."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _encode_cursor(payload: dict[str, Any]) -> str:
+    """Serialize *payload* as compact unpadded urlsafe base64 JSON."""
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(token: str) -> tuple[dict[str, Any], datetime]:
+    """Decode a versioned cursor and its timezone-aware UTC timestamp."""
+    if not token:
+        raise InvalidGatewayCallCursor("empty cursor")
+    try:
+        raw = base64.b64decode(
+            token + "=" * (-len(token) % 4), altchars=b"-_", validate=True
+        )
+        data = json.loads(raw.decode("utf-8"))
+        ts = data.get("t") if isinstance(data, dict) else None
+        if not isinstance(data, dict) or data.get("v") != _CURSOR_VERSION:
+            raise InvalidGatewayCallCursor("unsupported or invalid gateway call cursor")
+        if not isinstance(ts, str):
+            raise InvalidGatewayCallCursor("invalid cursor timestamp")
+        parsed = datetime.fromisoformat(ts)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise InvalidGatewayCallCursor("invalid gateway call cursor") from exc
+    if parsed.tzinfo is None:
+        raise InvalidGatewayCallCursor("cursor timestamp must include a timezone")
+    return data, parsed.astimezone(UTC)
+
+
+def encode_record_cursor(
+    created_at: datetime, object_name: str, *, order: GatewayCallOrder
+) -> str:
+    """Encode a record page boundary `(created_at, object_name, order)` as a cursor."""
+    return _encode_cursor(
+        {
+            "v": _CURSOR_VERSION,
+            "o": order,
+            "t": _utc(created_at).isoformat(),
+            "k": object_name,
+        }
+    )
+
+
+def decode_record_cursor(
+    token: str, *, expected_order: GatewayCallOrder
+) -> tuple[datetime, str]:
+    """Decode and validate a record cursor against *expected_order*."""
+    data, created_at = _decode_cursor(token)
+    if data.get("o") != expected_order:
+        raise InvalidGatewayCallCursor("cursor order does not match query order")
+    key = data.get("k")
+    if not isinstance(key, str) or not key:
+        raise InvalidGatewayCallCursor("invalid cursor key")
+    return created_at, key
+
+
+def encode_session_cursor(
+    last_created_at: datetime, se_key_prefix: str | None, session_id: str | None
+) -> str:
+    """Encode a grouped-session page boundary preserving NULL vs empty keys."""
+    return _encode_cursor(
+        {
+            "v": _CURSOR_VERSION,
+            "t": _utc(last_created_at).isoformat(),
+            "p": se_key_prefix,
+            "s": session_id,
+        }
+    )
+
+
+def decode_session_cursor(token: str) -> tuple[datetime, str | None, str | None]:
+    """Decode and validate a grouped-session pagination cursor."""
+    data, last_created_at = _decode_cursor(token)
+    prefix, session_id = data.get("p"), data.get("s")
+    if (prefix is not None and not isinstance(prefix, str)) or (
+        session_id is not None and not isinstance(session_id, str)
+    ):
+        raise InvalidGatewayCallCursor("invalid session cursor key")
+    return last_created_at, prefix, session_id
+
+
+def _deletion_predicate(
+    user_id: str, deletion: GatewayCallDeletion | None
+) -> sa.ColumnElement[bool] | None:
+    """Return a single-table cutoff filter for *deletion*, avoiding an anti-join."""
+    if deletion is None or deletion.user_id != user_id:
+        return None
+    if deletion.account_deleted:
+        return sa.false()
+    cutoff = _utc(deletion.cutoff)
+    if deletion.pending:
+        return GatewayCallRecord.object_created_at > cutoff
+    return sa.or_(
+        GatewayCallRecord.object_created_at.is_(None),
+        GatewayCallRecord.object_created_at > cutoff,
+    )
+
+
+def build_records_query(
+    user_id: str,
+    *,
+    filters: GatewayCallRecordFilters = _NO_FILTERS,
+    deletion: GatewayCallDeletion | None = None,
+    after: tuple[datetime, str] | None = None,
+    order: GatewayCallOrder = "desc",
+    limit: int = 50,
+) -> sa.Select[tuple[GatewayCallRecord]]:
+    """Build the owner-scoped keyset query over `gateway_call_records`."""
+    rec = GatewayCallRecord
+    stmt = sa.select(rec).where(rec.user_id == user_id)
+    if (cutoff_filter := _deletion_predicate(user_id, deletion)) is not None:
+        stmt = stmt.where(cutoff_filter)
+    for col, val in (
+        (rec.se_key_prefix, filters.se_key_prefix),
+        (rec.key_kind, filters.key_kind),
+        (rec.session, filters.session_id),
+        (rec.saved_key, filters.saved_key),
+        (rec.status, filters.status),
+    ):
+        if val is not None:
+            stmt = stmt.where(col == val)
+    if filters.model is not None:
+        escaped = (
+            filters.model.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        stmt = stmt.where(rec.model.ilike(f"%{escaped}%", escape="\\"))
+    if filters.started_after is not None:
+        stmt = stmt.where(rec.started_at >= _utc(filters.started_after))
+    if filters.created_after is not None:
+        stmt = stmt.where(rec.created_at >= _utc(filters.created_after))
+    if after is not None:
+        key = sa.tuple_(rec.created_at, rec.object_name)
+        bound = sa.tuple_(sa.literal(_utc(after[0])), sa.literal(after[1]))
+        stmt = stmt.where(key > bound if order == "asc" else key < bound)
+    cols = (rec.created_at, rec.object_name)
+    return stmt.order_by(
+        *(c.asc() if order == "asc" else c.desc() for c in cols)
+    ).limit(limit + 1)
+
+
+async def list_gateway_call_records(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    filters: GatewayCallRecordFilters = _NO_FILTERS,
+    cursor: str | None = None,
+    order: GatewayCallOrder = "desc",
+    limit: int = 50,
+) -> tuple[list[GatewayCallRecord], str | None]:
+    """Return one owner-scoped page of call records and an opaque `next_cursor`."""
+    after = decode_record_cursor(cursor, expected_order=order) if cursor else None
+    deletion = await session.get(GatewayCallDeletion, user_id)
+    if deletion is not None and deletion.account_deleted:
+        return [], None
+    stmt = build_records_query(
+        user_id,
+        filters=filters,
+        deletion=deletion,
+        after=after,
+        order=order,
+        limit=limit,
+    )
+    rows = list((await session.execute(stmt)).scalars().all())
+    if len(rows) > limit:
+        page = rows[:limit]
+        return page, encode_record_cursor(
+            page[-1].created_at, page[-1].object_name, order=order
+        )
+    return rows, None
+
+
+def build_sessions_query(
+    user_id: str,
+    *,
+    deletion: GatewayCallDeletion | None = None,
+    se_key_prefix: str | None = None,
+    key_kind: GatewayCallKeyKind | None = None,
+    after: tuple[datetime, str | None, str | None] | None = None,
+    limit: int = 50,
+) -> sa.Select[Any]:
+    """Build the owner-scoped grouped session summary query over call records."""
+    rec = GatewayCallRecord
+    last_created = sa.func.max(rec.created_at)
+    sort_cols = (
+        last_created,
+        rec.se_key_prefix.is_not(None),
+        sa.func.coalesce(rec.se_key_prefix, ""),
+        rec.session.is_not(None),
+        sa.func.coalesce(rec.session, ""),
+    )
+    sums = (
+        "prompt_tokens",
+        "completion_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "cost_usd",
+    )
+    stmt = (
+        sa.select(
+            rec.se_key_prefix,
+            rec.session,
+            sa.func.count().label("call_count"),
+            *(sa.func.sum(getattr(rec, col)).label(col) for col in sums),
+            sa.func.min(rec.started_at).label("started_at"),
+            sa.func.max(rec.ended_at).label("ended_at"),
+            last_created.label("last_created_at"),
+        )
+        .where(rec.user_id == user_id)
+        .group_by(rec.se_key_prefix, rec.session)
+    )
+    if (cutoff_filter := _deletion_predicate(user_id, deletion)) is not None:
+        stmt = stmt.where(cutoff_filter)
+    if se_key_prefix is not None:
+        stmt = stmt.where(rec.se_key_prefix == se_key_prefix)
+    if key_kind is not None:
+        stmt = stmt.where(rec.key_kind == key_kind)
+    if after is not None:
+        cur_time, cur_prefix, cur_session = after
+        vals = (
+            _utc(cur_time),
+            cur_prefix is not None,
+            cur_prefix or "",
+            cur_session is not None,
+            cur_session or "",
+        )
+        stmt = stmt.having(
+            sa.tuple_(*sort_cols) < sa.tuple_(*(sa.literal(v) for v in vals))
+        )
+    return stmt.order_by(*(col.desc() for col in sort_cols)).limit(limit + 1)
+
+
+async def list_gateway_call_sessions(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    se_key_prefix: str | None = None,
+    key_kind: GatewayCallKeyKind | None = None,
+    cursor: str | None = None,
+    limit: int = 50,
+) -> tuple[list[GatewayCallSessionRead], str | None]:
+    """Return one owner-scoped page of grouped sessions and an opaque `next_cursor`."""
+    after = decode_session_cursor(cursor) if cursor else None
+    deletion = await session.get(GatewayCallDeletion, user_id)
+    if deletion is not None and deletion.account_deleted:
+        return [], None
+    stmt = build_sessions_query(
+        user_id,
+        deletion=deletion,
+        se_key_prefix=se_key_prefix,
+        key_kind=key_kind,
+        after=after,
+        limit=limit,
+    )
+    raw_rows = list((await session.execute(stmt)).all())
+    has_more = len(raw_rows) > limit
+    items = [
+        GatewayCallSessionRead.model_validate(row)
+        for row in (raw_rows[:limit] if has_more else raw_rows)
+    ]
+    last = items[-1] if has_more and items else None
+    next_cursor = (
+        encode_session_cursor(last.last_created_at, last.se_key_prefix, last.session)
+        if last is not None
+        else None
+    )
+    return items, next_cursor
