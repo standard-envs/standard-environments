@@ -9,12 +9,16 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from ge_api.routers.run_groups import _resolve_sandboxes
 from ge_api.schemas import SandboxSelection
 from ge_api.services.bundles import BundleError, parse_bundle
 from ge_api.services.jobs import JobSubmissionRefused
+from ge_api.services.run_group_lanes import lane_for
 from ge_api.services.sandbox import resolve_run_group_sandboxes, resolve_sandbox
 from ge_api.testing import write_bundle
+from ge_core.bundle import task_reference
 from ge_core.config import Settings
+from ge_core.ports.runner import RunStatus
 
 SELECTION = SandboxSelection(provider="gcpbatch", project_id="p", region="r")
 BASE_TOML = """[task]
@@ -277,11 +281,7 @@ async def test_mixed_kernel_floor_run_group_launches_each_child_on_its_own_image
         return "r" * 16
 
     monkeypatch.setattr(runner_contract, "recipe_ingredient", recipe)
-    from ge_api.routers.run_groups import _resolve_sandboxes
-    from ge_api.services.run_group_lanes import lane_for
-    from ge_core.bundle import task_reference
     from ge_core.gcp_batch.testing import Harness, batch_settings
-    from ge_core.ports.runner import RunStatus
 
     img_6_9 = "projects/p/global/images/family/ge-batch-kernel-6-9"
     img_6_12 = "projects/p/global/images/family/ge-batch-kernel-6-12"

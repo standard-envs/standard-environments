@@ -34,6 +34,7 @@ from ge_api.services.sync_reads import ResourceKind, SyncResource, readable_reso
 # This re-export lets workers import the channel without loading API read services;
 # worker_wakes uses only stdlib and creates no task or connection at import time.
 from ge_api.services.worker_wakes import LIVE_CHANNEL as LIVE_CHANNEL
+from ge_api.services.worker_wakes import WorkerWakes
 from ge_core.ports.identity import Principal
 
 # A quiet stream is woken this often to send a heartbeat the tunnel will not close;
@@ -592,3 +593,23 @@ class LiveWakes:
 
 
 live_wakes = LiveWakes()
+
+
+def receive_live_change(
+    connection: Any,
+    pid: int,
+    channel: str,
+    payload: str,
+    *,
+    deployment: str,
+    wakes: LiveWakes,
+    workers: WorkerWakes,
+) -> None:
+    """Scope readiness notices to *deployment* and forward other subjects."""
+    kind, _, target_deployment = payload.partition(":")
+    if kind == LANE_READINESS_SUBJECT:
+        if target_deployment == deployment:
+            wakes.notify(LANE_READINESS_SUBJECT)
+        return
+    wakes.receive(connection, pid, channel, payload)
+    workers.receive(connection, pid, channel, payload)

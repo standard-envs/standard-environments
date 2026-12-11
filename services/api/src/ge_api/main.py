@@ -27,7 +27,6 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
-from fastapi.routing import APIRoute
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -37,6 +36,7 @@ from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
 )
+from ge_api.openapi_ids import operation_id
 from ge_api.performance import TimedFastAPI, time_loop_steps
 from ge_api.routers import (
     activity,
@@ -152,9 +152,9 @@ from ge_api.services.harness_releases import (
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import (
-    LANE_READINESS_SUBJECT,
     LIVE_CHANNEL,
     live_wakes,
+    receive_live_change,
 )
 from ge_api.services.platform_catalogs import stored_platform_catalogs
 from ge_api.services.plugin_cards import publish_plugin_cards
@@ -201,13 +201,15 @@ configure_process_logging(logging.WARNING)
 
 def _receive_live_change(connection: Any, pid: int, channel: str, payload: str) -> None:
     """Scope readiness notices to this deployment and forward other subjects."""
-    kind, _, deployment = payload.partition(":")
-    if kind == LANE_READINESS_SUBJECT:
-        if deployment == get_settings().deployment:
-            live_wakes.notify(LANE_READINESS_SUBJECT)
-        return
-    live_wakes.receive(connection, pid, channel, payload)
-    worker_wakes.receive(connection, pid, channel, payload)
+    receive_live_change(
+        connection,
+        pid,
+        channel,
+        payload,
+        deployment=get_settings().deployment,
+        wakes=live_wakes,
+        workers=worker_wakes,
+    )
 
 
 def _build_restless_client(settings: ApiSettings | None = None) -> restless.Restless:
@@ -260,17 +262,6 @@ class _RestlessCaptureBoundary:
         ):
             application = self.monitored_application
         await application(scope, receive, send)
-
-
-def _operation_id(route: APIRoute) -> str:
-    """`listTasks`, `createSubmission` -- stable and readable in generated code.
-
-    Derived from the handler name rather than the path so that adding a query
-    parameter or a path prefix does not rename a method on the generated
-    client.
-    """
-    parts = route.name.split("_")
-    return parts[0] + "".join(word.capitalize() for word in parts[1:])
 
 
 @asynccontextmanager
@@ -751,7 +742,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         title=f"{PRODUCT_NAME} API",
         version=settings.version,
         lifespan=lifespan,
-        generate_unique_id_function=_operation_id,
+        generate_unique_id_function=operation_id,
         description=(
             f"Backend for the {PRODUCT_NAME} platform. Harbor owns "
             "execution and grading; this service owns the index, the review "

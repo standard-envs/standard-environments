@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 from uuid import uuid4
@@ -24,8 +23,9 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import UserCredentialUpdate
 from ge_api.services import live_changes
-from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes
+from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, receive_live_change
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.services.worker_wakes import WorkerWakes
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.runner import RunStatus
 
@@ -117,20 +117,29 @@ async def _sent(writer: AsyncSession, heard: asyncio.Queue[str]) -> list[str]:
     return sent
 
 
-async def test_lane_readiness_notices_reach_only_the_matching_deployment(monkeypatch):
+async def test_lane_readiness_notices_reach_only_the_matching_deployment():
     """A shared database's deployment key stays inside the API listener."""
-    from ge_api import main
-
     wakes = LiveWakes()
-    monkeypatch.setattr(main, "live_wakes", wakes)
-    monkeypatch.setattr(
-        main, "get_settings", lambda: SimpleNamespace(deployment="readiness-local")
-    )
+    workers = WorkerWakes()
     with wakes.subscribe(frozenset({"lane_readiness"})) as stream:
-        main._receive_live_change(None, 1, LIVE_CHANNEL, "lane_readiness:other")
+        receive_live_change(
+            None,
+            1,
+            LIVE_CHANNEL,
+            "lane_readiness:other",
+            deployment="readiness-local",
+            wakes=wakes,
+            workers=workers,
+        )
         assert not stream.wake.is_set()
-        main._receive_live_change(
-            None, 1, LIVE_CHANNEL, "lane_readiness:readiness-local"
+        receive_live_change(
+            None,
+            1,
+            LIVE_CHANNEL,
+            "lane_readiness:readiness-local",
+            deployment="readiness-local",
+            wakes=wakes,
+            workers=workers,
         )
         assert stream.take() == (["lane_readiness"], False, False)
 

@@ -4,16 +4,19 @@ from datetime import UTC, date, datetime
 from uuid import UUID
 
 from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose
+from ge_api.routers.compute_usage import _attempt
 from ge_api.services.compute_usage import (
     AttemptFacts,
     AttemptNumbers,
     CloseFacts,
+    Markup,
     MonthLines,
     OrganizationFacts,
     PartCents,
     _view,
 )
 from ge_api.services.compute_usage_projection import (
+    attempt_document,
     attempt_view_rows,
     month_document,
     month_index,
@@ -311,10 +314,6 @@ def test_attempt_document_matches_rest_attempt_serializer_for_closed_attempt() -
     """Stored attempt projection and REST `_attempt` both match hand-built literals."""
     from decimal import Decimal
 
-    from ge_api.routers.compute_usage import _attempt
-    from ge_api.services.compute_usage import Markup
-    from ge_api.services.compute_usage_projection import attempt_document
-
     started = datetime(2026, 11, 10, 10, 0, 1, 125000, tzinfo=UTC)
     running = datetime(2026, 11, 10, 10, 0, 5, tzinfo=UTC)
     ended = datetime(2026, 11, 10, 10, 5, 0, tzinfo=UTC)
@@ -394,10 +393,6 @@ def test_attempt_document_matches_rest_attempt_serializer_for_closed_attempt() -
 def test_attempt_document_ignores_close_row_when_view_snapshot_is_open() -> None:
     """When `view.close` is None, neither stored nor REST leaks close-row fields."""
     from decimal import Decimal
-
-    from ge_api.routers.compute_usage import _attempt
-    from ge_api.services.compute_usage import Markup
-    from ge_api.services.compute_usage_projection import attempt_document
 
     started = datetime(2026, 11, 10, 10, 0, 1, tzinfo=UTC)
     running = datetime(2026, 11, 10, 10, 0, 5, tzinfo=UTC)

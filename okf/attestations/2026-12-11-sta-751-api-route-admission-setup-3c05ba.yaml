@@ -1,0 +1,35 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent7/sta-751-api-route-admission-setup"
+  at: "2026-12-11T02:56:21.832915Z"
+  kind: reread
+  status: pass
+  method: "Read the lane_readiness listener sentence and main.py TaskShareAuthorizationListener paragraph against services/api/src/ge_api/services/live_changes.py (receive_live_change), services/api/src/ge_api/main.py (_receive_live_change), and services/api/tests/test_live_changes.py; other sections were not re-read."
+  details: "Updated live-events.md to reflect main._receive_live_change delegating to live_changes.receive_live_change, while test_live_changes.py exercises receive_live_change directly."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent7/sta-751-api-route-admission-setup"
+  at: "2026-12-11T02:56:24.010985Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body for _operation_id, operation_id, _receive_live_change, receive_live_change, openapi_ids, routers/__init__, and main.py; only /github/review-runners mounting in main.py appears and is unchanged. Remainder not re-read."
+  details: "Dependency-only: main.py now imports operation_id from openapi_ids.py and delegates _receive_live_change to live_changes.receive_live_change with identical OpenAPI and route behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/sta-751-api-route-admission-setup"
+  at: "2026-12-11T02:56:26.124914Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body for _operation_id, operation_id, _receive_live_change, receive_live_change, openapi_ids, routers/__init__, and main.py; no passage references those details. Remainder not re-read."
+  details: "Dependency-only: main.py refactoring and lazy ge_api.routers.__init__ preserve all app routes and Task QA listener wiring."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent7/sta-751-api-route-admission-setup"
+  at: "2026-12-11T02:56:28.270511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched body for test_compute_usage_projection, _attempt, routers/compute_usage, and routers/__init__; only test_compute_usage_projection.py in covers matched, and its serializer parity assertions are unchanged. Remainder not re-read."
+  details: "Dependency-only: test_compute_usage_projection.py moved _attempt import to module top level alongside lazy ge_api.routers.__init__; serializer parity behavior is unchanged."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent7/sta-751-api-route-admission-setup"
+  at: "2026-12-11T02:57:12.569379Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact check because okf/architectures/live-events.md changed. Searched okf/architectures/in-app-docs.md for lane_readiness, receive_live_change, _receive_live_change, main.py, live_changes, and ge_live_changes; only line 71 mentions the ge_live_changes channel for docs updates, which is unchanged. Remainder not re-read."
+  details: "Dependency-only: live-events.md was updated for main._receive_live_change delegating to live_changes.receive_live_change; in-app-docs live delivery is unchanged."
