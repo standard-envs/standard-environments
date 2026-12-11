@@ -752,6 +752,42 @@ test("the socket carries no credentials, keeps the public rows in IndexedDB, and
   assert.equal(runs.destroyed, true);
 });
 
+test("a return visit draws cached leaderboard rows before the socket completes, then replaces them on complete", /** Fails if non-complete cached rows are ignored or the complete answer does not replace them. */ () => {
+  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  const { FakeZero, made } = fakeZero();
+  startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero });
+  const [zero] = made;
+  const [documents] = zero.views;
+  zero.onState({ name: "connecting" });
+  documents.fire(parts(), "cached");
+  assert.equal(root.querySelector(".benchmarkResults").hidden, false);
+  assert.deepEqual(cells(table(root, "Leaderboard")), [["1", "model-acodex / 1.0.0 · high", "0.7500", "1", "2/2", "2.4K2,400", "2:00", "$0.50", "50.00%"]]);
+  const updated = parts();
+  part(updated, "leaderboard").content.rows[0].mean_score = 0.875;
+  zero.onState({ name: "connected" });
+  documents.fire(updated, "complete");
+  assert.deepEqual(cells(table(root, "Leaderboard")), [["1", "model-acodex / 1.0.0 · high", "0.8750", "1", "2/2", "2.4K2,400", "2:00", "$0.50", "50.00%"]]);
+  assert.equal(root.querySelector('[role="status"]').hidden, true);
+});
+
+test("a cached listing the server then answers empty stops showing and reports it is not listed", /** Fails if cached rows stay on screen after the server confirms the listing is gone. */ () => {
+  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  const { FakeZero, made } = fakeZero();
+  startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero });
+  const [zero] = made;
+  const [documents] = zero.views;
+  zero.onState({ name: "connecting" });
+  documents.fire(parts(), "cached");
+  assert.equal(root.querySelector(".benchmarkResults").hidden, false);
+  assert.equal(table(root, "Leaderboard").querySelectorAll("tbody tr").length, 1);
+  zero.onState({ name: "connected" });
+  documents.fire([], "complete");
+  assert.equal(root.querySelector(".benchmarkResults").hidden, true);
+  assert.equal(root.querySelector('[role="status"]').textContent, "This benchmark is not listed right now.");
+});
+
 test("See more's measures are each read through one bytask view, asked once per measure and kept, their chunks handed as one part once complete", /** Fails if a switch drops a view still read, a measure is asked twice, a partial result is handed, or the chunks are not joined. */ async () => {
   const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
   const root = document.querySelector("main");
