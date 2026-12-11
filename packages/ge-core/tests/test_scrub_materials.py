@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable
 from types import FrameType
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -14,9 +15,11 @@ from ge_core.gcp_batch.manifest import SecretPayload
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayRuntime
+from ge_core.ports.runner import JobSpec
 from ge_core.scrubber import (
     Scrubber,
     _forms_in,
+    credential_shape_in,
     nested_secrets,
     scrub_materials,
     shape_label,
@@ -402,3 +405,31 @@ def test_a_sign_in_token_that_is_deeply_nested_json_is_masked_not_a_crash() -> N
 def test_scrub_materials_is_empty_for_a_credential_less_phase() -> None:
     assert scrub_materials(SecretPayload()) == []
     assert scrub_materials(SecretPayload(litellm_key="short")) == []
+
+
+def test_scrub_materials_collects_opaque_task_secrets_and_nested_tokens() -> None:
+    """Task secrets matching the length/variety floor are masked even with no prefix."""
+    opaque = "my-custom-opaque-9z8y7x6w"
+    nested = "inner-opaque-token-4d5e6f7g"
+    assert credential_shape_in(opaque) is None
+    assert credential_shape_in(nested) is None
+    blob = json.dumps({"access_token": nested, "label": "ok"})
+    task_secrets = {
+        "OPAQUE_SECRET": opaque,
+        "JSON_SECRET": blob,
+        "TOO_SHORT": "short",
+        "TOO_UNIFORM": "aaaaaaaa",
+    }
+    payload = SecretPayload(task_secrets=task_secrets)
+    spec = JobSpec(job_id=uuid4(), harbor_job_config={}, task_secrets=task_secrets)
+
+    for carrier in (payload, spec):
+        materials = scrub_materials(carrier)
+        assert materials == [opaque, blob, nested]
+        scrubbed = Scrubber(materials)(
+            f"leaked {opaque} and {nested} beside short aaaaaaaa"
+        )
+        assert opaque not in scrubbed
+        assert nested not in scrubbed
+        assert "[redacted:credential]" in scrubbed
+        assert "beside short aaaaaaaa" in scrubbed

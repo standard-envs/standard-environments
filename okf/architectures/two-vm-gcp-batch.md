@@ -900,7 +900,8 @@ and cannot fail a completed Harbor phase; the final snapshot remains authoritati
 The pinned `watchfiles==1.2.0` private `RustNotify` guard accepts only `Recommended`
 and immediately closes any fallback ([fallback source](https://github.com/samuelcolvin/watchfiles/blob/v1.2.0/src/lib.rs#L205-L225),
 [backend representation](https://github.com/samuelcolvin/watchfiles/blob/v1.2.0/src/lib.rs#L330-L332)). The
-scrubber comes from the VM's own secret payload, the VM never seals (the API
+scrubber comes from the VM's own secret payload (`scrub_materials(spec)`, including
+`task_secrets` values meeting the scrubber's length/variety floor and nested tokens), the VM never seals (the API
 builds the final document when the stream closes, below), and the grader
 phase publishes nothing. Since 2026-09-23 the live modules and projectors reach
 the VM in the ge-core wheel the worker ships with the job, so a VM publishes with

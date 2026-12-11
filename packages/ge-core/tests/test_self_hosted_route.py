@@ -218,8 +218,6 @@ def test_verifier_reaches_a_self_hosted_judge_over_the_openai_route(
     plain = _spec(extra_env={"REWARDKIT_JUDGE": "codex"})
     _, verifier_plain = runner._credential_channels(plain, runner.job_dir(plain.job_id))
     assert verifier_plain.env == {
-        "ANTHROPIC_API_KEY": "sk-virtual",
-        "ANTHROPIC_BASE_URL": "http://localhost:4000",
         "REWARDKIT_JUDGE": "codex",
         **judge_minimum_env("codex"),
         **_JUDGE_SWITCHES,

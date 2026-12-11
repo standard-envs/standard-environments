@@ -4806,13 +4806,8 @@ def test_gateway_run_delivers_the_harness_channel_env_and_kwargs(
 
     assert agent.env == expected_env
     assert agent.kwargs == expected_kwargs
-    # The verifier keeps the protocol's own names: a judge never reads the
-    # harness-specific channel, and no OAuth material exists to leak.
-    assert verifier.env == {
-        "OPENAI_API_KEY": "sk-gw-runtime",
-        "OPENAI_BASE_URL": "https://gw.test/v1",
-        **_JUDGE_SWITCHES,
-    }
+    # Without a gateway judge, the verifier receives no agent gateway key or URL.
+    assert verifier.env == _JUDGE_SWITCHES
     assert not any(
         name.startswith("CLAUDE_") or "AUTH_JSON" in name for name in agent.env
     )
@@ -5020,9 +5015,95 @@ def test_inject_channels_merges_gateway_kwargs_into_agent_entries() -> None:
 def test_agentless_gateway_regrade_keeps_the_channel_on_the_verifier_only(
     tmp_path: Path,
 ) -> None:
-    """The batch grader carries gateway_runtime but no agents: the verifier
-    keeps the judge route and the agent channel stays empty."""
+    """A gateway-judge regrade carries no agents; only the verifier gets its route."""
     from ge_core.harbor_process import _inject_channels
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    spec = _spec(
+        harbor_job_config={"verifier": {}},
+        gateway_runtime=GatewayRuntime(key="sk-gw-runtime", base_url="https://gw.test"),
+        extra_env={"REWARDKIT_JUDGE": "openai/cheaperinference/gpt-4.1-nano"},
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert not agent
+    assert verifier.env == {
+        "OPENAI_API_KEY": "sk-gw-runtime",
+        "OPENAI_BASE_URL": "https://gw.test/v1",
+        "REWARDKIT_JUDGE": "openai/cheaperinference/gpt-4.1-nano",
+        "REWARDKIT_MODEL": "openai/cheaperinference/gpt-4.1-nano",
+        **_JUDGE_SWITCHES,
+    }
+    config = dict(spec.harbor_job_config)
+    _inject_channels(config, agent, verifier)
+    assert "agents" not in config
+    assert config["verifier"]["env"]["OPENAI_BASE_URL"] == "https://gw.test/v1"
+
+
+@pytest.mark.parametrize(
+    ("protocol", "agent_entry", "extra_env"),
+    [
+        (
+            "openai_compatible",
+            {"name": "codex", "model_name": f"openai/{_LING}"},
+            {},
+        ),
+        (
+            "anthropic_compatible",
+            {"name": "claude-code", "model_name": "sh-1a2b3c4d-llama"},
+            {},
+        ),
+        (
+            "openai_compatible",
+            {"name": "codex", "model_name": f"openai/{_LING}"},
+            {"REWARDKIT_JUDGE": "codex"},
+        ),
+        (
+            "openai_compatible",
+            {"name": "codex", "model_name": f"openai/{_LING}"},
+            {"REWARDKIT_JUDGE": "claude-code"},
+        ),
+    ],
+)
+def test_gateway_run_without_gateway_judge_withholds_agent_key_from_verifier(
+    tmp_path: Path,
+    protocol: str,
+    agent_entry: dict[str, Any],
+    extra_env: dict[str, str],
+) -> None:
+    """Without a gateway judge, neither verifier nor services get the agent key."""
+    from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
+
+    key = "sk-agent-gw-only-0123456789abcdef"
+    spec = _spec(
+        harbor_job_config={"agents": [agent_entry]},
+        gateway_runtime=GatewayRuntime(
+            key=key, base_url="https://gw.test", protocol=GatewayProtocol(protocol)
+        ),
+        extra_env=extra_env,
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    service = runner._service_channel(verifier)
+
+    assert key in agent.env.values()
+    assert key not in verifier.env.values()
+    assert key not in service.env.values()
+    assert {
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_BASE_URL",
+    }.isdisjoint(verifier.env)
+
+
+def test_agentless_gateway_regrade_without_gateway_judge_withholds_key(
+    tmp_path: Path,
+) -> None:
+    """An agent-less regrade without a gateway judge keeps the verifier key-free."""
     from ge_core.ports.gateway_route import GatewayRuntime
 
     spec = _spec(
@@ -5034,15 +5115,7 @@ def test_agentless_gateway_regrade_keeps_the_channel_on_the_verifier_only(
     agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
 
     assert not agent
-    assert verifier.env == {
-        "OPENAI_API_KEY": "sk-gw-runtime",
-        "OPENAI_BASE_URL": "https://gw.test/v1",
-        **_JUDGE_SWITCHES,
-    }
-    config = dict(spec.harbor_job_config)
-    _inject_channels(config, agent, verifier)
-    assert "agents" not in config
-    assert config["verifier"]["env"]["OPENAI_BASE_URL"] == "https://gw.test/v1"
+    assert verifier.env == _JUDGE_SWITCHES
 
 
 def test_a_gateway_routed_judge_refuses_a_separate_judge_credential(

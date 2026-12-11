@@ -1043,19 +1043,11 @@ class LocalHarborRunner:
     def _credential_channels(
         self, spec: JobSpec, job_dir: Path
     ) -> tuple[RoleCredentialChannel, RoleCredentialChannel]:
-        """Return Harbor agent/verifier overrides without an ambient secret.
-
-        A platform virtual key is scoped to the run and may serve both phases.
-        A BYO role then applies only to its own phase, including its `unset`
-        requirements, so an agent subscription never reaches the verifier and
-        a judge credential never reaches the contributed agent container.
-        Unsets travel beside values in the private channel. The supervisor
-        removes those contributed task-level keys before applying this role's
-        values, so absence is real and no empty credential-shaped value enters
-        Harbor's persisted config, scrubber, or downstream consumer.
-        """
+        """Return phase-scoped Harbor agent/verifier channels without ambient secrets;
+        a platform gateway key enters verifier_env only for a gateway judge."""
         agent_kwargs: dict[str, Any] = {}
         per_agent: dict[str, dict[str, Any]] = {}
+        platform_env: dict[str, str] = {}
         team_job = is_team_job_config(spec.harbor_job_config)
         if spec.gateway_runtime is not None:
             if spec.credential is not None:
@@ -1069,10 +1061,8 @@ class LocalHarborRunner:
                 self._write_team_gateway_file(
                     job_dir, spec.gateway_runtime, gateway_model, spec.harbor_job_config
                 )
-                platform_env = {}
                 agent_platform_env = {}
             else:
-                platform_env = spec.gateway_runtime.as_env()
                 # An agent-less config (the batch regrade) gets no agent channel.
                 agent_platform_env = (
                     spec.gateway_runtime.as_env(channel) if channel is not None else {}
@@ -1088,8 +1078,6 @@ class LocalHarborRunner:
                 "OPENAI_API_KEY": spec.litellm_key,
                 "LITELLM_KEY": spec.litellm_key,
             }
-        else:
-            platform_env = {}
         if spec.gateway_runtime is None:
             agent_platform_env = platform_env
         agent_env = dict(agent_platform_env)

@@ -359,7 +359,10 @@ agent key drops its token (`_forget_agent_token_without_judge_key`), so the rela
 both again under that lock. A route holding an agent token and no judge token, which no
 worker produces any more, gets its judge key minted at its next launch without that
 lock. It saves the token in `judge_token_id` and passes the key to
-the verifier as `judge_gateway_runtime`. Ingest reads that key's logged spend, or an own-key
+the verifier as `judge_gateway_runtime`. When neither a gateway judge (`_judge_on_agent_gateway`)
+nor `judge_gateway_runtime` is configured, `LocalHarborRunner._credential_channels` leaves
+`spec.gateway_runtime` out of `verifier_env` so no-judge and non-gateway-judge verifiers never
+receive the agent's virtual key. Ingest reads that key's logged spend, or an own-key
 judge's route key's (below), and stores it in `jobs.judge_cost_usd`, never in the agent's
 `cost_usd` (`_terminal_usage`, `_judge_cost_values`). The worker looks up an own-key judge
 route only when the job has a JUDGE binding and no gateway judge key. Route lookup

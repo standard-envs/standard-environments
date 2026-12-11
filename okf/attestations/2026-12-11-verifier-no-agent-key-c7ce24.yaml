@@ -1,0 +1,35 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "agy/verifier-no-agent-key"
+  at: "2026-12-11T03:57:58.597368Z"
+  kind: reread
+  status: pass
+  method: "Read the Phase-scoped credentials row in security-threat-model.md (L460), the gateway judge key paragraph in platform-gateway.md (L350-366), and the VM live scrubber sentence in two-vm-gcp-batch.md (L902-905) against local_runner.py (_credential_channels) and scrubber.py (scrub_materials); other sections were not re-read."
+  details: "Stop copying agent gateway_runtime into verifier_env when no gateway judge uses it, and include task_secrets meeting the length/variety floor in scrub_materials."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agy/verifier-no-agent-key"
+  at: "2026-12-11T03:57:58.597368Z"
+  kind: reread
+  status: pass
+  method: "Read the Phase-scoped credentials row in security-threat-model.md (L460), the gateway judge key paragraph in platform-gateway.md (L350-366), and the VM live scrubber sentence in two-vm-gcp-batch.md (L902-905) against local_runner.py (_credential_channels) and scrubber.py (scrub_materials); other sections were not re-read."
+  details: "Stop copying agent gateway_runtime into verifier_env when no gateway judge uses it, and include task_secrets meeting the length/variety floor in scrub_materials."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agy/verifier-no-agent-key"
+  at: "2026-12-11T03:57:58.597368Z"
+  kind: reread
+  status: pass
+  method: "Read the Phase-scoped credentials row in security-threat-model.md (L460), the gateway judge key paragraph in platform-gateway.md (L350-366), and the VM live scrubber sentence in two-vm-gcp-batch.md (L902-905) against local_runner.py (_credential_channels) and scrubber.py (scrub_materials); other sections were not re-read."
+  details: "Stop copying agent gateway_runtime into verifier_env when no gateway judge uses it, and include task_secrets meeting the length/variety floor in scrub_materials."
+- note: "okf/architectures/live-events.md"
+  by: "agy/verifier-no-agent-key"
+  at: "2026-12-11T03:58:02.289921Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for credential_channel, verifier_env, gateway_runtime, scrub_materials, task_secrets, and platform_env (0 matches in both); bodies were not otherwise re-read."
+  details: "Named by dependency on local_runner.py; no credential-channel or verifier_env claim."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agy/verifier-no-agent-key"
+  at: "2026-12-11T03:58:02.289921Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for credential_channel, verifier_env, gateway_runtime, scrub_materials, task_secrets, and platform_env (0 matches in both); bodies were not otherwise re-read."
+  details: "Named by dependency on local_runner.py; no credential-channel or verifier_env claim."
