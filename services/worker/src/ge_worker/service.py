@@ -129,6 +129,11 @@ from ge_api.services.gate import (
     record_gate_result,
 )
 from ge_api.services.gateway_cleanup import request_gateway_cleanup
+from ge_api.services.gateway_cleanup_predicates import (
+    ended_plugin_route,
+    unended_judge_route,
+    unreleased_job_route,
+)
 from ge_api.services.gateway_cleanup_selection import (
     cleanup_selected,
     cleanup_version,
@@ -1703,16 +1708,7 @@ class JobService:
         """End the judge route of a finished job whose finish step never ran."""
         await session.execute(
             sa.update(PluginRunGatewayRoute)
-            .where(
-                PluginRunGatewayRoute.run_id == JobSubmission.job_id,
-                PluginRunGatewayRoute.role == JUDGE_ROLE,
-                PluginRunGatewayRoute.ended_at.is_(None),
-                PluginRunGatewayRoute.released_at.is_(None),
-                JobSubmission.deployment == self.deployment,
-                JobSubmission.status.in_(
-                    (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
-                ),
-            )
+            .where(unended_judge_route(self.deployment))
             .values(ended_at=datetime.now(UTC))
             .execution_options(synchronize_session=False)
         )
@@ -1844,8 +1840,7 @@ class JobService:
                 sa.select(JobSubmission)
                 .join(JobGatewayRoute)
                 .where(
-                    JobSubmission.deployment == self.deployment,
-                    JobGatewayRoute.released_at.is_(None),
+                    unreleased_job_route(self.deployment),
                     (
                         cleanup_selected(JobGatewayRoute, request, attempted or ())
                         if request is not None
@@ -1855,9 +1850,6 @@ class JobService:
                     ),
                     # A running job keeps its key and its login's entry: an entry gone
                     # under a live key falls through to the operator's key.
-                    JobSubmission.status.in_(
-                        (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
-                    ),
                 )
                 .order_by(
                     JobGatewayRoute.release_attempts.asc(),
@@ -8647,8 +8639,7 @@ class JobService:
             await session.scalars(
                 sa.select(PluginRunGatewayRoute)
                 .where(
-                    PluginRunGatewayRoute.released_at.is_(None),
-                    PluginRunGatewayRoute.ended_at.is_not(None),
+                    ended_plugin_route(),
                     (
                         cleanup_selected(
                             PluginRunGatewayRoute, request, attempted or ()
