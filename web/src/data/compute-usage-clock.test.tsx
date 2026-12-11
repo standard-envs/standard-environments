@@ -107,7 +107,7 @@ it("refetches REST books only when the bill-day boundary is reached", /** A REST
 
 it("refetches REST books when a known markup starts", /** Zero's markup list still bounds a page whose books are on REST. */ async () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-11-13T23:00:00Z"));
+  vi.setSystemTime(new Date("2026-11-14T07:00:00Z"));
   replica.state = undefined as never;
   replica.month = undefined as never;
   replica.markups = [...stored.markups, { markupId: "00000000-0000-4000-8000-000000000005", multiplier: "2", effectiveFrom: "2026-11-14", ownerKey: "audience:owner" }];
@@ -119,7 +119,7 @@ it("refetches REST books when a known markup starts", /** Zero's markup list sti
   await act(/** Flush the pending work. */ async () => undefined);
   expect(months).toHaveBeenCalledTimes(1);
 
-  act(/** Cross the known markup start at UTC midnight. */ () => vi.advanceTimersByTime(60 * 60 * 1000 + 1000));
+  act(/** Cross the known markup start at Pacific midnight. */ () => vi.advanceTimersByTime(60 * 60 * 1000 + 1000));
 
   await act(/** Flush the pending work. */ async () => undefined);
   expect(months).toHaveBeenCalledTimes(2);
@@ -177,13 +177,13 @@ it("refetches a fresh REST cache on mount after a boundary", /** A page reopened
 
 it("uses newly arrived markup rows on the render that receives them", /** Rows answered after their start must not leave one stale render. */ () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-11-13T23:59:50Z"));
+  vi.setSystemTime(new Date("2026-11-14T07:59:50Z"));
   replica.state = ZERO_PENDING as never;
   replica.markups = ZERO_PENDING as never;
   replica.month = ZERO_PENDING as never;
   const hook = renderHook(/** Mount the usage hooks. */ () => useUsageMonth("2026-11"), { wrapper: wrapper() });
 
-  vi.setSystemTime(new Date("2026-11-14T00:00:01Z"));
+  vi.setSystemTime(new Date("2026-11-14T08:00:01Z"));
   replica.state = stored.state;
   replica.month = stored.month;
   replica.markups = [...stored.markups, { markupId: "00000000-0000-4000-8000-000000000006", multiplier: "2", effectiveFrom: "2026-11-14", ownerKey: "audience:owner" }];
@@ -194,7 +194,7 @@ it("uses newly arrived markup rows on the render that receives them", /** Rows a
 
 it("refetches a REST drill-down when a known markup starts", /** People and the open person must cross the markup boundary together. */ async () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-11-13T23:00:00Z"));
+  vi.setSystemTime(new Date("2026-11-14T07:00:00Z"));
   replica.state = undefined as never;
   replica.month = undefined as never;
   replica.markups = [...stored.markups, { markupId: "00000000-0000-4000-8000-000000000007", multiplier: "2", effectiveFrom: "2026-11-14", ownerKey: "audience:owner" }];
@@ -205,7 +205,7 @@ it("refetches a REST drill-down when a known markup starts", /** People and the 
   await act(/** Flush the pending work. */ async () => undefined);
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]);
 
-  act(/** Cross the known markup start at UTC midnight. */ () => vi.advanceTimersByTime(60 * 60 * 1000 + 1000));
+  act(/** Cross the known markup start at Pacific midnight. */ () => vi.advanceTimersByTime(60 * 60 * 1000 + 1000));
 
   await act(/** Flush the pending work. */ async () => undefined);
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]);
@@ -213,7 +213,7 @@ it("refetches a REST drill-down when a known markup starts", /** People and the 
 
 it("refetches a fresh REST cache on mount after a known markup starts", /** A reopened page must not keep pre-markup REST figures. */ async () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-11-13T23:59:50Z"));
+  vi.setSystemTime(new Date("2026-11-14T07:59:50Z"));
   replica.state = undefined as never;
   replica.markups = [...stored.markups, { markupId: "00000000-0000-4000-8000-000000000008", multiplier: "2", effectiveFrom: "2026-11-14", ownerKey: "audience:owner" }];
   const months = vi.spyOn(api, "fetchUsageMonths").mockResolvedValue({
@@ -228,7 +228,7 @@ it("refetches a fresh REST cache on mount after a known markup starts", /** A re
   expect(months).toHaveBeenCalledTimes(1);
   first.unmount();
 
-  vi.setSystemTime(new Date("2026-11-14T00:00:01Z"));
+  vi.setSystemTime(new Date("2026-11-14T08:00:01Z"));
   renderHook(/** Mount the usage hooks. */ () => useUsageMonths(), { wrapper: Wrapper });
   await act(/** Flush the pending work. */ async () => undefined);
   expect(months).toHaveBeenCalledTimes(2);
@@ -405,7 +405,7 @@ it("rereads when a pre-boundary response settles before the boundary effect runs
 
 it("rereads a settled REST response when late markup rows reveal its boundary", /** A response before the schedule was known cannot answer the new markup. */ async () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-11-13T23:59:50Z"));
+  vi.setSystemTime(new Date("2026-11-14T07:59:50Z"));
   replica.state = undefined as never;
   replica.markups = undefined as never;
   let answer!: (value: UsageMonths) => void;
@@ -417,9 +417,9 @@ it("rereads a settled REST response when late markup rows reveal its boundary", 
   const hook = renderHook(/** Mount the usage hooks. */ () => useUsageMonths(), { wrapper: wrapper() });
   await act(/** Flush the pending work. */ async () => undefined);
 
-  vi.setSystemTime(new Date("2026-11-14T00:00:02Z"));
+  vi.setSystemTime(new Date("2026-11-14T08:00:02Z"));
   await act(/** Settle the held read. */ async () => { answer({ months: [{ month: "2026-11", closed: false, ended: false, latestUsageDate: "2026-11-16" }], markup: null }); });
-  vi.setSystemTime(new Date("2026-11-14T00:00:02Z"));
+  vi.setSystemTime(new Date("2026-11-14T08:00:02Z"));
   replica.markups = [...stored.markups, { markupId: "00000000-0000-4000-8000-000000000009", multiplier: "2", effectiveFrom: "2026-11-14", ownerKey: "audience:owner" }];
   hook.rerender();
   await act(/** Flush the reread. */ async () => undefined);
