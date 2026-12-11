@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/analytics-label-adr"
+  at: "2026-12-11T11:56:26.459580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for analyze-board, invented claim, hallucination, precision, recall, judge agreement and ROC-AUC; its Analyze board reference at line 63 is about converting rounds, unchanged by the planned metric sources pointer. No runtime code changed; the rest of the note was not reread."
+  details: "ADR-0034 adds only a planned-label-source pointer to analyze-board.md."
