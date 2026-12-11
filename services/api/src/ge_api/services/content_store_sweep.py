@@ -29,11 +29,7 @@ from ge_api.services.cli_evidence_policy import PROJECTION_KEY
 from ge_api.services.cli_evidence_storage import private_storage_scope
 from ge_api.services.run_outputs import handle_output_digests
 from ge_core.config import Settings
-from ge_core.layer_manifest import (
-    MANIFEST_HEAD,
-    LayerManifestError,
-    decode_layer_manifest,
-)
+from ge_core.layer_manifest import MANIFEST_HEAD, decode_layer_manifest
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
@@ -169,18 +165,23 @@ async def live_root_digests(
 
 async def _read_whole(storage: ObjectStorage, digest: str) -> bytes:
     """Every byte of one object: a limit would hide what it names from the sweep."""
-    return await storage.get_prefix(digest, await storage.stat(digest))
+    size = await storage.stat(digest)
+    return await storage.get_prefix(digest, size) if size else b""
 
 
 async def expand_manifest_leaves(storage: ObjectStorage, digest: str) -> frozenset[str]:
-    """*digest*'s file blobs when it is a layer manifest in *storage*; empty when
-    absent or not one, which its first bytes tell without reading an archive."""
+    """*digest*'s file blobs when it is a layer manifest in *storage*, else none.
+    A failed read raises, so it never passes for a manifest that names nothing."""
     head = MANIFEST_HEAD.encode()
     try:
         if await storage.get_prefix(digest, len(head)) != head:
             return frozenset()
-        entries = decode_layer_manifest(await _read_whole(storage, digest))
-    except (FileNotFoundError, LayerManifestError, UnicodeDecodeError, ValueError):
+        raw = await _read_whole(storage, digest)
+    except FileNotFoundError:
+        return frozenset()
+    try:
+        entries = decode_layer_manifest(raw)
+    except ValueError:  # every decode refusal; `LayerManifestError` is one
         return frozenset()
     return frozenset(
         entry.digest for entry in entries if not entry.directory and entry.digest
@@ -194,7 +195,11 @@ async def reachable_digests(
     roots = await live_root_digests(session, exclude_purged=exclude_purged)
     for digest in await _skill2env_evidence_digests(session):
         try:
-            receipt = json.loads(await _read_whole(storage, digest))
+            raw = await _read_whole(storage, digest)
+        except FileNotFoundError:
+            continue
+        try:
+            receipt = json.loads(raw)
             references = [
                 receipt[section].get(key)
                 for section, key in (
@@ -204,7 +209,7 @@ async def reachable_digests(
                 )
                 if isinstance(receipt, dict) and isinstance(receipt.get(section), dict)
             ]
-        except (FileNotFoundError, ValueError, AttributeError):
+        except (ValueError, AttributeError):
             continue
         roots |= {
             ref

@@ -234,6 +234,8 @@ def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
         return None
     path = agent_dir / "trajectory.json"
     try:
+        if path.stat().st_size > _MAX_ATIF_BYTES:
+            return None  # before a stored tree sends any of it
         with open_confined_bytes(path, root=_trial_boundary(agent_dir)) as stream:
             payload = stream.read(_MAX_ATIF_BYTES + 1)
         if len(payload) > _MAX_ATIF_BYTES:
@@ -372,7 +374,9 @@ def _collect_agent_metadata(
     scans: dict[str, _EffortScan] = {}
     projections: list[Mapping[str, Any] | None] = []
     metrics: list[dict[str, Any]] = []
-    for path, document in zip(agents, documents, strict=True):
+    parsed = iter(documents)
+    for path in agents:
+        document = next(parsed)
         measured = trajectory_metrics(document)
         agent = document.get("agent") if document is not None else None
         identity = (
@@ -425,6 +429,7 @@ def _collect_agent_metadata(
                     elif atif_count(measured, field) is None:
                         measured[field] = value
         metrics.append(measured)
+        del document  # one parsed trajectory is held at a time
     if not agents:
         return None, (), None
     for scan in scans.values():
@@ -503,8 +508,8 @@ def _collect_reasoning_efforts(
 def _trajectory_agent(trial_dir: TaskPath) -> Mapping[str, Any] | None:
     """The trajectory's `agent` object, or None when absent, oversized or unreadable."""
     agents = [
-        (document or {}).get("agent")
-        for document in _atif_documents(_agent_directories(trial_dir))
+        (_atif_document(agent) or {}).get("agent")
+        for agent in _agent_directories(trial_dir)
     ]
     return _consistent_trajectory_agent(agents)
 

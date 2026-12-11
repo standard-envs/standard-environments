@@ -1,6 +1,7 @@
 """Retained multi-step agent metadata is read without inventing missing totals."""
 
 import json
+import weakref
 
 import pytest
 
@@ -355,6 +356,49 @@ def test_the_atif_bound_is_one_trajectory_not_the_steps_total(tmp_path, monkeypa
     assert summary["total_trajectories"] == 3
     assert summary["observed_trajectories"] == 2
     assert results.collect_reasoning_efforts(tmp_path) == ("high",)
+
+
+def test_one_step_trajectory_is_held_at_a_time(tmp_path, monkeypatch):
+    """With no total across steps, each document is let go before the next parse."""
+
+    class Document(dict):
+        """A parsed trajectory a weak reference can watch."""
+
+    parsed = []
+
+    def parse(_agent_dir):
+        """Return a fresh document once every earlier one has been released."""
+        assert not any(ref() for ref in parsed), "an earlier trajectory is still held"
+        document = Document(agent={"name": "terminus-2"})
+        parsed.append(weakref.ref(document))
+        return document
+
+    for name in ("first", "second", "third"):
+        (tmp_path / "steps" / name / "agent").mkdir(parents=True)
+    monkeypatch.setattr(retained_readers, "_atif_document", parse)
+
+    retained_readers.collect_retained_agent_metrics(tmp_path)
+    retained_readers._trajectory_agent(tmp_path)
+
+    assert len(parsed) == 6
+
+
+def test_an_oversize_stored_trajectory_is_never_opened(tmp_path, monkeypatch):
+    """Its recorded size refuses it before any of it leaves the store."""
+    from ge_core.layer_manifest import tree_entries
+    from ge_core.task_tree import ManifestTree
+
+    _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})
+    tree = ManifestTree(tuple(tree_entries(tmp_path)), {})
+    monkeypatch.setattr(retained_readers, "_MAX_ATIF_BYTES", 8)
+
+    def refuse_open(*args, **kwargs):
+        """Fail if an oversize trajectory is opened at all."""
+        raise AssertionError("an oversize trajectory was opened")
+
+    monkeypatch.setattr(retained_readers, "open_confined_bytes", refuse_open)
+
+    assert retained_readers._atif_document(tree.root / "agent") is None
 
 
 def _token_count(input_tokens):

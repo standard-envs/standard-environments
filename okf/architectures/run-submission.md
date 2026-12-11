@@ -1965,8 +1965,10 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   root's manifest is decoded to protect its leaves too, whatever its size: an
   object is recognized as a manifest by its first bytes (`MANIFEST_HEAD`), so an
   archive is read no further, and a Skill2Env receipt is read whole the same way
-  for the references it names. No size limit applies, since an object the sweep
-  skips leaves what it names looking unreferenced to `--delete`. A purged job's
+  for the references it names. No size limit applies, and a read that fails for any
+  reason but a missing object, a short GCS download included, stops the pass before
+  any delete, since an object the sweep skips leaves what it names looking
+  unreferenced to `--delete`. A purged job's
   roots come from its phase rows or, for a job that failed before ingest, the
   runner handle it kept. Imported snapshots
   are traced from output references and private/public projection roots. A private root must match its recorded storage scope; old unscoped originals belong only to the default store. Protected-store passes claim only private roots. Storage repair excludes those protected namespaces from its public CAS replicas, while retaining readable lane stores. Every unpurged
@@ -2690,10 +2692,13 @@ projection. Collection and run projection validate explicit efforts against the 
 harness launch-option registry, including harness-specific choices.
 Run tables prefer those recorded efforts over omitted launch options;
 an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
-Session byte limits, the 1,024-file ingestion cap, and malformed events keep already
-observed effort; the
+A session file over the per-file byte limit, the 1,024-file ingestion cap, and
+malformed events keep already observed effort; the
 projection records available evidence without claiming every turn was readable.
-The session-file, byte, and 4,096-entry traversal budgets span all trials; every
+One session file or step trajectory is read up to 64 MiB (`MAX_INGEST_JSON_BYTES`),
+with no byte total across files; an oversize session file leaves usage unknown while
+later files are still read. The session-file and 4,096-entry traversal budgets span all
+trials; every
 visited local or manifest session entry consumes traversal allowance, including
 nonmatching files and directories. Exhaustion preserves ATIF metrics and explicit
 effort while leaving incomplete session usage unknown. Local session reads reject
@@ -2739,7 +2744,8 @@ Harbor totals containing a zero without retained cost evidence remain partial ac
 steps and job trials. Exact legacy copies are cleared from Trial, CostAttribution and
 Job totals; independently recorded aggregates, provider receipts, explicit ATIF zeros
 and complete positive Harbor contexts remain recorded.
-All step trajectories share a parsing byte limit; an exceeded limit leaves complete totals unknown.
+Step trajectories are parsed one at a time, with no byte total across them; one over
+the per-file limit is not opened and leaves complete totals unknown.
 Multi-step usage includes every expected step directory, preferring step trajectories
 when a root summary also exists. Complete totals require every step to report the
 field; known subtotals carry explicit trajectory coverage. Per-call ATIF metrics
