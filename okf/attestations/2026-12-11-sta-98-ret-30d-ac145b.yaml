@@ -1,46 +1,32 @@
 - note: "okf/architectures/platform-gateway.md"
   by: "gemini/sta-98-ret-30d"
-  at: "2026-12-11T11:58:30.082289Z"
+  at: "2026-12-11T12:13:58.791549Z"
   kind: reread
   status: pass
   method: "Read the retention paragraph (lines 1796-1804) against call_record_retention.json, WorkerSettings (settings.py:196-213) and JobService.reconcile_gateway_call_records (service.py:9025-9040); the rest of the note was not re-read."
   details: "Updated retention to 30 days in call_record_retention.json and documented that reconcile_gateway_call_records skips expiry asks when no bucket is configured instead of WorkerSettings refusing startup."
-- note: "okf/runbooks/main-vm.md"
-  by: "gemini/sta-98-ret-30d"
-  at: "2026-12-11T11:58:31.407352Z"
-  kind: reread
-  status: pass
-  method: "Read the /privacy/ summary clause (line 287) against landing/src/pages/privacy.astro and landing/tests/privacy-policy.test.mjs; the rest of the runbook was not re-read."
-  details: "Updated the /privacy/ summary to state 30-day retention for gateway call records and usage logs while no retention period is set for other information."
 - note: "okf/architectures/docs-authoring.md"
   by: "gemini/sta-98-ret-30d"
-  at: "2026-12-11T11:58:32.726362Z"
+  at: "2026-12-11T12:14:00.758258Z"
   kind: reread
   status: pass
   method: "Read the API keys Call records summary (lines 330-354) against services/api/src/ge_api/docs_seed/settings-api-keys.json and services/api/tests/test_call_models_guide.py; the rest of the note was not re-read."
   details: "Updated the API keys Call records summary from unset-by-default retention to the 30-day automatic retention period."
 - note: "okf/architectures/capacity-model.md"
   by: "gemini/sta-98-ret-30d"
-  at: "2026-12-11T11:58:33.967161Z"
+  at: "2026-12-11T12:14:02.679076Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: (settings.py): searched okf/architectures/capacity-model.md with rg for retention, call_record, call-record, settings-api-keys, _retention_requires_a_bucket, gateway_calls (0 matches); the rest of the note was not read."
 - note: "okf/architectures/task-qa.md"
   by: "gemini/sta-98-ret-30d"
-  at: "2026-12-11T11:58:35.153529Z"
+  at: "2026-12-11T12:14:04.398039Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: (settings.py): searched okf/architectures/task-qa.md with rg for retention, call_record, call-record, settings-api-keys, _retention_requires_a_bucket, gateway_calls (3 hits on native artifact/ATIF/CAS retention only, none on gateway call records or WorkerSettings); the rest of the note was not read."
 - note: "okf/runbooks/worker-loop.md"
   by: "gemini/sta-98-ret-30d"
-  at: "2026-12-11T11:58:36.345519Z"
+  at: "2026-12-11T12:14:06.122067Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: (settings.py): searched okf/runbooks/worker-loop.md with rg for retention, call_record, call-record, settings-api-keys, _retention_requires_a_bucket, gateway_calls and read lines 301-322 (call-record consumer and retention file); _retention_requires_a_bucket is not mentioned and call_record_retention.json description stands; the rest of the note was not read."
-- note: "okf/runbooks/main-vm.md"
-  by: "gemini/sta-98-ret-30d"
-  at: "2026-12-11T12:07:10.548995Z"
-  kind: reread
-  status: pass
-  method: "Read the /privacy/ summary clause (line 287) against landing/src/pages/privacy.astro and landing/tests/privacy-policy.test.mjs; the rest of the runbook was not re-read."
-  details: "Updated the /privacy/ summary for 30-day call-record and usage-log retention and 7-day soft-delete window covering both 30-day expiry and requests."

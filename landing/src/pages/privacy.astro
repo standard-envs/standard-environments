@@ -24,7 +24,7 @@ import "../styles/blog.css";
 
       <h2>Gateway call records</h2>
       <p>Account recording is on by default. A record holds the request and the model response, your account identifier, the key, job or trial the call belongs to, and the model and provider. It also holds the call's status and, for a failed call, its error code, class and message, plus when it started and ended, its token counts and its cost. Your client's session, agent, thread and trace identifiers and a short list of its request headers, including the user agent, are kept with it.</p>
-      <p>Gateway call records are kept for 30 days (automatic removal runs asynchronously, so a record can stay slightly past 30 days). You can ask to delete the records already kept for your account earlier, and deleting your account also requests their removal. A request covers records stored up to the time you make it; calls made afterward are recorded while recording is on. Records deleted after 30 days or on request stay restorable for seven days, then are permanently removed.</p>
+      <p>You can ask to delete the records already kept for your account, and deleting your account also requests their removal. A request covers records stored up to the time you make it; calls made afterward are recorded while recording is on. Deleted records stay restorable for seven days, then are permanently removed.</p>
 
       <h2>Contact form</h2>
       <p>The contact form asks for your name, email address, request type and message. Organization is optional. We use those details to respond to you.</p>
@@ -43,7 +43,7 @@ import "../styles/blog.css";
       <p>Anyone can post a comment on a published blog post without signing in. A comment is public and holds its text, an optional name (a blank name shows as Anonymous), its post and the time it was posted. To limit how often one visitor can post, the service keeps a keyed hash of your IP address, not the address itself, with a count. The count covers ten minutes. Expired entries are removed in batches as later comments are posted, so an entry can stay stored for longer than ten minutes, and a later comment from the same visitor renews the entry instead of removing it.</p>
 
       <h2>Retention</h2>
-      <p>Gateway call records and usage logs are kept for 30 days, and comment-limit entries are removed as described under Blog comments. We have not set a retention period for other information the service records.</p>
+      <p>We have not set a retention period for information the service records. Usage logs and the comment-limit entries are the exceptions: usage logs are kept for 30 days, and comment-limit entries are removed as described under Blog comments.</p>
       <p>These privacy practices accompany our <a href="/terms/">Terms of service</a>.</p>
 
       <h2>Contact us</h2>
