@@ -89,7 +89,7 @@ A directory stored by `put_dir_layered` is one manifest object plus one blob per
   entry with `os.symlink`; `link` must be relative text landing inside the tree
   (2026-10-30).
 - `encode_layer_manifest` and `decode_layer_manifest` round-trip, and decode refuses any manifest that is not byte-for-byte canonical (`LayerManifestError`).
-- `read_layer_manifest` reads and verifies a stored manifest up to `MAX_LAYER_MANIFEST_BYTES` (32 MiB; 2026-12-03 Codex review measured ~600 MiB RSS decoding a 29 MB manifest whole, `two-vm-gcp-batch.md`), and `batch_evidence.MAX_PHASE_MANIFEST_BYTES` aliases it.
+- `read_layer_manifest` reads and verifies a stored manifest up to `max_bytes`, which defaults to `MAX_LAYER_MANIFEST_BYTES` (32 MiB; 2026-12-03 Codex review measured ~600 MiB RSS decoding a 29 MB manifest whole, `two-vm-gcp-batch.md`). Callers that pass a larger `max_bytes` raise the bound. `batch_evidence.MAX_PHASE_MANIFEST_BYTES` aliases the default.
 - `tree_resources` records the file count, logical bytes and largest file for one tree.
 
 No Git source, object or OCI image reference models exist in these modules.
