@@ -24,6 +24,11 @@ commands also use Harbor.
 | `se criteria list` | Every criterion a rubric can call, built-in and ge-criteria | — |
 | `se doctor` | Report which external tools are installed | — |
 | `se auth --url <site>/api/ge` | Store an API key (`ge-sk-...`, from Settings > API keys), mode 0600 | — |
+| `se trace live` | Follow your gateway calls as each one is recorded | — |
+| `se trace ls` | List your recorded gateway calls | — |
+| `se trace sessions` | List your calls grouped by key and session | — |
+| `se trace recording [status\|on\|off]` | Show or change whether your calls are recorded | — |
+| `se trace delete [--status\|--yes]` | Delete your saved gateway call records | — |
 | `se push <dir>...` | Upload Harbor's publishable files of task dirs, or folders of them, to your private My tasks; refuses symlinks and credential-shaped content, including inside shipped archives | — |
 | `se push --allow <glob> <dir>...` | Ship reported paths you checked hold no real credential (a repo's test fixtures); each one is printed | — |
 | `se push --repo <github-url> <dir>...` | Once a task has uploaded, say whether that GitHub repository is connected in Settings > Repositories, which lets Import evals refresh the tasks from its newest commit; it never connects one itself | — |
@@ -70,6 +75,24 @@ version. On Windows or when the checkout path is occupied, it suggests a
 vacant directory named after the fork UUID. If that directory exists, choose
 a new path. If the fork request could not be confirmed, check My tasks or
 `se task ls --scope mine` first.
+
+## Live gateway tracing
+
+`se trace` reads the model calls your keys make through the gateway, with the
+key `se auth` stored. It is separate from `se traces`, which uploads trace
+files. A call shows once it has finished and been indexed.
+
+Send `Session-Id: <run-id>` (or `Thread-Id`, or `X-Claude-Code-Session-Id`) to
+group calls into a session. `X-Session-Id` does not group them. Filter with
+`--session`, and with `--this-key`, `--key-prefix`, `--key-kind se|job`,
+`--saved-key`, `--model`, `--status` and `--since` (an ISO-8601 time or a
+duration like `15m`). `se trace live` prints the last `--tail` calls first (20
+by default) and keeps going; `se trace ls` and `se trace sessions` print one
+page, continuing with `--cursor`. `--json` prints one JSON object per line.
+
+Recording is on until `se trace recording off`. `se trace live` warns when it
+is off. `se trace delete --yes` removes the records kept up to that request;
+`--status` shows whether one is pending.
 
 ## The validity gate
 

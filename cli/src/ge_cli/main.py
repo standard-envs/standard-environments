@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from datetime import UTC
 from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
@@ -83,6 +84,12 @@ traces_app = typer.Typer(
     help="Upload and list your trace groups.", no_args_is_help=True
 )
 app.add_typer(traces_app, name="traces")
+
+trace_app = typer.Typer(
+    help="Live-trace your SE gateway calls and manage recording.",
+    no_args_is_help=True,
+)
+app.add_typer(trace_app, name="trace")
 
 criteria_app = typer.Typer(
     help="Inspect the criteria available to a rubric.", no_args_is_help=True
@@ -902,6 +909,247 @@ def skills_push(
         f"overlay {overlay['overlay_id']}: {', '.join(overlay['folders'])} "
         f"({overlay['file_count']} files)"
     )
+
+
+_KEY_KIND = typer.Option(None, "--key-kind", help="se or job.")
+_KEY_PREFIX = typer.Option(None, "--key-prefix", help="One key's 12 hex chars.")
+_THIS_KEY = typer.Option(False, "--this-key", help="Only calls made with this key.")
+_JSON = typer.Option(False, "--json", help="One JSON object per line.")
+
+
+def _traced(login: _push.Login, run: Any) -> None:
+    """Run *run* with one client, reporting a refusal as exit 2."""
+    try:
+        with _push.client() as http:
+            run(http)
+    except (_push.PushRefused, httpx.HTTPError) as exc:
+        _trace_error(exc)
+
+
+def _trace_filters(
+    this_key: bool,
+    key_prefix: str | None,
+    key_kind: str | None,
+    session: str | None,
+    saved_key: str | None,
+    model: str | None,
+    status: str | None,
+    since: str | None,
+) -> tuple[_push.Login, Any]:
+    """The stored login and the record filters the flags name."""
+    from datetime import datetime
+
+    from ge_cli import _gateway_trace
+
+    login = _push.load_login()
+    prefix = key_prefix
+    if this_key:
+        prefix = _gateway_trace.parse_se_key_prefix(login.key)
+        if prefix is None:
+            raise _gateway_trace.TraceRefused(
+                "the stored key has no SE key prefix; drop --this-key"
+            )
+    started = _gateway_trace.parse_since(since, datetime.now(UTC)) if since else None
+    return login, _gateway_trace.Filters(
+        se_key_prefix=prefix,
+        key_kind=key_kind,
+        session=session,
+        saved_key=saved_key,
+        model=model,
+        status=status,
+        since=started,
+    )
+
+
+def _trace_error(exc: Exception) -> None:
+    """Report *exc* and exit 2."""
+    typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+    raise typer.Exit(code=2)
+
+
+@trace_app.command("live")
+def trace_live(
+    this_key: bool = _THIS_KEY,
+    key_prefix: str | None = _KEY_PREFIX,
+    key_kind: str | None = _KEY_KIND,
+    session: str | None = typer.Option(None, "--session", help="One session id."),
+    saved_key: str | None = typer.Option(
+        None, "--saved-key", help="Calls routed through one saved key."
+    ),
+    model: str | None = typer.Option(
+        None, "--model", help="Models whose name contains this."
+    ),
+    status: str | None = typer.Option(
+        None, "--status", help="success, failure or client_disconnected."
+    ),
+    since: str | None = typer.Option(
+        None, "--since", help="An ISO-8601 time, or a duration like 15m."
+    ),
+    tail: int = typer.Option(20, "--tail", help="Recent calls to show first."),
+    as_json: bool = _JSON,
+) -> None:
+    """Follow your gateway calls as each one is recorded."""
+    from ge_cli import _gateway_trace
+
+    login, filters = _trace_filters(
+        this_key, key_prefix, key_kind, session, saved_key, model, status, since
+    )
+
+    def run(http: httpx.Client) -> None:
+        """Warn when recording is off, then follow and print each call."""
+        recording = _gateway_trace.recording_status(login, http)
+        shown = _gateway_trace.Filters(
+            se_key_prefix=filters.se_key_prefix,
+            key_kind=filters.key_kind,
+            session=filters.session,
+            saved_key=filters.saved_key,
+            model=filters.model,
+            status=filters.status,
+            since=filters.since,
+            tail=tail,
+        )
+        for row in _gateway_trace.follow(
+            login,
+            shown,
+            client=http,
+            recording=recording,
+            sink=typer.get_text_stream("stderr"),
+        ):
+            typer.echo(_gateway_trace.render(row, as_json=as_json))
+
+    _traced(login, run)
+
+
+@trace_app.command("ls")
+def trace_ls(
+    this_key: bool = _THIS_KEY,
+    key_prefix: str | None = _KEY_PREFIX,
+    key_kind: str | None = _KEY_KIND,
+    session: str | None = typer.Option(None, "--session", help="One session id."),
+    saved_key: str | None = typer.Option(
+        None, "--saved-key", help="Calls routed through one saved key."
+    ),
+    model: str | None = typer.Option(
+        None, "--model", help="Models whose name contains this."
+    ),
+    status: str | None = typer.Option(
+        None, "--status", help="success, failure or client_disconnected."
+    ),
+    since: str | None = typer.Option(
+        None, "--since", help="An ISO-8601 time, or a duration like 15m."
+    ),
+    limit: int = typer.Option(50, "--limit", help="Calls per page."),
+    cursor: str | None = typer.Option(None, "--cursor", help="A page cursor."),
+    as_json: bool = _JSON,
+) -> None:
+    """List your recorded gateway calls, newest first."""
+    from ge_cli import _gateway_trace
+
+    login, filters = _trace_filters(
+        this_key, key_prefix, key_kind, session, saved_key, model, status, since
+    )
+    shown = _gateway_trace.Filters(
+        se_key_prefix=filters.se_key_prefix,
+        key_kind=filters.key_kind,
+        session=filters.session,
+        saved_key=filters.saved_key,
+        model=filters.model,
+        status=filters.status,
+        since=filters.since,
+        limit=limit,
+        cursor=cursor,
+    )
+
+    def run(http: httpx.Client) -> None:
+        """Print every matching record."""
+        for row in _gateway_trace.iter_records(login, http, shown):
+            typer.echo(_gateway_trace.render(row, as_json=as_json))
+
+    _traced(login, run)
+
+
+@trace_app.command("sessions")
+def trace_sessions(
+    this_key: bool = _THIS_KEY,
+    key_prefix: str | None = _KEY_PREFIX,
+    key_kind: str | None = _KEY_KIND,
+    limit: int = typer.Option(50, "--limit", help="Sessions per page."),
+    cursor: str | None = typer.Option(None, "--cursor", help="A page cursor."),
+    as_json: bool = _JSON,
+) -> None:
+    """List your gateway calls grouped by key and session."""
+    from ge_cli import _gateway_trace
+
+    login, filters = _trace_filters(
+        this_key, key_prefix, key_kind, None, None, None, None, None
+    )
+
+    def run(http: httpx.Client) -> None:
+        """Print one page of grouped sessions."""
+        page = _gateway_trace.fetch_sessions(
+            login,
+            http,
+            se_key_prefix=filters.se_key_prefix,
+            key_kind=filters.key_kind,
+            cursor=cursor,
+            limit=limit,
+        )
+        for row in page["items"]:
+            typer.echo(_gateway_trace.render_session(row, as_json=as_json))
+
+    _traced(login, run)
+
+
+@trace_app.command("recording")
+def trace_recording(
+    action: str = typer.Argument("status", help="status, on or off."),
+) -> None:
+    """Show or change whether your gateway calls are recorded."""
+    from ge_cli import _gateway_trace
+
+    login = _push.load_login()
+
+    def run(http: httpx.Client) -> None:
+        """Read the switch, or write it for `on` and `off`."""
+        if action == "status":
+            enabled = _gateway_trace.recording_status(login, http)
+        elif action in {"on", "off"}:
+            enabled = _gateway_trace.set_recording(login, http, action == "on")
+        else:
+            raise _gateway_trace.TraceRefused(f"{action}: say status, on or off")
+        typer.echo(f"recording {'on' if enabled else 'off'}")
+
+    _traced(login, run)
+
+
+@trace_app.command("delete")
+def trace_delete(
+    status: bool = typer.Option(False, "--status", help="Show the request, send none."),
+    yes: bool = typer.Option(False, "--yes", help="Request deletion without asking."),
+) -> None:
+    """Delete your saved gateway call records, or show whether that is pending."""
+    from ge_cli import _gateway_trace
+
+    login = _push.load_login()
+
+    def run(http: httpx.Client) -> None:
+        """Read the request, or send one once the caller confirms."""
+        if status:
+            body = _gateway_trace.deletion_status(login, http)
+        elif yes or typer.confirm(
+            "Delete your saved gateway call records?", default=False
+        ):
+            body = _gateway_trace.request_deletion(login, http)
+        else:
+            raise typer.Exit(code=1)
+        if not body["requested"]:
+            typer.echo("deletion not requested")
+        elif body["pending"]:
+            typer.echo("deletion pending")
+        else:
+            typer.echo("deletion finished")
+
+    _traced(login, run)
 
 
 @traces_app.command("push")

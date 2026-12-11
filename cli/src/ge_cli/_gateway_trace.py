@@ -1,0 +1,420 @@
+"""Live tracing of the caller's own SE gateway calls, over the stored `se auth` key."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any, TextIO
+
+import httpx
+
+from ge_cli import _push
+from ge_cli._push import Login, PushRefused, whoami
+
+#: `ge-sk-` then the 12 hex chars that identify a key, before its secret.
+_SE_KEY = re.compile(r"^ge-sk-([0-9a-fA-F]{12})\.")
+#: How far behind the watermark a wake rereads, covering commits that land
+#: slightly out of `created_at` order.
+_OVERLAP = timedelta(seconds=10)
+#: First reconnect wait, doubling per consecutive failure and capped at 30s.
+_BACKOFF_START = 2.0
+_BACKOFF_MAX = 30.0
+#: A read past the server's 15s heartbeat means the connection is dead.
+_STREAM_TIMEOUT = httpx.Timeout(30.0, read=45.0)
+#: Statuses a reconnect can help; any other `4xx` is the key or the request.
+_TRANSIENT = frozenset({408, 429, 500, 502, 503, 504})
+_DURATION = re.compile(r"^(\d+)([smhd])$")
+_DURATION_UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+class TraceRefused(PushRefused):
+    """The platform rejected a trace request in a way retrying cannot fix."""
+
+
+def parse_se_key_prefix(key: str) -> str | None:
+    """The key's 12 hex chars, lowercased, or None when *key* has another shape."""
+    found = _SE_KEY.match(key)
+    return found.group(1).lower() if found else None
+
+
+def parse_since(value: str, now: datetime) -> datetime:
+    """An ISO-8601 instant, or a duration like `15m` before *now*."""
+    found = _DURATION.match(value)
+    if found:
+        count, unit = found.groups()
+        return now - timedelta(seconds=int(count) * _DURATION_UNIT[unit])
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise TraceRefused(
+            f"{value}: give an ISO-8601 time, or a duration like 15m"
+        ) from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def iter_sse_events(lines: Iterator[str]) -> Iterator[tuple[str, str]]:
+    """`(event, data)` per dispatched frame. A frame with no event is `message`."""
+    event, data = "message", []
+    for line in lines:
+        if line == "":
+            if data:
+                yield event, "\n".join(data)
+            event, data = "message", []
+        elif line.startswith(":"):
+            continue
+        elif line.startswith("event:"):
+            event = line[len("event:") :].strip() or "message"
+        elif line.startswith("data:"):
+            data.append(line[len("data:") :].removeprefix(" "))
+    # A stream that ends mid-frame never dispatched it, so its lines are dropped.
+
+
+@dataclass(frozen=True)
+class Filters:
+    """The record filters `se trace live` and `se trace ls` share."""
+
+    se_key_prefix: str | None = None
+    key_kind: str | None = None
+    session: str | None = None
+    saved_key: str | None = None
+    model: str | None = None
+    status: str | None = None
+    since: datetime | None = None
+    tail: int = 20
+    limit: int | None = None
+    cursor: str | None = None
+
+    def params(self, **extra: str) -> dict[str, str]:
+        """The query string, omitting filters the caller left unset."""
+        values = {
+            "se_key_prefix": self.se_key_prefix,
+            "key_kind": self.key_kind,
+            "session": self.session,
+            "saved_key": self.saved_key,
+            "model": self.model,
+            "status": self.status,
+            "started_after": _stamp(self.since) if self.since else None,
+        }
+        query = {name: value for name, value in values.items() if value is not None}
+        query.update(extra)
+        return query
+
+
+@dataclass
+class _Window:
+    """What this process has already shown, so a reread prints nothing twice."""
+
+    seen: set[str] = field(default_factory=set)
+    watermark: datetime | None = None
+
+    def take(self, rows: list[dict], *, anchor: bool) -> list[dict]:
+        """Unseen *rows*, oldest first. The first read anchors the watermark."""
+        if anchor and rows:
+            self.watermark = max(_instant(row["created_at"]) for row in rows)
+        fresh = []
+        for row in sorted(rows, key=lambda item: item["created_at"]):
+            if row["call_id"] in self.seen:
+                continue
+            self.seen.add(row["call_id"])
+            fresh.append(row)
+        if fresh and not anchor:
+            newest = max(_instant(row["created_at"]) for row in fresh)
+            if self.watermark is None or newest > self.watermark:
+                self.watermark = newest
+        return fresh
+
+
+def recording_status(login: Login, client: httpx.Client) -> bool:
+    """Whether the caller is keeping gateway call records."""
+    return bool(_get(login, client, "/settings/gateway-calls")["record"])
+
+
+def set_recording(login: Login, client: httpx.Client, enabled: bool) -> bool:
+    """Set the caller's recording switch and return the value kept."""
+    body = _send(login, client, "PUT", "/settings/gateway-calls", {"record": enabled})
+    return bool(body["record"])
+
+
+def deletion_status(login: Login, client: httpx.Client) -> dict:
+    """The caller's deletion request: `requested` and `pending`."""
+    return _get(login, client, "/settings/gateway-calls/deletion")
+
+
+def request_deletion(login: Login, client: httpx.Client) -> dict:
+    """Ask for the caller's saved call records to be deleted."""
+    return _send(login, client, "POST", "/settings/gateway-calls/deletion", None)
+
+
+def fetch_records(
+    login: Login, client: httpx.Client, filters: Filters, **extra: str
+) -> dict:
+    """One page of the caller's indexed call records."""
+    return _get(
+        login, client, "/settings/gateway-calls/records", filters.params(**extra)
+    )
+
+
+def fetch_sessions(
+    login: Login,
+    client: httpx.Client,
+    *,
+    se_key_prefix: str | None = None,
+    key_kind: str | None = None,
+    cursor: str | None = None,
+    limit: int | None = None,
+) -> dict:
+    """One page of the caller's call records grouped by key and session."""
+    params = {
+        name: value
+        for name, value in {
+            "se_key_prefix": se_key_prefix,
+            "key_kind": key_kind,
+            "cursor": cursor,
+            "limit": str(limit) if limit else None,
+        }.items()
+        if value is not None
+    }
+    return _get(login, client, "/settings/gateway-calls/sessions", params)
+
+
+def iter_records(
+    login: Login, client: httpx.Client, filters: Filters
+) -> Iterator[dict]:
+    """Every record matching *filters*, following `next_cursor` to the end."""
+    cursor = filters.cursor
+    limit = str(filters.limit if filters.limit is not None else filters.tail)
+    while True:
+        extra = {"order": "desc", "limit": limit}
+        if cursor:
+            extra["cursor"] = cursor
+        page = fetch_records(login, client, filters, **extra)
+        yield from page["items"]
+        cursor = page.get("next_cursor")
+        if not cursor:
+            return
+
+
+def follow(
+    login: Login,
+    filters: Filters,
+    *,
+    client: httpx.Client | None = None,
+    recording: bool | None = None,
+    sink: TextIO | None = None,
+) -> Iterator[dict]:
+    """Newest records, then each later one. Subscribes before the first read."""
+    http = client if client is not None else _push.client()
+    try:
+        user = whoami(login, http)
+        if recording is False and sink is not None:
+            _warn(sink)
+        yield from _follow(login, http, user, filters)
+    finally:
+        if client is None:
+            http.close()
+
+
+def render(row: dict, *, as_json: bool) -> str:
+    """One call record as a line: NDJSON when *as_json*, a table row otherwise."""
+    if as_json:
+        return json.dumps(row, separators=(",", ":"))
+    status = _status(row)
+    prefix = row.get("se_key_prefix") or "-"
+    saved = row.get("saved_key") or ""
+    session = (row.get("session") or "-")[:12]
+    model = row.get("model") or "-"
+    tokens = "/".join(
+        _count(row.get(name))
+        for name in (
+            "prompt_tokens",
+            "completion_tokens",
+            "cache_read_tokens",
+            "cache_write_tokens",
+        )
+    )
+    cost = row.get("cost_usd")
+    return (
+        f"{row['created_at']}  {status:<8} {prefix} {saved:<16} {session:<12} "
+        f"{model:<24} {tokens:<16} {_latency(row):>8} "
+        f"{'' if cost is None else f'{cost:.4f}'}"
+    )
+
+
+def render_session(row: dict, *, as_json: bool) -> str:
+    """One grouped session as a line."""
+    if as_json:
+        return json.dumps(row, separators=(",", ":"))
+    prefix = row.get("se_key_prefix") or "-"
+    session = row.get("session") or "-"
+    cost = row.get("cost_usd")
+    return (
+        f"{prefix} {session:<24} {row['call_count']:>5} calls  "
+        f"{'' if cost is None else f'${cost:.4f}'}  "
+        f"{row.get('started_at') or '-'} -> {row.get('ended_at') or '-'}"
+    )
+
+
+def _follow(
+    login: Login, client: httpx.Client, user: str, filters: Filters
+) -> Iterator[dict]:
+    """The live loop: subscribe, snapshot, then refetch on each wake."""
+    window = _Window()
+    wait = _BACKOFF_START
+    subject = f"gateway_calls:{user}"
+    while True:
+        try:
+            with client.stream(
+                "GET",
+                f"{login.url}/live/stream",
+                params={"s": subject},
+                headers=login.headers,
+                timeout=_STREAM_TIMEOUT,
+            ) as response:
+                _refuse(response)
+                ready = False
+                for name, data in iter_sse_events(response.iter_lines()):
+                    if name == "ready":
+                        ready = True
+                        wait = _BACKOFF_START
+                        yield from _snapshot(login, client, filters, window)
+                    elif ready and (
+                        name == "resync" or (name == "message" and subject in data)
+                    ):
+                        yield from _wake(login, client, filters, window)
+        except httpx.HTTPError:
+            pass
+        else:
+            return
+        # polling-allowed: retry _follow failure-only SSE reconnect backoff
+        time.sleep(wait)
+        wait = min(wait * 2, _BACKOFF_MAX)
+
+
+def _snapshot(
+    login: Login, client: httpx.Client, filters: Filters, window: _Window
+) -> Iterator[dict]:
+    """The first window: the newest page, shown oldest first."""
+    yield from window.take(list(iter_records(login, client, filters)), anchor=True)
+
+
+def _wake(
+    login: Login, client: httpx.Client, filters: Filters, window: _Window
+) -> Iterator[dict]:
+    """Records indexed since ten seconds behind the newest one already shown."""
+    after = window.watermark - _OVERLAP if window.watermark else None
+    window.watermark = window.watermark or datetime.now(UTC)
+    cursor = None
+    while True:
+        extra = {"order": "asc"}
+        if after is not None:
+            extra["created_after"] = _stamp(after)
+        if cursor:
+            extra["cursor"] = cursor
+        page = fetch_records(login, client, filters, **extra)
+        yield from window.take(page["items"], anchor=False)
+        cursor = page.get("next_cursor")
+        if not cursor:
+            return
+
+
+def _get(
+    login: Login, client: httpx.Client, path: str, params: dict | None = None
+) -> Any:
+    """GET *path* and return its JSON, refusing anything but a 200."""
+    response = client.get(
+        f"{login.url}{path}", headers=login.headers, params=params or {}
+    )
+    _refuse(response)
+    return response.json()
+
+
+def _send(
+    login: Login, client: httpx.Client, method: str, path: str, body: dict | None
+) -> Any:
+    """Send *method* with *body* and return the JSON the platform kept."""
+    response = client.request(
+        method, f"{login.url}{path}", headers=login.headers, json=body
+    )
+    _refuse(response)
+    return response.json()
+
+
+def _refuse(response: httpx.Response) -> None:
+    """Raise unless *response* succeeded; a stream must be read to see its status."""
+    response.read()
+    if response.status_code == 200:
+        return
+    if response.status_code in _TRANSIENT:
+        raise httpx.HTTPStatusError(
+            str(response.status_code), request=response.request, response=response
+        )
+    detail = _detail(response)
+    if response.status_code in {401, 403}:
+        detail = f"{detail}; run `se auth` again"
+    raise TraceRefused(f"the platform refused ({response.status_code}): {detail}")
+
+
+def _detail(response: httpx.Response) -> str:
+    """The platform's `detail`, or the status text when the body is not JSON."""
+    try:
+        body = response.json()
+    except ValueError:
+        return response.reason_phrase
+    return (
+        str(body.get("detail", response.reason_phrase))
+        if isinstance(body, dict)
+        else response.reason_phrase
+    )
+
+
+def _warn(sink: TextIO) -> None:
+    """Tell the caller their calls are not being recorded."""
+    print(
+        "Recording is currently off; run `se trace recording on` to capture calls",
+        file=sink,
+    )
+
+
+def _instant(value: str) -> datetime:
+    """*value* as a UTC instant."""
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed.astimezone(UTC)
+
+
+def _stamp(value: datetime) -> str:
+    """*value* as a UTC timestamp with a `Z` suffix, seconds rounded down."""
+    value = value.astimezone(UTC).replace(microsecond=0)
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _status(row: dict) -> str:
+    """The short status: `ok`, `disc`, or `err` with its code."""
+    if row["status"] == "success":
+        return "ok"
+    if row["status"] == "client_disconnected":
+        return "disc"
+    code = row.get("error_code")
+    return f"err:{code}" if code else "err"
+
+
+def _count(value: object) -> str:
+    """A token count, or `-` where the record has none."""
+    return "-" if value is None else str(value)
+
+
+def _latency(row: dict) -> str:
+    """`duration_ms` and time to first token, where the record has them."""
+    duration = row.get("duration_ms")
+    if duration is None:
+        return "-"
+    started, first = row.get("started_at"), row.get("first_token_at")
+    if not started or not first:
+        return f"{duration}ms"
+    ttft = int((_instant(first) - _instant(started)).total_seconds() * 1000)
+    return f"{duration}ms/{ttft}ms"

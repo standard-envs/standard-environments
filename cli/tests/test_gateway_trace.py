@@ -1,0 +1,431 @@
+"""`se trace`: live gateway-call tracing over the stored SE key."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+
+import httpx
+import pytest
+from test_push import KEY, URL, login, mock_platform  # noqa: F401
+from typer.testing import CliRunner
+
+from ge_cli import _gateway_trace
+from ge_cli.main import app
+
+runner = CliRunner()
+PREFIX = httpx.URL(URL).path
+USER = "dev-contributor"
+SECRET = KEY.split(".", 1)[1]
+
+
+def _record(call_id: str, created_at: str, **over: object) -> dict:
+    """One indexed call record, trimmed to the fields the CLI prints."""
+    row = {
+        "call_id": call_id,
+        "key_kind": "se",
+        "se_key_prefix": "0123456789ab",
+        "saved_key": "anthropic",
+        "session": "sess-1",
+        "model": "claude-sonnet-5-5",
+        "status": "success",
+        "error_code": None,
+        "started_at": created_at,
+        "first_token_at": created_at,
+        "duration_ms": 800,
+        "prompt_tokens": 10,
+        "completion_tokens": 4,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "cost_usd": 0.01,
+        "created_at": created_at,
+    }
+    row.update(over)
+    return row
+
+
+def _page(*rows: dict, cursor: str | None = None) -> httpx.Response:
+    """A records or sessions page holding *rows*."""
+    return httpx.Response(
+        200, json={"items": list(rows), "limit": 50, "next_cursor": cursor}
+    )
+
+
+class _Script:
+    """Answers each request from a list, recording the order they arrived."""
+
+    def __init__(self, answers: list) -> None:
+        """*answers* holds responses or callables of the request."""
+        self.answers = list(answers)
+        self.seen: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Answer *request* with the next scripted response."""
+        self.seen.append(request)
+        answer = self.answers.pop(0)
+        return answer(request) if callable(answer) else answer
+
+
+def _paths(script: _Script) -> list[str]:
+    """The API paths *script* saw, without the bridge prefix."""
+    return [request.url.path.removeprefix(PREFIX) for request in script.seen]
+
+
+def _sse(*frames: str) -> httpx.Response:
+    """One SSE response whose body is *frames* joined."""
+    return httpx.Response(200, text="".join(frames))
+
+
+def test_sse_parser_frames() -> None:
+    """Events dispatch on the blank line, joining multi-line data and skipping
+    comments."""
+    lines: Iterator[str] = iter(
+        [
+            "event: ready",
+            'data: ["gateway_calls:u1"]',
+            "",
+            ": keep-alive",
+            "data: first",
+            "data: second",
+            "",
+            "event: heartbeat",
+            "data: {}",
+            "",
+            "event: resync",
+            "data: {}",
+            "",
+            "data: trailing",
+        ]
+    )
+
+    assert list(_gateway_trace.iter_sse_events(lines)) == [
+        ("ready", '["gateway_calls:u1"]'),
+        ("message", "first\nsecond"),
+        ("heartbeat", "{}"),
+        ("resync", "{}"),
+    ]
+
+
+def test_stream_subscribes_before_snapshot(login, monkeypatch) -> None:  # noqa: F811
+    """The live stream opens and reaches `ready` before the first records read."""
+    order: list[str] = []
+    row = _record("c1", "2026-12-11T00:00:01Z")
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Record which route was hit, and end the stream after one frame."""
+        order.append(request.url.path.removeprefix(PREFIX))
+        if request.url.path.endswith("/live/stream"):
+            return _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n')
+        return _page(row)
+
+    mock_platform(monkeypatch, answer)
+
+    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters(tail=20)))
+
+    assert order[0] == "/live/stream"
+    assert order[0] == "/live/stream" and "/records" not in order[0]
+    assert order.index("/live/stream") < order.index("/settings/gateway-calls/records")
+    assert [line["call_id"] for line in lines] == ["c1"]
+
+
+def test_stream_dedups_the_overlap_window(login, monkeypatch) -> None:  # noqa: F811
+    """A wake refetches from the watermark minus 10s and skips call ids already
+    shown."""
+    first = _record("c1", "2026-12-11T00:00:40Z")
+    second = _record("c2", "2026-12-11T00:00:50Z")
+    script = _Script(
+        [
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+                f'data: ["gateway_calls:{USER}"]\n\n',
+            ),
+            _page(second, first),
+            _page(first, second),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters(tail=20)))
+
+    assert [line["call_id"] for line in lines] == ["c1", "c2"]
+    refetch = script.seen[2]
+    assert refetch.url.params["order"] == "asc"
+    assert refetch.url.params["created_after"] == "2026-12-11T00:00:40Z"
+
+
+def test_stream_pages_until_the_cursor_ends(login, monkeypatch) -> None:  # noqa: F811
+    """A wake follows `next_cursor` until a page names none."""
+    rows = [_record(f"c{i}", f"2026-12-11T00:00:{i:02d}Z") for i in (1, 2)]
+    script = _Script(
+        [
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(rows[1], cursor="page-2"),
+            _page(rows[0]),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters(tail=1)))
+
+    assert [line["call_id"] for line in lines] == ["c1", "c2"]
+    assert script.seen[2].url.params["cursor"] == "page-2"
+
+
+def test_stream_stops_on_401_without_retrying(login, monkeypatch) -> None:  # noqa: F811
+    """A revoked key fails at once: one request, no reconnect."""
+    script = _Script([httpx.Response(401)])
+    mock_platform(monkeypatch, script)
+
+    with pytest.raises(_gateway_trace.TraceRefused, match="401"):
+        list(_gateway_trace.follow(login, _gateway_trace.Filters()))
+
+    assert len(script.seen) == 1
+
+
+def test_stream_backs_off_after_503_then_recovers(login, monkeypatch) -> None:  # noqa: F811
+    """A 503 reconnects once, after the first backoff step, and a later ready resets
+    it."""
+    waits: list[float] = []
+    monkeypatch.setattr(_gateway_trace.time, "sleep", waits.append)
+    row = _record("c1", "2026-12-11T00:00:01Z")
+    script = _Script(
+        [
+            httpx.Response(503),
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(row),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    lines = list(_gateway_trace.follow(login, _gateway_trace.Filters()))
+
+    assert waits == [2.0]
+    assert [line["call_id"] for line in lines] == ["c1"]
+
+
+def test_stream_backs_off_when_the_stream_drops(login, monkeypatch) -> None:  # noqa: F811
+    """A stream that dies before `ready` waits, then doubles the wait on the next
+    drop."""
+
+    def drop(request: httpx.Request) -> httpx.Response:
+        """Close the socket mid-response."""
+        raise httpx.ReadError("reset", request=request)
+
+    waits: list[float] = []
+    monkeypatch.setattr(_gateway_trace.time, "sleep", waits.append)
+    script = _Script([drop, drop, httpx.Response(401)])
+    mock_platform(monkeypatch, script)
+
+    with pytest.raises(_gateway_trace.TraceRefused):
+        list(_gateway_trace.follow(login, _gateway_trace.Filters()))
+
+    assert waits == [2.0, 4.0]
+
+
+def test_this_key_sends_the_prefix_and_never_the_secret(login, monkeypatch) -> None:  # noqa: F811
+    """`--this-key` filters on the 12 hex chars and neither request nor output holds
+    the secret."""
+    script = _Script(
+        [
+            httpx.Response(200, json={"record": True}),
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    result = runner.invoke(app, ["trace", "live", "--this-key"])
+
+    assert result.exit_code == 0, result.output
+    records = next(r for r in script.seen if r.url.path.endswith("/records"))
+    assert records.url.params["se_key_prefix"] == "0123456789ab"
+    assert SECRET not in str(records.url)
+    assert SECRET not in result.output
+    assert KEY not in result.output
+
+
+def test_live_warns_when_recording_is_off(login, monkeypatch) -> None:  # noqa: F811
+    """A caller whose recording switch is off hears so before the stream."""
+    script = _Script(
+        [
+            httpx.Response(200, json={"record": False}),
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    result = runner.invoke(app, ["trace", "live"])
+
+    assert result.exit_code == 0, result.output
+    assert "se trace recording on" in result.stderr
+
+
+def test_live_json_prints_one_object_per_call(login, monkeypatch) -> None:  # noqa: F811
+    """`--json` writes NDJSON holding the call id and nothing of the key."""
+    row = _record("c1", "2026-12-11T00:00:01Z")
+    script = _Script(
+        [
+            httpx.Response(200, json={"record": True}),
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(row),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    result = runner.invoke(app, ["trace", "live", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["call_id"] == "c1"
+
+
+def test_ls_sends_filters_and_pages(login, monkeypatch) -> None:  # noqa: F811
+    """`se trace ls` carries every filter and follows the cursor."""
+    rows = [
+        _record("c1", "2026-12-11T00:00:02Z"),
+        _record("c2", "2026-12-11T00:00:01Z"),
+    ]
+    script = _Script([_page(rows[0], cursor="next"), _page(rows[1])])
+    mock_platform(monkeypatch, script)
+
+    result = runner.invoke(
+        app,
+        [
+            "trace",
+            "ls",
+            "--key-kind",
+            "se",
+            "--session",
+            "sess-1",
+            "--saved-key",
+            "anthropic",
+            "--model",
+            "sonnet",
+            "--status",
+            "success",
+            "--since",
+            "15m",
+            "--limit",
+            "1",
+            "--json",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert [json.loads(line)["call_id"] for line in result.stdout.splitlines()] == [
+        "c1",
+        "c2",
+    ]
+    first = script.seen[0].url.params
+    assert first["key_kind"] == "se"
+    assert first["session"] == "sess-1"
+    assert first["saved_key"] == "anthropic"
+    assert first["model"] == "sonnet"
+    assert first["status"] == "success"
+    assert first["limit"] == "1"
+    assert "started_after" in first
+    assert script.seen[1].url.params["cursor"] == "next"
+
+
+def test_sessions_lists_groups(login, monkeypatch) -> None:  # noqa: F811
+    """`se trace sessions` reads the sessions route and prints each group's count."""
+    script = _Script(
+        [
+            httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "se_key_prefix": "0123456789ab",
+                            "session": "sess-1",
+                            "call_count": 3,
+                            "cost_usd": 0.5,
+                            "started_at": "2026-12-11T00:00:00Z",
+                            "ended_at": "2026-12-11T00:05:00Z",
+                            "last_created_at": "2026-12-11T00:05:00Z",
+                        }
+                    ],
+                    "limit": 50,
+                    "next_cursor": None,
+                },
+            )
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    result = runner.invoke(app, ["trace", "sessions", "--key-prefix", "0123456789ab"])
+
+    assert result.exit_code == 0, result.output
+    assert "sess-1" in result.stdout
+    assert "3" in result.stdout
+    assert script.seen[0].url.params["se_key_prefix"] == "0123456789ab"
+
+
+def test_recording_reads_and_sets(login, monkeypatch) -> None:  # noqa: F811
+    """`recording` reads the switch, and `on`/`off` write it."""
+    script = _Script(
+        [
+            httpx.Response(200, json={"record": True}),
+            httpx.Response(200, json={"record": False}),
+            httpx.Response(200, json={"record": True}),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    status = runner.invoke(app, ["trace", "recording"])
+    off = runner.invoke(app, ["trace", "recording", "off"])
+    on = runner.invoke(app, ["trace", "recording", "on"])
+
+    assert status.exit_code == off.exit_code == on.exit_code == 0
+    assert "on" in status.stdout
+    assert "off" in off.stdout
+    assert [request.method for request in script.seen] == ["GET", "PUT", "PUT"]
+    assert json.loads(script.seen[1].content) == {"record": False}
+    assert json.loads(script.seen[2].content) == {"record": True}
+
+
+def test_delete_status_reads_without_posting(login, monkeypatch) -> None:  # noqa: F811
+    """`delete --status` reads the deletion and never requests one."""
+    script = _Script([httpx.Response(200, json={"requested": False, "pending": False})])
+    mock_platform(monkeypatch, script)
+
+    result = runner.invoke(app, ["trace", "delete", "--status"])
+
+    assert result.exit_code == 0, result.output
+    assert "not requested" in result.stdout
+    assert script.seen[0].method == "GET"
+
+
+def test_delete_requires_yes_when_not_interactive(login, monkeypatch) -> None:  # noqa: F811
+    """Without `--yes` and without a terminal, deletion is refused and nothing is
+    posted."""
+    script = _Script([])
+    mock_platform(monkeypatch, script)
+
+    result = runner.invoke(app, ["trace", "delete"])
+
+    assert result.exit_code == 1
+    assert script.seen == []
+
+
+def test_delete_yes_posts(login, monkeypatch) -> None:  # noqa: F811
+    """`--yes` requests deletion and reports it pending."""
+    script = _Script([httpx.Response(200, json={"requested": True, "pending": True})])
+    mock_platform(monkeypatch, script)
+
+    result = runner.invoke(app, ["trace", "delete", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert "pending" in result.stdout
+    assert script.seen[0].method == "POST"
+
+
+def test_parse_se_key_prefix() -> None:
+    """The prefix is the 12 hex chars, and anything else parses to nothing."""
+    assert _gateway_trace.parse_se_key_prefix(KEY) == "0123456789ab"
+    assert (
+        _gateway_trace.parse_se_key_prefix("ge-sk-ABCDEF012345.secret")
+        == "abcdef012345"
+    )
+    assert _gateway_trace.parse_se_key_prefix("sk-other") is None
+    assert _gateway_trace.parse_se_key_prefix("ge-sk-short.secret") is None
