@@ -440,6 +440,38 @@ def test_a_failed_overlap_page_keeps_the_seen_set_empty(login, monkeypatch) -> N
     assert len(records) == 2
 
 
+def test_a_retry_keeps_the_first_date_anchor(login, monkeypatch) -> None:  # noqa: F811
+    """A later ready keeps the first Date, so its later header does not move it."""
+    later = _record("c2", "2026-12-11T00:00:35Z")
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
+    script = _Script(
+        [
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+                headers={"date": "Fri, 11 Dec 2026 00:00:40 GMT"},
+            ),
+            httpx.Response(503),
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
+                headers={"date": "Fri, 11 Dec 2026 00:01:40 GMT"},
+            ),
+            _page(),
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(later),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=0))
+    lines = [next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert [line["call_id"] for line in lines] == ["c2"]
+    assert script.seen[3].url.params["created_after"] == "2026-12-11T00:00:30Z"
+
+
 def test_an_empty_zero_tail_without_a_date_sends_no_bound(login, monkeypatch) -> None:  # noqa: F811
     """`--tail 0` with no Date header leaves the next wake unbounded."""
     later = _record("c2", "2026-12-11T00:01:30Z")
@@ -1055,6 +1087,28 @@ def test_a_non_json_body_exits_2(login, monkeypatch) -> None:  # noqa: F811
     assert result.exit_code == 2
     assert "not JSON" in result.stderr
     assert "Traceback" not in result.stderr + result.stdout
+
+
+def test_a_wrong_shape_exits_2(login, monkeypatch) -> None:  # noqa: F811
+    """A 200 whose JSON lacks the expected fields is a refusal, with no traceback."""
+    script = _Script(
+        [
+            httpx.Response(200, json={}),
+            httpx.Response(200, json={"record": "false"}),
+            httpx.Response(200, json=[]),
+            httpx.Response(200, json={"items": {}}),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    recording = runner.invoke(app, ["trace", "recording"])
+    string_record = runner.invoke(app, ["trace", "recording"])
+    deletion = runner.invoke(app, ["trace", "delete", "--status"])
+    page = runner.invoke(app, ["trace", "ls"])
+
+    for result in (recording, string_record, deletion, page):
+        assert result.exit_code == 2, result.output
+        assert "Traceback" not in result.stderr + result.stdout
 
 
 def test_delete_status_reads_without_posting(login, monkeypatch) -> None:  # noqa: F811

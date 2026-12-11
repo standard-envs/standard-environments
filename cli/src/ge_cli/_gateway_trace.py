@@ -151,31 +151,33 @@ class _Window:
 
 def recording_status(login: Login, client: httpx.Client) -> bool:
     """Whether the caller is keeping gateway call records."""
-    return bool(_get(login, client, "/settings/gateway-calls")["record"])
+    return _record_flag(_get(login, client, "/settings/gateway-calls"))
 
 
 def set_recording(login: Login, client: httpx.Client, enabled: bool) -> bool:
     """Set the caller's recording switch and return the value kept."""
     body = _send(login, client, "PUT", "/settings/gateway-calls", {"record": enabled})
-    return bool(body["record"])
+    return _record_flag(body)
 
 
 def deletion_status(login: Login, client: httpx.Client) -> dict:
     """The caller's deletion request: `requested` and `pending`."""
-    return _get(login, client, "/settings/gateway-calls/deletion")
+    return _deletion(_get(login, client, "/settings/gateway-calls/deletion"))
 
 
 def request_deletion(login: Login, client: httpx.Client) -> dict:
     """Ask for the caller's saved call records to be deleted."""
-    return _send(login, client, "POST", "/settings/gateway-calls/deletion", None)
+    return _deletion(
+        _send(login, client, "POST", "/settings/gateway-calls/deletion", None)
+    )
 
 
 def fetch_records(
     login: Login, client: httpx.Client, filters: Filters, **extra: str
 ) -> dict:
     """One page of the caller's indexed call records."""
-    return _get(
-        login, client, "/settings/gateway-calls/records", filters.params(**extra)
+    return _page(
+        _get(login, client, "/settings/gateway-calls/records", filters.params(**extra))
     )
 
 
@@ -199,7 +201,7 @@ def fetch_sessions(
         }.items()
         if value is not None
     }
-    return _get(login, client, "/settings/gateway-calls/sessions", params)
+    return _page(_get(login, client, "/settings/gateway-calls/sessions", params))
 
 
 def page_records(login: Login, client: httpx.Client, filters: Filters) -> dict:
@@ -367,7 +369,8 @@ def _snapshot(
     """The first window: the newest `--tail` rows, shown oldest first."""
     # The records route refuses limit below 1, so a zero tail starts from Date.
     if filters.tail == 0 and filters.limit is None:
-        window.watermark = _http_date(response)
+        if window.watermark is None:
+            window.watermark = _http_date(response)
         if window.watermark is not None:
             _remember(login, client, filters, window, window.watermark)
         window.snapshotted = True
@@ -507,6 +510,31 @@ def _json(response: httpx.Response) -> Any:
         return response.json()
     except ValueError as exc:
         raise TraceRefused("the platform sent a response that is not JSON") from exc
+
+
+def _record_flag(body: Any) -> bool:
+    """The recording switch, refused unless it is a bool."""
+    if not isinstance(body, dict) or not isinstance(body.get("record"), bool):
+        raise TraceRefused("the platform sent a recording response of the wrong shape")
+    return body["record"]
+
+
+def _deletion(body: Any) -> dict:
+    """A deletion body, refused unless both flags are bools."""
+    if (
+        not isinstance(body, dict)
+        or not isinstance(body.get("requested"), bool)
+        or not isinstance(body.get("pending"), bool)
+    ):
+        raise TraceRefused("the platform sent a deletion response of the wrong shape")
+    return body
+
+
+def _page(body: Any) -> dict:
+    """A records or sessions page, refused unless `items` is a list."""
+    if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+        raise TraceRefused("the platform sent a page of the wrong shape")
+    return body
 
 
 def _http_date(response: httpx.Response) -> datetime | None:
