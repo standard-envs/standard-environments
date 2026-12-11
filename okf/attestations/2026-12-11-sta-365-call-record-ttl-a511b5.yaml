@@ -1,0 +1,14 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-365-call-record-ttl"
+  at: "2026-12-11T04:16:12.320695Z"
+  kind: reread
+  status: pass
+  method: "Read the call-records bucket and retention paragraphs against call_records.tf, call_record_config.py, settings.py and the retention reads at batch_events.py:319, service.py:9042, main.py:698; the rest of the note was not read."
+  details: "Retention is one value in ge_worker/call_record_retention.json, read by the worker and the bucket's lifecycle Delete rule; no environment variable sets it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-365-call-record-ttl"
+  at: "2026-12-11T04:16:13.679379Z"
+  kind: reread
+  status: pass
+  method: "Read the call-record consumer paragraph against batch_events.py:312-330 and call_record_config.py; the rest of the runbook was not read."
+  details: "The retention cutoff names its source file, which the bucket's lifecycle rule also reads."
