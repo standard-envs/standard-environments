@@ -43,7 +43,7 @@ export function rawTitle(
   return personOf(org, people) ? `${org}/${name}` : undefined;
 }
 
-/** When the whole label is selected, copy the raw org/name instead, since `se push` takes that. */
+/** When the whole label is selected, copy the raw org/name used to identify the task. */
 function copyRaw(event: ClipboardEvent<HTMLElement>, raw: string) {
   const selected = window.getSelection()?.toString().trim();
   if (selected && selected === event.currentTarget.textContent?.trim()) {

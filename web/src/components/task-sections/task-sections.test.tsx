@@ -238,25 +238,19 @@ describe("TaskEnvironment", () => {
     expect(screen.getByText("sheets, gmail")).toBeInTheDocument();
   });
 
-  it("reads the bundle URL only when the download is pressed", async () => {
-    const bundle = vi.spyOn(datasetApi, "fetchTaskBundleUrl").mockResolvedValue("https://storage.invalid/bundle.tar.gz");
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
-    const followed = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  it("downloads the task archive through the authenticated bridge", () => {
     show(<TaskEnvironment task={task()} />);
 
-    expect(bundle).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "Download task bundle" }));
-    expect(bundle).toHaveBeenCalledWith(TASK_ID);
-    // A link, not a popup: window.open after the await can be blocked once the click's activation lapses.
-    expect(open).not.toHaveBeenCalled();
-    expect((followed.mock.contexts[0] as HTMLAnchorElement).href).toBe("https://storage.invalid/bundle.tar.gz");
+    expect(screen.getByRole("link", { name: "Download task bundle" })).toHaveAttribute(
+      "href", `/api/ge/tasks/${TASK_ID}/archive`,
+    );
   });
 
   it("offers no download for a task indexed with no archive", () => {
     show(<TaskEnvironment task={task({ archiveDigest: null })} />);
 
     expect(screen.getByText("Not stored")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Download task bundle" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Download task bundle" })).toBeNull();
   });
 });
 

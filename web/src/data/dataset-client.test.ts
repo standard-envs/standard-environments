@@ -20,7 +20,7 @@ import {
   fetchDatasets,
   fetchBenchmarkTaxonomyFacets,
   fetchTaxonomyFacets,
-  fetchTaskBundleUrl,
+  taskArchiveUrl,
   fetchTaskManifest,
   fetchTaskFile,
   fetchTaskRuns,
@@ -1313,20 +1313,10 @@ describe("fetchTaskFile", () => {
   });
 });
 
-describe("fetchTaskBundleUrl", () => {
-  it("reads a fresh presigned bundle URL from the task detail with a GET", async () => {
-    const fetch = vi.fn().mockResolvedValue(json({ ...taskWire(), bundle_url: "https://gcs/bundle" }));
-    vi.stubGlobal("fetch", fetch);
-
-    expect(await fetchTaskBundleUrl(TASK_ID)).toBe("https://gcs/bundle");
-    expect(String(fetch.mock.calls[0]?.[0])).toContain(`/tasks/${TASK_ID}`);
-    expect(fetch.mock.calls.every((call) => call[1]?.method === "GET")).toBe(true);
-  });
-
-  it("says null when the task has no stored bundle", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ ...taskWire(), bundle_url: null })));
-
-    expect(await fetchTaskBundleUrl(TASK_ID)).toBeNull();
+describe("taskArchiveUrl", () => {
+  it("builds an authenticated archive URL and encodes the task id", () => {
+    expect(taskArchiveUrl(TASK_ID)).toBe(`/api/ge/tasks/${TASK_ID}/archive`);
+    expect(taskArchiveUrl("a/b ?")).toBe("/api/ge/tasks/a%2Fb%20%3F/archive");
   });
 });
 

@@ -27,7 +27,7 @@ import { Button } from "@/components/ui/button";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import type { GateCheck, QualityCheckCriterion, Task } from "@/contracts";
 import { fetchJob } from "@/data/client";
-import { fetchTaskBundleUrl, type TaskRun, type TaskRuns } from "@/data/dataset-client";
+import { taskArchiveUrl, type TaskRun, type TaskRuns } from "@/data/dataset-client";
 import { queryKeys, useTaskFile, useTaskManifest, useTaskRuns } from "@/data/hooks";
 import { passes } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
@@ -112,37 +112,10 @@ export function TaskEnvironment({ task }: { task: Task }) {
             </Accordion.Item>
           </Accordion>
 
-          <Surface className={styles.bundleStrip} variant="tertiary"><Archive size={17} /><div><small>Task bundle</small><strong>{task.archiveDigest ? "Stored" : "Not stored"}</strong></div>{task.archiveDigest ? <BundleDownload taskId={task.id} label="Download task bundle"><Download size={16} /></BundleDownload> : null}</Surface>
+          <Surface className={styles.bundleStrip} variant="tertiary"><Archive size={17} /><div><small>Task bundle</small><strong>{task.archiveDigest ? "Stored" : "Not stored"}</strong></div>{task.archiveDigest ? <a href={taskArchiveUrl(task.id)} aria-label="Download task bundle"><Download size={16} /></a> : null}</Surface>
         </aside>
       </div>
     </div>
-  );
-}
-
-/** A download that asks for a fresh presigned bundle URL only when pressed. */
-function BundleDownload({ taskId, label, children }: { taskId: string; label: string; children: React.ReactNode }) {
-  const [state, setState] = useState<"idle" | "loading" | "absent" | "failed">("idle");
-  /** Read a fresh presigned URL and follow it, or say why there is none. */
-  const download = async () => {
-    setState("loading");
-    try {
-      const url = await fetchTaskBundleUrl(taskId);
-      if (!url) return setState("absent");
-      // A followed link, not window.open: a popup after the await is blocked once the click's activation lapses.
-      const link = document.createElement("a");
-      link.href = url;
-      link.rel = "noopener";
-      link.click();
-      setState("idle");
-    } catch {
-      setState("failed");
-    }
-  };
-  const title = state === "absent" ? "The bundle is not stored" : state === "failed" ? "The bundle link could not be read" : undefined;
-  return (
-    <button type="button" aria-label={label} title={title} disabled={state === "loading"} onClick={() => void download()}>
-      {children}
-    </button>
   );
 }
 
