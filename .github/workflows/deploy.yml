@@ -633,9 +633,14 @@ jobs:
   # The LiteLLM gateway's mounted files (config, header filter, callbacks) and the revision
   # that mounts them, applied when infra/litellm/ changed since the last apply.
   gateway:
-    needs: pending
+    # After build, so a release whose build failed (an unbuilt commit) applies nothing;
+    # an infra-only release skips build and still applies (ADR-0028).
+    needs: [pending, build]
     # A rollback re-releases images only; the gateway is applied only from releases.
-    if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
+    if: >-
+      !cancelled() && needs.pending.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
     # An older release's job can replace a newer one waiting here; a new release of the
     # newer commit then applies it.
     concurrency:
@@ -795,9 +800,13 @@ jobs:
   # Each root infra/terraform-roots.toml gives this job, in order: plan it whole, check the saved
   # plan (terraform_roots.py check-plan), apply it if not empty, and fail red if a fresh plan differs.
   terraform:
-    needs: pending
+    # After build, as gateway is: a failed build applies no root; a skipped one still does.
+    needs: [pending, build]
     # A rollback re-releases images only; Terraform is applied only from releases.
-    if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
+    if: >-
+      !cancelled() && needs.pending.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
     concurrency:
       group: terraform-apply
       cancel-in-progress: false

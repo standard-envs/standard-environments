@@ -75,8 +75,9 @@ chooses a batch.
    (`workflow_run.event == 'release'`), replacing the narrowing `branches: [main]` gave.
 5. **Nothing checks that the commit was built.** A release of a commit whose `build` job
    did not succeed fails in Deploy's `build` job, which cannot find that commit's egress
-   sidecar. Deploy's `terraform` and `gateway` jobs need only `pending`, so they apply
-   that commit's infrastructure regardless. No new gate is added; name only a built commit.
+   sidecar. Deploy's `terraform` and `gateway` jobs now need `build` and run only when it
+   succeeded or skipped, so that failure applies no infrastructure; this reorders jobs
+   and adds no gate. Migrate may still have applied the commit's migrations first.
 6. **Hand deploys and rollbacks are unchanged.** `gh workflow run migrate-database.yml`
    still decides and deploys `main`'s tip, and a rollback is still
    `gh workflow run deploy.yml -f release=<sha>`. `DEPLOY_PAUSED` stops a release's

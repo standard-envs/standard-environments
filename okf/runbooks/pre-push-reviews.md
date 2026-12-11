@@ -787,7 +787,7 @@ guard. Standalone current Make invocations still execute the guard; only that
 gate invocation reuses its completion path.
 
 `contracts-terraform` first runs the pushed tree's own `scripts/terraform_roots.py check`, the
-check Deploy's `terraform` job runs after the merge ([main VM runbook](main-vm.md)), so a
+check Deploy's `terraform` job runs on a release ([main VM runbook](main-vm.md)), so a
 problem it finds, such as a file read the selection below cannot follow, fails the push instead
 of Deploy; Deploy still runs it too. The tree's own script, called by relative path, judges
 each tree by that tree's rules, never by a newer Makefile's. The target

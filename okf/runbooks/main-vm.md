@@ -365,7 +365,7 @@ The `infra/cloud-sql-backups` root (STA-359) is exempt from Deploy: Dave
 owns the independent project and state backend and must review and apply
 its plan separately. Its tests use a mock provider; no deploy job plans it.
 
-On every release (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `terraform` job:
+On every release (not a rollback, not while `DEPLOY_PAUSED` is `true`, and not when Deploy's `build` job failed) the `terraform` job:
 
 - fails red when `scripts/terraform_roots.py check` finds a directory of `.tf` files under
   `infra/` that the registry names neither as a root nor as a module, an entry whose path holds
@@ -702,8 +702,9 @@ gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes
 
 A release of a commit that was not built fails in Deploy's `build` job, whose egress
 sidecar lookup (`sha-<commit>`) finds nothing, possibly after Migrate applied that commit's
-migrations, and Deploy's `terraform` and `gateway` jobs, which need only `pending`, apply its
-infrastructure regardless. Release the newest built commit instead. Only a
+migrations. Deploy's `terraform` and `gateway` jobs run after `build` and only when it
+succeeded or skipped (an infra-only release skips it), so a failed build applies no
+infrastructure. Release the newest built commit instead. Only a
 commit whose tree holds `release.yml` can be released, and a prerelease ships like any other.
 
 To deploy `main` by hand, run

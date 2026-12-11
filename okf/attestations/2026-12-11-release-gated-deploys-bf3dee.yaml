@@ -157,3 +157,31 @@
   status: pass
   method: "Review round 4: re-read ADR-0028 decisions 4-5 and consequences, main-vm.md's release paragraphs, the migrations runbook's healer and refusal sentences, and platform-gateway-cloud-run.md lines 84 and 112-118, against migrate-database.yml (guard now before Open the Deployment; pending requires workflow_run.event == 'release') and deploy.yml (terraform and gateway need only pending). Not reread elsewhere."
   details: "A refused release records no failed migration run; Migrate starts only from a release-event Release run; an unbuilt or off-main commit's terraform and gateway jobs still apply its infrastructure; a displaced gateway apply is applied by a new release."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:37:07.980552Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0028 decision 5, main-vm.md's terraform-job conditions (line 368) and unbuilt-release paragraph, platform-gateway-cloud-run.md's run conditions (line 121-122), and pre-push-reviews.md line 773, against deploy.yml's terraform and gateway jobs (needs [pending, build]; run when build succeeded or skipped). Not reread elsewhere."
+  details: "Deploy's terraform and gateway jobs wait for build and apply nothing when it failed; an infra-only release skips build and still applies."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:37:07.980552Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0028 decision 5, main-vm.md's terraform-job conditions (line 368) and unbuilt-release paragraph, platform-gateway-cloud-run.md's run conditions (line 121-122), and pre-push-reviews.md line 773, against deploy.yml's terraform and gateway jobs (needs [pending, build]; run when build succeeded or skipped). Not reread elsewhere."
+  details: "Deploy's terraform and gateway jobs wait for build and apply nothing when it failed; an infra-only release skips build and still applies."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:37:07.980552Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0028 decision 5, main-vm.md's terraform-job conditions (line 368) and unbuilt-release paragraph, platform-gateway-cloud-run.md's run conditions (line 121-122), and pre-push-reviews.md line 773, against deploy.yml's terraform and gateway jobs (needs [pending, build]; run when build succeeded or skipped). Not reread elsewhere."
+  details: "Deploy's terraform and gateway jobs wait for build and apply nothing when it failed; an infra-only release skips build and still applies."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:37:07.980552Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0028 decision 5, main-vm.md's terraform-job conditions (line 368) and unbuilt-release paragraph, platform-gateway-cloud-run.md's run conditions (line 121-122), and pre-push-reviews.md line 773, against deploy.yml's terraform and gateway jobs (needs [pending, build]; run when build succeeded or skipped). Not reread elsewhere."
+  details: "Deploy's terraform and gateway jobs wait for build and apply nothing when it failed; an infra-only release skips build and still applies."

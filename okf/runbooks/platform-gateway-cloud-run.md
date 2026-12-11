@@ -121,7 +121,7 @@ waiting in `gateway-apply`, nothing retries it: a new release of the newer commi
 (ADR-0028, `okf/runbooks/main-vm.md`). The job holds only
 `contents: read` and `deployments: write` (no OIDC grant, since beast's own gcloud login
 applies), and only its three Deployment steps get the GitHub token. It does not run on a rollback
-dispatch or while `DEPLOY_PAUSED` is set. The catalog-sync jobs, the call-records bucket,
+dispatch, while `DEPLOY_PAUSED` is set, or when Deploy's `build` job failed (ADR-0028). The catalog-sync jobs, the call-records bucket,
 Pub/Sub and IAM are outside the target. After the targeted apply, and also when the guard
 found nothing to apply, the job plans the whole root again with
 `scripts/terraform_apply_root.sh --check`, as the `terraform` job checks its roots: a
