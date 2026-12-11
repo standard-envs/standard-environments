@@ -40,10 +40,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Owner's call (PR 3861): after only this hosted checkout of the workflow's main
-      # commit (the retry helper and deploy_decide.py, with full history), so an off-main
-      # or unbuilt release migrates nothing, and Deploy, which needs this run's success,
-      # never reaches beast.
+      # Runs right after naming the commit and this hosted checkout of the workflow's main
+      # commit (the retry helper and deploy_decide.py, with full history), before any
+      # self-hosted checkout, so an off-main or unbuilt release migrates nothing, and
+      # Deploy, which needs this run's success, never reaches beast.
       - name: Refuse a release of a commit off main or without a built image
         if: github.event_name == 'workflow_run'
         env:

@@ -307,7 +307,7 @@ def test_a_rollback_runs_while_releases_are_paused() -> None:
 
 
 def test_a_release_migrates_and_deploys_its_tag_commit() -> None:
-    """#532 review: each run's own head_sha is main's tip when it starts; the release's
+    """Each run's own head_sha is main's tip when it starts; the release's
     tag commit rides Release's and Migrate's run names down to Deploy (ADR-0028)."""
     build = _workflow(WORKFLOWS / "build-images.yml")
     release = _workflow(WORKFLOWS / "release.yml")
@@ -404,7 +404,7 @@ def test_a_release_whose_tag_sits_on_its_target_passes() -> None:
 
 
 def test_a_tag_that_already_existed_at_another_commit_is_refused() -> None:
-    """PR 3861: `--target B` with a tag someone made at A first releases A; Release
+    """`--target B` with a tag someone made at A first releases A; Release
     fails, so Migrate and Deploy never ship A."""
     done = _release_check("b" * 40, "a" * 40)
     assert done.returncode == 1

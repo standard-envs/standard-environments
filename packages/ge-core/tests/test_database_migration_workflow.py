@@ -33,7 +33,7 @@ def test_automatic_migration_requires_a_successful_release_run() -> None:
 
 def test_migration_runs_on_owner_dispatch_or_after_a_release() -> None:
     """ADR-0028: a published release migrates, not a merge, unless releases are paused;
-    `pending` starts the gated migrate job only for an unapplied migration (PR 426)."""
+    `pending` starts the gated migrate job only for an unapplied migration."""
     config = workflow()
     # No branch filter: a release run's head_branch is its tag, never main.
     assert config["on"] == {
@@ -566,7 +566,7 @@ def _preflight(
 
 
 def test_the_release_preflight_runs_first_and_only_for_releases() -> None:
-    """PR 3861: the preflight follows naming the commit and the hosted checkout of the
+    """The preflight follows naming the commit and the hosted checkout of the
     workflow's own commit, with full history, that carries the retry helper and
     deploy_decide.py, and precedes every other step, so a refusal stops Migrate (and
     Deploy after it) before beast or the database."""
@@ -598,7 +598,7 @@ def test_the_release_preflight_runs_first_and_only_for_releases() -> None:
 def test_the_release_preflight_refuses_an_off_main_or_unbuilt_commit(
     tmp_path: Path, answers: dict[str, str], refusal: str
 ) -> None:
-    """PR 3861: an off-main tag, or a commit with no successful Build images run or
+    """An off-main tag, or a commit with no successful Build images run or
     whose build job failed, is refused whether or not it carries a migration."""
     done = _preflight(tmp_path, **answers)
 
@@ -637,7 +637,7 @@ def test_the_release_preflight_admits_a_built_main_commit(
 def test_the_release_preflight_admits_an_infra_only_release_whose_build_skipped(
     tmp_path: Path, release_repo: dict[str, str]
 ) -> None:
-    """PR 3861: Build skips its build job when deploy_decide.py finds nothing the images
+    """Build skips its build job when deploy_decide.py finds nothing the images
     carry changed since the last release; for an infra-only range that skip stands, so
     Deploy's terraform and gateway jobs can ship it."""
     done = _preflight(
@@ -657,7 +657,7 @@ def test_the_release_preflight_admits_an_infra_only_release_whose_build_skipped(
 def test_the_release_preflight_refuses_a_skipped_build_while_images_were_needed(
     tmp_path: Path, release_repo: dict[str, str]
 ) -> None:
-    """PR 3861: a build job skipped although the range changes what the images carry
+    """A build job skipped although the range changes what the images carry
     (a superseded run, say) leaves no image for the commit, so it is refused."""
     done = _preflight(
         tmp_path,
