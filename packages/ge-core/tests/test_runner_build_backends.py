@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from test_build_batch_runner_image_script import _load, _repo
 
-from ge_core.harbor.pin import HarborPin
+from ge_cli_core.harbor.pin import HarborPin
 from scripts.repo_scans import scanned_files
 
 #: The backend pins the toolchain test reads (grammar: `scripts/repo_scans.py`).

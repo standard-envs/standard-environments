@@ -29,8 +29,8 @@ import httpx
 import litellm
 import pytest
 
-from ge_core.harbor import pin as pin_module
-from ge_core.harbor.pin import (
+from ge_cli_core.harbor import pin as pin_module
+from ge_cli_core.harbor.pin import (
     HarborPin,
     PinUnreadable,
     harbor_pin,

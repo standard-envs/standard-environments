@@ -45,7 +45,7 @@ covers:
   - "web/src/lib/harness-routing.ts"
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
-  - "packages/ge-core/src/ge_core/harbor/pin.py"
+  - "packages/ge-cli-core/src/ge_cli_core/harbor/pin.py"
   - "packages/ge-core/src/ge_core/models/agent_roster.py"
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/model_catalogs.py"
@@ -722,7 +722,7 @@ GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `3a3160a2`
 - Harbor stopped treating `..._TOKENS` names as secrets (#2925). Runs recorded
   earlier store aider's `AIDER_MAX_CHAT_HISTORY_TOKENS` as `****`, so
   `evaluation_config` accepts either rule's redaction of the value the row sends.
-- `HARBOR_PINNED_VERSION` lives in `ge_core/harbor/pin.py` and is read by the
+- `HARBOR_PINNED_VERSION` lives in `ge_cli_core/harbor/pin.py` and is read by the
   provider table, the scaffold's `harbor_version` stamp and the quality checks. It
   sits there because the worker's Temporal workflow sandbox imports the scaffold and
   refuses the provider table's module-load `Path.resolve`.

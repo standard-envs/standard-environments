@@ -24,9 +24,9 @@ from ge_cli import _gate, _harbor
 from ge_cli import main as main_module
 from ge_cli._gate import LocalGate, RungResult
 from ge_cli.main import app
-from ge_core.harbor import pin as pin_module
+from ge_cli_core.harbor import pin as pin_module
+from ge_cli_core.harbor.pin import PinUnreadable
 from ge_core.harbor.errors import classify_exception
-from ge_core.harbor.pin import PinUnreadable
 from ge_core.models.task import GateError, GateOutcome, GateRung
 
 runner = CliRunner()
@@ -938,7 +938,7 @@ def test_the_pin_is_read_from_ge_cores_own_metadata():
     """
     import re
 
-    from ge_core.harbor.pin import harbor_pin
+    from ge_cli_core.harbor.pin import harbor_pin
 
     pin = harbor_pin()
     declared = (
@@ -977,7 +977,7 @@ def test_doctor_fails_when_the_installed_harbor_is_not_the_pinned_one(monkeypatc
     Our `tasks.digest` reimplements Harbor's content-digest algorithm (002), so
     an unpinned Harbor stops trials resolving to tasks with no error anywhere.
     """
-    from ge_core.harbor.pin import HarborPin
+    from ge_cli_core.harbor.pin import HarborPin
 
     # A *version* pin, because a version comparison is what this test is about;
     # under a git pin the printed version says nothing (a fork prints its base).
@@ -1000,7 +1000,7 @@ def test_doctor_catches_a_matching_version_over_the_wrong_commit(monkeypatch, tm
     Every version comparison said "matches" -- a fork's `--version` prints its
     upstream base, so the version could never have caught it.
     """
-    from ge_core.harbor.pin import HarborPin
+    from ge_cli_core.harbor.pin import HarborPin
 
     sha = "a" * 40
     binary = tmp_path / "harbor"
@@ -1033,7 +1033,7 @@ def test_doctor_reports_every_disagreement_not_just_the_first(monkeypatch, tmp_p
     Returning on the first mismatch sends someone to fix half the problem and
     re-run. All three installations are checked before anything is reported.
     """
-    from ge_core.harbor.pin import HarborPin
+    from ge_cli_core.harbor.pin import HarborPin
 
     sha = "c" * 40
     binary = tmp_path / "harbor"
@@ -1065,7 +1065,7 @@ def test_doctor_reports_every_disagreement_not_just_the_first(monkeypatch, tmp_p
 
 
 def test_doctor_passes_when_the_path_binary_is_the_pinned_commit(monkeypatch, tmp_path):
-    from ge_core.harbor.pin import HarborPin
+    from ge_cli_core.harbor.pin import HarborPin
 
     sha = "b" * 40
     binary = tmp_path / "harbor"
@@ -1091,7 +1091,7 @@ def test_harbor_commit_of_reads_the_binarys_own_interpreter(tmp_path):
     """A console script's shebang names the environment it runs in."""
     import sys
 
-    from ge_core.harbor.pin import harbor_pin
+    from ge_cli_core.harbor.pin import harbor_pin
 
     script = tmp_path / "harbor"
     script.write_text(f"#!{sys.executable}\n")
@@ -1126,7 +1126,7 @@ if {block_ge_core!r}:
         read_text={{"direct_url.json": vcs}}.get
     )
 else:
-    import ge_core.harbor.pin as pin
+    import ge_cli_core.harbor.pin as pin
     record = Path({record!r}).read_text()
     pin.distribution = lambda _name: SimpleNamespace(
         read_text={{"direct_url.json": record}}.get
@@ -1141,7 +1141,7 @@ def _wheel_installed_interpreter(tmp_path, monkeypatch, *, block_ge_core=False):
     import hashlib
     import sys
 
-    from ge_core.harbor.pin import HarborPin, write_wheel_manifest
+    from ge_cli_core.harbor.pin import HarborPin, write_wheel_manifest
 
     wheel = tmp_path / "stage" / "harbor-0.22.0-py3-none-any.whl"
     wheel.parent.mkdir()

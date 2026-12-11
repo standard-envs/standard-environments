@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.credential_channel import (
+from ge_cli_core.credential_channel import (
     RoleCredentialChannel,
     read_role_credential_channel,
 )

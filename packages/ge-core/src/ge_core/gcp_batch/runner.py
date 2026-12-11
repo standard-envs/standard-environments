@@ -30,6 +30,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 
+from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_core.adapters.local_runner import LocalHarborRunner, _runner_state_event
 from ge_core.bundle import bundle_path, materialise_bundle, skill_reference_parts
 from ge_core.filesystem_events import _AsyncTreeChanges
@@ -61,7 +62,6 @@ from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.harbor.local_image_staging import validate_digest_aliases
-from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
     launch_intent_remaining,

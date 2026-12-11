@@ -25,10 +25,10 @@ from ge_api.db.tables import (
 from ge_api.services import upload_sessions
 from ge_api.services.trace_upload_finalize import iter_bounded_utf8_lines
 from ge_api.services.upload_sessions import UploadRefused, finalize
+from ge_cli_core.trace_layout import MAX_CODEX_META_LINE_BYTES, TraceLayoutError
 from ge_core.layer_manifest import digest_bytes
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.trace_layout import MAX_CODEX_META_LINE_BYTES, TraceLayoutError
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 FOLDER_ID = UUID(int=10)

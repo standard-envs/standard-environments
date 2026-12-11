@@ -14,6 +14,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from ge_cli_core.harbor.pin import (
+    harbor_pin,
+    installed_harbor_commit,
+    pinned_harbor_version,
+)
 from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
     load_custom_agent_class,
@@ -27,11 +32,6 @@ from ge_core.harbor.gateway_smoke_validation import (
 from ge_core.harbor.import_environment import (
     local_litellm_model_cost_map,
     serialized_harbor_imports,
-)
-from ge_core.harbor.pin import (
-    harbor_pin,
-    installed_harbor_commit,
-    pinned_harbor_version,
 )
 from ge_core.harbor.provider_support import (
     GATEWAY_REACHABLE_KEY_RESOLUTIONS,

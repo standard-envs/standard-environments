@@ -75,7 +75,7 @@ covers:
   - "packages/ge-core/tests/test_plugin_atif_limits.py"
   - "packages/ge-core/src/ge_core/conversation_tools.py"
   - "packages/ge-core/src/ge_core/bundle.py"
-  - "packages/ge-core/src/ge_core/task_layout.py"
+  - "packages/ge-cli-core/src/ge_cli_core/task_layout.py"
   - "packages/ge-core/src/ge_core/pinned_clis.py"
   - "packages/ge-core/src/ge_core/pinned_clis.toml"
   - "packages/ge-core/src/ge_core/plugin_exec.py"

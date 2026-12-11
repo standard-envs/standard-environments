@@ -211,6 +211,7 @@ from ge_api.services.retained_metrics import (
     estimate_retained_cost,
 )
 from ge_api.services.trial_policy import agent_step_count, timeout_grade_evidence
+from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import DIGEST_FILES, open_bundle, task_reference_digest
 from ge_core.gcp_batch.manifest import BatchPhase
@@ -267,7 +268,6 @@ from ge_core.harbor.harness_releases import (
     harness_release,
     pinned_version,
 )
-from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
     HARBOR_COMMIT_KEY,
     SOURCE_AGENT_OUTCOME_UNKNOWN,

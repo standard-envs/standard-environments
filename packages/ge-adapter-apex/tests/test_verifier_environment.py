@@ -549,7 +549,7 @@ def test_rendered_verifier_receives_only_the_selected_judge_credential(
 
     # Exercise the same deletion-then-override contract as the Harbor launch
     # supervisor after Harbor resolves the template's inert defaults.
-    from ge_core.credential_channel import RoleCredentialChannel
+    from ge_cli_core.credential_channel import RoleCredentialChannel
     from ge_core.harbor_process import _inject_channels
 
     task_config["verifier"]["env"] = {
@@ -588,7 +588,7 @@ def test_openai_judge_channel_removes_contributed_codex_home_before_rewardkit(
         },
     )
     _, verifier_channel = runner._credential_channels(spec, runner.job_dir(spec.job_id))
-    from ge_core.credential_channel import RoleCredentialChannel
+    from ge_cli_core.credential_channel import RoleCredentialChannel
     from ge_core.harbor_process import _inject_channels
 
     config: dict[str, Any] = {

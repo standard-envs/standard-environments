@@ -5,7 +5,8 @@ import sys
 
 import pytest
 
-from ge_core import bundle, task_layout
+from ge_cli_core import task_layout
+from ge_core import bundle
 from ge_core.harbor import task_instruction
 
 

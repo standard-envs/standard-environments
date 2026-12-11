@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from ge_api.testing import write_bundle
-from ge_core.harbor.pin import HARBOR_PINNED_VERSION
+from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION
 
 EXPECTED_CRITERIA = {
     "behavior_in_task_description",

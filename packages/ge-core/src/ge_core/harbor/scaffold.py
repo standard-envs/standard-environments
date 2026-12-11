@@ -18,13 +18,13 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from uuid import NAMESPACE_URL, uuid5
 
-from ge_core.harbor.pin import HARBOR_PINNED_VERSION, pinned_harbor_version
+from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION, pinned_harbor_version
 from ge_core.harbor.task_instruction import declared_instruction_paths
 from ge_core.task_tree import TaskPath
 
 #: The Harbor *version* a scaffolded task targets. A real version string,
 #: because it is also what `harbor_dataset_curate` records as
-#: `HarborRecord(version=...)`; one fact, kept in `ge_core.harbor.pin`.
+#: `HarborRecord(version=...)`; one fact, kept in `ge_cli_core.harbor.pin`.
 SUPPORTED_HARBOR_VERSION = HARBOR_PINNED_VERSION
 
 HARBOR_SCHEMA_VERSION = "1.4"

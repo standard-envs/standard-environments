@@ -15,7 +15,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/secret-filename-policy.json"
   - resource: "cli/src/ge_cli/_trace_discovery.py"
   - resource: "cli/src/ge_cli/_traces.py"
-  - resource: "packages/ge-core/src/ge_core/trace_layout.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
@@ -99,7 +99,7 @@ non-operators (`contributor`, `lab`) and refuses `admin`/`dev` with 404.
 
 File lists are held to the existing bundle entry, path, tree, and decompressed
 size caps with no new caps, and relative paths are validated by
-`ge_core.trace_layout` against the copied plugin fixture
+`ge_cli_core.trace_layout` against the copied plugin fixture
 (`packages/ge-core/tests/fixtures/trace-group-layout.json`). A Harbor trial's
 `<trial>/agent/trajectory.json`, or a step's
 `<trial>/steps/<step>/agent/trajectory.json`, uploads as the group's
@@ -180,7 +180,7 @@ in `remember_deleted_cas_roots`.
 
 `se traces push <path>... --folder <name> [--label <text>]` discovers complete
 native groups from explicit paths and validates their relative paths and Codex
-ancestry with `ge_core.trace_layout`. Claude session-directory inputs exclude
+ancestry with `ge_cli_core.trace_layout`. Claude session-directory inputs exclude
 native tool results and lane metadata. Codex scans regular JSONL without following unrelated symlinks, ignoring
 unusable metadata while refusing incomplete or ambiguous identifiable ancestry.
 A selected metadata-less rollout with no identifiable children is standalone.

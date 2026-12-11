@@ -2503,7 +2503,7 @@ whether GCP calls the outer VM an agent or grader phase.
 Legacy stored bundles are rechecked before runtime image discovery, mapping or
 publication on Docker and GCP, for individual and grouped submissions. Recipe
 discovery uses the same bounded YAML parser before inspecting build options;
-shared Compose paths, caps and step enumeration live in `ge_core.task_layout`,
+shared Compose paths, caps and step enumeration live in `ge_cli_core.task_layout`,
 with compatibility exports from the existing bundle and instruction modules.
 Docker groups close each view after retaining compact image facts and check the
 whole group's candidate budget before mapping any images.

@@ -30,8 +30,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from ge_cli_core.harbor.pin import HarborPin, write_wheel_manifest
 from ge_core import runner_bootstrap
-from ge_core.harbor.pin import HarborPin, write_wheel_manifest
 from ge_core.runner_code import (
     build_wheels,
     export_requirements,

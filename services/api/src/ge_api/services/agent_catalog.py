@@ -1,10 +1,10 @@
 """Combine maintained benchmark sources with the pinned native discovery."""
 
 from ge_api.adapters.harbor_roster import native_agent_definitions
+from ge_cli_core.harbor.pin import harbor_pin
 from ge_core.agent_catalog import AgentCatalog, AgentCatalogItem, load_agent_catalog
 from ge_core.harbor.custom_agent_loader import custom_agent_binding
 from ge_core.harbor.harness_sources import source_description
-from ge_core.harbor.pin import harbor_pin
 from ge_core.models.agent_roster import NativeAgentDefinition
 
 _DISCOVERY_FALLBACK_BLOCKER = "Harbor agent discovery used the pinned fallback"

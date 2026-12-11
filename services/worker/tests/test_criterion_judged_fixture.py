@@ -18,7 +18,7 @@ from reference_receipt_stager import (
     stage_reference_run,
 )
 
-from ge_core.harbor.pin import HARBOR_PINNED_VERSION, harbor_pin
+from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION, harbor_pin
 
 BASE_SHA = "f327d14c20f290c4fa50ca3f763250587904caf9"
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1"

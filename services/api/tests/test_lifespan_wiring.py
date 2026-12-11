@@ -32,10 +32,10 @@ from ge_api.performance import SLOW_STEP_CPU_SECONDS, _count_gc
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes
 from ge_api.services.worker_wakes import WorkerWakes
 from ge_api.settings import ApiSettings
+from ge_cli_core.harbor.pin import harbor_pin
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import get_settings
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
-from ge_core.harbor.pin import harbor_pin
 
 GCS_BUCKET = "ticket-119-cas"
 GCS_KWARGS: dict[str, object] = {

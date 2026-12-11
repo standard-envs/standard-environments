@@ -2,7 +2,7 @@
 type: architecture
 title: "Harbor Fork Chain: Pin, Wheels, Install and Proof Identity"
 description: "How the pinned Harbor fork commit travels from ge-core's pyproject through staged wheels into each image, and how a running process proves which commit it installed."
-resource: "packages/ge-core/src/ge_core/harbor/pin.py"
+resource: "packages/ge-cli-core/src/ge_cli_core/harbor/pin.py"
 tags:
   - architecture
   - harbor
@@ -13,7 +13,7 @@ timestamp: "2026-10-11T17:38:32Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
-  - "packages/ge-core/src/ge_core/harbor/pin.py"
+  - "packages/ge-cli-core/src/ge_cli_core/harbor/pin.py"
   - "scripts/build_batch_runner_image.py"
   - "scripts/build_hosted_image.py"
   - "images/batch-runner/Dockerfile"
@@ -42,7 +42,7 @@ supersedes: []
 
 `packages/ge-core/pyproject.toml` pins `harbor` and `harbor-rewardkit` to one
 commit of the private fork (`git+…@<40-hex sha>`). `harbor_pin()` in
-`ge_core/harbor/pin.py` reads that declaration from ge-core's installed
+`ge_cli_core/harbor/pin.py` reads that declaration from ge-core's installed
 metadata, refuses a branch or tag, and refuses entries that name two commits.
 
 ## Wheels

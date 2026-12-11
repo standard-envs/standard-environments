@@ -638,7 +638,7 @@ def _declared_harbor_pin():
     """
     import tomllib
 
-    from ge_core.harbor.pin import HarborPin
+    from ge_cli_core.harbor.pin import HarborPin
 
     pyproject = API_ROOT.parents[1] / "packages" / "ge-core" / "pyproject.toml"
     declared = tomllib.loads(pyproject.read_text())["project"]["dependencies"]
@@ -673,7 +673,7 @@ def test_harbor_conformance_version_matches_the_pin() -> None:
     importlib.import_module(HARBOR_PACKAGER)
     import harbor
 
-    from ge_core.harbor.pin import installed_harbor_commit
+    from ge_cli_core.harbor.pin import installed_harbor_commit
 
     pin = _declared_harbor_pin()
     if pin.kind == "version":

@@ -143,13 +143,14 @@ RUN test -n "${REWARDKIT_WHEEL}" \
     && rm -rf /stage
 
 # The verifier scrubber delegates to ge-core's packaged credential policy so
-# platform ingestion and grading cannot drift. Both local packages are copied
+# platform ingestion and grading cannot drift. The local packages are copied
 # from this exact source tree; --no-deps keeps the externally pinned set fixed.
+COPY packages/ge-cli-core /src/ge-cli-core
 COPY packages/ge-core /src/ge-core
 COPY okf/agents/catalog.json /src/ge-core/src/ge_core/data/agent_catalog.json
 COPY packages/ge-criteria /src/ge-criteria
-RUN uv pip install --no-cache --no-deps /src/ge-core /src/ge-criteria \
-    && rm -rf /src/ge-core /src/ge-criteria /usr/local/bin/uv
+RUN uv pip install --no-cache --no-deps /src/ge-cli-core /src/ge-core /src/ge-criteria \
+    && rm -rf /src/ge-cli-core /src/ge-core /src/ge-criteria /usr/local/bin/uv
 
 # --- pin agreement -----------------------------------------------------------
 # The one assertion 0.3.0 could not have made. ge-core's *metadata* travels into
@@ -160,7 +161,7 @@ RUN uv pip install --no-cache --no-deps /src/ge-core /src/ge-criteria \
 # disagrees with the platform that dispatches to it.
 RUN python -c "\
 import os;\
-from ge_core.harbor.pin import harbor_pin;\
+from ge_cli_core.harbor.pin import harbor_pin;\
 declared = harbor_pin();\
 staged = os.environ['REWARDKIT_COMMIT'].lower();\
 assert declared.kind == 'git', f'ge-core declares {declared.identity}, not a fork commit';\
@@ -222,7 +223,7 @@ RUN apt-get update \
 RUN python -c "\
 import json, importlib.metadata as md, os;\
 from rewardkit.agents import known_agents;\
-pkgs = ['harbor-rewardkit','ge-core','ge-criteria','litellm','pydantic','pydantic-settings','pyyaml',\
+pkgs = ['harbor-rewardkit','ge-cli-core','ge-core','ge-criteria','litellm','pydantic','pydantic-settings','pyyaml',\
 'openpyxl','xlrd','xls2xlsx','python-docx',\
 'python-pptx','pypdf','pdf2image','pillow','duckdb','asyncpg','sqlglot',\
 'jsonschema','jsonpath-ng','icalendar'];\

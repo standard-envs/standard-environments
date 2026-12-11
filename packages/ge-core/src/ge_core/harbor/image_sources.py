@@ -20,8 +20,8 @@ from typing import Any
 
 import yaml
 
+from ge_cli_core.task_layout import IMAGE_POLICY_ON_DEMAND, step_verifier_separate
 from ge_core.harbor.compose_networks import _CONTEXT_DIR, resolved_bounded_compose
-from ge_core.task_layout import IMAGE_POLICY_ON_DEMAND, step_verifier_separate
 from ge_core.task_tree import TaskPath
 
 POLICY = IMAGE_POLICY_ON_DEMAND

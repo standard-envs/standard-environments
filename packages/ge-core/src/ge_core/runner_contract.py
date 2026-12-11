@@ -16,8 +16,8 @@ from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 
+from ge_cli_core.harbor.pin import PinUnreadable, harbor_pin
 from ge_core import runner_bootstrap
-from ge_core.harbor.pin import PinUnreadable, harbor_pin
 
 #: OCI label baked at build: the Harbor fork commit the image installs.
 HARBOR_COMMIT_LABEL = "ge.harbor.commit"

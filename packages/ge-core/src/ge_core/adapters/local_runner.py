@@ -55,6 +55,10 @@ import yaml
 from harbor.environments.docker.utils import default_docker_platform
 from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentConfig
 
+from ge_cli_core.credential_channel import (
+    SERVICE_CHANNEL_PATH_ENV,
+    RoleCredentialChannel,
+)
 from ge_core.adapters.local_runner_waiters import (
     LocalSupervisorWaiters,
 )
@@ -62,7 +66,6 @@ from ge_core.adapters.local_runner_waiters import (
     arm_pid_exit_wait as _arm_pid_exit_wait,
 )
 from ge_core.benchmark_agents.port_keys import PROMPT_CACHE_MODELS_ENV
-from ge_core.credential_channel import SERVICE_CHANNEL_PATH_ENV, RoleCredentialChannel
 from ge_core.filesystem_events import _NativeTreeChanges
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.compaction import CompactionSetting

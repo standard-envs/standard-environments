@@ -39,7 +39,7 @@ from uuid import UUID
 
 import yaml
 
-from ge_core.credential_channel import (
+from ge_cli_core.credential_channel import (
     RoleCredentialChannel,
 )
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY, CHECKS_JOBS_DIR, REPORT_FILE

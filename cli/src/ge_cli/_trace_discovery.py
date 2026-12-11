@@ -6,7 +6,7 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
-from ge_core.trace_layout import (
+from ge_cli_core.trace_layout import (
     MAX_CODEX_META_LINE_BYTES,
     MAX_CODEX_THREAD_ID_BYTES,
     TraceLayoutError,

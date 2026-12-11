@@ -27,7 +27,7 @@ from ge_cli._gate import LocalGate, RungResult
 from ge_cli._harness import app as harness_app
 from ge_cli._mcp import app as mcp_app
 from ge_cli._profile import Finding
-from ge_core.harbor.pin import (
+from ge_cli_core.harbor.pin import (
     PinUnreadable,
     harbor_pin,
     installed_harbor_commit,
@@ -1172,7 +1172,7 @@ def _harbor_commit_of(path: str) -> str | None:
     probe = (
         "import importlib.metadata as m,json,sys\n"
         "try:\n"
-        " from ge_core.harbor.pin import installed_harbor_commit as f\n"
+        " from ge_cli_core.harbor.pin import installed_harbor_commit as f\n"
         " c=f() or ''\n"
         "except ImportError:\n"
         " d=m.distribution('harbor').read_text('direct_url.json')\n"

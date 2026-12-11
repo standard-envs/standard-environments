@@ -76,6 +76,7 @@ from ge_api.services.plugin_runs import (
     picks_through_gateway,
     refuse_keyless_own_picks,
 )
+from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference
 from ge_core.harbor.harness_registry import HarnessRegistryView
@@ -85,7 +86,6 @@ from ge_core.harbor.launch_options import (
     spelled_scalar,
     user_facing_launch_options,
 )
-from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.harbor_checks import (
     CHECKS_CONFIG_KEY,
     REPORT_FILE,

@@ -80,7 +80,7 @@ Keep existing task-local `docker_image` aliases:
 the corresponding recipe produces that alias logically, and another recipe can
 reference it in `FROM` or `COPY --from`. Runtime tags are unique to each build.
 So Batch sizing counts an on-demand verifier that names a `docker_image` as built, and
-reads the policy value from `ge_core.task_layout`, which `image_sources.POLICY` re-exports.
+reads the policy value from `ge_cli_core.task_layout`, which `image_sources.POLICY` re-exports.
 The grader rebuilds its dependency closure from source on its own VM; agent images
 are never transferred between phases. Source bundles and their digests are unchanged
 by execution.

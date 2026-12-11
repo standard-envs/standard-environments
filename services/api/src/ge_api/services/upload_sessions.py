@@ -60,6 +60,10 @@ from ge_api.services.trace_upload_finalize import (
     iter_bounded_utf8_lines as _iter_bounded_utf8_lines,  # noqa: F401
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
+from ge_cli_core.trace_layout import (
+    TraceLayoutError,
+    validate_trace_group_paths,
+)
 from ge_core.bundle import (
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_BUNDLE_ENTRIES,
@@ -83,10 +87,6 @@ from ge_core.storage_stream import (
     CorruptObject,
     HashingReader,
     TooLarge,
-)
-from ge_core.trace_layout import (
-    TraceLayoutError,
-    validate_trace_group_paths,
 )
 
 logger = logging.getLogger(__name__)

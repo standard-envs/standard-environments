@@ -14,13 +14,13 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import cast
 
+from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
     load_custom_agent_class,
 )
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS, CustomAgentBinding
-from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.harbor.source_identity import custom_agent_source_sha256
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
 from ge_core.ports.gateway_route import (

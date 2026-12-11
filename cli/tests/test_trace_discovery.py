@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from ge_cli._trace_discovery import _canonical, _validate, discover_groups
-from ge_core.trace_layout import TraceLayoutError
+from ge_cli_core.trace_layout import TraceLayoutError
 
 
 def write(root: Path, name: str, payload: dict | None = None) -> Path:

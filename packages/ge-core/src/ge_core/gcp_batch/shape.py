@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ge_core.task_layout import IMAGE_POLICY_ON_DEMAND
+from ge_cli_core.task_layout import IMAGE_POLICY_ON_DEMAND
 
 #: Longest a Batch task RUNs (cloud.google.com/batch/quotas, read 2026-10-29): 14 days,
 #: 7 for FLEX_START and for A3 with NO_RESERVATION.

@@ -34,7 +34,7 @@ from uuid import uuid4
 
 import pytest
 
-from ge_core.harbor.pin import pinned_harbor_version
+from ge_cli_core.harbor.pin import pinned_harbor_version
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 
 pytestmark = [pytest.mark.docker, pytest.mark.harbor]

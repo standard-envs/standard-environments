@@ -99,6 +99,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.quality import QUALITY_AGENT
+from ge_cli_core.harbor.scoring import NoMainScore, main_score
 from ge_core.bundle import (  # noqa: F401 -- re-exported for callers
     CorruptBundleObject,
     LegacyTarballBundle,
@@ -111,7 +112,6 @@ from ge_core.bundle import (  # noqa: F401 -- re-exported for callers
 )
 from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
-from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import with_default_judge_effort

@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from importlib import resources
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from ge_core.harbor.pin import (
+from ge_cli_core.harbor.pin import (
     PinUnreadable,
     harbor_pin,
     installed_harbor_commit,
@@ -78,7 +79,9 @@ def current_harbor_source() -> dict[str, str | None]:
     }
 
 
-def _resolved_source_path(root: Path, declared: str) -> Path:
+def _resolved_source_path(roots: tuple[Path, ...], declared: str) -> Path:
+    """The file `declared` names under the first root holding it; ge-cli-core keeps each
+    moved file's package-relative path, so the closure's keys and hashes do not move."""
     if not isinstance(declared, str) or not declared or "\\" in declared:
         raise ValueError(_INVALID_SOURCE_PATH)
     relative = PurePosixPath(declared)
@@ -88,13 +91,15 @@ def _resolved_source_path(root: Path, declared: str) -> Path:
         or any(part in {"", ".", ".."} for part in relative.parts)
     ):
         raise ValueError(_INVALID_SOURCE_PATH)
-    try:
-        resolved = root.joinpath(*relative.parts).resolve(strict=True)
-    except OSError as exc:
-        raise ValueError(_INVALID_SOURCE_PATH) from exc
-    if not resolved.is_relative_to(root) or not resolved.is_file():
-        raise ValueError(_INVALID_SOURCE_PATH)
-    return resolved
+    for root in roots:
+        try:
+            resolved = root.joinpath(*relative.parts).resolve(strict=True)
+        except OSError:
+            continue
+        if not resolved.is_relative_to(root) or not resolved.is_file():
+            raise ValueError(_INVALID_SOURCE_PATH)
+        return resolved
+    raise ValueError(_INVALID_SOURCE_PATH)
 
 
 def custom_agent_source_paths(binding: CustomAgentBinding) -> tuple[str, ...]:
@@ -111,15 +116,16 @@ def custom_agent_source_sha256(
     binding: CustomAgentBinding, *, source_root: Path | None = None
 ) -> str:
     """Hash the explicit package-owned behavior closure for one binding."""
-    root = (
+    roots = (
         source_root.resolve()
         if source_root is not None
-        else Path(__file__).resolve().parents[1]
+        else Path(__file__).resolve().parents[1],
+        Path(str(resources.files("ge_cli_core"))).resolve(),
     )
     source_paths = sorted(custom_agent_source_paths(binding))
     files = {
         relative: hashlib.sha256(
-            _resolved_source_path(root, relative).read_bytes()
+            _resolved_source_path(roots, relative).read_bytes()
         ).hexdigest()
         for relative in source_paths
     }

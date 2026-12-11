@@ -15,14 +15,14 @@ import httpx
 
 from ge_cli import _push
 from ge_cli._trace_discovery import discover_groups
-from ge_core.file_scrub import scrubbed_text_chunks
-from ge_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
-from ge_core.scrubber import CredentialTooShort, Scrubber, nested_secrets
-from ge_core.trace_layout import (
+from ge_cli_core.trace_layout import (
     TraceLayoutError,
     validate_trace_group_links,
     validate_trace_group_paths,
 )
+from ge_core.file_scrub import scrubbed_text_chunks
+from ge_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
+from ge_core.scrubber import CredentialTooShort, Scrubber, nested_secrets
 
 
 def _identity(info: os.stat_result) -> tuple[int, ...]:

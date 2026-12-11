@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from textwrap import dedent
 
-from ge_core.harbor.pin import HARBOR_PINNED_VERSION as HARBOR_VERSION
-from ge_core.harbor.pin import pinned_harbor_version
+from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION as HARBOR_VERSION
+from ge_cli_core.harbor.pin import pinned_harbor_version
 
 QUALITY_AGENT = "claude-code"
 QUALITY_MODEL = "claude-sonnet-4-6"

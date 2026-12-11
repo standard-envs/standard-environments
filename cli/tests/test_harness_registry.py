@@ -12,14 +12,14 @@ from typer import rich_utils
 from typer.testing import CliRunner
 
 from ge_cli.main import app
-from ge_core.harbor import harness_registry
-from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
-from ge_core.harbor.harness_registry import GatewaySmokeProof
-from ge_core.harbor.pin import (
+from ge_cli_core.harbor.pin import (
     harbor_pin,
     installed_harbor_commit,
     pinned_harbor_version,
 )
+from ge_core.harbor import harness_registry
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+from ge_core.harbor.harness_registry import GatewaySmokeProof
 from ge_core.ports.gateway_route import GatewayProtocol
 
 

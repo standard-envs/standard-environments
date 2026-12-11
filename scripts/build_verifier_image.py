@@ -59,7 +59,7 @@ from pathlib import Path
 
 from rewardkit.judge_clis import JUDGE_CLIS
 
-from ge_core.harbor.pin import HarborPin
+from ge_cli_core.harbor.pin import HarborPin
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, UNOFFERED_REWARDKIT_JUDGES
 from ge_core.pinned_clis import Artifact, pinned_cli

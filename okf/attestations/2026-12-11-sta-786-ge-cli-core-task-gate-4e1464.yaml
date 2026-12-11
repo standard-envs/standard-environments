@@ -1,0 +1,252 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:15.485946Z"
+  kind: reread
+  status: pass
+  method: "Read the changed citations (resource and sources, and the sentence naming ge_cli_core/harbor/pin.py) against packages/ge-cli-core/src/ge_cli_core/harbor/pin.py, moved unchanged by git mv: harbor_pin() still reads the declaration from ge-core's installed metadata (DISTRIBUTION = 'ge-core') and HARBOR_PINNED_VERSION is still defined there; the harness-matrix paragraph's Temporal sandbox reason still holds, and temporal_client.py now passes ge_cli_core through. test_harbor_pin.py passes. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-786): pin.py moved unchanged from ge_core/harbor/ to ge_cli_core/harbor/ in the new stdlib-only package; the note's citations name the new path."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:15.485946Z"
+  kind: reread
+  status: pass
+  method: "Read the changed citations (resource and sources, and the sentence naming ge_cli_core/harbor/pin.py) against packages/ge-cli-core/src/ge_cli_core/harbor/pin.py, moved unchanged by git mv: harbor_pin() still reads the declaration from ge-core's installed metadata (DISTRIBUTION = 'ge-core') and HARBOR_PINNED_VERSION is still defined there; the harness-matrix paragraph's Temporal sandbox reason still holds, and temporal_client.py now passes ge_cli_core through. test_harbor_pin.py passes. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-786): pin.py moved unchanged from ge_core/harbor/ to ge_cli_core/harbor/ in the new stdlib-only package; the note's citations name the new path."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:17.629426Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences against the code: step_verifier_separate is defined in packages/ge-cli-core/src/ge_cli_core/task_layout.py and image_sources.step_verifier_roles imports it from there; ge_cli_core/harbor/pin.py reads the installed Harbor distribution as before. test_task_layout.py and test_harbor_pin.py pass. The rest of the note was not re-read."
+  details: "ge-cli-core (STA-786): task_layout.py and harbor/pin.py moved unchanged into ge_cli_core; the two sentences name the new paths."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:19.770935Z"
+  kind: reread
+  status: pass
+  method: "Read each changed citation against packages/ge-cli-core/src/ge_cli_core/task_layout.py, moved unchanged by git mv: it still holds the shared Compose paths, caps, step enumeration and IMAGE_POLICY_ON_DEMAND, and image_sources.POLICY still re-exports that value (image_sources.py:23,27). test_task_layout.py passes. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-786): task_layout.py moved unchanged from ge_core to ge_cli_core; the citation names the new module."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:19.770935Z"
+  kind: reread
+  status: pass
+  method: "Read each changed citation against packages/ge-cli-core/src/ge_cli_core/task_layout.py, moved unchanged by git mv: it still holds the shared Compose paths, caps, step enumeration and IMAGE_POLICY_ON_DEMAND, and image_sources.POLICY still re-exports that value (image_sources.py:23,27). test_task_layout.py passes. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-786): task_layout.py moved unchanged from ge_core to ge_cli_core; the citation names the new module."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:19.770935Z"
+  kind: reread
+  status: pass
+  method: "Read each changed citation against packages/ge-cli-core/src/ge_cli_core/task_layout.py, moved unchanged by git mv: it still holds the shared Compose paths, caps, step enumeration and IMAGE_POLICY_ON_DEMAND, and image_sources.POLICY still re-exports that value (image_sources.py:23,27). test_task_layout.py passes. The rest of each note was not re-read."
+  details: "ge-cli-core (STA-786): task_layout.py moved unchanged from ge_core to ge_cli_core; the citation names the new module."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:21.946024Z"
+  kind: reread
+  status: pass
+  method: "Read the resource line and the two sentences naming ge_cli_core.trace_layout against packages/ge-cli-core/src/ge_cli_core/trace_layout.py (moved unchanged) and its importers cli/src/ge_cli/_traces.py, _trace_discovery.py and services/api/src/ge_api/services/trace_upload_finalize.py; test_trace_layout.py passes. The rest of the note was not re-read."
+  details: "ge-cli-core (STA-786): trace_layout.py moved unchanged from ge_core to ge_cli_core; the note names the new module."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:24.124472Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sources entry against packages/ge-cli-core/src/ge_cli_core/credential_channel.py, moved unchanged by git mv, and its importers (gcp_batch/runner.py, adapters/local_runner.py, ge_criteria/__main__.py); test_credential_channel.py passes. The rest of the note was not re-read."
+  details: "ge-cli-core (STA-786): credential_channel.py moved unchanged from ge_core to ge_cli_core; the sources entry names the new path."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:45.046514Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against packages/ge-cli-core (pyproject.toml, the five moved modules, tests/test_boundary.py), packages/ge-core/pyproject.toml, cli/pyproject.toml, ge_core/harbor/__init__.py (main_score re-export), harbor/source_identity.py (two-root read), images/verifier/Dockerfile, services/api/src/ge_api/temporal_client.py, runner_code.py (export --package ge-core) and harness_registry.py:853-900 (the registry key includes every custom-agent hash). Measured: 38 closure paths unchanged, 37 of 38 digests unchanged, only source_identity.py differs. test_boundary.py and test_direct_port_source_closure.py pass."
+  details: "ge-cli-core (STA-786): adds the first-slice decision (package, moved modules, dependencies, boundary test, two-root source closure, verifier and Temporal wiring), marks D1 as built on the recommendation with the user's answer pending, and records that custom-agent hashes moved once."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:47.196225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:47.196225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:47.196225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:47.196225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:47.196225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:47.196225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:47.196225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:47.196225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:47.196225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:47.196225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:53:47.196225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because a source or test file it depends on (local_runner.py, gcp_batch/runner.py, shape.py, harbor_process.py, runner_contract.py, source_token_channel.py, capabilities.py, results.py, runner_build_executor.py and their tests) changed only its import of credential_channel, task_layout, trace_layout, harbor.scoring or harbor.pin from ge_core to ge_cli_core. Searched each body for those module names, harbor_pin, main_score, ge_cli_core and passthrough: the only hits are LocalHarborRunner._credential_channels (a method), test_harbor_pin* file names, ge_core.harbor.pinned_environment and an external scoring-fidelity URL, none naming a moved module's location. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the files it depends on import five modules from ge_cli_core instead of ge_core, with no behaviour change."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:54:06.271127Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/agent_catalog.py changed its pin import and packages/ge-core/tests/test_direct_port_source_closure.py now follows ge_cli_core imports. Searched the body for source hash, source_sha256, closure, custom_agent_source and source_identity: one hit, line 145 on proofs copied after each source hash matched the registry at pin 104d81c8, a historical record. Smoke proofs outlive agent edits (harness_registry.py:681-682, ruling 2026-09-30), so the moved hashes do not unprove a harness. The body was not otherwise re-read."
+  details: "Attestation only: no note text changes; custom-agent source hashes moved once because source_identity.py changed, and proofs do not depend on them."
+- note: "okf/runbooks/coverage-map.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:54:08.418331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the Makefile's type-py mypy target list gains packages/ge-cli-core/src. Searched each body for mypy, type-py, Makefile:278, testpaths, ge-cli-core and package lists: pre-push-reviews names mypy as an ordinary Make recipe and testpaths generically, coverage-map names neither a package list nor mypy targets. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; make type-py also checks packages/ge-cli-core/src."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:54:08.418331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the Makefile's type-py mypy target list gains packages/ge-cli-core/src. Searched each body for mypy, type-py, Makefile:278, testpaths, ge-cli-core and package lists: pre-push-reviews names mypy as an ordinary Make recipe and testpaths generically, coverage-map names neither a package list nor mypy targets. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; make type-py also checks packages/ge-cli-core/src."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:54:10.612131Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because images/verifier/Dockerfile now copies and installs packages/ge-cli-core with ge-core (--no-deps), imports harbor_pin from ge_cli_core.harbor.pin in the pin-agreement step, and lists ge-cli-core in /etc/ge-verifier.json. Searched each body for ge-cli-core, ge_cli_core, --no-deps, pin agreement, harbor_pin and ge-core /src: no hits. No third-party package or version changes. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the verifier image installs one more local package and no third-party version moves."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:54:10.612131Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because images/verifier/Dockerfile now copies and installs packages/ge-cli-core with ge-core (--no-deps), imports harbor_pin from ge_cli_core.harbor.pin in the pin-agreement step, and lists ge-cli-core in /etc/ge-verifier.json. Searched each body for ge-cli-core, ge_cli_core, --no-deps, pin agreement, harbor_pin and ge-core /src: no hits. No third-party package or version changes. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the verifier image installs one more local package and no third-party version moves."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:54:12.760711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md, which each depends on, changed one sources entry from ge_core/task_layout.py to ge_cli_core/task_layout.py. Searched each body for task_layout and ge_core.task_layout: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; task-qa.md's sources entry names task_layout's new path."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:54:12.760711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md, which each depends on, changed one sources entry from ge_core/task_layout.py to ge_cli_core/task_layout.py. Searched each body for task_layout and ge_core.task_layout: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; task-qa.md's sources entry names task_layout's new path."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:54:14.899323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/coverage-policy.json renames two required paths (credential_channel.py and harbor/pin.py now under packages/ge-cli-core/src/ge_cli_core/), and scripts/ci_test_plan.py's tools partition gains packages/ge-cli-core. Searched the body for coverage-policy, credential_channel, pin.py, ci_test_plan and partitions: it describes the policy and partitions generically and still counts eight Python partitions, which stays true. The body was not otherwise re-read."
+  details: "Attestation only: no note text changes; two coverage-policy paths follow their files and the tools partition adds one package."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:54:17.059126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because pyproject.toml adds ge-cli-core to dependencies, [tool.uv.sources], known-first-party, mypy_path and testpaths. Searched each body for workspace member, members, testpaths, mypy_path, known-first-party, tool.uv.sources, ge-cli and uv lock: aikido-findings and pants-pilot mention uv lock and pants-pilot one missing workspace member of its own pilot, none naming these lists; uv lock adds only the ge-cli-core workspace member, no third-party package. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the root pyproject lists the new ge-cli-core workspace member in its five lists."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:54:17.059126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because pyproject.toml adds ge-cli-core to dependencies, [tool.uv.sources], known-first-party, mypy_path and testpaths. Searched each body for workspace member, members, testpaths, mypy_path, known-first-party, tool.uv.sources, ge-cli and uv lock: aikido-findings and pants-pilot mention uv lock and pants-pilot one missing workspace member of its own pilot, none naming these lists; uv lock adds only the ge-cli-core workspace member, no third-party package. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the root pyproject lists the new ge-cli-core workspace member in its five lists."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:54:17.059126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because pyproject.toml adds ge-cli-core to dependencies, [tool.uv.sources], known-first-party, mypy_path and testpaths. Searched each body for workspace member, members, testpaths, mypy_path, known-first-party, tool.uv.sources, ge-cli and uv lock: aikido-findings and pants-pilot mention uv lock and pants-pilot one missing workspace member of its own pilot, none naming these lists; uv lock adds only the ge-cli-core workspace member, no third-party package. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; the root pyproject lists the new ge-cli-core workspace member in its five lists."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:57:39.751291Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by freshness (FRS-003) because its resource packages/ge-core/pyproject.toml gains one dependency row, ge-cli-core; the Harbor pin entries are unchanged. Searched the body for HARBOR_PINNED_VERSION, harbor_pin, pin.py, ge-cli-core and ge_cli_core: the hits are test file names and the history of past pins, none about the dependency list. The body was not otherwise re-read."
+  details: "Attestation only: no note text changes; ge-core now depends on the ge-cli-core workspace package, and the Harbor pin is unchanged."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:57:41.911284Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by freshness (FRS-003) because its resource harbor/provider_support.py changed only its import of HARBOR_PINNED_VERSION, from ge_core.harbor.pin to ge_cli_core.harbor.pin; the value is unchanged. Searched each body for HARBOR_PINNED_VERSION, harbor/pin, ge_core.harbor.pin and ge_cli_core: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; provider_support.py imports the pinned Harbor version from ge_cli_core."
+- note: "okf/research/wheel-104d81c8-evidence/README.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:57:41.911284Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by freshness (FRS-003) because its resource harbor/provider_support.py changed only its import of HARBOR_PINNED_VERSION, from ge_core.harbor.pin to ge_cli_core.harbor.pin; the value is unchanged. Searched each body for HARBOR_PINNED_VERSION, harbor/pin, ge_core.harbor.pin and ge_cli_core: no hits. The bodies were not otherwise re-read."
+  details: "Attestation only: no note text changes; provider_support.py imports the pinned Harbor version from ge_cli_core."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:57:44.037785Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by freshness (FRS-003) because its resource models/agent_roster.py changed one comment, which now names ge_cli_core.harbor.pin instead of ge_core.harbor.pin; no code changed. Searched the body for harbor.pin, harbor_pin and pin.py: no hits. The body was not otherwise re-read."
+  details: "Attestation only: no note text changes; one comment in agent_roster.py names pin.py's new module."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sta-786-ge-cli-core-task-gate"
+  at: "2026-12-11T04:57:46.184653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by freshness (FRS-003) because its resource harbor/scaffold.py changed only its import of HARBOR_PINNED_VERSION and pinned_harbor_version (now from ge_cli_core.harbor.pin) and one comment naming that module; the scaffolded task.toml is unchanged. Searched the body for HARBOR_PINNED_VERSION, pinned_harbor_version, harbor/pin and ge_core.harbor.pin: no hits. The body was not otherwise re-read."
+  details: "Attestation only: no note text changes; scaffold.py imports the pinned Harbor version from ge_cli_core."

@@ -13,8 +13,11 @@ from harbor.models.trial.paths import TrialPaths
 from test_image_sources import source_task
 from test_local_runner import _spec
 
+from ge_cli_core.credential_channel import (
+    SERVICE_CHANNEL_PATH_ENV,
+    RoleCredentialChannel,
+)
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.credential_channel import SERVICE_CHANNEL_PATH_ENV, RoleCredentialChannel
 from ge_core.harbor.compose_networks import validate_compose_networks
 from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
 from ge_core.harbor.task_env import SERVICE_CHANNEL_NAMES

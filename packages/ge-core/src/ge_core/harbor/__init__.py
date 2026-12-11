@@ -6,6 +6,6 @@ needs, kept in `ge_core` because the CLI cannot import the worker and the
 worker cannot import the CLI (SPEC D11).
 """
 
-from ge_core.harbor.scoring import main_score
+from ge_cli_core.harbor.scoring import main_score
 
 __all__ = ["main_score"]
