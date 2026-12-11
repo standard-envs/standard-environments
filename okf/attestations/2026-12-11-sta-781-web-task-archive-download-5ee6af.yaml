@@ -1,0 +1,35 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-781"
+  at: "2026-12-11T04:16:44.068731Z"
+  kind: reread
+  status: pass
+  method: "Read the task page download and task identity passages against task-sections.tsx, dataset-client.ts and task-label.tsx; the rest of the note was not reread."
+  details: "Task download uses the authenticated archive route and copied task identities are documented for task.toml and se task init."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-781"
+  at: "2026-12-11T04:19:24.504338Z"
+  kind: reread
+  status: pass
+  method: "Read the Evaluations guide passage against the changed tasks.json blocks; the rest of the note was not reread."
+  details: "The Evaluations guide describes copying the task identity and downloading its archive."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-781"
+  at: "2026-12-11T04:19:36.252343Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchTaskBundleUrl, taskArchiveUrl, bundle_url, presigned and Download task bundle; no matches. The notes were not otherwise read."
+  details: "The client change replaces only the task archive URL helper; these notes do not describe that helper."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-781"
+  at: "2026-12-11T04:19:36.252343Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchTaskBundleUrl, taskArchiveUrl, bundle_url, presigned and Download task bundle; no matches. The notes were not otherwise read."
+  details: "The client change replaces only the task archive URL helper; these notes do not describe that helper."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-781"
+  at: "2026-12-11T04:19:36.252343Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchTaskBundleUrl, taskArchiveUrl, bundle_url, presigned and Download task bundle; no matches. The notes were not otherwise read."
+  details: "The client change replaces only the task archive URL helper; these notes do not describe that helper."

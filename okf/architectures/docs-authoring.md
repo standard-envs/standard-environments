@@ -106,7 +106,8 @@ Run setup's Execution section explains when GCP Batch readiness refreshes. It po
 to Recheck readiness in the launcher and workbenches after a Local Docker daemon change.
 Retry and rerun explains the same action beside the grading lane picker, both
 actions' readiness checks, and when automatic preparation allows submission.
-The Evaluations guide's fork-update section says other benchmark edits can proceed while files
+The Evaluations guide explains the copied task identity and the task page's archive download.
+Its fork-update section says other benchmark edits can proceed while files
 are prepared and that access and the draft are checked again before the update saves.
 Its Build with agent section's run-times paragraph (`tasks-build-with-agent-run-times`, STA-90)
 says what the builder's `task_times` reports and lists every run it leaves out or counts.

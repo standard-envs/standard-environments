@@ -1666,19 +1666,9 @@ export function taskFileFromWire(file: z.infer<typeof taskFileWireSchema>): Task
   };
 }
 
-const taskBundleWireSchema = z.object({
-  bundle_url: z.string().nullable().default(null),
-});
-
-/** A fresh presigned URL for the task's bundle archive, or null when none is stored. */
-export async function fetchTaskBundleUrl(
-  taskId: string,
-  signal?: AbortSignal,
-): Promise<string | null> {
-  const detail = taskBundleWireSchema.parse(
-    await datasetJson(`/tasks/${encodeURIComponent(taskId)}`, signal),
-  );
-  return detail.bundle_url;
+/** Build the authenticated download URL for a task version's archive. */
+export function taskArchiveUrl(taskId: string): string {
+  return `${API_BASE_URL}/tasks/${encodeURIComponent(taskId)}/archive`;
 }
 
 /* ── a task's runs ────────────────────────────────────────────────────── */
