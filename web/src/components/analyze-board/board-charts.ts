@@ -141,18 +141,19 @@ export function fitted(labels: string[], room: number, font: string): string {
 }
 /** Candidate upright bar labels for *value* in *unit*, ordered from most precise to most compact. */
 function uprightLabels(unit: string, value: number): string[] {
+  const compact = () => FIGURES.map((f) => f.count.format(value));
   if (unit === "usd") return value === 0 ? ["$0"] : [...FIGURES.map((f) => f.cost.format(value)), ...(value > 0 && value < 0.01 ? ["<1¢"] : [])];
-  if (unit === "tokens") return FIGURES.map((f) => f.count.format(value));
-  if (unit === "fraction" || unit === "reward") return [fmt(unit, value), value.toFixed(2), value.toFixed(1)];
+  if (unit === "tokens") return compact();
+  if (unit === "fraction" || unit === "reward") return Math.abs(value) >= 100 ? [fmt(unit, value), ...compact()] : [fmt(unit, value), value.toFixed(2), value.toFixed(1)];
   if (unit === "percent") return [fmt(unit, value), `${Math.round(value * 100)}%`];
   if (unit === "seconds") {
     if (value >= 5400) return [fmt(unit, value), `${Number((value / 3600).toFixed(1))}h`, `${Math.round(value / 3600)}h`];
     if (value >= 90) return [fmt(unit, value), `${Number((value / 60).toFixed(1))}m`, `${Math.round(value / 60)}m`];
     return [fmt(unit, value), `${Math.round(value)}s`];
   }
-  if (unit === "tokens_per_second") return [fmt(unit, value), `${Math.round(value)}/s`, `${Math.round(value)}`];
-  if (unit === "ratio") return [fmt(unit, value), `${Math.round(value)}×`];
-  return [fmt(unit, value), ...FIGURES.map((f) => f.count.format(value))];
+  if (unit === "tokens_per_second") return [fmt(unit, value), `${Math.round(value)}/s`, `${Math.round(value)}`, ...compact()];
+  if (unit === "ratio") return [fmt(unit, value), `${Math.round(value)}×`, ...compact().map((s) => `${s}×`)];
+  return [fmt(unit, value), ...compact()];
 }
 
 /** The what/why note under a tooltip. */

@@ -1439,6 +1439,19 @@ it("keeps one-decimal compact minutes (1.5m) for 90s at a 40 px slot instead of 
   expect(series.label.formatter({ value: 120 })).toBe("2m");
 });
 
+it("compacts large reward counts, token rates, and ratios to fit a 40 px upright slot", () => {
+  const [a] = stored.configurations;
+  const v = patched({});
+  const narrow = (n: number, chars: number[]) => rowFit(n, 40 * n + 16, { ringed: false, chars });
+  const labelOf = (unit: string, value: number) => {
+    const built = ranked(v, [{ config: a.key, value }], "reward", { unit, upright: narrow });
+    return (built.opt.series as { label: { formatter: (p: { value: number }) => string } }[])[0].label.formatter({ value });
+  };
+  expect(labelOf("reward", 125000)).toBe("125K");
+  expect(labelOf("tokens_per_second", 125000)).toBe("125K");
+  expect(labelOf("ratio", 12500)).toBe("13K×");
+});
+
 it("keeps every card free of card-face sub and why captions (UI rule 2)", () => {
   for (const card of CARDS) {
     expect([card.id, (card as { sub?: unknown }).sub, (card as { why?: unknown }).why]).toEqual([card.id, undefined, undefined]);
