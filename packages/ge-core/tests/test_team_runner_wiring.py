@@ -560,6 +560,7 @@ async def test_ge_team_environment_wraps_separate_verifier_for_on_demand_source_
         '[metadata.ge]\nimage_policy = "on_demand"\n'
         '[metadata.ge.build_network]\nmode = "allowlist"\n'
         'allowed_hosts = ["pypi.org"]\n'
+        '[verifier]\nenvironment_mode = "separate"\n'
     )
 
     events: list[tuple[str, Any]] = []

@@ -918,3 +918,127 @@ def test_a_verifier_on_its_own_base_keeps_its_own_clock(tmp_path):
     sources = inspect_image_sources(root)
     assert "environment/main" not in [r.key for r in sources.ordered("tests")]
     assert source_build_clock(root, "tests", sources, 600.0) == 600.0
+
+
+@pytest.mark.parametrize(
+    "verifier_section",
+    ['[verifier]\nenvironment_mode = "shared"\n', ""],
+    ids=["explicit-shared", "default-shared"],
+)
+def test_shared_verifier_ignores_tests_dockerfile_and_compose(
+    tmp_path, verifier_section
+):
+    """Shared verifiers run in the agent container, so tests/ is not a build role."""
+    root = source_task(tmp_path)
+    toml = root / "task.toml"
+    toml.write_text(
+        toml.read_text().replace(
+            '[verifier]\nenvironment_mode = "separate"\n', verifier_section
+        )
+    )
+    (root / "tests/Dockerfile").write_text("FROM unapproved-verifier:1\n")
+    (root / "tests/docker-compose.yaml").write_text(
+        "services:\n  side:\n    image: unapproved-side:1\n"
+    )
+    sources = inspect_image_sources(root)
+    assert sources is not None
+    assert [r.key for r in sources.recipes] == ["environment/main"]
+    assert sources.ordered("tests") == ()
+    assert sources.base_images == ("alpine:3.22",)
+    assert sources.external_images == ()
+
+
+def test_multistage_step_verifier_role_skips_unused_tests_and_keeps_fallback(
+    tmp_path,
+):
+    """Multi-step tasks only treat tests/ as a role when a separate step falls back."""
+    root = source_task(tmp_path)
+    base_toml = (
+        (root / "task.toml")
+        .read_text()
+        .replace('docker_image = "task-base:1"\n', "")
+        .replace(
+            '[verifier]\nenvironment_mode = "separate"\n',
+            '[verifier]\nenvironment_mode = "shared"\n',
+        )
+    )
+    (root / "tests/Dockerfile").write_text("FROM fallback-verifier:1\n")
+    (root / "steps/check/tests").mkdir(parents=True)
+    (root / "steps/check/tests/Dockerfile").write_text("FROM step-verifier:1\n")
+
+    # Separate step has its own tests/Dockerfile, so root tests/ is unused.
+    (root / "task.toml").write_text(
+        base_toml
+        + '[[steps]]\nname = "check"\n[steps.verifier]\nenvironment_mode = "separate"\n'
+    )
+    sources = inspect_image_sources(root)
+    assert sources is not None
+    assert [r.key for r in sources.recipes] == [
+        "environment/main",
+        "steps/check/tests/main",
+    ]
+    assert sources.ordered("tests") == ()
+    assert sources.base_images == ("alpine:3.22", "step-verifier:1")
+
+    # Adding a separate step without its own folder falls back to root tests/.
+    (root / "task.toml").write_text(
+        base_toml
+        + '[[steps]]\nname = "check"\n'
+        + '[steps.verifier]\nenvironment_mode = "separate"\n'
+        + '[[steps]]\nname = "fallback"\n'
+        + '[steps.verifier]\nenvironment_mode = "separate"\n'
+    )
+    sources = inspect_image_sources(root)
+    assert sources is not None
+    assert [r.key for r in sources.recipes] == [
+        "environment/main",
+        "tests/main",
+        "steps/check/tests/main",
+    ]
+    assert [r.key for r in sources.ordered("tests")] == ["tests/main"]
+    assert sources.base_images == (
+        "alpine:3.22",
+        "fallback-verifier:1",
+        "step-verifier:1",
+    )
+
+
+def test_multistep_all_shared_steps_ignore_tests_dockerfile(tmp_path):
+    """A multi-step task with no separate verifier steps ignores tests/Dockerfile."""
+    root = source_task(tmp_path)
+    toml = root / "task.toml"
+    toml.write_text(
+        toml.read_text().replace(
+            '[verifier]\nenvironment_mode = "separate"\n',
+            '[verifier]\nenvironment_mode = "shared"\n[[steps]]\nname = "only"\n',
+        )
+    )
+    (root / "tests/Dockerfile").write_text("FROM unapproved-verifier:1\n")
+    sources = inspect_image_sources(root)
+    assert sources is not None
+    assert [r.key for r in sources.recipes] == ["environment/main"]
+    assert sources.ordered("tests") == ()
+    assert sources.base_images == ("alpine:3.22",)
+
+
+def test_multistep_step_docker_image_without_folder_ignores_tests_dockerfile(tmp_path):
+    """A step with its own docker_image does not fall back to tests/."""
+    root = source_task(tmp_path)
+    toml = root / "task.toml"
+    toml.write_text(
+        toml.read_text()
+        .replace('docker_image = "task-base:1"\n', "")
+        .replace(
+            '[verifier]\nenvironment_mode = "separate"\n',
+            '[verifier]\nenvironment_mode = "shared"\n'
+            '[[steps]]\nname = "prebuilt"\n'
+            '[steps.verifier]\nenvironment_mode = "separate"\n'
+            '[steps.verifier.environment]\ndocker_image = "step-grader:1"\n',
+        )
+    )
+    (root / "tests/Dockerfile").write_text("FROM unapproved-verifier:1\n")
+    sources = inspect_image_sources(root)
+    assert sources is not None
+    assert [r.key for r in sources.recipes] == ["environment/main"]
+    assert sources.ordered("tests") == ()
+    assert sources.base_images == ("alpine:3.22",)

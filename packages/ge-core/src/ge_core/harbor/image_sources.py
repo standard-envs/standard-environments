@@ -883,6 +883,55 @@ def inspect_image_sources(root: TaskPath) -> ImageSources | None:
         raise ImageSourceError(f"invalid image source declaration: {exc}") from exc
 
 
+def executed_build_roles(
+    root: TaskPath, raw: Mapping[str, Any]
+) -> list[tuple[str, dict[str, Any]]]:
+    """Roles Harbor runs as build contexts: `environment`, `tests` when separate,
+    and existing `steps/<name>/tests` folders."""
+    verifier = raw.get("verifier")
+    verifier_map = verifier if isinstance(verifier, Mapping) else {}
+    all_steps = step_verifier_roles(raw)
+    # A step's verifier folder is a role only when it exists; else Harbor uses `tests/`.
+    steps = [(role, c) for role, c in all_steps if (root / role).is_dir()]
+    listed = raw.get("steps")
+    step_envs: dict[str, Mapping[str, Any]] = {}
+    for step in listed if isinstance(listed, list) else ():
+        if not isinstance(step, Mapping) or not isinstance(step.get("name"), str):
+            continue
+        sv = step.get("verifier")
+        se = sv.get("environment") if isinstance(sv, Mapping) else None
+        if isinstance(se, Mapping):
+            step_envs[f"steps/{step['name']}/tests"] = se
+    tests_needed = (
+        any(
+            not (
+                bool(step_envs.get(role, {}).get("docker_image"))
+                or (
+                    (root / role).is_dir()
+                    and (
+                        (root / role / "Dockerfile").is_file()
+                        or (root / role / EXECUTED_COMPOSE_FILE).is_file()
+                    )
+                )
+            )
+            for role, _ in all_steps
+        )
+        if listed
+        else step_verifier_separate(verifier_map, {})
+    )
+    env = raw.get("environment")
+    verifier_env = verifier_map.get("environment")
+    return [
+        ("environment", dict(env) if isinstance(env, Mapping) else {}),
+        *(
+            [("tests", dict(verifier_env) if isinstance(verifier_env, Mapping) else {})]
+            if tests_needed
+            else []
+        ),
+        *steps,
+    ]
+
+
 def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
     """Read task.toml and each role's Compose file into the task's image sources."""
     from ge_core.gcp_batch.egress import require_workload_image_names
@@ -893,16 +942,8 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
     recipes: list[ImageRecipe] = []
     image_services: dict[str, str] = {}
     image_service_platforms: dict[str, str] = {}
-    verifier = raw.get("verifier") or {}
-    # A step's verifier folder is a role only when it exists; else Harbor uses `tests/`.
-    steps = [
-        (role, c) for role, c in step_verifier_roles(raw) if (root / role).is_dir()
-    ]
-    for role, config in (
-        ("environment", raw.get("environment") or {}),
-        ("tests", verifier.get("environment") or {}),
-        *steps,
-    ):
+    roles = executed_build_roles(root, raw)
+    for role, config in roles:
         directory = root / role
         if directory.is_symlink():
             raise ImageSourceError(f"{role}: build role directory cannot be a symlink")
@@ -1083,6 +1124,6 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
                 f"{key}: platform {platform} conflicts with source alias {alias} "
                 f"built for {producer.platform or 'an implicit platform'}"
             )
-    for role in ("environment", "tests", *(role for role, _ in steps)):
+    for role, _ in roles:
         result.ordered(role)
     return result

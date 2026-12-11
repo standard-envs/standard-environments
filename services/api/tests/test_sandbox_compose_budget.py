@@ -407,3 +407,17 @@ async def test_executed_compose_repull_refused_before_publish(
             image_publisher=publisher,
         )
     publisher.assert_not_awaited()
+
+
+def test_pull_policy_ignores_tests_compose_for_shared_verifier(tmp_path):
+    """Shared verifiers ignore tests/docker-compose.yaml since Harbor skips it."""
+    from ge_api.services.sandbox import _compose_pull_policies
+
+    (tmp_path / "task.toml").write_text(
+        '[verifier]\nenvironment_mode = "shared"\n[environment]\ndocker_image = "a:1"\n'
+    )
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "docker-compose.yaml").write_text(
+        "services:\n  main:\n    pull_policy: build\n  side:\n    pull_policy: always\n"
+    )
+    assert _compose_pull_policies(tmp_path) == {}
