@@ -35,9 +35,9 @@ in [STA-778](https://linear.app/standard-environments/issue/STA-778). The later 
 
 ## Context
 
-`se` is meant to install from PyPI. Today `se --help` imports Harbor, Google Cloud, gRPC,
-`pydantic_settings` and `ge_okf` before it prints anything, and a fresh install without the
-monorepo fails on the first of them. There were four ways in:
+`se` is meant to install from PyPI. Before this change, `se --help` imported Harbor, Google
+Cloud, gRPC, `pydantic_settings` and `ge_okf` before it printed anything, and a fresh install
+without the monorepo failed on the first of them. There were four ways in:
 
 - `ge_cli._push` read five constants and `is_skill_folder` from `ge_core.bundle`, which imports
   Harbor through `ge_core.harbor.image_sources`;
@@ -55,7 +55,7 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   importers are unchanged. `_push` and `repo_manifest` import them from `task_layout`.
 - **Registry commands.** `se registry refresh-harnesses` and `smoke-gateway` live in
   `ge_cli/_registry.py`. That module imports `Settings`, `refresh_harness_registry` and
-  `run_gateway_smoke` inside the command bodies, so loading it costs nothing.
+  `run_gateway_smoke` inside the command bodies, so loading it takes about 7 ms.
 - **Groups beyond the base CLI.** They are rows of one table, `_MONOREPO_GROUPS` in
   `ge_cli/main.py`: name, module, attribute, required package and help.
   - `registry` requires `ge_cloud_run_identity`.
@@ -63,8 +63,8 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   - `main.py` adds a group only when `importlib.util.find_spec` finds its package. `find_spec`
     locates the package without importing it.
   - A monorepo checkout lists both, after `models`.
-  - An install without `ge-core`'s server packages lists neither group. That is `se` once it
-    depends on `ge-cli-core` alone (planned PR 2c). Until then, `ge-cli` requires `ge-core`, which brings
+  - An install with neither package lists neither group. That is `se` once it depends on
+    `ge-cli-core` alone (planned PR 2c). Until then, `ge-cli` requires `ge-core`, which brings
     `ge_cloud_run_identity`, so any install of today's wheel still lists `registry` and can
     run it.
   - The next such group is a new row, not another special case.
@@ -92,13 +92,14 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
 - **A special case per group** (`try: import ge_okf`): two copies of one rule, and importing
   the package to test for it pays the cost the boundary removes.
 - **Lazy-load `okf` in the monorepo too:** Typer needs the group object to list the group in
-  help, so the monorepo keeps paying about 160 ms for it.
+  help, so the monorepo keeps paying for it: 37 to 43 ms on the lane VM, beyond what `se`
+  already imports.
 
 ## Consequences
 
 - With the monorepo-only packages marked unimportable, `se --help` imports none of them and
   lists neither group.
-- On the lane VM, a warm `se --help` now takes 0.43 to 0.45 s in the monorepo, down from 1.02 to
+- On the lane VM, a warm `se --help` now takes 0.41 to 0.45 s in the monorepo, down from 1.02 to
   1.09 s. With those packages unimportable it takes 0.36 to 0.38 s.
 - `se okf` and `se registry` behave as before in a monorepo checkout.
 - A test that patches the gateway smoke patches `ge_cli._gateway_smoke.run_gateway_smoke`.
