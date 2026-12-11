@@ -2884,6 +2884,12 @@ the readiness endpoint lists every lane with its live readiness, the CLI `--sand
 choices and the launcher radios derive from that list, and a sandbox provider outside
 the registry is refused at validation (PR 248).
 
+Since 2026-12-11 (STA-749), the registry module imports `ge_api.services.jobs`,
+`ge_api.db.tables` and the `ge_core.adapters` package only inside the Docker probe
+and `_gcpbatch_reasons`, the functions that use them. Loading the module now costs
+about 0.05 seconds instead of 2. Every API test loads it, because the API test
+conftest stubs `require_local_docker` for each test.
+
 The AWS Batch lane was retired on 2026-10-02 ([tombstone](aws-batch.md)), and with it
 the per-execution fan-out it needed (one physical job per task, target and sample) and
 `run.parallelism`. Every lane now creates one child job per task, `max_concurrency` is

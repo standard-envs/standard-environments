@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-749-ready-local-docker-narrow"
+  at: "2026-12-11T03:11:54.694238Z"
+  kind: reread
+  status: pass
+  method: "Read the Execution lane registry section and the docker row paragraph against run_group_lanes.py (module imports, require_local_docker, require_docker_lane, _docker_reasons, _gcpbatch_reasons) and services/api/tests/conftest.py _ready_local_docker. The rest of the note was not re-read."
+  details: "The lane registry module imports jobs, db.tables and the ge_core.adapters package only inside the Docker probe and _gcpbatch_reasons, so loading it costs about 0.05 s instead of 2 s (STA-749)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-749-ready-local-docker-narrow"
+  at: "2026-12-11T03:11:56.909194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_lanes, EXECUTION_LANES, require_local_docker and lane registry: no body text in any of them; worker-loop.md names run_group_lanes.py only in its sources list and an old attestation detail. Not re-read."
+  details: "No sentence here changed: STA-749 moved run_group_lanes.py's heavy imports into the functions that use them."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-749-ready-local-docker-narrow"
+  at: "2026-12-11T03:11:56.909194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_lanes, EXECUTION_LANES, require_local_docker and lane registry: no body text in any of them; worker-loop.md names run_group_lanes.py only in its sources list and an old attestation detail. Not re-read."
+  details: "No sentence here changed: STA-749 moved run_group_lanes.py's heavy imports into the functions that use them."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-749-ready-local-docker-narrow"
+  at: "2026-12-11T03:11:56.909194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_lanes, EXECUTION_LANES, require_local_docker and lane registry: no body text in any of them; worker-loop.md names run_group_lanes.py only in its sources list and an old attestation detail. Not re-read."
+  details: "No sentence here changed: STA-749 moved run_group_lanes.py's heavy imports into the functions that use them."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-749-ready-local-docker-narrow"
+  at: "2026-12-11T03:11:56.909194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_lanes, EXECUTION_LANES, require_local_docker and lane registry: no body text in any of them; worker-loop.md names run_group_lanes.py only in its sources list and an old attestation detail. Not re-read."
+  details: "No sentence here changed: STA-749 moved run_group_lanes.py's heavy imports into the functions that use them."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-749-ready-local-docker-narrow"
+  at: "2026-12-11T03:11:56.909194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_lanes, EXECUTION_LANES, require_local_docker and lane registry: no body text in any of them; worker-loop.md names run_group_lanes.py only in its sources list and an old attestation detail. Not re-read."
+  details: "No sentence here changed: STA-749 moved run_group_lanes.py's heavy imports into the functions that use them."

@@ -2,18 +2,27 @@
 
 from __future__ import annotations
 
+import importlib
+import sys
 from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+import ge_api.services
+from ge_api.services import run_group_lanes
+from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.run_group_lanes import EXECUTION_LANES
+from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+from ge_core.config import StorageBackend
 
 
 @pytest.fixture(autouse=True)
 def _no_live_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep readiness policy tests independent of Batch account settings."""
     monkeypatch.setattr(
-        "ge_api.services.run_group_lanes.preflight_reasons", lambda *a, **k: []
+        "ge_core.adapters.gcp_batch_runner.preflight_reasons", lambda *a, **k: []
     )
 
 
@@ -84,3 +93,65 @@ async def test_remote_preflight_never_probes_docker_readiness(
     )
     assert await lanes.remote_lane_reasons("docker", object(), object()) == []
     readiness.assert_not_awaited()
+
+
+def test_the_lane_registry_imports_without_jobs_tables_or_adapters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """STA-749: every API test's conftest loads this module, so its import stays
+    clear of the ~2 s modules only some of its functions use."""
+    for heavy in (
+        "ge_api.services.jobs",
+        "ge_api.db.tables",
+        "ge_core.adapters",
+        "ge_core.adapters.factory",
+        "ge_core.adapters.gcp_batch_runner",
+    ):
+        monkeypatch.setitem(sys.modules, heavy, None)
+    monkeypatch.delitem(sys.modules, run_group_lanes.__name__)
+    monkeypatch.setattr(ge_api.services, "run_group_lanes", run_group_lanes)
+
+    fresh = importlib.import_module(run_group_lanes.__name__)
+
+    assert fresh is not run_group_lanes
+    assert [lane.provider for lane in fresh.EXECUTION_LANES] == ["docker", "gcpbatch"]
+
+
+async def test_a_docker_lane_no_worker_serves_is_refused_with_its_reason() -> None:
+    """The refusal raised and caught through the deferred `JobSubmissionRefused`."""
+    services = SimpleNamespace(runner_for=lambda environment: None)
+    refusal = "Local Docker is unavailable: no worker serves Docker jobs"
+
+    with pytest.raises(JobSubmissionRefused, match=refusal):
+        await run_group_lanes.require_docker_lane(services)
+    assert await run_group_lanes._docker_reasons(services, object()) == [refusal]
+
+
+class _BatchRunner(GcpBatchRunner):
+    """A Batch runner with a fixed image reference and no settings behind it."""
+
+    runner_image_reference = "runner@sha256:test"
+
+    def __init__(self) -> None:
+        """Skip the settings the real runner reads."""
+
+
+async def test_a_batch_lane_with_no_recorded_check_is_not_ready() -> None:
+    """The contract check is read through the deferred tables and runner imports."""
+    services = SimpleNamespace(
+        settings=SimpleNamespace(
+            storage=SimpleNamespace(
+                backend=StorageBackend.LOCAL, bucket=None, project=None
+            ),
+            gcpbatch=SimpleNamespace(project="proj", region="us-east1"),
+            deployment="readiness-local",
+        ),
+        runner_for=lambda environment: _BatchRunner(),
+    )
+    verdict = SimpleNamespace(one_or_none=lambda: None)
+    session = SimpleNamespace(execute=AsyncMock(return_value=verdict))
+
+    assert await run_group_lanes._gcpbatch_reasons(services, session) == [
+        "not ready: no check recorded"
+    ]
+    session.execute.assert_awaited_once()
