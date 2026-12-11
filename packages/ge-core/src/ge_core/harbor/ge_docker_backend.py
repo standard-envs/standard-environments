@@ -241,11 +241,16 @@ def _cleanup_partial(
     owner: Any,
     egress_net: Any,
     hub_link: _HubLink | None,
+    docker_client: Any = None,
+    box_name: str | None = None,
 ) -> None:
     """Best-effort teardown of partially created sandbox containers and networks."""
     if container is not None:
         with contextlib.suppress(Exception):
             container.remove(force=True, v=True)
+    elif docker_client is not None and box_name:
+        with contextlib.suppress(Exception):
+            docker_client.containers.get(box_name).remove(force=True, v=True)
     if owner is not None:
         with contextlib.suppress(Exception):
             owner.remove(force=True)
@@ -443,6 +448,7 @@ class GeDockerClient(DockerClient):
         egress_gateway: str | None = None
         owner = None
         container = None
+        box_name: str | None = None
 
         try:
             if hub_target is not None:
@@ -550,6 +556,7 @@ class GeDockerClient(DockerClient):
                 # Separate mount excludes hub secrets from Harbor state/files.
                 create_kwargs["volumes"] = [_HUB_SECRET_DIR]
 
+            box_name = create_kwargs["name"]
             container = docker_client.containers.run(**create_kwargs)
             session._container = container
             session._sandbox = _ProviderStateProxy(container)
@@ -560,6 +567,8 @@ class GeDockerClient(DockerClient):
                 owner=owner,
                 egress_net=egress_net,
                 hub_link=hub_link,
+                docker_client=docker_client,
+                box_name=box_name,
             )
             if isinstance(exc, SandboxCreationError):
                 raise

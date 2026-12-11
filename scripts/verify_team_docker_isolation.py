@@ -744,13 +744,30 @@ def main() -> int:
             f"leaked_containers={leaked_c} leaked_networks={leaked_n}",
         )
     )
-    checks.append(
-        CheckResult(
-            "cleanup:zero_leaked_volumes",
-            _status(not leaked_v),
-            f"leaked_volumes={leaked_v}",
+    if args.backend != "ge-docker":
+        checks.append(
+            CheckResult(
+                "cleanup:zero_leaked_volumes",
+                "SKIPPED",
+                f"backend={args.backend} creates no ge-docker hub secret volume",
+            )
         )
-    )
+    elif not hub_volumes:
+        checks.append(
+            CheckResult(
+                "cleanup:zero_leaked_volumes",
+                "FAIL",
+                "no hub secret volume recorded before teardown",
+            )
+        )
+    else:
+        checks.append(
+            CheckResult(
+                "cleanup:zero_leaked_volumes",
+                _status(not leaked_v),
+                f"leaked_volumes={leaked_v}",
+            )
+        )
     routes_readable = (
         before_fw["ip_route"]["rc"] == 0 and after_fw["ip_route"]["rc"] == 0
     )

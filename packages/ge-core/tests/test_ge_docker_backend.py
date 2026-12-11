@@ -356,14 +356,17 @@ class _FakeDockerClient:
             return ctr
 
         def get(self, cid: str) -> _FakeContainer:
-            """Return a registered fake container or raise NotFound."""
-            if cid not in self._p.created_containers:
+            """Return a registered fake container by ID or name, or raise NotFound."""
+            if cid in self._p.created_containers:
+                return self._p.created_containers[cid]
+            for ctr in self._p.created_containers.values():
+                if ctr.name == cid:
+                    return ctr
 
-                class NotFound(Exception):
-                    """Fake container-not-found error."""
+            class NotFound(Exception):
+                """Fake container-not-found error."""
 
-                raise NotFound(cid)
-            return self._p.created_containers[cid]
+            raise NotFound(cid)
 
 
 def _make_client(
@@ -1061,3 +1064,27 @@ def test_hub_secret_dir_gets_anonymous_volume_removed_on_destroy(
     )
     assert partial_ctr.removed is True
     assert partial_ctr.removed_volumes is True
+
+    # Box created before `containers.run` raises during start is removed by name.
+    orig_run = _fake_docker.containers.run
+
+    def _fail_after_create(**kw: Any) -> _FakeContainer:
+        """Create and register the box, then simulate a container.start() failure."""
+        ctr = orig_run(**kw)
+        if str(kw.get("name", "")).startswith("ge-team-box-"):
+            raise RuntimeError("simulated container start failure")
+        return ctr
+
+    _fake_docker.containers.run = _fail_after_create
+    from bespokelabs.sandbox.exceptions import SandboxCreationError
+
+    with pytest.raises(SandboxCreationError, match="simulated container start failure"):
+        client.create(SandboxConfig(network=NetworkPolicy("public")))
+    unstarted = [
+        c
+        for c in _fake_docker.created_containers.values()
+        if c.name.startswith("ge-team-box-") and c is not hub_ctr and c is not agent_ctr
+    ]
+    assert len(unstarted) >= 1
+    assert unstarted[-1].removed is True
+    assert unstarted[-1].removed_volumes is True
