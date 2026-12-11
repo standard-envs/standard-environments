@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import shutil
 from datetime import UTC, datetime
@@ -628,6 +629,82 @@ async def test_a_shipped_tree_is_attested_without_the_large_outputs(
         "batch_attested", None, True
     )
     assert batch_job_dir(output) == output.tree.root / str(tree.job_id)
+
+
+async def test_a_large_stored_team_ledger_keeps_checkout_failure() -> None:
+    """A modeled large ledger reaches the checkout classifier via Batch ingest."""
+    from ge_core.harbor.attempt_outcome import collect_team_checkout_failure
+    from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
+
+    row = b'{"event":"verify_checkout_failed","error":"checkout failed"}\n'
+    entry = LayerEntry(
+        path="jobs/trial/sandbox-ledger.jsonl",
+        digest=digest_bytes(row),
+        size=64 * 1024 * 1024 + 1,
+    )
+    manifest = encode_layer_manifest([entry])
+
+    class Store:
+        """Model a large manifest entry while serving a short ledger stream."""
+
+        opened = False
+
+        async def get_prefix(self, digest: str, size: int) -> bytes:
+            """Return the modeled phase manifest."""
+            return manifest[:size]
+
+        def open_reader(self, digest: str, *, expected_size: int) -> io.BytesIO:
+            """Expose the checkout row and record the attempted object open."""
+            self.opened = True
+            return io.BytesIO(row)
+
+    store = Store()
+    job_id = uuid4()
+    phases = [(BatchPhase.AGENT, store, digest_bytes(manifest))]
+    tree = await load_phase_tree(job_id, phases, "{}")  # type: ignore[arg-type]
+    trial = tree.root / str(job_id) / "agent" / "jobs" / "trial"
+
+    assert collect_team_checkout_failure(trial) == "checkout failed"
+    assert store.opened
+
+
+async def test_a_stored_file_over_the_old_cap_is_read_whole() -> None:
+    """A mocked stored file over 64 MiB is returned whole by Batch ingest."""
+    from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
+
+    payload = b'{"steps": []}' + b" " * (64 * 1024 * 1024)
+    entry = LayerEntry(
+        path="jobs/trial/agent/trajectory.json",
+        digest=digest_bytes(payload),
+        size=len(payload),
+    )
+    manifest = encode_layer_manifest([entry])
+
+    class Store:
+        """Serve the mocked phase manifest and the whole stored file."""
+
+        async def get_prefix(self, digest: str, size: int) -> bytes:
+            """Return the phase manifest."""
+            return manifest[:size]
+
+        def open_reader(self, digest: str, *, expected_size: int) -> io.BytesIO:
+            """Return the stored file a whole read asks for."""
+            return io.BytesIO(payload)
+
+    job_id = uuid4()
+    phases = [(BatchPhase.AGENT, Store(), digest_bytes(manifest))]
+    tree = await load_phase_tree(job_id, phases, "{}")  # type: ignore[arg-type]
+    stored = (
+        tree.root
+        / str(job_id)
+        / "agent"
+        / "jobs"
+        / "trial"
+        / "agent"
+        / "trajectory.json"
+    )
+
+    assert stored.read_bytes() == payload
 
 
 async def test_a_manifest_the_handle_does_not_name_is_refused(

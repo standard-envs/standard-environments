@@ -135,12 +135,12 @@ class LazyFiles(Mapping[str, bytes]):
         self,
         sources: Mapping[str, tuple[ObjectStorage | Path, LayerEntry]],
         *,
-        max_read: int,
+        max_read: int | None,
         budget: int,
         verify_on_close: bool = False,
     ) -> None:
-        """Files by path from *sources*; none read past *max_read* bytes, and at
-        most *budget* bytes of them kept."""
+        """Files by path from *sources*; optionally limit reads, retaining at most
+        *budget* bytes."""
         self._sources = sources
         self._max_read = max_read
         self._budget = budget
@@ -192,7 +192,7 @@ class LazyFiles(Mapping[str, bytes]):
         """The file's source, refused with `FileTooLarge` before any transfer when
         the manifest says it is over the cap."""
         storage, entry = self._source(path)
-        if (entry.size or 0) > self._max_read:
+        if self._max_read is not None and (entry.size or 0) > self._max_read:
             raise FileTooLarge(f"{path} is {entry.size} bytes, over {self._max_read}")
         return storage, entry
 
