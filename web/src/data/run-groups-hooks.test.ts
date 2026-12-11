@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emitChange, FakeSource, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as zeroReads from "@/lib/zero-reads";
-import { ApiRequestError } from "./client";
 import * as api from "./run-groups-client";
 import {
   useExecutionLanes,
@@ -105,61 +104,6 @@ describe("run group reads wait for their run group's changes", () => {
     expect(streamSubjects()).toEqual(subjects);
     await act(async () => { emitChange([subjects[0]]); await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).toHaveBeenCalledTimes(2);
-    view.unmount();
-  });
-
-  it.each([
-    ["one run group", () => vi.spyOn(api, "fetchRunGroup").mockResolvedValue(working as unknown as api.RunGroup),
-      () => useRunGroup("dev-contributor", GROUP, false)],
-    ["its cohort", () => vi.spyOn(api, "fetchRunGroupCohort").mockResolvedValue({ contributorCount: 1, runCount: 1, limit: 50, offset: 0, members: [] } as unknown as api.RunGroupCohort),
-      () => useRunGroupCohort("dev-contributor", GROUP, true, false)],
-    ["its lineage", () => vi.spyOn(api, "fetchRunGroupLineage").mockResolvedValue({ items: [{ status: "running", isCurrent: true }] } as unknown as api.RunGroupLineagePage),
-      () => useRunGroupLineage("dev-contributor", GROUP, { limit: 20, cursor: null }, true, false)],
-    ["its retry state", () => vi.spyOn(api, "fetchRunGroupRetryState").mockResolvedValue({ activeCount: 1, pendingCount: 0 } as unknown as api.RunGroupOperatorRetryState),
-      () => useRunGroupRetryState("dev-contributor", GROUP, true, false)],
-  ] as const)("skips SSE subscription for %s when watch is false", async (_name, spy, hook) => {
-    const fetch = spy();
-    const { Wrapper } = liveWrapper();
-    const view = renderHook(hook as () => unknown, { wrapper: Wrapper });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(streamSubjects()).toEqual([]);
-    view.unmount();
-  });
-
-  it("keeps SSE recovery active on transient 503 errors even when watch is false, and closes once recovered", async () => {
-    const fetch = vi.spyOn(api, "fetchRunGroup")
-      .mockRejectedValueOnce(new ApiRequestError("unavailable", 503))
-      .mockRejectedValueOnce(new ApiRequestError("unavailable", 503))
-      .mockResolvedValue(working as unknown as api.RunGroup);
-    const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRunGroup("dev-contributor", GROUP, false), { wrapper: Wrapper });
-    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(view.result.current.isError).toBe(true);
-    expect(streamSubjects()).toEqual([`run_group:${GROUP}`]);
-
-    // Heartbeat retries the failed read via LiveEvents.retryFailed while still failing.
-    await act(async () => { FakeSource.instances.at(-1)?.emit("heartbeat"); await vi.advanceTimersByTimeAsync(10); });
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(view.result.current.isError).toBe(true);
-
-    // Next heartbeat succeeds and closes the temporary recovery subscription.
-    await act(async () => { FakeSource.instances.at(-1)?.emit("heartbeat"); await vi.advanceTimersByTimeAsync(10); });
-    expect(fetch).toHaveBeenCalledTimes(3);
-    expect(view.result.current.data).toEqual(working);
-    expect(streamSubjects()).toEqual([]);
-    view.unmount();
-  });
-
-  it("does not open SSE recovery for refused 403 errors when watch is false", async () => {
-    const fetch = vi.spyOn(api, "fetchRunGroup").mockRejectedValue(new ApiRequestError("forbidden", 403));
-    const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRunGroup("dev-contributor", GROUP, false), { wrapper: Wrapper });
-    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(view.result.current.isError).toBe(true);
-    expect(streamSubjects()).toEqual([]);
     view.unmount();
   });
 

@@ -2,16 +2,16 @@
   by: "agent7/sta-757-dedupe-rungroup-expand"
   at: "2026-12-11T03:13:33.777307Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the edited sections against web/src/data/run-groups-hooks.ts (useRunGroup, useRunGroupCohort, useRunGroupLineage, useRunGroupRetryState), web/src/app/(app)/runs/run-groups-table.tsx (GroupRow watchLive and Zero summary invalidation), and web/src/lib/live-events.tsx (ready fresh catch-up). Rest of notes not re-read."
-  details: "STA-757: gated SSE subscriptions on watch/watchLive for expanded terminal Zero-backed rows and added Zero summary invalidation."
+  details: "STA-757: gated SSE subscriptions on watch/watchLive for expanded terminal Zero-backed rows and added Zero summary invalidation.\nRetraction: made by agent1, who took STA-757 over from agent7: the watchLive gating and Zero summary invalidation this reread attested were removed by the redesign.\nagent1's later reread on this file covers the current text."
 - note: "okf/architectures/run-submission.md"
   by: "agent7/sta-757-dedupe-rungroup-expand"
   at: "2026-12-11T03:13:33.777307Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the edited sections against web/src/data/run-groups-hooks.ts (useRunGroup, useRunGroupCohort, useRunGroupLineage, useRunGroupRetryState), web/src/app/(app)/runs/run-groups-table.tsx (GroupRow watchLive and Zero summary invalidation), and web/src/lib/live-events.tsx (ready fresh catch-up). Rest of notes not re-read."
-  details: "STA-757: gated SSE subscriptions on watch/watchLive for expanded terminal Zero-backed rows and added Zero summary invalidation."
+  details: "STA-757: gated SSE subscriptions on watch/watchLive for expanded terminal Zero-backed rows and added Zero summary invalidation.\nRetraction: made by agent1, who took STA-757 over from agent7: the watchLive gating and Zero summary invalidation this reread attested were removed by the redesign.\nagent1's later reread on this file covers the current text."
 - note: "okf/architectures/in-app-docs.md"
   by: "agent7/sta-757-dedupe-rungroup-expand"
   at: "2026-12-11T03:14:21.093697Z"
@@ -54,3 +54,59 @@
   status: unknown
   method: "Dependency-only: Searched each note for useRunGroup, watchLive, run-groups-table, run-groups-hooks, run_group:, and run_group_retry; only campaigns.md line 252 hit useStoredNewerVersions (unchanged). Did not re-read full notes."
   details: "Dependency-only: live-events.md and run-submission.md documented watchLive gating on expanded terminal Zero-backed rows in RunGroupsTable."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T04:25:22.920258Z"
+  kind: reread
+  status: pass
+  method: "Read live-events.md lines 990-1022 (the ready catch-up rule) against web/src/lib/live-events.tsx (add, ready listener, onReady, useLiveSubjects, useLiveReads) and run-groups-table.tsx GroupRow; read run-submission.md lines 4170-4190 against GroupRow and run-groups-hooks.ts. Rest of both notes not re-read."
+  details: "STA-757: subscriptions may skip the ready re-read (catchUp false); RunGroupsTable does so for an expanded Zero row with nothing running, keeping every SSE subscription."
+- note: "okf/architectures/run-submission.md"
+  by: "agent1/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T04:25:22.920258Z"
+  kind: reread
+  status: pass
+  method: "Read live-events.md lines 990-1022 (the ready catch-up rule) against web/src/lib/live-events.tsx (add, ready listener, onReady, useLiveSubjects, useLiveReads) and run-groups-table.tsx GroupRow; read run-submission.md lines 4170-4190 against GroupRow and run-groups-hooks.ts. Rest of both notes not re-read."
+  details: "STA-757: subscriptions may skip the ready re-read (catchUp false); RunGroupsTable does so for an expanded Zero row with nothing running, keeping every SSE subscription."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T04:25:25.096644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for catchUp, useLiveSubjects, useRunGroup, run-groups-hooks, run-groups-table and ready re-read; no hit describes the catch-up rule or the four hooks' signatures. Did not re-read the notes."
+  details: "Dependency-only: live-events.tsx gained an optional catchUp on subscriptions; the run-group hooks gained an optional trailing catchUp."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent1/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T04:25:25.096644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for catchUp, useLiveSubjects, useRunGroup, run-groups-hooks, run-groups-table and ready re-read; no hit describes the catch-up rule or the four hooks' signatures. Did not re-read the notes."
+  details: "Dependency-only: live-events.tsx gained an optional catchUp on subscriptions; the run-group hooks gained an optional trailing catchUp."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T04:25:25.096644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for catchUp, useLiveSubjects, useRunGroup, run-groups-hooks, run-groups-table and ready re-read; no hit describes the catch-up rule or the four hooks' signatures. Did not re-read the notes."
+  details: "Dependency-only: live-events.tsx gained an optional catchUp on subscriptions; the run-group hooks gained an optional trailing catchUp."
+- note: "okf/architectures/task-qa.md"
+  by: "agent1/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T04:25:25.096644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for catchUp, useLiveSubjects, useRunGroup, run-groups-hooks, run-groups-table and ready re-read; no hit describes the catch-up rule or the four hooks' signatures. Did not re-read the notes."
+  details: "Dependency-only: live-events.tsx gained an optional catchUp on subscriptions; the run-group hooks gained an optional trailing catchUp."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T04:25:25.096644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for catchUp, useLiveSubjects, useRunGroup, run-groups-hooks, run-groups-table and ready re-read; no hit describes the catch-up rule or the four hooks' signatures. Did not re-read the notes."
+  details: "Dependency-only: live-events.tsx gained an optional catchUp on subscriptions; the run-group hooks gained an optional trailing catchUp."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent1/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T04:25:25.096644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for catchUp, useLiveSubjects, useRunGroup, run-groups-hooks, run-groups-table and ready re-read; no hit describes the catch-up rule or the four hooks' signatures. Did not re-read the notes."
+  details: "Dependency-only: live-events.tsx gained an optional catchUp on subscriptions; the run-group hooks gained an optional trailing catchUp."

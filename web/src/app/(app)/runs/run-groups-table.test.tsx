@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
@@ -7,7 +7,7 @@ import { fetchPersonNames, type PersonName } from "@/data/person-names-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { customBenchmarkSource, datasetSource } from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
-import { FakeSource, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { formatViewerTime } from "@/lib/utils";
 import * as identityStore from "@/lib/identity-store";
@@ -3449,416 +3449,108 @@ it.each([
   await waitFor(() => expect(panelRow).toHaveClass("hidden"));
 });
 
-/** Builds a Zero-backed stored summary row by stripping detail-only fields and adding summary facts. */
-function zeroGroupRow(groupId: string, overrides: Readonly<Record<string, unknown>> = {}, hasNonterminalChild = false) {
-  const summary: Record<string, unknown> = {
-    ...groupWire({
-      group_id: groupId,
-      stockout: null,
-      comparison_fingerprint: { version: "ge.comparison-fingerprint/v1", digest: `sha256:${"c".repeat(64)}` },
-      progress: hasNonterminalChild
-        ? { queued_count: 0, running_count: 1, terminal_count: 0, succeeded_count: 0, failed_count: 0, cancelled_count: 0 }
-        : { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3, failed_count: 0, cancelled_count: 0 },
-      ...overrides,
-    }),
-  };
-  delete summary.children;
-  delete summary.harbor_aggregates;
-  return {
-    groupId,
-    summary: { ...summary, has_nonterminal_child: hasNonterminalChild, has_analyzable_slots: true },
-  };
+const FINGERPRINT = { version: "ge.comparison-fingerprint/v1", digest: `sha256:${"c".repeat(64)}` };
+const SETTLED = { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3, failed_count: 0, cancelled_count: 0 };
+const RUNNING = { queued_count: 0, running_count: 1, terminal_count: 0, succeeded_count: 0, failed_count: 0, cancelled_count: 0 };
+
+/** A group's wire read, settled or running, with one child in the matching status. */
+function expandGroupWire(running: boolean) {
+  return groupWire({
+    stockout: null,
+    comparison_fingerprint: FINGERPRINT,
+    progress: running ? RUNNING : SETTLED,
+    children: [{
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      task_name: "acme/fix-login",
+      job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      status: running ? "running" : "succeeded",
+      error: null,
+    }],
+  });
 }
 
-/** Stubs fetch for an expanded run group's detail, cohort, retry-state, and lineage endpoints and counts calls per endpoint. */
-function stubExpandEndpoints(
-  groupId: string,
-  detailOverrides: Readonly<Record<string, unknown>> = {},
-  cohortIneligibleReason?: string,
-) {
+/** The stored summary row Zero publishes for that group: the read without its detail fields. */
+function zeroGroupRow(running: boolean) {
+  const summary: Record<string, unknown> = { ...expandGroupWire(running) };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  return { groupId: GROUP_ID, summary: { ...summary, has_nonterminal_child: running, has_analyzable_slots: true } };
+}
+
+/** Answer the list over REST when `listed`, and count each read an expanded panel makes. */
+function stubExpandReads(running: boolean, cohortRefusal?: string, listed?: ReturnType<typeof groupWire>) {
   const counts = { detail: 0, cohort: 0, retryState: 0, lineage: 0 };
+  /** One JSON answer with this status. */
   const json = (body: unknown, status = 200) =>
     Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
-    if (url === apiUrl(`/run-groups/${groupId}`)) {
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       counts.detail += 1;
-      return json(groupWire({
-        group_id: groupId,
-        stockout: null,
-        comparison_fingerprint: { version: "ge.comparison-fingerprint/v1", digest: `sha256:${"c".repeat(64)}` },
-        progress: { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3, failed_count: 0, cancelled_count: 0 },
-        children: [{
-          task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-          task_name: "acme/fix-login",
-          job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-          current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-          status: "succeeded",
-          error: null,
-        }],
-        ...detailOverrides,
-      }));
+      return json(expandGroupWire(running));
     }
-    if (url.includes(`/run-groups/${groupId}/cohort`)) {
+    if (url.includes(`/run-groups/${GROUP_ID}/cohort`)) {
       counts.cohort += 1;
-      return cohortIneligibleReason
-        ? json({ detail: cohortIneligibleReason }, 409)
-        : json({
-            comparison_fingerprint: { version: "ge.comparison-fingerprint/v1", digest: `sha256:${"c".repeat(64)}` },
-            run_count: 2,
-            contributor_count: 1,
-            limit: 50,
-            offset: 0,
-            members: [],
-          });
+      if (cohortRefusal) return json({ detail: cohortRefusal }, 409);
+      return json({ comparison_fingerprint: FINGERPRINT, run_count: 2, contributor_count: 1, limit: 50, offset: 0, members: [] });
     }
-    if (url.endsWith(`/run-groups/${groupId}/retry-state`)) {
+    if (url.endsWith(`/run-groups/${GROUP_ID}/retry-state`)) {
       counts.retryState += 1;
-      return json({
-        active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0,
-        recoverable_count: 0, retryable_estimated_usd: "0", can_run_again: true,
-      });
+      return json({ active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0, recoverable_count: 0, retryable_estimated_usd: "0", can_run_again: true });
     }
-    if (url.includes(`/run-groups/${groupId}/lineage`)) {
+    if (url.includes(`/run-groups/${GROUP_ID}/lineage`)) {
       counts.lineage += 1;
       return json({ items: [], total: 0, limit: 50, next_cursor: null });
     }
-    return json({ items: [], total: 0, limit: 50, offset: 0 });
+    return listed ? Promise.resolve(pageOf([listed])) : json({ items: [], total: 0, limit: 50, offset: 0 });
   }));
   return counts;
 }
 
+/** Mount the table inside the tab's live stream, expand the group, and wait for its stream to hear it. */
+async function expandLive(counts: ReturnType<typeof stubExpandReads>, first: Partial<ReturnType<typeof stubExpandReads>>) {
+  const { Wrapper } = liveWrapper();
+  render(<Wrapper><RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} /></Wrapper>);
+  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
+  await waitFor(() => expect(counts).toMatchObject(first));
+  await waitFor(() => expect(streamSubjects()).toEqual(expect.arrayContaining([`run_group:${GROUP_ID}`, `run_group_retry:${GROUP_ID}`])));
+}
+
 it.each([
-  ["eligible cohort", undefined, /2 graded runs/],
-  ["409-ineligible cohort", "Not comparable: every run must finish with a graded result.", /Not comparable/],
-] as const)("fetches a Zero-backed terminal row's details once without opening run_group SSE (%s)", async (_label, ineligibleReason, expectedText) => {
+  ["a cohort", undefined, /2 graded runs/],
+  ["a cohort refusal", "Not comparable: every run must finish with a graded result.", /Not comparable/],
+] as const)("reads a settled Zero row's panel once when its stream is ready, and again on each frame (%s)", async (_case, refusal, cohortText) => {
   installFakeEventSource();
-  replica.rows = [zeroGroupRow(GROUP_ID)];
-  const counts = stubExpandEndpoints(GROUP_ID, {}, ineligibleReason);
-  const { Wrapper } = liveWrapper();
-  render(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
+  replica.rows = [zeroGroupRow(false)];
+  const counts = stubExpandReads(false, refusal);
+  await expandLive(counts, { detail: 1, cohort: 1, retryState: 1, lineage: 1 });
+  expect(await screen.findByText(cohortText)).toBeVisible();
 
-  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
-  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
-  expect(await screen.findByText(expectedText)).toBeVisible();
-
-  await new Promise<void>((resolve) => queueMicrotask(resolve));
-  for (const source of FakeSource.instances) source.emit("ready");
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-
-  expect(streamSubjects()).not.toContain(`run_group:${GROUP_ID}`);
-  expect(streamSubjects()).not.toContain(`run_group_retry:${GROUP_ID}`);
-  expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 1, lineage: 1 });
-});
-
-it("refreshes an expanded Zero-backed terminal row once when Zero updates its summary, and ignores sibling updates", async () => {
-  installFakeEventSource();
-  replica.rows = [zeroGroupRow(GROUP_ID), zeroGroupRow(OTHER_GROUP)];
-  const counts = stubExpandEndpoints(GROUP_ID);
-  const { Wrapper } = liveWrapper();
-  const view = render(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
-
-  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
-  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
-  expect(await screen.findByText(/2 graded runs/)).toBeVisible();
-  await waitFor(() => expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 1, lineage: 1 }));
-
-  // Updating another row in the table rebuilds `listed` objects in useStoredRunGroupPage,
-  // but must not invalidate an unchanged expanded terminal row.
-  replica.rows = [
-    zeroGroupRow(GROUP_ID),
-    zeroGroupRow(OTHER_GROUP, { attempts: { complete_count: 5, scored_count: 3, void_count: 1, unscored_count: 1, total_count: 24 } }),
-  ];
-  view.rerender(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await act(async () => { markReady(); await new Promise((resolve) => setTimeout(resolve)); });
   expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 1, lineage: 1 });
 
-  // Updating this row's own Zero summary invalidates and re-reads the expanded queries once.
-  replica.rows = [
-    zeroGroupRow(GROUP_ID, { attempts: { complete_count: 6, scored_count: 4, void_count: 1, unscored_count: 1, total_count: 24 } }),
-    zeroGroupRow(OTHER_GROUP, { attempts: { complete_count: 5, scored_count: 3, void_count: 1, unscored_count: 1, total_count: 24 } }),
-  ];
-  view.rerender(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
+  await act(async () => { emitChange([`run_group_retry:${GROUP_ID}`]); });
+  await waitFor(() => expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 2, lineage: 1 }));
+  await act(async () => { emitChange([`run_group:${GROUP_ID}`]); });
   await waitFor(() => expect(counts).toEqual({ detail: 2, cohort: 2, retryState: 2, lineage: 2 }));
 });
 
-it("keeps SSE live subscriptions open when expanding an active Zero-backed run group", async () => {
+it.each([
+  ["a running Zero row", true, undefined],
+  ["a REST-listed row", false, expandGroupWire(false)],
+] as const)("keeps the ready re-read for %s's panel", async (_case, running, listed) => {
   installFakeEventSource();
-  replica.rows = [zeroGroupRow(GROUP_ID, {}, true)];
-  stubExpandEndpoints(GROUP_ID, {
-    progress: { queued_count: 0, running_count: 1, terminal_count: 0, succeeded_count: 0, failed_count: 0, cancelled_count: 0 },
-    children: [{
-      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-      task_name: "acme/fix-login",
-      job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-      current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-      status: "running",
-      error: null,
-    }],
-  });
-  const { Wrapper } = liveWrapper();
-  render(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
+  replica.rows = listed ? undefined : [zeroGroupRow(running)];
+  const counts = stubExpandReads(running, undefined, listed);
+  await expandLive(counts, { retryState: 1, lineage: 1 });
+  const before = { ...counts };
 
-  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
-  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
-  await new Promise<void>((resolve) => queueMicrotask(resolve));
-
-  expect(streamSubjects()).toContain(`run_group:${GROUP_ID}`);
-  expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
-});
-
-it("invalidates expanded queries and opens SSE when a Zero-backed terminal row becomes active", async () => {
-  installFakeEventSource();
-  replica.rows = [zeroGroupRow(GROUP_ID)];
-  const counts = stubExpandEndpoints(GROUP_ID);
-  const { Wrapper } = liveWrapper();
-  const view = render(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
-
-  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
-  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
-  await waitFor(() => expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 1, lineage: 1 }));
-  expect(streamSubjects()).not.toContain(`run_group:${GROUP_ID}`);
-
-  // Zero flips the expanded terminal row to active (`has_nonterminal_child: true`),
-  // which must both open SSE and invalidate the previously terminal REST reads once.
-  replica.rows = [zeroGroupRow(GROUP_ID, {}, true)];
-  view.rerender(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
-  await waitFor(() => expect(counts).toEqual({ detail: 2, cohort: 2, retryState: 2, lineage: 2 }));
-  await new Promise<void>((resolve) => queueMicrotask(resolve));
-  expect(streamSubjects()).toContain(`run_group:${GROUP_ID}`);
-  expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
-});
-
-it("keeps SSE live subscriptions open for REST-listed terminal rows including cohort", async () => {
-  installFakeEventSource();
-  replica.rows = undefined;
-  const restGroup = groupWire({
-    stockout: null,
-    comparison_fingerprint: { version: "ge.comparison-fingerprint/v1", digest: `sha256:${"c".repeat(64)}` },
-    progress: { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3, failed_count: 0, cancelled_count: 0 },
-    children: [{
-      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-      task_name: "acme/fix-login",
-      job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-      current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-      status: "succeeded",
-      error: null,
-    }],
-  });
-  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
-    const url = String(input);
-    const json = (body: unknown) =>
-      Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
-    if (url.includes(`/run-groups/${GROUP_ID}/cohort`)) {
-      return json({
-        comparison_fingerprint: { version: "ge.comparison-fingerprint/v1", digest: `sha256:${"c".repeat(64)}` },
-        run_count: 2,
-        contributor_count: 1,
-        limit: 50,
-        offset: 0,
-        members: [],
-      });
-    }
-    if (url.endsWith(`/run-groups/${GROUP_ID}/retry-state`)) {
-      return json({ active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0 });
-    }
-    if (url.includes(`/run-groups/${GROUP_ID}/lineage`)) {
-      return json({ items: [], total: 0, limit: 50, next_cursor: null });
-    }
-    return Promise.resolve(pageResponse(restGroup));
+  await act(async () => { markReady(); });
+  await waitFor(() => expect(counts).toEqual({
+    detail: before.detail * 2,
+    cohort: before.cohort * 2,
+    retryState: 2,
+    lineage: 2,
   }));
-  const { Wrapper } = liveWrapper();
-  render(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
-
-  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
-  expect(await screen.findByText(/2 graded runs/)).toBeVisible();
-  await new Promise<void>((resolve) => queueMicrotask(resolve));
-
-  expect(streamSubjects()).toContain(`run_group:${GROUP_ID}`);
-  expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
-});
-
-it("refreshes retry state when Zero updates only newer_version_task_ids on a terminal row", async () => {
-  installFakeEventSource();
-  const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
-  replica.rows = [zeroGroupRow(GROUP_ID, { newer_version_task_ids: [] })];
-  let newerIds: string[] = [];
-  let retryStateCalls = 0;
-  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
-    const url = String(input);
-    const json = (body: unknown) =>
-      Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
-    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
-      return json(groupWire({
-        stockout: null,
-        progress: { queued_count: 0, running_count: 0, terminal_count: 1, succeeded_count: 0, failed_count: 1, cancelled_count: 0 },
-        children: [{ task_id: TASK_ID, task_name: "acme/fix-login", job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "failed", error: null }],
-      }));
-    }
-    if (url.endsWith(`/run-groups/${GROUP_ID}/retry-state`)) {
-      retryStateCalls += 1;
-      return json({
-        active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0,
-        recoverable_count: 0, retryable_estimated_usd: "0", can_run_again: true,
-        newer_version_task_ids: newerIds,
-      });
-    }
-    if (url.includes(`/run-groups/${GROUP_ID}/lineage`)) {
-      return json({ items: [], total: 0, limit: 50, next_cursor: null });
-    }
-    return json({ items: [], total: 0, limit: 50, offset: 0 });
-  }));
-  const { Wrapper } = liveWrapper();
-  const view = render(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
-
-  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
-  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
-  expect(retryStateCalls).toBe(1);
-  expect(screen.queryByRole("button", { name: "Use latest version" })).toBeNull();
-
-  newerIds = [TASK_ID];
-  replica.rows = [zeroGroupRow(GROUP_ID, { newer_version_task_ids: [TASK_ID] })];
-  view.rerender(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
-  expect(await screen.findByRole("button", { name: "Use latest version" })).toBeVisible();
-  expect(retryStateCalls).toBe(2);
-});
-
-it("waits for an in-flight initial detail read before applying a Zero summary invalidation", async () => {
-  installFakeEventSource();
-  replica.rows = [zeroGroupRow(GROUP_ID)];
-  let resolveFirstDetail: (response: Response) => void = () => undefined;
-  let detailCalls = 0;
-  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
-    const url = String(input);
-    const json = (body: unknown) =>
-      Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
-    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
-      detailCalls += 1;
-      if (detailCalls === 1) {
-        return new Promise<Response>((resolve) => { resolveFirstDetail = resolve; });
-      }
-      return json(groupWire({
-        stockout: null,
-        attempts: { complete_count: 6, scored_count: 5, void_count: 1, unscored_count: 0, total_count: 24 },
-        progress: { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3, failed_count: 0, cancelled_count: 0 },
-        children: [{ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3", task_name: "acme/fix-login", job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "succeeded", error: null }],
-      }));
-    }
-    if (url.endsWith(`/run-groups/${GROUP_ID}/retry-state`)) {
-      return json({ active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0 });
-    }
-    if (url.includes(`/run-groups/${GROUP_ID}/lineage`)) {
-      return json({ items: [], total: 0, limit: 50, next_cursor: null });
-    }
-    return json({ items: [], total: 0, limit: 50, offset: 0 });
-  }));
-  const { Wrapper } = liveWrapper();
-  const view = render(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
-
-  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
-  await waitFor(() => expect(detailCalls).toBe(1));
-
-  // Zero updates the row while the initial detail fetch is still in flight.
-  replica.rows = [zeroGroupRow(GROUP_ID, { attempts: { complete_count: 6, scored_count: 5, void_count: 1, unscored_count: 0, total_count: 24 } })];
-  view.rerender(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  expect(detailCalls).toBe(1);
-
-  resolveFirstDetail(new Response(JSON.stringify(groupWire({
-    stockout: null,
-    attempts: { complete_count: 4, scored_count: 2, void_count: 1, unscored_count: 1, total_count: 24 },
-    progress: { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3, failed_count: 0, cancelled_count: 0 },
-    children: [{ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3", task_name: "acme/fix-login", job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "succeeded", error: null }],
-  })), { status: 200, headers: { "content-type": "application/json" } }));
-
-  await waitFor(() => expect(detailCalls).toBe(2));
-  expect(await screen.findByText("5 scored")).toBeVisible();
-});
-
-it("keeps SSE live subscriptions open while retry-state reports active replacement jobs", async () => {
-  installFakeEventSource();
-  replica.rows = [zeroGroupRow(GROUP_ID)];
-  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
-    const url = String(input);
-    const json = (body: unknown) =>
-      Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
-    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
-      return json(groupWire({
-        stockout: null,
-        progress: { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 2, failed_count: 1, cancelled_count: 0 },
-        children: [{ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3", task_name: "acme/fix-login", job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "failed", error: null }],
-      }));
-    }
-    if (url.endsWith(`/run-groups/${GROUP_ID}/retry-state`)) {
-      return json({
-        active_count: 1, pending_count: 0, retryable_count: 0, unavailable_count: 0,
-        recoverable_count: 0, retryable_estimated_usd: "0", can_run_again: false,
-      });
-    }
-    if (url.includes(`/run-groups/${GROUP_ID}/lineage`)) {
-      return json({ items: [], total: 0, limit: 50, next_cursor: null });
-    }
-    return json({ items: [], total: 0, limit: 50, offset: 0 });
-  }));
-  const { Wrapper } = liveWrapper();
-  render(
-    <Wrapper>
-      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
-    </Wrapper>,
-  );
-
-  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
-  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
-  await new Promise<void>((resolve) => queueMicrotask(resolve));
-
-  expect(streamSubjects()).toContain(`run_group:${GROUP_ID}`);
-  expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
 });

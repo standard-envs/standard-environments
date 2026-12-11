@@ -5,7 +5,7 @@ import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import { RowLink } from "@/components/ui/row-link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
 import { AnalyzeControl } from "@/components/analyze-control";
@@ -40,7 +40,6 @@ import {
   type RunGroupProgress,
   type RetryRunGroupFailuresInput,
   type RunGroupOperatorRetryResult,
-  type RunGroupOperatorRetryState,
 } from "@/data/run-groups-client";
 
 function targetHarnessLabel(target: RunGroup["targets"][number]): string {
@@ -66,8 +65,6 @@ function targetMetaLine(
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 import {
-  invalidateAfterCurrentReads,
-  runGroupRetryStateKey,
   useRunGroup,
   useRunGroupCohort,
   useRunGroupLineage,
@@ -321,23 +318,10 @@ function GroupRow({
     null,
   ]);
   const [lineagePageIndex, setLineagePageIndex] = useState(0);
-  const liveBackedByZero = listed.summaryFacts !== undefined;
-  // Read cached detail and retry state to gate SSE on active or pending-retry rows.
-  const detailState = expanded && liveBackedByZero
-    ? queryClient.getQueryState<RunGroup>(["run-group", devUserId, listed.groupId])
-    : undefined;
-  const cachedDetail = detailState?.status === "error" ? undefined : detailState?.data;
-  const cachedRetryState = expanded && mayControl
-    ? queryClient.getQueryData<RunGroupOperatorRetryState>(runGroupRetryStateKey(devUserId, listed.groupId))
-    : undefined;
-  const cachedActive = Boolean(listed.summaryFacts?.hasNonterminalChild)
-    || (cachedDetail?.children.some((child) => child.status !== null && isActiveRunStatus(child.status)) ?? false);
-  const watchLive = !liveBackedByZero
-    || cachedActive
-    || (cachedRetryState?.activeCount ?? 0) > 0
-    || (cachedRetryState?.pendingCount ?? 0) > 0;
+  // A replica row with nothing running skips its panel's ready re-read; a frame still re-reads it.
+  const catchUp = !listed.summaryFacts || listed.summaryFacts.hasNonterminalChild;
   // A row from the replica carries no children, so an expanded one reads them over REST.
-  const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined, watchLive);
+  const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined, catchUp);
   // Review finding (cached detail shown while refetching) shown invalid: those bytes came from
   // a read authorized when it arrived, and the refetch replaces them with the withheld read.
   /** The last detail read, or undefined once a re-read fails, so an old visibility marker is not trusted. */
@@ -361,50 +345,21 @@ function GroupRow({
     : null;
   /** A cohort exists once every trial of a fingerprinted group is graded; both the fetch and the box read it. */
   const showCohort = group.trialDataVisible && !hasNonterminalChild && group.comparisonFingerprint != null;
-  const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort, watchLive);
+  const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort, catchUp);
   const lineage = useRunGroupLineage(
     devUserId,
     group.groupId,
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
     expanded && lineageVisible,
-    watchLive,
+    catchUp,
   );
   // Retry state describes owner/operator actions; shared evidence uses lineage.
   const retryState = useRunGroupRetryState(
     devUserId,
     group.groupId,
     expanded && mayControl,
-    watchLive,
+    catchUp,
   );
-  const listedSnapshot = useMemo(
-    () => (liveBackedByZero ? listedRowSnapshot(listed) : null),
-    [liveBackedByZero, listed],
-  );
-  const prevListedRef = useRef(listedSnapshot);
-  const prevWatchLiveRef = useRef(watchLive);
-  const wasExpandedRef = useRef(expanded);
-  useEffect(() => {
-    const prevSnapshot = prevListedRef.current;
-    const wasWatching = prevWatchLiveRef.current;
-    const wasExpanded = wasExpandedRef.current;
-    prevListedRef.current = listedSnapshot;
-    prevWatchLiveRef.current = watchLive;
-    wasExpandedRef.current = expanded;
-    if (!liveBackedByZero || prevSnapshot === listedSnapshot) return;
-    if (watchLive && wasWatching) return;
-    const hasCached = Boolean(queryClient.getQueryState(["run-group", devUserId, group.groupId])?.dataUpdatedAt);
-    let refetchType: "active" | "none" | null = null;
-    if (!expanded) refetchType = "none";
-    else if (wasExpanded || hasCached) refetchType = "active";
-    if (refetchType === null) return;
-    // Wait for in-flight reads before invalidating so an earlier response cannot overwrite the Zero update.
-    void Promise.all([
-      invalidateAfterCurrentReads(queryClient, ["run-group", devUserId, group.groupId], refetchType, true),
-      invalidateAfterCurrentReads(queryClient, ["run-group-cohort", devUserId, group.groupId], refetchType),
-      invalidateAfterCurrentReads(queryClient, ["run-group-lineage", devUserId, group.groupId], refetchType),
-      invalidateAfterCurrentReads(queryClient, ["run-group-retry-state", devUserId, group.groupId], refetchType),
-    ]);
-  }, [devUserId, expanded, group.groupId, listedSnapshot, liveBackedByZero, queryClient, watchLive]);
   const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;
   /** Work Pause or Cancel can still stop: a live child, or a failure the scheduler may retry. */
   const hasStoppableWork = hasNonterminalChild || (retryState.data?.pendingCount ?? 0) > 0;
@@ -1485,14 +1440,6 @@ function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): strin
     `quota-paced by ${quotaPaced.metric} (last snapshot: ${inUse}/${quotaPaced.limit} in use, ` +
     `${waiting} VM${waiting === 1 ? "" : "s"} waiting); raise the quota`
   );
-}
-
-/** Canonical JSON of a Zero row, stripping wall-clock `expiresInSeconds` so sibling ticks never invalidate. */
-function listedRowSnapshot(group: RunGroup): string {
-  return JSON.stringify({
-    ...group,
-    stockout: group.stockout ? { ...group.stockout, expiresInSeconds: undefined } : null,
-  });
 }
 
 /** True for null or undefined, as an optional wire field may be either. */

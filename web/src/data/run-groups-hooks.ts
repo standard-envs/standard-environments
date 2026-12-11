@@ -1,9 +1,7 @@
 import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
-import { afterCurrentQueryReads, liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { refusedAccess } from "@/lib/query-client";
-import { retryableStatus } from "@/lib/stream-backoff";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroOwnRunGroupList, useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
 
@@ -115,16 +113,10 @@ export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page:
   };
 }
 
-/** Whether a failed read can still recover via LiveEvents's heartbeat or tab-shown retry. */
-function retryableReadError(error: unknown): boolean {
-  if (!error || refusedAccess(error)) return false;
-  const { status } = error as { status?: unknown };
-  return typeof status !== "number" || status < 400 || status >= 500 || retryableStatus(status);
-}
-
-/** One run group, re-read whenever it changes while `watch` or failure recovery needs SSE. */
-export function useRunGroup(devUserId: string, groupId?: string, watch = true) {
+/** One run group, re-read whenever it changes; `catchUp` false skips the re-read a newly ready stream asks. */
+export function useRunGroup(devUserId: string, groupId?: string, catchUp = true) {
   const queryKey = ["run-group", devUserId, groupId];
+  useLiveSubjects([liveSubject.runGroup(groupId)], queryKey, catchUp);
   const group = useQuery({
     queryKey,
     queryFn: ({ signal }) => {
@@ -133,50 +125,44 @@ export function useRunGroup(devUserId: string, groupId?: string, watch = true) {
     },
     enabled: Boolean(groupId),
   });
-  const recover = retryableReadError(group.error);
-  useLiveSubjects([(watch || recover) && liveSubject.runGroup(groupId)], queryKey);
   useReadWhenStockoutsLapse(group.data ? [group.data] : [], group.dataUpdatedAt, queryKey);
   return group;
 }
 
-/** The groups comparable with this one, re-read when this group changes while `enabled` and `watch` or recovering. */
+/** The groups comparable with this one, re-read when this group changes while `enabled`. */
 export function useRunGroupCohort(
   devUserId: string,
   groupId: string,
   enabled: boolean,
-  watch = true,
+  catchUp = true,
 ) {
   const queryKey = ["run-group-cohort", devUserId, groupId];
-  const cohort = useQuery({
+  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey, catchUp);
+  return useQuery({
     queryKey,
     queryFn: ({ signal }) =>
       fetchRunGroupCohort(groupId, {}, signal),
     enabled,
     staleTime: 30_000,
   });
-  const recover = retryableReadError(cohort.error);
-  useLiveSubjects([enabled && (watch || recover) && liveSubject.runGroup(groupId)], queryKey);
-  return cohort;
 }
 
-/** One page of this group's attempt lineage, re-read when the group changes while `enabled` and `watch` or recovering. */
+/** One page of this group's attempt lineage, re-read when the group changes while `enabled`. */
 export function useRunGroupLineage(
   devUserId: string,
   groupId: string,
   page: { readonly limit: number; readonly cursor: string | null },
   enabled: boolean,
-  watch = true,
+  catchUp = true,
 ) {
   const queryKey = ["run-group-lineage", devUserId, groupId, page.limit, page.cursor];
-  const lineage = useQuery({
+  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey, catchUp);
+  return useQuery({
     queryKey,
     queryFn: ({ signal }) =>
       fetchRunGroupLineage(groupId, page, signal),
     enabled,
   });
-  const recover = retryableReadError(lineage.error);
-  useLiveSubjects([enabled && (watch || recover) && liveSubject.runGroup(groupId)], queryKey);
-  return lineage;
 }
 
 /** The query key one run group's retry state is cached under. */
@@ -192,36 +178,16 @@ export function runGroupRetryStateQuery(devUserId: string, groupId: string) {
   };
 }
 
-/** This group's retry state, re-read when its retry state can have changed while `enabled` and `watch` or recovering. */
+/** This group's retry state, re-read when its retry state can have changed while `enabled`. */
 export function useRunGroupRetryState(
   devUserId: string,
   groupId: string,
   enabled: boolean,
-  watch = true,
+  catchUp = true,
 ) {
   const query = runGroupRetryStateQuery(devUserId, groupId);
-  const retryState = useQuery({ ...query, enabled });
-  const recover = retryableReadError(retryState.error);
-  useLiveSubjects([enabled && (watch || recover) && liveSubject.runGroupRetry(groupId)], query.queryKey);
-  return retryState;
-}
-
-/** Wait for in-flight reads of *queryKey* before invalidating with *refetchType*. */
-export async function invalidateAfterCurrentReads(
-  client: ReturnType<typeof useQueryClient>,
-  queryKey: QueryKey,
-  refetchType: "active" | "none",
-  exact = false,
-): Promise<void> {
-  if (refetchType === "none") {
-    await client.invalidateQueries({ queryKey, exact, refetchType });
-    return;
-  }
-  await afterCurrentQueryReads(
-    client,
-    { queryKey, exact },
-    () => client.invalidateQueries({ queryKey, exact, refetchType }),
-  );
+  useLiveSubjects([enabled && liveSubject.runGroupRetry(groupId)], query.queryKey, catchUp);
+  return useQuery({ ...query, enabled });
 }
 
 /** The newer task versions each of a custom benchmark's *groupIds* stores in its synced row;
