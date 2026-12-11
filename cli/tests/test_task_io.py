@@ -420,6 +420,96 @@ def test_task_ls_and_pull_handle_malformed_json_shapes_without_traceback(
     assert "Traceback" not in pull_res.output
 
 
+@pytest.mark.parametrize(
+    "unsafe_name",
+    [
+        "C:foo",
+        "C:",
+        "my:task",
+        "trailing.",
+        "what?.txt",
+        "CON",
+        "con.txt",
+        "NUL.toml",
+        ".git",
+        ".hg",
+        ".svn",
+        "bad\x01name",
+        "..",
+        ".",
+        "   ",
+    ],
+)
+def test_task_pull_refuses_unsafe_or_drive_qualified_default_leaf(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    login: _push.Login,
+    unsafe_name: str,
+) -> None:
+    """Default leaves reject drive prefixes, colons, VCS dirs, and reserved names."""
+    called_archive: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve an unsafe task name and record any unexpected archive fetches."""
+        if request.url.path.endswith("/archive"):
+            called_archive.append(request.url.path)
+            return httpx.Response(200, stream=httpx.ByteStream(_archive_bytes()))
+        return httpx.Response(
+            200,
+            json=_task_row(
+                task_id=TASK_UUID,
+                org="acme",
+                name=unsafe_name,
+                version=1,
+                contributor_id="caller-1",
+            ),
+        )
+
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    result = runner.invoke(app, ["task", "pull", TASK_UUID])
+    assert result.exit_code == 2
+    assert "explicit destination" in result.output
+    assert called_archive == []
+    assert list(work.iterdir()) == []
+
+
+def test_task_pull_explicit_destination_allows_task_with_drive_like_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, login: _push.Login
+) -> None:
+    """Passing an explicit destination still pulls a task named `C:foo` cleanly."""
+    archive = _archive_bytes("acme/C:foo")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve identity, detail, and archive for `acme/C:foo`."""
+        if request.url.path.endswith("/identity/current"):
+            return httpx.Response(200, json={"user_id": "caller-1"})
+        if request.url.path.endswith(f"/tasks/{TASK_UUID}"):
+            return httpx.Response(
+                200,
+                json=_task_row(
+                    task_id=TASK_UUID,
+                    org="acme",
+                    name="C:foo",
+                    version=1,
+                    contributor_id="caller-1",
+                ),
+            )
+        return httpx.Response(200, stream=httpx.ByteStream(archive))
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    dest = tmp_path / "safe-dest"
+    result = runner.invoke(app, ["task", "pull", TASK_UUID, str(dest)])
+    assert result.exit_code == 0, result.output
+    assert (dest / "task.toml").is_file()
+
+
 def test_task_modules_import_no_monorepo_packages() -> None:
     """`_task_archive` and `_task_io` import zero monorepo/Harbor/GCP packages."""
     forbidden = {

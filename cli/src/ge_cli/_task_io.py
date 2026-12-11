@@ -87,11 +87,19 @@ def _parse_task_ref(
 def _safe_leaf_dir(name: str) -> Path:
     """Derive a safe single-leaf directory under cwd from a resolved task name."""
     leaf = re.sub(r"[/\\\x00]+", "-", name).strip()
-    if leaf in {"", ".", ".."}:
-        raise _push.PushRefused(
-            f"cannot derive a safe directory from task name {name!r}"
+    msg = (
+        f"cannot derive a safe directory from task name {name!r}: "
+        "pass an explicit destination"
+    )
+    try:
+        posix = _task_archive.canonical_member_path(
+            leaf, is_dir=False, strict_windows_names=True
         )
-    return Path(leaf)
+    except _push.PushRefused as exc:
+        raise _push.PushRefused(msg) from exc
+    if len(posix.parts) != 1:
+        raise _push.PushRefused(msg)
+    return Path(posix.parts[0])
 
 
 def _resolve_org_name(

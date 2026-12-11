@@ -64,7 +64,10 @@ discovery and archive checkout using the stored `se auth` API key:
   keys before rendering or emitting `--json`.
 - **`se task pull <ref> [destination] [--version N]`**: resolves either a UUID (refusing
   `--version`) or `org/name` via `GET /tasks/{org}/{name}/versions`, reads `GET /tasks/{task_id}`,
-  and fails before HTTP if the destination (or a dangling symlink) already exists.
+  validates any derived default destination leaf through the single component validator with strict
+  Windows/POSIX rules (refusing drive prefixes such as `C:foo`, colons, reserved device names,
+  trailing spaces/periods, control characters, and `.git`/`.hg`/`.svn`), and fails before HTTP if
+  the destination (or a dangling symlink) already exists.
 - **Staging and extraction refusals**: downloads `GET /tasks/{task_id}/archive` with
   `Accept-Encoding: identity` (`follow_redirects=False`) into a private staging dir, drains and
   verifies the complete gzip stream, rejects symlinks, hardlinks, FIFOs, devices, `.git`/`.hg`/`.svn`

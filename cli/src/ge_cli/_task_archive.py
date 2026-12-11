@@ -41,14 +41,16 @@ def _is_windows() -> bool:
     return os.name == "nt"
 
 
-def _canonical_member_path(raw_name: str, *, is_dir: bool) -> PurePosixPath:
-    """Validate and return a safe, portable relative POSIX path for a tar member."""
+def canonical_member_path(
+    raw_name: str, *, is_dir: bool, strict_windows_names: bool | None = None
+) -> PurePosixPath:
+    """Validate and return a safe, portable relative POSIX path for a member or leaf."""
     name = (
         raw_name[:-1]
         if is_dir and raw_name.endswith("/") and len(raw_name) > 1
         else raw_name
     )
-    is_windows = _is_windows()
+    is_windows = _is_windows() if strict_windows_names is None else strict_windows_names
     if (
         not name
         or name.startswith("/")
@@ -66,7 +68,7 @@ def _canonical_member_path(raw_name: str, *, is_dir: bool) -> PurePosixPath:
     if posix.is_absolute() or not posix.parts or str(posix) != name:
         raise _push.PushRefused(f"unsafe archive member path: {raw_name!r}")
     for part in posix.parts:
-        # Windows name rules mocked via os.name="nt" on Linux; unverified on Windows.
+        # Windows name rules mocked via _is_windows on Linux; unverified on Windows.
         invalid_windows = is_windows and (
             part.endswith((" ", "."))
             or part.partition(".")[0].rstrip(" ").casefold()
@@ -192,7 +194,7 @@ def _extract_archive(archive_path: Path, content_dir: Path) -> None:
                         raise _push.PushRefused(
                             f"unsupported archive entry type for {member.name!r}"
                         )
-                    posix = _canonical_member_path(member.name, is_dir=is_dir)
+                    posix = canonical_member_path(member.name, is_dir=is_dir)
                     path_index.record(posix, is_dir=is_dir)
                     canonical = str(posix)
                     target = content_dir / posix

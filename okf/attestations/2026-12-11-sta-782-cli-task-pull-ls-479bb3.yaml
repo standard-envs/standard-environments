@@ -33,3 +33,10 @@
   status: pass
   method: "Read docs-authoring.md lines 61-78 against services/api/src/ge_api/docs_seed/cli.json; test_docs_seed_content.py and test_owner_keys_copy.py pass (76 passed). The rest of docs-authoring.md was not re-read."
   details: "Updated cli-commands-table, cli-common-options-table, and added Listing and pulling tasks section + bash example in docs_seed/cli.json."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "agy/sta-782-cli-task-pull-ls"
+  at: "2026-12-11T06:35:11.945563Z"
+  kind: reread
+  status: pass
+  method: "Read all of task-bundle-downloads.md against cli/src/ge_cli/_task_io.py (_safe_leaf_dir reusing canonical_member_path strict_windows_names=True), cli/src/ge_cli/_task_archive.py, and cli/tests/{test_cli_task_archive,test_task_io}.py (CLI tests pass on Linux; os.name=='nt' checks mocked with _is_windows, unverified on Windows)."
+  details: "Documented strict component validation for derived default destination leaves (drive prefixes like C:foo, colons, reserved names, trailing space/dot, control chars, VCS dirs)."
