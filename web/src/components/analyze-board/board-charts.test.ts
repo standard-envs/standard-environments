@@ -1385,3 +1385,16 @@ it("measures upright bar value labels with the label's own monospace font rather
     spy.mockRestore();
   }
 });
+
+it("wires an upright ranked chart's xAxis tooltip and missing lineup list through uprightBarOption", () => {
+  const v = patched({});
+  const [first, ...rest] = v.m.ids;
+  const built = ranked(v, [{ config: first, value: 0.75 }], "reward", { unit: "fraction", upright: wide });
+  const xAxis = built.opt.xAxis as { tooltip?: { show?: boolean; formatter?: (p: { value: string }) => string } };
+  expect(xAxis.tooltip?.show).toBe(true);
+  const axisHtml = xAxis.tooltip!.formatter!({ value: v.m.label[first] });
+  expect(axisHtml).toContain(v.m.label[first]);
+  expect(axisHtml).toContain(v.m.cfg[first].harness);
+  expect(built.missing).toEqual(rest);
+  expect(tooltipHtml(built.opt)).toContain("0.75");
+});

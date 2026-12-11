@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
 import { contrast, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-theme";
-import { rowFit, sectorPie, uprightBarOption, type SectorAxis, type View } from "./chart-primitives";
+import { rowFit, sectorPie, type SectorAxis, type View } from "./chart-primitives";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -181,20 +181,4 @@ it("keeps the ring's size beside the bars however far a long name leans, the bar
   // At a 1374 px row the ring keeps 385 px beside 11 run groups and beside 20 with two 31 character names.
   expect(rowFit(11, 1374, { chars: [31, ...Array(10).fill(20)] })).toMatchObject({ beside: true, ring: 385 });
   expect(rowFit(20, 1374, { chars: [31, 31, ...Array(18).fill(20)] })).toMatchObject({ beside: true, ring: 385 });
-});
-
-it("forwards xAxisTooltip, missing lineup keys, and per-bar tip formatter directly through uprightBarOption", () => {
-  const v = view();
-  const [first, second] = v.m.ids;
-  const xAxisTooltip = { show: true, formatter: (p: { value: string }) => `axis:${p.value}` };
-  const built = uprightBarOption(v, [{ config: first, value: 0.75 }], {
-    unit: "fraction", bounded: true, fit: (n, chars) => rowFit(n, 1440, { ringed: false, chars }),
-    missing: second ? [second] : [], xAxisTooltip, tip: (i) => `bar:${i}`,
-  });
-  const xAxis = built.opt.xAxis as { tooltip: typeof xAxisTooltip };
-  const tooltip = built.opt.tooltip as { formatter: (p: { dataIndex: number }) => string };
-  expect(xAxis.tooltip).toBe(xAxisTooltip);
-  expect(xAxis.tooltip.formatter({ value: v.m.label[first] })).toBe(`axis:${v.m.label[first]}`);
-  expect(tooltip.formatter({ dataIndex: 0 })).toBe("bar:0");
-  expect(built.missing).toEqual(second ? [second] : []);
 });
