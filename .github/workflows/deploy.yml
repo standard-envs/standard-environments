@@ -27,8 +27,12 @@ jobs:
   pending:
     # A Migrate dispatched while paused is the owner migrating, so Deploy stays paused; a release's
     # Migrate that decided before a later pause deploys through it, and one paused first is skipped.
+    # A Migrate this four-hourly tick started carries no owner actor: its commit already passed
+    # Migrate's built, on-main preflight, which only the owner's own push admits to Build images.
     if: >-
-      github.ref == 'refs/heads/main' && github.actor_id == '130847618'
+      github.ref == 'refs/heads/main'
+      && (github.actor_id == '130847618'
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'schedule'))
       && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.run_attempt == 1
       && (github.event.workflow_run.event == 'workflow_run' || vars.DEPLOY_PAUSED != 'true')))
@@ -838,15 +842,23 @@ jobs:
         run: uv run python scripts/terraform_roots.py check
 
       # Plans are whole-root, so an older merge would undo a newer one. The newest attempt
-      # counts even when it failed, since it may have applied part of its commit.
+      # counts even when it failed, since it may have applied part of its commit. A tick that
+      # re-names the last successful apply has nothing to apply, so it opens no Deployment.
       - name: Skip a merge a newer Terraform apply already carries
         if: env.SUPERSEDED != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TICK: ${{ github.event.workflow_run.event == 'schedule' }}
         run: |
           set -euo pipefail
           last="$(infra/main-vm/last-release.sh terraform-sha)"
-          uv run --no-project python scripts/deploy_decide.py superseded --commit "$COMMIT" --last "$last" >> "$GITHUB_ENV"
+          failed="$(infra/main-vm/last-release.sh terraform-failed)"
+          if [[ "${TICK}" == true && "$COMMIT" = "${last}" && -z "${failed}" ]]; then
+            echo "SUPERSEDED=true" >> "$GITHUB_ENV"
+          else
+            uv run --no-project python scripts/deploy_decide.py superseded \
+              --commit "$COMMIT" --last "$last" >> "$GITHUB_ENV"
+          fi
 
       # mise.toml states the Terraform pin once, as CI reads it.
       - name: Read the Terraform pin

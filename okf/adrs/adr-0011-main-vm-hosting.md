@@ -121,9 +121,10 @@ nightly window this ADR first set.
   VM and keeps Temporal's frontend on private addresses.
 - **A nightly release window.** Built in PR 527 because beast lagged, then dropped by
   the owner on 2026-09-29: every merge deploys (until ADR-0028 batched them by
-  release on 2026-12-10). Batching later needs more than a
+  release on 2026-12-10, and by a four-hourly tick on 2026-12-11). Batching later needs more than a
   `schedule:` line: Migrate's `pending` condition and the migrator's GCP trust policy
-  admit only `workflow_dispatch` and `workflow_run`, so both must accept the schedule.
+  admit only `workflow_dispatch` and `workflow_run`, so both must accept the schedule,
+  as ADR-0028 decision 8 does.
 - **Releases through instance metadata.** Rejected in PR 525's review: `setMetadata`
   cannot be limited to one key, so a deploy token could rewrite `startup-script`,
   which runs as root at boot.

@@ -220,13 +220,16 @@ RELEASE_CHAIN = ("release.yml", "migrate-database.yml", "deploy.yml")
 CHAIN = (*MERGE_CHAIN, *RELEASE_CHAIN)
 
 
-def test_releases_have_no_window_or_schedule() -> None:
-    """ADR-0028: the orchestrator cuts a release when a batch is ready, so no window
-    or schedule starts one."""
+def test_only_the_four_hourly_tick_starts_a_release() -> None:
+    """ADR-0028 with the owner's 12-11 decision: a merge starts no release, no window
+    workflow exists, and the one clock is Migrate's four-hourly schedule (STA-582)."""
     assert not (WORKFLOWS / "release-window.yml").exists()
     for name in CHAIN:
         triggers = _workflow(WORKFLOWS / name)["on"]
-        assert "schedule" not in triggers, name
+        if name == "migrate-database.yml":
+            assert triggers["schedule"] == [{"cron": "23 */4 * * *"}]
+        else:
+            assert "schedule" not in triggers, name
         assert "Release window" not in triggers.get("workflow_run", {}).get(
             "workflows", []
         ), name
@@ -372,6 +375,13 @@ def test_a_dispatched_migrate_takes_main(tmp_path: Path) -> None:
     assert (tmp_path / "output").read_text() == f"sha={'b' * 40}\n"
 
 
+def test_a_scheduled_migrate_takes_mains_tip(tmp_path: Path) -> None:
+    """A tick ships main's tip: its run name and Deploy's commit read the same sha."""
+    done = _name_commit(tmp_path, "schedule", "")
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "output").read_text() == f"sha={'b' * 40}\n"
+
+
 def _release_check(target: str, tag_commit: str) -> subprocess.CompletedProcess:
     """Release's one step, as the `release` event runs it: `GITHUB_SHA` is the tag's
     commit and `TARGET` the `--target` the release was cut with."""
@@ -423,7 +433,7 @@ def test_a_release_title_without_a_commit_is_refused(tmp_path: Path) -> None:
     """A Release title with no commit as its last word stops Migrate."""
     done = _name_commit(tmp_path, "workflow_run", "Release r20261210-1200")
     assert done.returncode == 1
-    assert "Release run names no commit" in done.stderr
+    assert "No full commit to ship" in done.stderr
 
 
 def test_an_older_merge_never_rolls_back_a_newer_release(repo: Path) -> None:
@@ -687,6 +697,18 @@ def test_deploy_follows_migrates_conclusion_without_reading_its_jobs() -> None:
     check = next(s for s in pending["steps"] if s.get("id") == "check")
     assert "/jobs" not in check["run"] and "admitted" not in check["run"]
     assert not hasattr(_load(), "migration_admitted")
+
+
+def test_deploy_admits_a_migrate_the_four_hourly_tick_started() -> None:
+    """A tick carries no owner actor into Deploy; its commit already passed Migrate's
+    built, on-main preflight, and a pause still holds the deploy."""
+    condition = _workflow()["jobs"]["pending"]["if"]
+    assert "github.actor_id == '130847618'" in condition
+    assert (
+        "(github.event_name == 'workflow_run' "
+        "&& github.event.workflow_run.event == 'schedule')" in condition
+    )
+    assert "vars.DEPLOY_PAUSED != 'true'" in condition
 
 
 def test_a_skip_says_why_and_a_release_names_its_paths(repo: Path) -> None:

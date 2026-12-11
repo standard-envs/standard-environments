@@ -1275,16 +1275,23 @@ def _steps() -> dict[str, dict]:
 
 def test_an_older_merge_is_skipped_only_when_a_newer_apply_attempt_carries_it() -> None:
     """Review finding 2026-11-30: applying only main's tip left nothing applied
-    when the tip's own Deploy never reached this job (a failed Migrate, say)."""
+    when the tip's own Deploy never reached this job (a failed Migrate, say).
+    STA-582: a tick that re-names the last successful apply skips it too, so an
+    unchanged tip opens no Deployment; a failed attempt still runs."""
     job, steps = _job(), _steps()
-    order = steps["Skip a merge a newer Terraform apply already carries"]["run"]
+    step = steps["Skip a merge a newer Terraform apply already carries"]
+    order = step["run"]
 
     assert job["steps"][0]["with"]["fetch-depth"] == 0
+    assert step["env"]["TICK"] == "${{ github.event.workflow_run.event == 'schedule' }}"
     assert 'last="$(infra/main-vm/last-release.sh terraform-sha)"' in order
+    assert 'failed="$(infra/main-vm/last-release.sh terraform-failed)"' in order
     assert (
-        'scripts/deploy_decide.py superseded --commit "$COMMIT" --last "$last"'
-        ' >> "$GITHUB_ENV"' in order
+        'if [[ "${TICK}" == true && "$COMMIT" = "${last}" && -z "${failed}" ]]; then'
+        in order
     )
+    assert "scripts/deploy_decide.py superseded" in order
+    assert '--commit "$COMMIT" --last "$last" >> "$GITHUB_ENV"' in order
     gated = [step for step in job["steps"] if "if" in step]
     assert "commits/main" not in WORKFLOW.read_text().split("  terraform:")[1]
     assert {step["if"] for step in gated} == {

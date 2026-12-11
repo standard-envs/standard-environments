@@ -1,6 +1,6 @@
 ---
 type: runbook
-title: "Runbook: Cloud SQL Migrations on Release"
+title: "Runbook: Cloud SQL Migrations on Release and on the Four-Hourly Tick"
 description: "Migrate the GE database for a published release whose commit's migrations, schema revision or Zero publication changed since the last applied run (or while no migration run has succeeded yet, or the newest one did not), or on an owner dispatch that makes the same decision; Deploy follows."
 resource: ".github/workflows/migrate-database.yml"
 tags:
@@ -52,14 +52,17 @@ implements: []
 supersedes: []
 ---
 
-# Runbook: Cloud SQL Migrations on Release
+# Runbook: Cloud SQL Migrations on Release and on the Four-Hourly Tick
 
 ## Release sequence
 
-A merge only builds its images. Publishing a GitHub release runs `Release`, and
-`Migrate database` follows it for the tag's commit (ADR-0028; a release's run is skipped
-while `DEPLOY_PAUSED` is `true`, and nothing retries it after the pause; `pending` first refuses a commit
-not on `main` or without a successful Build images `build` job). Its `pending` job starts the migrate
+A merge only builds its images. `Migrate database` starts every four hours on a schedule,
+from a dispatch, or after `Release` for a published release's tag commit, and `Deploy`
+follows it (ADR-0028; a tick's or a release's run is skipped while `DEPLOY_PAUSED` is
+`true`, a dispatch runs through it so Deploy stays paused, and nothing retries it after the
+pause; `pending` first refuses a commit not on `main` or without a successful Build images
+`build` job). A tick that arrives while the tip's images are still building is refused, and
+the next tick ships it. Its `pending` job starts the migrate
 job when `services/api/migrations/versions/` (whose scripts name the schema head) or
 `services/zero/publication.json` changed since the last successful `task=database-migration`
 deployment in `production`, or when the newest such

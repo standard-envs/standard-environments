@@ -1,7 +1,7 @@
 ---
 type: adr
-title: "ADR-0028: Production Deploys Ship on a GitHub Release, Not on Every Merge"
-description: "A merge to main builds its images only; publishing a GitHub release migrates and deploys the release's commit, so the owner ships merged PRs in batches."
+title: "ADR-0028: Production Deploys Ship on a GitHub Release or the Four-Hourly Tick, Not on Every Merge"
+description: "A merge to main builds its images only; a four-hourly scheduled Migrate run and a published GitHub release migrate and deploy, so production ships on a clock or on demand, never on a merge."
 resource: ".github/workflows/release.yml"
 tags:
   - adr
@@ -28,16 +28,17 @@ supersedes:
   - "okf/adrs/adr-0011-main-vm-hosting.md"
 ---
 
-# ADR-0028: Production Deploys Ship on a GitHub Release, Not on Every Merge
+# ADR-0028: Production Deploys Ship on a GitHub Release or the Four-Hourly Tick, Not on Every Merge
 
 ## Status
 
 Accepted. Supersedes decision 6 of [ADR-0011](adr-0011-main-vm-hosting.md)
 ("every merge builds, migrates and releases"); ADR-0011's other decisions stand.
+Decision 8 (2026-12-11, STA-582) adds the four-hourly tick to the same scheme.
 
 ## Date
 
-2026-12-10.
+2026-12-10; decision 8 added 2026-12-11.
 
 ## Context
 
@@ -47,6 +48,11 @@ recorded 51 `main-vm-release` Deployments on 2026-12-08 and 43 on 2026-12-09 (UT
 every state counted), and broken merges reached production one after another before
 anyone could see what each changed. The owner decided that production moves only when he
 chooses a batch.
+
+On 2026-12-11 the owner changed the cadence again: choosing batches by hand held merged
+PRs for hours or days, and the decision added nothing over shipping what `main` had built
+and tested. He chose a four-hour tick around the clock, with Release now kept for an
+outage.
 
 ## Decision
 
@@ -66,10 +72,11 @@ chooses a batch.
    `release: published` and names the tag's commit in its run title. Migrate database
    follows it by `workflow_run` and Deploy follows Migrate as before. Migrate cannot run
    on the release event itself: the migrator's GCP trust policy
-   (`github_migrations.tf`) admits only `workflow_dispatch` and `workflow_run` on
-   `refs/heads/main`, and the `database-migration-dev` environment admits only the
-   `main` branch, while a release run's ref is its tag. Through `workflow_run`, Migrate
-   still runs on `main` with the owner's actor, so neither changes.
+   (`github_migrations.tf`) admits only `workflow_dispatch`, `workflow_run` and (since
+   decision 8) `schedule` on `refs/heads/main`, and the `database-migration-dev`
+   environment admits only the `main` branch, while a release run's ref is its tag.
+   Through `workflow_run`, Migrate still runs on `main` with the owner's actor, so neither
+   the environment nor the release path's role changes.
 4. **Migrate refuses an off-main or unbuilt release up front** (owner's call, overruling
    the no-new-gates objection, as a preflight of the same kind as
    `require-migration-head.sh`). Right after naming the commit and checking out the
@@ -83,33 +90,57 @@ chooses a batch.
    which Deploy's `terraform` and `gateway` jobs then ship). A `build` job skipped while
    images were needed, as a superseded run's is, or after a failed production attempt,
    when Deploy builds every release and the skipped run published no sidecar image, is
-   refused. It runs for every release,
+   refused. It runs for every release and tick,
    migration or not; a refusal fails Migrate, so Deploy never runs and nothing reaches
    beast, the database or the infrastructure. Without it a tag can name any commit,
    since Migrate's ref no longer says so, and a release could migrate ahead of its code
    or run an off-main commit's build on beast. A commit `main` has moved past still
    migrates when no newer migration landed; otherwise `require-migration-head.sh` refuses
-   it. Migrate starts only from a Release run fired by a published release
-   (`workflow_run.event == 'release'`), replacing the narrowing `branches: [main]` gave.
+   it. Migrate starts from the four-hourly tick, from a Release run fired by a published
+   release (`workflow_run.event == 'release'`), or from a dispatch, replacing the
+   narrowing `branches: [main]` gave.
 5. **Deploy's `terraform` and `gateway` jobs need `build`** and run only when it succeeded
    or skipped (an infra-only release skips it), a second line behind the preflight: a
    failed build applies no infrastructure.
 6. **Hand deploys and rollbacks are unchanged.** `gh workflow run migrate-database.yml`
    still decides and deploys `main`'s tip, and a rollback is still
-   `gh workflow run deploy.yml -f release=<sha>`. `DEPLOY_PAUSED` stops a release's
-   Migrate as it stopped a merge's.
+   `gh workflow run deploy.yml -f release=<sha>`. `DEPLOY_PAUSED` stops a tick's or a
+   release's Migrate as it stopped a merge's; a dispatch still runs so Deploy records the
+   pause and stops.
 7. **Beast's release healer repairs only CI and Build images.** It re-runs a lost or
    failed Build for `main`'s tip so a release can name it, and no longer dispatches
    Migrate when the tip is not live, which would deploy every merge 20 minutes late.
    `DEPLOY_PAUSED` no longer stops that repair, since CI and Build never read it.
+8. **A four-hourly tick ships `main`'s built tip** (owner's decision, 2026-12-11).
+   `migrate-database.yml` adds `schedule: [{cron: "23 */4 * * *"}]`: UTC, around the
+   clock, off the hour because GitHub starts a cron late. A tick names `GITHUB_SHA`
+   (`main`'s tip) and the preflight of decision 4 refuses it unless that commit is on
+   `main` and its Build images run has a `build` job that succeeded, or one that skipped
+   while nothing the images carry changed since the last production ship. A tick that
+   arrives while the tip's images are still building is refused and changes nothing; the
+   next tick ships it once it is built. A tick whose tip already shipped finds no
+   migration pending and nothing deployable, and Deploy's terraform job reads the last
+   successful apply for that same commit (`terraform-sha` and `terraform-failed`) and
+   skips, so no job opens a Deployment; an apply that failed still retries. Migrate's and Deploy's `pending` jobs admit `schedule` without the actor
+   test: a tick has no triggering account, and its commit can only be one Build images
+   admitted, which needs the owner's push. Both still obey `DEPLOY_PAUSED`, and a
+   dispatch still runs through it so Deploy stays paused. The migrator's trust policy
+   admits the `schedule` event and exempts it from the actor test for the same reason.
+   Release now, for the principal and the orchestrators during an outage, is
+   `gh workflow run migrate-database.yml`; a published release still ships one chosen
+   commit at once, as decisions 2 and 3 say.
 
 ## Alternatives considered
 
 - **Trigger Migrate database on `release` directly.** Rejected: its runs would have a
   `refs/tags/...` ref and the `release` event, which the migrator's trust policy and the
   migration environment's branch rule refuse, and changing both widens who can migrate.
-- **A nightly or scheduled release.** Rejected as in ADR-0011: the owner picks the batch,
-  and a clock cannot tell when a PR needs another live first.
+- **A nightly or scheduled release.** First rejected as in ADR-0011 (the owner picks the
+  batch, and a clock cannot tell when a PR needs another live first), then chosen by the
+  owner on 2026-12-11 as a four-hour tick around the clock: a clock ships what is built
+  and tested, and an outage still has Release now. It needs more than a `schedule:` line:
+  Migrate's and Deploy's `pending` conditions and the migrator's trust policy must admit
+  the event, as decision 8 does.
 - **Let an unbuilt or off-main release fail in Deploy.** First chosen under the
   no-new-gates rule, then overruled by the owner: by the time Deploy's `build` fails,
   Migrate may have applied the migration and beast may have run the commit's build
@@ -117,11 +148,25 @@ chooses a batch.
 
 ## Consequences
 
-- Production changes only when a release is published; merged PRs wait, built, until
-  then. A migration waits with its code for the release that carries it.
+- Production changes every four hours, and at once when a release is published; merged
+  PRs wait, built, at most one interval (a tick ships the tip, so a PR merged just after
+  one waits until the next), and a migration waits with its code for the ship that
+  carries it.
 - A release needs the owner's `gh` login, as the chain admits only actor `130847618`
   and a `workflow_run` carries the triggering actor; a release published by another
   account is skipped at Migrate's `pending` job.
+- A tick has no triggering account: Migrate's and Deploy's `pending` jobs admit the event
+  without the actor test, and the migrator's trust policy exempts it; the commit it ships
+  is one Build images admitted, which needs the owner's push. The
+  `infra/control-plane/dev` trust-policy change takes effect when a Deploy applies that
+  root, so run Release now once after the merge that adds the tick: a tick that finds a
+  migration pending before that fails at authentication, changes nothing, and the next
+  tick (or that dispatch) ships it.
+- A tick on a tip whose images are still building is refused at Migrate's preflight and
+  changes nothing; the next tick ships it once it is built. A tick with nothing new since
+  the last successful ship finds no migration pending and nothing deployable, and its
+  terraform job skips because the last successful apply already names the commit, so no
+  job opens a Deployment; a failed apply still retries.
 - Only a commit whose tree has `release.yml` can be released, so the first release names
   a commit at or after the one that added it.
 - A release of an unbuilt or off-main commit is refused at Migrate's preflight and
