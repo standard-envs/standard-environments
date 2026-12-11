@@ -74,22 +74,19 @@ jobs:
           # the same arguments, so it admits a skipped build only when this builds nothing.
           pending="$(infra/main-vm/last-release.sh pending-args)"
           mapfile -t args <<<"$pending"
-          since="${args[0]#--since=}"
           decision="$(uv run --no-project python scripts/deploy_decide.py pending \
             "${args[@]}" --head "$HEAD_SHA")"
           printf '%s\n' "$decision" >> "$GITHUB_OUTPUT"
-          # A tick that re-names the last successful release has nothing to ship when the
-          # gateway and Terraform decisions each find nothing either; then no job runs, so
-          # GitHub opens no environment Deployment for it. The capability probe keeps a
-          # Migrate that started before terraform-failed existed on the old path, and a
-          # failed attempt keeps its job (STA-582).
-          help="$(infra/main-vm/last-release.sh 2>&1 || true)"
-          if [[ "${TICK}" == true && -n "$since" && "$HEAD_SHA" = "$since" ]] \
-            && [[ "$decision" == *deploy=false* ]] \
-            && [[ "$help" == *terraform-failed* ]]; then
+          # A tick with nothing to ship skips every job that names an environment, since
+          # GitHub opens a Deployment for one as soon as it starts. Each infra job's own
+          # decision says whether it would do nothing: the gateway compares against its
+          # last apply, not the release's, and an attempt that failed or never recorded
+          # keeps its job (STA-582).
+          if [[ "${TICK}" == true && "$decision" == *deploy=false* ]]; then
+            gateway_since="$(infra/main-vm/last-release.sh gateway-sha)"
+            gateway_failed="$(infra/main-vm/last-release.sh gateway-failed)"
             gateway="$(uv run --no-project python scripts/deploy_decide.py gateway \
-              --since "$since" --head "$HEAD_SHA" \
-              --failed "$(infra/main-vm/last-release.sh gateway-failed)")"
+              --since "$gateway_since" --head "$HEAD_SHA" --failed "$gateway_failed")"
             last="$(infra/main-vm/last-release.sh terraform-sha)"
             failed="$(infra/main-vm/last-release.sh terraform-failed)"
             terraform="$(uv run --no-project python scripts/deploy_decide.py superseded \
