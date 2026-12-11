@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "gemini/sta-760-live-scrub-content-cache"
+  at: "2026-12-11T03:15:09.318916Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Roles live-streaming sentence against packages/ge-core/src/ge_core/plugin_exec.py:1872-1910, cli_listing.py:73,687-711, pinned_clis.py:778-841, and the new frozen-stat and refusal/cache tests in packages/ge-core/tests/test_plugin_exec.py. Untouched sections of this note were not re-read."
+  details: "STA-760: documented that plugin_exec._current_material caches live sign-in scrub material on raw sign-in file bytes (via read_plain_bytes up to MAX_SIGNIN_BYTES and rotation_of) rather than lstat metadata."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "gemini/sta-760-live-scrub-content-cache"
+  at: "2026-12-11T03:23:03.216172Z"
+  kind: reread
+  status: pass
+  method: "Read Decision 5 (lines 262-285) against packages/ge-core/src/ge_core/cli_listing.py:673-711; rotated_signin still reads through pinned_clis.read_plain_bytes (O_NOFOLLOW | O_NONBLOCK dir_fd walk) and extracts its UTF-8 decode + rotation_of step into rotation_of_bytes with identical behavior, verified by packages/ge-core/tests/test_cli_listing.py (55 passed). Untouched sections of this ADR were not re-read."
+  details: "STA-760: rotated_signin shares its UTF-8 decode and rotation_of step via cli_listing.rotation_of_bytes; ADR-0012 behavior unchanged."

@@ -35,7 +35,12 @@ from ge_core.bundle import MAX_BUNDLE_ENTRIES, skill_reference_parts
 from ge_core.claude_plugins import CLAUDE_PLUGINS_DIR, copy_skills
 from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
-from ge_core.cli_listing import listing_row, rotated_signin
+from ge_core.cli_listing import (
+    MAX_SIGNIN_BYTES,
+    listing_row,
+    rotated_signin,
+    rotation_of_bytes,
+)
 from ge_core.file_scrub import READ_BYTES, scrubbed_run_file
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.layer_manifest import (
@@ -57,6 +62,7 @@ from ge_core.pinned_clis import (
     open_plain_file,
     pinned_cli,
     plugin_binary,
+    read_plain_bytes,
 )
 from ge_core.plugin_atif import AtifLimitExceeded, atif_bytes, atif_bytes_from_stream
 from ge_core.plugin_atif import mask_trajectory as mask_trajectory
@@ -1873,32 +1879,23 @@ async def _run_role(
         home / listing.signin_file
         if signin is not None
         and listing is not None
+        and listing.rotation_field
         and listing.signin_file is not None
         else None
     )
-    cached_stat: tuple[int, int, int, int, int] | None = None
+    cached_raw: bytes | None = None
     cached_material: tuple[str, ...] = pre_material
 
     def _current_material() -> tuple[str, ...]:
-        """Pre-run credentials plus any sign-in rotated mid-run (stat-cached)."""
-        nonlocal cached_stat, cached_material
+        """Pre-run credentials plus any sign-in rotated mid-run (content-cached)."""
+        nonlocal cached_raw, cached_material
         if signin is None or listing is None or signin_path is None:
             return pre_material
-        try:
-            info = signin_path.lstat()
-        except OSError:
+        raw = read_plain_bytes(home, signin_path, max_bytes=MAX_SIGNIN_BYTES)
+        if raw is None or raw == cached_raw:
             return cached_material
-        key = (
-            info.st_dev,
-            info.st_ino,
-            info.st_mtime_ns,
-            info.st_ctime_ns,
-            info.st_size,
-        )
-        if key == cached_stat:
-            return cached_material
-        current = rotated_signin(listing, home, signin)
-        cached_stat = key
+        cached_raw = raw
+        current = rotation_of_bytes(listing, signin, raw)
         if current is not None:
             extra = tuple(
                 token
