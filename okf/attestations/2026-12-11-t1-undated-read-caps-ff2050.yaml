@@ -1,0 +1,21 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agy/t1-undated-read-caps"
+  at: "2026-12-11T05:12:40.006210Z"
+  kind: reread
+  status: pass
+  method: "Read lines 961-975 against batch_evidence.load_phase_tree and MAX_PHASE_MANIFEST_BYTES, and updated that passage; rest of note not re-read."
+  details: "Removed undated INGEST_ARTIFACT_MAX_BYTES/ingest_slice in Batch ingest and dated MAX_PHASE_MANIFEST_BYTES (32 MiB) to the 2026-12-03 Codex review measurement."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/t1-undated-read-caps"
+  at: "2026-12-11T05:49:52.946460Z"
+  kind: reread
+  status: pass
+  method: "Read lines 673-707 against attempt_outcome._MAX_TRAJECTORY_BYTES, collect_agent_final_message, and collect_agent_model_call_evidence, and updated the ATIF bound sentence; rest of note not re-read."
+  details: "Kept 64 MiB _MAX_TRAJECTORY_BYTES on both attempt_outcome.py trajectory readers, dated to live_trajectory.py's 2026-10-14 measurement (2.2 GiB peak RSS whole-reading 64 MiB)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agy/t1-undated-read-caps"
+  at: "2026-12-11T06:13:53.971034Z"
+  kind: reread
+  status: pass
+  method: "Read lines 961-985 against safe_read.MAX_INGEST_JSON_BYTES, regrade_policy.collection_failed, and batch_evidence._grader_trial_reason, and updated that passage; rest of note not re-read."
+  details: "Bounded artifacts/manifest.json ingest reads with shared 64 MiB MAX_INGEST_JSON_BYTES (dated to 2026-10-14 2.2 GiB peak RSS in live_trajectory.py); large outputs stay lazy."

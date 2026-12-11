@@ -963,16 +963,25 @@ succeeded runs on 2026-09-18 (`unexpected files under <tree>`).
 Since SN-U11 (2026-10-01) the worker holds no phase tree. `GcpBatchRunner.phase_tree(handle)`
 returns a path inside a `batch_evidence.PhaseTree`, one `ManifestTree` over the agent and grader
 manifests the handle names (`<job_id>/agent/...`, `<job_id>/grader/...`, plus
-`<job_id>/handle.json`), sliced by `ingest_slice`: a trial's `artifacts/` file over
-`INGEST_ARTIFACT_MAX_BYTES` (8 MiB; a 1.4 GB `apex_final.tar.gz`) stays in the bucket, where
-the API serves it. Its files are `task_tree.LazyFiles`, fetched through the verifying reader
-only when a parser reads one. Batch ingest imposes no per-file read cap, including on
-streamed reads; files that fit are held in an LRU of `INGEST_KEEP_BYTES`. Whole-file readers
-may use memory proportional to file size; a stored object whose bytes do not match its digest raises
-`StoredTreeCorrupt` and aborts the ingest
+`<job_id>/handle.json`), reading each phase manifest under `MAX_PHASE_MANIFEST_BYTES` (32 MiB;
+2026-12-03 Codex review measured ~600 MiB RSS decoding a 29 MB manifest whole) and indexing every
+shipped entry without an artifact-size slice. Its files are `task_tree.LazyFiles`, fetched
+through the verifying reader only when a parser reads one, so unopened trial outputs (such as a
+1.4 GB `apex_final.tar.gz`) stay in the bucket and are never transferred while large
+`artifacts/manifest.json` files up to `MAX_INGEST_JSON_BYTES` stay readable
+(`test_phase_tree_keeps_large_artifact_manifest_and_skips_outputs`). Batch ingest imposes no
+global per-file read cap on streamed reads; files that fit are held in an LRU of
+`INGEST_KEEP_BYTES`. Ingest readers of `artifacts/manifest.json` (`collection_failed` and split
+grading's manifest equality) share `MAX_INGEST_JSON_BYTES` (64 MiB; dated to the 2026-10-14
+2.2 GiB peak RSS whole-read measurement in `live_trajectory.py`, shared with the trajectory
+bound): manifests over 64 MiB are refused without downloading the blob and treated as failed
+collection or source-trial mismatch
+(`test_collection_failed_refuses_artifact_manifest_over_64_mib`,
+`test_split_grading_refuses_artifact_manifest_over_64_mib`). A stored object
+whose bytes do not match its digest raises `StoredTreeCorrupt` and aborts the ingest
 (`test_a_corrupt_stored_file_aborts_ingest_rather_than_reading_as_missing`). `attested_tree`
 on a stored phase is true when the digest the VM reported names that manifest, and a manifest
-the handle does not name is refused (`test_a_shipped_tree_is_attested_without_the_large_outputs`,
+the handle does not name is refused (`test_a_shipped_tree_is_attested_without_fetching_large_outputs`,
 `test_a_manifest_the_handle_does_not_name_is_refused`); the receipt and slice rules for an
 extracted tree are deleted with the trees. `collect` reads `result.json` from the same tree,
 and raises `FileNotFoundError` while the handle names no grader output. The replica that

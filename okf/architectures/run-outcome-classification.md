@@ -679,7 +679,9 @@ Rules that keep it honest:
   For graded agent errors, positive job-wide gateway counts cannot rescue proven
   zero agent usage: the calls may belong to a verifier or sibling trial. Unknown
   usage remains inconclusive; trusted agent ATIF calls can still refute zero usage.
-  The reader uses the platform's 64 MiB ATIF bound. For split Batch regrades it
+  The reader uses the platform's 64 MiB ATIF bound (dated to the 2026-10-14
+  measurement of 2.2 GiB peak RSS whole-reading a 64 MiB trajectory in
+  `live_trajectory.py`). For split Batch regrades it
   reads the attested source agent trial's trajectory, never the grader trial's
   model activity. Ordinary filesystem ingestion may retain a trajectory count
   for diagnostics but cannot use it for classification: the Batch phase-tree

@@ -36,7 +36,11 @@ from ge_core.harbor.reward_errors import (
     normalize_reward_error_kind,
     parse_reward_errors,
 )
-from ge_core.harbor.safe_read import open_confined_bytes
+from ge_core.harbor.safe_read import (
+    MAX_INGEST_JSON_BYTES,
+    open_confined_bytes,
+    read_confined_bytes,
+)
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.verifier_details import UNSCORED_KEY
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
@@ -100,9 +104,7 @@ EXCEPTION_MESSAGE_WHITESPACE = (
     "\u2028\u2029\u202f\u205f\u3000"
 )
 _ELISION = " … "
-# Match the platform's authoritative ATIF readers. Real sealed trajectories are
-# commonly larger than 8 MiB; the 64 MiB cap is still a strict read bound.
-_MAX_TRAJECTORY_BYTES = 64 * 1024 * 1024
+_MAX_TRAJECTORY_BYTES = MAX_INGEST_JSON_BYTES
 
 AttemptOutcome = Literal["failed"]
 
@@ -1040,19 +1042,29 @@ def trajectory_model_calls(document: Mapping[str, Any]) -> int | None:
     )
 
 
-def collect_agent_final_message(trial_dir: TaskPath) -> str | None:
-    """Read `agent/trajectory.json` under a trial directory; absent is None."""
+def _read_bounded_trajectory(
+    trial_dir: TaskPath,
+) -> tuple[bytes, Mapping[str, Any]] | None:
+    """Read and parse `agent/trajectory.json` within `_MAX_TRAJECTORY_BYTES`."""
     path = trial_dir / "agent" / "trajectory.json"
     try:
-        with open_confined_bytes(path, root=trial_dir) as stream:
-            payload = stream.read(_MAX_TRAJECTORY_BYTES + 1)
-        if len(payload) > _MAX_TRAJECTORY_BYTES:
-            return None
+        payload = read_confined_bytes(
+            path, root=trial_dir, max_bytes=_MAX_TRAJECTORY_BYTES
+        )
         document = json.loads(payload.decode("utf-8"))
     except (OSError, json.JSONDecodeError, RecursionError, UnicodeDecodeError):
         return None
     if not isinstance(document, Mapping):
         return None
+    return payload, document
+
+
+def collect_agent_final_message(trial_dir: TaskPath) -> str | None:
+    """Read bounded `agent/trajectory.json` under a trial directory; absent is None."""
+    loaded = _read_bounded_trajectory(trial_dir)
+    if loaded is None:
+        return None
+    _, document = loaded
     return trajectory_final_message(document)
 
 
@@ -1060,17 +1072,10 @@ def collect_agent_model_call_evidence(
     trial_dir: TaskPath,
 ) -> tuple[int | None, str | None]:
     """Count typed calls and pin the exact bounded ATIF bytes used for them."""
-    path = trial_dir / "agent" / "trajectory.json"
-    try:
-        with open_confined_bytes(path, root=trial_dir) as stream:
-            payload = stream.read(_MAX_TRAJECTORY_BYTES + 1)
-        if len(payload) > _MAX_TRAJECTORY_BYTES:
-            return None, None
-        document = json.loads(payload.decode("utf-8"))
-    except (OSError, json.JSONDecodeError, RecursionError, UnicodeDecodeError):
+    loaded = _read_bounded_trajectory(trial_dir)
+    if loaded is None:
         return None, None
-    if not isinstance(document, Mapping):
-        return None, None
+    payload, document = loaded
     return trajectory_model_calls(document), "sha256:" + hashlib.sha256(
         payload
     ).hexdigest()

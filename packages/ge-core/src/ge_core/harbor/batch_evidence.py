@@ -4,8 +4,10 @@ the stored phase manifests; local-only predicates are in `UNCARRIED_PREDICATES`.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
+import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from operator import attrgetter
@@ -26,7 +28,9 @@ from ge_core.harbor.evidence import (
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, artifact_manifests
 from ge_core.harbor.reward_errors import REWARD_ERRORS_FILE
 from ge_core.harbor.safe_read import (
+    MAX_INGEST_JSON_BYTES,
     ConfinedReadRefusedError,
+    open_confined_bytes,
     read_confined_bytes,
     read_confined_text,
     resolve_chosen_root,
@@ -42,7 +46,13 @@ from ge_core.layer_manifest import (
     tree_entries,
 )
 from ge_core.ports.runner import RunStatus
-from ge_core.task_tree import LazyFiles, ManifestPath, ManifestTree, TaskPath
+from ge_core.task_tree import (
+    FileTooLarge,
+    LazyFiles,
+    ManifestPath,
+    ManifestTree,
+    TaskPath,
+)
 
 if TYPE_CHECKING:
     from ge_core.ports.storage import ObjectStorage
@@ -149,29 +159,10 @@ def attested_handle_key(raw: str) -> tuple[object, ...] | None:
     return None if handle is None else attrgetter(*ATTESTED_HANDLE_FIELDS)(handle)
 
 
-#: 445 D6: the worker ingests results, never outputs. A trial's `artifacts/` files over
-#: this size stay in the bucket, where the API serves them from.
-INGEST_ARTIFACT_MAX_BYTES = 8 * 1024 * 1024
-_OUTPUTS_DIR = "artifacts"
-
-
-def ingest_slice(entry: LayerEntry) -> bool:
-    """What of a shipped phase tree remote ingest sees; a large trial output stays
-    in the bucket. Layout: `jobs/<job>/<trial>/artifacts/...`."""
-    parts = entry.path.split("/")
-    is_output = (
-        len(parts) > 4 and parts[0] == LOCAL_JOBS_SUBDIR and parts[3] == _OUTPUTS_DIR
-    )
-    return (
-        entry.directory
-        or not is_output
-        or (entry.size or 0) <= INGEST_ARTIFACT_MAX_BYTES
-    )
-
-
 #: Remote ingest (SN-U11): bytes kept across readers.
 INGEST_KEEP_BYTES = 64 * 1024 * 1024
-#: A shipped phase manifest, bounded like the trial pages bound it.
+#: 2026-12-03 Codex review: decoding a 29 MB manifest whole held ~600 MiB on the
+#: shared worker (`two-vm-gcp-batch.md`), so phase manifests stay bounded at 32 MiB.
 MAX_PHASE_MANIFEST_BYTES = 32 * 1024 * 1024
 
 
@@ -180,7 +171,7 @@ class PhaseTree(ManifestTree):
     """A Batch job's shipped phase trees under `<job_id>/agent` and `.../grader`
     with its handle beside them: the job dir ingest read from disk before SN-U11."""
 
-    #: `<job_id>/<phase>` -> (its store, its manifest digest, its entries, unsliced).
+    #: `<job_id>/<phase>` -> (its store, its manifest digest, its entries).
     phases: dict[str, tuple[ObjectStorage, str, tuple[LayerEntry, ...]]] = field(
         default_factory=dict
     )
@@ -191,8 +182,8 @@ async def load_phase_tree(
     phases: Iterable[tuple[BatchPhase, ObjectStorage, str]],
     handle_json: str,
 ) -> PhaseTree:
-    """The job's phase trees read from their verified manifests, sliced by
-    `ingest_slice`; file bytes are fetched only when a reader asks."""
+    """The job's phase trees read from their verified manifests; file bytes are
+    fetched only when a reader asks."""
     entries = [LayerEntry(path=str(job_id), directory=True)]
     sources: dict[str, tuple[ObjectStorage, LayerEntry]] = {}
     kept: dict[str, tuple[ObjectStorage, str, tuple[LayerEntry, ...]]] = {}
@@ -205,8 +196,6 @@ async def load_phase_tree(
         kept[prefix] = (storage, digest, shipped)
         entries.append(LayerEntry(path=prefix, directory=True))
         for entry in shipped:
-            if not ingest_slice(entry):
-                continue
             placed = replace(entry, path=f"{prefix}/{entry.path}")
             entries.append(placed)
             if not placed.directory:
@@ -275,6 +264,26 @@ def _shim_state_dir[P: TaskPath](phase_root: P) -> P | None:
         ):
             return child
     return None
+
+
+def _bounded_manifest_digest(path: TaskPath, *, root: TaskPath) -> bytes:
+    """SHA-256 of an artifact manifest within `MAX_INGEST_JSON_BYTES`."""
+    if not isinstance(path, Path) and path.stat().st_size > MAX_INGEST_JSON_BYTES:
+        raise FileTooLarge(f"{path} exceeds {MAX_INGEST_JSON_BYTES} bytes")
+    digest = hashlib.sha256()
+    seen = 0
+    with open_confined_bytes(path, root=root) as stream:
+        if (
+            isinstance(path, Path)
+            and os.fstat(stream.fileno()).st_size > MAX_INGEST_JSON_BYTES
+        ):
+            raise FileTooLarge(f"{path} exceeds {MAX_INGEST_JSON_BYTES} bytes")
+        while chunk := stream.read(min(65536, MAX_INGEST_JSON_BYTES - seen + 1)):
+            seen += len(chunk)
+            if seen > MAX_INGEST_JSON_BYTES:
+                raise FileTooLarge(f"{path} exceeds {MAX_INGEST_JSON_BYTES} bytes")
+            digest.update(chunk)
+    return digest.digest()
 
 
 def _read_json(path: TaskPath, *, root: TaskPath | None) -> dict[str, Any] | None:
@@ -580,9 +589,9 @@ def _trial_reason[P: TaskPath](
         return "batch_source_trial_mismatch"
     for relative, agent_manifest in agent_manifests.items():
         try:
-            same = read_confined_bytes(
+            same = _bounded_manifest_digest(
                 grader_manifests[relative], root=grader_trial
-            ) == read_confined_bytes(agent_manifest, root=agent_trial)
+            ) == _bounded_manifest_digest(agent_manifest, root=agent_trial)
         except OSError:
             return "batch_source_trial_mismatch"
         if not same:
