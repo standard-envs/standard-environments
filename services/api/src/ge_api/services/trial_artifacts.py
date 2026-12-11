@@ -4140,6 +4140,10 @@ def read_retained_reward_details(
         one Linux timer tick keeps its stat identity, so the bytes are compared too."""
         if validate is not None and not validate():
             return None
+        # Review (local, STA-742), kept: raw bytes, not a digest; MAX_ARTIFACT_BYTES
+        # bounds them, and sha256 cost ~16x the compare. An A-B-A rewrite in validate
+        # still passes, but the host inspector refuses an artifact whose ctime is not
+        # END's, so every write would have to fall within END's own timer tick.
         for segments, (expected, payload) in identities.items():
             with ExitStack() as stack:
                 parent = root
