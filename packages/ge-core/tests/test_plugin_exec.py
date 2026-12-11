@@ -20,6 +20,7 @@ from ge_core import native_trace
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import skill_reference_parts
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.layer_manifest import (
     REGULAR_MODE,
     LayerEntry,
@@ -51,6 +52,11 @@ from ge_core.run_plugins import (
     plugins_root,
     publish_skill,
 )
+
+# Pre-load Harbor's LiteLLM module at collection so the one-time import is not
+# charged to the first trace conversion test that resolves a model name.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
 
 #: A codex sign-in as the vault holds it, and as codex leaves it after a refresh.
 SIGNED_IN = json.dumps(
@@ -812,18 +818,21 @@ async def test_a_report_past_five_thousand_files_is_collected(
 
     def open_report(directory, path, *args, **kwargs):
         """Read the actual one-byte fixture for each synthetic path."""
-        if (
-            directory.name == "analysis"
-            and path.relative_to(directory).as_posix() in names
-        ):
-            return open_file(backing.parent, backing, *args, **kwargs)
+        if directory.name == "analysis":
+            dir_parts = directory.parts
+            path_parts = path.parts
+            if path_parts[: len(dir_parts)] != dir_parts:
+                raise ValueError(f"{path!r} is not in the subpath of {directory!r}")
+            if "/".join(path_parts[len(dir_parts) :]) in names:
+                return open_file(backing.parent, backing, *args, **kwargs)
         return open_file(directory, path, *args, **kwargs)
 
     async def upload(storage, source, *, expected_digest, content_type=None):
         """Check content identity and store the repeated content once."""
         nonlocal stored
-        if source.parent.parent.name == "analysis":
-            relative = source.relative_to(source.parent.parent).as_posix()
+        parent = source.parent
+        if parent.parent.name == "analysis":
+            relative = f"{parent.name}/{source.name}"
             if relative in names:
                 assert expected_digest == digest
                 uploaded.add(relative)

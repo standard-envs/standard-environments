@@ -6,7 +6,16 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.layer_manifest import tree_entries
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import admission_view
+from ge_core.layer_manifest import (
+    REGULAR_MODE,
+    LayerEntry,
+    decode_layer_manifest,
+    digest_bytes,
+    encode_layer_manifest,
+    tree_entries,
+)
 from ge_core.task_tree import ManifestPath, ManifestTree
 
 
@@ -49,8 +58,6 @@ class _CountingStorage:
 
 async def _lazy(tmp_path: Path, *, max_read: int | None, budget: int):
     """A stored trial whose files are read lazily, and the store that counts it."""
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.layer_manifest import decode_layer_manifest
     from ge_core.task_tree import LazyFiles
 
     root = tmp_path / "trial"
@@ -141,6 +148,48 @@ class _CountingPrefix:
         return await self.inner.get_prefix(digest, max_bytes)
 
 
+class _MemoryPrefixStorage:
+    """In-memory CAS prefix reader storing canonical layered blobs without disk I/O."""
+
+    def __init__(self) -> None:
+        """Start an empty in-memory CAS blob map and read log."""
+        self._blobs: dict[str, bytes] = {}
+        self.reads: list[str] = []
+
+    def put_raw(self, data: bytes) -> str:
+        """Store *data* under its real SHA-256 content digest and return that digest."""
+        digest = digest_bytes(data)
+        self._blobs[digest] = data
+        return digest
+
+    def put_files(self, files: dict[str, bytes]) -> tuple[str, tuple[LayerEntry, ...]]:
+        """Encode *files* via `encode_layer_manifest`; return `(digest, entries)`."""
+        dirs: set[str] = set()
+        for rel in files:
+            parts = rel.split("/")
+            for i in range(1, len(parts)):
+                dirs.add("/".join(parts[:i]))
+        entries: list[LayerEntry] = [LayerEntry(path=d, directory=True) for d in dirs]
+        for rel, body in files.items():
+            entries.append(
+                LayerEntry(
+                    path=rel,
+                    digest=self.put_raw(body),
+                    size=len(body),
+                    mode=REGULAR_MODE,
+                )
+            )
+        entries.sort(key=lambda e: e.path)
+        manifest = encode_layer_manifest(entries)
+        root_digest = self.put_raw(manifest)
+        return root_digest, decode_layer_manifest(manifest)
+
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        """Return up to *max_bytes* of the blob at *digest*, recording the read."""
+        self.reads.append(digest)
+        return self._blobs[digest][:max_bytes]
+
+
 async def _expanded_bundle(
     tmp_path: Path,
     *,
@@ -148,14 +197,11 @@ async def _expanded_bundle(
     count: int,
     large: bool,
     total_view_bytes: int | None = None,
+    in_memory: bool = False,
 ):
     """A layered task whose role's Compose names `count` distinct recipes."""
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.layer_manifest import decode_layer_manifest
     from ge_core.storage_stream import SMALL_OBJECT_BYTES
 
-    root = tmp_path / "task"
-    root.mkdir()
     names = ["one", "two", "three", "four"][: min(count, 4)]
     roles = (
         [f"steps/{name}/tests" for name in names]
@@ -167,9 +213,9 @@ async def _expanded_bundle(
         if role.startswith("steps/")
         else ""
     )
-    (root / "task.toml").write_text('[task]\nname = "fixture/task"\n' + steps)
-    for current in roles:
-        (root / current).mkdir(parents=True)
+    files: dict[str, bytes] = {
+        "task.toml": ('[task]\nname = "fixture/task"\n' + steps).encode()
+    }
     compose = {current: "services:\n" for current in roles}
     paths = []
     for i in range(count):
@@ -181,8 +227,8 @@ async def _expanded_bundle(
         path = f"{current}/recipe-{i}.Dockerfile"
         paths.append(path)
     for current, content in compose.items():
-        (root / current / "docker-compose.yaml").write_text(content)
-    metadata_size = (root / "task.toml").stat().st_size + sum(
+        files[f"{current}/docker-compose.yaml"] = content.encode()
+    metadata_size = len(files["task.toml"]) + sum(
         len(content.encode()) for content in compose.values()
     )
     for i, path in enumerate(paths):
@@ -192,10 +238,23 @@ async def _expanded_bundle(
             if total_view_bytes is not None and i == count - 1:
                 size = total_view_bytes - metadata_size - (count - 1) * size
             text += b"#" * (size - len(text))
-        (root / path).write_bytes(text)
-    storage = LocalFileStorage(tmp_path / "cas")
-    stored = await storage.put_dir_layered(root)
-    entries = decode_layer_manifest(await storage.get_bytes(stored.digest))
+        files[path] = text
+    if in_memory:
+        mem = _MemoryPrefixStorage()
+        digest, entries = mem.put_files(files)
+        counting: _CountingPrefix | _MemoryPrefixStorage = mem
+    else:
+        root = tmp_path / "task"
+        root.mkdir()
+        for rel, body in files.items():
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(body)
+        storage = LocalFileStorage(tmp_path / "cas")
+        stored = await storage.put_dir_layered(root)
+        digest = stored.digest
+        entries = decode_layer_manifest(await storage.get_bytes(digest))
+        counting = _CountingPrefix(storage)
     recipe_digests = {entry.digest for entry in entries if "/recipe-" in entry.path}
     compose_digests = {
         entry.digest
@@ -203,8 +262,8 @@ async def _expanded_bundle(
         if entry.path in {f"{r}/docker-compose.yaml" for r in roles}
     }
     return (
-        _CountingPrefix(storage),
-        stored.digest,
+        counting,
+        digest,
         recipe_digests,
         compose_digests,
         paths,
@@ -216,7 +275,6 @@ async def test_expanded_view_refuses_an_over_budget_batch_before_recipe_reads(
     tmp_path: Path, role: str
 ) -> None:
     """An expansion past the 64 MiB view total transfers no recipe, either round."""
-    from ge_core.bundle import admission_view
     from ge_core.storage_stream import TooLarge
 
     storage, digest, recipes, compose, _paths = await _expanded_bundle(
@@ -234,8 +292,6 @@ async def test_expanded_view_loads_a_normal_named_recipe(
     tmp_path: Path, role: str
 ) -> None:
     """A normal task resolves every named recipe through the same view."""
-    from ge_core.bundle import admission_view
-
     storage, digest, recipes, compose, paths = await _expanded_bundle(
         tmp_path, role=role, count=2, large=False
     )
@@ -248,10 +304,9 @@ async def test_expanded_view_loads_a_normal_named_recipe(
 
 async def test_expanded_view_accepts_exact_file_budget(tmp_path: Path) -> None:
     """Four step Compose files and their recipes may fill the entire path budget."""
-    from ge_core.bundle import admission_view
-
+    # Small counts stay on disk; only the 1,019-recipe path avoids disk write overhead.
     storage, digest, recipes, compose, _paths = await _expanded_bundle(
-        tmp_path, role="steps/one/tests", count=1019, large=False
+        tmp_path, role="steps/one/tests", count=1019, large=False, in_memory=True
     )
     async with admission_view(storage, digest) as view:  # type: ignore[arg-type]
         assert len(view.tree.files) == 1024
@@ -261,8 +316,6 @@ async def test_expanded_view_accepts_exact_file_budget(tmp_path: Path) -> None:
 
 async def test_expanded_view_accepts_exact_byte_budget(tmp_path: Path) -> None:
     """Metadata and individually capped recipes may total exactly 64 MiB."""
-    from ge_core.bundle import admission_view
-
     storage, digest, recipes, compose, _paths = await _expanded_bundle(
         tmp_path,
         role="environment",
@@ -280,7 +333,6 @@ async def test_parse_view_refuses_an_over_budget_initial_batch_before_file_reads
     tmp_path: Path,
 ) -> None:
     """Initial README and step-instruction selections are budgeted before transfer."""
-    from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.bundle import parse_view
     from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
 
@@ -308,9 +360,7 @@ async def test_parse_view_refuses_an_over_budget_initial_batch_before_file_reads
 @pytest.mark.parametrize("view_name", ["admission", "parse"])
 async def test_prebuilt_default_dockerfile_is_not_fetched(tmp_path, role, view_name):
     """Unused default recipes cannot refuse an otherwise runnable prebuilt role."""
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.bundle import admission_view, parse_view
-    from ge_core.layer_manifest import decode_layer_manifest
+    from ge_core.bundle import parse_view
     from ge_core.storage_stream import SMALL_OBJECT_BYTES
 
     root = tmp_path / "task"
@@ -336,8 +386,6 @@ async def test_prebuilt_default_dockerfile_is_not_fetched(tmp_path, role, view_n
 
 async def test_on_demand_default_recipe_remains_subject_to_file_cap(tmp_path):
     """Source-built main recipes still obey the existing per-file cap."""
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.bundle import admission_view
     from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
 
     root = tmp_path / "task"
@@ -356,8 +404,6 @@ async def test_on_demand_default_recipe_remains_subject_to_file_cap(tmp_path):
 
 async def test_prebuilt_main_default_is_fetched_when_sidecar_builds_it(tmp_path):
     """A sidecar using the same Dockerfile still requires that recipe."""
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.bundle import admission_view
     from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
 
     root = tmp_path / "task"
@@ -374,32 +420,25 @@ async def test_prebuilt_main_default_is_fetched_when_sidecar_builds_it(tmp_path)
             pass
 
 
-async def test_an_admission_view_reads_every_step_recipe_past_1024_files(tmp_path):
+async def test_an_admission_view_reads_every_step_recipe_past_1024_files():
     """A 1,025-step task's admission view reads every step's own recipe."""
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.bundle import admission_view
-
-    root = tmp_path / "task"
-    root.mkdir()
     names = [f"s{i}" for i in range(1025)]
     declared = "".join(f'[[steps]]\nname = "{name}"\n' for name in names)
-    (root / "task.toml").write_text('[task]\nname = "o/t"\n' + declared)
+    files: dict[str, bytes] = {
+        "task.toml": ('[task]\nname = "o/t"\n' + declared).encode()
+    }
     for name in names:
-        (root / "steps" / name / "tests").mkdir(parents=True)
-        (root / "steps" / name / "instruction.md").write_text(name)
-        (root / "steps" / name / "tests" / "Dockerfile").write_text(
-            "FROM alpine:3.22\n"
-        )
-    storage = LocalFileStorage(tmp_path / "cas")
-    digest = (await storage.put_dir_layered(root)).digest
-    async with admission_view(storage, digest) as view:
+        files[f"steps/{name}/instruction.md"] = name.encode()
+        files[f"steps/{name}/tests/Dockerfile"] = b"FROM alpine:3.22\n"
+    storage = _MemoryPrefixStorage()
+    digest, _entries = storage.put_files(files)
+    async with admission_view(storage, digest) as view:  # type: ignore[arg-type]
         last = view / "steps" / "s1024" / "tests" / "Dockerfile"
         assert last.read_text() == "FROM alpine:3.22\n"
 
 
 async def test_files_of_one_content_are_transferred_once(tmp_path: Path) -> None:
     """Paths whose bytes share a digest read one object, each path still present."""
-    from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.task_tree import load_manifest_tree
 
     root = tmp_path / "task"
@@ -423,7 +462,6 @@ async def test_a_file_an_expansion_names_shares_the_first_pass_transfer(
 ) -> None:
     """A file the expansion names that repeats one the first pass read costs no
     second transfer, so a step Compose equal to the root's is read once."""
-    from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.task_tree import load_manifest_tree
 
     root = tmp_path / "task"
@@ -451,7 +489,6 @@ async def test_bytes_already_held_count_against_the_view_before_any_transfer(
 ) -> None:
     """A read over the expanded view only with the bytes the caller already holds
     is refused from the manifest's sizes, before any file object is transferred."""
-    from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.storage_stream import TooLarge
     from ge_core.task_tree import load_manifest_tree
 
@@ -488,8 +525,7 @@ async def test_a_shared_digest_declaring_another_size_is_corrupt_not_reused(
     second is read on its own and refused, never served the first's bytes."""
     from dataclasses import replace
 
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+    from ge_core.layer_manifest import read_layer_manifest
     from ge_core.storage_stream import CorruptObject
     from ge_core.task_tree import _fetch
 
@@ -515,7 +551,6 @@ async def test_a_file_over_its_cap_is_left_out_when_asked_and_refused_otherwise(
 ) -> None:
     """A read that skips over-cap files keeps the readable ones; without the flag the
     over-cap file refuses the read, as before."""
-    from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.storage_stream import TooLarge
     from ge_core.task_tree import load_manifest_tree
 
@@ -550,8 +585,6 @@ async def test_verified_prefix_rejects_same_size_corruption_in_unread_suffix(
     tmp_path: Path,
 ) -> None:
     """A taxonomy-sized read rejects changed bytes beyond its prefix."""
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.layer_manifest import LayerEntry
     from ge_core.ports.storage import STREAM_CHUNK_BYTES
     from ge_core.task_tree import LazyFiles, StoredTreeCorrupt
     from ge_core.taxonomy_evidence import MAX_TAXONOMY_EVIDENCE_FILE_BYTES

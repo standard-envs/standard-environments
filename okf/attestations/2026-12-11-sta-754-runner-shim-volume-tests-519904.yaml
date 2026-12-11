@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/sta-754-runner-shim-volume-tests"
+  at: "2026-12-11T04:03:10.672505Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/task-qa.md L75 and L975-1030 and searched for atif, test_plugin_atif_limits, and litellm against packages/ge-core/tests/test_plugin_atif_limits.py. ATIF conversion bounds and masking are unchanged; test_plugin_atif_limits.py only pre-loads harbor.llms.litellm_config under local_litellm_model_cost_map() at module level. Remainder not re-read."
+  details: "Pre-loaded harbor.llms.litellm_config under local_litellm_model_cost_map() in packages/ge-core/tests/test_plugin_atif_limits.py; no production behavior changed."

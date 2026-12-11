@@ -37,7 +37,9 @@ from ge_core.gcp_batch.runner import (
     run_phase,
 )
 from ge_core.gcp_batch.usage import PhaseUsage
+from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.pin import running_harbor_commit
+from ge_core.layer_manifest import put_run_tree
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
@@ -135,6 +137,55 @@ def _stores(
     """`task_cas_for` over the two local stores, by the bucket a manifest names."""
     stores = {"task-cas": task_cas, "tree-cas": trees}
     return lambda location: stores[location.bucket]
+
+
+async def _stage_agent_output(
+    tmp_path: Path,
+    trees: LocalFileStorage,
+    agent_manifest: PhaseManifest,
+    *,
+    n_attempts: int = 1,
+    manifest_rows: list[dict[str, object]] | None = None,
+) -> str:
+    """Write a job directory shaped like Harbor's and pack it via `put_run_tree`
+    (the production function `run_phase` calls after `BatchPhase.AGENT`)."""
+    # `_fake_harbor` generates a standalone CLI script; `test_phase_runs_fake_harbor_
+    # packs_tree_and_writes_done` still covers that CLI -> `put_run_tree` path.
+    job_dir = tmp_path / f"staged-{agent_manifest.job_id}"
+    harbor_job = job_dir / LOCAL_JOBS_SUBDIR / str(agent_manifest.job_id)
+    harbor_job.mkdir(parents=True)
+    for n in range(1, n_attempts + 1):
+        trial = harbor_job / f"trial-{n}"
+        (trial / "agent").mkdir(parents=True)
+        (trial / "artifacts").mkdir()
+        if manifest_rows is not None:
+            (trial / "artifacts" / "manifest.json").write_text(
+                json.dumps(manifest_rows)
+            )
+        (trial / "result.json").write_text(
+            json.dumps(
+                {
+                    "id": f"00000000-0000-0000-0000-{n:012d}",
+                    "exception_info": None,
+                    "agent_result": {"n_input_tokens": 10, "n_output_tokens": 2},
+                }
+            )
+        )
+        (trial / "lock.json").write_text(
+            json.dumps({"environment": {"docker_image": "example/img:1"}})
+        )
+    (harbor_job / "result.json").write_text(
+        json.dumps(
+            {
+                "id": str(agent_manifest.job_id),
+                "config": {
+                    **agent_manifest.harbor_job_config,
+                    "n_attempts": n_attempts,
+                },
+            }
+        )
+    )
+    return (await put_run_tree(trees, job_dir)).digest
 
 
 async def _stage(
@@ -271,21 +322,11 @@ async def test_grader_phase_materialises_agent_output_as_regrade_source(
     tmp_path: Path,
 ) -> None:
     harbor = _fake_harbor(tmp_path)
-    # Stage an agent output tree the way the agent phase ships it.
+    # Stage an agent output tree via `put_run_tree`, the writer `run_phase` calls.
     named, trees, task_cas, agent_manifest = await _stage(
         tmp_path, phase=BatchPhase.AGENT
     )
-    agent_done = await run_phase(
-        job_id=agent_manifest.job_id,
-        phase=BatchPhase.AGENT,
-        named=named,
-        task_cas_for=_stores(task_cas, trees),
-        work=tmp_path / "work-agent",
-        secret=None,
-        harbor_bin=str(harbor),
-        poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
-    )
+    source_output_digest = await _stage_agent_output(tmp_path, trees, agent_manifest)
     grader_manifest = PhaseManifest(
         job_id=agent_manifest.job_id,
         phase=BatchPhase.GRADER,
@@ -298,7 +339,7 @@ async def test_grader_phase_materialises_agent_output_as_regrade_source(
         task_archive_digests=agent_manifest.task_archive_digests,
         task_cas=agent_manifest.task_cas,
         tree_cas=agent_manifest.tree_cas,
-        source_output_digest=agent_done.output_digest,
+        source_output_digest=source_output_digest,
     )
     await named.write(
         manifest_object(grader_manifest.job_id, BatchPhase.GRADER),
@@ -348,17 +389,7 @@ async def test_grader_regrade_resolves_a_foreign_job_id_source(
     named, trees, task_cas, agent_manifest = await _stage(
         tmp_path, phase=BatchPhase.AGENT
     )
-    agent_done = await run_phase(
-        job_id=agent_manifest.job_id,
-        phase=BatchPhase.AGENT,
-        named=named,
-        task_cas_for=_stores(task_cas, trees),
-        work=tmp_path / "work-agent",
-        secret=None,
-        harbor_bin=str(harbor),
-        poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
-    )
+    source_output_digest = await _stage_agent_output(tmp_path, trees, agent_manifest)
     # A regrade replacement job: a fresh id, distinct from the one whose
     # CAS tree actually archived the retained output.
     grader_manifest = PhaseManifest(
@@ -373,7 +404,7 @@ async def test_grader_regrade_resolves_a_foreign_job_id_source(
         task_archive_digests=agent_manifest.task_archive_digests,
         task_cas=agent_manifest.task_cas,
         tree_cas=agent_manifest.tree_cas,
-        source_output_digest=agent_done.output_digest,
+        source_output_digest=source_output_digest,
         source_job_id=agent_manifest.job_id,
     )
     await named.write(
@@ -429,16 +460,8 @@ async def test_grader_regrade_of_one_trial_sees_only_that_trial(
         manifest_object(agent_manifest.job_id, BatchPhase.AGENT),
         agent_manifest.model_dump_json().encode(),
     )
-    agent_done = await run_phase(
-        job_id=agent_manifest.job_id,
-        phase=BatchPhase.AGENT,
-        named=named,
-        task_cas_for=_stores(task_cas, trees),
-        work=tmp_path / "work-agent",
-        secret=None,
-        harbor_bin=str(harbor),
-        poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
+    source_output_digest = await _stage_agent_output(
+        tmp_path, trees, agent_manifest, n_attempts=2
     )
     grader_manifest = PhaseManifest(
         job_id=uuid4(),
@@ -452,7 +475,7 @@ async def test_grader_regrade_of_one_trial_sees_only_that_trial(
         task_archive_digests=agent_manifest.task_archive_digests,
         task_cas=agent_manifest.task_cas,
         tree_cas=agent_manifest.tree_cas,
-        source_output_digest=agent_done.output_digest,
+        source_output_digest=source_output_digest,
         source_job_id=agent_manifest.job_id,
         source_trial_name="trial-2",
     )
@@ -576,20 +599,11 @@ async def test_usage_counts_the_trials_whose_artifact_collection_failed(
 async def test_a_grader_phase_does_not_count_failed_collections(tmp_path: Path) -> None:
     """Only the agent phase's transition reads the count, so a grader phase never walks
     its trials' manifests for it, even when one records a failed copy."""
-    harbor = _fake_harbor(
-        tmp_path, manifest_rows=[convention_row(), copy_row("failed")]
-    )
+    rows = [convention_row(), copy_row("failed")]
+    harbor = _fake_harbor(tmp_path, manifest_rows=rows)
     named, trees, task_cas, agent = await _stage(tmp_path, phase=BatchPhase.AGENT)
-    agent_done = await run_phase(
-        job_id=agent.job_id,
-        phase=BatchPhase.AGENT,
-        named=named,
-        task_cas_for=_stores(task_cas, trees),
-        work=tmp_path / "work-agent",
-        secret=None,
-        harbor_bin=str(harbor),
-        poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
+    source_output_digest = await _stage_agent_output(
+        tmp_path, trees, agent, manifest_rows=rows
     )
     grader = PhaseManifest(
         job_id=agent.job_id,
@@ -603,7 +617,7 @@ async def test_a_grader_phase_does_not_count_failed_collections(tmp_path: Path) 
         task_archive_digests=agent.task_archive_digests,
         task_cas=agent.task_cas,
         tree_cas=agent.tree_cas,
-        source_output_digest=agent_done.output_digest,
+        source_output_digest=source_output_digest,
     )
     await named.write(
         manifest_object(grader.job_id, BatchPhase.GRADER),

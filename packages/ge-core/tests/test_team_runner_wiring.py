@@ -20,6 +20,7 @@ from ge_core.gcp_batch.shape import (
     sized_for,
     team_vm_resources,
 )
+from ge_core.gcp_batch.testing import Harness, batch_settings
 from ge_core.harbor.team_environment import (
     TEAM_AGENT_IMPORT_PATH,
     TEAM_AGENT_NAME,
@@ -69,7 +70,6 @@ async def _launch_team_job(
     base_machine_type: str = "e2-standard-4",
 ) -> tuple[Any, Any, Any]:
     """Submit a team job via `GcpBatchRunner` and return `(harness, handle, typed)`."""
-    from ge_core.gcp_batch.testing import Harness, batch_settings
 
     async def _fake_read(
         _storage: Any, _digest: str, _patterns: Any
