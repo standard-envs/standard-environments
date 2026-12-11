@@ -1,0 +1,7 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-763-curation-digest-verification"
+  at: "2026-12-11T03:56:53.489984Z"
+  kind: reread
+  status: pass
+  method: "Reread Stage 5 curation and retry behavior against harbor_dataset_curate.py, the API CLI entry point and the orchestrator candidate build. Traced per-device ctime capture, cache reload and re-stage of legacy rows. The production SMB mount was unavailable."
+  details: "Documented the strict same-device cache recording rule and the initial staging pass for legacy rows."
