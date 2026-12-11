@@ -1,5 +1,5 @@
 """A gateway-routed job's calls to its own model become per-trial first-token delays:
-each call goes to the one trial whose agent window holds it (ADR-0033)."""
+each call goes to the one trial whose agent window holds it (ADR-0035)."""
 
 from __future__ import annotations
 

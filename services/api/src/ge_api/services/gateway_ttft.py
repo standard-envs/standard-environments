@@ -1,5 +1,5 @@
 """Time to first token per trial: a gateway-routed job's calls to its own model, each
-placed in the one trial whose agent window holds it (ADR-0033)."""
+placed in the one trial whose agent window holds it (ADR-0035)."""
 
 from __future__ import annotations
 

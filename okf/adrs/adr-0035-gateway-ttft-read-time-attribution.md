@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0033: Gateway Time to First Token by Read-Time Trial Attribution"
+title: "ADR-0035: Gateway Time to First Token by Read-Time Trial Attribution"
 description: "A gateway-routed job's calls reach a trial by its agent window and session when the drain reads them, with no per-trial key or header."
 resource: "services/api/src/ge_api/services/gateway_ttft.py"
 tags: [adr, gateway, analyze-board, metrics]
@@ -11,6 +11,7 @@ sources:
   - "services/api/src/ge_api/services/metric_registry.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
+  - "services/worker/src/ge_worker/call_record_deletion.py"
 related:
   - "okf/architectures/platform-gateway.md"
   - "okf/architectures/analyze-board.md"
@@ -19,7 +20,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-121"
 ---
 
-# ADR-0033: Gateway Time to First Token by Read-Time Trial Attribution
+# ADR-0035: Gateway Time to First Token by Read-Time Trial Attribution
 
 ## Status
 
@@ -57,3 +58,14 @@ key change. Calls made in the verifier phase or before the agent starts, failed 
 calls, judge calls and calls to other models (a harness's background model included) do not count. Two trials of one job that run
 at once with no session header leave their shared calls unplaced. Until a run of two or more
 concurrent trials is measured, how often that happens is unknown.
+
+Rule: a trial's stored TTFT lasts only as long as its job's call records, and is never kept past
+them. Each score rebuild that covers the trial reads its calls again (`_metric_values`,
+`score_projection.py:471`). A rebuild covers a trial when a job in its lineage changes, or when a
+change names no job and the whole family is rebuilt (`project_changes`, `score_projection.py:905`).
+The records go when their owner asks for deletion (`call_record_deletion.py:107`, rows deleted at
+:144), or when they expire (`settle_expiry`, `call_record_deletion.py:265`). Expiry is 30 days once
+STA-98-RET (#3888) sets `call_record_retention.json`, which holds `"days": null` on main. A rebuild
+after that computes no TTFT for the trial, and `project_family` deletes every stored metric value
+the rebuild did not compute (`score_projection.py:764-775`). The trial then shows no
+`ttft_p50_ms` or `ttft_p90_ms`; a trial no rebuild covers keeps its rows.

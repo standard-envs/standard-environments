@@ -1821,7 +1821,7 @@ PR 1745's release on 2026-11-11. An earlier call is only in LiteLLM's `LiteLLM_S
 usage and no bodies and stores `startTime` as UTC with no zone. On 2026-11-11 each of the 15 calls the
 spend log held since the release had a record.
 
-**Time to first token on the board (STA-121, ADR-0033).** The score drain's `_metric_values` asks
+**Time to first token on the board (STA-121, ADR-0035).** The score drain's `_metric_values` asks
 `services/gateway_ttft.trial_ttft` for the family's jobs. It reads `job_gateway_routes` by `job_id`
 first, so a job with no gateway route reads no call record. For a routed job it reads the `key_kind =
 'job'` records with `status = 'success'` whose `job_id` is the job's and whose `model` is the route's
