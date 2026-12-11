@@ -10,6 +10,8 @@ import pytest
 from ge_api import cli  # collection pays this import, not one test's call
 from ge_api.services.content_store_sweep import (
     SweepRefused,
+    expand_manifest_leaves,
+    reachable_digests,
     sweep_content_store,
 )
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
@@ -289,3 +291,52 @@ async def test_cli_refuses_delete_without_writer_confirmation(
     args = cli.build_parser().parse_args(["content-store-sweep", "--delete"])
     assert await cli._run_content_store_sweep(args) == 2
     assert "--writers-stopped" in capsys.readouterr().err
+
+
+async def test_a_manifest_over_64_mib_still_names_its_files() -> None:
+    """A skipped manifest's files read as unreferenced, which `--delete` removes."""
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    root, leaf = ("sha256:" + value * 64 for value in "ab")
+    manifest = encode_layer_manifest(
+        [LayerEntry(path="a" * (64 * 1024 * 1024), digest=leaf, size=3)]
+    )
+    storage = _MemoryStore({root: len(manifest)}, {root: manifest})
+
+    assert await expand_manifest_leaves(storage, root) == {leaf}
+
+
+async def test_an_archive_is_read_no_further_than_a_manifest_head() -> None:
+    """With no size limit, the first bytes are what keep an archive out of memory."""
+    from unittest.mock import AsyncMock
+
+    root = "sha256:" + "a" * 64
+    archive = b"\x1f\x8b" + b"x" * 100
+    storage = _MemoryStore({root: len(archive)}, {root: archive})
+    storage.get_prefix = AsyncMock(wraps=storage.get_prefix)
+
+    assert await expand_manifest_leaves(storage, root) == frozenset()
+    storage.get_prefix.assert_awaited_once_with(root, len(b'{"entries":['))
+
+
+async def test_a_receipt_over_one_mib_still_keeps_what_it_names(monkeypatch) -> None:
+    """A skipped receipt's snapshot reads as unreferenced, which `--delete` removes."""
+    import json
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import content_store_sweep
+
+    receipt_digest, snapshot = ("sha256:" + value * 64 for value in "ab")
+    receipt = json.dumps(
+        {
+            "project_input": {"snapshot_digest": snapshot},
+            "padding": "x" * (1024 * 1024),
+        }
+    ).encode()
+    storage = _MemoryStore({receipt_digest: len(receipt)}, {receipt_digest: receipt})
+    for name in ("live_root_digests", "_skill2env_evidence_digests"):
+        monkeypatch.setattr(
+            content_store_sweep, name, AsyncMock(return_value={receipt_digest})
+        )
+
+    assert snapshot in await reachable_digests(None, storage)

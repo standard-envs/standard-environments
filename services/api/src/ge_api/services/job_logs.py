@@ -74,7 +74,6 @@ from ge_core.storage_stream import CorruptObject, TooLarge, read_exactly
 logger = logging.getLogger(__name__)
 MAX_LOG_BYTES = 256 * 1024
 MAX_SOURCE_BYTES = 32 * 1024 * 1024
-MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_LOG_FILES = 128
 _DIAGNOSTIC_FILES = frozenset({"harbor.log", "job.log", "trial.log", "exception.txt"})
 
@@ -422,9 +421,7 @@ async def retained_log(
         # A lane client opened for this request mints its token and opens its
         # connection on this GET.
         with measure_stage("bucket_ms"):
-            raw = await read_layer_manifest(
-                storage, digest, max_bytes=MAX_MANIFEST_BYTES
-            )
+            raw = await read_layer_manifest(storage, digest)
     except (TooLarge, CorruptObject) as exc:
         raise ValueError("invalid output manifest") from exc
     entries = await asyncio.to_thread(decode_layer_manifest, raw)

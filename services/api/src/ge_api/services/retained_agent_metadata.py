@@ -13,6 +13,7 @@ from typing import Any, cast
 
 from ge_api.services.evaluation_config import explicit_reasoning_effort
 from ge_cli_core.harbor.safe_read import (
+    MAX_INGEST_JSON_BYTES,
     open_confined_bytes,
     open_confined_text,
     read_confined_text,
@@ -30,7 +31,9 @@ from ge_core.models.model_providers import effort_log_field
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath, TaskPath
 
-_MAX_ATIF_BYTES = 64 * 1024 * 1024
+#: One trajectory or session file (it can be a single line) read whole; never a
+#: total across files. The measurement is beside `MAX_INGEST_JSON_BYTES`.
+_MAX_ATIF_BYTES = MAX_INGEST_JSON_BYTES
 _MAX_RETAINED_SESSION_FILES = 1024
 _MAX_RETAINED_SESSION_ENTRIES = 4096
 _MAX_RETAINED_STEP_ENTRIES = 1024
@@ -54,13 +57,12 @@ class _RetainedSessionBudget:
     """Session-object reads remaining across one ingestion's metadata projection."""
 
     remaining_files: int
-    remaining_bytes: int
     remaining_entries: int = _MAX_RETAINED_SESSION_ENTRIES
 
     @classmethod
     def create(cls) -> _RetainedSessionBudget:
         """Start one shared ingestion budget from the current reader limits."""
-        return cls(_MAX_RETAINED_SESSION_FILES, _MAX_ATIF_BYTES)
+        return cls(_MAX_RETAINED_SESSION_FILES)
 
 
 class _EffortScan:
@@ -243,26 +245,8 @@ def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
 
 
 def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None]:
-    """Bound all retained step trajectories before parsing any of their payloads."""
-    remaining = _MAX_ATIF_BYTES
-    for agent in agents:
-        if _local_agent_dir_is_linked(agent):
-            continue
-        path = agent / "trajectory.json"
-        try:
-            if isinstance(path, ManifestPath):
-                if path.is_file():
-                    remaining -= path.stat().st_size
-            else:
-                with open_confined_bytes(path, root=_trial_boundary(agent)) as stream:
-                    remaining -= os.fstat(stream.fileno()).st_size
-        except OSError:
-            continue
-        if remaining < 0:
-            yield from (None for _agent in agents)
-            return
-    for agent in agents:
-        yield _atif_document(agent)
+    """Parse the retained step trajectories one at a time, as each is asked for."""
+    return (_atif_document(agent) for agent in agents)
 
 
 def _session_metrics(
@@ -280,7 +264,7 @@ def _session_metrics(
     )
     if _local_agent_dir_is_linked(agent_dir):
         return {}
-    if budget.remaining_files <= 0 or budget.remaining_bytes <= 0:
+    if budget.remaining_files <= 0:
         return {}
     if paths is None:
         paths = list(
@@ -298,23 +282,18 @@ def _session_metrics(
         latest = None
         session_id = path.name
         try:
-            if isinstance(path, ManifestPath):
-                size = path.stat().st_size
-                if size > budget.remaining_bytes:
-                    budget.remaining_bytes = 0
-                    invalid_usage = True
-                    break
-                budget.remaining_bytes -= size
+            if isinstance(path, ManifestPath) and path.stat().st_size > _MAX_ATIF_BYTES:
+                invalid_usage = True
+                continue
             with open_confined_text(
                 path, root=_trial_boundary(agent_dir), encoding="utf-8"
             ) as session:
-                if not isinstance(path, ManifestPath):
-                    size = os.fstat(session.fileno()).st_size
-                    if size > budget.remaining_bytes:
-                        budget.remaining_bytes = 0
-                        invalid_usage = True
-                        break
-                    budget.remaining_bytes -= size
+                if (
+                    not isinstance(path, ManifestPath)
+                    and os.fstat(session.fileno()).st_size > _MAX_ATIF_BYTES
+                ):
+                    invalid_usage = True
+                    continue
                 for line in session:
                     try:
                         event = json.loads(line)

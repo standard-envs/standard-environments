@@ -335,25 +335,64 @@ def test_missing_step_agent_directory_leaves_trial_cost_unknown(tmp_path):
     assert results.collect_atif_final_metrics(tmp_path) is None
 
 
-def test_aggregate_trajectory_budget_prevents_any_payload_parse(tmp_path, monkeypatch):
-    """Individually bounded step files cannot exceed the shared parsing budget."""
+def test_the_atif_bound_is_one_trajectory_not_the_steps_total(tmp_path, monkeypatch):
+    """Steps together over the bound are read; one step over it alone is not."""
+    step = {
+        "agent": {"name": "codex", "extra": {"reasoning_effort": "high"}},
+        "final_metrics": {"total_cost_usd": 0.5},
+    }
     for name in ("first", "second"):
-        _write(
-            tmp_path / "steps" / name / "agent/trajectory.json",
-            {
-                "agent": {"name": "codex", "extra": {"reasoning_effort": "high"}},
-                "final_metrics": {"total_cost_usd": 0.5},
-            },
-        )
-    monkeypatch.setattr(retained_readers, "_MAX_ATIF_BYTES", 160)
+        _write(tmp_path / "steps" / name / "agent/trajectory.json", step)
+    size = (tmp_path / "steps/first/agent/trajectory.json").stat().st_size
+    _write(
+        tmp_path / "steps/third/agent/trajectory.json",
+        {**step, "padding": "x" * size},
+    )
+    monkeypatch.setattr(retained_readers, "_MAX_ATIF_BYTES", size)
 
-    def unexpected_parse(_agent):
-        """Fail if an over-budget trial starts allocating parsed payloads."""
-        raise AssertionError("over-budget payload parsed")
+    summary = retained_readers.collect_retained_agent_metrics(tmp_path)
 
-    monkeypatch.setattr(retained_readers, "_atif_document", unexpected_parse)
+    assert summary["total_trajectories"] == 3
+    assert summary["observed_trajectories"] == 2
+    assert results.collect_reasoning_efforts(tmp_path) == ("high",)
+
+
+def _token_count(input_tokens):
+    """One Codex session line stating its cumulative usage."""
+    usage = {"input_tokens": input_tokens, "output_tokens": 3}
+    return {
+        "type": "event_msg",
+        "payload": {"type": "token_count", "info": {"total_token_usage": usage}},
+    }
+
+
+def test_sessions_together_over_the_file_bound_are_all_counted(tmp_path, monkeypatch):
+    """Session files are read one at a time, so they have no total to run out of."""
+    _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})
+    for name, tokens in [("first", 10), ("second", 20)]:
+        _write(tmp_path / f"agent/sessions/{name}.jsonl", _token_count(tokens))
+    size = (tmp_path / "agent/sessions/first.jsonl").stat().st_size
+    monkeypatch.setattr(retained_readers, "_MAX_ATIF_BYTES", size)
+
+    assert results.collect_atif_final_metrics(tmp_path) == {
+        "total_prompt_tokens": 30,
+        "total_completion_tokens": 6,
+    }
+
+
+def test_an_oversize_session_leaves_usage_unknown_and_later_files_read(
+    tmp_path, monkeypatch
+):
+    """One file over the bound hides its own usage, not a later file's effort."""
+    _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})
+    later = tmp_path / "agent/sessions/b.jsonl"
+    _write(later, {"type": "turn_context", "payload": {"effort": "high"}})
+    size = later.stat().st_size
+    (tmp_path / "agent/sessions/a.jsonl").write_text(" " * (size + 1))
+    monkeypatch.setattr(retained_readers, "_MAX_ATIF_BYTES", size)
+
+    assert results.collect_reasoning_efforts(tmp_path) == ("high",)
     assert results.collect_atif_final_metrics(tmp_path) is None
-    assert results.collect_reasoning_efforts(tmp_path) == ()
 
 
 def test_session_file_count_is_bounded_before_opening(tmp_path, monkeypatch):
@@ -490,15 +529,12 @@ def test_ingestion_metadata_reads_each_trajectory_once(tmp_path, monkeypatch):
     assert len(reads) == len(set(reads)) == 2
 
 
-@pytest.mark.parametrize("limit", ["files", "bytes"])
 def test_ingestion_session_budget_is_shared_without_discarding_atif(
-    tmp_path, monkeypatch, limit
+    tmp_path, monkeypatch
 ):
     """Later trials keep recorded metrics and ATIF effort after session I/O runs out."""
 
-    monkeypatch.setattr(
-        retained_readers, "_MAX_RETAINED_SESSION_FILES", 2 if limit == "files" else 10
-    )
+    monkeypatch.setattr(retained_readers, "_MAX_RETAINED_SESSION_FILES", 2)
     for number in range(3):
         trial = tmp_path / f"trial-{number}"
         _write(
@@ -525,9 +561,6 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
                 "payload": {"effort": "high", "padding": "x" * 200},
             },
         )
-    if limit == "bytes":
-        session_bytes = (tmp_path / "trial-0/agent/sessions/run.jsonl").stat().st_size
-        monkeypatch.setattr(retained_readers, "_MAX_ATIF_BYTES", 2 * session_bytes)
     opened = []
     original = retained_readers.open_confined_text
 

@@ -1962,9 +1962,13 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   SN-U9, or an older row's path leaf) and its projection
   snapshot digests inside `harbor_job_config` -- a job-scoped digest is excluded from the live set for every job
   whose `purged_at` is set (a subquery, never an expanded id list). A still-live
-  root's manifest is decoded to protect its leaves too, only when it is under
-  `MAX_MANIFEST_BYTES`; a purged job's roots come from its phase rows or, for a
-  job that failed before ingest, the runner handle it kept. Imported snapshots
+  root's manifest is decoded to protect its leaves too, whatever its size: an
+  object is recognized as a manifest by its first bytes (`MANIFEST_HEAD`), so an
+  archive is read no further, and a Skill2Env receipt is read whole the same way
+  for the references it names. No size limit applies, since an object the sweep
+  skips leaves what it names looking unreferenced to `--delete`. A purged job's
+  roots come from its phase rows or, for a job that failed before ingest, the
+  runner handle it kept. Imported snapshots
   are traced from output references and private/public projection roots. A private root must match its recorded storage scope; old unscoped originals belong only to the default store. Protected-store passes claim only private roots. Storage repair excludes those protected namespaces from its public CAS replicas, while retaining readable lane stores. Every unpurged
   job's handle digests are in the live set too (471: `run_outputs` serves the
   tree a handle names even when no phase row was ever written). Dry run by default; `--delete` removes only a digest this pass can
@@ -3614,7 +3618,8 @@ Local files must be regular files before and after opening. Nonblocking,
 no-follow opens reject FIFOs and replacement races without holding reader slots
 indefinitely. No caller may select arbitrary paths, buckets or content digests.
 
-Reads are bounded to a 16 MiB manifest and 32 MiB source log. The complete
+Reads are bounded to the shared layer-manifest limit (`read_layer_manifest`'s
+default) and a 32 MiB source log. The complete
 bounded log is verified and scrubbed against submitter credential values as well
 as recognized token patterns before returning its final 256 KiB, so
 truncation cannot expose credentials spanning the preview boundary and late

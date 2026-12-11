@@ -29,7 +29,11 @@ from ge_api.services.cli_evidence_policy import PROJECTION_KEY
 from ge_api.services.cli_evidence_storage import private_storage_scope
 from ge_api.services.run_outputs import handle_output_digests
 from ge_core.config import Settings
-from ge_core.layer_manifest import LayerManifestError, decode_layer_manifest
+from ge_core.layer_manifest import (
+    MANIFEST_HEAD,
+    LayerManifestError,
+    decode_layer_manifest,
+)
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
@@ -44,8 +48,6 @@ _WRAPPED_DIGEST = re.compile(rf"^cas:({_DIGEST_BODY})(?::|$)")
 _PATH_DIGEST = re.compile(r"(?:^|/)sha256-([0-9a-f]{64})/?$")
 #: CLI-import projection keys whose values are snapshot roots (`cli_evidence_policy`).
 _PROJECTION_DIGEST_KEYS = ("private_snapshot_digest", "public_snapshot_digest")
-#: A layer manifest is small JSON; anything larger is an archive, not a tree.
-MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 #: How many unreferenced digests a report keeps as examples, per class.
 REPORT_SAMPLE_SIZE = 50
 #: A staging object older than this belongs to a write that died (SN-KTD2).
@@ -165,14 +167,19 @@ async def live_root_digests(
     )
 
 
+async def _read_whole(storage: ObjectStorage, digest: str) -> bytes:
+    """Every byte of one object: a limit would hide what it names from the sweep."""
+    return await storage.get_prefix(digest, await storage.stat(digest))
+
+
 async def expand_manifest_leaves(storage: ObjectStorage, digest: str) -> frozenset[str]:
-    """*digest*'s file blobs when it is a layer manifest in *storage*; empty
-    when absent, an archive, or past `MAX_MANIFEST_BYTES`."""
+    """*digest*'s file blobs when it is a layer manifest in *storage*; empty when
+    absent or not one, which its first bytes tell without reading an archive."""
+    head = MANIFEST_HEAD.encode()
     try:
-        raw = await storage.get_prefix(digest, MAX_MANIFEST_BYTES + 1)
-        if len(raw) > MAX_MANIFEST_BYTES:
+        if await storage.get_prefix(digest, len(head)) != head:
             return frozenset()
-        entries = decode_layer_manifest(raw)
+        entries = decode_layer_manifest(await _read_whole(storage, digest))
     except (FileNotFoundError, LayerManifestError, UnicodeDecodeError, ValueError):
         return frozenset()
     return frozenset(
@@ -187,10 +194,7 @@ async def reachable_digests(
     roots = await live_root_digests(session, exclude_purged=exclude_purged)
     for digest in await _skill2env_evidence_digests(session):
         try:
-            raw = await storage.get_prefix(digest, 1024 * 1024 + 1)
-            if len(raw) > 1024 * 1024:
-                continue
-            receipt = json.loads(raw)
+            receipt = json.loads(await _read_whole(storage, digest))
             references = [
                 receipt[section].get(key)
                 for section, key in (

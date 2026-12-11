@@ -14,6 +14,7 @@ from ge_api.deps import get_current_user, get_services, get_session
 from ge_api.routers.jobs import router
 from ge_api.services.job_logs import MAX_LOG_BYTES, local_log, retained_log
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.models.credential import CredentialKind
 from ge_core.scrubber import scrub
 
@@ -65,6 +66,23 @@ async def test_retained_pretrial_log_is_bounded_and_scrubbed(tmp_path):
     log = await retained_log(storage, stored.digest, "agent")
     assert log.truncated
     assert len(log.content) == MAX_LOG_BYTES
+
+
+@pytest.mark.anyio
+async def test_a_log_manifest_over_16_mib_is_read(tmp_path):
+    """The log read sets no manifest limit of its own, only the shared reader's."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored_log = await storage.put_bytes(b"AGY_MODEL_EFFORT is missing")
+    manifest = encode_layer_manifest(
+        [
+            LayerEntry(path=name, digest=stored_log.digest, size=stored_log.size_bytes)
+            for name in ("harbor.log", "a" * (16 * 1024 * 1024))
+        ]
+    )
+    stored = await storage.put_bytes(manifest)
+    log = await retained_log(storage, stored.digest, "agent")
+    assert log.status == "available"
+    assert "AGY_MODEL_EFFORT is missing" in log.content
 
 
 @pytest.mark.anyio
