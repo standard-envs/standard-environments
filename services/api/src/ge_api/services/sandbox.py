@@ -79,10 +79,10 @@ from ge_core.harbor.image_sources import (
     ImageSources,
     ImageWorkBudget,
     UnresolvedComposeBuildArgument,
+    executed_build_roles,
     image_work_budget,
     inspect_image_sources,
     parse_compose,
-    step_verifier_roles,
 )
 from ge_core.harbor.source_approval import (
     approved_mirrors,
@@ -834,8 +834,7 @@ def _compose_pull_policies(
         raw = tomllib.loads((root / "task.toml").read_text())
     except (OSError, tomllib.TOMLDecodeError):
         raw = {}
-    roles = ("environment", "tests", *(r for r, _ in step_verifier_roles(raw)))
-    for role in roles:
+    for role, _ in executed_build_roles(root, raw):
         name = f"{role}/{EXECUTED_COMPOSE_FILE}"
         path = root / name
         if not path.is_file():

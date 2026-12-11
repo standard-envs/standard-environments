@@ -883,16 +883,11 @@ def inspect_image_sources(root: TaskPath) -> ImageSources | None:
         raise ImageSourceError(f"invalid image source declaration: {exc}") from exc
 
 
-def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
-    """Read task.toml and each role's Compose file into the task's image sources."""
-    from ge_core.gcp_batch.egress import require_workload_image_names
-
-    raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
-    if image_policy(raw) != POLICY:
-        return None
-    recipes: list[ImageRecipe] = []
-    image_services: dict[str, str] = {}
-    image_service_platforms: dict[str, str] = {}
+def executed_build_roles(
+    root: TaskPath, raw: Mapping[str, Any]
+) -> list[tuple[str, dict[str, Any]]]:
+    """Roles Harbor runs as build contexts: `environment`, `tests` when separate,
+    and existing `steps/<name>/tests` folders."""
     verifier = raw.get("verifier") or {}
     all_steps = step_verifier_roles(raw)
     # A step's verifier folder is a role only when it exists; else Harbor uses `tests/`.
@@ -907,11 +902,13 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
     tests_needed = (
         any(
             not (
-                (root / role).is_dir()
-                and (
-                    bool(step_envs.get(role, {}).get("docker_image"))
-                    or (root / role / "Dockerfile").is_file()
-                    or (root / role / EXECUTED_COMPOSE_FILE).is_file()
+                bool(step_envs.get(role, {}).get("docker_image"))
+                or (
+                    (root / role).is_dir()
+                    and (
+                        (root / role / "Dockerfile").is_file()
+                        or (root / role / EXECUTED_COMPOSE_FILE).is_file()
+                    )
                 )
             )
             for role, _ in all_steps
@@ -919,11 +916,24 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
         if listed
         else step_verifier_separate(verifier, {})
     )
-    roles: list[tuple[str, dict[str, Any]]] = [
+    return [
         ("environment", raw.get("environment") or {}),
         *([("tests", verifier.get("environment") or {})] if tests_needed else []),
         *steps,
     ]
+
+
+def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
+    """Read task.toml and each role's Compose file into the task's image sources."""
+    from ge_core.gcp_batch.egress import require_workload_image_names
+
+    raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    if image_policy(raw) != POLICY:
+        return None
+    recipes: list[ImageRecipe] = []
+    image_services: dict[str, str] = {}
+    image_service_platforms: dict[str, str] = {}
+    roles = executed_build_roles(root, raw)
     for role, config in roles:
         directory = root / role
         if directory.is_symlink():

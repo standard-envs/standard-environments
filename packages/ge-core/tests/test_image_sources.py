@@ -1019,3 +1019,26 @@ def test_multistep_all_shared_steps_ignore_tests_dockerfile(tmp_path):
     assert [r.key for r in sources.recipes] == ["environment/main"]
     assert sources.ordered("tests") == ()
     assert sources.base_images == ("alpine:3.22",)
+
+
+def test_multistep_step_docker_image_without_folder_ignores_tests_dockerfile(tmp_path):
+    """A step with its own docker_image does not fall back to tests/."""
+    root = source_task(tmp_path)
+    toml = root / "task.toml"
+    toml.write_text(
+        toml.read_text()
+        .replace('docker_image = "task-base:1"\n', "")
+        .replace(
+            '[verifier]\nenvironment_mode = "separate"\n',
+            '[verifier]\nenvironment_mode = "shared"\n'
+            '[[steps]]\nname = "prebuilt"\n'
+            '[steps.verifier]\nenvironment_mode = "separate"\n'
+            '[steps.verifier.environment]\ndocker_image = "step-grader:1"\n',
+        )
+    )
+    (root / "tests/Dockerfile").write_text("FROM unapproved-verifier:1\n")
+    sources = inspect_image_sources(root)
+    assert sources is not None
+    assert [r.key for r in sources.recipes] == ["environment/main"]
+    assert sources.ordered("tests") == ()
+    assert sources.base_images == ("alpine:3.22",)
