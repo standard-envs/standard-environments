@@ -24,7 +24,7 @@ import "../styles/blog.css";
 
       <h2>Gateway call records</h2>
       <p>Account recording is on by default. A record holds the request and the model response, your account identifier, the key, job or trial the call belongs to, and the model and provider. It also holds the call's status and, for a failed call, its error code, class and message, plus when it started and ended, its token counts and its cost. Your client's session, agent, thread and trace identifiers and a short list of its request headers, including the user agent, are kept with it.</p>
-      <p>Gateway call records are kept for 30 days. You can ask to delete the records already kept for your account earlier, and deleting your account also requests their removal. A request covers records stored up to the time you make it; calls made afterward are recorded while recording is on. Deleted records stay restorable for seven days, then are permanently removed.</p>
+      <p>Gateway call records are kept for 30 days (automatic removal runs asynchronously, so a record can stay slightly past 30 days). You can ask to delete the records already kept for your account earlier, and deleting your account also requests their removal. A request covers records stored up to the time you make it; calls made afterward are recorded while recording is on. Records deleted after 30 days or on request stay restorable for seven days, then are permanently removed.</p>
 
       <h2>Contact form</h2>
       <p>The contact form asks for your name, email address, request type and message. Organization is optional. We use those details to respond to you.</p>

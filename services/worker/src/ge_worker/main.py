@@ -682,8 +682,7 @@ async def serve(settings: WorkerSettings) -> None:
     ) -> None:
         """Settle record work as the configured worker without blocking key sync."""
         # Review (pre-push), shown invalid: a client per ask has no measured cost to fix
-        # (Evidence rule 4), and expiry asks exist only under a retention policy, which
-        # no deployment sets.
+        # (Evidence rule 4); record work drains one subject at a time.
         bucket = await bucket_for_subscription(
             settings.gateway_calls_subscription,
             services.settings,

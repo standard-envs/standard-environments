@@ -54,7 +54,7 @@ test("privacy policy names what gateway records, usage logs and blog comments ke
     /session, agent, thread and trace identifiers and a short list of its request headers, including the user agent/,
     /Gateway call records are kept for 30 days/,
     /deleting your account also requests their removal/,
-    /Deleted records stay restorable for seven days, then are permanently removed/,
+    /Records deleted after 30 days or on request stay restorable for seven days, then are permanently removed/,
     /The service logs each API request's route, status and timings, with your account identifier when the request is authenticated/,
     /When you are signed in, it also logs each page you open \(its path, without any query string\) and how long the page takes to load/,
     /Gateway call records and usage logs are kept for 30 days, and comment-limit entries are removed as described under Blog comments/,

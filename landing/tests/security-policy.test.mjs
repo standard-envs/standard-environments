@@ -50,7 +50,7 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
     "Account recording is on by default",
     "your account identifier, the key, job or trial the call belongs to, and the model and provider",
     "its error code, class and message",
-    "Deleted records stay restorable for seven days, then are permanently removed",
+    "Records deleted after 30 days or on request stay restorable for seven days, then are permanently removed",
     "deleting your account also requests their removal",
     "an administrator can analyze any run they can read, including another member's, with their own provider key",
     "the settings your manifest gives the import, with the repository's name and commit",
