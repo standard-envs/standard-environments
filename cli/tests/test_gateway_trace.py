@@ -838,6 +838,18 @@ def test_recording_reads_and_sets(login, monkeypatch) -> None:  # noqa: F811
     assert json.loads(script.seen[2].content) == {"record": True}
 
 
+def test_a_non_json_body_exits_2(login, monkeypatch) -> None:  # noqa: F811
+    """A 200 whose body is not JSON is a refusal, with no traceback."""
+    script = _Script([httpx.Response(200, text="<html>down</html>")])
+    mock_platform(monkeypatch, script)
+
+    result = runner.invoke(app, ["trace", "recording"])
+
+    assert result.exit_code == 2
+    assert "not JSON" in result.stderr
+    assert "Traceback" not in result.stderr + result.stdout
+
+
 def test_delete_status_reads_without_posting(login, monkeypatch) -> None:  # noqa: F811
     """`delete --status` reads the deletion and never requests one."""
     script = _Script([httpx.Response(200, json={"requested": False, "pending": False})])

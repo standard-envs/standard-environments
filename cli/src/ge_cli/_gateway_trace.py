@@ -426,7 +426,7 @@ def _get(
         f"{login.url}{path}", headers=login.headers, params=params or {}
     )
     _refuse(response)
-    return response.json()
+    return _json(response)
 
 
 def _send(
@@ -437,7 +437,15 @@ def _send(
         method, f"{login.url}{path}", headers=login.headers, json=body
     )
     _refuse(response)
-    return response.json()
+    return _json(response)
+
+
+def _json(response: httpx.Response) -> Any:
+    """The body as JSON, refused when it is not."""
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise TraceRefused("the platform sent a response that is not JSON") from exc
 
 
 def _http_date(response: httpx.Response) -> datetime | None:
