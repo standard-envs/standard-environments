@@ -563,7 +563,11 @@ export interface RunGroup {
   } | null;
   /** Set on a group read from its stored Zero row, which carries no children: the two facts
    *  a collapsed row would otherwise derive from them. */
-  readonly summaryFacts?: { readonly hasNonterminalChild: boolean; readonly hasAnalyzableSlots: boolean };
+  readonly summaryFacts?: {
+    readonly hasNonterminalChild: boolean;
+    readonly hasAnalyzableSlots: boolean;
+    readonly newerVersionTaskIds?: readonly string[];
+  };
 }
 
 /** False only when every slot was cancelled, no retained trial completed and no slot was retried. */
@@ -820,7 +824,7 @@ function withholdTrialData(group: RunGroup): RunGroup {
     quotaPaced: null,
     stockout: null,
     ...(group.summaryFacts
-      ? { summaryFacts: { hasNonterminalChild: false, hasAnalyzableSlots: false } }
+      ? { summaryFacts: { hasNonterminalChild: false, hasAnalyzableSlots: false, newerVersionTaskIds: [] } }
       : {}),
   };
 }
@@ -947,6 +951,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
 const storedSummarySchema = z.object({
   has_nonterminal_child: z.boolean(),
   has_analyzable_slots: z.boolean(),
+  newer_version_task_ids: newerVersionTaskIdsWireSchema,
   stockout: z
     .object({
       machine_type: z.string(),
@@ -998,7 +1003,7 @@ export function storedNewerVersions(summary: unknown): readonly string[] {
 export function fromStoredSummary(summary: unknown, now: number): RunGroup | null {
   const stored = storedSummarySchema.safeParse(summary);
   if (!stored.success) return null;
-  const { stockout, has_nonterminal_child, has_analyzable_slots, ...rest } = stored.data;
+  const { stockout, has_nonterminal_child, has_analyzable_slots, newer_version_task_ids, ...rest } = stored.data;
   const wire = groupWireSchema.safeParse({
     ...rest,
     skill_overlay: null,
@@ -1013,6 +1018,7 @@ export function fromStoredSummary(summary: unknown, now: number): RunGroup | nul
     summaryFacts: {
       hasNonterminalChild: group.trialDataVisible && has_nonterminal_child,
       hasAnalyzableSlots: group.trialDataVisible && has_analyzable_slots,
+      newerVersionTaskIds: group.trialDataVisible ? newer_version_task_ids : [],
     },
   };
 }

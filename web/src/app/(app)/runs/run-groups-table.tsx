@@ -66,6 +66,7 @@ function targetMetaLine(
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 import {
+  invalidateAfterCurrentReads,
   runGroupRetryStateKey,
   useRunGroup,
   useRunGroupCohort,
@@ -321,7 +322,7 @@ function GroupRow({
   ]);
   const [lineagePageIndex, setLineagePageIndex] = useState(0);
   const liveBackedByZero = listed.summaryFacts !== undefined;
-  // Read cached detail and retry state so SSE watch gating stays current without lag.
+  // Read cached detail and retry state to gate SSE on active or pending-retry rows.
   const detailState = expanded && liveBackedByZero
     ? queryClient.getQueryState<RunGroup>(["run-group", devUserId, listed.groupId])
     : undefined;
@@ -331,7 +332,10 @@ function GroupRow({
     : undefined;
   const cachedActive = Boolean(listed.summaryFacts?.hasNonterminalChild)
     || (cachedDetail?.children.some((child) => child.status !== null && isActiveRunStatus(child.status)) ?? false);
-  const watchLive = !liveBackedByZero || cachedActive || (cachedRetryState?.pendingCount ?? 0) > 0;
+  const watchLive = !liveBackedByZero
+    || cachedActive
+    || (cachedRetryState?.activeCount ?? 0) > 0
+    || (cachedRetryState?.pendingCount ?? 0) > 0;
   // A row from the replica carries no children, so an expanded one reads them over REST.
   const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined, watchLive);
   // Review finding (cached detail shown while refetching) shown invalid: those bytes came from
@@ -389,13 +393,16 @@ function GroupRow({
     if (!liveBackedByZero || prevSnapshot === listedSnapshot) return;
     if (watchLive && wasWatching) return;
     const hasCached = Boolean(queryClient.getQueryState(["run-group", devUserId, group.groupId])?.dataUpdatedAt);
-    const refetchType = !expanded ? "none" : (wasExpanded || hasCached ? "active" : null);
+    let refetchType: "active" | "none" | null = null;
+    if (!expanded) refetchType = "none";
+    else if (wasExpanded || hasCached) refetchType = "active";
     if (refetchType === null) return;
+    // Wait for in-flight reads before invalidating so an earlier response cannot overwrite the Zero update.
     void Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["run-group", devUserId, group.groupId], exact: true, refetchType }),
-      queryClient.invalidateQueries({ queryKey: ["run-group-cohort", devUserId, group.groupId], refetchType }),
-      queryClient.invalidateQueries({ queryKey: ["run-group-lineage", devUserId, group.groupId], refetchType }),
-      queryClient.invalidateQueries({ queryKey: ["run-group-retry-state", devUserId, group.groupId], refetchType }),
+      invalidateAfterCurrentReads(queryClient, ["run-group", devUserId, group.groupId], refetchType, true),
+      invalidateAfterCurrentReads(queryClient, ["run-group-cohort", devUserId, group.groupId], refetchType),
+      invalidateAfterCurrentReads(queryClient, ["run-group-lineage", devUserId, group.groupId], refetchType),
+      invalidateAfterCurrentReads(queryClient, ["run-group-retry-state", devUserId, group.groupId], refetchType),
     ]);
   }, [devUserId, expanded, group.groupId, listedSnapshot, liveBackedByZero, queryClient, watchLive]);
   const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;

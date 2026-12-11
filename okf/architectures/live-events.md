@@ -1012,9 +1012,11 @@ server refused on an earlier stream and accepts now re-reads too. When a subscri
 re-reads only if a frame for that subject arrived after its query's read began.
 An expanded terminal Zero-backed row in `RunGroupsTable` skips `run_group:` and
 `run_group_retry:` SSE subscriptions (`watchLive = false` on `useRunGroup`,
-`useRunGroupCohort`, `useRunGroupLineage`, and `useRunGroupRetryState`) so
-`ready` does not fire a second read; Zero summary-row updates invalidate those expanded
-queries instead, while REST-listed and active or pending-retry rows keep SSE open.
+`useRunGroupCohort`, `useRunGroupLineage`, and `useRunGroupRetryState`) while its reads
+succeed so `ready` does not fire a second read; transient read errors still subscribe to
+SSE for heartbeat/tab-shown recovery, Zero summary-row updates (waiting on in-flight reads)
+invalidate those expanded queries instead, and REST-listed, active, or pending-retry rows
+keep SSE open.
 
 `web/eslint.config.mjs` refuses a `refetchInterval` that is not `false`, any `setInterval`, a
 sleep inside a loop, and a refetch inside a loop, outside tests. Three lines carry a reasoned

@@ -1155,7 +1155,12 @@ it("reads a stored row as the list item REST returns, with its collapsed facts a
   const listed = fromWire(groupWireSchema.parse(groupWire({ stockout: null })));
   const stored = fromStoredSummary(storedSummary(), Date.parse("2026-11-06T15:00:00Z"));
 
-  expect(stored).toEqual({ ...listed, children: [], harborAggregates: [], summaryFacts: { hasNonterminalChild: true, hasAnalyzableSlots: false } });
+  expect(stored).toEqual({
+    ...listed,
+    children: [],
+    harborAggregates: [],
+    summaryFacts: { hasNonterminalChild: true, hasAnalyzableSlots: false, newerVersionTaskIds: [] },
+  });
   expect(hasAnalyzableSlots(stored!)).toBe(false);
 });
 

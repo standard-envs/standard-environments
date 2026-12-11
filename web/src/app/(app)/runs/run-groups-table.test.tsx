@@ -3710,10 +3710,36 @@ it("keeps SSE live subscriptions open for REST-listed terminal rows including co
   expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
 });
 
-it("invalidates expanded queries and opens SSE when a Zero-backed terminal row becomes active", async () => {
+it("refreshes retry state when Zero updates only newer_version_task_ids on a terminal row", async () => {
   installFakeEventSource();
-  replica.rows = [zeroGroupRow(GROUP_ID)];
-  const counts = stubExpandEndpoints(GROUP_ID);
+  const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+  replica.rows = [zeroGroupRow(GROUP_ID, { newer_version_task_ids: [] })];
+  let newerIds: string[] = [];
+  let retryStateCalls = 0;
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (body: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return json(groupWire({
+        stockout: null,
+        progress: { queued_count: 0, running_count: 0, terminal_count: 1, succeeded_count: 0, failed_count: 1, cancelled_count: 0 },
+        children: [{ task_id: TASK_ID, task_name: "acme/fix-login", job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "failed", error: null }],
+      }));
+    }
+    if (url.endsWith(`/run-groups/${GROUP_ID}/retry-state`)) {
+      retryStateCalls += 1;
+      return json({
+        active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0,
+        recoverable_count: 0, retryable_estimated_usd: "0", can_run_again: true,
+        newer_version_task_ids: newerIds,
+      });
+    }
+    if (url.includes(`/run-groups/${GROUP_ID}/lineage`)) {
+      return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    }
+    return json({ items: [], total: 0, limit: 50, offset: 0 });
+  }));
   const { Wrapper } = liveWrapper();
   const view = render(
     <Wrapper>
@@ -3723,19 +3749,116 @@ it("invalidates expanded queries and opens SSE when a Zero-backed terminal row b
 
   fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
   expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
-  await waitFor(() => expect(counts).toEqual({ detail: 1, cohort: 1, retryState: 1, lineage: 1 }));
-  expect(streamSubjects()).not.toContain(`run_group:${GROUP_ID}`);
+  expect(retryStateCalls).toBe(1);
+  expect(screen.queryByRole("button", { name: "Use latest version" })).toBeNull();
 
-  // Zero flips the expanded terminal row to active (`has_nonterminal_child: true`),
-  // which must both open SSE and invalidate the previously terminal REST reads once.
-  replica.rows = [zeroGroupRow(GROUP_ID, {}, true)];
+  newerIds = [TASK_ID];
+  replica.rows = [zeroGroupRow(GROUP_ID, { newer_version_task_ids: [TASK_ID] })];
   view.rerender(
     <Wrapper>
       <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
     </Wrapper>,
   );
-  await waitFor(() => expect(counts).toEqual({ detail: 2, cohort: 2, retryState: 2, lineage: 2 }));
+  expect(await screen.findByRole("button", { name: "Use latest version" })).toBeVisible();
+  expect(retryStateCalls).toBe(2);
+});
+
+it("waits for an in-flight initial detail read before applying a Zero summary invalidation", async () => {
+  installFakeEventSource();
+  replica.rows = [zeroGroupRow(GROUP_ID)];
+  let resolveFirstDetail: (response: Response) => void = () => undefined;
+  let detailCalls = 0;
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (body: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      detailCalls += 1;
+      if (detailCalls === 1) {
+        return new Promise<Response>((resolve) => { resolveFirstDetail = resolve; });
+      }
+      return json(groupWire({
+        stockout: null,
+        attempts: { complete_count: 6, scored_count: 5, void_count: 1, unscored_count: 0, total_count: 24 },
+        progress: { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3, failed_count: 0, cancelled_count: 0 },
+        children: [{ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3", task_name: "acme/fix-login", job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "succeeded", error: null }],
+      }));
+    }
+    if (url.endsWith(`/run-groups/${GROUP_ID}/retry-state`)) {
+      return json({ active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0 });
+    }
+    if (url.includes(`/run-groups/${GROUP_ID}/lineage`)) {
+      return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    }
+    return json({ items: [], total: 0, limit: 50, offset: 0 });
+  }));
+  const { Wrapper } = liveWrapper();
+  const view = render(
+    <Wrapper>
+      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
+    </Wrapper>,
+  );
+
+  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
+  await waitFor(() => expect(detailCalls).toBe(1));
+
+  // Zero updates the row while the initial detail fetch is still in flight.
+  replica.rows = [zeroGroupRow(GROUP_ID, { attempts: { complete_count: 6, scored_count: 5, void_count: 1, unscored_count: 0, total_count: 24 } })];
+  view.rerender(
+    <Wrapper>
+      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
+    </Wrapper>,
+  );
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(detailCalls).toBe(1);
+
+  resolveFirstDetail(new Response(JSON.stringify(groupWire({
+    stockout: null,
+    attempts: { complete_count: 4, scored_count: 2, void_count: 1, unscored_count: 1, total_count: 24 },
+    progress: { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3, failed_count: 0, cancelled_count: 0 },
+    children: [{ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3", task_name: "acme/fix-login", job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "succeeded", error: null }],
+  })), { status: 200, headers: { "content-type": "application/json" } }));
+
+  await waitFor(() => expect(detailCalls).toBe(2));
+  expect(await screen.findByText("5 scored")).toBeVisible();
+});
+
+it("keeps SSE live subscriptions open while retry-state reports active replacement jobs", async () => {
+  installFakeEventSource();
+  replica.rows = [zeroGroupRow(GROUP_ID)];
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (body: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return json(groupWire({
+        stockout: null,
+        progress: { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 2, failed_count: 1, cancelled_count: 0 },
+        children: [{ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3", task_name: "acme/fix-login", job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "failed", error: null }],
+      }));
+    }
+    if (url.endsWith(`/run-groups/${GROUP_ID}/retry-state`)) {
+      return json({
+        active_count: 1, pending_count: 0, retryable_count: 0, unavailable_count: 0,
+        recoverable_count: 0, retryable_estimated_usd: "0", can_run_again: false,
+      });
+    }
+    if (url.includes(`/run-groups/${GROUP_ID}/lineage`)) {
+      return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    }
+    return json({ items: [], total: 0, limit: 50, offset: 0 });
+  }));
+  const { Wrapper } = liveWrapper();
+  render(
+    <Wrapper>
+      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} />
+    </Wrapper>,
+  );
+
+  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
+  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
   await new Promise<void>((resolve) => queueMicrotask(resolve));
+
   expect(streamSubjects()).toContain(`run_group:${GROUP_ID}`);
   expect(streamSubjects()).toContain(`run_group_retry:${GROUP_ID}`);
 });
