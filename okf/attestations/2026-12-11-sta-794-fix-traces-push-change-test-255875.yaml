@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-794-fix-traces-push-change-test"
+  at: "2026-12-11T04:56:41.110198Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because covered test cli/tests/test_traces_push.py changed. Read the CLI trace groups section (staging, masking, cleanup, partial-failure text) against cli/src/ge_cli/_traces.py. Did not read the folder, share, retention or web sections."
+  details: "Test-only: test_refusal_cleanup[change] now grows the file instead of rewriting equal bytes; no behavior or note text changes."
