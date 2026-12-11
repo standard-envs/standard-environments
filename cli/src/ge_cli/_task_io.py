@@ -15,6 +15,25 @@ import httpx
 
 from ge_cli import _push, _task_archive
 
+_LS_ITEM_FIELDS = (
+    "task_id",
+    "org",
+    "name",
+    "version",
+    "visibility",
+    "provenance",
+)
+_DETAIL_FIELDS = ("task_id", "org", "name", "version")
+
+
+def _expect_task_dict(
+    item: Any, required: tuple[str, ...], message: str
+) -> dict[str, Any]:
+    """Validate that *item* is a dict containing all non-None *required* fields."""
+    if not isinstance(item, dict) or any(item.get(key) is None for key in required):
+        raise _push.PushRefused(message)
+    return item
+
 
 class TaskScope(StrEnum):
     """Visibility scopes accepted by `se task ls`."""
@@ -93,10 +112,20 @@ def _resolve_org_name(
             raise _push.PushRefused(
                 f"task {org}/{name} refused: {_push._detail(response)}"
             )
-        items = response.json().get("items") or []
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+            raise _push.PushRefused(
+                "platform returned an unexpected task versions response"
+            )
+        items = payload["items"]
         if not items:
             raise _push.PushRefused(f"no visible task {org}/{name}")
-        return str(items[0]["task_id"])
+        first = _expect_task_dict(
+            items[0],
+            ("task_id",),
+            "platform returned an unexpected task versions response",
+        )
+        return str(first["task_id"])
 
     offset = 0
     while True:
@@ -110,18 +139,31 @@ def _resolve_org_name(
                 f"task {org}/{name} refused: {_push._detail(response)}"
             )
         page = response.json()
-        items = page.get("items") or []
-        total = int(page.get("total") or 0)
+        if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+            raise _push.PushRefused(
+                "platform returned an unexpected task versions response"
+            )
+        items = page["items"]
+        raw_total = page.get("total", 0)
+        if isinstance(raw_total, bool) or not isinstance(raw_total, int):
+            raise _push.PushRefused(
+                "platform returned an unexpected task versions response"
+            )
         if not items:
             break
-        for item in items:
-            item_ver = item.get("version")
+        for raw_item in items:
+            item = _expect_task_dict(
+                raw_item,
+                ("task_id", "version"),
+                "platform returned an unexpected task versions response",
+            )
+            item_ver = item["version"]
             if item_ver == version:
                 return str(item["task_id"])
             if isinstance(item_ver, int) and item_ver < version:
                 raise _push.PushRefused(f"no visible version {version} of {org}/{name}")
         offset += len(items)
-        if offset >= total:
+        if offset >= raw_total:
             break
     raise _push.PushRefused(f"no visible version {version} of {org}/{name}")
 
@@ -149,6 +191,13 @@ def list_tasks(
     payload = response.json()
     if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
         raise _push.PushRefused("platform returned an unexpected task list response")
+    for item in payload["items"]:
+        _expect_task_dict(
+            item, _LS_ITEM_FIELDS, "platform returned an unexpected task list response"
+        )
+    raw_total = payload.get("total", len(payload["items"]))
+    if isinstance(raw_total, bool) or not isinstance(raw_total, int):
+        raise _push.PushRefused("platform returned an unexpected task list response")
     return dict(payload)
 
 
@@ -172,7 +221,11 @@ def pull_task(
     )
     if response.status_code != 200:
         raise _push.PushRefused(f"task {task_uuid} refused: {_push._detail(response)}")
-    detail = response.json()
+    detail = _expect_task_dict(
+        response.json(), _DETAIL_FIELDS, "platform returned an unexpected task response"
+    )
+    if isinstance(detail["version"], bool) or not isinstance(detail["version"], int):
+        raise _push.PushRefused("platform returned an unexpected task response")
     qualified = f"{detail['org']}/{detail['name']}"
     target = (
         destination if destination is not None else _safe_leaf_dir(str(detail["name"]))

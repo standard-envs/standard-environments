@@ -17,6 +17,10 @@ covers:
   - "services/api/src/ge_api/routers/tasks.py"
   - "services/api/src/ge_api/services/task_archive.py"
   - "services/api/tests/test_task_archive.py"
+  - "cli/src/ge_cli/_task_archive.py"
+  - "cli/src/ge_cli/_task_io.py"
+  - "cli/tests/test_cli_task_archive.py"
+  - "cli/tests/test_task_io.py"
 depends_on:
   - "okf/architectures/content-addressed-storage.md"
 implements:
@@ -47,3 +51,25 @@ The response uses `application/gzip`, `Content-Disposition: attachment` with a
 CAS holds the manifest or legacy tar and the addressed blobs. A storage or integrity failure
 after HTTP 200 headers terminates the body early and closes the active reader. Both OpenAPI
 and the Task format guide tell clients to complete the download and verify the gzip trailer.
+
+## CLI client (`se task ls` and `se task pull`)
+
+The standalone-PyPI CLI modules (`cli/src/ge_cli/_task_io.py` and
+`cli/src/ge_cli/_task_archive.py`, zero `ge_core`/`harbor`/`google`/`ge_api` imports) expose
+discovery and archive checkout using the stored `se auth` API key:
+
+- **`se task ls`**: requests one page from `GET /tasks` (`visible` default, `mine` resolves
+  `user_id` via `GET /identity/current` into `contributor_id`, `benchmark` sets
+  `visibility=benchmark`), forwards `--query`/`--limit`/`--offset`, and validates required response
+  keys before rendering or emitting `--json`.
+- **`se task pull <ref> [destination] [--version N]`**: resolves either a UUID (refusing
+  `--version`) or `org/name` via `GET /tasks/{org}/{name}/versions`, reads `GET /tasks/{task_id}`,
+  and fails before HTTP if the destination (or a dangling symlink) already exists.
+- **Staging and extraction refusals**: downloads `GET /tasks/{task_id}/archive` with
+  `Accept-Encoding: identity` (`follow_redirects=False`) into a private staging dir, drains and
+  verifies the complete gzip stream, rejects symlinks, hardlinks, FIFOs, devices, `.git`/`.hg`/`.svn`
+  dirs, traversal/absolute/backslash/drive/control paths, duplicate or Unicode NFC/casefold
+  collisions, root `task.toml` `[task].name` mismatches, and (when `os.name == "nt"`)
+  Windows-forbidden characters `: < > | " ? *`, trailing spaces/periods, and reserved device names.
+  Portable modes (`0755`/`0644`) are restored and failed pulls remove staging and any newly created
+  empty parent dirs before atomic no-clobber publish.

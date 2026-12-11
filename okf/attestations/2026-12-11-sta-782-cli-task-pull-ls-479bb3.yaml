@@ -12,3 +12,24 @@
   status: pass
   method: "Read lines 61-78 of docs-authoring.md against services/api/src/ge_api/docs_seed/cli.json (added se task ls and se task pull rows to cli-commands-table and cli-common-options-table); test_docs_seed_content.py and test_owner_keys_copy.py pass (75 passed). The rest of docs-authoring.md was not re-read."
   details: "Added se task ls and se task pull rows in docs_seed/cli.json; no authoring workflow or trace section changed."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "agy/sta-782-cli-task-pull-ls"
+  at: "2026-12-11T06:03:11.707103Z"
+  kind: reread
+  status: pass
+  method: "Read all of task-bundle-downloads.md against cli/src/ge_cli/_task_io.py, cli/src/ge_cli/_task_archive.py, cli/tests/test_cli_task_archive.py, and cli/tests/test_task_io.py (all 116 CLI tests pass on Linux; os.name=='nt' checks tested via _is_windows monkeypatch, unverified on real Windows)."
+  details: "Documented se task ls and se task pull scope mapping, streaming verification, extraction refusals, Windows-scoped rules, and failed-pull parent cleanup."
+- note: "okf/adrs/adr-0028-task-archive-downloads.md"
+  by: "agy/sta-782-cli-task-pull-ls"
+  at: "2026-12-11T06:03:13.880128Z"
+  kind: reread
+  status: pass
+  method: "Read all of adr-0028-task-archive-downloads.md against cli/src/ge_cli/_task_io.py, cli/src/ge_cli/_task_archive.py, and services/api/src/ge_api/services/task_archive.py."
+  details: "Updated Consequences, sources, depends_on, and links (STA-782) for standalone CLI se task ls / se task pull client."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-782-cli-task-pull-ls"
+  at: "2026-12-11T06:03:16.037648Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md lines 61-78 against services/api/src/ge_api/docs_seed/cli.json; test_docs_seed_content.py and test_owner_keys_copy.py pass (76 passed). The rest of docs-authoring.md was not re-read."
+  details: "Updated cli-commands-table, cli-common-options-table, and added Listing and pulling tasks section + bash example in docs_seed/cli.json."

@@ -117,7 +117,7 @@ def test_task_pull_resolves_historical_version_and_prints_fork_hint(
         if path.endswith(f"/tasks/{TASK_UUID}"):
             return httpx.Response(200, json=_task_row(task_id=TASK_UUID, version=2))
         if path.endswith(f"/tasks/{TASK_UUID}/archive"):
-            return httpx.Response(200, content=archive)
+            return httpx.Response(200, stream=httpx.ByteStream(archive))
         raise AssertionError(f"unexpected request: {request.method} {request.url}")
 
     monkeypatch.setattr(
@@ -164,7 +164,7 @@ def test_task_pull_by_uuid_skips_versions_and_uses_default_leaf_destination(
                 ),
             )
         if request.url.path.endswith(f"/tasks/{TASK_UUID}/archive"):
-            return httpx.Response(200, content=archive)
+            return httpx.Response(200, stream=httpx.ByteStream(archive))
         raise AssertionError(f"unexpected path: {request.url.path}")
 
     monkeypatch.chdir(tmp_path)
@@ -184,14 +184,16 @@ def test_task_pull_refuses_uuid_with_version_and_bad_refs(
 ) -> None:
     """Combining a UUID with --version or passing a malformed ref fails before HTTP."""
     called: list[httpx.Request] = []
+
+    def fail_handler(request: httpx.Request) -> httpx.Response:
+        """Record any unexpected HTTP request."""
+        called.append(request)
+        return httpx.Response(500)
+
     monkeypatch.setattr(
         _push,
         "client",
-        lambda: httpx.Client(
-            transport=httpx.MockTransport(
-                lambda r: called.append(r) or httpx.Response(500)
-            )
-        ),
+        lambda: httpx.Client(transport=httpx.MockTransport(fail_handler)),
     )
     bad_uuid_ver = runner.invoke(app, ["task", "pull", TASK_UUID, "--version", "1"])
     assert bad_uuid_ver.exit_code == 2
@@ -384,6 +386,38 @@ def test_task_pull_version_not_found(
     )
     assert result.exit_code == 2
     assert "version 99" in result.output
+
+
+def test_task_ls_and_pull_handle_malformed_json_shapes_without_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, login: _push.Login
+) -> None:
+    """Missing fields or non-dict JSON payloads exit cleanly with code 2."""
+
+    def ls_handler(_req: httpx.Request) -> httpx.Response:
+        """Return an item missing required `provenance`."""
+        return httpx.Response(200, json={"items": [{"task_id": TASK_UUID}], "total": 1})
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(ls_handler))
+    )
+    ls_res = runner.invoke(app, ["task", "ls"])
+    assert ls_res.exit_code == 2
+    assert "error:" in ls_res.output
+    assert "Traceback" not in ls_res.output
+
+    def pull_handler(_req: httpx.Request) -> httpx.Response:
+        """Return an empty dict `{}` for `/tasks/{id}`."""
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(
+        _push,
+        "client",
+        lambda: httpx.Client(transport=httpx.MockTransport(pull_handler)),
+    )
+    pull_res = runner.invoke(app, ["task", "pull", TASK_UUID, str(tmp_path / "out")])
+    assert pull_res.exit_code == 2
+    assert "error:" in pull_res.output
+    assert "Traceback" not in pull_res.output
 
 
 def test_task_modules_import_no_monorepo_packages() -> None:

@@ -22,7 +22,7 @@ _CHUNK_BYTES = 64 * 1024
 _DIR_MODE = 0o755
 _FILE_MODE = 0o644
 _EXEC_MODE = 0o755
-_FORBIDDEN_PATH_CHARS = frozenset(':<>|"?*')
+_FORBIDDEN_WINDOWS_CHARS = frozenset(':<>|"?*')
 _VCS_CONTROL_DIRS = frozenset({".git", ".hg", ".svn"})
 _WINDOWS_RESERVED_DEVICES = frozenset(
     {
@@ -36,6 +36,11 @@ _WINDOWS_RESERVED_DEVICES = frozenset(
 )
 
 
+def _is_windows() -> bool:
+    """Return whether the CLI is executing on Windows (`nt`)."""
+    return os.name == "nt"
+
+
 def _canonical_member_path(raw_name: str, *, is_dir: bool) -> PurePosixPath:
     """Validate and return a safe, portable relative POSIX path for a tar member."""
     name = (
@@ -43,13 +48,17 @@ def _canonical_member_path(raw_name: str, *, is_dir: bool) -> PurePosixPath:
         if is_dir and raw_name.endswith("/") and len(raw_name) > 1
         else raw_name
     )
+    is_windows = _is_windows()
     if (
         not name
         or name.startswith("/")
         or "\\" in name
         or PureWindowsPath(name).drive
         or any(
-            ord(ch) < 32 or ord(ch) == 127 or ch in _FORBIDDEN_PATH_CHARS for ch in name
+            ord(ch) < 32
+            or ord(ch) == 127
+            or (is_windows and ch in _FORBIDDEN_WINDOWS_CHARS)
+            for ch in name
         )
     ):
         raise _push.PushRefused(f"unsafe archive member path: {raw_name!r}")
@@ -57,12 +66,16 @@ def _canonical_member_path(raw_name: str, *, is_dir: bool) -> PurePosixPath:
     if posix.is_absolute() or not posix.parts or str(posix) != name:
         raise _push.PushRefused(f"unsafe archive member path: {raw_name!r}")
     for part in posix.parts:
-        if (
-            part in {"", ".", ".."}
-            or part.endswith((" ", "."))
-            or part.casefold() in _VCS_CONTROL_DIRS
+        # Windows name rules mocked via os.name="nt" on Linux; unverified on Windows.
+        invalid_windows = is_windows and (
+            part.endswith((" ", "."))
             or part.partition(".")[0].rstrip(" ").casefold()
             in _WINDOWS_RESERVED_DEVICES
+        )
+        if (
+            part in {"", ".", ".."}
+            or part.casefold() in _VCS_CONTROL_DIRS
+            or invalid_windows
         ):
             raise _push.PushRefused(f"unsafe archive member path: {raw_name!r}")
     return posix
@@ -139,13 +152,8 @@ def _stream_download(
         if response.status_code != 200:
             response.read()
             raise _push.PushRefused(_archive_error(response, task_id))
-        chunks = (
-            response.iter_bytes(_CHUNK_BYTES)
-            if response.is_stream_consumed
-            else response.iter_raw(_CHUNK_BYTES)
-        )
         with archive_path.open("wb") as handle:
-            for chunk in chunks:
+            for chunk in response.iter_raw(_CHUNK_BYTES):
                 handle.write(chunk)
 
 
@@ -244,7 +252,7 @@ def _verify_task_toml(content_dir: Path, expected_task_name: str) -> None:
 
 def _publish_no_clobber(content_dir: Path, dest: Path, destination: Path) -> None:
     """Publish *content_dir* to *dest* atomically without clobbering existing paths."""
-    if os.name == "nt":
+    if _is_windows():
         try:
             os.rename(content_dir, dest)
         except FileExistsError as exc:
@@ -281,16 +289,30 @@ def pull_archive(
         raise _push.PushRefused(
             f"destination already exists: {destination}; choose a new path"
         )
+    created_parents: list[Path] = []
+    probe = dest.parent
+    missing_parents: list[Path] = []
+    while not os.path.lexists(probe):
+        missing_parents.append(probe)
+        if probe.parent == probe:
+            break
+        probe = probe.parent
     try:
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        for parent_dir in reversed(missing_parents):
+            parent_dir.mkdir(exist_ok=True)
+            created_parents.append(parent_dir)
         staging = Path(
             tempfile.mkdtemp(prefix=f".{dest.name}.se-pull-", dir=dest.parent)
         )
     except OSError as exc:
+        for created_dir in reversed(created_parents):
+            with suppress(OSError):
+                created_dir.rmdir()
         raise _push.PushRefused(
             f"cannot prepare destination {destination}: {exc}"
         ) from exc
 
+    published = False
     try:
         archive_path = staging / "archive.tar.gz"
         content_dir = staging / "content"
@@ -300,6 +322,11 @@ def pull_archive(
         _extract_archive(archive_path, content_dir)
         _verify_task_toml(content_dir, expected_task_name)
         _publish_no_clobber(content_dir, dest, destination)
+        published = True
         return dest
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+        if not published:
+            for created_dir in reversed(created_parents):
+                with suppress(OSError):
+                    created_dir.rmdir()

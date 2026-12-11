@@ -81,7 +81,7 @@ def _client(
             return httpx.Response(status, json={"detail": f"status {status}"})
         return httpx.Response(
             200,
-            content=payload,
+            stream=httpx.ByteStream(payload),
             headers={"content-type": "application/gzip"},
         )
 
@@ -150,19 +150,8 @@ def test_pull_archive_refuses_empty_directory_without_clobbering(
         ("a//b.txt", tarfile.REGTYPE, ""),
         ("a\\b.txt", tarfile.REGTYPE, ""),
         ("C:foo.txt", tarfile.REGTYPE, ""),
-        ("filename::$DATA", tarfile.REGTYPE, ""),
-        ("bad:stream", tarfile.REGTYPE, ""),
         ("bad\x00name.txt", tarfile.REGTYPE, ""),
         ("bad\x01name.txt", tarfile.REGTYPE, ""),
-        ("trailing ", tarfile.REGTYPE, ""),
-        ("trailing.", tarfile.REGTYPE, ""),
-        ("dir /file.txt", tarfile.REGTYPE, ""),
-        ("dir./file.txt", tarfile.REGTYPE, ""),
-        ("CON", tarfile.REGTYPE, ""),
-        ("con.txt", tarfile.REGTYPE, ""),
-        ("CON .txt", tarfile.REGTYPE, ""),
-        ("NUL.toml", tarfile.REGTYPE, ""),
-        ("LPT1.sh", tarfile.REGTYPE, ""),
         (".git", tarfile.DIRTYPE, ""),
         (".git/config", tarfile.REGTYPE, ""),
         (".git/hooks/fsmonitor-watchman", tarfile.REGTYPE, ""),
@@ -188,6 +177,71 @@ def test_pull_archive_refuses_unsafe_members_and_cleans_staging(
         )
     assert not os.path.lexists(dest)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "filename::$DATA",
+        "bad:stream",
+        "what?.txt",
+        "trailing ",
+        "trailing.",
+        "dir /file.txt",
+        "dir./file.txt",
+        "CON",
+        "con.txt",
+        "CON .txt",
+        "NUL.toml",
+        "LPT1.sh",
+    ],
+)
+def test_pull_archive_windows_name_rules_scoped_to_nt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Windows-only reserved names/chars fail on nt while POSIX allows valid names."""
+    monkeypatch.setattr(_task_archive, "_is_windows", lambda: True)
+    payload = _valid_archive([(name, b"bad", tarfile.REGTYPE, 0o644, "")])
+    dest = tmp_path / "out"
+    with _client(payload) as client, pytest.raises(_push.PushRefused, match="unsafe"):
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert not os.path.lexists(dest)
+
+
+def test_pull_archive_allows_valid_posix_names_that_differ_on_windows(
+    tmp_path: Path,
+) -> None:
+    """POSIX pulls succeed for server-accepted POSIX names like `tests/aux.py`."""
+    payload = _valid_archive(
+        [
+            ("tests/aux.py", b"x = 1\n", tarfile.REGTYPE, 0o644, ""),
+            ("data/v1:meta.json", b"{}", tarfile.REGTYPE, 0o644, ""),
+        ]
+    )
+    dest = tmp_path / "widget"
+    with _client(payload) as client:
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert (dest / "tests" / "aux.py").read_text() == "x = 1\n"
+    assert (dest / "data" / "v1:meta.json").read_text() == "{}"
+
+
+def test_pull_archive_cleans_created_parent_directories_on_failure(
+    tmp_path: Path,
+) -> None:
+    """A failed pull removes newly created empty parent directories."""
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    dest = existing / "a" / "b" / "c" / "out"
+    with _client(b"", status=404) as client, pytest.raises(_push.PushRefused):
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert existing.is_dir()
+    assert list(existing.iterdir()) == []
 
 
 @pytest.mark.parametrize(
@@ -357,7 +411,7 @@ def test_publish_no_clobber_uses_os_rename_on_windows(
         if os.path.lexists(target):
             raise FileExistsError(target)
 
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(_task_archive, "_is_windows", lambda: True)
     monkeypatch.setattr(os, "rename", fake_rename)
     _task_archive._publish_no_clobber(src, dest, dest)
     assert calls == [(src, dest)]

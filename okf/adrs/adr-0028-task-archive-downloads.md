@@ -12,10 +12,14 @@ status: stable
 sources:
   - "services/api/src/ge_api/routers/tasks.py"
   - "services/api/src/ge_api/services/task_archive.py"
+  - "cli/src/ge_cli/_task_io.py"
+  - "cli/src/ge_cli/_task_archive.py"
 depends_on:
   - "okf/adrs/adr-0002-content-addressed-task-store.md"
+  - "okf/adrs/adr-0030-cli-pypi-packaging.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-775"
+  - "https://linear.app/standard-environments/issue/STA-782"
 ---
 
 # ADR-0028 Task archive downloads
@@ -46,4 +50,7 @@ a checkout on the API host.
 The layered manifest digest identifies the stored manifest. Verification of the download covers the
 manifest and its members in CAS, as well as gzip completion in the client. A blob failure after
 headers interrupts the body. Clients can stage downloads and publish the checkout once the gzip
-stream and extraction have completed. [Task bundle downloads](../architectures/task-bundle-downloads.md)
+stream and extraction have completed. The standalone CLI exposes task listing (`se task ls`) and
+safe archive checkout (`se task pull`) over this endpoint without monorepo imports, enforcing
+member-path validation, root `task.toml` identity checks, and atomic no-clobber publish.
+[Task bundle downloads](../architectures/task-bundle-downloads.md)
