@@ -308,6 +308,33 @@ def test_task_ls_json_and_query_and_help(
         assert help_res.exit_code == 0, help_res.output
 
 
+def test_task_ls_pagination_hint_includes_query(
+    monkeypatch: pytest.MonkeyPatch, login: _push.Login
+) -> None:
+    """Pagination hint preserves `--query` when another page exists."""
+    monkeypatch.setattr(
+        _push,
+        "client",
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "items": [_task_row(task_id=TASK_UUID, version=1)],
+                        "total": 3,
+                        "limit": 1,
+                        "offset": 0,
+                    },
+                )
+            )
+        ),
+    )
+    hint = runner.invoke(app, ["task", "ls", "--query", "my task", "--limit", "1"])
+    assert hint.exit_code == 0, hint.output
+    assert "--query 'my task'" in hint.output
+    assert "--offset 1" in hint.output
+
+
 def test_task_ls_empty_and_invalid_scope(
     monkeypatch: pytest.MonkeyPatch, login: _push.Login
 ) -> None:

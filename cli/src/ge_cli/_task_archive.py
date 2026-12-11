@@ -63,14 +63,20 @@ def _archive_error(response: httpx.Response, task_id: str) -> str:
 def _stream_download(
     login: _push.Login, client: httpx.Client, task_id: str, archive_path: Path
 ) -> None:
-    """Download the task archive in bounded chunks into the private staging file."""
+    """Download raw archive bytes in bounded chunks into the private staging file."""
     url = f"{login.url}/tasks/{quote(task_id, safe='')}/archive"
-    with client.stream("GET", url, headers=login.headers) as response:
+    headers = {**login.headers, "Accept-Encoding": "identity"}
+    with client.stream("GET", url, headers=headers) as response:
         if response.status_code != 200:
             response.read()
             raise _push.PushRefused(_archive_error(response, task_id))
+        chunks = (
+            response.iter_bytes(_CHUNK_BYTES)
+            if response.is_stream_consumed
+            else response.iter_raw(_CHUNK_BYTES)
+        )
         with archive_path.open("wb") as handle:
-            for chunk in response.iter_bytes(_CHUNK_BYTES):
+            for chunk in chunks:
                 handle.write(chunk)
 
 
@@ -163,10 +169,10 @@ def _extract_archive(archive_path: Path, content_dir: Path) -> None:
             # Drain past tar EOF so gzip verifies the CRC32 and ISIZE trailer.
             while zipped.read(_CHUNK_BYTES):
                 pass
-    except (EOFError, OSError, tarfile.TarError, zlib.error) as exc:
-        if isinstance(exc, _push.PushRefused):
-            raise
+    except (EOFError, gzip.BadGzipFile, tarfile.TarError, zlib.error) as exc:
         raise _push.PushRefused("corrupt or truncated task archive") from exc
+    except OSError as exc:
+        raise _push.PushRefused(f"cannot write extracted task files: {exc}") from exc
     for directory in explicit_dirs:
         os.chmod(directory, _DIR_MODE)
 
@@ -191,6 +197,31 @@ def _verify_task_toml(content_dir: Path, expected_task_name: str) -> None:
             f"archive task.toml identity {actual!r} does not match "
             f"{expected_task_name!r}"
         )
+
+
+def _publish_no_clobber(content_dir: Path, dest: Path, destination: Path) -> None:
+    """Publish *content_dir* to *dest* atomically without clobbering existing paths."""
+    if os.name == "nt":
+        try:
+            os.rename(content_dir, dest)
+        except FileExistsError as exc:
+            raise _push.PushRefused(
+                f"destination already exists: {destination}; choose a new path"
+            ) from exc
+        return
+    try:
+        os.mkdir(dest, _DIR_MODE)
+    except FileExistsError as exc:
+        raise _push.PushRefused(
+            f"destination already exists: {destination}; choose a new path"
+        ) from exc
+    try:
+        os.chmod(dest, _DIR_MODE)
+        os.replace(content_dir, dest)
+    except BaseException:
+        with suppress(OSError):
+            os.rmdir(dest)
+        raise
 
 
 def pull_archive(
@@ -225,19 +256,7 @@ def pull_archive(
         _stream_download(login, client, task_id, archive_path)
         _extract_archive(archive_path, content_dir)
         _verify_task_toml(content_dir, expected_task_name)
-        try:
-            os.mkdir(dest, _DIR_MODE)
-        except FileExistsError as exc:
-            raise _push.PushRefused(
-                f"destination already exists: {destination}; choose a new path"
-            ) from exc
-        try:
-            os.chmod(dest, _DIR_MODE)
-            os.replace(content_dir, dest)
-        except BaseException:
-            with suppress(OSError):
-                os.rmdir(dest)
-            raise
+        _publish_no_clobber(content_dir, dest, destination)
         return dest
     finally:
         shutil.rmtree(staging, ignore_errors=True)

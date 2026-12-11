@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -396,10 +397,11 @@ def task_ls(
         )
     shown_end = offset + len(items)
     if shown_end < total:
+        query_flag = f" --query {shlex.quote(query)}" if query else ""
         typer.echo(
             f"Showing {offset + 1}-{shown_end} of {total}; "
-            f"next: {COMMAND} task ls --scope {parsed_scope.value} "
-            f"--limit {limit} --offset {shown_end}"
+            f"next: {COMMAND} task ls --scope {parsed_scope.value}"
+            f"{query_flag} --limit {limit} --offset {shown_end}"
         )
 
 
@@ -407,13 +409,13 @@ def task_ls(
 def task_pull(
     ref: str = typer.Argument(..., help="Task `org/name` or exact task UUID."),
     destination: Path | None = typer.Argument(
-        None, help="Empty destination directory (defaults to task name)."
+        None, help="New destination path that does not exist (defaults to task name)."
     ),
     version: int | None = typer.Option(
         None, "--version", min=1, help="Exact version number for `org/name`."
     ),
 ) -> None:
-    """Download a visible immutable task archive into a clean directory."""
+    """Download a visible immutable task archive to a new directory."""
     from ge_cli import _task_io
 
     try:

@@ -15,8 +15,6 @@ import httpx
 
 from ge_cli import _push, _task_archive
 
-_VERSIONS_PAGE_LIMIT = 100
-
 
 class TaskScope(StrEnum):
     """Visibility scopes accepted by `se task ls`."""
@@ -105,7 +103,7 @@ def _resolve_org_name(
         response = client.get(
             url,
             headers=login.headers,
-            params={"limit": _VERSIONS_PAGE_LIMIT, "offset": offset},
+            params={"offset": offset},
         )
         if response.status_code != 200:
             raise _push.PushRefused(

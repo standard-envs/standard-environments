@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import io
 import os
@@ -253,3 +254,62 @@ def test_pull_archive_surfaces_http_errors_and_cleans_staging(
             LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
         )
     assert [p.name for p in tmp_path.iterdir()] == ["keep.txt"]
+
+
+def test_pull_archive_preserves_local_os_error_detail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Local disk errors during extraction report their OS error, not corruption."""
+    dest = tmp_path / "out"
+    orig_chmod = os.chmod
+
+    def fail_chmod(path: Path | str, mode: int) -> None:
+        """Simulate ENOSPC/EACCES when setting permissions inside staging."""
+        if Path(path).name == "binary.dat":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        orig_chmod(path, mode)
+
+    monkeypatch.setattr(os, "chmod", fail_chmod)
+    with (
+        _client(_valid_archive()) as client,
+        pytest.raises(_push.PushRefused, match="No space left on device"),
+    ):
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_pull_archive_streams_raw_bytes_past_content_encoding_gzip(
+    tmp_path: Path,
+) -> None:
+    """Streaming download requests identity encoding and uses iter_raw()."""
+    payload = _valid_archive()
+
+    class _RawStream(httpx.SyncByteStream):
+        """Yield raw `.tar.gz` bytes without pre-buffering into `_content`."""
+
+        def __iter__(self):
+            """Yield the archive in two chunks."""
+            mid = len(payload) // 2
+            yield payload[:mid]
+            yield payload[mid:]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Assert identity encoding header and return a gzip-encoded stream."""
+        assert request.headers["accept-encoding"] == "identity"
+        return httpx.Response(
+            200,
+            stream=_RawStream(),
+            headers={
+                "content-type": "application/gzip",
+                "content-encoding": "gzip",
+            },
+        )
+
+    dest = tmp_path / "widget"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert (dest / "assets" / "binary.dat").read_bytes() == b"\x00\xff\x80\x01"
