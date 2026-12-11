@@ -42,7 +42,7 @@ from ge_api.services.trial_artifacts import (
     read_trajectory_metrics_source,
     with_agent_tree,
 )
-from ge_core.harbor.task_instruction import is_step_name
+from ge_cli_core.harbor.task_instruction import is_step_name
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore

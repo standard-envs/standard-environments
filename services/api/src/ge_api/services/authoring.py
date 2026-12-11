@@ -52,6 +52,11 @@ from ge_api.services.orgs import fork_org, org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.upload_secrets import check_written_files
 from ge_api.services.visibility import may_edit, runnable_to
+from ge_cli_core.harbor.scaffold import (
+    TaskScaffold,
+    build_task_scaffold,
+    scaffold_directories,
+)
 from ge_core.bundle import (
     DIGEST_FILES,
     MAX_TREE_ENTRIES,
@@ -69,11 +74,6 @@ from ge_core.harbor.authoring import (
 )
 from ge_core.harbor.authoring_paths import AuthoringPathError, editable_authoring_path
 from ge_core.harbor.authoring_schema import task_authoring_schema
-from ge_core.harbor.scaffold import (
-    TaskScaffold,
-    build_task_scaffold,
-    scaffold_directories,
-)
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,

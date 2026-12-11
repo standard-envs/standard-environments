@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import Any, cast
 
 from ge_api.services.evaluation_config import explicit_reasoning_effort
-from ge_core.harbor.launch_options import provider_row_for_harness
-from ge_core.harbor.safe_read import (
+from ge_cli_core.harbor.safe_read import (
     open_confined_bytes,
     open_confined_text,
     read_confined_text,
 )
+from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.harbor.step_agents import agent_skipped
 from ge_core.harbor.trajectory_metrics import (
     complete_metrics,

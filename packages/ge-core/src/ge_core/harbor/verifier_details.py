@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ge_core.harbor.safe_read import entry_present, open_confined_bytes
+from ge_cli_core.harbor.safe_read import entry_present, open_confined_bytes
 from ge_core.task_tree import ManifestPath, TaskPath
 
 logger = logging.getLogger(__name__)

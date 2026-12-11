@@ -12,8 +12,8 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
-from ge_core.harbor.safe_read import read_confined_text
-from ge_core.task_tree import TaskPath
+from ge_cli_core.harbor.safe_read import read_confined_text
+from ge_cli_core.task_path import TaskPath
 
 REWARD_ERRORS_FILE = "reward-errors.json"
 VERIFIER_REWARD_ERRORS = Path("verifier") / REWARD_ERRORS_FILE

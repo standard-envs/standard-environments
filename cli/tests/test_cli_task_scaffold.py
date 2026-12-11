@@ -45,7 +45,7 @@ def test_task_init_writes_the_shared_scaffold_byte_for_byte(
     )
 
     assert result.exit_code == 0, result.output
-    module = importlib.import_module("ge_core.harbor.scaffold")
+    module = importlib.import_module("ge_cli_core.harbor.scaffold")
     expected_root = tmp_path / "expected"
     module.write_task_scaffold(
         module.build_task_scaffold(org="acme", name="demo", description="Shared bytes"),

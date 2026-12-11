@@ -9,7 +9,7 @@ import tomllib
 from collections.abc import Mapping, Sequence
 from typing import cast
 
-from ge_core.harbor.task_instruction import resolve_instruction_path
+from ge_cli_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.layer_manifest import digest_bytes
 from ge_core.task_taxonomy import TaxonomyEvidence
 from ge_core.task_tree import ManifestPath, TaskPath

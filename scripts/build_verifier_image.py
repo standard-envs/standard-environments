@@ -60,7 +60,7 @@ from pathlib import Path
 from rewardkit.judge_clis import JUDGE_CLIS
 
 from ge_cli_core.harbor.pin import HarborPin
-from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
+from ge_cli_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, UNOFFERED_REWARDKIT_JUDGES
 from ge_core.pinned_clis import Artifact, pinned_cli
 
@@ -80,7 +80,7 @@ STAGE_DIR = REPO_ROOT / ".ge-data" / "verifier-stage"
 REWARDKIT = "harbor-rewardkit"
 
 #: The tag new tasks select, so the documented build produces exactly that image;
-#: bump it in `ge_core.harbor.scaffold` whenever the image's contents change.
+#: bump it in `ge_cli_core.harbor.scaffold` whenever the image's contents change.
 DEFAULT_REPOSITORY, _, DEFAULT_IMAGE_VERSION = DEFAULT_VERIFIER_IMAGE.partition(":")
 
 

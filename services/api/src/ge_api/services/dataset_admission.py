@@ -34,14 +34,14 @@ from ge_api.services.harbor_dataset_import import (
     ImportLimits,
     verifier_environment_mode,
 )
-from ge_core.dataset_pipeline import DatasetPipelineDefinition
-from ge_core.harbor.task_instruction import (
+from ge_cli_core.harbor.task_instruction import (
     ROOT_INSTRUCTION,
     STEPS_DIR,
     declared_step_names,
     is_step_name,
     ordered_step_names,
 )
+from ge_core.dataset_pipeline import DatasetPipelineDefinition
 from ge_core.models.common import Digest
 
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]

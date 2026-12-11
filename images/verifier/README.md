@@ -133,7 +133,7 @@ docker run --rm --entrypoint cat ge-verifier:0.4.7 /etc/ge-verifier.json
 
 Bump `DEFAULT_VERIFIER_IMAGE` when any pin changes; the build script takes its tag from it.
 
-`DEFAULT_VERIFIER_IMAGE` (`ge_core.harbor.scaffold`) is `ge-verifier:0.4.7`, the tag a
+`DEFAULT_VERIFIER_IMAGE` (`ge_cli_core.harbor.scaffold`) is `ge-verifier:0.4.7`, the tag a
 scaffolded task writes; a task keeps the tag its `tests/Dockerfile` pins until it is rebuilt.
 
 ## Self-check

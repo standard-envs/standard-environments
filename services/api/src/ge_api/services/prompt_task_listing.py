@@ -38,11 +38,11 @@ from ge_api.services.task_tree import (
     read_visible_task_digests,
     read_visible_task_manifests,
 )
-from ge_core.bundle import bundle_entries, is_instruction_path
-from ge_core.harbor.task_instruction import (
+from ge_cli_core.harbor.task_instruction import (
     MAX_TASK_TOML_BYTES,
     declared_instruction_paths,
 )
+from ge_core.bundle import bundle_entries, is_instruction_path
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage

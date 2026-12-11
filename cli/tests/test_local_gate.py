@@ -25,8 +25,8 @@ from ge_cli import main as main_module
 from ge_cli._gate import LocalGate, RungResult
 from ge_cli.main import app
 from ge_cli_core.harbor import pin as pin_module
+from ge_cli_core.harbor.errors import classify_exception
 from ge_cli_core.harbor.pin import PinUnreadable
-from ge_core.harbor.errors import classify_exception
 from ge_core.models.task import GateError, GateOutcome, GateRung
 
 runner = CliRunner()

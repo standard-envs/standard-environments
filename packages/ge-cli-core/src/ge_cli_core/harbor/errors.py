@@ -16,7 +16,7 @@ rather than of ours.
 
 from __future__ import annotations
 
-from ge_core.models.task import GateError
+from ge_cli_core.gate import GateError
 
 #: Harbor exception type -> our `GateError`. Substring match on the type name,
 #: because Harbor names its exceptions and we do not control that list; the

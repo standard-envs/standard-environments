@@ -17,6 +17,13 @@ from uuid import uuid4
 
 from ge_cli import COMMAND
 from ge_cli._harbor import resolve_trial_dirs
+from ge_cli_core.harbor.safe_read import (
+    ConfinedReadRefusedError,
+    open_confined_bytes,
+    read_confined_bytes,
+    read_confined_text,
+    resolve_chosen_root,
+)
 from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -29,13 +36,6 @@ from ge_core.harbor.harness_registry import (
     record_gateway_smoke_proof,
     refresh_harness_registry,
     trial_agent_tokens,
-)
-from ge_core.harbor.safe_read import (
-    ConfinedReadRefusedError,
-    open_confined_bytes,
-    read_confined_bytes,
-    read_confined_text,
-    resolve_chosen_root,
 )
 from ge_core.models.model_shapes import is_self_hosted_judge_route
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime

@@ -14,9 +14,9 @@ from ge_cli_core.harbor.pin import pinned_harbor_version
 
 
 def _scaffold_module():
-    spec = importlib.util.find_spec("ge_core.harbor.scaffold")
+    spec = importlib.util.find_spec("ge_cli_core.harbor.scaffold")
     assert spec is not None, "the shared Harbor scaffold does not exist"
-    return importlib.import_module("ge_core.harbor.scaffold")
+    return importlib.import_module("ge_cli_core.harbor.scaffold")
 
 
 def test_scaffold_is_deterministic_and_pinned_to_the_harbor_contract() -> None:

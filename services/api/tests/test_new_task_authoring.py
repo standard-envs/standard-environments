@@ -16,7 +16,7 @@ def _assert_private(response) -> None:
 
 def test_shared_scaffold_is_a_schema_valid_canary_bundle(tmp_path: Path) -> None:
     from ge_api.services.bundles import parse_bundle
-    from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
+    from ge_cli_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
 
     root = tmp_path / "scaffold"
     write_task_scaffold(build_task_scaffold(org="acme", name="canary"), root)
