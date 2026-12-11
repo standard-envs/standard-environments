@@ -2698,8 +2698,7 @@ projection records available evidence without claiming every turn was readable.
 One session file or step trajectory is read up to 64 MiB (`MAX_INGEST_JSON_BYTES`),
 with no byte total across files; an oversize session file leaves usage unknown while
 later files are still read. The session-file and 4,096-entry traversal budgets span all
-trials; every
-visited local or manifest session entry consumes traversal allowance, including
+trials; every visited local or manifest session entry consumes traversal allowance, including
 nonmatching files and directories. Exhaustion preserves ATIF metrics and explicit
 effort while leaving incomplete session usage unknown. Local session reads reject
 symlinks and special files without blocking; unreadable step inventories leave
