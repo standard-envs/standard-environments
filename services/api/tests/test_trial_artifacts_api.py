@@ -297,6 +297,34 @@ def test_retained_details_refuse_mutation_during_attestation(tmp_path: Path):
     assert read_retained_reward_details(resolved, validate=validate) is None
 
 
+def test_retained_details_refuse_a_rewrite_their_stat_identity_misses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """STA-742: within one Linux timer tick a same-size rewrite keeps every stat
+    field, so each file's first stat is served again here."""
+    verifier = tmp_path / "verifier"
+    verifier.mkdir()
+    path = verifier / "reward-details.json"
+    path.write_text('{"score":{"score":0,"criteria":[],"note":"judge not invoked"}}')
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, AGENT)
+    real_fstat = os.fstat
+    first: dict[tuple[int, int], os.stat_result] = {}
+
+    def frozen_fstat(descriptor: int) -> os.stat_result:
+        """The first stat this test saw for the descriptor's file."""
+        info = real_fstat(descriptor)
+        return first.setdefault((info.st_dev, info.st_ino), info)
+
+    def validate():
+        path.write_text(
+            '{"score":{"score":1,"criteria":[],"note":"judge did run now"}}'
+        )
+        return True
+
+    monkeypatch.setattr(os, "fstat", frozen_fstat)
+    assert read_retained_reward_details(resolved, validate=validate) is None
+
+
 def _write_run_folder(trial: Trial) -> Path:
     """451: the rest of a Harbor job folder, as job 55380b97's grader tree held it."""
     trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))

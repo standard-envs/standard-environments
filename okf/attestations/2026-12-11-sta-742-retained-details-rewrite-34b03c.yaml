@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-742-retained-details-rewrite"
+  at: "2026-12-11T02:33:07.344161Z"
+  kind: reread
+  status: pass
+  method: "Read the Legacy no-answer repair section's retained-read sentences against trial_artifacts.read_retained_reward_details (read_detail, finish, _read_exact) and attempt_outcome_backfill._retained_no_answer and retained_evidence_validator; the two retained-details tests in test_trial_artifacts_api.py fail on main and pass here. The rest of the note was not re-read."
+  details: "The retained no-answer read now compares each details file's bytes as well as its stat identity after revalidation, because a same-size rewrite within one Linux timer tick keeps size, mtime and ctime (STA-742)."
