@@ -2352,7 +2352,7 @@ inserting an `uploaded` `trace_groups` row; `kind: "task"` continues to run
 See `okf/architectures/trace-data.md` for trace layout validation and
 the notice that wakes the dispatcher.
 
-The API runs `se push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
+The API runs `se push`'s credential check (`ge_cli_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`
 and `POST /skill-overlays` take `allow` globs; repository imports and analyses (of a round, a run group or jobs) take
 none, so any finding refuses an imported folder or a report. The draft editor checks each
@@ -3523,7 +3523,7 @@ The import records that store's scope beside its private snapshot digest; the co
   raw object in the trial's stored tree, every one of which is in this bucket
   (`phase_storage` refuses another). The run lays its inputs out at `$HOME/inputs`, outside
   every CLI's skill folder, then reads each listed file once, scrubs it with the download
-  route's own code (`ge_core.file_scrub`) and places it under `files/<trial_id>/`, in the
+  route's own code (`ge_cli_core.file_scrub`) and places it under `files/<trial_id>/`, in the
   trusted parent before the agent starts (`plugin_exec.stage_run_files`). A local lane's
   tree is the exception: the job cannot reach that host, so the worker uploads a scrubbed
   copy. Since 2026-11-02 a plugin run gets only the files the record writer names, on every
