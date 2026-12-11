@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
+import stat
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
 
+from ge_core.harbor import evidence
 from ge_core.harbor.evidence import (
     FilesystemEvidence,
     _ObservationRotationCore,
@@ -171,6 +177,86 @@ def test_reserved_field_reader_preserves_nonfinite_non_reserved_values() -> None
     assert sanitized["negative"] == float("-inf")
 
 
+@pytest.fixture
+def observed_artifact() -> tuple[dict[str, object], Mock]:
+    """Supply an END digest and a different buffer under frozen file metadata."""
+    observed = b'{"reward":1}\n'
+    identity = {
+        "device": 1,
+        "inode": 2,
+        "mode": stat.S_IFREG | 0o600,
+        "links": 1,
+        "size": len(observed),
+        "mtime_ns": 3,
+        "ctime_ns": 4,
+    }
+    metadata = Mock(
+        spec=os.stat_result,
+        st_dev=identity["device"],
+        st_ino=identity["inode"],
+        st_mode=identity["mode"],
+        st_nlink=identity["links"],
+        st_size=identity["size"],
+        st_mtime_ns=identity["mtime_ns"],
+        st_ctime_ns=identity["ctime_ns"],
+    )
+    ops = Mock(spec=_RealOps)
+    ops.lstat.return_value = metadata
+    ops.read_bytes.return_value = b'{"reward":2}\n'
+    ops.artifact_hmac.return_value = "1" * 64
+    return {
+        "relative_path": "trial/verifier/reward.json",
+        "identity": identity,
+        "hmac_sha256": "0" * 64,
+        "raw_sha256": hashlib.sha256(observed).hexdigest(),
+    }, ops
+
+
+def test_end_artifact_checks_bytes_before_json_parsing(
+    observed_artifact: tuple[dict[str, object], Mock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A buffer that fails its END digest is refused before JSON or HMAC processing."""
+    artifact, ops = observed_artifact
+    parser = Mock(wraps=json.loads)
+    monkeypatch.setattr(evidence, "json", SimpleNamespace(loads=parser))
+    output = Path("output")
+
+    reason = _ObservationRotationCore(ops)._artifact_mutation_reason(  # noqa: SLF001
+        output, {"trial_name": "trial", "artifacts": [artifact]}, bytes(range(32))
+    )
+
+    assert reason == "artifact_hmac_mismatch"
+    ops.read_bytes.assert_called_once_with(output / "trial/verifier/reward.json")
+    parser.assert_not_called()
+    ops.artifact_hmac.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "raw_sha256",
+    [None, False, "0" * 63, "x" * 64],
+    ids=["missing", "type", "length", "hex"],
+)
+def test_end_artifact_requires_a_valid_raw_digest(
+    observed_artifact: tuple[dict[str, object], Mock], raw_sha256: object
+) -> None:
+    """Incomplete END records are refused before the artifact is opened."""
+    artifact, ops = observed_artifact
+    if raw_sha256 is None:
+        del artifact["raw_sha256"]
+    else:
+        artifact["raw_sha256"] = raw_sha256
+
+    reason = _ObservationRotationCore(ops)._artifact_mutation_reason(  # noqa: SLF001
+        Path("output"),
+        {"trial_name": "trial", "artifacts": [artifact]},
+        bytes(range(32)),
+    )
+
+    assert reason == "observation_failed"
+    ops.lstat.assert_not_called()
+    ops.read_bytes.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -207,6 +293,7 @@ def test_artifact_reader_contains_json_resource_failures(
                 "relative_path": "trial/verifier/reward-details.json",
                 "identity": identity,
                 "hmac_sha256": "0" * 64,
+                "raw_sha256": hashlib.sha256(payload).hexdigest(),
             }
         ],
     }
@@ -230,7 +317,7 @@ def test_reserved_artifact_hmac_uses_sanitized_payload(tmp_path: Path) -> None:
     payload = b'{"kept":1,"_ge_hidden":2}\n'
     artifact.write_bytes(payload)
     metadata = artifact.stat()
-    identity = {
+    identity: dict[object, object] = {
         "device": metadata.st_dev,
         "inode": metadata.st_ino,
         "mode": metadata.st_mode,
@@ -253,6 +340,7 @@ def test_reserved_artifact_hmac_uses_sanitized_payload(tmp_path: Path) -> None:
                 "relative_path": "trial/verifier/reward-details.json",
                 "identity": identity,
                 "hmac_sha256": raw_hmac,
+                "raw_sha256": hashlib.sha256(payload).hexdigest(),
             }
         ],
     }

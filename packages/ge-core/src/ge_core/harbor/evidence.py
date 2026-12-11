@@ -1061,6 +1061,7 @@ class _ObservationRotationCore:
         observation: dict[str, object],
         key: bytes,
     ) -> EvidenceInvalidReason | None:
+        """Verify END artifact bytes before authenticating sanitized JSON."""
         trial_name = observation.get("trial_name")
         artifacts = observation.get("artifacts")
         if (
@@ -1078,10 +1079,13 @@ class _ObservationRotationCore:
             relative = artifact.get("relative_path")
             identity = artifact.get("identity")
             expected_hmac = artifact.get("hmac_sha256")
+            expected_digest = artifact.get("raw_sha256")
             if (
                 not isinstance(relative, str)
                 or not isinstance(identity, dict)
                 or not isinstance(expected_hmac, str)
+                or not isinstance(expected_digest, str)
+                or re.fullmatch(r"[0-9a-f]{64}", expected_digest) is None
             ):
                 return "observation_failed"
             name = Path(relative).name
@@ -1146,9 +1150,6 @@ class _ObservationRotationCore:
                 return "artifact_identity_mismatch"
             if before.st_size > _MAX_ARTIFACT_BYTES:
                 return "artifact_hmac_mismatch"
-            # The sanitized HMAC deliberately ignores reserved content, but the
-            # complete END identity still makes every post-END same-inode write
-            # an HMAC-class mutation before attacker bytes reach the JSON reader.
             if _stat_identity(before) != expected_identity:
                 return "artifact_hmac_mismatch"
             try:
@@ -1159,6 +1160,9 @@ class _ObservationRotationCore:
             if (
                 _stat_identity(before) != _stat_identity(after)
                 or len(payload) != before.st_size
+                or not hmac.compare_digest(
+                    hashlib.sha256(payload).hexdigest(), expected_digest
+                )
             ):
                 return "artifact_hmac_mismatch"
             try:
