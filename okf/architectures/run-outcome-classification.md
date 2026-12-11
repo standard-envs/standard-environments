@@ -2234,8 +2234,10 @@ steps with missing details. Missing, malformed, truncated, or
 unattested evidence cannot establish no-answer status. Existing score reasons
 are preserved. Original reward rows and trial history remain unchanged; the
 completed-grade filter excludes a `no_answer` label only where the agent produced no output tokens. The existing host END-observation/HMAC or Batch phase digest inspector must
-revalidate the retained tree, and file identities are rechecked afterwards so
-changed bytes cannot supply the classification. A conditional JSONB update
+revalidate the retained tree. Afterwards each details file is reopened, and its stat
+identity and its bytes are compared with the first read, so changed bytes cannot supply the
+classification. The bytes are compared because on Linux a same-size rewrite within one
+kernel timer tick leaves size, mtime and ctime unchanged (STA-742). A conditional JSONB update
 adds only the score-reason key and skips payloads changed during evidence reads.
 That same update checks stored rewards: at least one scored zero, all dimensions
 represented by the details (plus Harbor's root `reward` aggregate alias), no

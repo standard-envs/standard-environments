@@ -4083,7 +4083,7 @@ def read_retained_reward_details(
         return _stored_reward_details(resolved, resolved.tree, validate)
     collected: dict[str, Any] = {}
     remaining = MAX_ARTIFACT_BYTES
-    identities: dict[tuple[str, ...], tuple[int, ...]] = {}
+    identities: dict[tuple[str, ...], tuple[tuple[int, ...], bytes]] = {}
 
     def identity(info: os.stat_result) -> tuple[int, ...]:
         return (
@@ -4106,6 +4106,7 @@ def read_retained_reward_details(
             os.close(descriptor)
 
     def read_detail(parent: int, prefix: str | None, *, optional: bool) -> None:
+        """Merge one reward-details document, keeping its identity and bytes."""
         nonlocal remaining
         try:
             with open_directory(parent, "verifier") as verifier:
@@ -4127,7 +4128,7 @@ def read_retained_reward_details(
         if payload is None:
             raise ValueError("reward details changed while reading")
         segments = ("steps", prefix, "verifier") if prefix else ("verifier",)
-        identities[segments] = identity(file_stat)
+        identities[segments] = (identity(file_stat), payload)
         remaining -= len(payload)
         document = json.loads(scrub(payload.decode("utf-8")))
         if not isinstance(document, dict):
@@ -4135,9 +4136,11 @@ def read_retained_reward_details(
         merge_reward_detail_document(collected, document, prefix)
 
     def finish(root: int) -> dict[str, Any] | None:
+        """Validate, then refuse if any file read changed: a same-size rewrite within
+        one Linux timer tick keeps its stat identity, so the bytes are compared too."""
         if validate is not None and not validate():
             return None
-        for segments, expected in identities.items():
+        for segments, (expected, payload) in identities.items():
             with ExitStack() as stack:
                 parent = root
                 for segment in segments:
@@ -4146,7 +4149,11 @@ def read_retained_reward_details(
                     "reward-details.json", _file_flags(), dir_fd=parent
                 )
                 try:
-                    if identity(os.fstat(descriptor)) != expected:
+                    current = os.fstat(descriptor)
+                    if (
+                        identity(current) != expected
+                        or _read_exact(descriptor, current) != payload
+                    ):
                         return None
                 finally:
                     os.close(descriptor)
