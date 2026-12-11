@@ -41,7 +41,9 @@ DEPLOYABLE = (
     "okf/research/gateway-smokes.json",
 )
 #: Paths Deploy's gateway job applies with Terraform (infra/litellm/gcp mounts them).
-GATEWAY = ("infra/litellm/",)
+GATEWAY_TREES = ("infra/litellm/",)
+#: What starts the gateway job: those paths and the file call_records.tf reads.
+GATEWAY = (*GATEWAY_TREES, "services/worker/src/ge_worker/call_record_retention.json")
 MIGRATION_RUNBOOK = "okf/runbooks/approved-database-migrations.md"
 BUILD_RUN_TITLE = re.compile(r"Build images ([0-9a-f]{40})")
 BUILD_ACTIVE_STATES = ("queued", "pending", "in_progress")
