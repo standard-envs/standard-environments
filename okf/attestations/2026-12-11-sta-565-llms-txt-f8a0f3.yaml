@@ -1,0 +1,21 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-565-llms-txt"
+  at: "2026-12-11T11:54:39.021185Z"
+  kind: reread
+  status: unknown
+  method: "Read the landing paragraph's robots.txt/sitemap/llms.txt sentence against landing/public/llms.txt, run_worker_first in landing/wrangler.jsonc (it names /, /benchmarks/, /api/* and /blog/drafts only) and a test build's dist/llms.txt. Did not re-read the rest of the note and did not fetch the live site."
+  details: "Added that /llms.txt is landing/public/llms.txt, a hand-written description of the product and its features, copied into the build as written (ADR-0033), and that all three files are static.\nRetraction: Retracts the earlier reread, whose method misquoted run_worker_first by leaving out /blog/drafts/*."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-565-llms-txt"
+  at: "2026-12-11T12:01:47.020518Z"
+  kind: reread
+  status: pass
+  method: "Read the landing paragraph's robots.txt/sitemap/llms.txt sentence against landing/public/llms.txt, run_worker_first in landing/wrangler.jsonc (it names /, /benchmarks/, /api/*, /blog/drafts and /blog/drafts/*, so not /llms.txt) and a test build's dist/llms.txt. Did not re-read the rest of the note and did not fetch the live site."
+  details: "Added that /llms.txt is landing/public/llms.txt, a hand-written description of the product and its features, copied into the build as written (ADR-0033), and that all three files are static."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-565-llms-txt"
+  at: "2026-12-11T12:05:19.231993Z"
+  kind: reread
+  status: pass
+  method: "Read the complete ADR against landing/public/llms.txt (H1, summary, H3 sections, H2 link lists; admin-only builder and Task QA at lines 90 and 123; no internal host or money terms by rg), run_worker_first at landing/wrangler.jsonc:10, the absent llms-full.txt, CLAUDE.md In-app docs rule 1, and a test build's dist/llms.txt (cmp identical). Did not fetch the live site."
+  details: "Corrected the Decision: the file does describe two admin-only tools, the benchmark builder and Task QA, each with its gating sentence."

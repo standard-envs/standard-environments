@@ -26,7 +26,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 ## In-app docs
 
-1. Every user-facing feature or enhancement adds or updates its section in the in-app guides (`services/api/src/ge_api/docs_seed/`) in the same PR, saying what it does and how to use it, and listing every check, rule or option it applies.
+1. Every user-facing feature or enhancement adds or updates its section in the in-app guides (`services/api/src/ge_api/docs_seed/`) in the same PR, saying what it does and how to use it, and listing every check, rule or option it applies, and updates `landing/public/llms.txt` when the change alters what that file says.
 
 ## Tests
 

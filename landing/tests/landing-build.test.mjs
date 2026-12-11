@@ -572,6 +572,11 @@ test("the sitemap robots.txt names is built, and is the index of the page sitema
   assert.match(readBuilt(site.out, "sitemap-0.xml"), /<loc>[^<]*\/terms\/<\/loc>/, "the page sitemap omits a public page");
 });
 
+/** Checks the hand-written llms.txt ships at the site root, headed by the site name as llmstxt.org asks. */
+test("llms.txt ships at the site root, headed by the site name", () => {
+  assert.ok((readBuilt(site.out, "llms.txt") ?? "").startsWith(`# ${workerVars().SITE_NAME}\n`), "llms.txt is missing or not headed by the site name");
+});
+
 /** Checks `_headers` makes the `_astro/` files immutable for a year and names no other path, that every file there carries a content hash, and that none is copied there from `public/`. */
 test("the built _headers makes only the content-hashed _astro files immutable", () => {
   const lines = (readBuilt(site.out, "_headers") ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
