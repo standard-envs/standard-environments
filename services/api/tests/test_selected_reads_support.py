@@ -13,12 +13,20 @@ import pytest
 import sqlalchemy as sa
 from custom_benchmarks_unit_support import Result
 from selected_reads_support import Reads, passes, selected_rows
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.evaluator import UnevaluatableError
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import Campaign, CampaignTask, CustomBenchmark
-from ge_api.db.tables.docs import DocPage, DocPublication, DocRevision
+from ge_api.db.tables.docs import (
+    DocComment,
+    DocPage,
+    DocProposal,
+    DocPublication,
+    DocRevision,
+)
+from ge_api.services.docs_collections import json_text_bytes
 
 GUIDE, OTHER = UUID(int=1), UUID(int=2)
 DRAFT, LIVE, LONE = UUID(int=11), UUID(int=12), UUID(int=13)
@@ -316,6 +324,248 @@ def test_rows_come_in_the_statements_order_and_window(
     assert selected_rows(statement.limit(0), STORED) == []
 
 
+def test_octet_length_and_json_text_bytes_match_postgresql_utf8_bytes() -> None:
+    """`octet_length`, `to_json(text)::text`, `coalesce` and summed terms match
+    PostgreSQL UTF-8 byte counts and strict NULL propagation."""
+    comment_id, proposal_id = uuid4(), uuid4()
+    text_with_escapes = 'Fred said "Hi."\n\t\r\b\f\\\x01/josé 😀'
+    comment = DocComment(
+        id=comment_id,
+        page_id=GUIDE,
+        revision_id=LIVE,
+        body=text_with_escapes,
+        original_text="",
+        quote=None,
+        block_id="intro",
+        author_id="u-1",
+        author_name=None,
+    )
+    proposal = DocProposal(
+        id=proposal_id,
+        kind="new_page",
+        blocks='[{"id":"a","text":"josé 😀"}]',
+        title="Café",
+        slug="cafe",
+        status="pending",
+        author_id="u-1",
+        author_name=None,
+        decision_note=None,
+        decided_by=None,
+        decided_by_name=None,
+    )
+
+    assert selected_rows(
+        sa.select(
+            sa.func.octet_length(DocComment.body),
+            sa.func.octet_length(DocComment.original_text),
+            sa.func.octet_length(DocComment.quote),
+            sa.func.to_json(DocComment.quote),
+            sa.cast(sa.func.to_json(DocComment.body), sa.Text),
+            sa.func.coalesce(sa.func.octet_length(DocComment.original_text), 4),
+            sa.func.coalesce(
+                sa.func.octet_length(
+                    sa.cast(sa.func.to_json(DocComment.quote), sa.Text)
+                ),
+                99,
+            ),
+            sa.func.coalesce(DocComment.quote, sa.null(), "fallback"),
+            sa.func.coalesce(DocComment.quote, DocComment.author_name),
+        ),
+        [comment],
+    ) == [
+        (
+            len(text_with_escapes.encode("utf-8")),
+            0,
+            None,
+            None,
+            r'"Fred said \"Hi.\"\n\t\r\b\f\\\u0001/josé 😀"',
+            0,
+            99,
+            "fallback",
+            None,
+        )
+    ]
+
+    expected_comment_bytes = (
+        1024
+        + len(b'""')
+        + 4
+        + len(r'"Fred said \"Hi.\"\n\t\r\b\f\\\u0001/josé 😀"'.encode())
+        + len(b'"intro"')
+        + len(b'"u-1"')
+        + 4
+    )
+    assert selected_rows(
+        sa.select(
+            DocComment.id,
+            json_text_bytes(
+                DocComment.original_text,
+                DocComment.quote,
+                DocComment.body,
+                DocComment.block_id,
+                DocComment.author_id,
+                DocComment.author_name,
+            ),
+        ),
+        [comment],
+    ) == [(comment_id, expected_comment_bytes)]
+
+    expected_proposal_bytes = (
+        len(proposal.blocks.encode("utf-8"))
+        + 1024
+        + len('"Café"'.encode())
+        + len(b'"cafe"')
+        + len(b'"new_page"')
+        + len(b'"pending"')
+        + len(b'"u-1"')
+        + 4 * 4
+    )
+    assert selected_rows(
+        sa.select(
+            DocProposal.id,
+            sa.func.octet_length(DocProposal.blocks)
+            + json_text_bytes(
+                DocProposal.title,
+                DocProposal.slug,
+                DocProposal.kind,
+                DocProposal.status,
+                DocProposal.author_id,
+                DocProposal.author_name,
+                DocProposal.decision_note,
+                DocProposal.decided_by,
+                DocProposal.decided_by_name,
+            ),
+        ),
+        [proposal],
+    ) == [(proposal_id, expected_proposal_bytes)]
+    assert selected_rows(
+        sa.select(
+            sa.literal(1) + sa.func.octet_length(DocComment.quote) + sa.literal(2)
+        ),
+        [comment],
+    ) == [(None,)]
+
+
+def test_correlated_exists_and_not_exists_follow_sql_three_valued_logic() -> None:
+    """Correlated single-table EXISTS and NOT EXISTS evaluate over stored rows,
+    always returning bool (never NULL), including empty tables and self-aliases."""
+    draft_exists = sa.exists().where(DocPage.revision_id == DocRevision.id)
+    assert selected_rows(
+        sa.select(DocRevision.id).where(draft_exists).order_by(DocRevision.id), STORED
+    ) == [(DRAFT,), (LONE,)]
+    assert selected_rows(sa.select(DocRevision.id).where(~draft_exists), STORED) == [
+        (LIVE,)
+    ]
+    assert selected_rows(
+        sa.select(DocRevision.id).where(sa.not_(draft_exists)), STORED
+    ) == [(LIVE,)]
+
+    for variant in (
+        sa.exists(sa.select(1).where(DocPage.revision_id == DocRevision.id)),
+        sa.exists(
+            sa.select(sa.literal(1)).where(DocPage.revision_id == DocRevision.id)
+        ),
+        sa.exists(sa.select(DocPage.id).where(DocPage.revision_id == DocRevision.id)),
+        sa.exists(sa.select(DocPage).where(DocPage.revision_id == DocRevision.id)),
+        draft_exists.correlate(DocRevision),
+        draft_exists.correlate_except(DocPage),
+    ):
+        assert selected_rows(
+            sa.select(DocRevision.id).where(variant).order_by(DocRevision.id), STORED
+        ) == [(DRAFT,), (LONE,)]
+
+    pub_exists = sa.exists().where(
+        DocPublication.revision_id == DocPage.published_revision_id
+    )
+    projected = selected_rows(
+        sa.select(DocPage.id, pub_exists).order_by(DocPage.id), STORED
+    )
+    assert projected == [(GUIDE, True), (OTHER, False)]
+    assert projected[1][1] is False
+    assert selected_rows(sa.select(DocPage.id).where(~pub_exists), STORED) == [(OTHER,)]
+    assert selected_rows(
+        sa.select(DocPage.id)
+        .where(
+            sa.or_(
+                DocPage.published_revision_id == LIVE,
+                sa.exists().where(DocRevision.id == DocPage.revision_id),
+            )
+        )
+        .order_by(DocPage.id),
+        STORED,
+    ) == [(GUIDE,), (OTHER,)]
+
+    revisions_only = [row for row in STORED if isinstance(row, DocRevision)]
+    pub_for_rev = sa.exists().where(DocPublication.revision_id == DocRevision.id)
+    assert (
+        selected_rows(sa.select(DocRevision.id).where(pub_for_rev), revisions_only)
+        == []
+    )
+    assert selected_rows(
+        sa.select(DocRevision.id).where(~pub_for_rev).order_by(DocRevision.id),
+        revisions_only,
+    ) == [(DRAFT,), (LIVE,), (LONE,)]
+
+    assert selected_rows(
+        sa.select(DocRevision.id)
+        .where(sa.or_(pub_for_rev, draft_exists))
+        .order_by(DocRevision.id),
+        STORED,
+    ) == [(DRAFT,), (LIVE,), (LONE,)]
+
+    sibling = aliased(DocRevision)
+    assert selected_rows(
+        sa.select(DocRevision.id)
+        .where(
+            sa.exists().where(
+                sibling.page_id == DocRevision.page_id, sibling.id != DocRevision.id
+            )
+        )
+        .order_by(DocRevision.id),
+        STORED,
+    ) == [(DRAFT,), (LIVE,)]
+
+    pub_comment = DocComment(
+        id=uuid4(),
+        page_id=GUIDE,
+        revision_id=LIVE,
+        body="published",
+        public=True,
+        author_id="u-1",
+    )
+    draft_comment = DocComment(
+        id=uuid4(),
+        page_id=GUIDE,
+        revision_id=DRAFT,
+        body="unpub",
+        public=True,
+        author_id="u-1",
+    )
+    listed = (
+        sa.select(DocComment, DocPage.published_revision_id)
+        .join(DocPage, DocPage.id == DocComment.page_id)
+        .where(
+            DocPage.published_revision_id.is_not(None),
+            DocComment.public.is_(True),
+            sa.exists().where(DocPublication.revision_id == DocComment.revision_id),
+        )
+    )
+    assert selected_rows(
+        sa.select(sa.func.count()).select_from(listed.subquery()),
+        [*STORED, pub_comment, draft_comment],
+    ) == [(1,)]
+
+
+def test_passes_refuses_exists() -> None:
+    """`passes` holds no stored table rows, so even a correlated EXISTS raises."""
+    statement = sa.select(DocRevision).where(
+        sa.exists().where(DocPage.revision_id == DocRevision.id)
+    )
+
+    with pytest.raises(UnevaluatableError):
+        passes(STORED[2], statement)
+
+
 @pytest.mark.parametrize("stored", [STORED, []], ids=["rows", "no rows"])
 @pytest.mark.parametrize(
     "statement",
@@ -329,9 +579,161 @@ def test_rows_come_in_the_statements_order_and_window(
         sa.select(DocRevision.page_id).group_by(DocRevision.page_id),
         sa.select(DocRevision.page_id).having(DocRevision.position == 2),
         sa.select(DocRevision).where(sa.func.upper(DocRevision.slug) == "OLD"),
+        sa.select(DocRevision).where(sa.exists().where(DocPage.id == GUIDE)),
         sa.select(DocRevision).where(
-            sa.exists().where(DocPage.revision_id == DocRevision.id)
+            sa.exists().where(DocPage.revision_id == DocRevision.id).correlate(None)
         ),
+        sa.select(DocRevision).where(
+            sa.exists().where(DocPage.revision_id == DocRevision.id).correlate(DocPage)
+        ),
+        sa.select(DocRevision).where(
+            sa.exists()
+            .where(DocPage.revision_id == DocRevision.id)
+            .correlate_except(DocRevision)
+        ),
+        sa.select(DocRevision).where(sa.exists(sa.select(DocPage.id))),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(DocRevision.id)
+                .select_from(DocPage)
+                .where(DocPage.id == GUIDE)
+            )
+        ),
+        sa.select(DocRevision).where(sa.exists().where(DocRevision.slug == "old")),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(1)
+                .select_from(DocPage)
+                .join(
+                    DocPublication,
+                    DocPublication.revision_id == DocPage.published_revision_id,
+                )
+                .where(DocPage.revision_id == DocRevision.id)
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists().where(
+                DocPage.revision_id == DocRevision.id,
+                DocPublication.revision_id == DocPage.published_revision_id,
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(sa.func.count()).where(DocPage.revision_id == DocRevision.id)
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(sa.func.max(DocPage.id)).where(
+                    DocPage.revision_id == DocRevision.id
+                )
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(sa.literal_column("count(*)")).where(
+                    DocPage.revision_id == DocRevision.id
+                )
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(1).distinct().where(DocPage.revision_id == DocRevision.id)
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(1)
+                .where(DocPage.revision_id == DocRevision.id)
+                .group_by(DocPage.id)
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(1)
+                .where(DocPage.revision_id == DocRevision.id)
+                .having(DocPage.id == GUIDE)
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(1).where(DocPage.revision_id == DocRevision.id).limit(1)
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(1).where(DocPage.revision_id == DocRevision.id).offset(1)
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(1).where(DocPage.revision_id == DocRevision.id).fetch(1)
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(1)
+                .where(DocPage.revision_id == DocRevision.id)
+                .order_by(DocPage.id)
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(1)
+                .where(DocPage.revision_id == DocRevision.id)
+                .add_cte(sa.select(DocPage.id).cte())
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists().where(
+                DocPage.revision_id == DocRevision.id,
+                sa.exists().where(
+                    DocPublication.revision_id == DocPage.published_revision_id
+                ),
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(1)
+                .select_from(DRAFTS.subquery())
+                .where(DRAFTS.subquery().c.page_id == DocRevision.page_id)
+            )
+        ),
+        sa.select(DocRevision).where(
+            sa.exists(
+                sa.select(DocPage.id)
+                .where(DocPage.revision_id == DocRevision.id)
+                .union(sa.select(DocPage.id))
+            )
+        ),
+        sa.select(sa.func.octet_length(DocRevision.position)),
+        sa.select(sa.func.octet_length(sa.func.to_json(DocRevision.slug))),
+        sa.select(DocRevision.id).where(
+            sa.func.octet_length(sa.column("code", sa.CHAR(4))) == 4
+        ),
+        sa.select(sa.cast(sa.func.to_json(DocRevision.position), sa.Text)),
+        sa.select(sa.cast(sa.func.to_json(DocPage.updated_at), sa.Text)),
+        sa.select(sa.cast(sa.func.to_json(DocPage.id), sa.Text)),
+        sa.select(DocRevision.id).where(
+            sa.cast(sa.func.to_json(sa.column("payload", postgresql.JSONB())), sa.Text)
+            == "{}"
+        ),
+        sa.select(sa.cast(DocRevision.position, sa.Text)),
+        sa.select(sa.cast(DocRevision.slug, sa.VARCHAR(2))),
+        sa.select(sa.cast(DocRevision.slug, sa.Integer)),
+        sa.select(sa.func.coalesce(DocRevision.slug, sa.func.upper(DocRevision.slug))),
+        sa.select(sa.func.coalesce(DocRevision.position, DocRevision.slug)),
+        sa.select(sa.func.coalesce(DocPage.updated_at, DocPage.updated_at)),
+        sa.select(sa.func.coalesce(DocPage.id, GUIDE)),
+        sa.select(sa.func.coalesce(DocComment.public, True)),
+        sa.select(sa.literal(1) + sa.literal(2) + DocRevision.slug),
+        sa.select(sa.literal(1) + sa.literal(2) + DocPage.updated_at),
+        sa.select(
+            sa.literal(1)
+            + sa.func.octet_length(DocRevision.slug)
+            + sa.func.to_json(DocRevision.slug)
+        ),
+        sa.select(sa.literal(1) + sa.literal(2) + sa.literal(1.5)),
         sa.select(DocRevision).where(
             sa.tuple_(DocRevision.parent_id, DocRevision.position).not_in([(GUIDE, 99)])
         ),
@@ -353,7 +755,48 @@ def test_rows_come_in_the_statements_order_and_window(
         "group by",
         "having",
         "unknown function",
-        "exists",
+        "uncorrelated exists",
+        "exists correlate none",
+        "exists correlate excluding outer",
+        "exists correlate_except outer",
+        "exists without where",
+        "exists without correlated where",
+        "exists without inner table",
+        "exists with join",
+        "exists with two inner tables",
+        "exists with count aggregate",
+        "exists with max aggregate",
+        "exists with literal_column aggregate",
+        "exists with distinct",
+        "exists with group by",
+        "exists with having",
+        "exists with limit",
+        "exists with offset",
+        "exists with fetch",
+        "exists with order by",
+        "exists with cte",
+        "exists with nested exists",
+        "exists over subquery",
+        "exists over compound union",
+        "octet_length on integer",
+        "octet_length on uncast to_json",
+        "octet_length on CHAR",
+        "to_json on integer",
+        "to_json on timestamp",
+        "to_json on uuid",
+        "to_json on jsonb",
+        "cast integer to text",
+        "cast text to bounded varchar",
+        "cast text to integer",
+        "coalesce with invalid trailing arg",
+        "coalesce mixed int and text",
+        "coalesce on datetime",
+        "coalesce on uuid",
+        "coalesce on bool",
+        "add clauselist with text",
+        "add clauselist with datetime",
+        "add clauselist with to_json",
+        "add clauselist with float",
         "tuple comparison",
         "count of a column",
         "another aggregate",
