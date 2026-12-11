@@ -209,6 +209,7 @@ class _FakeContainer:
         self.kwargs = kwargs
         self.status = "running"
         self.removed = False
+        self.removed_volumes: bool | None = None
         self.exec_calls: list[list[str]] = []
         self._networks: dict[str, dict[str, str]] = {}
         self._is_sidecar = is_sidecar
@@ -230,10 +231,11 @@ class _FakeContainer:
         self.exec_calls.append(list(cmd))
         return _FakeExecResult(0, b"ok\n", b"")
 
-    def remove(self, force: bool = False) -> None:
-        """Mark the container removed."""
+    def remove(self, force: bool = False, v: bool = False) -> None:
+        """Mark the container removed and record volume removal."""
         del force
         self.removed = True
+        self.removed_volumes = v
         self.status = "exited"
 
 
@@ -354,14 +356,17 @@ class _FakeDockerClient:
             return ctr
 
         def get(self, cid: str) -> _FakeContainer:
-            """Return a registered fake container or raise NotFound."""
-            if cid not in self._p.created_containers:
+            """Return a registered fake container by ID or name, or raise NotFound."""
+            if cid in self._p.created_containers:
+                return self._p.created_containers[cid]
+            for ctr in self._p.created_containers.values():
+                if ctr.name == cid:
+                    return ctr
 
-                class NotFound(Exception):
-                    """Fake container-not-found error."""
+            class NotFound(Exception):
+                """Fake container-not-found error."""
 
-                raise NotFound(cid)
-            return self._p.created_containers[cid]
+            raise NotFound(cid)
 
 
 def _make_client(
@@ -434,7 +439,11 @@ def test_hub_and_restricted_agent_topology_and_teardown(
     )
     assert "privileged" not in agent._container.kwargs
     assert "cap_add" not in agent._container.kwargs
-    assert "volumes" not in agent._container.kwargs
+    assert agent._container.kwargs["volumes"] == ["/run/multi-agent-harness"]
+    assert (
+        "/var/run/docker.sock:/var/run/docker.sock"
+        not in (agent._container.kwargs["volumes"])
+    )
     assert "devices" not in agent._container.kwargs
     assert "security_opt" not in agent._container.kwargs
     assert agent._container.kwargs["network_mode"] == f"container:{agent._owner.id}"
@@ -988,3 +997,106 @@ def test_wait_sidecar_ready_eof_does_not_call_blocking_reload(
     ):
         backend_mod._wait_sidecar_ready(_EofOwner(), timeout=0.5)
     assert reload_called is False
+
+
+def test_hub_secret_dir_gets_anonymous_volume_removed_on_destroy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every `ge-docker` box mounts `/run/multi-agent-harness` removed with `v=True`."""
+    client, _fake_docker, types_mod, backend_mod = _make_client(monkeypatch)
+    NetworkPolicy = types_mod.NetworkPolicy
+    SandboxConfig = types_mod.SandboxConfig
+
+    hub = client.create(SandboxConfig(network=NetworkPolicy("public")))
+    hub.expose_port(8080)
+    # Second hub created while first hub is still registered also gets the volume.
+    second_hub = client.create(SandboxConfig(network=NetworkPolicy("public")))
+    agent = client.create(
+        SandboxConfig(
+            network=NetworkPolicy("allowlist", domains=(hub._hub_hostname,)),
+            backend_options={"volumes": ["/:/host"]},
+        )
+    )
+
+    assert hub._container.kwargs["volumes"] == ["/run/multi-agent-harness"]
+    assert second_hub._container.kwargs["volumes"] == ["/run/multi-agent-harness"]
+    assert agent._container.kwargs["volumes"] == ["/run/multi-agent-harness"]
+
+    hub_ctr = hub._container
+    second_hub_ctr = second_hub._container
+    agent_ctr = agent._container
+    agent.destroy()
+    second_hub.destroy()
+
+    # Transient remove failure keeps `_container` so a retry deletes container + volume.
+    orig_remove = hub_ctr.remove
+    calls = 0
+
+    def _flaky_remove(force: bool = False, v: bool = False) -> None:
+        """Fail first removal with a transient error, succeed on retry."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("transient daemon 500")
+        orig_remove(force=force, v=v)
+
+    hub_ctr.remove = _flaky_remove
+    with pytest.raises(RuntimeError, match="transient daemon 500"):
+        hub.destroy()
+    assert hub._container is hub_ctr
+    assert hub_ctr.removed is False
+
+    hub.destroy()
+    assert hub._container is None
+    assert hub_ctr.removed is True
+    assert hub_ctr.removed_volumes is True
+    assert second_hub_ctr.removed is True
+    assert second_hub_ctr.removed_volumes is True
+    assert agent_ctr.removed_volumes is True
+
+    # Already-gone (`NotFound`) clears `_container` cleanly on destroy.
+    gone_hub = client.create(SandboxConfig(network=NetworkPolicy("public")))
+
+    class NotFound(Exception):
+        """Fake docker NotFound error."""
+
+    def _not_found_remove(**_kw: Any) -> None:
+        """Simulate an already-removed container."""
+        raise NotFound("gone")
+
+    gone_hub._container.remove = _not_found_remove
+    gone_hub.destroy()
+    assert gone_hub._container is None
+
+    # Partial cleanup after workload creation failure also removes volumes with v=True.
+    partial_ctr = _FakeContainer("p1", "ge-team-box-p1", {})
+    backend_mod._cleanup_partial(
+        container=partial_ctr, owner=None, egress_net=None, hub_link=None
+    )
+    assert partial_ctr.removed is True
+    assert partial_ctr.removed_volumes is True
+
+    # Box created before `containers.run` raises during start is removed by name.
+    orig_run = _fake_docker.containers.run
+
+    def _fail_after_create(**kw: Any) -> _FakeContainer:
+        """Create and register the box, then simulate a container.start() failure."""
+        ctr = orig_run(**kw)
+        if str(kw.get("name", "")).startswith("ge-team-box-"):
+            raise RuntimeError("simulated container start failure")
+        return ctr
+
+    _fake_docker.containers.run = _fail_after_create
+    from bespokelabs.sandbox.exceptions import SandboxCreationError
+
+    with pytest.raises(SandboxCreationError, match="simulated container start failure"):
+        client.create(SandboxConfig(network=NetworkPolicy("public")))
+    unstarted = [
+        c
+        for c in _fake_docker.created_containers.values()
+        if c.name.startswith("ge-team-box-")
+        and c not in (hub_ctr, second_hub_ctr, agent_ctr)
+    ]
+    assert len(unstarted) >= 1
+    assert unstarted[-1].removed is True
+    assert unstarted[-1].removed_volumes is True

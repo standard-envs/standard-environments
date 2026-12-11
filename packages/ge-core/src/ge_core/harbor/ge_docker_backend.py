@@ -41,6 +41,7 @@ _SIDECAR_READY_MARKER = "harbor-docker-egress-control-sidecar ready:"
 # default timeout (harbor/environments/docker/docker.py:1565, timeout_sec=60).
 _SIDECAR_READY_TIMEOUT_SEC: float = 60.0
 _HUB_PORT_TABLE = "ge_team_hub_port"
+_HUB_SECRET_DIR = "/run/multi-agent-harness"
 _DEFAULT_HUB_RUNTIME_TAR = "/opt/ge/hub-runtime.tar"
 _PRIVATE_DENY_CIDRS: tuple[str, ...] = (
     "0.0.0.0/8",
@@ -240,11 +241,16 @@ def _cleanup_partial(
     owner: Any,
     egress_net: Any,
     hub_link: _HubLink | None,
+    docker_client: Any = None,
+    box_name: str | None = None,
 ) -> None:
     """Best-effort teardown of partially created sandbox containers and networks."""
     if container is not None:
         with contextlib.suppress(Exception):
-            container.remove(force=True)
+            container.remove(force=True, v=True)
+    elif docker_client is not None and box_name:
+        with contextlib.suppress(Exception):
+            docker_client.containers.get(box_name).remove(force=True, v=True)
     if owner is not None:
         with contextlib.suppress(Exception):
             owner.remove(force=True)
@@ -442,6 +448,7 @@ class GeDockerClient(DockerClient):
         egress_gateway: str | None = None
         owner = None
         container = None
+        box_name: str | None = None
 
         try:
             if hub_target is not None:
@@ -545,7 +552,10 @@ class GeDockerClient(DockerClient):
                 for key, value in config.backend_options.items():
                     if key in _ALLOWED_BACKEND_OPTIONS:
                         create_kwargs[key] = value
+            # Separate volume excludes /run/multi-agent-harness from Harbor state/files.
+            create_kwargs["volumes"] = [_HUB_SECRET_DIR]
 
+            box_name = create_kwargs["name"]
             container = docker_client.containers.run(**create_kwargs)
             session._container = container
             session._sandbox = _ProviderStateProxy(container)
@@ -556,6 +566,8 @@ class GeDockerClient(DockerClient):
                 owner=owner,
                 egress_net=egress_net,
                 hub_link=hub_link,
+                docker_client=docker_client,
+                box_name=box_name,
             )
             if isinstance(exc, SandboxCreationError):
                 raise
@@ -637,6 +649,7 @@ class GeDockerSession(DockerSession):
     ) -> None:
         """Bind a workload container and its netns-owner sidecar resources."""
         super().__init__(container=container, timeout=timeout)
+        self._container: Any = container
         self._backend_client = client
         self._docker_client = docker_client
         self._owner = owner
@@ -848,7 +861,13 @@ class GeDockerSession(DockerSession):
         if self._exposed_port is not None:
             self._backend_client._unregister_hub(self._hub_hostname)
         try:
-            super().destroy()
+            if self._container is not None:
+                try:
+                    self._container.remove(force=True, v=True)
+                except Exception as exc:
+                    if exc.__class__.__name__ != "NotFound":
+                        raise
+                self._container = None
         finally:
             if self._owner is not None:
                 with contextlib.suppress(Exception):
