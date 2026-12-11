@@ -31,22 +31,17 @@ _RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 # PR #3857 (2026-12-11, Codex P2/OCR): bound concurrent /records & /sessions reads.
 MAX_GATEWAY_CALL_READS_PER_USER: Final = 2
-MAX_GATEWAY_CALL_READS_GLOBAL: Final = 4
 _READ_RETRY_AFTER: Final = "5"
 
 
 async def _gateway_call_read_slot(
     request: Request, principal: CurrentUser, settings: ApiConfig
 ) -> AsyncIterator[None]:
-    """Bound in-flight gateway-call reads per user and process before DB checkout."""
+    """Bound in-flight gateway-call reads per user and pool share before DB checkout."""
     capacity = settings.database_pool_size + settings.database_max_overflow
     unlimited = settings.database_pool_size == 0 or settings.database_max_overflow == -1
-    global_limit = (
-        MAX_GATEWAY_CALL_READS_GLOBAL
-        if unlimited
-        else min(MAX_GATEWAY_CALL_READS_GLOBAL, capacity - 1)
-    )
-    if global_limit < 1:
+    global_limit: int | None = None if unlimited else capacity // 2
+    if global_limit is not None and global_limit < 1:
         raise HTTPException(
             status_code=503,
             detail="gateway call reads unavailable; contact an administrator",
@@ -68,7 +63,7 @@ async def _gateway_call_read_slot(
             ),
             headers={"Retry-After": _READ_RETRY_AFTER},
         )
-    if sum(in_flight.values()) >= global_limit:
+    if global_limit is not None and sum(in_flight.values()) >= global_limit:
         raise HTTPException(
             status_code=429,
             detail="gateway call reads are busy; retry shortly",

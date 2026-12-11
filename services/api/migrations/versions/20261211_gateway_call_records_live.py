@@ -59,13 +59,14 @@ def upgrade() -> None:
     for name, event, referencing, owners_sql in _TRIGGERS:
         # bounded: DDL only; defines trigger function and touches no rows.
         op.execute(
-            f"CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
-            "PERFORM pg_notify('ge_live_changes', 'gateway_calls:' || changed.user_id) "
-            f"FROM (SELECT DISTINCT user_id FROM ({owners_sql}) AS u "
+            f"CREATE OR REPLACE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS "
+            "$$ BEGIN PERFORM pg_notify('ge_live_changes', 'gateway_calls:' || "
+            f"changed.user_id) FROM (SELECT DISTINCT user_id FROM ({owners_sql}) AS u "
             "WHERE user_id IS NOT NULL) AS changed; RETURN NULL; END; $$"
         )
-        # bounded: DDL only; creates statement trigger and touches no rows.
-        op.execute(
+        # bounded: DDL only; recreates statement trigger idempotently with no row scan.
+        op.execute(f"DROP TRIGGER IF EXISTS {name} ON gateway_call_records")
+        op.execute(  # bounded: DDL only
             f"CREATE TRIGGER {name} {event} ON gateway_call_records "
             f"REFERENCING {referencing} FOR EACH STATEMENT EXECUTE FUNCTION {name}()"
         )

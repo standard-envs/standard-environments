@@ -1055,8 +1055,8 @@ async def test_gateway_call_read_admission_bounds_records_and_sessions_before_db
     """Shared admission bounds per-user and global `/records` + `/sessions` reads."""
     app = FastAPI()
     app.include_router(routes.router)
-    # Pool capacity 4 -> global_limit = min(4, 4 - 1) = 3; per-user cap = 2.
-    settings = ApiSettings(database_pool_size=3, database_max_overflow=1)
+    # Pool capacity 6 -> global_limit = capacity // 2 = 3; per-user cap = 2.
+    settings = ApiSettings(database_pool_size=4, database_max_overflow=2)
     entered: dict[str, asyncio.Event] = {}
     release: dict[str, asyncio.Event] = {}
     session_checkouts: list[str] = []
