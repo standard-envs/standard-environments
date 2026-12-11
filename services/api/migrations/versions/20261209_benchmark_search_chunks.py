@@ -1,6 +1,6 @@
 """Store each current benchmark's word set for the Library's one search over Zero.
 
-Revision ID: c3f8a1d6b902. Revises: dc9fc99339b8.
+Revision ID: c3f8a1d6b902. Revises: b9a7d4e2c851.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c3f8a1d6b902"
-down_revision: str | Sequence[str] | None = "dc9fc99339b8"
+down_revision: str | Sequence[str] | None = "b9a7d4e2c851"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
