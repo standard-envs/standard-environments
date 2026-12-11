@@ -138,6 +138,21 @@ async def test_creating_a_fork_writes_its_provenance_but_no_import_state(
     assert _written(row, "state") is ReviewState.DRAFT
 
 
+@pytest.mark.asyncio
+async def test_a_fork_version_on_a_line_with_no_lineage_copies_no_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a fork's own line lends its provenance, never a plain line's."""
+    row = await _push(
+        monkeypatch,
+        _prior(BENCHMARK, None),
+        forked_from_digest=PARENT,
+        extend_line=True,
+    )
+    assert row.forked_from_digest == PARENT
+    assert row.provenance is None
+
+
 #: The lines a plain push meets that are not forks: none yet, or an imported one.
 _PLAIN_LINES = [
     pytest.param(None, id="first-version"),
