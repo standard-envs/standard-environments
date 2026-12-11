@@ -37,6 +37,7 @@ from ge_core.harbor.evidence import (
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, artifact_manifests
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import (
+    MAX_LAYER_MANIFEST_BYTES,
     LayerEntry,
     LayerManifestError,
     decode_layer_manifest,
@@ -161,9 +162,8 @@ def attested_handle_key(raw: str) -> tuple[object, ...] | None:
 
 #: Remote ingest (SN-U11): bytes kept across readers.
 INGEST_KEEP_BYTES = 64 * 1024 * 1024
-#: 2026-12-03 Codex review: decoding a 29 MB manifest whole held ~600 MiB on the
-#: shared worker (`two-vm-gcp-batch.md`), so phase manifests stay bounded at 32 MiB.
-MAX_PHASE_MANIFEST_BYTES = 32 * 1024 * 1024
+#: Shared 32 MiB layer-manifest bound (`layer_manifest.MAX_LAYER_MANIFEST_BYTES`).
+MAX_PHASE_MANIFEST_BYTES = MAX_LAYER_MANIFEST_BYTES
 
 
 @dataclass
