@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Cloud SQL Migrations on Release and on the Four-Hourly Tick"
-description: "Migrate the GE database for a published release whose commit's migrations, schema revision or Zero publication changed since the last applied run (or while no migration run has succeeded yet, or the newest one did not), or on an owner dispatch that makes the same decision; Deploy follows."
+description: "Migrate the GE database for a published release whose commit's migrations, schema revision or Zero publication changed since the last applied run (or while no migration run has succeeded yet, or the newest one did not), for the four-hourly tick, or on an owner dispatch that makes the same decision; Deploy follows."
 resource: ".github/workflows/migrate-database.yml"
 tags:
   - runbook

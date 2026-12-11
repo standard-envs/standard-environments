@@ -701,14 +701,53 @@ def test_deploy_follows_migrates_conclusion_without_reading_its_jobs() -> None:
 
 def test_deploy_admits_a_migrate_the_four_hourly_tick_started() -> None:
     """A tick carries no owner actor into Deploy; its commit already passed Migrate's
-    built, on-main preflight, and a pause still holds the deploy."""
+    built, on-main preflight. A pause after the tick's Migrate decided lets its Deploy
+    finish, as a release's does: the database is already at the newer head."""
     condition = _workflow()["jobs"]["pending"]["if"]
-    assert "github.actor_id == '130847618'" in condition
-    assert (
-        "(github.event_name == 'workflow_run' "
-        "&& github.event.workflow_run.event == 'schedule')" in condition
+    assert condition == (
+        "github.ref == 'refs/heads/main'"
+        " && (github.actor_id == '130847618'"
+        " || (github.event_name == 'workflow_run'"
+        " && github.event.workflow_run.event == 'schedule'))"
+        " && (github.event_name == 'workflow_dispatch'"
+        " || (github.event.workflow_run.conclusion == 'success'"
+        " && github.event.workflow_run.run_attempt == 1"
+        " && (github.event.workflow_run.event == 'workflow_run'"
+        " || github.event.workflow_run.event == 'schedule'"
+        " || vars.DEPLOY_PAUSED != 'true')))"
     )
-    assert "vars.DEPLOY_PAUSED != 'true'" in condition
+
+
+def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -> None:
+    """STA-582: GitHub opens an environment Deployment for every job that names one, what-
+    ever its steps decide, so a no-op tick must skip the jobs themselves."""
+    workflow = _workflow()
+    jobs = workflow["jobs"]
+    assert jobs["pending"]["outputs"]["noop"] == "${{ steps.check.outputs.noop }}"
+    check = {step.get("name"): step for step in jobs["pending"]["steps"]}[
+        "Decide whether anything deployable changed since the last production release"
+    ]
+    assert check["env"]["TICK"] == "${{ github.event.workflow_run.event == 'schedule' }}"
+    assert 'echo "noop=true" >> "$GITHUB_OUTPUT"' in check["run"]
+    assert '"$HEAD_SHA" = "$since"' in check["run"]
+    assert '[[ -z "$(infra/main-vm/last-release.sh terraform-failed)" ]]' in check["run"]
+    assert '[[ -z "$(infra/main-vm/last-release.sh gateway-failed)" ]]' in check["run"]
+    for name in ("gateway", "terraform"):
+        assert "needs.pending.outputs.noop != 'true'" in jobs[name]["if"], name
+    for name in ("build", "apply"):
+        assert "needs.pending.outputs.deploy == 'true'" in jobs[name]["if"], name
+
+
+def test_a_tick_skips_only_an_apply_that_succeeded_at_the_same_commit() -> None:
+    """STA-582: a failed Terraform attempt still runs, or a partial apply would wait for
+    a newer commit; a release re-applies its commit as before."""
+    mod = _load()
+    commit = "a" * 40
+
+    assert mod.superseded(commit, commit, tick=True) is True
+    assert mod.superseded(commit, commit, tick=True, failed=commit) is False
+    assert mod.superseded(commit, commit) is False
+    assert mod.superseded(commit, "", tick=True) is False
 
 
 def test_a_skip_says_why_and_a_release_names_its_paths(repo: Path) -> None:

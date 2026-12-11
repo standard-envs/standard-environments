@@ -271,7 +271,7 @@ every four hours from the scheduled `Migrate database` run, and at once when the
 publishes a GitHub release of a built `main` commit (ADR-0028): Release, then Migrate
 database, then Deploy. Build images' and Migrate's `pending` jobs check `github.actor_id`
 for a push, a release or a dispatch, so another actor's push or release starts nothing;
-a tick has no triggering actor and ships only a commit Build images admitted.
+a tick has no user who asked it to ship and ships only a commit Build images admitted.
 
 ## Database migrations
 

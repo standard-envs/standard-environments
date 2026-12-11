@@ -119,11 +119,13 @@ outage.
    while nothing the images carry changed since the last production ship. A tick that
    arrives while the tip's images are still building is refused and changes nothing; the
    next tick ships it once it is built. A tick whose tip already shipped finds no
-   migration pending and nothing deployable, and Deploy's terraform job reads the last
-   successful apply for that same commit (`terraform-sha` and `terraform-failed`) and
-   skips, so no job opens a Deployment; an apply that failed still retries. Migrate's and Deploy's `pending` jobs admit `schedule` without the actor
-   test: a tick has no triggering account, and its commit can only be one Build images
-   admitted, which needs the owner's push. Both still obey `DEPLOY_PAUSED`, and a
+   migration pending and nothing deployable; Deploy's `pending` job marks it a no-op and
+   every job that names an environment skips, since GitHub opens one as soon as such a job
+   starts, whatever its steps decide, so the tick opens no Deployment at all. A gateway or
+   Terraform attempt that failed still runs its job. Migrate's and Deploy's `pending` jobs
+   admit `schedule` without the actor test: a tick has no user who asked it to ship, and
+   its commit can only be one Build images admitted, which needs the owner's push. Both
+   still obey `DEPLOY_PAUSED`, and a
    dispatch still runs through it so Deploy stays paused. The migrator's trust policy
    admits the `schedule` event and exempts it from the actor test for the same reason.
    Release now, for the principal and the orchestrators during an outage, is
@@ -155,18 +157,19 @@ outage.
 - A release needs the owner's `gh` login, as the chain admits only actor `130847618`
   and a `workflow_run` carries the triggering actor; a release published by another
   account is skipped at Migrate's `pending` job.
-- A tick has no triggering account: Migrate's and Deploy's `pending` jobs admit the event
-  without the actor test, and the migrator's trust policy exempts it; the commit it ships
-  is one Build images admitted, which needs the owner's push. The
+- A tick has no user who asked it to ship: Migrate's and Deploy's `pending` jobs admit the
+  event without the actor test, and the migrator's trust policy exempts it; the commit it
+  ships is one Build images admitted, which needs the owner's push. The
   `infra/control-plane/dev` trust-policy change takes effect when a Deploy applies that
   root, so run Release now once after the merge that adds the tick: a tick that finds a
   migration pending before that fails at authentication, changes nothing, and the next
   tick (or that dispatch) ships it.
 - A tick on a tip whose images are still building is refused at Migrate's preflight and
   changes nothing; the next tick ships it once it is built. A tick with nothing new since
-  the last successful ship finds no migration pending and nothing deployable, and its
-  terraform job skips because the last successful apply already names the commit, so no
-  job opens a Deployment; a failed apply still retries.
+  the last successful ship finds no migration pending and nothing deployable, and Deploy's
+  `pending` job marks it a no-op, skipping every job that names an environment and so
+  opening no Deployment at all; a gateway or Terraform attempt that failed still runs its
+  job.
 - Only a commit whose tree has `release.yml` can be released, so the first release names
   a commit at or after the one that added it.
 - A release of an unbuilt or off-main commit is refused at Migrate's preflight and

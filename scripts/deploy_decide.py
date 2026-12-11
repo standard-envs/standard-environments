@@ -131,9 +131,15 @@ def superseded(
     paused: bool = False,
     built: str = "",
     released: str = "",
+    tick: bool = False,
+    failed: str = "",
 ) -> bool:
     """Whether the last release already contains this commit, or a pause (perhaps over a
-    rollback) holds it back and it carries no migration that must ship with it."""
+    rollback) holds it back and it carries no migration that must ship with it. A tick
+    that re-names a successful Terraform apply skips it, so an unchanged tip opens no
+    Deployment; a failed attempt (`failed`) still runs."""
+    if tick and commit and commit == last and not failed:
+        return True
     if paused and built and built == released:
         return True
     if not last or commit == last:
@@ -327,6 +333,10 @@ def main(argv: list[str] | None = None) -> int:
     stale.add_argument("--paused", action="store_true")
     stale.add_argument("--built-head", default="")
     stale.add_argument("--released-head", default="")
+    stale.add_argument(
+        "--tick", action="store_true", help="a four-hourly tick may skip a commit"
+    )
+    stale.add_argument("--failed", default="", help="the newest attempt that failed")
     build = commands.add_parser("build-admission", help="admit main or stop this run")
     build.add_argument("--head", required=True)
     build.add_argument("--repository", required=True)
@@ -385,6 +395,8 @@ def main(argv: list[str] | None = None) -> int:
                 paused=args.paused,
                 built=args.built_head,
                 released=args.released_head,
+                tick=args.tick,
+                failed=args.failed,
             )
             for last in args.last or [""]
         )

@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   pending:
-    # A tick obeys the pause and tests no actor: it has no triggering user, and its commit
+    # A tick obeys the pause and tests no actor: no user asked it to ship, and its commit
     # reaches it only through a Build images run, whose own admission needs the owner's push.
     # A dispatch is the owner migrating even while paused; a release's Migrate obeys the pause.
     if: >-

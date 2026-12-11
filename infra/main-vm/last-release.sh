@@ -169,13 +169,20 @@ if [[ "${mode}" == schema-sha ]]; then
   exit 0
 fi
 
-if [[ "${mode}" == gateway-failed ]]; then
-  # The newest gateway apply's commit when that attempt did not succeed, so Deploy retries it.
-  newest="$("$retry_network" gh api "repos/${repo}/deployments?environment=production&task=gateway-release&per_page=1" \
+# The newest attempt's commit for task $1 when that attempt did not succeed, so Deploy
+# retries it; empty with none, or with a success.
+newest_failed() {
+  local newest state
+  newest="$("$retry_network" gh api "repos/${repo}/deployments?environment=production&task=$1&per_page=1" \
     --jq '.[0] // empty | "\(.id):\(.sha)"')"
-  [[ -z "${newest}" ]] && exit 0
+  [[ -z "${newest}" ]] && return 0
   state="$(state_of "${newest%%:*}")"
   [[ "${state}" == success ]] || echo "${newest#*:}"
+}
+
+if [[ "${mode}" == gateway-failed ]]; then
+  # The newest gateway apply's commit when that attempt did not succeed, so Deploy retries it.
+  newest_failed gateway-release
   exit 0
 fi
 
@@ -190,11 +197,7 @@ fi
 if [[ "${mode}" == terraform-failed ]]; then
   # The newest Terraform apply's commit when that attempt did not succeed, so a tick
   # applies the roots again instead of skipping the commit as already applied (STA-582).
-  newest="$("$retry_network" gh api "repos/${repo}/deployments?environment=production&task=terraform-release&per_page=1" \
-    --jq '.[0] // empty | "\(.id):\(.sha)"')"
-  [[ -z "${newest}" ]] && exit 0
-  state="$(state_of "${newest%%:*}")"
-  [[ "${state}" == success ]] || echo "${newest#*:}"
+  newest_failed terraform-release
   exit 0
 fi
 

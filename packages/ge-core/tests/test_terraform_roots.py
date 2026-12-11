@@ -1199,12 +1199,14 @@ def _job() -> dict:
 
 def test_the_job_applies_merges_only_one_at_a_time_and_pauses_with_deploy() -> None:
     """The job runs one apply at a time, after build (a failed one applies nothing, a
-    skipped one still applies, ADR-0028), and pauses with Deploy."""
+    skipped one still applies, ADR-0028), pauses with Deploy, and skips a tick that has
+    nothing to ship, since merely starting would open an environment Deployment."""
     job = _job()
 
     assert job["needs"] == ["pending", "build"]
     assert job["if"] == (
         "!cancelled() && needs.pending.result == 'success'"
+        " && needs.pending.outputs.noop != 'true'"
         " && (needs.build.result == 'success' || needs.build.result == 'skipped')"
         " && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'"
     )
@@ -1286,12 +1288,9 @@ def test_an_older_merge_is_skipped_only_when_a_newer_apply_attempt_carries_it() 
     assert step["env"]["TICK"] == "${{ github.event.workflow_run.event == 'schedule' }}"
     assert 'last="$(infra/main-vm/last-release.sh terraform-sha)"' in order
     assert 'failed="$(infra/main-vm/last-release.sh terraform-failed)"' in order
-    assert (
-        'if [[ "${TICK}" == true && "$COMMIT" = "${last}" && -z "${failed}" ]]; then'
-        in order
-    )
+    assert '--commit "$COMMIT" --last "$last" --failed "$failed"' in order
+    assert '[[ "${TICK}" == true ]] && args+=(--tick)' in order
     assert "scripts/deploy_decide.py superseded" in order
-    assert '--commit "$COMMIT" --last "$last" >> "$GITHUB_ENV"' in order
     gated = [step for step in job["steps"] if "if" in step]
     assert "commits/main" not in WORKFLOW.read_text().split("  terraform:")[1]
     assert {step["if"] for step in gated} == {

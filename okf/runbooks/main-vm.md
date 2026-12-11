@@ -690,18 +690,18 @@ workflows) ends with Deploy finding nothing to release: the migrate job runs onl
 migration is pending, and Deploy's `apply` job only when something deployable changed, so
 neither opens its Deployment. A release or a dispatch runs only for actor `130847618`,
 because the triggering actor carries through each `workflow_run`: a release published from
-another account is skipped at Migrate's `pending`. A tick has no triggering actor and tests
-none; its commit can only be one Build images admitted, which needs the owner's push.
+another account is skipped at Migrate's `pending`. A tick has no user who asked it to ship
+and tests no actor; its commit can only be one Build images admitted, which needs the
+owner's push.
 
 Production ships on its own every four hours: the scheduled `Migrate database` run names
 `main`'s tip and ships what it has built since the last successful release. A tick that
 arrives while the tip's images are still building is refused by Migrate's preflight, so
 nothing migrates and Deploy never runs; the next tick ships it once it is built. A tick
-that re-names the last shipped commit opens no Deployment at all: the migrate job skips for
-want of a migration, Deploy's `apply` and `gateway` jobs for want of a change, and its
-`terraform` job because the last successful apply already names the commit (the
-`terraform-sha` and `terraform-failed` reads in "Skip a merge a newer Terraform apply
-already carries"); an apply that failed still retries. The
+that re-names the last shipped commit opens no Deployment at all: Deploy's `pending` job
+marks it a no-op and every job that names an environment skips, since GitHub opens one as
+soon as such a job starts, whatever its steps decide; a gateway or Terraform attempt that
+failed still runs its job. The
 GCP trust policy that lets a tick authenticate applies only from a Deploy, so run Release
 now once after the merge that adds the tick: a tick that finds a migration pending before
 that fails at authentication, changes nothing, and the next tick (or that dispatch) ships

@@ -1,35 +1,35 @@
 - note: "okf/runbooks/main-vm.md"
   by: "claude/sta-582-four-hourly-ship"
-  at: "2026-12-11T12:10:21.091012Z"
+  at: "2026-12-11T12:18:34.359041Z"
   kind: reread
   status: pass
-  method: "For the four-hourly ship (STA-582): read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the build/apply/gateway/terraform gates and the terraform skip), scripts/deploy_decide.py, infra/main-vm/last-release.sh (terraform-sha, terraform-failed), infra/control-plane/dev/github_migrations.tf and scripts/release_healer.py; the five focused test files pass (371 tests). The rest of these notes was not re-read."
-  details: "A four-hourly schedule ships main's built tip, a tick without news opens no Deployment, and the migrator's trust policy admits the schedule event."
+  method: "For the four-hourly ship (STA-582), after the local review fixes: read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the no-op gate on gateway and terraform, the build/apply gates and the terraform skip), the uncommitted diff of scripts/deploy_decide.py's superseded(tick, failed) and infra/main-vm/last-release.sh's newest_failed, and the tests that exercise them. The rest of these notes was not re-read."
+  details: "A four-hourly schedule ships main's built tip; a no-op tick skips every environment-naming job, so it opens no Deployment; the migrator's trust policy admits the schedule event without the actor test."
 - note: "okf/runbooks/approved-database-migrations.md"
   by: "claude/sta-582-four-hourly-ship"
-  at: "2026-12-11T12:10:21.091012Z"
+  at: "2026-12-11T12:18:34.359041Z"
   kind: reread
   status: pass
-  method: "For the four-hourly ship (STA-582): read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the build/apply/gateway/terraform gates and the terraform skip), scripts/deploy_decide.py, infra/main-vm/last-release.sh (terraform-sha, terraform-failed), infra/control-plane/dev/github_migrations.tf and scripts/release_healer.py; the five focused test files pass (371 tests). The rest of these notes was not re-read."
-  details: "A four-hourly schedule ships main's built tip, a tick without news opens no Deployment, and the migrator's trust policy admits the schedule event."
+  method: "For the four-hourly ship (STA-582), after the local review fixes: read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the no-op gate on gateway and terraform, the build/apply gates and the terraform skip), the uncommitted diff of scripts/deploy_decide.py's superseded(tick, failed) and infra/main-vm/last-release.sh's newest_failed, and the tests that exercise them. The rest of these notes was not re-read."
+  details: "A four-hourly schedule ships main's built tip; a no-op tick skips every environment-naming job, so it opens no Deployment; the migrator's trust policy admits the schedule event without the actor test."
 - note: "okf/runbooks/agent-and-review.md"
   by: "claude/sta-582-four-hourly-ship"
-  at: "2026-12-11T12:10:21.091012Z"
+  at: "2026-12-11T12:18:34.359041Z"
   kind: reread
   status: pass
-  method: "For the four-hourly ship (STA-582): read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the build/apply/gateway/terraform gates and the terraform skip), scripts/deploy_decide.py, infra/main-vm/last-release.sh (terraform-sha, terraform-failed), infra/control-plane/dev/github_migrations.tf and scripts/release_healer.py; the five focused test files pass (371 tests). The rest of these notes was not re-read."
-  details: "A four-hourly schedule ships main's built tip, a tick without news opens no Deployment, and the migrator's trust policy admits the schedule event."
+  method: "For the four-hourly ship (STA-582), after the local review fixes: read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the no-op gate on gateway and terraform, the build/apply gates and the terraform skip), the uncommitted diff of scripts/deploy_decide.py's superseded(tick, failed) and infra/main-vm/last-release.sh's newest_failed, and the tests that exercise them. The rest of these notes was not re-read."
+  details: "A four-hourly schedule ships main's built tip; a no-op tick skips every environment-naming job, so it opens no Deployment; the migrator's trust policy admits the schedule event without the actor test."
 - note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
   by: "claude/sta-582-four-hourly-ship"
-  at: "2026-12-11T12:10:21.091012Z"
+  at: "2026-12-11T12:18:34.359041Z"
   kind: reread
   status: pass
-  method: "For the four-hourly ship (STA-582): read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the build/apply/gateway/terraform gates and the terraform skip), scripts/deploy_decide.py, infra/main-vm/last-release.sh (terraform-sha, terraform-failed), infra/control-plane/dev/github_migrations.tf and scripts/release_healer.py; the five focused test files pass (371 tests). The rest of these notes was not re-read."
-  details: "A four-hourly schedule ships main's built tip, a tick without news opens no Deployment, and the migrator's trust policy admits the schedule event."
+  method: "For the four-hourly ship (STA-582), after the local review fixes: read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the no-op gate on gateway and terraform, the build/apply gates and the terraform skip), the uncommitted diff of scripts/deploy_decide.py's superseded(tick, failed) and infra/main-vm/last-release.sh's newest_failed, and the tests that exercise them. The rest of these notes was not re-read."
+  details: "A four-hourly schedule ships main's built tip; a no-op tick skips every environment-naming job, so it opens no Deployment; the migrator's trust policy admits the schedule event without the actor test."
 - note: "okf/adrs/adr-0011-main-vm-hosting.md"
   by: "claude/sta-582-four-hourly-ship"
-  at: "2026-12-11T12:10:21.091012Z"
+  at: "2026-12-11T12:18:34.359041Z"
   kind: reread
   status: pass
-  method: "For the four-hourly ship (STA-582): read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the build/apply/gateway/terraform gates and the terraform skip), scripts/deploy_decide.py, infra/main-vm/last-release.sh (terraform-sha, terraform-failed), infra/control-plane/dev/github_migrations.tf and scripts/release_healer.py; the five focused test files pass (371 tests). The rest of these notes was not re-read."
-  details: "A four-hourly schedule ships main's built tip, a tick without news opens no Deployment, and the migrator's trust policy admits the schedule event."
+  method: "For the four-hourly ship (STA-582), after the local review fixes: read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the no-op gate on gateway and terraform, the build/apply gates and the terraform skip), the uncommitted diff of scripts/deploy_decide.py's superseded(tick, failed) and infra/main-vm/last-release.sh's newest_failed, and the tests that exercise them. The rest of these notes was not re-read."
+  details: "A four-hourly schedule ships main's built tip; a no-op tick skips every environment-naming job, so it opens no Deployment; the migrator's trust policy admits the schedule event without the actor test."
