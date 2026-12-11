@@ -252,12 +252,22 @@ def render(row: dict, *, as_json: bool) -> str:
             "cache_write_tokens",
         )
     )
-    cost = row.get("cost_usd")
+    cost = _money(row.get("cost_usd"))
     return (
         f"{row['created_at']}  {status:<8} {prefix} {saved:<16} {session:<12} "
         f"{model:<24} {tokens:<16} {_latency(row):>8} "
         f"{'' if cost is None else f'{cost:.4f}'}"
     )
+
+
+def _money(value: Any) -> float | None:
+    """A cost as a number, or None when the row has none or a bad one."""
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def render_session(row: dict, *, as_json: bool) -> str:
@@ -266,7 +276,7 @@ def render_session(row: dict, *, as_json: bool) -> str:
         return json.dumps(row, separators=(",", ":"))
     prefix = row.get("se_key_prefix") or "-"
     session = row.get("session") or "-"
-    cost = row.get("cost_usd")
+    cost = _money(row.get("cost_usd"))
     return (
         f"{prefix} {session:<24} {row['call_count']:>5} calls  "
         f"{'' if cost is None else f'${cost:.4f}'}  "

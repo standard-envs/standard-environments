@@ -187,6 +187,27 @@ def test_a_bad_since_exits_2(login, monkeypatch) -> None:  # noqa: F811
     assert "Traceback" not in result.stderr + result.stdout
 
 
+def test_a_string_cost_renders() -> None:
+    """A cost the API sends as a string still prints, with no traceback."""
+    row = _record("c1", "2026-12-11T00:00:01Z", cost_usd="0.5")
+
+    line = _gateway_trace.render(row, as_json=False)
+    grouped = _gateway_trace.render_session(
+        {
+            "se_key_prefix": "0123456789ab",
+            "session": "sess-1",
+            "call_count": 1,
+            "cost_usd": "0.5",
+            "started_at": "2026-12-11T00:00:00Z",
+            "ended_at": "2026-12-11T00:05:00Z",
+        },
+        as_json=False,
+    )
+
+    assert "0.5000" in line
+    assert "$0.5000" in grouped
+
+
 def test_a_zero_limit_exits_2(login, monkeypatch) -> None:  # noqa: F811
     """`--limit 0` is refused before a request, for both pages of calls."""
     script = _Script([])
