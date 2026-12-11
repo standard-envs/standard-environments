@@ -25,7 +25,8 @@ a wheel and source distribution for each package, uploads the four files as one
 artifact, and publishes those files to TestPyPI. After approval, PyPI gets the
 same artifact. **Run workflow** in GitHub Actions builds and saves the artifact
 for inspection. A `cli-v*` tag push starts publication.
-GitHub keeps the active run for a ref and can replace a queued run for that ref.
+GitHub groups runs by event and ref. A newer run can replace a queued run in
+its group while the active run finishes.
 Each build uses a fresh uv cache on the runner and requires hashes for its
 build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
 

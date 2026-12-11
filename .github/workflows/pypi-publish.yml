@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pypi-publish-${{ github.ref }}
+  group: pypi-publish-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 # Review (PR 3885): Code rule 12 requires a dated incident for a custom job timeout.

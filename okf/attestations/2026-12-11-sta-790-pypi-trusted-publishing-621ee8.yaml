@@ -54,3 +54,17 @@
   status: pass
   method: "Read the release setup and install steps against GitHub tag ruleset documentation and the workflow. Exercised the documented local ancestry command with merged STA-789 and the unmerged PR head. No GitHub settings, release tags or index state changed."
   details: "Documents the maintainer-only CLI release tag ruleset and verifies the run commit before TestPyPI installation."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-790-pypi-trusted-publishing"
+  at: "2026-12-11T14:48:46.282528Z"
+  kind: reread
+  status: pass
+  method: "Read the release paragraphs against the event and ref group key in pypi-publish.yml and the GitHub dispatch and concurrency docs. The updated config regression failed on the ref-only key and passed on the event-and-ref key. Hosted concurrency was not exercised."
+  details: "Separates manual build and tag-push publish concurrency groups by event and ref."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-790-pypi-trusted-publishing"
+  at: "2026-12-11T14:48:46.282528Z"
+  kind: reread
+  status: pass
+  method: "Read the release paragraphs against the event and ref group key in pypi-publish.yml and the GitHub dispatch and concurrency docs. The updated config regression failed on the ref-only key and passed on the event-and-ref key. Hosted concurrency was not exercised."
+  details: "Separates manual build and tag-push publish concurrency groups by event and ref."

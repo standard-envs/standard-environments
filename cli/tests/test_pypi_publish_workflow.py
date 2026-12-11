@@ -16,10 +16,13 @@ def _workflow() -> dict:
     return yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
 
 
-def test_releases_on_the_same_ref_do_not_overlap() -> None:
-    """A new run waits for an active release of the same tag to finish."""
+def test_release_and_manual_runs_have_separate_queues() -> None:
+    """A tag push queues behind releases for its ref, separately from builds."""
     concurrency = _workflow()["concurrency"]
-    assert concurrency["group"] == "pypi-publish-${{ github.ref }}"
+    assert (
+        concurrency["group"]
+        == "pypi-publish-${{ github.event_name }}-${{ github.ref }}"
+    )
     assert concurrency["cancel-in-progress"] == "false"
 
 

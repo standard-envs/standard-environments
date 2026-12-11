@@ -209,8 +209,8 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   package versions. The workflow uses `uv build --no-sources` to build both
   packages once with a fresh uv cache. Both builds require hashes for Hatchling
   and its build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
-  GitHub serializes workflow runs for the same ref and lets the active run
-  finish. TestPyPI receives the artifact first.
+  GitHub serializes runs by event and ref, so manual builds queue separately
+  from tag pushes. TestPyPI receives the artifact first.
   Approval in the `pypi` environment releases that same artifact to PyPI.
   Manual dispatch builds only.
   Before registering the PyPI publishers or pushing the first CLI tag, the
