@@ -509,6 +509,33 @@ def test_a_full_tail_stays_out_of_the_next_wake(login, monkeypatch) -> None:  # 
     assert "cursor" not in overlap.url.params
 
 
+def test_a_newer_row_on_the_overlap_page_is_printed(login, monkeypatch) -> None:  # noqa: F811
+    """A call newer than the tail, returned by the overlap page, still prints."""
+    newest = _record("new", "2026-12-11T00:00:40Z")
+    arrived = _record("arrived", "2026-12-11T00:00:41Z")
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
+    script = _Script(
+        [
+            _sse(
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'
+                f'data: ["gateway_calls:{USER}"]\n\n'
+            ),
+            _page(newest, cursor="older"),
+            _page(newest, arrived),
+            _page(arrived),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters(tail=1))
+    lines = [next(found), next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert [line["call_id"] for line in lines] == ["new", "arrived"]
+
+
 def test_a_row_indexed_after_the_snapshot_is_printed(login, monkeypatch) -> None:  # noqa: F811
     """A call indexed after the snapshot prints, even with an earlier time."""
     newest = _record("new", "2026-12-11T00:00:40Z")

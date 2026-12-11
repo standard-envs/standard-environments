@@ -412,10 +412,12 @@ def _remember(
         created_after=_stamp(anchor - _OVERLAP),
     )
     skip = shown or set()
+    # A row newer than the anchor arrived after the tail page, so it still prints.
     for row in page["items"]:
-        if row["call_id"] in skip:
+        created = _instant(row["created_at"])
+        if row["call_id"] in skip or created > anchor:
             continue
-        window.seen[row["call_id"]] = _instant(row["created_at"])
+        window.seen[row["call_id"]] = created
 
 
 def _wake(
