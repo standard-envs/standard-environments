@@ -231,7 +231,7 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
 - `se trace` is listed on every install. Its commands load `_gateway_trace` only when run.
 - Every custom agent's source hash moved once more with STA-802, because `harbor/pin.py` is in
   every closure and gained `PinNotDeclared`. The closure's paths and its other files did not change.
-- A standalone `se` still cannot run a gate rung that carries judge credentials. When a
-  `--judge` selector or `--judge-env-file` gives the verifier channel anything, `se task validate`
-  and `se push --trust` launch `python -m ge_core.harbor_process`. Without `ge-core` that fails
-  with `No module named ge_core`. It is left out of STA-802 and followed up under STA-296.
+- Where `ge-core` is not installed, `se` cannot run a gate rung that carries judge credentials.
+  When a `--judge` selector or `--judge-env-file` gives the verifier channel anything,
+  `se task validate` and `se push --trust` launch `python -m ge_core.harbor_process`, which then
+  fails with `No module named ge_core`. It is left out of STA-802 and followed up under STA-296.

@@ -1,7 +1,7 @@
 """The validity gate, run from a contributor's laptop (SPEC 3.4, 8.4b).
 
 The same gate ticket 010 runs server-side, against a directory instead of a
-stored bundle. Everything that *decides* anything is imported from `ge-core` --
+stored bundle. Everything that *decides* anything is imported from `ge-cli-core` --
 `main_score`, `classify_exception`, `gate_passed`, `gate_outcome` -- so the two
 cannot drift: a task that passes here passes there, and a void is a void in both
 places. What lives here is only the part the server does not have, which is
@@ -263,7 +263,7 @@ def run_ladder(
     """Run nop, then oracle only if nop earned it. Returns both and the time.
 
     The climb condition is `ge_api.services.gate._should_climb`'s, written over
-    the same `RUNG_TARGETS` from `ge-core` rather than a local literal --
+    the same `RUNG_TARGETS` from `ge-cli-core` rather than a local literal --
     `ge-cli` cannot import `ge_api`, so single-sourcing the threshold is the
     only thing that keeps a laptop and the server from disagreeing about
     whether a nop was clean enough to spend money on.

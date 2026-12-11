@@ -239,6 +239,9 @@ def secure_gate_run(
 
     log_path = launch_dir / "harbor.log"
     exit_path = launch_dir / "exit-code"
+    # Review (local, STA-802) shown out of scope: where ge-core is not installed this
+    # supervisor is absent. The orchestrator kept moving it out of STA-802 (ADR-0030,
+    # Consequences; follow-up under STA-296), and Code rule 14 bars a new refusal here.
     command = [
         sys.executable,
         "-m",

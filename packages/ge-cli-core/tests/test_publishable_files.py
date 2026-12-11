@@ -144,3 +144,31 @@ def test_an_ignore_file_outside_the_task_is_refused_as_harbor_does(
     with pytest.raises(ValueError, match="must stay within the task") as ours:
         collect_publishable_files(task)
     assert type(ours.value) is type(harbor.value)
+
+
+def test_an_ignore_folder_is_refused_as_harbor_does(tmp_path: Path) -> None:
+    """A `.harborignore` that is a folder fails both selectors with one message."""
+    task = _write_tree(tmp_path / "task")
+    (task / "tests" / "nested" / ".harborignore").unlink()
+    (task / "tests" / "nested" / ".harborignore").mkdir()
+
+    with pytest.raises(ValueError, match="must be a regular file") as harbor:
+        Packager.collect_files(task)
+    with pytest.raises(ValueError, match="must be a regular file") as ours:
+        collect_publishable_files(task)
+    assert str(ours.value) == str(harbor.value)
+
+
+def test_a_content_path_that_is_a_file_fails_as_harbor_does(tmp_path: Path) -> None:
+    """`environment` as a regular file is a missing folder to both selectors."""
+    task = _write_tree(tmp_path / "task")
+    for path in sorted((task / "environment").rglob("*"), reverse=True):
+        path.rmdir() if path.is_dir() and not path.is_symlink() else path.unlink()
+    (task / "environment").rmdir()
+    (task / "environment").write_text("FROM python:3.13-slim\n")
+
+    with pytest.raises(FileNotFoundError) as harbor:
+        Packager.collect_files(task)
+    with pytest.raises(FileNotFoundError) as ours:
+        collect_publishable_files(task)
+    assert str(ours.value) == str(harbor.value)

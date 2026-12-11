@@ -217,3 +217,30 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named for web/src/lib/api-transport.ts, whose only change is the path in one comment naming where MAX_ARCHIVE lives (now ge_cli_core/harness_package.py). Searched each note for MAX_ARCHIVE and harness_package: no mention. Not re-read."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T10:02:40.190761Z"
+  kind: reread
+  status: pass
+  method: "Read the Moving this repo's pin test paragraph and its table against HARBOR_READERS in scripts/run_touched_tests.py: 18 rows, the same 18 files, and test_a_lock_change_runs_every_test_that_reads_installed_harbor passes with the new row; the new row's text read against test_publishable_files.py's six cases. The rest of the runbook was not re-read."
+  details: "HARBOR_READERS gains ge-cli-core's test_publishable_files.py, so a pin move runs the Harbor parity test; the count reads eighteen."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T10:02:42.355485Z"
+  kind: reread
+  status: pass
+  method: "Read the HARBOR_READERS sentence against the tuple in scripts/run_touched_tests.py (18 entries, the parity test added) and against test_prepush_scope.py's lock-change test. The rest of the runbook was not re-read."
+  details: "HARBOR_READERS names eighteen, with test_publishable_files.py since STA-802."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T10:02:44.579070Z"
+  kind: reread
+  status: pass
+  method: "Re-read the STA-802 slice and Consequences after the local review: the credentialed-gate sentence against _harbor.secure_gate_run (python -m ge_core.harbor_process when the verifier channel is non-empty) and the review note beside it, PinNotDeclared's docstring and main._check_harbor_version's comment, and the parity test now being a HARBOR_READERS row."
+  details: "Condition wording for the credentialed-gate gap."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-802-ge-cli-core-cutover"
+  at: "2026-12-11T10:02:46.781351Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for docs_seed/cli.json, whose Set up paragraph now also says se task init needs the supported Harbor release in se's own Python environment where no checkout pin is installed. Searched the note for se doctor and Set up: the words its test reads (checkout, clone, uv sync, uv run se doctor) are all still present. Not otherwise re-read."

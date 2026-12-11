@@ -1631,7 +1631,7 @@ def _check_harbor_version() -> Finding:
         declared = harbor_pin()
         pin = pinned_harbor_version()
     except PinNotDeclared:
-        # A standalone `se` has no ge-core pin, so it checks the supported release.
+        # Where ge-core is not installed there is no pin; check the supported release.
         standalone, pin = True, HARBOR_PINNED_VERSION
         declared = HarborPin.parse(f"harbor=={pin}")
     except PinUnreadable as exc:

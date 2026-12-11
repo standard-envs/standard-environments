@@ -98,8 +98,8 @@ class PinUnreadable(RuntimeError):
 
 
 class PinNotDeclared(PinUnreadable):
-    """`ge-core`, the distribution that declares the pin, is not installed (a standalone
-    `se`); `se doctor` then checks against `HARBOR_PINNED_VERSION`."""
+    """`ge-core`, the distribution that declares the pin, is not installed; `se doctor`
+    then checks the `harbor` on PATH against `HARBOR_PINNED_VERSION`."""
 
 
 @dataclass(frozen=True)
