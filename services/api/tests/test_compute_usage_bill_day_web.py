@@ -1,8 +1,10 @@
-"""The browser mirrors compute usage constants from the API and bill day calendar."""
+"""The browser mirrors compute usage and charge constants from the API and the
+bill day calendar."""
 
 import re
 from pathlib import Path
 
+from ge_api.routers.charges import PAGE_SIZE as CHARGE_RUNS_PAGE_SIZE
 from ge_api.routers.compute_usage import PAGE_SIZE
 from ge_core.metering.usage import BILL_DAY
 
@@ -30,3 +32,13 @@ def test_the_browser_uses_the_api_attempts_page_size():
     )
     assert size
     assert int(size[1]) == PAGE_SIZE
+
+
+def test_the_browser_uses_the_api_charge_runs_page_size():
+    """Zero charge run pages must slice by the same size as REST `PAGE_SIZE`."""
+    client = Path(__file__).resolve().parents[3] / "web/src/data/charges-client.ts"
+    size = re.search(
+        r"^export const CHARGE_PAGE_SIZE = (\d+);$", client.read_text(), re.M
+    )
+    assert size
+    assert int(size[1]) == CHARGE_RUNS_PAGE_SIZE

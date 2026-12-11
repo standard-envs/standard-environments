@@ -601,7 +601,8 @@ def test_compute_usage_guide_names_what_the_page_shows():
         "Attempts",
     }
     assert set(lines) == {
-        "Charged to people", "Platform", "Always-on", "Unattributed",
+        "Cost allocated to people", "Total charged", "Platform", "Always-on",
+        "Unattributed",
         "Credits", "Carried in", "Cent rounding", "Gap on billed",
     }  # fmt: skip
     assert set(states) == {

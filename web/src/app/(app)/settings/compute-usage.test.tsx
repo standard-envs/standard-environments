@@ -402,7 +402,7 @@ describe("ComputeUsage", () => {
     );
 
     const features = await screen.findByRole("table", { name: "Features" });
-    expect(await within(features).findByRole("button", { name: "harbor_run" })).toBeInTheDocument();
+    expect(await within(features).findByRole("button", { name: "Harbor run" })).toBeInTheDocument();
     const attempts = await screen.findByRole("table", { name: "Attempts" });
     const row = (await within(attempts).findByText("ge-a-agent")).closest("tr")!;
     expect(within(row).getByText(/completed · user pays/)).toBeInTheDocument();
@@ -445,6 +445,7 @@ describe("ComputeUsage", () => {
       }),
     );
     mount();
+    expect(await screen.findByText("Harbor run")).toBeInTheDocument();
 
     await userEvent.click(await screen.findByRole("button", { name: /^Lab/ }));
     expect(url.search.toString()).toBe("section=compute-usage&month=2026-09&organization=org-lab");
@@ -490,7 +491,7 @@ describe("ComputeUsage", () => {
     );
     mount();
 
-    for (const name of [/^Lab/, /^Amy/, "harbor_run"]) {
+    for (const name of [/^Lab/, /^Amy/, "Harbor run"]) {
       expect(await screen.findByRole("button", { name })).toHaveClass("text-accent");
     }
   });
@@ -846,4 +847,24 @@ it.each(markCases("settings-compute-usage"))("sends $marks page_load with $state
   await MARK_STATES[state]!();
   if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);
+});
+
+it("shows actual charges separately from costs at markup, including unknown older attempts", async () => {
+  url.search = new URLSearchParams("section=compute-usage&user=user_amy");
+  serve(base({
+    "GET /months/2026-09/users": () => response([
+      { ...totals(400, 380, 410, { charged_cents: 573 }), user_id: "user_amy" },
+      { ...totals(100, 100, 100), user_id: "user_ben" },
+    ]),
+    "GET /months/2026-09/users/user_amy/features": () => response([]),
+    "GET /months/2026-09/users/user_amy/attempts": () => response({ attempts: [attempt("charged-attempt", { charge_cents: 0 }), attempt("legacy-attempt")], page: 1, page_size: 50, total: 2, sort: "started" }),
+  }));
+  mount();
+  const amy = (await screen.findByRole("button", { name: /^Amy/ })).closest("tr")!;
+  expect(within(amy).getByText("$5.73")).toBeInTheDocument();
+  expect(within(amy).getByText("$8.00", { exact: false })).toBeInTheDocument();
+  const charged = (await screen.findByText("charged-attempt")).closest("tr")!;
+  const legacy = (await screen.findByText("legacy-attempt")).closest("tr")!;
+  expect(charged.lastElementChild).toHaveTextContent("$0.00");
+  expect(legacy.lastElementChild).toHaveTextContent("—");
 });

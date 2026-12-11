@@ -7,12 +7,13 @@ import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
 import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
-import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs } from "../../../services/zero/src/queries";
+import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs, type ChargeRunsArgs } from "../../../services/zero/src/queries";
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
 import type { BoardPart } from "@/data/analyze-board";
 import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
 import type { CampaignTask } from "@/data/campaigns-client";
 import type { RepoSnapshot } from "@/data/repo-sources-client";
+import type { ChargeTotal, ChargeRun } from "@/data/charges-client";
 import type { StoredAttemptDocument, StoredMarkup, StoredMonthIndexEntry, StoredUsageMonth } from "@/data/compute-usage-stored";
 import type { DatasetPipelineDefinition, DatasetPipelineRun, DatasetPipelinePage, PipelinePageRequest } from "@/data/dataset-pipeline-client";
 import type { RunReadiness } from "@/data/dataset-client";
@@ -701,6 +702,29 @@ export function useZeroComputeUsageAttempts(
   return useZeroRows(args ? JSON.stringify(args) : undefined, openUsageAttempts, pickUsageAttempt, enabled, {
     emptyIsAnswer: true,
     read: "computeUsage.attempts",
+  });
+}
+
+/** Own charge totals, live. */
+const openMineCharges = (zero: Zero<Schema>) => zero.materialize(queries.charges.mine({}), { ttl: 60 }) as FileView;
+/** One shared organization's owner-only totals. */
+const openOrganizationCharges = (zero: Zero<Schema>, organizationId: string) => zero.materialize(queries.charges.organization({ organizationId }), { ttl: 60 }) as FileView;
+/** Pass through the charge-only total row. */
+const pickChargeTotal = (row: ChargeTotal) => row;
+/** Totals for the account or the selected organization; an empty result is an answer. */
+export function useZeroChargeTotals(organizationId: string | undefined, enabled: boolean) {
+  return useZeroRows(organizationId ?? "mine", organizationId ? openOrganizationCharges : openMineCharges, pickChargeTotal, enabled, {
+    emptyIsAnswer: true, fallbackOnDisconnect: true, read: organizationId ? "charges.organization" : "charges.mine",
+  });
+}
+/** A window of the selected month's newest runs. */
+const openChargeRuns = (zero: Zero<Schema>, key: string) => zero.materialize(queries.charges.runs(JSON.parse(key) as ChargeRunsArgs), { ttl: 60 }) as FileView;
+/** Pass through the charge-only run row. */
+const pickChargeRun = (row: ChargeRun) => row;
+/** The live window, keyed by all query arguments. */
+export function useZeroChargeRuns(args: ChargeRunsArgs | undefined, enabled: boolean) {
+  return useZeroRows(args ? JSON.stringify(args) : undefined, openChargeRuns, pickChargeRun, enabled, {
+    emptyIsAnswer: true, fallbackOnDisconnect: true, read: "charges.runs",
   });
 }
 

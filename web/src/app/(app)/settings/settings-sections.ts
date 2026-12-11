@@ -8,6 +8,7 @@ export const SETTINGS_SECTIONS = [
   { id: "api-keys", label: "API keys", audience: "all" },
   { id: "repositories", label: "Repositories", audience: "all" },
   { id: "organizations", label: "Organizations", audience: "all" },
+  { id: "charges", label: "Charges", audience: "all" },
   { id: "task-orgs", label: "Task orgs", audience: "write" },
   { id: "dataset-imports", label: "Dataset imports", audience: "admin" },
   { id: "failed-runs", label: "Failed runs", audience: "admin" },

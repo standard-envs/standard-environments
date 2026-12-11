@@ -39,6 +39,7 @@ import {
 } from "@/data/compute-usage-hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { UsageClockProvider } from "@/data/usage-clock";
+import { computeFeatureLabel } from "@/lib/compute-feature-label";
 
 const KINDS = ["estimate", "billed", "allocated"] as const;
 
@@ -231,13 +232,15 @@ function Lines({ books, closed, ended }: { books: UsageMonth; closed: boolean; e
     >
       <div className="surface-card text-[12px]">
         <dl className="grid grid-cols-2 divide-border border-b border-border sm:grid-cols-4 sm:divide-x">
-          <Figure label="Charged to people" micros={books.userMicros} />
+          <Figure label="Cost allocated to people" micros={books.userMicros} />
           <Figure label="Platform" micros={books.platformMicros} />
           <Figure label="Always-on" micros={books.alwaysOnMicros} />
           <Figure label="Gap on billed" micros={books.gap.billed} />
         </dl>
         <div className="grid gap-4 p-4 md:grid-cols-2">
           <dl className="grid grid-cols-[1fr_max-content] gap-x-6 gap-y-1">
+            <dt className="text-muted">Total charged</dt>
+            <dd className="text-right"><ChargedAmount cents={books.totals.chargedCents} /></dd>
             <dt className="text-muted">Unattributed</dt>
             <dd className="text-right"><Money micros={books.unattributedMicros} /></dd>
             <dt className="text-muted">Credits</dt>
@@ -392,6 +395,12 @@ function Missing({ totals }: { totals: UsageTotals }) {
   return parts.length ? <span className="text-[10.5px] text-warn">{parts.join(" · ")}</span> : null;
 }
 
+/** The actual charge from the books; a missing value stays unknown. */
+function ChargedAmount({ cents }: { cents?: number | null }) {
+  // Review finding declined: `== null` is the idiom across `web/src` and no `eqeqeq` rule bars it.
+  return <span className="font-mono tabular-nums">{cents == null ? "—" : formatCents(cents)}</span>;
+}
+
 /** The header for a totals table whose first column is *first*. */
 function TotalsHead({ first }: { first: string }) {
   return (
@@ -404,6 +413,7 @@ function TotalsHead({ first }: { first: string }) {
             {kind} · at markup
           </th>
         ))}
+        <th className="px-3 py-2 text-right font-medium">Charged</th>
       </tr>
     </thead>
   );
@@ -424,6 +434,7 @@ function TotalsCells({ totals }: { totals: UsageTotals }) {
           {kind === "allocated" ? <GpuLine cents={totals.gpuAllocatedCents} /> : null}
         </td>
       ))}
+      <td className="px-3 py-2 text-right"><ChargedAmount cents={totals.chargedCents} /></td>
     </>
   );
 }
@@ -631,7 +642,7 @@ function UserMonth({ month, userId }: { month: string; userId: string }) {
         <span className="inline-flex flex-wrap items-center gap-1.5">
           <Who userId={userId} names={names} />
           <span className="font-normal text-muted">in {month}</span>
-          {drill.feature ? <Chip tone="accent">{drill.feature}</Chip> : null}
+          {drill.feature ? <Chip tone="accent">{computeFeatureLabel(drill.feature)}</Chip> : null}
         </span>
       }
       aside={
@@ -660,7 +671,7 @@ function UserMonth({ month, userId }: { month: string; userId: string }) {
                     className="text-accent hover:underline"
                     onClick={() => drill.go({ feature: feature.feature, page: null })}
                   >
-                    {feature.feature}
+                    {computeFeatureLabel(feature.feature)}
                   </button>
                 </td>
                 <TotalsCells totals={feature} />
@@ -709,6 +720,7 @@ function Attempts({ month, userId }: { month: string; userId: string }) {
             {KINDS.map((kind) => (
               <th key={kind} className="px-3 py-2 text-right font-medium">{kind}</th>
             ))}
+            <th className="px-3 py-2 text-right font-medium">Charged</th>
           </tr>
         </thead>
         <tbody>
@@ -733,6 +745,7 @@ function Attempts({ month, userId }: { month: string; userId: string }) {
                   {kind !== "estimate" ? <PartsLine parts={attempt.parts} kind={`${kind}Cents`} /> : null}
                 </td>
               ))}
+              <td className="px-3 py-2 text-right"><ChargedAmount cents={attempt.chargeCents} /></td>
             </tr>
           ))}
         </tbody>

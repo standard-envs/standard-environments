@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { usageAttempts, usageFeature } from "./compute-usage-client";
 
 import {
   attemptsTotal,
@@ -56,6 +57,9 @@ it("maps stored user features and total counts with half-up markup or null marku
     { feature: "harbor_run", estimate_at_markup_cents: 23, billed_at_markup_cents: -23, allocated_at_markup_cents: 0 },
     { feature: "trial_eval", estimate_at_markup_cents: 2 },
   ]);
+  expect(usageFeature(storedFeaturesWire(doc, "alice", markup)[0]).chargedCents).toBeUndefined();
+  const updated = { ...doc, user_features: { alice: [{ feature: "harbor_run", ...totals, charged_cents: 17 }] } };
+  expect(usageFeature(storedFeaturesWire(updated, "alice", markup)[0])).toMatchObject({ chargedCents: 17, estimate: { atMarkupCents: 23 } });
   expect(storedFeaturesWire(doc, "alice", null)[0]).toMatchObject({
     estimate_at_markup_cents: null, billed_at_markup_cents: null, allocated_at_markup_cents: null,
   });
@@ -102,6 +106,9 @@ it("prices stored attempt documents with half-up markup and preserves null cents
     billed: { cents: -1, at_markup_cents: -2, state: "value" },
     allocated: { cents: null, at_markup_cents: null, state: "pending_export" },
   });
+  expect(usageAttempts(priced).attempts[0].chargeCents).toBeUndefined();
+  const charged = storedAttemptsWire([{ document: { ...doc, charge_cents: 0 } }], { page: 1, pageSize: 50, total: 1, sort: "started" }, markup);
+  expect(usageAttempts(charged).attempts[0]).toMatchObject({ chargeCents: 0, estimate: { atMarkupCents: 23 } });
   const unpriced = storedAttemptsWire([{ document: doc }], { page: 1, pageSize: 50, total: 1, sort: "started" }, null);
   expect(unpriced.attempts[0]).toMatchObject({
     estimate: { cents: 15, at_markup_cents: null, state: "value" },
