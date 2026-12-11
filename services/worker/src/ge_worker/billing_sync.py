@@ -23,7 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import ComputeBillLine, ComputeMonthClose, ComputePrice
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.cost_classes import COST_CLASS_VERSION, BillLineFacts, classify
-from ge_core.metering.pricing import learned_price, prices_sku, same_price
+from ge_core.metering.pricing import (
+    ADDRESS_PART,
+    GLOBAL_REGION,
+    learned_price,
+    part_of,
+    prices_sku,
+    same_price,
+)
 from ge_core.metering.usage import IMPORT_LOCK, PriceSource, next_month
 
 logger = logging.getLogger(__name__)
@@ -173,13 +180,23 @@ async def _refresh_prices(
     """Insert a dated price row for each SKU whose learned unit price moved (KTD6),
     one learned price per usage date, oldest first."""
     totals: dict[tuple[str, str, str | None, str, date], tuple[Decimal, Decimal]] = {}
+    sku_ids: dict[tuple[str, str, str | None, str, date], str] = {}
     for row in rows:
         sku, micros, used = row["sku"], row["cost_micros"], row["usage_amount"]
         if micros <= 0 or used <= 0 or not prices_sku(sku):
             continue  # free, rounded away, or a SKU no estimate prices
-        key = (sku, row["sku_id"], row["region"], row["usage_unit"], row["usage_date"])
+        # An address is priced under `global` whatever region the export names,
+        # so one day's lines learn one price under one sku id.
+        address = part_of(sku) == ADDRESS_PART
+        region = GLOBAL_REGION if address else row["region"]
+        day = row["usage_date"]
+        key = (sku, "" if address else row["sku_id"], region, row["usage_unit"], day)
         cost, amount = totals.get(key, (Decimal(0), Decimal(0)))
         totals[key] = (cost + Decimal(micros) / 1_000_000, amount + used)
+        # The smallest sku id, so the stored one does not follow the export's order.
+        held_id = sku_ids.get(key)
+        if held_id is None or row["sku_id"] < held_id:
+            sku_ids[key] = row["sku_id"]
     for (sku, sku_id, region, unit, day), (cost, amount) in sorted(
         totals.items(), key=lambda item: item[0][4]
     ):
@@ -207,7 +224,7 @@ async def _refresh_prices(
             ComputePrice(
                 source=PriceSource.BILL_EXPORT,
                 sku=sku,
-                sku_id=sku_id,
+                sku_id=sku_ids[(sku, sku_id, region, unit, day)],
                 region=region,
                 unit=unit,
                 unit_price=price,
