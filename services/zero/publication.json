@@ -635,6 +635,14 @@
       ]
     },
     {
+      "table": "gateway_call_deletions",
+      "columns": [
+        "generation",
+        "pending",
+        "user_id"
+      ]
+    },
+    {
       "table": "github_installation_grants",
       "columns": [
         "account_login",

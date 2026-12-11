@@ -1,25 +1,32 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   type ApiKey,
+  type GatewayCallDeletionStatus,
   createApiKey,
   fetchApiKeys,
   fetchRecordGatewayCalls,
+  fetchGatewayCallDeletion,
+  requestGatewayCallDeletion,
   revokeApiKey,
   saveRecordGatewayCalls,
 } from "./api-keys-client";
 
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { isQueryAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { addPendingWrite, applyPending, nextWriteSequence, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
-import { useZeroApiKeys, useZeroKeyPrefix, useZeroViewerProfile, type ZeroApiKey, type ZeroViewerProfile } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroApiKeys, useZeroGatewayCallDeletion, useZeroKeyPrefix, useZeroReadRevokedAt, useZeroViewerProfile, type ZeroApiKey, type ZeroViewerProfile } from "@/lib/zero-reads";
 
 export const apiKeyKeys = {
   own: (userId: string) => ["api-keys", userId] as const,
   // Its own root: invalidating the key list must not refetch the switch.
   recordCalls: (userId: string) => ["record-gateway-calls", userId] as const,
+  /** The signed-in account's own deletion status. */
+  deletion: (userId: string) => ["gateway-call-deletion", userId] as const,
 };
 
 /** The pending-write key for one account's key list. */
@@ -160,6 +167,71 @@ export function useSaveRecordGatewayCalls(userId: string) {
       });
       await queryClient.cancelQueries({ queryKey: apiKeyKeys.recordCalls(userId) });
       if (accepted) queryClient.setQueryData(apiKeyKeys.recordCalls(userId), record);
+    },
+  });
+}
+
+/** The newer committed generation wins for every source, with null before the first row. */
+export function newestGatewayCallDeletion(
+  held: GatewayCallDeletionStatus | undefined,
+  incoming: GatewayCallDeletionStatus | undefined,
+): GatewayCallDeletionStatus | undefined {
+  if (!held) return incoming;
+  if (!incoming) return held;
+  return (incoming.generation ?? -1) > (held.generation ?? -1) ? incoming : held;
+}
+
+/** The owner's live deletion row; an unavailable replica uses an event-backed REST read. */
+export function useGatewayCallDeletion(userId: string) {
+  const client = useQueryClient();
+  const key = apiKeyKeys.deletion(userId);
+  const zero = useZeroGatewayCallDeletion(userId);
+  const revokedAt = isZeroRevoked(zero) ? zero.zeroReadRevokedAt : undefined;
+  const resetting = useZeroRevocationReset(key, revokedAt);
+  const replica = useMemo(/** Convert an authorized complete replica answer into the API status. */ (): GatewayCallDeletionStatus | undefined => {
+    if (!Array.isArray(zero)) return undefined;
+    const row = zero[0];
+    if (!row) return { requested: false, pending: false, generation: null };
+    if (row.userId !== userId) return undefined;
+    return { requested: true, pending: row.pending, generation: row.generation };
+  }, [zero, userId]);
+  const refused = isQueryAccessRefused(client.getQueryCache().find({ queryKey: key, exact: true }));
+  const fallback = !!userId && (refused || (replica === undefined && zero !== ZERO_PENDING));
+  useLiveSubjects([fallback && liveSubject.gatewayCallDeletion(userId)], key);
+  const rest = useQuery({
+    queryKey: key,
+    queryFn: /** Read the durable owner status when Zero cannot answer. */ ({ signal }) => fetchGatewayCallDeletion(signal),
+    enabled: fallback && !resetting,
+    staleTime: 0,
+    structuralSharing: /** A late GET cannot overwrite a higher generation held in the cache. */ (old, incoming) =>
+      newestGatewayCallDeletion(old as GatewayCallDeletionStatus | undefined, incoming as GatewayCallDeletionStatus),
+  });
+  const gate = useZeroRevocationGate({ queryKey: key, revokedAt, resetting, enabled: !!userId, rest });
+  const blocked = gate.maskCachedData;
+  useEffect(/** Keep the same owner's newest replica answer for fallback and racing responses. */ () => {
+    if (!replica || blocked || !userId) return;
+    const queryKey = apiKeyKeys.deletion(userId);
+    const held = client.getQueryData<GatewayCallDeletionStatus>(queryKey);
+    if (newestGatewayCallDeletion(held, replica) !== held) client.setQueryData(queryKey, replica);
+  }, [client, replica, userId, blocked]);
+  const data = blocked || !userId ? undefined : newestGatewayCallDeletion(rest.data, replica);
+  const status = zeroQueryStatus(!!replica && !blocked, rest, zero === ZERO_PENDING);
+  return { data, ...status, isLoading: gate.awaitingFreshRest || status.isLoading };
+}
+
+/** Submit a deletion and merge its committed generation, even if Zero already settled it. */
+export function useRequestGatewayCallDeletion(userId: string) {
+  const client = useQueryClient();
+  const revokedAt = useZeroReadRevokedAt();
+  return useMutation({
+    mutationFn: requestGatewayCallDeletion,
+    onMutate: /** Bind the answer to the initiating account and authorization boundary. */ () => ({ userId, revokedAt }),
+    onSuccess: /** Merge the response with any newer durable status and wake REST fallback once. */ (response, _variables, context) => {
+      if (!context || context.userId !== userId || context.revokedAt !== revokedAt) return;
+      const queryKey = apiKeyKeys.deletion(context.userId);
+      if (isQueryAccessRefused(client.getQueryCache().find({ queryKey, exact: true }))) return;
+      client.setQueryData<GatewayCallDeletionStatus>(queryKey, /** Keep the newest committed generation. */ held => newestGatewayCallDeletion(held, response));
+      void client.invalidateQueries({ queryKey });
     },
   });
 }

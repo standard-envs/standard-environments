@@ -96,6 +96,9 @@ test('campaign_keys replicates the two columns a campaign is read through, and i
 test('the owner account tables publish only the columns the browser reads, and no secret', /** Pin the profile, key and repository allowlists. */ () => {
   const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(columns('api_keys'), ['created_at', 'expires_at', 'label', 'last_used_at', 'prefix', 'revoked_at', 'user_id']);
+  assert.deepEqual(columns('gateway_call_deletions'), ['generation', 'pending', 'user_id']);
+  assert.equal(columns('gateway_call_records'), undefined);
+  assert.equal(columns('gateway_call_work'), undefined);
   assert.deepEqual(columns('account_profile_rows'), ['first_name', 'github_username', 'last_name', 'linkedin_url', 'profile_complete', 'record_gateway_calls', 'user_id', 'website_url']);
   assert.deepEqual(columns('repo_sources'), ['created_at', 'default_branch', 'full_name', 'github_repo_id', 'installation_id', 'manifest_path', 'owner_id', 'snapshot', 'snapshot_stale_at', 'source_id']);
   assert.deepEqual(columns('repo_benchmarks'), ['benchmark_id', 'import_id', 'manifest_path', 'source_id']);

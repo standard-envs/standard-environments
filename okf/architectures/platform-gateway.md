@@ -1754,8 +1754,16 @@ the insert and post-commit check. A notice with no valid creation time is stored
 unindexed. `GET /settings/gateway-calls/records` and `GET /settings/gateway-calls/sessions`
 provide owner-scoped metadata reads (no admin bypass, `Cache-Control: private, no-store`,
 immediately excluding rows covered by a caller's pending `gateway_call_deletions` cutoff or
-account tombstone, and omitting raw GCS `object_name` paths). `POST /settings/gateway-calls/deletion` asks to remove the
-caller's objects created through the request and `GET` reports whether the request is pending.
+account tombstone, and omitting raw GCS `object_name` paths). No page reads the record contents yet.
+Settings → Call records offers Delete saved call records, with a confirmation, disabled action
+while pending, a completion status and request errors.
+`POST /settings/gateway-calls/deletion` asks to remove the caller's objects created through the
+request and returns the committed row's `generation`. `GET` reads the caller's latest status;
+`generation` is null before any request. The owner's Zero query `gatewayCallDeletions.own` publishes
+only `user_id`, `pending` and `generation`. The page keeps the greatest generation across POST,
+GET and replica answers, including a settlement that arrives before POST returns. If Zero cannot
+answer, the owner-only `gateway_call_deletion:<user_id>` live subject wakes the REST read on the
+same transaction that changes the row. No polling or change to the recording switch is needed.
 Account tombstones ask for every owned record to be removed. The worker checks each object's
 original owner metadata because owner path sanitization can collide, deletes with a generation
 precondition, and removes index rows only for objects confirmed absent. GCS keeps deleted objects

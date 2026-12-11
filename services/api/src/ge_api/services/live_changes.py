@@ -79,6 +79,7 @@ LIVE_KINDS: dict[
     "trace_folder": "rest",
     "user": "self",
     "user_runs": "self",
+    "gateway_call_deletion": "self",
     "credentials": "self",
     "gateway_calls": "self",
     "endpoints": "self",

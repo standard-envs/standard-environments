@@ -27,6 +27,7 @@ from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, receive_live_c
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.worker_wakes import WorkerWakes
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 MIGRATION = (
@@ -281,3 +282,38 @@ async def test_a_reconnect_runs_its_callbacks_but_the_first_connect_does_not(
     await _wait_until(lambda: listener._connection is replacement)
     assert resyncs == [None]
     await listener.close()
+
+
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+async def test_gateway_call_deletion_subject_is_self_only(role: Role) -> None:
+    """Even an administrator hears only their own deletion request's wake."""
+    session = Mock(spec=AsyncSession)
+    heard = await live_changes.readable_subjects(
+        session,
+        Principal(user_id="alice", role=role),
+        [
+            "gateway_call_deletion:alice",
+            "gateway_call_deletion:bob",
+            "gateway_call_deletion",
+        ],
+    )
+    assert heard == {"gateway_call_deletion:alice"}
+    session.execute.assert_not_called()
+
+
+def test_gateway_call_deletion_wakes_from_every_generation_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fallback wake covers inserts, updates and deletes at commit."""
+    upgrade = _registry(
+        MIGRATION.parent / "20261210_live_gateway_call_deletion.py", "upgrade"
+    )
+    operations = Mock()
+    monkeypatch.setitem(upgrade.__globals__, "op", operations)
+    upgrade()
+    sql = " ".join(operations.execute.call_args.args[0].split())
+    assert "AFTER INSERT OR DELETE ON gateway_call_deletions" in sql
+    assert "AFTER UPDATE ON gateway_call_deletions" in sql
+    assert "OLD.generation IS DISTINCT FROM NEW.generation" in sql
+    assert "IF TG_OP = 'DELETE' THEN r := OLD; ELSE r := NEW" in sql
+    assert "pg_notify('ge_live_changes', 'gateway_call_deletion:' || r.user_id)" in sql

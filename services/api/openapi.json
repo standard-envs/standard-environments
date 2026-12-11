@@ -13865,8 +13865,19 @@
         "type": "string"
       },
       "GatewayCallDeletionStatus": {
-        "description": "Whether the caller asked to delete records and that work still waits.",
+        "description": "The caller's deletion status and generation, null before the first request.",
         "properties": {
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
           "pending": {
             "title": "Pending",
             "type": "boolean"
@@ -13878,7 +13889,8 @@
         },
         "required": [
           "requested",
-          "pending"
+          "pending",
+          "generation"
         ],
         "title": "GatewayCallDeletionStatus",
         "type": "object"

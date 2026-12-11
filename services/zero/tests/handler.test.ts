@@ -412,13 +412,16 @@ test('an own list opens only by the viewer\'s own key, whatever else the stored 
 
 /** The owner's own rows are the token's account: no argument names another, and no stored key opens them. */
 test('the profile, keys and repositories open by the token subject alone', async () => {
-  const {asts} = await runsAsts([{name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'repoSources.own', args: {}}]);
-  for (const [ast, column] of [[asts[0], 'user_id'], [asts[1], 'user_id'], [asts[2], 'owner_id']] as const) {
+  const {asts} = await runsAsts([{name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'gatewayCallDeletions.own', args: {}}]);
+  for (const [ast, column] of [[asts[0], 'user_id'], [asts[1], 'user_id'], [asts[2], 'owner_id'], [asts[3], 'user_id']] as const) {
     requireScalar(ast, column, '=', ACCOUNT);
     assert.equal(keyTests(ast, 'IN').length, 0, `${ast.table} opens by no stored key`);
   }
   assert.equal(asts[2].related?.find(related => related.subquery.table === 'repo_benchmarks') !== undefined, true, 'the repository links follow their own source');
   assert.equal(asts[2].limit, undefined, 'the repository list carries no limit');
+  assert.equal(asts[3].table, 'gateway_call_deletions');
+  assert.equal((await handleRequest(request('gatewayCallDeletions.own', {userId: 'someone-else'}), unread)).status, 400);
+  assert.equal((await handleRequest(request('gatewayCallDeletions.own', {}, ''))).status, 401);
 });
 
 test('vault queries use the token account and refuse a caller-supplied owner', /** Authorize the owner lists and deployment options without an owner argument. */ async () => {
@@ -578,7 +581,7 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
     {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}}, {name: 'viewer.generation', args: {}},
-    {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'repoSources.imports', args: {sourceId: taskId}}, {name: 'agentVerdicts.list', args: {plugin: false}}, {name: 'agentPickCards.own', args: {}},
+    {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'gatewayCallDeletions.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'repoSources.imports', args: {sourceId: taskId}}, {name: 'agentVerdicts.list', args: {plugin: false}}, {name: 'agentPickCards.own', args: {}},
     {name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}}, {name: 'vault.endpoints', args: {}},
     {name: 'plugins.sources', args: {plugin: 'alert-triage'}}, {name: 'plugins.cards', args: {}}, {name: 'plugins.picks', args: {}}, {name: 'plugins.settings', args: {}}, {name: 'plugins.roleSettings', args: {}},
     {name: 'plugins.runs', args: {plugin: 'run-analysis'}}, {name: 'plugins.conversations', args: {plugin: 'run-analysis'}},
@@ -613,7 +616,7 @@ test('a key taken from the stored list between two transforms is gone from the s
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People, Activity and compute usage tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
-  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own',
+  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.sources', 'plugins.cards', 'plugins.picks', 'plugins.settings', 'plugins.roleSettings',
     'plugins.runs', 'plugins.conversations', 'harnesses.catalog', 'datasets.list', 'datasets.get',
     'datasets.facets', 'datasets.facetSummaries', 'datasets.facetCounts', 'datasets.facetState',

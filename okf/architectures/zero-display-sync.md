@@ -128,7 +128,7 @@ stale_after: "2027-01-01T00:00:00Z"
 # Zero Display Sync Pilot
 
 Since 2026-12-01 (STA-130) the owner's own Settings rows read over Zero too, through
-three keyed queries that take no argument and filter on the token's account:
+keyed queries that take no argument and filter on the token's account:
 `viewer.profile`, `apiKeys.own` and `repoSources.own`. The profile row is
 `account_profile_rows`, written by `write_account_profile` in the same transaction as
 the user write (names, links, `profile_complete` from the API's own rule and the
@@ -141,7 +141,12 @@ made them. A committed write updates both rows
 in one transaction, while the browser holds that write's answer over a replica that has
 not shown the commit until its one-shot deadline. An unmatched write then reads REST until
 the replica shows that commit or a later answer for the same row supersedes it; a matched
-write clears its override. An open Keys list removes each key at its `expires_at` with
+write clears its override. `gatewayCallDeletions.own` (STA-98) reads the caller's
+`gateway_call_deletions` row using the same owner rule. Only `user_id`, `pending` and
+`generation` are published; a complete empty list means the owner has no request. The page
+keeps the greatest committed generation across REST and replica answers, so a delayed POST
+cannot replace a worker's newer settlement. The event-backed REST fallback subscribes to
+`gateway_call_deletion:<user_id>` only when it needs REST. An open Keys list removes each key at its `expires_at` with
 one one-shot wait at the nearest future deadline, re-armed when the rows change
 (2026-12-02, STA-214). Since 2026-12-02 (STA-218) Organizations reads the same
 way: `organizations.named` and `organizations.github` return the viewer's orgs with their named members and

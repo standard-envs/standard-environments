@@ -1,0 +1,126 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:42.506410Z"
+  kind: reread
+  status: pass
+  method: "Read the modified Call records passage against settings.py GET/POST and gateway_call_deletion.py RETURNING, deletion status hooks, and settle_deletion; isolated worker/DB/Zero and REST event walks used fake storage, no live GCS."
+  details: "STA-98 Settings deletion action and durable generation ordering."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:43.866773Z"
+  kind: reread
+  status: pass
+  method: "Read changed owner Settings paragraphs against schema.ts, queries.ts, publication.json, useZeroGatewayCallDeletion and generation reducer; the isolated publication had exactly generation,pending,user_id."
+  details: "Owner-only deletion row and REST fallback."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:45.202082Z"
+  kind: reread
+  status: pass
+  method: "Read new subject and trigger passage against live_changes.LIVE_KINDS, 20261210_live_gateway_call_deletion, and useGatewayCallDeletion; isolated visible fallback heard committed gen 6 with Zero stopped."
+  details: "Self-only call-record deletion event."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:46.580970Z"
+  kind: reread
+  status: pass
+  method: "Read the Call records guide paragraph and target mapping against the Settings component; retain seven-day restoration and unset retention. Not the rest of the guide."
+  details: "Document the delete button, confirmation and status."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:47.952778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway_call_deletion, gateway-calls/deletion, call-record deletion, delete call records, settings-api-keys, call records and apiKeys.own; no affected body passage found. These notes were not otherwise read."
+  details: "Schema/OpenAPI and dependency-only impact; unrelated contracts unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:47.952778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway_call_deletion, gateway-calls/deletion, call-record deletion, delete call records, settings-api-keys, call records and apiKeys.own; no affected body passage found. These notes were not otherwise read."
+  details: "Schema/OpenAPI and dependency-only impact; unrelated contracts unchanged."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:47.952778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway_call_deletion, gateway-calls/deletion, call-record deletion, delete call records, settings-api-keys, call records and apiKeys.own; no affected body passage found. These notes were not otherwise read."
+  details: "Schema/OpenAPI and dependency-only impact; unrelated contracts unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:47.952778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway_call_deletion, gateway-calls/deletion, call-record deletion, delete call records, settings-api-keys, call records and apiKeys.own; no affected body passage found. These notes were not otherwise read."
+  details: "Schema/OpenAPI and dependency-only impact; unrelated contracts unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:47.952778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway_call_deletion, gateway-calls/deletion, call-record deletion, delete call records, settings-api-keys, call records and apiKeys.own; no affected body passage found. These notes were not otherwise read."
+  details: "Schema/OpenAPI and dependency-only impact; unrelated contracts unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:47.952778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway_call_deletion, gateway-calls/deletion, call-record deletion, delete call records, settings-api-keys, call records and apiKeys.own; no affected body passage found. These notes were not otherwise read."
+  details: "Schema/OpenAPI and dependency-only impact; unrelated contracts unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:47.952778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway_call_deletion, gateway-calls/deletion, call-record deletion, delete call records, settings-api-keys, call records and apiKeys.own; no affected body passage found. These notes were not otherwise read."
+  details: "Schema/OpenAPI and dependency-only impact; unrelated contracts unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:47.952778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway_call_deletion, gateway-calls/deletion, call-record deletion, delete call records, settings-api-keys, call records and apiKeys.own; no affected body passage found. These notes were not otherwise read."
+  details: "Schema/OpenAPI and dependency-only impact; unrelated contracts unchanged."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:47.952778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway_call_deletion, gateway-calls/deletion, call-record deletion, delete call records, settings-api-keys, call records and apiKeys.own; no affected body passage found. These notes were not otherwise read."
+  details: "Schema/OpenAPI and dependency-only impact; unrelated contracts unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:47.952778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway_call_deletion, gateway-calls/deletion, call-record deletion, delete call records, settings-api-keys, call records and apiKeys.own; no affected body passage found. These notes were not otherwise read."
+  details: "Schema/OpenAPI and dependency-only impact; unrelated contracts unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:47.952778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway_call_deletion, gateway-calls/deletion, call-record deletion, delete call records, settings-api-keys, call records and apiKeys.own; no affected body passage found. These notes were not otherwise read."
+  details: "Schema/OpenAPI and dependency-only impact; unrelated contracts unchanged."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T04:37:49.325326Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the inventory introductory contract; pnpm rest-inventory regenerated unchanged existing GET/POST rows with the implemented client and rest-inventory:check passed. No other passage read."
+  details: "Only the deletion response schema changes, not route inventory."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T08:24:36.831839Z"
+  kind: reread
+  status: pass
+  method: "Read the Call records passage and registry row against the component anchor and seed binding; the existing inverse registry test failed before the row and passed after it. Other guide passages not reread."
+  details: "Register the deletion passage for Docs follow and reveal."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T08:25:47.413051Z"
+  kind: reread
+  status: pass
+  method: "Read Following app context against the new DOCS_TARGETS row, seed binding, deletion region and docs-context handlers. Other rendering contracts not reread."
+  details: "Deletion target follows its bound guide and reveals the Settings region."
