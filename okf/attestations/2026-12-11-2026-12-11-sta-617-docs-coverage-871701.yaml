@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-617-docs-coverage"
+  at: "2026-12-11T02:17:32.053562Z"
+  kind: reread
+  status: pass
+  method: "Read the verification boundary and discussion and proposal sections against the changed tests, service functions, request validators and row models."
+  details: "Recorded stored-row coverage of reply anchors, proposal conflicts and injected defensive paths."

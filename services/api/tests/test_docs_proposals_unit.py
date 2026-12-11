@@ -592,3 +592,79 @@ async def test_submit_existing_page_proposal_checks_base_and_saves_snapshot(
         assert result["target_block_id"] == "intro" and result["blocks"] == replacement
         assert session.add.call_args.args[0].public is True
         session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("problem", ["missing_target", "duplicate_block"])
+async def test_submission_refuses_missing_targets_and_snapshot_conflicts(problem):
+    """A proposal must address a real block and leave the complete snapshot valid."""
+    from docs_unit_support import DocsSession, stored_page, stored_revision, text_block
+
+    from ge_api.services.docs_content import ProposalIn
+
+    revision = stored_revision(blocks=[text_block("a"), text_block("b")])
+    page = stored_page(revision=revision, published=revision)
+    session = DocsSession(page, revision)
+    body = ProposalIn(
+        page_id=page.id,
+        base_revision_id=revision.id,
+        kind="replace",
+        target_block_id="missing" if problem == "missing_target" else "a",
+        blocks=[text_block("new"), text_block("b")],
+    )
+    with pytest.raises(HTTPException) as caught:
+        await docs_proposals.add_proposal(
+            session,
+            namespace(is_admin=False, user_id="reader", display_name="Reader"),
+            body,
+        )
+    assert caught.value.status_code == 422
+    assert caught.value.detail == (
+        "proposal target is not in the base revision"
+        if problem == "missing_target"
+        else "proposal conflicts with base blocks or contextual targets"
+    )
+    assert session.commits == 0 and not session.added
+
+
+async def test_acceptance_refuses_conflicting_snapshot():
+    """Accepting a stored proposal cannot create duplicate block IDs."""
+    import json
+
+    from docs_unit_support import DocsSession, stored_page, stored_revision, text_block
+
+    from ge_api.db.tables.docs import DocProposal
+    from ge_api.services.docs_content import AcceptIn
+
+    revision = stored_revision(blocks=[text_block("a"), text_block("b")])
+    page = stored_page(revision=revision, published=revision)
+    row = DocProposal(
+        id=uuid4(),
+        page_id=page.id,
+        base_revision_id=revision.id,
+        kind="replace",
+        target_block_id="a",
+        blocks=json.dumps([text_block("new"), text_block("b")]),
+        title=None,
+        slug=None,
+        parent_id=None,
+        position=0,
+        status="pending",
+        public=True,
+        author_id="reader",
+        author_name="Reader",
+        created_at=datetime(2026, 12, 3, tzinfo=UTC),
+    )
+    session = DocsSession(page, revision, row)
+    with pytest.raises(HTTPException) as caught:
+        await docs_proposals.accept_proposal(
+            session,
+            namespace(is_admin=True),
+            row.id,
+            AcceptIn(expected_revision_id=revision.id),
+        )
+    assert caught.value.status_code == 409
+    assert (
+        caught.value.detail
+        == "proposal conflicts with current block IDs or contextual targets"
+    )
+    assert row.status == "pending" and session.commits == 0 and not session.added
