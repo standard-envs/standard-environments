@@ -131,3 +131,17 @@
   status: pass
   method: "Re-read the views and page_load paragraph's unbrowsable-view clause against source.tsx (browsable, the tree query's key and enabled, the unavailable status line) and the new source.test.tsx case that flips the catalog reason on an open page; the rest of the note was not re-read in this round."
   details: "PR #3822 review round: the tree query is keyed on browsable, so a view a live catalog change makes unbrowsable shows no tree, links or file it cached earlier."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-11T07:50:29.925053Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/agent_catalog.py renamed _discovery_blocker to discovery_blocker (same body, now with a docstring) so harness_sources.item_location reuses it. Searched the note for blocker, fallback, discover, catalog, source library, class and import: lines 110-112 say direct import failures remain visible as blocked catalog entries, still true (list_agent_catalog unchanged); line 157 is about descriptions. The rest was not re-read."
+  details: "STA-470 PR #3822 review round: the discovery blocker helper is public; its behavior and the catalog's blocked entries are unchanged."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-11T07:51:03.615278Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-catalog paragraph's reason sentences against harness_sources.item_location (the roster lookup through native_agent_definitions and discovery_blocker before the class import, and the try around it), agent_catalog.discovery_blocker and harbor_roster.native_agent_definitions' 30-second retry and load_native_agent_definitions' local_litellm_model_cost_map; the rest of the note was not re-read in this round."
+  details: "PR #3822 second review round: a Harbor agent the roster did not load takes the roster's reason and is not imported again by the catalog or the tree route."

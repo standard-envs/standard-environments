@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from ge_api.services import harness_catalog as catalog
+from ge_api.services import harness_sources
 from ge_api.services.harness_sources import item_location
 from ge_core.agent_catalog import AgentCatalog, AgentCatalogItem
 from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
@@ -46,6 +47,7 @@ def _build(monkeypatch: pytest.MonkeyPatch, items: list[AgentCatalogItem]) -> No
         catalog, "list_agent_catalog", lambda: AgentCatalog(items=items)
     )
     monkeypatch.setattr(catalog, "native_agent_definitions", lambda: ())
+    monkeypatch.setattr(harness_sources, "native_agent_definitions", lambda: ())
 
 
 def _digests(items: list[AgentCatalogItem]) -> dict[str, str]:
@@ -151,6 +153,57 @@ def test_an_agent_whose_module_fails_to_load_records_the_failure(
     assert catalog.harness_catalog().items[0].adapter_unavailable == reason
     with pytest.raises(LookupError, match=reason):
         item_location(oracle, "adapter")
+
+
+_ROSTER_FAILURES = [
+    (
+        NativeAgentDefinition(
+            name="oracle",
+            credential_provider=None,
+            credential_kinds=(),
+            model_catalog_state=ModelCatalogState.UNKNOWN,
+            error="ImportError while loading the pinned Harbor agent class",
+        ),
+        "ImportError while loading the pinned Harbor agent class",
+    ),
+    (
+        NativeAgentDefinition(
+            name="oracle",
+            credential_provider=None,
+            credential_kinds=(),
+            model_catalog_state=ModelCatalogState.UNKNOWN,
+            discovery_fallback=True,
+        ),
+        "Harbor agent discovery used the pinned fallback",
+    ),
+]
+
+
+@pytest.mark.parametrize(("definition", "reason"), _ROSTER_FAILURES)
+def test_a_class_the_roster_did_not_load_is_not_imported_again(
+    monkeypatch: pytest.MonkeyPatch, definition: NativeAgentDefinition, reason: str
+) -> None:
+    """The roster's reason is the view's, and neither the catalog nor the tree route
+    imports the class again outside the roster's LiteLLM context and retry backoff."""
+    real = importlib.import_module
+    imported: list[str] = []
+
+    def load(name: str, *args: Any) -> Any:
+        """Record each Harbor agent module asked for."""
+        if name.startswith("harbor.agents."):
+            imported.append(name)
+        return real(name, *args)
+
+    monkeypatch.setattr(importlib, "import_module", load)
+    oracle = _item("oracle", origin="harbor_native")
+    _build(monkeypatch, [oracle])
+    monkeypatch.setattr(
+        harness_sources, "native_agent_definitions", lambda: (definition,)
+    )
+    assert catalog.harness_catalog().items[0].adapter_unavailable == reason
+    with pytest.raises(LookupError, match=reason):
+        item_location(oracle, "adapter")
+    assert imported == []
 
 
 async def test_an_unchanged_catalog_writes_nothing(

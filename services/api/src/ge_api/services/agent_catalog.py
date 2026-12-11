@@ -10,7 +10,8 @@ from ge_core.models.agent_roster import NativeAgentDefinition
 _DISCOVERY_FALLBACK_BLOCKER = "Harbor agent discovery used the pinned fallback"
 
 
-def _discovery_blocker(definition: NativeAgentDefinition) -> str | None:
+def discovery_blocker(definition: NativeAgentDefinition) -> str | None:
+    """Why discovery has no loaded class for *definition*, or None when it has one."""
     if definition.error is not None:
         return definition.error
     if definition.discovery_fallback:
@@ -27,7 +28,7 @@ def list_agent_catalog() -> AgentCatalog:
     for definition in definitions:
         if custom_agent_binding(definition.name) is not None:
             continue
-        blocker = _discovery_blocker(definition)
+        blocker = discovery_blocker(definition)
         native.append(
             AgentCatalogItem(
                 id=definition.name,
@@ -52,7 +53,7 @@ def list_agent_catalog() -> AgentCatalog:
     for item in catalog.items:
         matched_definition = definitions_by_name.get(item.id)
         blocker = (
-            _discovery_blocker(matched_definition)
+            discovery_blocker(matched_definition)
             if matched_definition is not None
             else None
         )

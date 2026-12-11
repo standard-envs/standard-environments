@@ -12,9 +12,9 @@ import httpx
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.adapters.harbor_roster import class_load_failure
+from ge_api.adapters.harbor_roster import class_load_failure, native_agent_definitions
 from ge_api.services import harness_upstream
-from ge_api.services.agent_catalog import list_agent_catalog
+from ge_api.services.agent_catalog import discovery_blocker, list_agent_catalog
 from ge_api.services.harness_workers import source_thread
 from ge_core.harbor.custom_agent_loader import custom_agent_binding
 from ge_core.harbor.harness_sources import (
@@ -119,6 +119,14 @@ def item_location(item, view: Literal["original", "adapter"]) -> SourceLocation:
                 revision=None,
                 paths=[],
             )
+        # The roster loads each class once, under its LiteLLM context and retry backoff;
+        # one it did not load keeps the roster's reason and is not imported again here.
+        definition = next(
+            (entry for entry in native_agent_definitions() if entry.name == name), None
+        )
+        blocker = discovery_blocker(definition) if definition is not None else None
+        if blocker is not None:
+            raise LookupError(blocker)
         from importlib import import_module
 
         try:

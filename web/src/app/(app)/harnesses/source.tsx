@@ -79,6 +79,9 @@ export function HarnessSource({
       initialRevision,
       browsable,
     ],
+    // Review finding (an unqualified revision should mean original) does not hold: the page
+    // writes `view` beside every `revision` (selectFile, since #946), and a harness that opens
+    // on its adapter never showed an original tree, so no link pairs it with an original revision.
     queryFn: /** Load the selected source tree with request cancellation. */ ({ signal }) =>
       harnessRequest(
         `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(initialRevision && !refresh && view === (initialView ?? defaultView) ? { revision: initialRevision } : {}) })}`,
