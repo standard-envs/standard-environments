@@ -4154,6 +4154,10 @@ def read_retained_reward_details(
                 )
                 try:
                     current = os.fstat(descriptor)
+                    # Review (bot, PR 3828), kept: this read follows validate, so a
+                    # write after its bytes are read postdates the attestation, as one
+                    # after finish returns does; a post-read mtime/ctime check misses a
+                    # same-tick rewrite too, which is why the bytes are compared.
                     if (
                         identity(current) != expected
                         or _read_exact(descriptor, current) != payload
