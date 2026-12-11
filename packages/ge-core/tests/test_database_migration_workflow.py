@@ -19,13 +19,14 @@ def workflow() -> dict[str, object]:
 
 
 def test_automatic_migration_requires_a_successful_release_run() -> None:
-    """A cancelled or failed Release run cannot start automatic migration work; nothing
-    here checks the commit was built (ADR-0028)."""
+    """Only a successful Release run a published release fired (not a branch's run of
+    that name) starts automatic migration work; nothing checks the build (ADR-0028)."""
     pending = workflow()["jobs"]["pending"]
     assert pending["if"] == (
         "github.ref == 'refs/heads/main' && github.actor_id == '130847618' "
         "&& github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' "
         "|| (github.event.workflow_run.conclusion == 'success' "
+        "&& github.event.workflow_run.event == 'release' "
         "&& vars.DEPLOY_PAUSED != 'true'))"
     )
 
@@ -371,17 +372,19 @@ def test_first_run_after_merge_migrates_without_legacy_fallback(
 def test_migrate_opens_and_closes_explicit_production_deployment_on_migration_sha(
     tmp_path: Path,
 ) -> None:
-    """STA-245: migrate opens a production task=database-migration Deployment against
-    MIGRATION_SHA (not GITHUB_SHA) before the guard, and posts its always() outcome."""
+    """STA-245: migrate opens a production Deployment on MIGRATION_SHA and posts its
+    always() outcome, only after the first guard, so a refusal records nothing."""
     steps = workflow()["jobs"]["migrate"]["steps"]
     names = [step.get("name", step.get("uses")) for step in steps]
     open_step = next(s for s in steps if s.get("name") == "Open the Deployment")
     record_step = next(s for s in steps if s.get("name") == "Record the outcome")
 
+    guard = "Require main's migrations and successful CI before"
     assert (
         names.index("Check out the migration guard from the workflow's commit")
+        < names.index(f"{guard} setup")
         < names.index("Open the Deployment")
-        < names.index("Require main's migrations and successful CI before setup")
+        < names.index(f"{guard} authentication")
     )
     assert names.index("Stop the migrator proxy") < names.index("Record the outcome")
     assert record_step["if"] == "always() && env.DEPLOYMENT_ID != ''"

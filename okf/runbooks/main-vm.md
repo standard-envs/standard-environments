@@ -676,9 +676,10 @@ because the worker's schema gate needs the exact Alembic head. Release → Migra
 uses two of the three `workflow_run` levels GitHub allows. Migrate follows Release by
 `workflow_run` rather than running on the `release` event, because that event's ref is the
 tag, and the migrator's GCP trust policy and the `database-migration-dev` environment admit
-only `main`. A tag on a commit not on `main` fails on its own: Build runs only for `main`
-pushes, so Deploy finds no `sha-<commit>` sidecar, and a migration on it is refused as not
-behind `main` (`require-migration-head.sh`) before setup. A release
+only `main`. Migrate starts only from a Release run the `release` event fired. A tag on a
+commit not on `main` fails in Deploy: Build runs only for `main` pushes, so Deploy finds no
+`sha-<commit>` sidecar, and a migration on it is refused as not behind `main`
+(`require-migration-head.sh`) before setup. A release
 whose commits change neither the images nor a migration (docs, workflows) ends with Deploy
 finding nothing to release. The chain runs only for merges and releases by actor
 `130847618`, because the triggering actor carries through each `workflow_run`: a release
@@ -699,9 +700,10 @@ done                                                 # "Build images <sha>"
 gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes
 ```
 
-A release of a commit that was not built fails on its own: Deploy rebuilds the
-release images, but its egress sidecar lookup (`sha-<commit>`) finds nothing, possibly after
-Migrate applied that commit's migrations. Release the newest built commit instead. Only a
+A release of a commit that was not built fails in Deploy's `build` job, whose egress
+sidecar lookup (`sha-<commit>`) finds nothing, possibly after Migrate applied that commit's
+migrations, and Deploy's `terraform` and `gateway` jobs, which need only `pending`, apply its
+infrastructure regardless. Release the newest built commit instead. Only a
 commit whose tree holds `release.yml` can be released, and a prerelease ships like any other.
 
 To deploy `main` by hand, run
@@ -856,10 +858,9 @@ newer commit. Nothing else notices this now that the healer only repairs Build, 
 release of the newest built commit.
 
 A release of a commit that lacks a migration already on `main` is refused by
-`require-migration-head.sh` before it touches the database, but the refusal records a
-failed migration run, so every later release migrates and is refused the same way until
-one carries all of `main`'s migrations: release `main`'s newest built commit, waiting for
-a fresh migration's Build images run if needed.
+`require-migration-head.sh` before Migrate opens its production Deployment, so it records
+no failed migration run and holds nothing: release `main`'s newest built commit, waiting
+for a fresh migration's Build images run if needed.
 
 When a failed-job Deploy rerun reports that it deferred to a newer migration,
 follow that commit's Migrate and the Deploy triggered by its successful

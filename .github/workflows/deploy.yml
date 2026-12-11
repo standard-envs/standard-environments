@@ -696,9 +696,9 @@ jobs:
             | tar -x -C "$RUNNER_TEMP/target"
           root="$(uv run --no-project python scripts/terraform_roots.py deploy --job gateway --one \
             --repo "$RUNNER_TEMP/target")"
-          # Review 2026-12-01 (CWE-74, a newline in the registry path adds BASH_ENV): only a
-          # merge to main writes that path, and the terraform job already checks out that merge
-          # and runs its own scripts on beast, so the path grants nothing a merge does not.
+          # Review 2026-12-01 (CWE-74, a newline in the registry path adds BASH_ENV): only the
+          # owner's release names that commit, and the terraform job already checks it out and
+          # runs its own scripts on beast, so the path grants nothing a release does not.
           echo "TF_ROOT=$RUNNER_TEMP/target/$root" >> "$GITHUB_ENV"
 
       # mise.toml states the Terraform pin once; the merge's own pin, since its archived

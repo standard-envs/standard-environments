@@ -85,8 +85,8 @@ migrates only when a migration is pending. Beast's release healer
 (`scripts/release_healer.py`) re-runs a missing or failed Build for `main`'s tip (or the CI
 it follows) so a release can name it, and never dispatches Migrate, paused or not
 ([main VM runbook](main-vm.md)). A release of a commit behind a migration on `main` is
-refused before setup but records a failed run, so later releases are refused too until
-one carries all of `main`'s migrations. Either way the workflow and GCP
+refused before its production Deployment opens, so the refusal records no failed run and
+holds no later release. Either way the workflow and GCP
 trust policy bind the run to immutable actor ID `130847618` (for a release, the actor
 who published it) and to the `workflow_dispatch` or `workflow_run` event; a release's
 Migrate runs by `workflow_run` on `main`, because a run on the `release` event would carry

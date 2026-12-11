@@ -207,7 +207,7 @@ us-east1, `ge-batch-subnet-<region>` elsewhere):
     terraform output -json subnetworks
     # {"us-east1":"ge-batch-subnet","us-east4":"ge-batch-subnet-us-east4", ...}
 
-Adding a region is one map entry, which the merge's Deploy applies; the runtime picks it up when its
+Adding a region is one map entry, which the next release's Deploy applies; the runtime picks it up when its
 candidate is added to `GE_GCPBATCH__PLACEMENTS`.
 
 The poc estate declares all nine US regions in `poc.auto.tfvars` (applied 2026-09-03:

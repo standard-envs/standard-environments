@@ -67,14 +67,16 @@ chooses a batch.
    `main` branch, while a release run's ref is its tag. Through `workflow_run`, Migrate
    still runs on `main` with the owner's actor, so neither changes.
 4. **No new check that the commit is on `main`.** Migrate's ref no longer says so, since a
-   tag can name any commit, but such a commit fails on its own: Build runs only for `main`
+   tag can name any commit, but such a commit fails in Deploy: Build runs only for `main`
    pushes, so Deploy finds no sidecar for it, and a migration on it is refused as not
    behind `main` (`require-migration-head.sh`). A commit `main` has moved past still
    migrates when no newer migration landed; otherwise it is refused and the release names
-   a newer commit.
+   a newer commit. Migrate starts only from a Release run fired by a published release
+   (`workflow_run.event == 'release'`), replacing the narrowing `branches: [main]` gave.
 5. **Nothing checks that the commit was built.** A release of a commit whose `build` job
-   did not succeed fails on its own in Deploy, which rebuilds the release images but
-   cannot find that commit's egress sidecar. No new gate is added for it.
+   did not succeed fails in Deploy's `build` job, which cannot find that commit's egress
+   sidecar. Deploy's `terraform` and `gateway` jobs need only `pending`, so they apply
+   that commit's infrastructure regardless. No new gate is added; name only a built commit.
 6. **Hand deploys and rollbacks are unchanged.** `gh workflow run migrate-database.yml`
    still decides and deploys `main`'s tip, and a rollback is still
    `gh workflow run deploy.yml -f release=<sha>`. `DEPLOY_PAUSED` stops a release's
@@ -107,10 +109,10 @@ chooses a batch.
   sidecar lookup. Running containers keep the old code on the new schema, and any worker
   that restarts refuses to start (its schema gate needs the exact head) until a release
   of a built commit ships. Name a commit whose `build` job succeeded.
-- A release of a commit that lacks a migration already on `main` is refused before it
-  touches the database, but the refusal records a failed migration run, so every later
-  release migrates and is refused the same way until one carries all of `main`'s
-  migrations. Release `main`'s newest built commit, or wait for a migration's Build.
+- A release of a commit that lacks a migration already on `main` is refused before
+  Migrate opens its production Deployment, so it records no failed migration run and
+  holds no later release or rollback. Release `main`'s newest built commit, or wait for a
+  migration's Build.
 - Releases published close together can cancel the newer one's waiting Deploy `apply`,
   `terraform` or `gateway` job, as merges could, leaving production without the newer one.
   The healer no longer retries it and nothing alerts: the orchestrator following each

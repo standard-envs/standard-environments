@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   pending:
-    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.DEPLOY_PAUSED != 'true'))
+    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'release' && vars.DEPLOY_PAUSED != 'true'))
     runs-on: ubuntu-latest
     outputs:
       migrate: ${{ steps.check.outputs.migrate }}
@@ -139,6 +139,13 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      # Before the Deployment opens, so a refusal that never touched the database records no
+      # failed migration run, which would hold every later release and rollback.
+      - name: Require main's migrations and successful CI before setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
+
       # Record MIGRATION_SHA in production (no branch policy; matches deploy.yml's tasks).
       # Actions' own database-migration-dev Deployment stamps GITHUB_SHA (main's tip, STA-245).
       - name: Open the Deployment
@@ -153,11 +160,6 @@ jobs:
             | gh api "repos/${GITHUB_REPOSITORY}/deployments" --input - --jq .id)"
           echo "DEPLOYMENT_ID=$id" >> "$GITHUB_ENV"
           "$retry_network" gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
-
-      - name: Require main's migrations and successful CI before setup
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
 
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:

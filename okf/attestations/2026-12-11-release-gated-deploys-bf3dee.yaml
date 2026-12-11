@@ -129,3 +129,31 @@
   status: pass
   method: "Review round 3: re-read ADR-0028 decision 4 and the consequences, main-vm.md's Automatic builds and releases paragraph, pause and rollback paragraph and Tracing a release, and the migrations runbook's release sequence, against migrate-database.yml after its on-main step was dropped (Code rule 14) and require-migration-head.sh's compare check. Earlier records that cite the on-main step describe the prior head. Not reread elsewhere."
   details: "Migrate no longer checks the release commit is on main; a commit off main fails on its own (no Build, so no sidecar; a migration on it is refused as not behind main). A release published while paused is cut again after unpausing."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:22:22.244553Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: re-read ADR-0028 decisions 4-5 and consequences, main-vm.md's release paragraphs, the migrations runbook's healer and refusal sentences, and platform-gateway-cloud-run.md lines 84 and 112-118, against migrate-database.yml (guard now before Open the Deployment; pending requires workflow_run.event == 'release') and deploy.yml (terraform and gateway need only pending). Not reread elsewhere."
+  details: "A refused release records no failed migration run; Migrate starts only from a release-event Release run; an unbuilt or off-main commit's terraform and gateway jobs still apply its infrastructure; a displaced gateway apply is applied by a new release."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:22:22.244553Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: re-read ADR-0028 decisions 4-5 and consequences, main-vm.md's release paragraphs, the migrations runbook's healer and refusal sentences, and platform-gateway-cloud-run.md lines 84 and 112-118, against migrate-database.yml (guard now before Open the Deployment; pending requires workflow_run.event == 'release') and deploy.yml (terraform and gateway need only pending). Not reread elsewhere."
+  details: "A refused release records no failed migration run; Migrate starts only from a release-event Release run; an unbuilt or off-main commit's terraform and gateway jobs still apply its infrastructure; a displaced gateway apply is applied by a new release."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:22:22.244553Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: re-read ADR-0028 decisions 4-5 and consequences, main-vm.md's release paragraphs, the migrations runbook's healer and refusal sentences, and platform-gateway-cloud-run.md lines 84 and 112-118, against migrate-database.yml (guard now before Open the Deployment; pending requires workflow_run.event == 'release') and deploy.yml (terraform and gateway need only pending). Not reread elsewhere."
+  details: "A refused release records no failed migration run; Migrate starts only from a release-event Release run; an unbuilt or off-main commit's terraform and gateway jobs still apply its infrastructure; a displaced gateway apply is applied by a new release."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T04:22:22.244553Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: re-read ADR-0028 decisions 4-5 and consequences, main-vm.md's release paragraphs, the migrations runbook's healer and refusal sentences, and platform-gateway-cloud-run.md lines 84 and 112-118, against migrate-database.yml (guard now before Open the Deployment; pending requires workflow_run.event == 'release') and deploy.yml (terraform and gateway need only pending). Not reread elsewhere."
+  details: "A refused release records no failed migration run; Migrate starts only from a release-event Release run; an unbuilt or off-main commit's terraform and gateway jobs still apply its infrastructure; a displaced gateway apply is applied by a new release."
