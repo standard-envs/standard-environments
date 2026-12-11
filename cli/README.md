@@ -18,6 +18,7 @@ commands also use Harbor.
 | `se task validate [dir]` | The §3.4 validity gate — five checks, non-zero exit on failure | `harbor run -a nop`, `harbor run -a oracle`, `harbor check` |
 | `se task ls` | List visible, benchmark, or owned tasks (`--scope`, `--query`, `--limit`, `--offset`, `--json`) | — |
 | `se task pull <ref> [dir]` | Download a visible task version by `org/name` or UUID (`--version N`) | — |
+| `se task fork <ref> [dir]` | Create a private fork of a runnable task version and check it out (`--version N`) | — |
 | `se run -t <task> -a <agent> -m <model> [--jobs-dir <dir>]` | Run a task and write the `runs/` sidecar, or the directory passed to `--jobs-dir` | `harbor run` |
 | `se grade [tests] [--workspace <dir>] [--output <file>]` | Score a workspace; also what a generated `test.sh` calls in-container | `ge-rewardkit` |
 | `se criteria list` | Every criterion a rubric can call, built-in and ge-criteria | — |
@@ -46,6 +47,27 @@ groups.
 That flag grants task-controlled host-environment access, so use Harbor directly
 when interactive consent is intended; only the validity gate may auto-confirm
 through its sanitized launcher.
+
+## Edit and push a private fork
+
+Sign in with `se auth` using a contributor API key. Fork a runnable task by
+`org/name` or exact UUID, then edit the checkout and push it to My tasks.
+
+```sh
+se task fork upstream/example ./example-work
+# Edit files in ./example-work and keep the [task] name in task.toml.
+se push ./example-work
+```
+
+A name selects the latest visible version. Use `--version N` with a name
+to select a specific version. Supply a new destination path, or omit it to
+use the fork name assigned by the platform. Legacy tarball sources need a
+layered version before they can be forked.
+
+The command prints the fork name, version, and UUID once the server creates
+it. If checkout fails, run the printed `se task pull` command to recover that
+version. Choose a new path if the destination exists. If the fork request
+could not be confirmed, check My tasks or `se task ls --scope mine` first.
 
 ## The validity gate
 

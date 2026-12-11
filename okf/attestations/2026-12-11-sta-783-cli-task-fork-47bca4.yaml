@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-783"
+  at: "2026-12-11T05:12:52.913457Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR against task reference resolution, fork write and output, archive flow, and API fork route and service."
+  details: "Records exact source selection, destination preflight, server authority, private identity and retry recovery."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-783"
+  at: "2026-12-11T05:12:55.047509Z"
+  kind: reread
+  status: pass
+  method: "Read the changed CLI and Validate and push guidance against both seed files, the CLI output and server fork contract."
+  details: "Documents the new private-fork command, its error paths and the edit/push workflow."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "codex/sta-783"
+  at: "2026-12-11T07:10:18.116557Z"
+  kind: reread
+  status: pass
+  method: "Read the archive route, task-detail and archive request order, destination checks, pull output and fork recovery."
+  details: "Documents fork checkout through the shared extractor and the exact-version fork command in pull output."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-783"
+  at: "2026-12-11T07:10:20.245750Z"
+  kind: reread
+  status: pass
+  method: "Reread the new ADR and changed guide sections against the rebased CLI, upload hint and existing API routes."
+  details: "Verified the fork contract after adopting the merged checkout helpers and exact version hint."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-783"
+  at: "2026-12-11T07:10:20.245750Z"
+  kind: reread
+  status: pass
+  method: "Reread the new ADR and changed guide sections against the rebased CLI, upload hint and existing API routes."
+  details: "Verified the fork contract after adopting the merged checkout helpers and exact version hint."

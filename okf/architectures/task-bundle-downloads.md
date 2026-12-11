@@ -52,7 +52,7 @@ CAS holds the manifest or legacy tar and the addressed blobs. A storage or integ
 after HTTP 200 headers terminates the body early and closes the active reader. Both OpenAPI
 and the Task format guide tell clients to complete the download and verify the gzip trailer.
 
-## CLI client (`se task ls` and `se task pull`)
+## CLI client
 
 The standalone-PyPI CLI modules (`cli/src/ge_cli/_task_io.py` and
 `cli/src/ge_cli/_task_archive.py`, zero `ge_core`/`harbor`/`google`/`ge_api` imports) expose
@@ -66,8 +66,13 @@ discovery and archive checkout using the stored `se auth` API key:
   `--version`) or `org/name` via `GET /tasks/{org}/{name}/versions`, reads `GET /tasks/{task_id}`,
   validates any derived default destination leaf through the single component validator with strict
   Windows/POSIX rules (refusing drive prefixes such as `C:foo`, colons, reserved device names,
-  trailing spaces/periods, control characters, and `.git`/`.hg`/`.svn`), and fails before HTTP if
-  the destination (or a dangling symlink) already exists.
+  trailing spaces/periods, control characters, and `.git`/`.hg`/`.svn`), and checks for an
+  occupied destination (including dangling symlinks) before downloading the archive. For
+  another author's task, it prints a fork command for the exact version and the task page link.
+- **`se task fork <ref> [destination] [--version N]`** checks an explicit destination
+  before creating a private copy through `POST /forks`. It reports the new version's UUID
+  before downloading that version with the same extractor. If the checkout fails, the
+  recovery command pulls the existing fork. [ADR-0031](../adrs/adr-0031-cli-task-fork-roundtrip.md)
 - **Staging and extraction refusals**: downloads `GET /tasks/{task_id}/archive` with
   `Accept-Encoding: identity` (`follow_redirects=False`) into a private staging dir, drains and
   verifies the complete gzip stream, rejects symlinks, hardlinks, FIFOs, devices, `.git`/`.hg`/`.svn`

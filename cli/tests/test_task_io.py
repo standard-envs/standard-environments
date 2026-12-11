@@ -133,7 +133,7 @@ def test_task_pull_resolves_historical_version_and_prints_fork_hint(
     assert TASK_UUID in result.output
     assert str(dest) in result.output
     assert f"https://ge.test/tasks/{TASK_UUID}" in result.output
-    assert "se task fork" not in result.output
+    assert f"se task fork {TASK_UUID}" in result.output
     assert (dest / "assets" / "data.bin").read_bytes() == b"\x00\x01\xff"
     assert stat.S_IMODE((dest / "solution" / "solve.sh").stat().st_mode) == 0o755
 

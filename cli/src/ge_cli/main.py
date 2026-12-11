@@ -435,10 +435,46 @@ def task_pull(
     )
     if not pulled.owned:
         typer.echo(
-            f"Note: {pulled.qualified_name} belongs to another author; "
-            f"fork it on the task page ({login.task_link(pulled.task_id)}) "
-            "and pull your fork before editing and pushing."
+            f"{pulled.qualified_name} belongs to another author. "
+            f"Run `{COMMAND} task fork {pulled.task_id}` to edit a private copy, "
+            f"or fork it on the task page ({login.task_link(pulled.task_id)})."
         )
+
+
+@task_app.command("fork")
+def task_fork(
+    ref: str = typer.Argument(..., help="Source task `org/name` or exact task UUID."),
+    destination: Path | None = typer.Argument(
+        None, help="New destination path (defaults to the fork's assigned name)."
+    ),
+    version: int | None = typer.Option(
+        None, "--version", min=1, help="Exact source version for `org/name`."
+    ),
+) -> None:
+    """Create a private copy of a runnable task and check it out for editing."""
+    from ge_cli import _task_io
+
+    def announce(fork: _task_io.ForkDetails) -> None:
+        """Print the acknowledged fork before beginning local checkout."""
+        typer.echo(
+            f"Created {fork.qualified_name} v{fork.version} "
+            f"({fork.task_id}), visibility {fork.visibility}"
+        )
+
+    try:
+        login = _push.load_login()
+        with _push.client() as http:
+            forked = _task_io.fork_task(
+                login, http, ref, destination, version=version, on_created=announce
+            )
+    except (httpx.HTTPError, ValueError, OSError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+
+    typer.echo(f"Checked out to {forked.destination}")
+    typer.echo(
+        f"After editing, run `{COMMAND} push {shlex.quote(str(forked.destination))}`."
+    )
 
 
 def _render_gate(gate: LocalGate, *, skip_run: bool, skip_quality: bool) -> None:
@@ -799,7 +835,8 @@ def _push_one(
     if task.get("contributor_id") != user:
         raise _push.PushRefused(
             "these exact bytes are another user's task; nothing was added to your "
-            "My tasks (change any file to upload your own version)"
+            f"My tasks. Run `{COMMAND} task fork {task['task_id']}` "
+            "to create a private copy."
         )
     typer.echo(
         f"  {task['org']}/{task['name']} v{task['version']}: "
