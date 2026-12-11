@@ -1,0 +1,14 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "gemini/sta-762-admission-manifest-hash"
+  at: "2026-12-11T03:54:44.520620Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Task-tree verification: declared metadata over a full re-hash (254-D)' against _index_task_tree_manifests and _task_tree_resources in services/api/src/ge_api/services/dataset_admission.py and services/api/src/ge_api/services/fs_clock.py; the rest of the note was not re-read."
+  details: "Documented the racy-clean guard against same-tick rewrites using ge_api.services.fs_clock and corrected the residual-gap statement."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "gemini/sta-762-admission-manifest-hash"
+  at: "2026-12-11T03:54:46.761120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for task_tree, task-tree, dataset_admission, fs_clock, 254-D, racy, spot check, and dataset-loading-pipeline; the sole link to dataset-loading-pipeline.md (line 259) covers dataset orchestrator heartbeats and shutdown grace, not admission hashing. The rest of the note was not re-read."
+  details: "Dependency-only attestation for okf/architectures/dataset-loading-pipeline.md update."
