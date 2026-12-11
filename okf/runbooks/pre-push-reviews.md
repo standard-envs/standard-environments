@@ -226,7 +226,9 @@ reports its own failure, not this one, because a failed gate raises before the c
 runs, and a detached worktree of the pushed SHA is never checked. The user asked
 for this fail-closed step on 2026-12-09 (STA-599). It has two limits: an edit made and
 undone while the gate ran leaves HEAD and status as they were, so it is not seen; and an edit
-made after the check, before the push leaves, is not seen either.
+made after the check, before the push leaves, is not seen either. A gate step that writes
+an unignored file fails the push the same way and names the file; none does since the
+Terraform contract runs `init` with `-lockfile=readonly`, so a clean gate leaves `git status` empty.
 
 The root, ge-core, ge-criteria and ge-okf pytest configurations load
 `ge_core.pytest_target_guard`. With no named file or directory, it reports that no

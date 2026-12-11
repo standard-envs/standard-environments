@@ -5,3 +5,10 @@
   status: pass
   method: "Read the new paragraph after the tree-binding paragraph and the mocked-tests paragraph (the lines that said the gate reads edits made during it) against _checkout_moved and _pushed_tree in scripts/run_touched_tests.py, the new tests in cli/tests/test_clone_handoff_mocked.py and merge_check.check in scripts/merge_check.py. Checked that execute_groups and selected_tests_for_head reuse the checkout and get the check, that merge_check tests a commit-tree commit no checkout is on, and that a failing gate raises before the post-check. The rest of the note was not re-read."
   details: "The note now says the reused clean checkout is read again once after the gate, what happens when HEAD or status moved, which callers get the check, that the user asked for the step on 2026-12-09 (STA-599), and its two limits."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-599-gate-pins-clean-checkout"
+  at: "2026-12-11T02:57:58.536035Z"
+  kind: reread
+  status: pass
+  method: "Re-read the STA-599 paragraph (the reused-checkout check, line 219 on) and the mocked-tests sentence (line 648) against _checkout_moved and _pushed_tree in scripts/run_touched_tests.py, execute_groups and selected_tests_for_head (its two callers), merge_check.py:197 (commit-tree) and Makefile:60 (init -lockfile=readonly). Checked it against two real runs of the branch's own .githooks/pre-push: a clean gate left git status empty, and one with an untracked file added mid-gate was refused naming it. The rest of the note was not re-read."
+  details: "Added that a gate step writing an unignored file fails the push naming it, and that none does since the Terraform contract runs init with -lockfile=readonly."
