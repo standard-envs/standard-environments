@@ -1,0 +1,7 @@
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-790-pypi-trusted-publishing"
+  at: "2026-12-11T11:24:47.181542Z"
+  kind: reread
+  status: pass
+  method: "Checked triggers, artifact paths, job permissions and environments against the workflow. Ran its tag checks and both builds using uv 0.13.5, then installed both wheels with the runbook command using local wheel paths. Compared account setup and reviewer support with PyPI and GitHub docs. No hosted publish or approval was exercised."
+  details: "Adds the CLI Trusted Publishing release and operator approval procedure."
