@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { buildModel } from "./board-model";
+import { buildModel, whatWhy } from "./board-model";
 import { metricRows, rowFit, type Built, type View } from "./board-charts";
 import { SectorBalanced, SectorGate, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
 import { CARDS } from "./board-cards";
@@ -135,7 +135,9 @@ it("heads its run group columns plainly and says model group on a model board", 
   const v = { ...base, m: buildModel({ ...base.m.d, group: { ...base.m.d.group, kind: "model" } } as Board) };
   render(<SectorBalanced v={v} />);
   expect(screen.getAllByRole("columnheader")[0].textContent).toBe("Model group");
-  expect(screen.getByText(/run by every compared model group/)).toBeTruthy();
+  // Card-face footer prose is gone; the explanation lives in (i) with model-group wording.
+  expect(screen.queryByText(/run by every compared model group/)).toBeNull();
+  expect(whatWhy(v.m, "sector_balanced").what).toMatch(/run by every compared model group/);
 });
 
 
@@ -143,8 +145,14 @@ it("heads its run group columns plainly and says model group on a model board", 
 const ring = () => echartProps.at(-1)!;
 /** The ring last built, as the stand-in was handed it. */
 const ringBuilt = () => handed.filter(isRing).at(-1) as Built;
-/** The characters in each of the last drawn bars' names, left to right, which `rowFit` leans them by. */
-const barChars = () => ((handed.filter((b) => !isRing(b)).at(-1) as Built).opt.xAxis as { data: string[] }).data.map((name) => name.length);
+/** The two-line label character lengths of each last-drawn bar, matching `ranked({ upright })`. */
+const barChars = () => {
+  const x = (handed.filter((b) => !isRing(b)).at(-1) as Built).opt.xAxis as { data: string[]; axisLabel: { formatter: (name: string) => string } };
+  return x.data.map((name) => {
+    const [a = "", b = ""] = x.axisLabel.formatter(name).split("\n").map((s) => s.replace(/^\{[^|]+\|(.*)\}$/, "$1"));
+    return Math.max(a.length, Math.ceil(b.length * 0.88));
+  });
+};
 /** The bars last drawn, as run group and value, best first. */
 const bars = () => ((handed.filter((b) => !isRing(b)).at(-1) as Built).opt.series as { data: { cfg: string; value: number }[] }[])[0].data.map((d) => [d.cfg, d.value]);
 /** The chips of the shown axis, All first; the group is named for the axis. */
@@ -507,7 +515,7 @@ it("registers one sector card for the composition and the term bars, shown only 
   // Its measure switch opens on reward, the first measure the build stores sector cells for.
   expect(card.list!(v, null)[0]).toBe("reward");
   // Its title is the only text it carries about its figures: no sub line and no why line.
-  expect([card.sub, card.why]).toEqual([undefined, undefined]);
+  expect(["sub" in card, "why" in card]).toEqual([false, false]);
   expect(card.show!(v, null)).toBe(true);
   const closed = buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, gate: { ...v.m.d.sectors!.gate, ok: false } } } as Board);
   expect(card.show!({ ...v, m: closed }, null)).toBe(false);

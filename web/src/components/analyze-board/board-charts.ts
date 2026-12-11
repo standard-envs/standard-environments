@@ -1,6 +1,7 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
-import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
+import { PROVIDER_DEFAULT } from "@/lib/effort-label";
+import { allEqual, bad, effortName, failedBy, fmt, fp, gapN, meta, modelShort, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
 import { alpha, PALETTE, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
@@ -69,13 +70,11 @@ const taskSlider = (v: View, rows: number, axis: "x" | "y"): Option[] | undefine
   handleStyle: { color: v.T.panel, borderColor: v.T.muted }, textStyle: { color: v.T.muted, fontSize: 10 },
 }] : undefined);
 
-/** Rich-text styles for run group names: the run group's own colour swatch, and bold text for the lineup. */
+/** Rich-text styles for horizontal run group names: each group's colour swatch, bold in the lineup. */
 function richNames(v: View): Option {
   const rich: Option = {
     g: { width: 9, height: 9, borderRadius: 2, backgroundColor: v.T.grey }, n: { color: v.T.muted, padding: [0, 0, 0, 6], fontSize: 12 },
     b: { color: v.T.ink, fontWeight: 600, padding: [0, 0, 0, 6], fontSize: 12 },
-    // An upright name comes before its swatch, so its gap to the swatch is on its right.
-    nu: { color: v.T.muted, padding: [0, 6, 0, 0], fontSize: 12 }, bu: { color: v.T.ink, fontWeight: 600, padding: [0, 6, 0, 0], fontSize: 12 },
   };
   PALETTE.forEach((c, i) => { rich[`s${i}`] = { width: 9, height: 9, borderRadius: 2, backgroundColor: c }; });
   return rich;
@@ -86,12 +85,74 @@ const coverage = (v: View, id: string) => (v.m.cfg[id].complete ? "" : ` (${v.m.
 const NAME_WIDTH = 180;
 /** About how wide one character of a 10.5 to 11.5 px chart label prints, in pixels. */
 const CHAR_PX = 6.5;
-/** A run group's axis label in `richNames` markup: its own colour swatch, bold when it is in the lineup. *upward* puts
-    the swatch after the name, for a name turned to read up so that every swatch sits at the axis. */
-function nameMarkup(v: View, id: string | undefined, upward = false): string {
+/** A run group's horizontal axis label in `richNames` markup: its own colour swatch, bold in the lineup. */
+function nameMarkup(v: View, id: string | undefined): string {
   if (!id) return "";
   const k = PALETTE.indexOf(v.colorOf(id) ?? ""), swatch = k < 0 ? "{g|}" : `{s${k}|}`, style = hot(v, id) ? "b" : "n";
-  return upward ? `{${style}u|${v.m.label[id]}}${swatch}` : `${swatch}{${style}|${v.m.label[id]}}`;
+  return `${swatch}{${style}|${v.m.label[id]}}`;
+}
+/** *text* as an ECharts rich-text span in *style*, escaping braces and line breaks. */
+const richSpan = (style: string, text: string) => `{${style}|${text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
+/** Rich-text styles for two-line upright labels: model name above muted harness and reasoning. */
+function uprightRich(v: View): Option {
+  return {
+    name: { color: v.T.ink, fontFamily: v.T.font, fontSize: 12, fontWeight: 600, align: "right" },
+    dim: { color: v.T.muted, fontFamily: v.T.font, fontSize: 12, fontWeight: 400, align: "right" },
+    meta: { color: v.T.muted, fontFamily: v.T.font, fontSize: 10.5, align: "right" },
+  };
+}
+/** Two-line upright label lines for run group *id*: model name on line 1, harness and reasoning (plus any collision breaker) on line 2. */
+function uprightParts(v: View, id: string): [string, string] {
+  const c = v.m.cfg[id], short = modelShort(c.model);
+  const sameShort = v.m.ids.some((other) => other !== id && modelShort(v.m.cfg[other].model) === short && v.m.cfg[other].model !== c.model);
+  const line1 = sameShort ? c.model : short;
+  const baseMeta = [c.harness, effortName(c.effort, c.effort_label)].filter(Boolean);
+  const metaParts = [...baseMeta];
+  const baseKey = (k: string) => { const x = v.m.cfg[k]; return [sameShort ? x.model : modelShort(x.model), x.harness, effortName(x.effort, x.effort_label)].join("|"); };
+  const peers = v.m.ids.filter((other) => baseKey(other) === baseKey(id));
+  if (peers.length > 1) {
+    for (const part of [(k: string) => v.m.cfg[k].provider, (k: string) => v.m.cfg[k].harness_version, (k: string) => v.m.cfg[k].name ?? null,
+      (k: string) => (v.m.cfg[k].effort === PROVIDER_DEFAULT ? "not requested" : "requested")]) {
+      if (new Set(peers.map(part)).size > 1) { const val = part(id); if (val) metaParts.push(val); }
+    }
+  }
+  return [line1, metaParts.join(" · ")];
+}
+/** Two-line ECharts rich-text markup for an upright bar's x-axis label. */
+function uprightMarkup(v: View, id: string | undefined): string {
+  if (!id) return "";
+  const [line1, line2] = uprightParts(v, id);
+  const primary = !v.lineup.length || hot(v, id) ? "name" : "dim";
+  return line2 ? `${richSpan(primary, line1)}\n${richSpan("meta", line2)}` : richSpan(primary, line1);
+}
+/** Compact costs and counts at 3, 2 and 1 significant figures, matching the public landing bars. */
+const FIGURES = [3, 2, 1].map((digits) => ({
+  cost: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumSignificantDigits: digits }),
+  count: new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: digits }),
+}));
+let cachedPen: CanvasRenderingContext2D | null | undefined;
+/** A shared 2D canvas context for measuring upright bar value labels, or null when canvas is unavailable. */
+function measurePen(): CanvasRenderingContext2D | null {
+  if (cachedPen !== undefined) return cachedPen;
+  try { cachedPen = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d"); } catch { cachedPen = null; }
+  return cachedPen;
+}
+/** The first of *labels* fitting within *room* px in 600 12px *font*, else the most compact candidate. */
+export function fitted(labels: string[], room: number, font: string): string {
+  const pen = measurePen();
+  if (pen) pen.font = `600 12px ${font}`;
+  return labels.find((label) => (pen ? pen.measureText(label).width : label.length * NAME_CHAR) <= room) ?? labels.at(-1)!;
+}
+/** Candidate upright bar labels for *value* in *unit*, ordered from most precise to most compact. */
+function uprightLabels(unit: string, value: number): string[] {
+  if (unit === "usd") return value === 0 ? ["$0"] : [...FIGURES.map((f) => f.cost.format(value)), ...(value > 0 && value < 0.01 ? ["<1¢"] : [])];
+  if (unit === "tokens") return FIGURES.map((f) => f.count.format(value));
+  if (unit === "fraction" || unit === "reward") return [fmt(unit, value), value.toFixed(2), value.toFixed(1)];
+  if (unit === "percent") return [fmt(unit, value), `${Math.round(value * 100)}%`];
+  if (unit === "seconds") return [fmt(unit, value), value >= 5400 ? `${Math.round(value / 3600)}h` : value >= 90 ? `${Math.round(value / 60)}m` : `${Math.round(value)}s`];
+  if (unit === "tokens_per_second") return [fmt(unit, value), `${Math.round(value)}/s`, `${Math.round(value)}`];
+  if (unit === "ratio") return [fmt(unit, value), `${Math.round(value)}×`];
+  return [fmt(unit, value), ...FIGURES.map((f) => f.count.format(value))];
 }
 
 /** The what/why note under a tooltip. */
@@ -241,9 +302,11 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     && rows.every((r) => r.value! >= 0 && r.value! <= 1);
   /** An interval end as shown: a bounded measure's whisker, printed interval and tooltip stop at 0 and 1. */
   const end = (n: number | null | undefined) => (bounded ? held(n) : n);
-  /** A row's tooltip: its value, its interval when drawn, and any extra lines. */
+  /** A row's tooltip: its value, its interval when drawn, any upright note, and extra lines. */
   const tipFor = (r: Row) => tip(v, r.config, [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
-    ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(end(r.low))} to ${fv(end(r.high))}`] as [string, string]] : []), ...(r.extra ?? [])], key);
+    ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(end(r.low))} to ${fv(end(r.high))}`] as [string, string]] : []),
+    ...(o.upright && r.note && !r.extra?.some(([k]) => k === "Tasks with a retry") ? [["Coverage", r.note] as [string, string]] : []),
+    ...(r.extra ?? [])], key);
   const series: Option[] = [];
   if (o.ci) series.push({
     type: "custom", silent: true, z: 1, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [end(r.low) ?? null, end(r.high) ?? null, i]),
@@ -272,17 +335,20 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     // A negative bar hangs below the line with its lower corners rounded and its value under it.
     bars.data = bars.data.map((d) => ({ ...d, itemStyle: { ...d.itemStyle, borderRadius: d.value < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
       ...(d.value < 0 ? { label: { position: "bottom" } } : {}) }));
-    const chars = ids.map((id) => v.m.label[id].length), fit = o.upright(ids.length, chars);
-    // The row's height, or taller when the longest name would leave the plot under its least height.
-    const names = NAME_MARGIN + nameReach(Math.max(0, ...chars)).down;
+    const chars = ids.map((id) => { const [a, b] = uprightParts(v, id); return Math.max(a.length, Math.ceil(b.length * 0.88)); });
+    const fit = o.upright(ids.length, chars);
+    // The row's height, or taller when the longest two-line name would leave the plot under its least height.
+    const names = NAME_MARGIN + nameReach(Math.max(0, ...chars)).down + 13;
+    const nonNegative = rows.every((r) => r.value! >= 0);
     return { h: Math.max(UPRIGHT_HEIGHT, Math.ceil(26 + PLOT_MIN + names)), w: fit.chart, fit, skipped, missing, opt: { ...base(v),
       // The plot starts past the names' lean, and the names stay inside the canvas: the bottom gives way to them.
       grid: { left: BARS_PAD / 2 + fit.lean, right: BARS_PAD / 2, top: 26, bottom: 0, outerBoundsMode: "auto" },
-      // Leaning to read up, every name ends at its swatch, so the swatches make one row under the axis.
-      xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v), axisTick: { show: false }, axisLine: { lineStyle: { color: v.T.rule } },
-        axisLabel: { interval: 0, rotate: 90 - NAME_LEAN, margin: NAME_MARGIN, overflow: "none", formatter: (name: string) => nameMarkup(v, v.m.byLabel[name], true), rich: richNames(v) } },
-      // A 0 to 1 measure keeps its axis at 0 to 1 with a line every 0.25; any other leaves both ends to the chart.
-      yAxis: { type: "value", min: bounded ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? 0.25 : undefined,
+      // Leaning to read up, each label prints model name above muted harness and reasoning.
+      xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v), axisTick: { show: false },
+        axisLine: { onZero: false, lineStyle: { color: v.T.rule } },
+        axisLabel: { interval: 0, rotate: 90 - NAME_LEAN, lineHeight: 13, margin: NAME_MARGIN, overflow: "none", formatter: (name: string) => uprightMarkup(v, v.m.byLabel[name]), rich: uprightRich(v) } },
+      // A 0 to 1 measure keeps its axis at 0 to 1 with a line every 0.25; any other non-negative measure starts linearly at 0.
+      yAxis: { type: "value", min: bounded || nonNegative ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? 0.25 : undefined,
         axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: v.T.rule, type: "dotted" } } },
       // Unscrolled bars sit in a frame as narrow as they are, so their card takes its own width: beside the ring, against the
       // card's right edge, it opens left over the ring's side; stacked and centred in the row, it centres on the bars.
@@ -290,7 +356,8 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
         position: (pt: number[], _p: unknown, _d: unknown, _r: unknown, size: { contentSize: number[]; viewSize: number[] }) =>
           [fit.beside ? pt[0] - size.contentSize[0] - 12 : (size.viewSize[0] - size.contentSize[0]) / 2, pt[1] - size.contentSize[1] / 2] }) }),
       series: [{ ...bars, barWidth: fit.bar,
-        label: { ...bars.label, position: "top", distance: 4, fontSize: 12, fontWeight: 600 } }] } };
+        label: { ...bars.label, position: "top", distance: 4, fontSize: 12, fontWeight: 600,
+          formatter: (p: Params) => fitted(uprightLabels(unit, p.value as number), fit.slot, v.T.font) } }] } };
   }
   const right = o.log || o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (o.ci && !bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : "") + (r.note ? ` · ${r.note}` : ""))) : null;
   // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
@@ -322,19 +389,19 @@ export const metricRows = (v: View, key: string, scope: string): Row[] => scopeI
 /** What a usage card shows on a board stored before its current usage totals, until its rebuild adds them. */
 const REBUILDING = "This board was stored before its current usage totals; it is being rebuilt with them.";
 
-/** Each run group's usage for one round, its task means summed, ranked on a log axis with the tasks it summed on hover. */
-export function roundTotals(v: View, key: string, scope: string): Built {
+/** Each run group's usage for one round, its task means summed, as upright linear-from-0 bars with the tasks summed on hover. */
+export function roundTotals(v: View, key: string, scope: string, fit: Fit): Built {
   const usage = v.m.d.usage;
   if (!usage) return empty(v, REBUILDING);
   const rows = scopeIds(v, scope).flatMap((id) => {
     const r = usage.rounds.find((x) => x.config === id && x.key === key), of = v.m.cfg[id].task_count;
     return r ? [{ config: id, value: r.total, extra: [["Tasks summed", `${r.tasks} of ${of}`]] as [string, string][] }] : [];
   });
-  return ranked(v, rows, key, { log: true, unit: key === "cost_usd" ? "usd" : "tokens", dir: v.m.reg[key]?.direction ?? "lower", label: `${whatWhy(v.m, key).label}, one round` });
+  return ranked(v, rows, key, { upright: fit, unit: key === "cost_usd" ? "usd" : "tokens", dir: v.m.reg[key]?.direction ?? "lower", label: `${whatWhy(v.m, key).label}, one round` });
 }
 
-/** Each run group's retried attempts' usage for one round, which Per round leaves out, ranked on a linear axis. */
-export function retriedTotals(v: View, key: string, scope: string): Built {
+/** Each run group's retried attempts' usage for one round, which Per round leaves out, as upright linear-from-0 bars. */
+export function retriedTotals(v: View, key: string, scope: string, fit: Fit): Built {
   const usage = v.m.d.usage;
   if (!usage) return empty(v, REBUILDING);
   const unit = key === "cost_usd" ? "usd" : "tokens";
@@ -346,7 +413,7 @@ export function retriedTotals(v: View, key: string, scope: string): Built {
       extra: [["Tasks with a retry", `${n} of ${r.tasks}`], ["Per round, without them", fmt(unit, r.total)],
         ["Added to it", r.total > 0 ? `${((100 * lost) / r.total).toFixed(1)}%` : "-"]] as [string, string][] }];
   });
-  return ranked(v, rows, key, { unit, dir: "lower", label: `${whatWhy(v.m, key).label}, retried attempts, one round` });
+  return ranked(v, rows, key, { upright: fit, unit, dir: "lower", label: `${whatWhy(v.m, key).label}, retried attempts, one round` });
 }
 
 /** Fits upright bars of *n* run groups whose names are *chars* long. */
@@ -385,31 +452,16 @@ export function taskBars(v: View, key: string, task: string, fit: Fit): Built {
   return ranked(v, rows, key, { upright: fit });
 }
 
-/** Distribution across tasks: a box for the middle half, whiskers to the extremes, a dot per task. */
-export function spread(v: View, key: string, scope: string): Built {
+/** Each run group's median across tasks as upright linear-from-0 bars, with quartiles and extremes on hover. */
+export function spread(v: View, key: string, scope: string, fit: Fit): Built {
   const unit = unitOf(v, key);
-  const rows = sortBest(scopeIds(v, scope).flatMap((id) => v.m.row(key, id) ?? []), meta(v.m, key).direction, (r) => r.median ?? 0);
-  const ids = rows.map((r) => r.config), missing = v.lineup.filter((id) => !ids.includes(id));
-  if (!rows.length) return { ...empty(v, "No values recorded for these run groups"), missing };
-  const dots = ids.flatMap((id, i) => v.m.cells(key, id).map((c) => ({ value: [c.mean, i], cfg: id, name: v.m.label[id], task: c.task, itemStyle: { color: v.colorOf(id) ?? v.T.dot, opacity: 0.85 } })));
-  // Skewed times draw on a log axis, which only a set with no zero can.
-  const log = logScale(v, key, dots.map((d) => d.value[0])) && dots.every((d) => d.value[0] > 0);
-  return { h: rowsHeight(ids.length), missing, opt: { ...base(v),
-    grid: { left: 18, right: 24, top: 8, bottom: 30, containLabel: true },
-    xAxis: valueAxis(v, unit, log ? { log } : { min: 0, max: unit === "fraction" ? 1 : undefined }), yAxis: configAxis(v, ids),
-    tooltip: tooltip(v, { formatter: (p: Params) => {
-      if (p.seriesType === "boxplot") {
-        const r = rows[p.dataIndex];
-        return tip(v, r.config, [["Highest task", fmt(unit, r.hi)], ["Upper quartile", fmt(unit, r.q3)], ["Median", fmt(unit, r.median)], ["Lower quartile", fmt(unit, r.q1)], ["Lowest task", fmt(unit, r.lo)]], key);
-      }
-      const d = item(p);
-      return tip(v, d.cfg!, [["Task", v.m.taskName(d.task!)], [whatWhy(v.m, key).label, fmt(unit, d.value[0])]], key);
-    } }),
-    series: [
-      { type: "boxplot", layout: "horizontal", boxWidth: [8, 16], data: rows.map((r) => ({ value: [r.lo, r.q1, r.median, r.q3, r.hi], name: v.m.label[r.config], cfg: r.config,
-        itemStyle: { color: alpha(v.colorOf(r.config) ?? v.T.muted, hot(v, r.config) ? 0.25 : 0.14), borderColor: v.colorOf(r.config) ?? v.T.dot, borderWidth: hot(v, r.config) ? 1.8 : 1.2 } })) },
-      { type: "scatter", z: 4, symbolSize: 5, data: dots },
-    ] } };
+  const rows = scopeIds(v, scope).flatMap((id) => {
+    const r = v.m.row(key, id);
+    if (!r || bad(r.median)) return [];
+    return [{ config: id, value: r.median,
+      extra: [["Highest task", fmt(unit, r.hi)], ["Upper quartile", fmt(unit, r.q3)], ["Lower quartile", fmt(unit, r.q1)], ["Lowest task", fmt(unit, r.lo)]] as [string, string][] }];
+  });
+  return ranked(v, rows, key, { upright: fit, label: "Median" });
 }
 
 /** One segment of a stacked bar: a stored metric, or values a caller supplies. */

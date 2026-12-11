@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { apiUrl } from "@/data/test-support";
 import { analyzeBoardKey, boardSourceKey } from "@/data/analyze-board";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
+import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { AnalyzeBoard } from "./analyze-board";
 import { SECTORS } from "./board-cards";
 import { labelFor } from "./board-model";
@@ -21,6 +22,15 @@ const SOURCE = { kind: "custom", id: BENCHMARK, groupId: GROUP, partitionId: "" 
 const [A, B] = stored.configurations;
 /** The selection id the page's URL carries for a stored configuration row. */
 const row = (c: { id: string }) => `row:${c.id}`;
+
+vi.mock("next/navigation", () => ({
+  /** Return empty query params for DocsProvider in tests. */
+  useSearchParams: () => new URLSearchParams(window.location.search),
+  /** Return a benchmark detail pathname that hosts Analyze docs targets. */
+  usePathname: () => `/benchmarks/custom/${BENCHMARK}`,
+  /** Stub App Router navigation for DocsProvider tests. */
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+}));
 
 vi.mock("./echart", () => ({
   /** Charts draw on canvas, which jsdom lacks; the board's own logic is what is tested. */
@@ -136,8 +146,9 @@ it("hands its actions only the first run groups of a longer selection, up to the
   await screen.findByRole("region", { name: "Lineup" });
   expect(actions).toHaveBeenLastCalledWith([expect.objectContaining({ id: B.id })], expect.any(String));
   expect(screen.getAllByRole("img", { name: "Rasch ability" })).toHaveLength(1);
-  // No judge pairing stored, so its pairing charts stay hidden; the group's own judge checks stay.
+  // No judge pairing stored, so its pairing charts stay hidden; opening detailed statistics reveals the group's own judge checks.
   expect(screen.queryByRole("img", { name: "Two graders, side by side" })).toBeNull();
+  fireEvent.click(screen.getByText("Show detailed statistics"));
   expect(screen.getByRole("heading", { name: /Not measurable yet/ })).toBeTruthy();
 });
 
@@ -209,7 +220,6 @@ it("draws Coverage and By task's chart through their own pickers, the lineup's b
   expect(drawn("Coverage (Cover@τ)")).toEqual({ rows: 2, pressed: "All" });
   for (const sector of ["Time and speed", "Behaviour"]) {
     const byTask = within(screen.getByRole("region", { name: sector })).getByRole("heading", { name: /^By task/ }).closest("article")!;
-    fireEvent.click(within(byTask).getByRole("button", { name: "Chart" }));
     expect(within(byTask).getByRole("combobox", { name: "Task" })).toBeTruthy();
     expect(Number(within(byTask).getByRole("img", { name: "By task" }).dataset.rows)).toBe(1);
     fireEvent.click(within(byTask).getByRole("button", { name: "All" }));
@@ -438,7 +448,9 @@ it("draws a measure the registry adds to a group with no board list to edit", as
     cells: [...stored.cells, ...stored.configurations.flatMap((c, i) => stored.tasks.map((t) => ({ config: c.key, task: t.name, key: extra.key, mean: 3 + i, n: 1, lo: 3 + i, hi: 3 + i, sd: null })))] } });
   mount([row(A)]);
   const behaviour = await screen.findByRole("region", { name: "Behaviour" });
-  expect(within(behaviour).getAllByText(/Brand new count, per trial, mean over tasks/).length).toBeGreaterThan(0);
+  const ranked = within(behaviour).getByRole("heading", { name: /^Ranked/ }).closest("article")!;
+  const about = within(ranked).getByRole("button", { name: "About Brand new count" });
+  expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent).toContain("A measure only the registry names.");
 });
 
 it("keeps a card whose every measure holds one value, naming them instead of dropping the card", async () => {
@@ -457,6 +469,7 @@ it("explains a grader-pair card in its (i), since the pair it shows has no descr
   const [first] = stored.configurations;
   serve({ judge: { pairs: [{ a: "recall", b: "review", configs: [{ config: first.id, a: 0.8, b: 0.7 }], cases: [[0.8, 0.7]], config_level: null, case_level: null }] } });
   mount(stored.configurations.map((c) => c.key));
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
   const about = await screen.findByRole("button", { name: "About Two graders, side by side" });
   expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/Per run group/);
 });
@@ -468,6 +481,7 @@ it("names what the missing agreement level needs when only the other one can be 
   serve({ judge: { pairs: [{ a: "recall", b: "review", configs: ids.map((config) => ({ config, a: 0.8, b: 0.7 })),
     cases: [[0.8, 0.7], [0.4, 0.5]], config_level: level, case_level: null }] } });
   mount(stored.configurations.map((c) => c.key));
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
   expect(await screen.findByText(/Too few to estimate: 2 cases; needs 5/)).toBeInTheDocument();
   // Kendall's τ and its p read as `τ (p = x)`, as every inline p on the board does.
   expect(screen.getByText("0.70 (p = 0.200)")).toBeInTheDocument();
@@ -478,6 +492,7 @@ it("names the counts and thresholds of a judge criterion too small for either ag
   serve({ judge: { pairs: [{ a: "recall", b: "review", configs: [{ config: first.id, a: 0.8, b: 0.7 }],
     cases: [[0.8, 0.7], [0.4, 0.5]], config_level: null, case_level: null }] } });
   mount(stored.configurations.map((c) => c.key));
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
   expect(await screen.findByText(/1 run group and 2 cases/)).toBeInTheDocument();
 });
 
@@ -485,10 +500,12 @@ it("names what a model board's statistics compare, and leaves Standard's wording
   // A model board names each row by its saved group, as the builder writes it.
   serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
   mount([row(A)]);
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
   expect(await screen.findByText("Needs three or more model groups with attempts sharing two or more tasks.")).toBeTruthy();
   cleanup();
   serve();
   mount([row(A)]);
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
   expect(await screen.findByText("Needs three or more run groups sharing two or more tasks.")).toBeTruthy();
   expect(screen.queryByText(/model groups? with attempts/)).toBeNull();
 });
@@ -525,6 +542,7 @@ it("draws every run group on a card that draws only the lineup when no lineup is
     { config: "c1", key: "cost_usd", total: 0.5, tasks: 3, retried: 0, retried_tasks: 0 }] };
   serve({ board: { ...stored, usage } });
   mount([]);
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
   await screen.findByRole("img", { name: "Gap on shared tasks" });
   expect(drawn("Gap on shared tasks")).toEqual({ rows: 2, pressed: "All" });
   const gap = screen.getByRole("img", { name: "Gap on shared tasks" }).closest("article")!;
@@ -540,15 +558,17 @@ it("shows what retried attempts spent beside Per round once a run group retried 
   serve({ board: { ...stored, usage } });
   mount([]);
   const card = (await screen.findByRole("heading", { name: /Retries per round/ })).closest("article")!;
-  expect(card.textContent).toMatch(/spent on attempts that a retry replaced/);
+  const retriedTip = document.getElementById(within(card).getByRole("button", { name: "About Retries per round" }).getAttribute("aria-describedby") ?? "");
+  expect(retriedTip?.textContent).toMatch(/attempts a retry replaced/);
   const round = screen.getByRole("heading", { name: /^Per round/ }).closest("article")!;
-  expect(round.textContent).toMatch(/counted attempts/);
+  const roundTip = document.getElementById(within(round).getByRole("button", { name: "About Per round" }).getAttribute("aria-describedby") ?? "");
+  expect(roundTip?.textContent).toMatch(/counted attempts/);
 });
 
 it("draws none of the cards STA-110 removed, and keeps Time's By task", async () => {
   serve();
   mount([]);
-  await screen.findByRole("region", { name: "Lineup" });
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
   /** The card titles in the sector named *name*, each without its (i) button. */
   const titles = (name: string) => within(screen.getByRole("region", { name })).queryAllByRole("heading", { level: 3 }).map((h) => h.firstChild?.textContent);
   const removed: Record<string, string[]> = {
@@ -830,10 +850,11 @@ it("keeps the Sector section, and its docs anchor, on a board stored before sect
   expect(within(section).getByText("This board was stored before sectors; it is rebuilt with them.")).toBeTruthy();
 });
 
-it("draws every board section with its id, docs anchor and focus stop", /** The stored board draws each SECTORS entry, so a section that loses its anchor fails here; a card gated on data it lacks needs that data in serve(). */ async () => {
+it("draws every board section with its id, docs anchor and focus stop", /** The stored board draws each SECTORS entry (detailed ones once opened), so a section that loses its anchor fails here. */ async () => {
   serve();
   mount([row(A), row(B)]);
   await screen.findByRole("heading", { name: "Outcome and quality" });
+  fireEvent.click(screen.getByText("Show detailed statistics"));
   for (const s of SECTORS) {
     const section = (await screen.findByRole("heading", { level: 2, name: s.name })).closest("section")!;
     expect(section.id, s.id).toBe(`analyze-${s.id}`);
@@ -862,4 +883,59 @@ it("anchors every board section for the docs, each bound to a heading of the Ana
     // The Sectors section keeps its older plural heading; the others read as the board names them.
     if (s.id !== "sectors") expect(block?.content.map((c) => c.text ?? "").join(""), s.id).toBe(s.name);
   }
+});
+
+it("places Sector first, opens By task on Chart, keeps frontier scatters in main view, and folds detailed tables behind one toggle", async () => {
+  const [a, b] = stored.configurations.map((c) => c.key);
+  const term = (key: string, tasks: number) => ({ key, label: key.toUpperCase(), tasks, thin: false, task_keys: [] });
+  const cells = [{ config: a, term: "s1", key: "reward", mean: 0.9, n_tasks: 20, sd: 0.1 }];
+  const axis = { axis: "domain", primaries: true, unlabelled: 0, overall_order: [a, b], terms: [term("s1", 20), term("s2", 10), term("s3", 6)], cells, marks: [], ranks: [], balanced: [] };
+  const sectors = { gate: { ok: true, tasks: 36, labelled: 36, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [axis], cross: [] };
+  const wallCells = stored.cells.map((c) => (c.key === "wall_seconds" ? { ...c, mean: c.config === A.key ? 30 : 90, lo: c.config === A.key ? 30 : 90, hi: c.config === A.key ? 30 : 90 } : c));
+  serve({ board: { ...stored, cells: wallCells, sectors } });
+  const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A), row(B)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  const mainSections = [...view.container.querySelectorAll("section[id^='analyze-']")].filter((el) => !el.closest("details"));
+  expect(mainSections[0]?.id).toBe("analyze-sectors");
+  // Frontier scatters stay in the main view.
+  expect(screen.getByRole("img", { name: "Reward against cost" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "Reward against waiting time" })).toBeTruthy();
+  // By task opens on Chart, not Table.
+  const byTask = within(screen.getByRole("region", { name: "Time and speed" })).getByRole("heading", { name: /^By task/ }).closest("article")!;
+  expect(within(byTask).getByRole("button", { name: "Chart" }).getAttribute("aria-pressed")).toBe("true");
+  expect(within(byTask).getByRole("button", { name: "Table" }).getAttribute("aria-pressed")).toBe("false");
+  // Heavy tables and detailed sectors are folded until toggled.
+  expect(screen.queryByRole("heading", { name: /^Tools called/ })).toBeNull();
+  expect(screen.queryByRole("heading", { name: /^Strong and weak sectors/ })).toBeNull();
+  expect(screen.queryByRole("heading", { level: 2, name: "Head to head and significance" })).toBeNull();
+  expect(screen.queryByRole("heading", { level: 2, name: "Grader agreement" })).toBeNull();
+  expect(screen.queryByRole("heading", { level: 2, name: "Tasks" })).toBeNull();
+  fireEvent.click(screen.getByText("Show detailed statistics"));
+  expect(await screen.findByRole("heading", { level: 2, name: "Head to head and significance" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Grader agreement" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Tasks" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /^Tools called/ })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /^Strong and weak sectors/ })).toBeTruthy();
+  // Task discrimination also opens on Chart.
+  const disc = screen.getByRole("heading", { name: /^Task discrimination/ }).closest("article")!;
+  expect(within(disc).getByRole("button", { name: "Chart" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+it("lets in-app guides reveal a folded section inside Show detailed statistics", async () => {
+  serve();
+  Element.prototype.scrollIntoView = vi.fn();
+  /** Trigger DocsProvider.showInApp for a folded Analyze section. */
+  function RevealTrigger() {
+    const docs = useDocs();
+    return <button type="button" onClick={() => docs.showInApp("analyze-significance")}>Reveal significance</button>;
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<DocsProvider><RevealTrigger /><QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A), row(B)]} select={vi.fn()} limit={20} /></QueryClientProvider></DocsProvider>);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(screen.queryByRole("heading", { level: 2, name: "Head to head and significance" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Reveal significance" }));
+  const heading = await screen.findByRole("heading", { level: 2, name: "Head to head and significance" });
+  const section = heading.closest("section")!;
+  expect(section.closest("details")?.open).toBe(true);
+  expect(document.activeElement).toBe(section);
 });

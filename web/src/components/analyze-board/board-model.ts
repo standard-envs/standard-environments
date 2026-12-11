@@ -59,6 +59,12 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   time_split: ["Where the time goes", "Mean time per trial in environment setup, agent setup, the agent working and grading, drawn as shares of the first three; grading runs after the agent finishes, outside wall time, and is shown as its own span.", "Separates the agent's own working time from the platform's overhead."],
   trial_outcomes: ["Trial outcomes", "Counted attempts, including those a retry replaced, by how they ended: scored, scored with no answer, failed by the agent or by the system, unscored, or void.", "A failed or void trial is wasted whatever it would have scored; who failed says whether to fix the agent or the platform."],
   tool_mix: ["Tool mix", "Each run group's tool calls split into reading, searching, editing, running and the rest, averaged per trial.", "Shows how a run group works: how much it reads before editing, and whether it runs code to check itself."],
+  tools_called: ["Tools called", "Each tool and MCP server by mean calls per trial whose trace was read; calls inside a code-mode script count as the script's own calls (Codex counts call sites, so a call in a loop counts once).", "Names the tools behind the mix, so a run group's reads, searches and MCP calls can be told apart."],
+  sector_marks: ["Strong and weak sectors", "Sectors where a run group's reward differs from its own other tasks, past a Benjamini-Hochberg correction over the sectors it was tested on.", "Says what a run group is good and bad at, beyond its overall score."],
+  sector_ranks: ["Where the order changes", "The compared run groups ordered by reward inside each sector on the tasks every compared run group ran, against their overall order, lowest agreement first.", "Finds the sectors where the overall winner is not the best."],
+  sector_balanced: ["Balanced across sectors", "Each run group's task-weighted mean reward on shared tasks beside its mean over non-thin sectors run by every compared run group, so a large sector counts once.", "Shows how much a rank comes from the benchmark's sector mix."],
+  judges_compared: ["Judges compared", "Every grade of these runs, counted and additional, by the judge its grading job named.", "Shows whether a score depends on which judge graded it, and how steady one judge is when it grades the same run again."],
+  judge_missing: ["Not measurable yet", "Judge reliability checks this board cannot run yet and what each one needs.", "States what is missing so none of these checks is silently omitted."],
   snr: ["Signal-to-noise per task", "Spread of task means across run groups divided by the mean spread across reruns of that task.", "Below 1, reruns of one run group vary more than run groups differ: the task cannot rank them."],
 };
 
@@ -101,7 +107,7 @@ export function labelFor(c: { model: string; effort: string | null; effort_label
 }
 
 /** An effort as the board names it: a known level as is, a default by the level it ran at (`shown`, else the shared label), any other as thinking. */
-function effortName(effort: string | null, shown?: string | null): string {
+export function effortName(effort: string | null, shown?: string | null): string {
   if (!effort) return "";
   if (EFFORTS.includes(effort)) return effort;
   if (effort === PROVIDER_DEFAULT) return shown ?? DEFAULT_EFFORT_LABEL;

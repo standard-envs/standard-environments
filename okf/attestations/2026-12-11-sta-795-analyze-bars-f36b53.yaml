@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-795-analyze-bars"
+  at: "2026-12-11T05:19:59.101427Z"
+  kind: reread
+  status: pass
+  method: "Read and updated lines 1321-1324, 2350-2365, and 2450-2460 against web/src/components/analyze-board/{analyze-board.tsx,board-cards.tsx,board-charts.ts,board-model.ts,board-sectors.tsx,echart.tsx}; backend rebuild and storage sections were not re-read."
+  details: "STA-795: Sector first, 6 ranking cards upright linear-from-0 with fitted & two-line labels, chart-first By task/Task discrimination, (i)-only explanations, Show detailed statistics fold."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-795-analyze-bars"
+  at: "2026-12-11T05:20:00.206918Z"
+  kind: reread
+  status: pass
+  method: "Read and updated line 135 against services/api/src/ge_api/docs_seed/analyze.json; other guide sections were not re-read."
+  details: "STA-795: updated Analyze guide summary sentence for Sectors first, upright bars, chart-first defaults, (i)-only captions, and Show detailed statistics fold."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-795-analyze-bars"
+  at: "2026-12-11T05:20:01.345398Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md with rg for analyze|Sectors|Show detailed|Per round|By task; matched only server-side round-completion and board-mark references with no Analyze board UI coupling. File was not re-read in full."
