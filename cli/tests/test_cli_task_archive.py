@@ -31,8 +31,9 @@ def _tar_gz(
         tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as archive,
     ):
         for name, body, kind, mode, linkname in entries:
-            info = tarfile.TarInfo("placeholder" if "\x00" in name else name)
-            if "\x00" in name:
+            has_ctrl = any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
+            info = tarfile.TarInfo("placeholder" if has_ctrl else name)
+            if has_ctrl:
                 info.pax_headers = {"path": name}
             info.type = kind
             info.mode = mode
@@ -149,7 +150,25 @@ def test_pull_archive_refuses_empty_directory_without_clobbering(
         ("a//b.txt", tarfile.REGTYPE, ""),
         ("a\\b.txt", tarfile.REGTYPE, ""),
         ("C:foo.txt", tarfile.REGTYPE, ""),
+        ("filename::$DATA", tarfile.REGTYPE, ""),
+        ("bad:stream", tarfile.REGTYPE, ""),
         ("bad\x00name.txt", tarfile.REGTYPE, ""),
+        ("bad\x01name.txt", tarfile.REGTYPE, ""),
+        ("trailing ", tarfile.REGTYPE, ""),
+        ("trailing.", tarfile.REGTYPE, ""),
+        ("dir /file.txt", tarfile.REGTYPE, ""),
+        ("dir./file.txt", tarfile.REGTYPE, ""),
+        ("CON", tarfile.REGTYPE, ""),
+        ("con.txt", tarfile.REGTYPE, ""),
+        ("CON .txt", tarfile.REGTYPE, ""),
+        ("NUL.toml", tarfile.REGTYPE, ""),
+        ("LPT1.sh", tarfile.REGTYPE, ""),
+        (".git", tarfile.DIRTYPE, ""),
+        (".git/config", tarfile.REGTYPE, ""),
+        (".git/hooks/fsmonitor-watchman", tarfile.REGTYPE, ""),
+        ("nested/.GIT/HEAD", tarfile.REGTYPE, ""),
+        (".hg/hgrc", tarfile.REGTYPE, ""),
+        (".svn/entries", tarfile.REGTYPE, ""),
         ("link.sh", tarfile.SYMTYPE, "solution/solve.sh"),
         ("hard.sh", tarfile.LNKTYPE, "solution/solve.sh"),
         ("pipe", tarfile.FIFOTYPE, ""),

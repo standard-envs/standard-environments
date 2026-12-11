@@ -22,10 +22,22 @@ _CHUNK_BYTES = 64 * 1024
 _DIR_MODE = 0o755
 _FILE_MODE = 0o644
 _EXEC_MODE = 0o755
+_FORBIDDEN_PATH_CHARS = frozenset(':<>|"?*')
+_VCS_CONTROL_DIRS = frozenset({".git", ".hg", ".svn"})
+_WINDOWS_RESERVED_DEVICES = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
 
 
 def _canonical_member_path(raw_name: str, *, is_dir: bool) -> PurePosixPath:
-    """Validate and return a canonical relative POSIX path for a tar member."""
+    """Validate and return a safe, portable relative POSIX path for a tar member."""
     name = (
         raw_name[:-1]
         if is_dir and raw_name.endswith("/") and len(raw_name) > 1
@@ -35,19 +47,76 @@ def _canonical_member_path(raw_name: str, *, is_dir: bool) -> PurePosixPath:
         not name
         or name.startswith("/")
         or "\\" in name
-        or "\x00" in name
         or PureWindowsPath(name).drive
+        or any(
+            ord(ch) < 32 or ord(ch) == 127 or ch in _FORBIDDEN_PATH_CHARS for ch in name
+        )
     ):
         raise _push.PushRefused(f"unsafe archive member path: {raw_name!r}")
     posix = PurePosixPath(name)
-    if (
-        posix.is_absolute()
-        or not posix.parts
-        or any(part in {"", ".", ".."} for part in posix.parts)
-        or str(posix) != name
-    ):
+    if posix.is_absolute() or not posix.parts or str(posix) != name:
         raise _push.PushRefused(f"unsafe archive member path: {raw_name!r}")
+    for part in posix.parts:
+        if (
+            part in {"", ".", ".."}
+            or part.endswith((" ", "."))
+            or part.casefold() in _VCS_CONTROL_DIRS
+            or part.partition(".")[0].rstrip(" ").casefold()
+            in _WINDOWS_RESERVED_DEVICES
+        ):
+            raise _push.PushRefused(f"unsafe archive member path: {raw_name!r}")
     return posix
+
+
+class _ArchivePathIndex:
+    """Track extracted paths and reject duplicates, case aliases, and collisions."""
+
+    def __init__(self) -> None:
+        """Initialize empty exact, folded, file, and directory spelling tables."""
+        self._seen_exact: set[str] = set()
+        self._seen_folded: set[str] = set()
+        self._files_folded: set[str] = set()
+        self._dir_canonical_by_folded: dict[str, str] = {}
+
+    def record(self, posix: PurePosixPath, *, is_dir: bool) -> None:
+        """Validate *posix* against prior entries and record its canonical spelling."""
+        canonical = str(posix)
+        folded = unicodedata.normalize("NFC", canonical).casefold()
+        if canonical in self._seen_exact or folded in self._seen_folded:
+            raise _push.PushRefused(
+                f"conflicting duplicate archive path: {canonical!r}"
+            )
+        ancestors = [
+            (str(parent), unicodedata.normalize("NFC", str(parent)).casefold())
+            for parent in posix.parents
+            if str(parent) != "."
+        ]
+        for anc_canonical, anc_folded in ancestors:
+            if anc_folded in self._files_folded:
+                raise _push.PushRefused(
+                    f"archive path collides with regular file: {canonical!r}"
+                )
+            prev = self._dir_canonical_by_folded.get(anc_folded)
+            if prev is not None and prev != anc_canonical:
+                raise _push.PushRefused(
+                    f"conflicting directory alias: {anc_canonical!r} vs {prev!r}"
+                )
+            self._dir_canonical_by_folded[anc_folded] = anc_canonical
+        if is_dir:
+            prev = self._dir_canonical_by_folded.get(folded)
+            if prev is not None and prev != canonical:
+                raise _push.PushRefused(
+                    f"conflicting directory alias: {canonical!r} vs {prev!r}"
+                )
+            self._dir_canonical_by_folded[folded] = canonical
+        else:
+            if folded in self._dir_canonical_by_folded:
+                raise _push.PushRefused(
+                    f"archive file collides with directory: {canonical!r}"
+                )
+            self._files_folded.add(folded)
+        self._seen_exact.add(canonical)
+        self._seen_folded.add(folded)
 
 
 def _archive_error(response: httpx.Response, task_id: str) -> str:
@@ -92,10 +161,7 @@ def _mkdir_parents(root: Path, rel_parent: PurePosixPath) -> None:
 
 def _extract_archive(archive_path: Path, content_dir: Path) -> None:
     """Verify the full gzip tar stream and safely extract regular files and dirs."""
-    seen_exact: set[str] = set()
-    seen_folded: set[str] = set()
-    files_folded: set[str] = set()
-    dir_canonical_by_folded: dict[str, str] = {}
+    path_index = _ArchivePathIndex()
     explicit_dirs: list[Path] = []
     try:
         with (
@@ -119,50 +185,13 @@ def _extract_archive(archive_path: Path, content_dir: Path) -> None:
                             f"unsupported archive entry type for {member.name!r}"
                         )
                     posix = _canonical_member_path(member.name, is_dir=is_dir)
+                    path_index.record(posix, is_dir=is_dir)
                     canonical = str(posix)
-                    folded = unicodedata.normalize("NFC", canonical).casefold()
-                    if canonical in seen_exact or folded in seen_folded:
-                        raise _push.PushRefused(
-                            f"conflicting duplicate archive path: {canonical!r}"
-                        )
-                    ancestors = [
-                        (
-                            str(parent),
-                            unicodedata.normalize("NFC", str(parent)).casefold(),
-                        )
-                        for parent in posix.parents
-                        if str(parent) != "."
-                    ]
-                    for anc_canonical, anc_folded in ancestors:
-                        if anc_folded in files_folded:
-                            raise _push.PushRefused(
-                                f"archive path collides with regular file: "
-                                f"{canonical!r}"
-                            )
-                        prev = dir_canonical_by_folded.get(anc_folded)
-                        if prev is not None and prev != anc_canonical:
-                            raise _push.PushRefused(
-                                f"conflicting directory alias: "
-                                f"{anc_canonical!r} vs {prev!r}"
-                            )
-                        dir_canonical_by_folded[anc_folded] = anc_canonical
                     target = content_dir / posix
                     if is_dir:
-                        prev = dir_canonical_by_folded.get(folded)
-                        if prev is not None and prev != canonical:
-                            raise _push.PushRefused(
-                                f"conflicting directory alias: {canonical!r} vs "
-                                f"{prev!r}"
-                            )
-                        dir_canonical_by_folded[folded] = canonical
                         _mkdir_parents(content_dir, posix)
                         explicit_dirs.append(target)
                     else:
-                        if folded in dir_canonical_by_folded:
-                            raise _push.PushRefused(
-                                f"archive file collides with directory: {canonical!r}"
-                            )
-                        files_folded.add(folded)
                         _mkdir_parents(content_dir, posix.parent)
                         handle = archive.extractfile(member)
                         if handle is None:
@@ -180,8 +209,6 @@ def _extract_archive(archive_path: Path, content_dir: Path) -> None:
                             )
                         mode = _EXEC_MODE if (member.mode & 0o111) else _FILE_MODE
                         os.chmod(target, mode)
-                    seen_exact.add(canonical)
-                    seen_folded.add(folded)
             # Drain past tar EOF so gzip verifies the CRC32 and ISIZE trailer.
             while zipped.read(_CHUNK_BYTES):
                 pass
