@@ -486,7 +486,7 @@ it("omits the agent metrics card when the board has no qualifying native measure
   serve({ board: rewardMetricBoard(["findings", "validator/recall"]) });
   mount([]);
   await screen.findByRole("heading", { name: "Outcome and quality" });
-  expect(screen.queryByRole("heading", { name: "Agent precision, recall and F1" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: /^Agent precision, recall and F1/ })).toBeNull();
 });
 
 it("keeps a card whose every measure holds one value, naming them instead of dropping the card", async () => {
