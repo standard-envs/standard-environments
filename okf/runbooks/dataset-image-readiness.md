@@ -74,7 +74,8 @@ refusing an image the registry had.
 ## Commands
 
 Run these from a checkout with the catalog + registry reachable (the same
-environment the build host uses). `<ds>` is the task org, e.g. `apex-accounting`.
+environment the build host uses). `<ds>` is the task org, e.g. `apex-accounting`,
+or a catalog name such as `apex/apex-accounting`.
 
 The org's catalog directory (`portfolio.toml`, Dockerfiles) is resolved by
 `dataset_images.dataset_dir_for` through active definitions joined to an
@@ -85,6 +86,17 @@ association, the fallback directory is the org name. More than one root is
 refused with `catalog_dataset_ambiguous`; one publish reads one directory.
 The post-publication workflow may name a slash-qualified catalog id directly,
 but it still needs an exact canonical publication with pinned task membership.
+
+Which stored tasks the inventory reads depends on the selector
+(`dataset_images._stored_task_scope`). A catalog name reads the members of its
+current publication (`is_current`), each matched on the task id and digest the
+publication pinned. A pinned member stays in even once superseded. Left out are
+the newer version that supersedes it, an older revision's members and another
+catalog in the same org. Portfolio entries are not scoped: a catalog name drops
+only its own members' source-build aliases from `portfolio.toml`. A bare org
+reads every stored task in the org, across all of its catalogs. Held jobs and `--all` select by org.
+Plan, verify, the inventory activity and the known-dataset check all use this
+scope, as does the stored-task check when the catalog directory is missing.
 
 An org with stored tasks and no registered catalog may have no org directory;
 inventory then uses the stored task references without a portfolio. A missing
