@@ -1501,3 +1501,29 @@ it("measures upright two-line label widths with canvas measureText so wide glyph
     spy.mockRestore();
   }
 });
+
+it("measures upright bar value labels with the label's own monospace font rather than the body font", () => {
+  const [a] = stored.configurations;
+  const v = { ...patched({}), T: { ...patched({}).T, font: "PropSans", mono: "WideMono" } };
+  const fonts: string[] = [];
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => {
+    let currentFont = "";
+    return {
+      get font() { return currentFont; },
+      set font(value: string) { currentFont = value; fonts.push(value); },
+      measureText: (text: string) => ({ width: text.length * (currentFont.includes("WideMono") ? 10 : 6) }),
+    } as unknown as CanvasRenderingContext2D;
+  });
+  try {
+    const narrow = (n: number, chars: number[]) => rowFit(n, 40 * n + 16, { ringed: false, chars });
+    const built = ranked(v, [{ config: a.key, value: 12.3 }], "cost_usd", { unit: "usd", upright: narrow });
+    const [series] = built.opt.series as { label: { fontFamily: string; formatter: (p: { value: number }) => string } }[];
+    expect(series.label.fontFamily).toBe("WideMono");
+    fonts.length = 0;
+    // In WideMono (10 px/char), "$12.3" (50 px) overflows the 40 px slot and must step down to "$12" (30 px).
+    expect(series.label.formatter({ value: 12.3 })).toBe("$12");
+    expect(fonts).toEqual(["600 12px WideMono"]);
+  } finally {
+    spy.mockRestore();
+  }
+});

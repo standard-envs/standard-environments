@@ -355,7 +355,7 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
           [fit.beside ? pt[0] - size.contentSize[0] - 12 : (size.viewSize[0] - size.contentSize[0]) / 2, pt[1] - size.contentSize[1] / 2] }) }),
       series: [{ ...bars, barWidth: fit.bar,
         label: { ...bars.label, position: "top", distance: 4, fontSize: 12, fontWeight: 600,
-          formatter: (p: Params) => fitted(uprightLabels(unit, p.value as number), fit.slot, v.T.font) } }] } };
+          formatter: (p: Params) => fitted(uprightLabels(unit, p.value as number), fit.slot, v.T.mono) } }] } };
   }
   const right = o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (!bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : "") + (r.note ? ` · ${r.note}` : ""))) : null;
   // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
