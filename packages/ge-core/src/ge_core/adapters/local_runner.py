@@ -55,6 +55,10 @@ import yaml
 from harbor.environments.docker.utils import default_docker_platform
 from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentConfig
 
+from ge_cli_core.credential_channel import (
+    SERVICE_CHANNEL_PATH_ENV,
+    RoleCredentialChannel,
+)
 from ge_core.adapters.local_runner_waiters import (
     LocalSupervisorWaiters,
 )
@@ -62,7 +66,6 @@ from ge_core.adapters.local_runner_waiters import (
     arm_pid_exit_wait as _arm_pid_exit_wait,
 )
 from ge_core.benchmark_agents.port_keys import PROMPT_CACHE_MODELS_ENV
-from ge_core.credential_channel import SERVICE_CHANNEL_PATH_ENV, RoleCredentialChannel
 from ge_core.filesystem_events import _NativeTreeChanges
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.compaction import CompactionSetting
@@ -91,6 +94,7 @@ from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
+from ge_core.harbor.source_identity import package_roots
 from ge_core.harbor.task_env import (
     SERVICE_CHANNEL_NAMES,
     job_required_host_vars,
@@ -875,13 +879,12 @@ class LocalHarborRunner:
         state_root.mkdir(mode=0o700)
         os.chmod(plugin_root, 0o700)
         os.chmod(state_root, 0o700)
-        # Expose only our package, preserving the configured Harbor interpreter
+        # Expose only our packages, preserving the configured Harbor interpreter
         # and its dependencies without adding the runner's site-packages path.
         # Review (PR 1256): Harbor's LiteLLM dependency supplies pydantic-settings;
         # all three adapters load in the pinned Harbor-only dependency closure.
-        (plugin_root / "ge_core").symlink_to(
-            source_path.parent, target_is_directory=True
-        )
+        for package in package_roots():
+            (plugin_root / package.name).symlink_to(package, target_is_directory=True)
 
         plugin_path = plugin_root / f"{_PLUGIN_MODULE}.py"
         self._write_private_file(plugin_path, source)

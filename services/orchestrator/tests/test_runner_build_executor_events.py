@@ -27,7 +27,7 @@ from test_runner_build_executor import (
     image_request as image_request,
 )
 
-from ge_core.harbor.pin import HarborPin
+from ge_cli_core.harbor.pin import HarborPin
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_orchestrator import runner_build_executor as module
 from ge_orchestrator.runner_build_events import build_notice

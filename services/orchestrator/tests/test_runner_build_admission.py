@@ -144,8 +144,8 @@ async def test_unfinished_other_invocation_cannot_start_second_cloud_build(
     from test_runner_build_executor import ManagedService, no_command
     from test_runner_cloud_build import Bucket
 
+    from ge_cli_core.harbor.pin import HarborPin
     from ge_core.config import RunnerCloudBuildSettings
-    from ge_core.harbor.pin import HarborPin
     from ge_orchestrator import runner_build_executor as executor
     from ge_orchestrator.runner_build_events import BuildEvents
     from ge_orchestrator.runner_cloud_build import GoogleCloudBuild
@@ -533,8 +533,8 @@ async def test_distinct_builds_follow_optional_aggregate_allowance(
 
     from test_runner_build_executor import ManagedService, no_command
 
+    from ge_cli_core.harbor.pin import HarborPin
     from ge_core.config import RunnerCloudBuildSettings
-    from ge_core.harbor.pin import HarborPin
     from ge_orchestrator import runner_build_executor as executor
     from ge_orchestrator.runner_build_events import BuildEvents
 

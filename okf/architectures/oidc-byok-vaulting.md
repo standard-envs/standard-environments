@@ -36,7 +36,7 @@ covers:
   - "packages/ge-core/src/ge_core/models/credential.py"
   - "packages/ge-core/src/ge_core/models/compute_providers.py"
   - "packages/ge-core/src/ge_core/credentials/**/*.py"
-  - "packages/ge-core/src/ge_core/credential_channel.py"
+  - "packages/ge-cli-core/src/ge_cli_core/credential_channel.py"
   - "packages/ge-core/src/ge_core/adapters/local_secrets.py"
   - "packages/ge-core/src/ge_core/ports/secrets.py"
   - "packages/ge-core/src/ge_core/gcp_batch/credentials.py"

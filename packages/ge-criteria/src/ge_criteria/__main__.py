@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Never
 
-from ge_core.credential_channel import read_role_credential_channel
+from ge_cli_core.credential_channel import read_role_credential_channel
 from ge_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
     PROVIDER_ENV_SURFACE,

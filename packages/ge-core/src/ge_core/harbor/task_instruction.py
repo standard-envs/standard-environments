@@ -6,9 +6,9 @@ import tomllib
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from ge_core.task_layout import STEPS_DIR as STEPS_DIR
-from ge_core.task_layout import declared_step_names as declared_step_names
-from ge_core.task_layout import is_step_name as is_step_name
+from ge_cli_core.task_layout import STEPS_DIR as STEPS_DIR
+from ge_cli_core.task_layout import declared_step_names as declared_step_names
+from ge_cli_core.task_layout import is_step_name as is_step_name
 from ge_core.task_tree import TaskPath
 
 ROOT_INSTRUCTION = "instruction.md"

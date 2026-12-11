@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary"
-description: "se --help imports no package ge-cli-core alone lacks, such as Harbor or GCP, and se registry and se okf are offered only where their packages are installed; the rest of the PyPI path waits on open decisions."
+description: "se --help imports no package ge-cli-core alone lacks, such as Harbor or GCP, and se registry and se okf are offered only where their packages are installed; ge-cli-core holds the first contracts on the standard library alone; the rest of the PyPI path waits on open decisions."
 resource: "cli/src/ge_cli/main.py"
 tags:
   - adr
@@ -13,15 +13,18 @@ sources:
   - "cli/src/ge_cli/main.py"
   - "cli/src/ge_cli/_registry.py"
   - "cli/src/ge_cli/_push.py"
-  - "packages/ge-core/src/ge_core/task_layout.py"
+  - "packages/ge-cli-core/src/ge_cli_core/task_layout.py"
   - "packages/ge-core/src/ge_core/bundle.py"
   - "packages/ge-core/src/ge_core/repo_manifest.py"
+  - "packages/ge-cli-core/pyproject.toml"
+  - "packages/ge-core/src/ge_core/harbor/source_identity.py"
 related:
   - "okf/architectures/harbor-harness-matrix.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-296"
   - "https://linear.app/standard-environments/issue/STA-769"
   - "https://linear.app/standard-environments/issue/STA-778"
+  - "https://linear.app/standard-environments/issue/STA-786"
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
@@ -30,7 +33,9 @@ links:
 
 Accepted for the import boundary only, agreed on
 [STA-296](https://linear.app/standard-environments/issue/STA-296) (the 2026-12-04 plan) and built
-in [STA-778](https://linear.app/standard-environments/issue/STA-778). The later steps under
+in [STA-778](https://linear.app/standard-environments/issue/STA-778). The first `ge-cli-core`
+slice is built in [STA-786](https://linear.app/standard-environments/issue/STA-786) on the D1
+recommendation; the user's answer on D1 is still pending on STA-296. The later steps under
 "Planned, not decided" wait on the open decisions listed there.
 
 ## Context
@@ -50,7 +55,7 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
 ## Decision
 
 - **Bundle constants.** `MAX_BUNDLE_BYTES`, `MAX_BUNDLE_DECOMPRESSED_BYTES`, `REQUIRED_TASK_FILES`,
-  `SKILL_FILE`, `MAX_SKILL_OVERLAY_BYTES` and `is_skill_folder` live in `ge_core.task_layout`.
+  `SKILL_FILE`, `MAX_SKILL_OVERLAY_BYTES` and `is_skill_folder` live in `ge_cli_core.task_layout`.
   It imports only the standard library. `ge_core.bundle` re-exports them as `X as X`, so its
   importers are unchanged. `_push` and `repo_manifest` import them from `task_layout`.
 - **Registry commands.** `se registry refresh-harnesses` and `smoke-gateway` live in
@@ -72,14 +77,35 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   a fresh interpreter that marks those packages unimportable, as they will be once `se` depends
   on `ge-cli-core` alone. It checks that help still runs, that none of them loads, and that
   neither group is listed.
+- **`ge-cli-core`, first slice (STA-786).** A workspace package, `packages/ge-cli-core`, for
+  Python 3.12 and up, with no dependency beyond the standard library.
+  - It holds `credential_channel`, `task_layout`, `trace_layout`, `harbor/scoring` and
+    `harbor/pin`, moved by `git mv`. The old `ge_core` paths are gone and every importer imports
+    from `ge_cli_core`. `ge_core.harbor` still re-exports `main_score`.
+  - `ge-core` depends on it. `ge-cli` depends on it beside `ge-core` until PR 2c.
+  - `pin.py` still reads the Harbor pin from `ge-core`'s installed metadata.
+  - `packages/ge-cli-core/tests/test_boundary.py` imports every module in a fresh interpreter
+    with `ge_core`, `harbor`, `google` and `ge_api` unimportable. It fails on any module outside
+    the standard library, and on a module added or lost from its list.
+  - A custom agent's source closure keeps package-relative paths. `source_identity` reads each
+    under `ge_core` first, then `ge_cli_core`, so a moved file keeps its path in the hash.
+  - `source_identity.package_roots()` names those two roots, and every reader of our files by path
+    takes them from it: the source hash, the adapter source viewer, and the Harbor plugin root,
+    which links both packages into Harbor's isolated interpreter.
+  - The verifier image copies and installs `packages/ge-cli-core` with `ge-core`, `--no-deps`.
+    The Temporal sandbox passes `ge_cli_core` through, as it does `ge_core`. Images built from
+    `uv export` get it as a `ge-core` dependency.
 
 ## Planned, not decided
 
 The STA-769 research plans these as later PRs. Each waits on a decision still open on STA-296:
 
-- **D1, move style.** Move a small contracts package, `ge-cli-core`, out of `ge_core` in three
-  slices. Undecided: delete each old path and rewrite its importers, or leave a re-export at
-  every old path.
+- **D1, move style.** The first slice is built on the recommendation while the user's answer is
+  pending: delete each old path and rewrite its importers, keeping `X as X` re-exports only where
+  a module stays and gives some symbols away. The alternative is a re-export at every old path.
+  Still to move: the `task_path` and `gate` leaves with the five modules that need them, then the
+  scrubber and secret scan, then the provider registry and harness manifest, after which `se`
+  depends on `ge-cli-core` alone.
 - **D2, Harbor.** How a PyPI user gets Harbor: an optional extra pinned to upstream Harbor once
   it is 14 days old, or the fork published.
 - **D3, licence.** The licence for the published packages.
@@ -103,3 +129,6 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
   1.09 s. With those packages unimportable it takes 0.36 to 0.38 s.
 - `se okf` and `se registry` behave as before in a monorepo checkout.
 - A test that patches the gateway smoke patches `ge_cli._gateway_smoke.run_gateway_smoke`.
+- Every custom agent's source hash moved once with STA-786, because `harbor/source_identity.py`
+  is itself hashed. The closure's 38 paths and the other 37 files' digests did not change. The
+  registry key includes those hashes, so a new image's first read builds a new registry row.

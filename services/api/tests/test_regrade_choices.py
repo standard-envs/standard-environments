@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Task, Trial
 from ge_api.services import regrade
 from ge_api.services.task_storage import TaskStorageUnreachable
-from ge_core.harbor.pin import running_harbor_commit
+from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage

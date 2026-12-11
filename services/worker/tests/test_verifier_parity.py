@@ -272,7 +272,7 @@ def _build_script():
 
 
 def test_the_build_reads_the_commit_ge_core_declares() -> None:
-    from ge_core.harbor.pin import HarborPin
+    from ge_cli_core.harbor.pin import HarborPin
 
     build_script = _build_script()
     declared = HarborPin.parse(

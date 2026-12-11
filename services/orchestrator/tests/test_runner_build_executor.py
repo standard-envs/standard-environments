@@ -16,9 +16,9 @@ from types import SimpleNamespace
 import pytest
 from temporalio.exceptions import ApplicationError
 
+from ge_cli_core.harbor.pin import HarborPin
 from ge_core.config import RunnerCloudBuildSettings
 from ge_core.git_cmd import GIT_NO_AUTO_MAINTENANCE
-from ge_core.harbor.pin import HarborPin
 from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_orchestrator import runner_build_executor as module

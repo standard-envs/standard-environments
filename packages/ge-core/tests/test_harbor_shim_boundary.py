@@ -22,9 +22,9 @@ from uuid import uuid4
 import pytest
 
 import ge_core.harbor_plugin_shim as shim
+from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.harbor.evidence import FilesystemEvidence, inspect_completed_run
-from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.pytest_isolation import await_terminal as _await_terminal

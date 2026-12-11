@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ge_core.harbor import pin as pin_module
+from ge_cli_core.harbor import pin as pin_module
 
 #: The wheel `stage_harbor_wheels` builds at the pinned fork commit.
 WHEEL_NAME = "harbor-0.22.0-py3-none-any.whl"

@@ -1279,7 +1279,7 @@ def test_a_wheel_install_at_the_pin_admits_what_the_git_install_admits(
         staged_wheel,
     )
 
-    from ge_core.harbor.pin import harbor_pin
+    from ge_cli_core.harbor.pin import harbor_pin
 
     assert git_proven_rows, "the committed seed admits nothing at this pin"
 
@@ -1324,9 +1324,9 @@ def test_a_proven_wheel_install_passes_the_direct_port_source_check(
         staged_wheel,
     )
 
+    from ge_cli_core.harbor.pin import harbor_pin
     from ge_core.harbor.custom_agent_loader import load_custom_agent_class
     from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
-    from ge_core.harbor.pin import harbor_pin
     from ge_core.harbor.source_identity import (
         DirectPortSourceError,
         begin_direct_port_source,

@@ -23,10 +23,11 @@ from pathlib import Path
 
 import typer
 
-from ge_core.credential_channel import (
+from ge_cli_core.credential_channel import (
     RoleCredentialChannel,
     read_role_credential_channel,
 )
+from ge_cli_core.harbor.scoring import NoMainScore, main_score
 from ge_core.harbor.reward_errors import collect_reward_errors
 from ge_core.harbor.safe_read import (
     ConfinedReadRefusedError,
@@ -34,7 +35,6 @@ from ge_core.harbor.safe_read import (
     read_confined_text,
     resolve_chosen_root,
 )
-from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
     PROVIDER_ENV_SURFACE,

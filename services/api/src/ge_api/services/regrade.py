@@ -20,6 +20,7 @@ from ge_api.db.tables.tasks import Task
 from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import runnable_to, visible_to
+from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_core.bundle import read_bundle_files
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.gcp_batch.manifest import BatchPhase
@@ -33,7 +34,6 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.harbor.batch_evidence import attested_agent_trial, load_phase_tree
 from ge_core.harbor.error_policy import reward_counts
 from ge_core.harbor.evidence import strip_reserved_fields
-from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
     SOURCE_AGENT_OUTCOME_UNKNOWN,
     agent_outputs_recorded,

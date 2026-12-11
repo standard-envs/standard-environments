@@ -19,9 +19,9 @@ from urllib.parse import urlsplit
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from ge_cli_core.harbor.pin import HarborPin
 from ge_core.config import RunnerCloudBuildSettings, get_settings
 from ge_core.file_digest import sha256_file
-from ge_core.harbor.pin import HarborPin
 from ge_core.runner_build_admission import verify_build_admission
 from ge_core.runner_contract import (
     MANAGED_UV_PROJECT_ENVIRONMENT,

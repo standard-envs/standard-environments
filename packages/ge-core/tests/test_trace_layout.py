@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-import ge_core.trace_layout as trace_layout
-from ge_core.trace_layout import (
+import ge_cli_core.trace_layout as trace_layout
+from ge_cli_core.trace_layout import (
     MAX_CODEX_META_LINE_BYTES,
     MAX_CODEX_THREAD_ID_BYTES,
     TraceLayoutError,
@@ -358,7 +358,7 @@ def test_trace_group_layout_derives_lane_count_from_paths() -> None:
     """`TraceGroupLayout.lane_count` is derived from `lead_path` and `lane_paths`."""
     from dataclasses import fields
 
-    from ge_core.trace_layout import TraceGroupLayout
+    from ge_cli_core.trace_layout import TraceGroupLayout
 
     assert "lane_count" not in {field.name for field in fields(TraceGroupLayout)}
     layout = TraceGroupLayout(

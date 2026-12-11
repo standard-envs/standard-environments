@@ -16,12 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.services.run_group_lanes import LaneStatus, lane_readiness
 from ge_api.services.sync_reads import signing_key
 from ge_api.settings import ApiSettings
+from ge_cli_core.harbor.pin import PinUnreadable, harbor_pin, installed_harbor_commit
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import Settings
 from ge_core.deployment_switches import DEPLOYMENT_SWITCHES
 from ge_core.harbor.harness_registry import HarnessRegistryView
-from ge_core.harbor.pin import PinUnreadable, harbor_pin, installed_harbor_commit
 from ge_core.ports.model_gateway import CatalogFreshness
 
 logger = logging.getLogger(__name__)

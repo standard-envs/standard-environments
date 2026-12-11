@@ -23,7 +23,7 @@ __all__ = [
 ]
 
 
-# AgentFactory's order at the pinned fork commit (`ge_core.harbor.pin`), for an API
+# AgentFactory's order at the pinned fork commit (`ge_cli_core.harbor.pin`), for an API
 # process without Harbor; the adapter retries discovery and a roster test flags drift.
 HARBOR_PINNED_NATIVE_AGENT_NAMES = (
     "oracle",

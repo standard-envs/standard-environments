@@ -8,7 +8,7 @@ from typing import Any, Literal
 from harbor.environments.base import EnvironmentOptions
 from harbor.environments.docker.docker import DockerEnvironment
 
-from ge_core.credential_channel import (
+from ge_cli_core.credential_channel import (
     SERVICE_CHANNEL_PATH_ENV,
     read_role_credential_channel,
 )

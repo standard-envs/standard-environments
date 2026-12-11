@@ -18,14 +18,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ge_cli import COMMAND
-from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
-from ge_core.harbor.task_instruction import has_required_instruction, read_task_toml
-from ge_core.human_review import validate_human_review_metadata
-from ge_core.task_layout import (
+from ge_cli_core.task_layout import (
     declared_step_names,
     is_step_name,
     step_verifier_separate,
 )
+from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
+from ge_core.harbor.task_instruction import has_required_instruction, read_task_toml
+from ge_core.human_review import validate_human_review_metadata
 
 PROFILE_VERSION = "1"
 

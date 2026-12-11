@@ -661,7 +661,7 @@ def test_the_control_plane_image_keeps_the_harbor_wheel_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Staging writes the manifest into `/stage`; the image keeps it before cleanup."""
-    from ge_core.harbor import pin
+    from ge_cli_core.harbor import pin
 
     script = _load()
     staged: list[Path] = []

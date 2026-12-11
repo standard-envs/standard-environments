@@ -34,6 +34,7 @@ from ge_core.runner_publications import (
 # past Temporal's 2 s deadlock timer (#1075).
 WORKFLOW_RUNNER = SandboxedWorkflowRunner(
     restrictions=SandboxRestrictions.default.with_passthrough_modules(
+        "ge_cli_core",
         "ge_core",
         "ge_worker.settings",
         "pydantic",

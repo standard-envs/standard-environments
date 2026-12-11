@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import sysconfig
 import textwrap
 from pathlib import Path
@@ -124,6 +125,25 @@ def test_docker_factory_preserves_requested_stream_and_compose_policy(
             env._validate_task_compose()
     else:
         env._validate_task_compose()
+
+
+def test_harbor_plugin_root_alone_imports_ge_core_harbor(tmp_path):
+    """Harbor's isolated interpreter sees only the plugin root, so it carries every
+    package `ge_core.harbor` imports beyond the standard library."""
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="true")
+    job_dir = runner.job_dir(_spec().job_id)
+    job_dir.mkdir(parents=True)
+    plugin_root, _ = runner._prepare_harbor_plugin(job_dir)
+    completed = subprocess.run(
+        [sys.executable, "-S", "-P", "-c", "import ge_core.harbor"],
+        env={"PYTHONPATH": str(plugin_root)},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
 
 
 @pytest.mark.parametrize("runtime", ["plain", "pinned", "source"])

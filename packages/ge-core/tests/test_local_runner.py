@@ -35,6 +35,7 @@ import yaml
 from process_support import pid_dead
 
 import ge_core.adapters.local_runner as local_runner_module
+from ge_cli_core.credential_channel import RoleCredentialChannel
 from ge_core.adapters.local_runner import (
     LocalHarborRunner,
     UnsafeJobEnvironment,
@@ -42,7 +43,6 @@ from ge_core.adapters.local_runner import (
     UnsafeRuntimeState,
 )
 from ge_core.benchmark_agents.port_keys import PROMPT_CACHE_MODELS_ENV
-from ge_core.credential_channel import RoleCredentialChannel
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.harness_hosts import run_hosts
 from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES

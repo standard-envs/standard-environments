@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from ge_core.credential_channel import (
+from ge_cli_core.credential_channel import (
     RoleCredentialChannel,
     read_role_credential_channel,
 )

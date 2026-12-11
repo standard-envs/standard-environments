@@ -24,6 +24,7 @@ from ge_core.harbor.harness_sources import (
 
 # Shared hash inputs keep downloaded adapter files aligned with their identity.
 from ge_core.harbor.source_identity import (
+    custom_agent_source_files,
     custom_agent_source_paths,
     custom_agent_source_sha256,
 )
@@ -169,10 +170,7 @@ def catalog_pins(repo: str) -> set[str]:
 
 def package_source_files(paths: list[str]) -> dict[str, bytes]:
     """Read declared GE package files inside a worker for async source callers."""
-    from importlib.resources import files
-
-    root = files("ge_core")
-    return {path: root.joinpath(path).read_bytes() for path in paths}
+    return custom_agent_source_files(paths)
 
 
 async def source_tree(

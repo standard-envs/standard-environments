@@ -24,17 +24,17 @@ from ge_api.db.tables import (
 from ge_api.services import traces as trace_service
 from ge_api.services.bundle_stream import MemberScan, UploadRefused
 from ge_api.services.live_changes import notify_trace_folder
-from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
-from ge_core.ports.identity import Principal
-from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.storage_stream import CorruptObject
-from ge_core.trace_layout import (
+from ge_cli_core.trace_layout import (
     MAX_CODEX_META_LINE_BYTES,
     TraceGroupLayout,
     TraceLayoutError,
     validate_trace_group_links,
     validate_trace_group_paths,
 )
+from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.storage_stream import CorruptObject
 
 
 class TraceUploadResult(NamedTuple):

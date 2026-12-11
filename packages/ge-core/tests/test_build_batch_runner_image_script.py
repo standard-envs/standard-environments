@@ -298,7 +298,7 @@ def test_a_checkout_at_another_commit_writes_no_manifest(
 
 def test_the_toolchain_keeps_the_harbor_manifest_where_pin_reads_it() -> None:
     """`/stage` is deleted, so the manifest must be copied out first."""
-    from ge_core.harbor import pin
+    from ge_cli_core.harbor import pin
 
     mod = _load()
     dockerfile = mod.DOCKERFILE.read_text()

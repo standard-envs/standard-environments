@@ -719,9 +719,11 @@ writes it into `/etc/hosts` as given, line breaks included.
 GCP admission, separate phase VMs, artifact handoff and credential channels are
 unchanged by that change.
 
-The private Harbor plugin root links the platform-owned `ge_core` package so a
-separately installed configured Harbor executable can import these adapters
-without changing its interpreter or dependencies. The rendered configuration
+The private Harbor plugin root links the platform-owned `ge_core` and
+`ge_cli_core` packages, the roots `source_identity.package_roots()` names
+(`ge_cli_core` since 2026-12-11, STA-786), so a separately installed configured
+Harbor executable can import these adapters without changing its interpreter or
+dependencies. The rendered configuration
 keeps canonical `environment.stream`; adapter arguments pass the pinned Harbor
 factory's import-path check and restore that request in the Docker constructor.
 Harbor's existing refusal of streaming with task Compose or egress control remains.

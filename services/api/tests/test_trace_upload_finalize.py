@@ -28,6 +28,7 @@ from ge_api.routers.traces import TraceGroupRead
 from ge_api.services import upload_sessions
 from ge_api.services.upload_secrets import SecretsRefused
 from ge_api.services.upload_sessions import UploadRefused, finalize
+from ge_cli_core.trace_layout import MAX_CODEX_META_LINE_BYTES
 from ge_core.layer_manifest import (
     REGULAR_MODE,
     decode_layer_manifest,
@@ -36,7 +37,6 @@ from ge_core.layer_manifest import (
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import CorruptObject
-from ge_core.trace_layout import MAX_CODEX_META_LINE_BYTES
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 SHAREE = Principal(user_id="sharee", role=Role.CONTRIBUTOR)

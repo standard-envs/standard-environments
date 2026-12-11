@@ -32,10 +32,10 @@ from pathlib import Path
 
 from ge_cli import _harbor
 from ge_cli._harbor import InvalidRewardFile
+from ge_cli_core.harbor.scoring import NoMainScore, main_score
 from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
 from ge_core.harbor.safe_read import read_confined_text, resolve_chosen_root
-from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.task import (
     RUNG_TARGETS,
     GateError,

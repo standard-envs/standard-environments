@@ -5,6 +5,7 @@ import pytest
 
 from ge_api.services.harness_sources import (
     is_exact_commit,
+    package_source_files,
     repository_name,
     source_file,
     source_location,
@@ -114,6 +115,22 @@ def test_adapter_browser_and_hash_share_canonical_source_paths(monkeypatch):
     )
     with pytest.raises(ValueError, match="source path is invalid"):
         source_identity.custom_agent_source_sha256(binding)
+
+
+def test_adapter_browser_reads_every_hashed_file_ge_cli_core_included():
+    """The browser reads each closure file the hash reads, `harbor/pin.py` from
+    ge-cli-core, so no listed adapter file is missing from the viewer."""
+    from pathlib import Path
+
+    from ge_cli_core.harbor import pin
+    from ge_core.harbor import source_identity
+    from ge_core.harbor.custom_agent_loader import custom_agent_binding
+
+    binding = custom_agent_binding("archipelago-singleshot")
+    paths = list(source_identity.custom_agent_source_paths(binding))
+    contents = package_source_files(paths)
+    assert list(contents) == paths
+    assert contents["harbor/pin.py"] == Path(pin.__file__).read_bytes()
 
 
 def oversized_metadata_archive(monkeypatch, budget):

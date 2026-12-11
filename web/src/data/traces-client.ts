@@ -181,7 +181,7 @@ type UploadTarget = z.infer<typeof uploadTargetSchema>;
 
 /** Mirrors `_TARGET_FRESH_SECONDS` in `cli/src/ge_cli/_push.py`: refresh 15-min signed URLs after 10 min. */
 const SIGNED_TARGET_FRESH_MS = 600_000;
-// Matches ge_core.trace_layout.MAX_CODEX_META_LINE_BYTES (2026-12-04, PR #3446).
+// Matches ge_cli_core.trace_layout.MAX_CODEX_META_LINE_BYTES (2026-12-04, PR #3446).
 const MAX_CODEX_META_LINE_BYTES = 1024 * 1024;
 // 2026-12-05 (PR #3548 CodeRabbit review): a stalled cleanup DELETE held the drop zone busy and hid finalize errors.
 const CANCEL_TIMEOUT_MS = 5_000;

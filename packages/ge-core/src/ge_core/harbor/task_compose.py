@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
+from ge_cli_core.task_layout import (
+    COMPOSE_FILES,
+    MAX_BUNDLE_ENTRIES,
+    MAX_STEP_COMPOSE_BYTES,
+    STEP_COMPOSE_FILES,
+    step_compose_files,
+)
 from ge_core.harbor.compose_networks import (
     VerifierApprovalRequired,
     dedicated_verifier_phases,
     egress_controlled_phases,
     privileged_environment_unlocked,
     validate_compose_networks,
-)
-from ge_core.task_layout import (
-    COMPOSE_FILES,
-    MAX_BUNDLE_ENTRIES,
-    MAX_STEP_COMPOSE_BYTES,
-    STEP_COMPOSE_FILES,
-    step_compose_files,
 )
 from ge_core.task_tree import TaskPath
 

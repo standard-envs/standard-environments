@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.harbor.pin import pinned_harbor_version
+from ge_cli_core.harbor.pin import pinned_harbor_version
 
 
 def _scaffold_module():
@@ -177,7 +177,7 @@ def test_scaffolding_fails_loudly_when_harbor_is_absent() -> None:
 
     import pytest
 
-    from ge_core.harbor import pin as pin_module
+    from ge_cli_core.harbor import pin as pin_module
 
     module = _scaffold_module()
 
@@ -201,8 +201,8 @@ def test_a_moved_pin_still_scaffolds_a_task() -> None:
 
     import pytest
 
-    from ge_core.harbor import pin
-    from ge_core.harbor.pin import HarborPin
+    from ge_cli_core.harbor import pin
+    from ge_cli_core.harbor.pin import HarborPin
 
     module = _scaffold_module()
     moved = HarborPin("git", None, "https://x/y", "d" * 40)
@@ -229,7 +229,7 @@ def test_harbor_is_a_required_dependency_not_an_extra() -> None:
     """
     from importlib.metadata import requires
 
-    from ge_core.harbor.pin import PINNED_DISTRIBUTIONS
+    from ge_cli_core.harbor.pin import PINNED_DISTRIBUTIONS
 
     declared = requires("ge-core") or []
     unconditional = {

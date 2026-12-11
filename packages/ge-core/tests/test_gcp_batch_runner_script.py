@@ -14,6 +14,7 @@ from uuid import uuid4
 import pytest
 from manifest_rows import convention_row, copy_row
 
+from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import bundle_path, skill_reference
 from ge_core.gcp_batch.manifest import (
@@ -38,7 +39,6 @@ from ge_core.gcp_batch.runner import (
 )
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
-from ge_core.harbor.pin import running_harbor_commit
 from ge_core.layer_manifest import put_run_tree
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource

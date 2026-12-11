@@ -36,6 +36,7 @@ members = [
     "ge-adapter-apex",
     "ge-api",
     "ge-cli",
+    "ge-cli-core",
     "ge-cloud-run-identity",
     "ge-core",
     "ge-criteria",
@@ -1512,6 +1513,7 @@ name = "ge-cli"
 version = "0.1.0"
 source = { editable = "cli" }
 dependencies = [
+    { name = "ge-cli-core" },
     { name = "ge-core" },
     { name = "typer" },
 ]
@@ -1523,9 +1525,25 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "ge-cli-core", editable = "packages/ge-cli-core" },
     { name = "ge-core", editable = "packages/ge-core" },
     { name = "typer", specifier = "==0.27.1" },
 ]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = "==9.1.1" }]
+
+[[package]]
+name = "ge-cli-core"
+version = "0.1.0"
+source = { editable = "packages/ge-cli-core" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = "==9.1.1" }]
@@ -1564,6 +1582,7 @@ source = { editable = "packages/ge-core" }
 dependencies = [
     { name = "cryptography" },
     { name = "docker" },
+    { name = "ge-cli-core" },
     { name = "ge-cloud-run-identity" },
     { name = "google-auth" },
     { name = "google-cloud-batch" },
@@ -1610,6 +1629,7 @@ requires-dist = [
     { name = "deepagents", marker = "extra == 'langgraph-runner'", specifier = "==0.7.30" },
     { name = "docker", specifier = "==7.1.0" },
     { name = "fastmcp", marker = "extra == 'langgraph-runner'", specifier = "==4.1.6" },
+    { name = "ge-cli-core", editable = "packages/ge-cli-core" },
     { name = "ge-cloud-run-identity", editable = "packages/ge-cloud-run-identity" },
     { name = "google-auth", specifier = "==2.57.0" },
     { name = "google-cloud-batch", specifier = "==0.22.2" },
@@ -1874,6 +1894,7 @@ dependencies = [
     { name = "ge-adapter-apex" },
     { name = "ge-api" },
     { name = "ge-cli" },
+    { name = "ge-cli-core" },
     { name = "ge-cloud-run-identity" },
     { name = "ge-core" },
     { name = "ge-criteria", extra = ["all"] },
@@ -1903,6 +1924,7 @@ requires-dist = [
     { name = "ge-adapter-apex", editable = "packages/ge-adapter-apex" },
     { name = "ge-api", editable = "services/api" },
     { name = "ge-cli", editable = "cli" },
+    { name = "ge-cli-core", editable = "packages/ge-cli-core" },
     { name = "ge-cloud-run-identity", editable = "packages/ge-cloud-run-identity" },
     { name = "ge-core", editable = "packages/ge-core" },
     { name = "ge-criteria", extras = ["all"], editable = "packages/ge-criteria" },

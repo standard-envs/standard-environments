@@ -16,9 +16,9 @@ from pydantic import (
     field_validator,
 )
 
+from ge_cli_core.task_layout import REQUIRED_TASK_FILES
 from ge_core.human_review import ReviewSettings
 from ge_core.secret_scan import allow_limits_refusal
-from ge_core.task_layout import REQUIRED_TASK_FILES
 
 #: The manifest's name prefixes, newest first: a set is keyed by the first and read
 #: under any, so a repository still on an older name keeps importing.
