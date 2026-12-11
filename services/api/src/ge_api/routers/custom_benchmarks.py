@@ -143,6 +143,7 @@ from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.stored_leaderboard import (
     StoredCoverage,
     benchmark_read_evidence,
+    reads_live,
     stored_groups_summary,
     viewer_may_read_stored_page,
 )
@@ -716,6 +717,16 @@ async def list_benchmark_rounds(
             authorized_at=authorized_at,
         )
     if rounds is None:
+        # A covered viewer with no page: the stored generation moved mid-read, or its
+        # payload failed validation (`stored_rounds_page` returns None for both).
+        reads_live(
+            ("benchmark", benchmark_id),
+            "rounds_missing"
+            if header is None
+            else "rounds_raced"
+            if covered
+            else "rounds_viewer",
+        )
         rounds = await custom_benchmark_rounds(
             session,
             row.benchmark,

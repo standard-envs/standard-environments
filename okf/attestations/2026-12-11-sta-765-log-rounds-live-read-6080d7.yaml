@@ -1,0 +1,34 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-765-log-rounds-live-read"
+  at: "2026-12-11T03:20:08.983313Z"
+  kind: reread
+  status: pass
+  method: "Read the Run scores paragraph of custom-benchmarks.md (lines 1110-1125) and the leaderboard_live_read reason paragraph of analyze-board.md (lines 655-690) against list_benchmark_rounds in routers/custom_benchmarks.py:668-745, stored_leaderboard.reads_live and stored_rounds_page. Did not re-read the rest of either note."
+  details: "The rounds route's live fallback logs leaderboard_live_read with reason rounds_missing, rounds_viewer or rounds_raced (STA-765)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-765-log-rounds-live-read"
+  at: "2026-12-11T03:20:08.983313Z"
+  kind: reread
+  status: pass
+  method: "Read the Run scores paragraph of custom-benchmarks.md (lines 1110-1125) and the leaderboard_live_read reason paragraph of analyze-board.md (lines 655-690) against list_benchmark_rounds in routers/custom_benchmarks.py:668-745, stored_leaderboard.reads_live and stored_rounds_page. Did not re-read the rest of either note."
+  details: "The rounds route's live fallback logs leaderboard_live_read with reason rounds_missing, rounds_viewer or rounds_raced (STA-765)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-765-log-rounds-live-read"
+  at: "2026-12-11T03:20:11.132885Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md, its source, changed. Searched it for /rounds, leaderboard_live_read, reads_live, stored_benchmark_rounds and rounds_missing: no match. Did not read the note in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-765-log-rounds-live-read"
+  at: "2026-12-11T03:47:28.435383Z"
+  kind: reread
+  status: pass
+  method: "After a review finding: read stored_rounds_page in custom_benchmark_run_scores.py lines 394-520, whose None returns are a header_row of None (generation gone) and a pydantic ValidationError (payload invalid, generation unchanged), against the rounds_raced wording in the Run scores paragraph of custom-benchmarks.md and the reason paragraph of analyze-board.md (lines 681-684). Did not re-read the rest of either note."
+  details: "rounds_raced is any covered stored-page miss: a moved generation or a payload that fails validation; the route cannot tell which."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-765-log-rounds-live-read"
+  at: "2026-12-11T03:47:28.435383Z"
+  kind: reread
+  status: pass
+  method: "After a review finding: read stored_rounds_page in custom_benchmark_run_scores.py lines 394-520, whose None returns are a header_row of None (generation gone) and a pydantic ValidationError (payload invalid, generation unchanged), against the rounds_raced wording in the Run scores paragraph of custom-benchmarks.md and the reason paragraph of analyze-board.md (lines 681-684). Did not re-read the rest of either note."
+  details: "rounds_raced is any covered stored-page miss: a moved generation or a payload that fails validation; the route cannot tell which."
