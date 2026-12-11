@@ -145,3 +145,17 @@
   status: pass
   method: "Re-read the stored-catalog paragraph's reason sentences against harness_sources.item_location (the roster lookup through native_agent_definitions and discovery_blocker before the class import, and the try around it), agent_catalog.discovery_blocker and harbor_roster.native_agent_definitions' 30-second retry and load_native_agent_definitions' local_litellm_model_cost_map; the rest of the note was not re-read in this round."
   details: "PR #3822 second review round: a Harbor agent the roster did not load takes the roster's reason and is not imported again by the catalog or the tree route."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-11T08:47:03.007220Z"
+  kind: reread
+  status: pass
+  method: "Re-read ADR-0027 Decision 1 and Consequences and the harness-library stored-catalog paragraph's start-write sentences against start_harness_catalog and publish_harness_catalog (services/harness_catalog.py), retry_beside and _retry in db/background.py, and the main.py lifespan's run_beside call; the rest of each note was not re-read in this round."
+  details: "PR #3822 fourth review round: a failed start write is handed to the start-pass retry, which writes again on a doubling wait until one succeeds. Also corrects the note's round ordinal for the roster-reason sentence (the third round; an earlier stamp here called it the second)."
+- note: "okf/adrs/adr-0027-harness-catalog-through-zero.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-11T08:47:03.007220Z"
+  kind: reread
+  status: pass
+  method: "Re-read ADR-0027 Decision 1 and Consequences and the harness-library stored-catalog paragraph's start-write sentences against start_harness_catalog and publish_harness_catalog (services/harness_catalog.py), retry_beside and _retry in db/background.py, and the main.py lifespan's run_beside call; the rest of each note was not re-read in this round."
+  details: "PR #3822 fourth review round: a failed start write is handed to the start-pass retry, which writes again on a doubling wait until one succeeds. Also corrects the note's round ordinal for the roster-reason sentence (the third round; an earlier stamp here called it the second)."

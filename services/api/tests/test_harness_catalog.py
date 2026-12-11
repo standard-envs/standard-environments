@@ -206,6 +206,45 @@ def test_a_class_the_roster_did_not_load_is_not_imported_again(
     assert imported == []
 
 
+async def test_a_failed_start_publication_asks_the_retry_to_publish_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A start whose write raises is not failed, and hands the start-pass retry an
+    attempt that publishes again, since no later path writes the rows."""
+    sessions = object()
+    published: list[object] = []
+    retries: list[tuple[Any, str, Any]] = []
+
+    async def publish(given: object) -> None:
+        """Fail the first write, as a database blip at start would."""
+        published.append(given)
+        if len(published) == 1:
+            raise ConnectionError("database unreachable")
+
+    monkeypatch.setattr(catalog, "publish_harness_catalog", publish)
+    monkeypatch.setattr(catalog, "retry_beside", lambda *asked: retries.append(asked))
+    await catalog.start_harness_catalog(sessions)  # type: ignore[arg-type]
+    [(attempt, _, key)] = retries
+    assert key == catalog.START_PASS
+    await attempt()
+    assert published == [sessions, sessions]
+
+
+async def test_a_published_start_asks_no_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A start whose write succeeds arms nothing."""
+    retries: list[object] = []
+
+    async def publish(_: object) -> None:
+        """Write the catalog."""
+
+    monkeypatch.setattr(catalog, "publish_harness_catalog", publish)
+    monkeypatch.setattr(catalog, "retry_beside", lambda *asked: retries.append(asked))
+    await catalog.start_harness_catalog(object())  # type: ignore[arg-type]
+    assert retries == []
+
+
 async def test_an_unchanged_catalog_writes_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

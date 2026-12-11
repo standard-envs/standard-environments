@@ -147,7 +147,7 @@ from ge_api.services.gateway_cleanup import (
     ask_cleanup_beside,
     set_gateway_cleanup_starter,
 )
-from ge_api.services.harness_catalog import publish_harness_catalog
+from ge_api.services.harness_catalog import start_harness_catalog
 from ge_api.services.harness_releases import (
     HarnessCatalogUnavailable,
     cancel_inflight_harness_syncs,
@@ -327,7 +327,7 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
                 "plugin sources bootstrap",
             )
             run_beside(
-                lambda: publish_harness_catalog(app.state.sessionmaker),
+                lambda: start_harness_catalog(app.state.sessionmaker),
                 "harness catalog",
             )
         # Cold trace restores must not occupy authoring and execution slots.

@@ -61,7 +61,7 @@ async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
     )
     monkeypatch.setattr(main_module, "publish_plugin_cards", publish_cards)
     monkeypatch.setattr(main_module, "publish_plugin_sources", publish_sources)
-    monkeypatch.setattr(main_module, "publish_harness_catalog", publish_catalog)
+    monkeypatch.setattr(main_module, "start_harness_catalog", publish_catalog)
     monkeypatch.setattr(main_module, "run_beside", start_background)
     monkeypatch.setattr(main_module, "build_object_storage", stop_after_snapshot)
     monkeypatch.setattr(main_module, "start_cpu_line", Mock())

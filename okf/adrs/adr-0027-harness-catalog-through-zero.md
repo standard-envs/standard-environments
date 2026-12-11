@@ -46,6 +46,8 @@ two have no Harbor adapter either, and 12 benchmark harnesses have an original b
    digest over both plus the reasons below. With Zero enabled, each API start builds the catalog and,
    under a table lock, upserts only rows whose digest moved and deletes entries no longer built, so an
    unchanged catalog writes nothing. A start whose Harbor discovery is degraded removes the rows instead.
+   A start whose write fails hands it to the start-pass retry (`retry_beside`), which writes again on a
+   doubling wait until one succeeds; until then the earlier rows stay.
 2. **Two reasons, not one flag.** Each row records why its original and its adapter view cannot be
    browsed here (`original_unavailable`, `adapter_unavailable`): the tree route's own refusal, or the
    import failure of a Harbor agent whose module does not load. `GET /agents/catalog` returns them too.
@@ -68,6 +70,8 @@ two have no Harbor adapter either, and 12 benchmark harnesses have an original b
 - A start whose Harbor discovery is degraded (an agent class failed to load) removes the stored rows
   instead of storing the failure, so the pages read REST, which retries discovery itself, until a start
   with a confirmed discovery writes the catalog again; no timer re-checks it.
+- A failed start write is retried only after the failure, on the shared start-pass backoff, because no
+  later path writes the rows and Zero would otherwise serve the earlier catalog until another start.
 - The last start wins, so a rollback's start, or any later start of older code, restores the catalog that
   code builds until a newer start.
 - With Zero off, REST answers as before, with the same two reasons.

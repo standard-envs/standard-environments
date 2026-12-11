@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from functools import partial
 from typing import Any, Literal
 
 import sqlalchemy as sa
@@ -13,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.adapters.harbor_roster import discovery_degraded, native_agent_definitions
+from ge_api.db.background import retry_beside
 from ge_api.db.tables import HarnessCatalogRow
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.harness_sources import item_location
@@ -21,6 +23,7 @@ from ge_core.agent_catalog import AgentCatalog, AgentCatalogItem
 logger = logging.getLogger(__name__)
 
 _COLUMNS = ("position", "item", "original_unavailable", "adapter_unavailable", "digest")
+START_PASS = "harness catalog start pass"
 
 
 class HarnessCatalogItemRead(AgentCatalogItem):
@@ -135,3 +138,14 @@ async def publish_harness_catalog(sessions: async_sessionmaker[AsyncSession]) ->
         len(changed),
         len(gone),
     )
+
+
+async def start_harness_catalog(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """Publish the catalog at start; no later path writes it, so a failure is logged and
+    the start-pass retry publishes again on a doubling wait until one succeeds."""
+    try:
+        await publish_harness_catalog(sessions)
+    except Exception as exc:  # noqa: BLE001 -- the stored rows stay until the retry
+        # A database error repeats its bound values, so only its class is logged.
+        logger.warning("harness catalog failed: %s", type(exc).__name__)
+        retry_beside(partial(publish_harness_catalog, sessions), START_PASS, START_PASS)
