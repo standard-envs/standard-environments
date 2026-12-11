@@ -63,7 +63,8 @@ app = typer.Typer(
         "The Standard Environments CLI -- a thin wrapper over `harbor`.\n\n"
         "Adds the `\\[ge]` task profile, the submission validity gate, and grading "
         "via resilient ge-rewardkit. Execution shells out to harbor, so "
-        "a task stays runnable by stock `harbor run`."
+        "a task stays runnable by stock `harbor run` unless it relies on a change "
+        "the platform has made to Harbor."
     ),
     no_args_is_help=True,
     add_completion=False,

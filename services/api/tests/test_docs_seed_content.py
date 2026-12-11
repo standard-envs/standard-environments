@@ -1051,3 +1051,12 @@ def test_the_team_run_example_is_a_request_the_api_accepts():
     """A reader can send the guide's team example as it is written."""
     example = _text(_block("run-setup", "run-setup-team-agent-example"))
     JobSubmitRequest.model_validate_json(example)
+
+
+def test_the_cli_and_task_format_guides_qualify_stock_harbor_run():
+    """Both guides name when a task needs more than stock `harbor run`."""
+    for slug, block_id in (("cli", "cli-p"), ("task-format", "task-format-p")):
+        assert (
+            "runs under stock harbor run, unless it relies on a change the platform"
+            " has made to Harbor."
+        ) in _text(_block(slug, block_id)), slug

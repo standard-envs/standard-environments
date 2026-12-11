@@ -6,7 +6,8 @@ entry point, and platform I/O — and leaves task execution to Harbor.
 
 Task initialization uses `ge-cli-core`'s reviewed snapshot of the pinned Harbor
 scaffold, so CLI and API authoring write identical files. Task execution remains
-a subprocess, and each ge task stays runnable by stock `harbor run`. Publishing
+a subprocess, and each ge task stays runnable by stock `harbor run` unless it
+relies on a patch in the Harbor fork (`okf/architectures/harbor-fork-pin-history.md`). Publishing
 a task selects files by the pinned Harbor publisher's rules, held in `ge-cli-core`
 without importing Harbor; the monorepo-only `se registry` commands use Harbor.
 `se` depends on `ge-cli-core`, Typer and HTTPX, not on `ge-core`.

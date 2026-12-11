@@ -585,6 +585,13 @@ test("llms.txt ships at the site root, headed by the site name", () => {
   assert.ok((readBuilt(site.out, "llms.txt") ?? "").startsWith(`# ${workerVars().SITE_NAME}\n`), "llms.txt is missing or not headed by the site name");
 });
 
+/** Checks every claim in llms.txt that a task runs under stock `harbor run` names the exception: a task relying on a platform change to Harbor. */
+test("llms.txt qualifies each claim that a task runs under stock harbor run", () => {
+  const claims = (readBuilt(site.out, "llms.txt") ?? "").match(/runs under stock `harbor run`[^.]*\./g) ?? [];
+  assert.ok(claims.length > 0, "llms.txt no longer says a task runs under stock harbor run");
+  for (const claim of claims) assert.match(claim, /, unless it relies on a change the platform has made to Harbor\.$/, `unqualified: ${claim}`);
+});
+
 /** Checks `_headers` makes the `_astro/` files immutable for a year and names no other path, that every file there carries a content hash, and that none is copied there from `public/`. */
 test("the built _headers makes only the content-hashed _astro files immutable", () => {
   const lines = (readBuilt(site.out, "_headers") ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
