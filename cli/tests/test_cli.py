@@ -61,6 +61,13 @@ def test_bare_invocation_shows_help_rather_than_erroring():
     assert "Usage:" in result.output
 
 
+def test_help_names_when_a_task_needs_more_than_stock_harbor():
+    """`se --help` names when a task needs more than stock `harbor run`."""
+    assert "unless it relies on a change the platform has made to Harbor." in (
+        app.info.help or ""
+    )
+
+
 def test_task_init_without_org_refuses_rather_than_prompting():
     """`harbor task init` prompts for org; a prompt breaks scripted use."""
     result = runner.invoke(app, ["task", "init", "demo"])

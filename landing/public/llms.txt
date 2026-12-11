@@ -6,7 +6,7 @@ An agentic workflow changes whenever a prompt, a harness or a model changes, and
 
 Access is invite-only early access while compute grows. Ask for access with the form at https://standardenvs.com/#access or on the contact page. The app and its in-app guides need a sign-in, so this file describes the features itself. A signed-out visitor can read the public benchmark results at https://standardenvs.com/benchmarks/.
 
-Every task is a container in Harbor's task format (https://harborframework.com/docs). Harbor runs and grades the tasks. Standard Environments adds the task library, authoring, credentials, hosting, built-in agent plugins and analysis around them. A task built here also runs under stock `harbor run`.
+Every task is a container in Harbor's task format (https://harborframework.com/docs). Harbor runs and grades the tasks. Standard Environments adds the task library, authoring, credentials, hosting, built-in agent plugins and analysis around them. A task built here also runs under stock `harbor run`, unless it relies on a change the platform has made to Harbor.
 
 ### Core concepts
 
@@ -138,7 +138,7 @@ Every new account can author evaluations and custom benchmarks and create API ke
 
 ### The `se` command-line tool
 
-`se` authors evaluations on your machine and wraps `harbor`, so a task built locally also runs under stock `harbor run`. `se task init` creates a task folder, `se task validate` runs the validity gate, and `se push` uploads the task to your private Evaluations. `se push` scans every file it uploads, including files inside archives, for credentials. A file that looks like one stops the upload until you fix it or mark it as checked. `se auth` signs the CLI in with an API key.
+`se` authors evaluations on your machine and wraps `harbor`, so a task built locally also runs under stock `harbor run`, unless it relies on a change the platform has made to Harbor. `se task init` creates a task folder, `se task validate` runs the validity gate, and `se push` uploads the task to your private Evaluations. `se push` scans every file it uploads, including files inside archives, for credentials. A file that looks like one stops the upload until you fix it or mark it as checked. `se auth` signs the CLI in with an API key.
 
 ### Custom environments built with the team
 
