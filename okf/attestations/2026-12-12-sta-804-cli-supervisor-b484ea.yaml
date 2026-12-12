@@ -51,6 +51,13 @@
   by: "claude/sta-804-cli-supervisor"
   at: "2026-12-12T02:26:38.562438Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read after the edit: the new controls row 'Role credentials reach Harbor over a one-shot pipe' only. Checked against supervisor.py _load_channel (read then unlink), os.pipe + pass_fds, finally unlinking the service channel after Harbor exits; _harbor.py:133-134 and local_runner.py:922-924 (0o600, O_EXCL); Harbor 0.27.0 trial config templatize_sensitive_env. Rest of the note not reread."
-  details: "The supervisor's module docstring rationale (argv exposure, pipe, trust boundary) moved into this new controls row."
+  details: "The supervisor's module docstring rationale (argv exposure, pipe, trust boundary) moved into this new controls row.\nRetraction: Retracted: the row was checked against code but not read back from the file after the edit."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-804-cli-supervisor"
+  at: "2026-12-12T02:29:32.386801Z"
+  kind: reread
+  status: pass
+  method: "Read line 462 (the new row 'Role credentials reach Harbor over a one-shot pipe') with the Read tool after the final edit. Checked against supervisor.py _load_channel (agent and verifier read then unlinked), os.pipe + pass_fds, service channel only unlinked in finally; _harbor.py:133-134 and local_runner.py:922-924 (0o600, O_EXCL); Harbor 0.27.0 trial config templatize_sensitive_env (not the fork pin). Rest of the note not reread."
+  details: "New controls row holding the supervisor docstring's rationale; argv and service-channel wording corrected on reread."
