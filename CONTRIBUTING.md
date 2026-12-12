@@ -11,19 +11,19 @@ Ask the repository owner, David, for the access your work needs:
 | Access | Needed for | What to request |
 | --- | --- | --- |
 | GitHub repository and private `harbor-patches` fork | Installing and changing GE | Read access to both repositories, and contribution access to GE |
-| WorkOS invitation | Signing in to a local development stack | An invitation to the existing GE staging application; the hosted app needs none (open sign-up). GE roles/capabilities are assigned separately |
+| WorkOS invitation | Signing in to a local development stack | An invitation to the existing GE staging application; the hosted app needs none once the 2026-12-11 cutover puts it on WorkOS Production (open sign-up). GE roles/capabilities are assigned separately |
 | GCP developer access | Running a local backend against shared data | An approved authentication method for Cloud SQL, GCS and the KMS vault, plus the configuration names below |
 | GCP Batch or gateway access | Running trials on those lanes | The owner-approved lane configuration and any separate grants; basic browsing does not require them |
 | Tailnet and Beast SSH access | Building images or working with Beast's dataset catalog | Tailnet invitation, approved SSH account and installation of your public key |
 
 Create an account at
 [app.standardenvs.com](https://app.standardenvs.com/auth/sign-in), which runs the
-hosted app on the WorkOS Production application. A local stack signs in to the
-invite-only Staging application instead (section 4), so it is a different GE
-account. After first sign-in, ask the owner to grant your hosted GE account the
-Dev role through Settings → People if your work needs developer permissions.
-First login otherwise creates a contributor account. WorkOS authentication does
-not assign GE roles.
+hosted app on the WorkOS Production application after the 2026-12-11 cutover. A
+local stack signs in to the invite-only Staging application instead (section 4),
+so it is a different GE account. After first sign-in, ask the owner to grant your
+hosted GE account the Dev role through Settings → People if your work needs
+developer permissions. First login otherwise creates a contributor account.
+WorkOS authentication does not assign GE roles.
 
 The public `standardenvs.com` site is separate from the app. A WorkOS
 account does not grant GitHub, GCP or SSH access.
