@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { coverBars, passBars, taskBars, taskGaps } from "./board-charts";
-import { say } from "./board-model";
-import { chip } from "./board-ui";
+import { displayModelName } from "@/lib/self-hosted";
+import { coverBars, passBars, referenceJudgeBars, taskBars, taskGaps, type ReferenceMetric } from "./board-charts";
+import { bad, say } from "./board-model";
+import { chip, Table } from "./board-ui";
 import { rowFit, type Built, type Fit, type View } from "./chart-primitives";
 
 /** A select's classes, as the board's search box draws its frame. */
@@ -107,5 +108,43 @@ export function PassBars({ v, tau, draw }: { v: View; tau: string; draw: (built:
         <button key={x} type="button" aria-pressed={x === k} className={chip(x === k)} onClick={() => setPicked(x)}>{x}</button>)}</div>
     </div> : null}
     <BarsRow build={build} draw={draw} />
+  </div>;
+}
+
+const AGREEMENT_METRICS: readonly [ReferenceMetric, string][] = [
+  ["roc_auc", "ROC-AUC"],
+  ["precision", "Precision"],
+  ["recall", "Recall"],
+];
+
+/** Agreement with a selected named reference judge: upright bars over candidate judges plus pair counts. */
+export function ReferenceJudgeBars({ v, draw }: { v: View; draw: (built: Built) => ReactNode }) {
+  const entries = useMemo(() => v.m.d.stats.judging?.reference_agreement ?? [], [v.m]);
+  const [pickedRef, setPickedRef] = useState<string>();
+  const [metric, setMetric] = useState<ReferenceMetric>("roc_auc");
+  const active = entries.find((e) => e.reference === pickedRef) ?? entries[0];
+  const build = useCallback((fit: Fit) => referenceJudgeBars(v, active!, metric, fit), [v, active, metric]);
+  if (!active) return null;
+  const r2 = (x: number | null) => (bad(x) ? "–" : x.toFixed(2));
+  const line = active.threshold.toFixed(2);
+  return <div className="space-y-3">
+    <div className="flex flex-wrap items-center gap-2">
+      <label className="flex items-center gap-2 text-xs text-muted">Reference judge
+        <select aria-label="Reference judge" value={active.reference} onChange={(e) => setPickedRef(e.target.value)} className={`${PICKER} min-w-0 max-w-full`}>
+          {entries.map((e) => <option key={e.reference} value={e.reference}>{displayModelName(e.reference)}</option>)}
+        </select>
+      </label>
+      <div role="group" aria-label="Agreement measure" className="flex gap-1">{AGREEMENT_METRICS.map(([key, label]) =>
+        <button key={key} type="button" aria-pressed={metric === key} className={chip(metric === key)} onClick={() => setMetric(key)}>{label}</button>)}
+      </div>
+    </div>
+    <BarsRow build={build} draw={draw} />
+    <Table
+      head={["Candidate judge", "Pairs", `Ref ≥ ${line}`, `Ref < ${line}`, "ROC-AUC", "Precision", "Recall"]}
+      rows={active.candidates.map((c) => ({
+        key: c.judge,
+        cells: [displayModelName(c.judge), c.runs, c.reference_positive, c.reference_negative, r2(c.roc_auc), r2(c.precision), r2(c.recall)],
+      }))}
+    />
   </div>;
 }

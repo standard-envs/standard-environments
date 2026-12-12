@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, labelFor, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { coverBars, frontierScatter, outliers, passBars, spread, taskBars, taskDifficulty, taskGaps, stacked, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes, rankChart, ranked, taskQuality, tick } from "./board-charts";
+import { coverBars, frontierScatter, outliers, passBars, referenceJudgeBars, spread, taskBars, taskDifficulty, taskGaps, stacked, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes, rankChart, ranked, taskQuality, tick } from "./board-charts";
 import { overallScores, termScores } from "./board-sector-charts";
 import { contrast, PALETTE } from "./board-theme";
 import { rowFit, type Option, type View } from "./chart-primitives";
@@ -1420,4 +1420,36 @@ it("wires an upright ranked chart's xAxis tooltip and missing lineup list throug
   expect(axisHtml).toContain(v.m.cfg[first].harness);
   expect(built.missing).toEqual(rest);
   expect(tooltipHtml(built.opt)).toContain("0.75");
+});
+
+it("ranks candidate judges by agreement with a named reference judge and handles unavailable metrics", () => {
+  const v = patched({});
+  const entry = {
+    reference: "openai/byok/anthropic/claude-opus-5-5 task_default high",
+    threshold: 0.5,
+    candidates: [
+      { judge: "codex gpt-6-luna", runs: 5, reference_positive: 3, reference_negative: 2, roc_auc: 0.75, precision: 0.67, recall: 0.67 },
+      { judge: "openai/byok/anthropic/claude-haiku-5-5 task_default medium", runs: 5, reference_positive: 3, reference_negative: 2, roc_auc: 0.92, precision: 0.85, recall: 1.0 },
+    ],
+  };
+  const built = referenceJudgeBars(v, entry, "roc_auc", wide);
+  const series = (built.opt.series as { data: { name: string; value: number }[] }[])[0];
+  expect(series.data.map((d) => [d.name, d.value])).toEqual([
+    ["anthropic/claude-haiku-5-5 task_default medium", 0.92],
+    ["codex gpt-6-luna", 0.75],
+  ]);
+  const html = tooltipHtml(built.opt);
+  expect(html).toContain("anthropic/claude-opus-5-5 task_default high");
+  expect(html).not.toContain("openai/byok/");
+  expect(html).toContain("0.50");
+  expect(html).toContain("Pairs");
+  expect(html).toContain("Reference ≥ 0.50");
+  expect(html).toContain("Reference &#60; 0.50");
+
+  const singleClass = {
+    reference: "codex gpt-6-luna",
+    threshold: 0.5,
+    candidates: [{ judge: "claude-code claude-haiku-5-5", runs: 2, reference_positive: 2, reference_negative: 0, roc_auc: null, precision: 1.0, recall: 1.0 }],
+  };
+  expect(referenceJudgeBars(v, singleClass, "roc_auc", wide).empty).toContain("ROC-AUC is unavailable");
 });

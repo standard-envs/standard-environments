@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from itertools import combinations
 from typing import Any
 from uuid import UUID
@@ -15,21 +16,26 @@ from uuid import UUID
 import sqlalchemy as sa
 from scipy import stats as scipy_stats
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     AnalyzeBoardConfig,
     AnalyzeBoardTrial,
     JobSubmission,
+    Task,
     Trial,
     TrialGrade,
     TrialOutcome,
 )
 from ge_api.schemas import JudgeSelectorsRead
 from ge_api.services.analyze_cells import config_keys
+from ge_api.services.evaluation_config import TASK_DEFAULT, judge_model_unnamed
 from ge_api.services.jobs import judge_selectors_for_jobs
+from ge_api.services.reward_rules import reward_keys
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.visibility import trial_visible_to
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal
 
 #: The label of a grade whose job named no judge: a deterministic grader.
@@ -38,12 +44,47 @@ NO_JUDGE = "no judge"
 PASS_LINE = 0.5
 
 
+@dataclass(frozen=True, slots=True)
+class ComparableGrade:
+    """One grade with run lineage, task version, and scoring contract for pairing."""
+
+    run_trial_id: UUID
+    grade_trial_id: UUID
+    grading_job_id: UUID
+    judge: str | None
+    reward: float | None
+    status: str
+    task_id: UUID | None
+    task_digest: str | None
+    task_version: int | None
+    scoring_contract: str | None
+    retry_of_trial_id: UUID | None
+    source_agent_job_id: UUID | None
+    retained_output_ref: str | None
+    source_evidence_digest: str | None
+
+
 def judge_label(selectors: JudgeSelectorsRead | None) -> str:
     """A judge as its job's launch snapshot names it: backend, model and effort."""
     if selectors is None:
         return NO_JUDGE
     parts = [selectors.backend, selectors.model, selectors.effort]
     return " ".join(p for p in parts if p)
+
+
+def named_judge_label(selectors: JudgeSelectorsRead | None) -> str | None:
+    """A named judge configuration, or None for deterministic or unnamed judges."""
+    if selectors is None:
+        return None
+    backend = (selectors.backend or "").strip()
+    if not backend or backend == TASK_DEFAULT:
+        return None
+    model = (selectors.model or "").strip()
+    env = {"REWARDKIT_JUDGE": backend, **({"REWARDKIT_MODEL": model} if model else {})}
+    if judge_model_unnamed(env):
+        return None
+    label = judge_label(selectors).strip()
+    return None if not label or label == NO_JUDGE else label
 
 
 def _correlation(xs: Sequence[float], ys: Sequence[float]) -> dict[str, float | None]:
@@ -78,8 +119,133 @@ def fleiss_kappa(verdicts: Sequence[Sequence[bool]]) -> float | None:
     return (observed - expected) / (1 - expected)
 
 
+type _ComparableKey = tuple[
+    UUID, UUID, str | None, UUID | None, str | None, int | None, str | None
+]
+
+
+def _comparable_key(grade: ComparableGrade) -> _ComparableKey | None:
+    """The comparable run identity for *grade*, or None when unusable or unproven."""
+    if (
+        grade.status != RewardStatus.SCORED.value
+        or grade.reward is None
+        or not math.isfinite(grade.reward)
+        or not grade.judge
+        or not grade.judge.strip()
+        or grade.judge == NO_JUDGE
+        or (grade.task_id is None and grade.task_digest is None)
+    ):
+        return None
+    if grade.grade_trial_id == grade.run_trial_id:
+        source_job = grade.source_agent_job_id or grade.grading_job_id
+    else:
+        if grade.retry_of_trial_id is None or grade.source_agent_job_id is None:
+            return None
+        source_job = grade.source_agent_job_id
+    if (
+        grade.retained_output_ref
+        and grade.source_evidence_digest
+        and grade.retained_output_ref.startswith("cas:")
+        and grade.source_evidence_digest.startswith("cas:")
+        and grade.retained_output_ref != grade.source_evidence_digest
+    ):
+        return None
+    return (
+        grade.run_trial_id,
+        source_job,
+        grade.retained_output_ref,
+        grade.task_id,
+        grade.task_digest,
+        grade.task_version,
+        grade.scoring_contract,
+    )
+
+
+def _pair_reference_metrics(
+    pairs: Sequence[tuple[float, float]], threshold: float
+) -> dict[str, Any]:
+    """ROC-AUC, precision, and recall of candidate scores against reference verdicts."""
+    pos_scores = [cand for ref, cand in pairs if ref >= threshold]
+    neg_scores = [cand for ref, cand in pairs if ref < threshold]
+    n_pos, n_neg = len(pos_scores), len(neg_scores)
+    tp = sum(cand >= threshold for cand in pos_scores)
+    fp = sum(cand >= threshold for cand in neg_scores)
+    fn = n_pos - tp
+    roc_auc: float | None = None
+    if n_pos > 0 and n_neg > 0:
+        u = float(
+            scipy_stats.mannwhitneyu(
+                pos_scores, neg_scores, alternative="two-sided", method="asymptotic"
+            ).statistic
+        )
+        roc_auc = u / (n_pos * n_neg)
+    return {
+        "runs": len(pairs),
+        "reference_positive": n_pos,
+        "reference_negative": n_neg,
+        "roc_auc": roc_auc,
+        "precision": tp / (tp + fp) if (tp + fp) > 0 else None,
+        "recall": tp / (tp + fn) if (tp + fn) > 0 else None,
+    }
+
+
+def reference_agreement(
+    grades: Sequence[ComparableGrade], *, threshold: float = PASS_LINE
+) -> list[dict[str, Any]]:
+    """Agreement of each named judge against each named reference on comparable runs."""
+    by_key: dict[_ComparableKey, dict[str, list[ComparableGrade]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for grade in grades:
+        if (key := _comparable_key(grade)) is None or grade.judge is None:
+            continue
+        by_key[key][grade.judge].append(grade)
+    judges = sorted({judge for group in by_key.values() for judge in group})
+    out: list[dict[str, Any]] = []
+    for ref in judges:
+        candidates: list[dict[str, Any]] = []
+        for cand in judges:
+            if cand == ref:
+                continue
+            pairs: list[tuple[float, float]] = []
+            for group in by_key.values():
+                if ref not in group or cand not in group:
+                    continue
+                ref_rows, cand_rows = group[ref], group[cand]
+                digests = {
+                    row.source_evidence_digest
+                    for row in (*ref_rows, *cand_rows)
+                    if row.source_evidence_digest
+                }
+                if len(digests) > 1:
+                    continue
+                ref_mean = sum(
+                    r.reward for r in ref_rows if r.reward is not None
+                ) / len(ref_rows)
+                cand_mean = sum(
+                    r.reward for r in cand_rows if r.reward is not None
+                ) / len(cand_rows)
+                pairs.append((ref_mean, cand_mean))
+            if pairs:
+                candidates.append(
+                    {"judge": cand} | _pair_reference_metrics(pairs, threshold)
+                )
+        if candidates:
+            out.append(
+                {
+                    "reference": ref,
+                    "threshold": threshold,
+                    "candidates": candidates,
+                }
+            )
+    return out
+
+
 def summarize(
-    grades: Sequence[tuple[UUID, str, float]], configs: Mapping[UUID, Collection[str]]
+    grades: Sequence[tuple[UUID, str, float]],
+    configs: Mapping[UUID, Collection[str]],
+    *,
+    comparable: Sequence[ComparableGrade] | None = None,
 ) -> dict[str, Any]:
     """The judging summary of (run, judge, reward) grades in submission order, with the
     groups each run counts in."""
@@ -157,7 +323,32 @@ def summarize(
         if many
         else None,
         "groups": [{"config": c, "runs": n} for c, n in sorted(studied.items())],
+        "reference_agreement": (
+            reference_agreement(comparable) if comparable is not None else []
+        ),
     }
+
+
+async def _legacy_root_source_jobs(
+    session: AsyncSession, root_ids: Collection[UUID]
+) -> dict[UUID, UUID]:
+    """Resolve source agent jobs for legacy regrades whose own column is NULL."""
+    if not root_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(
+            Trial.trial_id,
+            Trial.job_id,
+            JobSubmission.source_agent_job_id,
+        )
+        .outerjoin(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(Trial.trial_id == sa.any_(uuid_array(list(root_ids))))
+    )
+    resolved: dict[UUID, UUID] = {}
+    for trial_id, job_id, source_agent_job_id in rows:
+        if (source_job := source_agent_job_id or job_id) is not None:
+            resolved[trial_id] = source_job
+    return resolved
 
 
 async def board_judging(
@@ -171,13 +362,28 @@ async def board_judging(
     roots = sa.select(TrialOutcome.root_trial_id).where(
         TrialOutcome.trial_id == sa.any_(uuid_array(list(trial_ids)))
     )
+    # Alias Task so `trial_visible_to` subqueries never auto-correlate with this join.
+    grade_task = aliased(Task)
     rows = (
         await session.execute(
             sa.select(
-                TrialGrade.run_trial_id, TrialGrade.grading_job_id, TrialGrade.reward
+                TrialGrade.run_trial_id,
+                TrialGrade.grade_trial_id,
+                TrialGrade.grading_job_id,
+                TrialGrade.reward,
+                TrialGrade.status,
+                Trial.task_id,
+                Trial.task_digest,
+                grade_task.version.label("task_version"),
+                grade_task.digest.label("task_row_digest"),
+                JobSubmission.retry_of_trial_id,
+                JobSubmission.source_agent_job_id,
+                JobSubmission.retained_output_ref,
+                JobSubmission.source_evidence_digest,
             )
             .join(Trial, Trial.trial_id == TrialGrade.grade_trial_id)
             .join(JobSubmission, JobSubmission.job_id == TrialGrade.grading_job_id)
+            .outerjoin(grade_task, grade_task.task_id == Trial.task_id)
             .where(
                 TrialGrade.run_trial_id.in_(roots),
                 TrialGrade.reward.is_not(None),
@@ -193,6 +399,68 @@ async def board_judging(
     selectors = await judge_selectors_for_jobs(
         session, {r.grading_job_id for r in rows}
     )
+    named_by_job = {job_id: named_judge_label(sel) for job_id, sel in selectors.items()}
+    judges_per_run: dict[UUID, set[str]] = defaultdict(set)
+    for r in rows:
+        if (named := named_by_job.get(r.grading_job_id)) is not None:
+            judges_per_run[r.run_trial_id].add(named)
+    multi_judge_runs = {run for run, js in judges_per_run.items() if len(js) >= 2}
+    root_sources = {
+        r.run_trial_id: r.source_agent_job_id or r.grading_job_id
+        for r in rows
+        if r.grade_trial_id == r.run_trial_id
+    }
+    missing_roots = {
+        r.run_trial_id
+        for r in rows
+        if r.run_trial_id in multi_judge_runs
+        and r.grade_trial_id != r.run_trial_id
+        and r.retry_of_trial_id is not None
+        and r.source_agent_job_id is None
+        and r.run_trial_id not in root_sources
+    }
+    if missing_roots:
+        root_sources |= await _legacy_root_source_jobs(session, missing_roots)
+    contracts = (
+        await reward_keys(
+            session,
+            {
+                r.task_id
+                for r in rows
+                if r.run_trial_id in multi_judge_runs and r.task_id is not None
+            },
+        )
+        if multi_judge_runs
+        else {}
+    )
+    comparable = [
+        ComparableGrade(
+            run_trial_id=r.run_trial_id,
+            grade_trial_id=r.grade_trial_id,
+            grading_job_id=r.grading_job_id,
+            judge=named_by_job.get(r.grading_job_id),
+            reward=r.reward,
+            status=r.status,
+            task_id=r.task_id,
+            task_digest=r.task_digest or r.task_row_digest,
+            task_version=r.task_version,
+            scoring_contract=contracts.get(r.task_id) if r.task_id else None,
+            retry_of_trial_id=r.retry_of_trial_id,
+            source_agent_job_id=(
+                r.source_agent_job_id
+                if r.source_agent_job_id is not None
+                else (
+                    None
+                    if r.grade_trial_id == r.run_trial_id
+                    else root_sources.get(r.run_trial_id)
+                )
+            ),
+            retained_output_ref=r.retained_output_ref,
+            source_evidence_digest=r.source_evidence_digest,
+        )
+        for r in rows
+        if r.run_trial_id in multi_judge_runs
+    ]
     # Members store each run group's row id; the document and the page key it shorter.
     keys = config_keys(
         (
@@ -217,4 +485,5 @@ async def board_judging(
             for r in rows
         ],
         configs,
+        comparable=comparable,
     )

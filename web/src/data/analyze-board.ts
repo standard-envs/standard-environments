@@ -50,6 +50,20 @@ const sectorsSchema = z.object({
   })),
   cross: z.array(z.object({ domain: z.string(), capability: z.string(), tasks: z.number(), cells: z.array(z.object({ config: z.string(), mean: z.number(), n_tasks: z.number().optional() })) })),
 });
+/** One named reference judge and every other named judge's agreement with it at `threshold`. */
+const referenceAgreementSchema = z.object({
+  reference: z.string(),
+  threshold: z.number(),
+  candidates: z.array(z.object({
+    judge: z.string(),
+    runs: z.number(),
+    reference_positive: z.number(),
+    reference_negative: z.number(),
+    roc_auc: num,
+    precision: num,
+    recall: num,
+  })),
+});
 /** Every grade of a board's runs its viewer may read, by judge, as `analyze_judging` summarizes it. */
 const judgingSchema = z.object({
   judges: z.array(z.object({ judge: z.string(), grades: z.number(), runs: z.number() })),
@@ -57,7 +71,9 @@ const judgingSchema = z.object({
   retest: z.array(z.object({ judge: z.string(), runs: z.number(), grades: z.number(), sd: z.number(), same: z.number(), r: num, rho: num })),
   fleiss: z.object({ runs: z.number(), judges: z.number(), kappa: num, line: z.number() }).nullable(),
   groups: z.array(z.object({ config: z.string(), runs: z.number() })),
+  reference_agreement: z.array(referenceAgreementSchema).optional(),
 });
+export type ReferenceAgreement = z.infer<typeof referenceAgreementSchema>;
 
 /** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
 export const boardSchema = z.object({

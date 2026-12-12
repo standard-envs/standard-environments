@@ -92,9 +92,10 @@ report) is separate and unchanged.
 
 [ADR-0034](../adrs/adr-0034-analytics-label-sources.md) records the accepted sources
 for agent precision/recall/F1, judge agreement with a reference judge and model-judged
-hallucination on analyzed attempts. The native
-agent reward-dimension card (ANALYTICS-UI-3) is implemented below; derived answer-key
-and judge metrics and hallucination indexing remain separate work.
+hallucination on analyzed attempts. The native agent reward-dimension card
+(ANALYTICS-UI-3) and per-viewer judge agreement with a reference judge
+(ANALYTICS-AUC-DB, option B) are implemented below; derived answer-key metrics and
+hallucination indexing remain separate work.
 
 ## Model-group leaderboard refresh
 
@@ -1309,7 +1310,21 @@ The board build adds three sections to the document, and the status read adds on
   - Fleiss' kappa over runs three or more judges graded, a grade of 0.5 or more read as a pass;
   - the run groups holding runs graded more than once (from `analyze_board_trials`; a run
     two model groups hold counts in each), each named by the board's own key (`analyze_cells.config_keys` over the board's stored
-    configurations), which the page labels.
+    configurations), which the page labels;
+  - `reference_agreement` (ADR-0034 option B, STA-111): per-viewer ROC-AUC (unthresholded
+    SciPy Mann-Whitney U divided by `n_pos * n_neg`, half credit for ties), precision and
+    recall at `PASS_LINE` (0.5 inclusive) for each named candidate judge against each named
+    reference judge on comparable scored runs. `board_judging` joins an aliased `Task`
+    (`grade_task = aliased(Task)` so `trial_visible_to` subqueries never auto-correlate) and
+    matches `(run_trial_id, source_agent_job_id, retained_output_ref, task_id, task_digest,
+    task_version, scoring_contract)` with `source_evidence_digest` consistency (resolving
+    legacy NULL `source_agent_job_id` rows via a conditional PK lookup when needed, and
+    calling `reward_keys` only on multi-judge runs). Repeated usable grades of one judge on
+    one run average into one observation. `no judge`, unnamed CLI judges (`judge_model_unnamed`),
+    self-pairs, missing/errored/non-finite rewards and mismatched revisions or contracts are
+    excluded; zero denominators and single-class references yield `None`. The Grader agreement
+    section renders these in the **Agreement with a reference judge** card (`j-reference-agreement`)
+    with a reference selector, upright bars for ROC-AUC/Precision/Recall and a counts table.
 
   On production (read-only, 2026-11-04)
   it reads in 70 to 140 ms.

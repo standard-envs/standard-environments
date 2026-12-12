@@ -1,17 +1,26 @@
 """The judging summary: judge pairs, a judge against itself, and Fleiss' kappa."""
 
+import math
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from scipy import stats as scipy_stats
+from sqlalchemy.dialects import postgresql
 
 from ge_api.schemas import JudgeSelectorsRead
 from ge_api.services.analyze_judging import (
     NO_JUDGE,
+    ComparableGrade,
+    board_judging,
     fleiss_kappa,
     judge_label,
+    named_judge_label,
+    reference_agreement,
     summarize,
 )
+from ge_core.ports.identity import Principal
 
 HAIKU, LUNA, OPUS = "claude-code claude-haiku-5-5", "codex gpt-6-luna", "claude-code o"
 
@@ -89,4 +98,488 @@ def test_fleiss_kappa_needs_three_judges_on_a_run():
         "judges": 3,
         "kappa": pytest.approx(-0.5),
         "line": 0.5,
+    }
+
+
+def _grade(
+    run_trial_id,
+    judge: str | None,
+    reward: float | None,
+    *,
+    status: str = "scored",
+    source_agent_job_id=None,
+    retained_output_ref: str | None = "cas:sha256:aaa:job",
+    source_evidence_digest: str | None = None,
+    task_id=None,
+    task_digest: str | None = "sha256:" + "a" * 64,
+    task_version: int | None = 1,
+    scoring_contract: str | None = None,
+    is_regrade: bool = False,
+    retry_of_trial_id=None,
+) -> ComparableGrade:
+    """One schema-shaped grade row for comparable reference-judge pairing."""
+    job_id = source_agent_job_id or uuid4()
+    return ComparableGrade(
+        run_trial_id=run_trial_id,
+        grade_trial_id=uuid4() if is_regrade else run_trial_id,
+        grading_job_id=uuid4() if is_regrade else job_id,
+        judge=judge,
+        reward=reward,
+        status=status,
+        task_id=task_id,
+        task_digest=task_digest,
+        task_version=task_version,
+        scoring_contract=scoring_contract,
+        retry_of_trial_id=run_trial_id
+        if (is_regrade and retry_of_trial_id is None)
+        else retry_of_trial_id,
+        source_agent_job_id=job_id if is_regrade else None,
+        retained_output_ref=retained_output_ref,
+        source_evidence_digest=source_evidence_digest,
+    )
+
+
+def test_reference_agreement_computes_hand_checked_roc_auc_precision_and_recall():
+    """Exact ROC-AUC (half credit for ties), precision, and recall at 0.5 inclusive."""
+    task_id = uuid4()
+    runs = [(uuid4(), uuid4()) for _ in range(5)]
+    luna_scores = [0.8, 0.5, 0.49, 0.2, 0.9]
+    haiku_scores = [0.9, 0.5, 0.5, 0.2, 0.4]
+    rows = []
+    for (run_id, src_job), ls, hs in zip(runs, luna_scores, haiku_scores, strict=True):
+        rows.append(
+            _grade(run_id, LUNA, ls, source_agent_job_id=src_job, task_id=task_id)
+        )
+        rows.append(
+            _grade(
+                run_id,
+                HAIKU,
+                hs,
+                source_agent_job_id=src_job,
+                task_id=task_id,
+                is_regrade=True,
+                source_evidence_digest="cas:sha256:aaa:job",
+            )
+        )
+    out = reference_agreement(rows)
+    by_ref = {entry["reference"]: entry for entry in out}
+    assert set(by_ref) == {HAIKU, LUNA}
+    assert by_ref[LUNA]["threshold"] == 0.5
+    [cand_haiku] = by_ref[LUNA]["candidates"]
+    assert cand_haiku == {
+        "judge": HAIKU,
+        "runs": 5,
+        "reference_positive": 3,
+        "reference_negative": 2,
+        "roc_auc": pytest.approx(0.75),
+        "precision": pytest.approx(2 / 3),
+        "recall": pytest.approx(2 / 3),
+    }
+    [cand_luna] = by_ref[HAIKU]["candidates"]
+    assert cand_luna == {
+        "judge": LUNA,
+        "runs": 5,
+        "reference_positive": 3,
+        "reference_negative": 2,
+        "roc_auc": pytest.approx(0.5),
+        "precision": pytest.approx(2 / 3),
+        "recall": pytest.approx(2 / 3),
+    }
+
+
+def test_named_judge_label_excludes_deterministic_and_unnamed_cli_judges():
+    """Only named judge configs identify references or candidates; BYOK routes pass."""
+    assert named_judge_label(None) is None
+    assert named_judge_label(JudgeSelectorsRead(backend="", model="m")) is None
+    assert named_judge_label(JudgeSelectorsRead(backend="task_default")) is None
+    assert named_judge_label(JudgeSelectorsRead(backend="claude-code")) is None
+    assert (
+        named_judge_label(
+            JudgeSelectorsRead(backend="claude-code", model="task_default")
+        )
+        is None
+    )
+    assert (
+        named_judge_label(JudgeSelectorsRead(backend="codex", model="gpt-6-luna"))
+        == LUNA
+    )
+    byok = JudgeSelectorsRead(
+        backend="openai/byok/anthropic/claude-haiku-5-5",
+        model="task_default",
+        effort="medium",
+    )
+    assert (
+        named_judge_label(byok)
+        == "openai/byok/anthropic/claude-haiku-5-5 task_default medium"
+    )
+
+
+def test_reference_agreement_averages_repeat_grades_per_comparable_run():
+    """Repeated grades of one judge on one run average into one pair before binning."""
+    task_id = uuid4()
+    r1, src1 = uuid4(), uuid4()
+    r2, src2 = uuid4(), uuid4()
+    rows = [
+        # r1: LUNA mean 0.5 (pass); HAIKU mean 0.45 (fail).
+        _grade(r1, LUNA, 0.3, source_agent_job_id=src1, task_id=task_id),
+        _grade(
+            r1, LUNA, 0.7, source_agent_job_id=src1, task_id=task_id, is_regrade=True
+        ),
+        _grade(
+            r1, HAIKU, 0.4, source_agent_job_id=src1, task_id=task_id, is_regrade=True
+        ),
+        _grade(
+            r1, HAIKU, 0.5, source_agent_job_id=src1, task_id=task_id, is_regrade=True
+        ),
+        # r2: LUNA 0.2 (fail); HAIKU 0.2 (fail).
+        _grade(r2, LUNA, 0.2, source_agent_job_id=src2, task_id=task_id),
+        _grade(
+            r2, HAIKU, 0.2, source_agent_job_id=src2, task_id=task_id, is_regrade=True
+        ),
+    ]
+    by_ref = {entry["reference"]: entry for entry in reference_agreement(rows)}
+    [cand] = by_ref[LUNA]["candidates"]
+    assert cand == {
+        "judge": HAIKU,
+        "runs": 2,
+        "reference_positive": 1,
+        "reference_negative": 1,
+        "roc_auc": pytest.approx(1.0),
+        "precision": None,
+        "recall": pytest.approx(0.0),
+    }
+
+
+def test_reference_agreement_rejects_mismatched_lineage_version_and_contract():
+    """Unrelated revisions, source jobs, evidence digests, or contracts never pair."""
+    t1, t2 = uuid4(), uuid4()
+    r, src1, src2 = uuid4(), uuid4(), uuid4()
+    base = _grade(r, LUNA, 0.9, source_agent_job_id=src1, task_id=t1)
+    non_pairs = [
+        # Different task version / id
+        _grade(r, HAIKU, 0.9, source_agent_job_id=src1, task_id=t2, is_regrade=True),
+        # Different task digest
+        _grade(
+            r,
+            HAIKU,
+            0.9,
+            source_agent_job_id=src1,
+            task_id=t1,
+            task_digest="sha256:" + "b" * 64,
+            is_regrade=True,
+        ),
+        # Different task version number
+        _grade(
+            r,
+            HAIKU,
+            0.9,
+            source_agent_job_id=src1,
+            task_id=t1,
+            task_version=2,
+            is_regrade=True,
+        ),
+        # Different scoring contract
+        _grade(
+            r,
+            HAIKU,
+            0.9,
+            source_agent_job_id=src1,
+            task_id=t1,
+            scoring_contract="hil-bench/hil-bench",
+            is_regrade=True,
+        ),
+        # Different source agent job
+        _grade(r, HAIKU, 0.9, source_agent_job_id=src2, task_id=t1, is_regrade=True),
+        # Different retained_output_ref
+        _grade(
+            r,
+            HAIKU,
+            0.9,
+            source_agent_job_id=src1,
+            task_id=t1,
+            retained_output_ref="cas:sha256:bbb:job",
+            is_regrade=True,
+        ),
+        # Contradictory CAS source_evidence_digest
+        _grade(
+            r,
+            HAIKU,
+            0.9,
+            source_agent_job_id=src1,
+            task_id=t1,
+            source_evidence_digest="cas:sha256:zzz:job",
+            is_regrade=True,
+        ),
+        # Broken regrade lineage (regrade trial with retry_of_trial_id=None)
+        ComparableGrade(
+            run_trial_id=r,
+            grade_trial_id=uuid4(),
+            grading_job_id=uuid4(),
+            judge=HAIKU,
+            reward=0.9,
+            status="scored",
+            task_id=t1,
+            task_digest="sha256:" + "a" * 64,
+            task_version=1,
+            scoring_contract=None,
+            retry_of_trial_id=None,
+            source_agent_job_id=src1,
+            retained_output_ref="cas:sha256:aaa:job",
+            source_evidence_digest=None,
+        ),
+        # Missing task identity altogether
+        _grade(
+            r,
+            HAIKU,
+            0.9,
+            source_agent_job_id=src1,
+            task_id=None,
+            task_digest=None,
+            is_regrade=True,
+        ),
+    ]
+    for bad in non_pairs:
+        assert reference_agreement([base, bad]) == []
+
+    # Two local regrades with conflicting source_evidence_digest do not pair either.
+    g1 = _grade(
+        r,
+        LUNA,
+        0.9,
+        source_agent_job_id=src1,
+        task_id=t1,
+        retained_output_ref=None,
+        source_evidence_digest="sha256:ev1",
+        is_regrade=True,
+    )
+    g2 = _grade(
+        r,
+        HAIKU,
+        0.9,
+        source_agent_job_id=src1,
+        task_id=t1,
+        retained_output_ref=None,
+        source_evidence_digest="sha256:ev2",
+        is_regrade=True,
+    )
+    assert reference_agreement([g1, g2]) == []
+
+
+def test_reference_agreement_excludes_errored_missing_non_finite_and_no_judge():
+    """Unusable grades and `no judge` never supply labels or predictions."""
+    task_id, run_id, src = uuid4(), uuid4(), uuid4()
+    valid = _grade(run_id, LUNA, 0.8, source_agent_job_id=src, task_id=task_id)
+    unusable = [
+        _grade(
+            run_id,
+            HAIKU,
+            0.8,
+            status="errored",
+            source_agent_job_id=src,
+            task_id=task_id,
+            is_regrade=True,
+        ),
+        _grade(
+            run_id,
+            HAIKU,
+            0.8,
+            status="missing",
+            source_agent_job_id=src,
+            task_id=task_id,
+            is_regrade=True,
+        ),
+        _grade(
+            run_id,
+            HAIKU,
+            None,
+            source_agent_job_id=src,
+            task_id=task_id,
+            is_regrade=True,
+        ),
+        _grade(
+            run_id,
+            HAIKU,
+            math.nan,
+            source_agent_job_id=src,
+            task_id=task_id,
+            is_regrade=True,
+        ),
+        _grade(
+            run_id,
+            HAIKU,
+            math.inf,
+            source_agent_job_id=src,
+            task_id=task_id,
+            is_regrade=True,
+        ),
+        _grade(
+            run_id,
+            NO_JUDGE,
+            0.8,
+            source_agent_job_id=src,
+            task_id=task_id,
+            is_regrade=True,
+        ),
+        _grade(
+            run_id,
+            None,
+            0.8,
+            source_agent_job_id=src,
+            task_id=task_id,
+            is_regrade=True,
+        ),
+    ]
+    assert reference_agreement([valid, *unusable]) == []
+
+
+def test_reference_agreement_marks_zero_denominator_and_single_class_unavailable():
+    """Single reference class leaves ROC-AUC None; zero TP+FN leaves recall None."""
+    task_id = uuid4()
+    r1, s1 = uuid4(), uuid4()
+    r2, s2 = uuid4(), uuid4()
+    # Both reference runs fail (< 0.5); candidate passes one, fails one.
+    rows = [
+        _grade(r1, LUNA, 0.1, source_agent_job_id=s1, task_id=task_id),
+        _grade(
+            r1, HAIKU, 0.8, source_agent_job_id=s1, task_id=task_id, is_regrade=True
+        ),
+        _grade(r2, LUNA, 0.4, source_agent_job_id=s2, task_id=task_id),
+        _grade(
+            r2, HAIKU, 0.2, source_agent_job_id=s2, task_id=task_id, is_regrade=True
+        ),
+    ]
+    by_ref = {entry["reference"]: entry for entry in reference_agreement(rows)}
+    [cand] = by_ref[LUNA]["candidates"]
+    assert cand == {
+        "judge": HAIKU,
+        "runs": 2,
+        "reference_positive": 0,
+        "reference_negative": 2,
+        "roc_auc": None,
+        "precision": pytest.approx(0.0),
+        "recall": None,
+    }
+    assert reference_agreement([]) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["admin", "contributor"])
+async def test_board_judging_compiles_for_both_roles_and_resolves_legacy_lineage(
+    monkeypatch: pytest.MonkeyPatch, role: str
+):
+    """`board_judging` compiles cleanly with aliased Task and pairs legacy regrades."""
+    board_id, task_id = uuid4(), uuid4()
+    run1, run2 = uuid4(), uuid4()
+    src1, src2 = uuid4(), uuid4()
+    j1, j2, j3, j4 = uuid4(), uuid4(), uuid4(), uuid4()
+    t_re1, t_re2 = uuid4(), uuid4()
+    digest = "sha256:" + "c" * 64
+    grade_rows = [
+        # run1: original + legacy regrade (NULL source resolved via root row)
+        SimpleNamespace(
+            run_trial_id=run1,
+            grade_trial_id=run1,
+            grading_job_id=j1,
+            reward=0.9,
+            status="scored",
+            task_id=task_id,
+            task_digest=digest,
+            task_version=1,
+            task_row_digest=digest,
+            retry_of_trial_id=None,
+            source_agent_job_id=src1,
+            retained_output_ref="cas:sha256:1:job",
+            source_evidence_digest=None,
+        ),
+        SimpleNamespace(
+            run_trial_id=run1,
+            grade_trial_id=t_re1,
+            grading_job_id=j2,
+            reward=0.8,
+            status="scored",
+            task_id=task_id,
+            task_digest=digest,
+            task_version=1,
+            task_row_digest=digest,
+            retry_of_trial_id=run1,
+            source_agent_job_id=None,
+            retained_output_ref="cas:sha256:1:job",
+            source_evidence_digest="cas:sha256:1:job",
+        ),
+        # run2: two regrades without the root row in `rows`; j4 is legacy (NULL source)
+        SimpleNamespace(
+            run_trial_id=run2,
+            grade_trial_id=t_re2,
+            grading_job_id=j3,
+            reward=0.2,
+            status="scored",
+            task_id=task_id,
+            task_digest=digest,
+            task_version=1,
+            task_row_digest=digest,
+            retry_of_trial_id=run2,
+            source_agent_job_id=src2,
+            retained_output_ref="cas:sha256:2:job",
+            source_evidence_digest="cas:sha256:2:job",
+        ),
+        SimpleNamespace(
+            run_trial_id=run2,
+            grade_trial_id=uuid4(),
+            grading_job_id=j4,
+            reward=0.3,
+            status="scored",
+            task_id=task_id,
+            task_digest=digest,
+            task_version=1,
+            task_row_digest=digest,
+            retry_of_trial_id=run2,
+            source_agent_job_id=None,
+            retained_output_ref="cas:sha256:2:job",
+            source_evidence_digest="cas:sha256:2:job",
+        ),
+    ]
+    executed = []
+
+    async def fake_execute(stmt):
+        stmt.compile(dialect=postgresql.dialect())
+        executed.append(stmt)
+        if len(executed) == 1:
+            return SimpleNamespace(all=lambda: grade_rows)
+        if len(executed) == 2:
+            # Legacy root source lookup for run2
+            return [(run2, src2, None)]
+        return [(run1, "cfg1"), (run2, "cfg1")]
+
+    session = SimpleNamespace(
+        execute=AsyncMock(side_effect=fake_execute),
+        scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: ["cfg1"])),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.analyze_judging.judge_selectors_for_jobs",
+        AsyncMock(
+            return_value={
+                j1: JudgeSelectorsRead(backend="codex", model="gpt-6-luna"),
+                j2: JudgeSelectorsRead(backend="claude-code", model="claude-haiku-5-5"),
+                j3: JudgeSelectorsRead(backend="codex", model="gpt-6-luna"),
+                j4: JudgeSelectorsRead(backend="claude-code", model="claude-haiku-5-5"),
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.analyze_judging.reward_keys",
+        AsyncMock(return_value={task_id: None}),
+    )
+    out = await board_judging(
+        session, Principal(user_id="u1", role=role), board_id, [run1, run2]
+    )
+    by_ref = {entry["reference"]: entry for entry in out["reference_agreement"]}
+    [cand] = by_ref[LUNA]["candidates"]
+    assert cand == {
+        "judge": HAIKU,
+        "runs": 2,
+        "reference_positive": 1,
+        "reference_negative": 1,
+        "roc_auc": pytest.approx(1.0),
+        "precision": pytest.approx(1.0),
+        "recall": pytest.approx(1.0),
     }

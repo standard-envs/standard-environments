@@ -1,0 +1,19 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-111-judge-auc"
+  at: "2026-12-12T04:12:35.748973Z"
+  kind: reread
+  status: pass
+  method: "Read edited ADR-0034 status and stats.judging/reference_agreement passages against services/api/src/ge_api/services/analyze_judging.py, web/src/data/analyze-board.ts, web/src/components/analyze-board/board-charts.ts, board-bars.tsx, board-cards.tsx, and board-model.ts; verified with test_analyze_judging.py (15 passed), analyze-board Vitest suite (231 passed), and scratch PostgreSQL 18 real-DB verification. Unchanged sections of analyze-board.md were not re-read."
+  details: "Documented per-viewer reference_agreement (ADR-0034 option B) in analyze_judging.board_judging and the Agreement with a reference judge UI card."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-111-judge-auc"
+  at: "2026-12-12T04:12:38.052974Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md with rg for judging, board_judging, Grader agreement, reference_agreement, and analyze.json (0 matches); not affected by per-viewer stats.judging.reference_agreement. Rest of note not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-111-judge-auc"
+  at: "2026-12-12T04:12:40.263206Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/docs-authoring.md with rg for judging, board_judging, Grader agreement, reference_agreement, and analyze.json (0 matches); docs_seed/analyze.json text update does not change docs authoring architecture. Rest of note not read."
