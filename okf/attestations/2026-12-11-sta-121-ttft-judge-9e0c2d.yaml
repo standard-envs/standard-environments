@@ -32,3 +32,31 @@
   status: pass
   method: "Read the revised passages against GatewayCall.delay_ms, the placement sweep, trial_ttft session partitions, TTFT_CALL_PREDICATE and migration a512af7012c9. Checked both directions of attribution with synthetic rows and ran the real reader and trigger in scratch PostgreSQL. No hosted runs or other sections were re-verified."
   details: "The TTFT window reader filters to sampled sessions and preserves late untimed evidence that can affect attribution."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "codex/sta-121-ttft-judge"
+  at: "2026-12-12T05:50:51.053489Z"
+  kind: reread
+  status: pass
+  method: "Read the TTFT decision, board rows, event and gateway-record sections against the SQL attribution, metric registry, startup projector and statement triggers at 89da27e98. Checked warm scratch PostgreSQL 18.7 parity, sparse EXPLAIN, historical enqueue and actual insert/update/delete behavior. Other sections, a hosted release and a paid trial were not verified."
+  details: "PostgreSQL assigns routed calls and returns p50 and p90 per measured trial. The startup pass seeds missing historical values and relevant backfill UPDATEs queue both affected scopes."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-121-ttft-judge"
+  at: "2026-12-12T05:50:51.053489Z"
+  kind: reread
+  status: pass
+  method: "Read the TTFT decision, board rows, event and gateway-record sections against the SQL attribution, metric registry, startup projector and statement triggers at 89da27e98. Checked warm scratch PostgreSQL 18.7 parity, sparse EXPLAIN, historical enqueue and actual insert/update/delete behavior. Other sections, a hosted release and a paid trial were not verified."
+  details: "PostgreSQL assigns routed calls and returns p50 and p90 per measured trial. The startup pass seeds missing historical values and relevant backfill UPDATEs queue both affected scopes."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-121-ttft-judge"
+  at: "2026-12-12T05:50:51.053489Z"
+  kind: reread
+  status: pass
+  method: "Read the TTFT decision, board rows, event and gateway-record sections against the SQL attribution, metric registry, startup projector and statement triggers at 89da27e98. Checked warm scratch PostgreSQL 18.7 parity, sparse EXPLAIN, historical enqueue and actual insert/update/delete behavior. Other sections, a hosted release and a paid trial were not verified."
+  details: "PostgreSQL assigns routed calls and returns p50 and p90 per measured trial. The startup pass seeds missing historical values and relevant backfill UPDATEs queue both affected scopes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-121-ttft-judge"
+  at: "2026-12-12T05:50:51.053489Z"
+  kind: reread
+  status: pass
+  method: "Read the TTFT decision, board rows, event and gateway-record sections against the SQL attribution, metric registry, startup projector and statement triggers at 89da27e98. Checked warm scratch PostgreSQL 18.7 parity, sparse EXPLAIN, historical enqueue and actual insert/update/delete behavior. Other sections, a hosted release and a paid trial were not verified."
+  details: "PostgreSQL assigns routed calls and returns p50 and p90 per measured trial. The startup pass seeds missing historical values and relevant backfill UPDATEs queue both affected scopes."
