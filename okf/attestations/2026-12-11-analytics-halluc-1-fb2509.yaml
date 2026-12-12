@@ -19,3 +19,24 @@
   status: pass
   method: "Read Analyze guide passage against the analyze.json invented-claim update; other guide passages not reread."
   details: "Updated analyze-se-analyze-diagnosis-p summary for run-analysis 0.24.0 invented_claim."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/analytics-halluc-1"
+  at: "2026-12-12T08:47:47.488883Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze-guide paragraph this PR changes against main's STA-121 and STA-111 invented-claims text after the rebase; other guide passages not reread."
+  details: "Merged main's 0.21.0 report text with the 0.24.0 per-attempt invented_claim clause; kept main's analyze-outcome-invented-claims summary."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "deepseek/analytics-halluc-1"
+  at: "2026-12-12T08:47:53.724615Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR-0034/0.24.0 paragraph and the File step's invented-claim projection sentence against merged ANALYTICS-HALLUC-2 (#3909); registries and roles sections not reread."
+  details: "Kept 0.24.0 shipped text and changed 'follow in ANALYTICS-HALLUC-2' to the shipped projection and board rate, which step 7 and analyze-board.md now describe."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "deepseek/analytics-halluc-1"
+  at: "2026-12-12T08:47:55.928302Z"
+  kind: reread
+  status: pass
+  method: "Read the Dataset history entries for 0.19.0 and 0.20.0 after the rebase; earlier dataset entries and the rubric sections not reread."
+  details: "Moved the 0.20.0 paragraph below 0.19.0 so the ascending run of recent versions stays in order; its text is unchanged."
