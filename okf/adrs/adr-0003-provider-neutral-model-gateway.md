@@ -11,7 +11,7 @@ tags:
   - openrouter
   - cheaperinference
   - oidc
-timestamp: "2026-10-02T12:00:00Z"
+timestamp: "2026-12-12T16:44:03Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/model_gateway.py"

@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-10-11T23:41:36.355003+00:00"
+timestamp: "2026-12-12T16:44:03Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -88,6 +88,9 @@ Resolving a judge never selects an agent credential: `select_credentials_for_job
 called with no agents returns the judge alone. A regrade, or an agent retry's
 judge re-selection, is never refused or rebound because of the owner's other
 stored credentials.
+
+A retry on a [CLI API proxy](adr-0040-cli-api-proxy.md) keeps the same saved
+credential ID. A default direct key cannot take its place.
 
 ## Enforcement and recovery
 

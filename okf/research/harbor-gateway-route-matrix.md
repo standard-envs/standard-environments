@@ -8,7 +8,7 @@ tags:
   - harbor
   - gateway
   - harness-registry
-timestamp: "2026-10-07T12:30:49Z"
+timestamp: "2026-12-12T16:44:03Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
