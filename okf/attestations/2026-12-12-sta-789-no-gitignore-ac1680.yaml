@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agy/sta-789-no-gitignore"
+  at: "2026-12-12T01:37:07.248416Z"
+  kind: reread
+  status: pass
+  method: "Read the Distribution preparation (STA-789) paragraph and sources list against cli/pyproject.toml, cli/hatch_build.py, packages/ge-cli-core/pyproject.toml, packages/ge-cli-core/hatch_build.py, and cli/tests/test_published_metadata.py; ran uv build --no-sources with --require-build-hashes, tar -tzf, and twine check --strict. Rest of the ADR was not re-read."
+  details: "Documents the sdist custom build hook excluding inherited root .gitignore while keeping hatch_build.py in the sdist."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "agy/sta-789-no-gitignore"
+  at: "2026-12-12T01:37:08.397978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by impact because cli/pyproject.toml and packages/ge-cli-core/pyproject.toml changed. Searched the runbook for .gitignore, sdist, only-include, hatch_build, and hatchling; it covers version matching, the exact core pin, and the Hatchling lock only, so the release steps stay true. Not re-read beyond those matches."
+  details: "Confirmed CLI PyPI release runbook is unaffected by the sdist hatch_build.py hook."
