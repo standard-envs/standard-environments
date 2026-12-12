@@ -44,6 +44,12 @@ class AnalysisAttempt(Base):
     outcome: Mapped[str | None] = mapped_column(sa.Text)
     reward: Mapped[float | None] = mapped_column(sa.Float)
     error_type: Mapped[str | None] = mapped_column(sa.Text)
+    #: The analyst's invented-claim assessment (ADR-0034 H1); NULL when explicitly null
+    #: or absent, which `invented_claim_schema` tells apart (NULL: the line had none).
+    invented_claim: Mapped[bool | None] = mapped_column(sa.Boolean)
+    invented_claim_schema: Mapped[int | None] = mapped_column(sa.SmallInteger)
+    #: A positive finding's `[{path, locator}]`; its claim stays in the report files.
+    invented_claim_evidence: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB)
 
 
 class AnalysisMiss(Base):

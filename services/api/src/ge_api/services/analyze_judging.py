@@ -481,6 +481,21 @@ async def board_judging(
         for r in rows
         if r.run_trial_id in multi_judge_runs
     ]
+    return summarize(
+        [
+            (r.run_trial_id, judge_label(selectors.get(r.grading_job_id)), r.reward)
+            for r in rows
+        ],
+        await run_configs(session, board_id),
+        comparable=comparable,
+    )
+
+
+async def run_configs(
+    session: AsyncSession, board_id: UUID, *where: sa.ColumnElement[bool]
+) -> dict[UUID, set[str]]:
+    """Each run (regrade root) the board counts, *where* it holds, with the run groups
+    holding it, keyed as the document keys them."""
     # Members store each run group's row id; the document and the page key it shorter.
     keys = config_keys(
         (
@@ -496,14 +511,7 @@ async def board_judging(
     for run, config in await session.execute(
         sa.select(TrialOutcome.root_trial_id, AnalyzeBoardTrial.config_key)
         .join(TrialOutcome, TrialOutcome.trial_id == AnalyzeBoardTrial.trial_id)
-        .where(AnalyzeBoardTrial.board_id == board_id)
+        .where(AnalyzeBoardTrial.board_id == board_id, *where)
     ):
         configs[run].add(keys.get(config, config))
-    return summarize(
-        [
-            (r.run_trial_id, judge_label(selectors.get(r.grading_job_id)), r.reward)
-            for r in rows
-        ],
-        configs,
-        comparable=comparable,
-    )
+    return configs

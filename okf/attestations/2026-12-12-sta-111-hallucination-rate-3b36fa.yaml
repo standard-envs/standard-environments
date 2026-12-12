@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-111-hallucination-rate"
+  at: "2026-12-12T05:21:01.256869Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched campaigns.md for analyze, invented, hallucination, benchmark_analyses, status read, viewer stats, regrades, judging and analysis_attempts: it cites analyze-board.md only for round completion on a Standard saved group (line 63), the Analyze owner lock (61, 151) and mark rows (151), none of which this PR changes (it adds stats.invented_claims, the viewer-stat lists and the benchmark_analyses status follow). The rest of the note was not read."
+  details: "No change needed: campaigns.md does not describe the board's status read or its viewer stats."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/sta-111-hallucination-rate"
+  at: "2026-12-12T05:21:03.609446Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md changed. Searched in-app-docs.md for subject, live event, notify, listen, benchmark_analyses and analyze: it uses live-events.md only for the docs and docs_drafts subjects (lines 68-79); this PR changes only live-events.md's benchmark_analyses row. The rest of the note was not read."
+  details: "No change needed: in-app-docs.md names no subject this PR changes."

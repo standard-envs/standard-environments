@@ -17,14 +17,14 @@ SPEC = SimpleNamespace(attempts="a.csv", misses="m.json", suggestions="s.json")
 
 @pytest.mark.parametrize(
     ("claimed", "scoped", "told"),
-    [(True, True, True), (False, True, False), (True, False, False)],
-    ids=["projected", "a-retry", "no-benchmark"],
+    [(True, True, True), (False, True, False), (True, False, True)],
+    ids=["projected", "a-retry", "spans-benchmarks"],
 )
 async def test_a_projection_notifies_its_benchmark_when_it_writes_issue_rows(
     monkeypatch, claimed, scoped, told
 ) -> None:
-    """The projection that claims a report in a benchmark's scope sends the notice; a
-    retry that claims nothing, or a report outside any benchmark, sends none."""
+    """The projection that claims a report sends the notice, one spanning benchmarks
+    too, as a board's invented-claim rate reads its attempts; a retry sends none."""
     analysis_id = uuid4()
     report = SimpleNamespace(
         producer="run-analysis@0.12.0",

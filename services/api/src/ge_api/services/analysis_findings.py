@@ -107,6 +107,48 @@ def _number(value: str | None) -> float | None:
     return number if number is not None and math.isfinite(number) else None
 
 
+#: How run-analysis writes an assessment cell; an empty or other cell supplies none.
+_ASSESSMENTS = {"True": True, "False": False}
+_INVENTED_CLAIM_COLUMNS = (
+    "invented_claim",
+    "invented_claim_schema",
+    "invented_claim_evidence",
+)
+
+
+def _evidence(detail: str | None) -> list[dict[str, str]] | None:
+    """A positive finding's `{path, locator}` pairs from its detail cell, if any."""
+    try:
+        found = json.loads(detail) if detail else None
+    except (ValueError, RecursionError):
+        return None
+    refs = found.get("evidence") if isinstance(found, dict) else None
+    kept = [
+        {"path": ref["path"], "locator": ref["locator"]}
+        for ref in (refs if isinstance(refs, list) else ())
+        if isinstance(ref, dict)
+        and _text(ref.get("path"))
+        and _text(ref.get("locator"))
+    ]
+    return kept or None
+
+
+def _invented_claim(line: dict[str, str]) -> dict[str, Any]:
+    """The line's invented-claim columns: none unless it names a schema, so an older
+    report's attempt stays unknown rather than a negative label."""
+    schema = line.get("invented_claim_schema") or ""
+    if not schema.isdecimal() or int(schema) < 1:
+        return dict.fromkeys(_INVENTED_CLAIM_COLUMNS)
+    assessment = _ASSESSMENTS.get(line.get("invented_claim") or "")
+    return {
+        "invented_claim": assessment,
+        "invented_claim_schema": int(schema),
+        "invented_claim_evidence": _evidence(line.get("invented_claim_detail"))
+        if assessment
+        else None,
+    }
+
+
 def _attempt(
     analysis_id: UUID, position: int, line: dict[str, str], trials: set[UUID]
 ) -> dict[str, Any]:
@@ -126,6 +168,7 @@ def _attempt(
         "outcome": line.get("outcome") or None,
         "reward": _number(line.get("reward")),
         "error_type": line.get("error_type") or None,
+        **_invented_claim(line),
     }
 
 
@@ -422,9 +465,9 @@ async def project_findings(
             await _record_verdicts(
                 session, report, scope, _objects(concluded, "verdicts")
             )
-            # A verdict that leaves its issue's state alone moves no column the issue
-            # trigger watches, so the projection tells the benchmark's panel itself.
-            await notify_benchmark_analyses(session, analysis_ids=[analysis_id])
+        # A verdict can leave every watched issue column as it was, and a board's
+        # invented-claim rate reads the attempts of reports spanning benchmarks too.
+        await notify_benchmark_analyses(session, analysis_ids=[analysis_id])
 
 
 async def keep_findings(

@@ -489,6 +489,30 @@ it("omits the agent metrics card when the board has no qualifying native measure
   expect(screen.queryByRole("heading", { name: /^Agent precision, recall and F1/ })).toBeNull();
 });
 
+/** The viewer's invented-claim counts as the status read returns them: run group A assessed, B never. */
+const CLAIMS = { configs: [{ config: A.key, invented: 1, assessed: 4, unknown: 2, rate: 0.25 }, { config: B.key, invented: 0, assessed: 0, unknown: 3, rate: null }],
+  total: { invented: 1, assessed: 4, unknown: 5, rate: 0.25 } };
+
+it("draws each run group's invented-claim rate from the viewer's status, its totals under (i)", async () => {
+  // Only the status carries the counts: the stored board's stats hold none, as for every viewer-only stat.
+  serve({ invented_claims: CLAIMS });
+  mount([row(A), row(B)]);
+  const chart = await screen.findByRole("img", { name: "Model-judged hallucination (invented-claim) rate" });
+  const card = within(chart.closest("article")!);
+  expect(chart.dataset.values).toBe("0.25");
+  expect(card.getByText(/^No value here for:/)).toBeTruthy();
+  const about = card.getByRole("button", { name: "About Model-judged hallucination (invented-claim) rate" });
+  expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent)
+    .toContain("1 of 4 assessed attempts on this board; 5 scored attempts without a usable assessment.");
+});
+
+it("leaves the invented-claim card out until a report the viewer can read has assessed an attempt", async () => {
+  serve({ invented_claims: { configs: [], total: { invented: 0, assessed: 0, unknown: 3, rate: null } } });
+  mount([row(A)]);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(screen.queryByRole("heading", { name: /^Model-judged hallucination/ })).toBeNull();
+});
+
 it("keeps a card whose every measure holds one value, naming them instead of dropping the card", async () => {
   // The stored board's agent failure rate is 0 on every task for both run groups, and it is Failure signals' only measure.
   serve();
