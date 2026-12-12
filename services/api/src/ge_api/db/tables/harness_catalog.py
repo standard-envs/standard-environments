@@ -1,4 +1,4 @@
-"""The harness catalog as Zero reads it, written at API start when a row moved."""
+"""The harness catalog as Zero reads it, written on release apply when a row moved."""
 
 from __future__ import annotations
 
@@ -22,5 +22,5 @@ class HarnessCatalogRow(Base):
     item: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     original_unavailable: Mapped[str | None] = mapped_column(sa.Text)
     adapter_unavailable: Mapped[str | None] = mapped_column(sa.Text)
-    #: The row's content digest; a start rewrites only rows whose digest moved.
+    #: The row's content digest; a release rewrites only rows whose digest moved.
     digest: Mapped[str] = mapped_column(sa.Text, nullable=False)

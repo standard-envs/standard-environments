@@ -279,6 +279,21 @@ def _swapped(root: Path, *services: str) -> list[str]:
     return calls
 
 
+def _catalog_publish(root: Path) -> str:
+    """The one-shot catalog publication run in the selected API image."""
+    return _compose(
+        root,
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "api",
+        "python",
+        "-m",
+        "ge_api.services.harness_catalog",
+    )
+
+
 def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
     watcher: Watcher,
 ) -> None:
@@ -305,6 +320,7 @@ def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
         _compose(watcher.root, "pull"),
         *_swapped(watcher.root, "api", "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        _catalog_publish(watcher.root),
         "image prune -af",
     ]
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
@@ -713,6 +729,7 @@ def test_the_loop_applies_a_release_once_while_it_is_unchanged(
         _compose(watcher.root, "pull"),
         *_swapped(watcher.root, "api", "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        _catalog_publish(watcher.root),
         "image prune -af",
     ]
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
@@ -760,6 +777,7 @@ def test_a_new_api_that_never_listens_is_removed_and_recreated_as_before(
         "rm -f api-new",
         *_swapped(watcher.root, "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        _catalog_publish(watcher.root),
         "image prune -af",
     ]
     assert "the new api did not listen on :18001" in done.stderr
@@ -800,3 +818,86 @@ def test_two_running_containers_skip_the_swap(watcher: Watcher) -> None:
     assert not any("--scale api=2" in call for call in calls)
     assert not any(call.startswith(("stop api", "rm api")) for call in calls)
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+def test_a_failed_catalog_publish_warns_without_failing_deployment(
+    watcher: Watcher,
+) -> None:
+    """Catalog publication is non-gating: a failure warns and still reports healthy."""
+    watcher.env["FAKE_DOCKER_FAIL"] = "ge_api.services.harness_catalog"
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert "harness catalog update failed; leaving previous catalog" in done.stderr
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert _catalog_publish(watcher.root) in watcher.docker_calls()
+    assert "image prune -af" in watcher.docker_calls()
+
+
+def test_catalog_publish_runs_after_health_and_before_reporting_healthy(
+    watcher: Watcher,
+) -> None:
+    """Publication waits for a healthy release and finishes before reporting healthy."""
+    bin_dir = Path(watcher.env["PATH"].split(":")[0])
+    (bin_dir / "docker").write_text(
+        FAKE_DOCKER.replace(
+            'echo "$*" >>"$FAKE_DOCKER_LOG"\n',
+            'echo "$*" >>"$FAKE_DOCKER_LOG"\n'
+            '[[ " $* " == *" ge_api.services.harness_catalog "* ]] '
+            '&& echo "catalog-published-marker"\n',
+        )
+    )
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    lines = done.stdout.splitlines()
+    assert lines.index("catalog-published-marker") < lines.index(
+        f"ge-release: {RELEASE['commit']} healthy"
+    )
+
+
+def test_unhealthy_release_skips_catalog_publish(watcher: Watcher) -> None:
+    """A release that fails health checks never publishes its catalog."""
+    watcher.state.status["api"] = "degraded"
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} failed:api"]
+    assert not any("harness_catalog" in call for call in watcher.docker_calls())
+
+
+def test_an_intentional_rollback_publishes_the_selected_rollback_image(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    """Rolling back publishes the catalog from the rolled-back control-plane image."""
+    images_seen = tmp_path / "catalog-images.log"
+    bin_dir = Path(watcher.env["PATH"].split(":")[0])
+    (bin_dir / "docker").write_text(
+        FAKE_DOCKER.replace(
+            'echo "$*" >>"$FAKE_DOCKER_LOG"\n',
+            'echo "$*" >>"$FAKE_DOCKER_LOG"\n'
+            'if [[ " $* " == *" ge_api.services.harness_catalog "* ]]; then\n'
+            f'  grep ^GE_CONTROL_PLANE_IMAGE= "{watcher.root}/deploy.env" '
+            f'>>"{images_seen}"\n'
+            "fi\n",
+        )
+    )
+    old = {
+        **RELEASE,
+        "commit": "1111111",
+        "control_plane": f"{REGISTRY}/control-plane@{OLD_DIGEST}",
+        "web": f"{REGISTRY}/web@{OLD_DIGEST}",
+    }
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    watcher.state.release = json.dumps(old)
+    watcher.once()
+
+    assert images_seen.read_text().splitlines() == [
+        f"GE_CONTROL_PLANE_IMAGE={RELEASE['control_plane']}",
+        f"GE_CONTROL_PLANE_IMAGE={old['control_plane']}",
+    ]
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy", "1111111 healthy"]

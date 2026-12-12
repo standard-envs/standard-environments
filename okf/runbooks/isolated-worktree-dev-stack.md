@@ -231,6 +231,10 @@ GE_ENVIRONMENT_NAME=local GE_API_ZERO_ENABLED=true \
 PORT=3090 \
   nohup perl -MPOSIX -e 'fork and exit; setsid() > 0 or die "setsid: $!"; exec @ARGV' \
   mise run dev:zero >/dev/null 2>&1 &
+# optional: populate harness_catalog for Zero reads (API startup does not write it;
+# without this step, harness pages fall back to GET /agents/catalog)
+GE_ENVIRONMENT_NAME=local GE_API_ZERO_ENABLED=true \
+  uv run python -m ge_api.services.harness_catalog
 # the web: section 1's command with NEXT_PUBLIC_GE_ZERO_URL=http://localhost:4938 added
 ```
 

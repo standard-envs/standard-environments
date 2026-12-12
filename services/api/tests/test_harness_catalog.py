@@ -1,10 +1,13 @@
-"""The stored harness catalog: why each view has no source here, and an API start that
-writes only the rows whose digest moved, against a mocked session."""
+"""The stored harness catalog: why each view has no source here, and a release step
+that writes only rows whose digest moved, against a mocked session."""
 
 from __future__ import annotations
 
 import importlib
+import logging
+from contextlib import contextmanager
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
@@ -13,6 +16,7 @@ from sqlalchemy.dialects import postgresql
 from ge_api.services import harness_catalog as catalog
 from ge_api.services import harness_sources
 from ge_api.services.harness_sources import item_location
+from ge_api.settings import ApiSettings
 from ge_core.agent_catalog import AgentCatalog, AgentCatalogItem
 from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 
@@ -206,56 +210,61 @@ def test_a_class_the_roster_did_not_load_is_not_imported_again(
     assert imported == []
 
 
-async def test_a_failed_start_publication_asks_the_retry_to_publish_again(
+class _MemoryHandler(logging.Handler):
+    """Collect formatted records that actually reach the root handler."""
+
+    def __init__(self) -> None:
+        """Hold every emitted record."""
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Store *record*."""
+        self.records.append(record)
+
+
+@contextmanager
+def _capture_under_warning_root():
+    """Attach a root handler at WARNING to prove INFO lines still survive."""
+    root = logging.getLogger()
+    previous = root.level
+    handler = _MemoryHandler()
+    root.setLevel(logging.WARNING)
+    root.addHandler(handler)
+    try:
+        yield handler.records
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(previous)
+
+
+def test_publication_has_no_startup_writer_or_retry_loop() -> None:
+    """Catalog writes are release-owned: no startup entrypoint or background retry."""
+    assert not hasattr(catalog, "start_harness_catalog")
+    assert not hasattr(catalog, "START_PASS")
+    assert not hasattr(catalog, "retry_beside")
+    assert catalog.logger.name == "ge_api.services.harness_catalog"
+
+
+async def test_an_unchanged_catalog_writes_nothing_and_logs_under_warning_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A start whose write raises is not failed, and hands the start-pass retry an
-    attempt that publishes again, since no later path writes the rows."""
-    sessions = object()
-    published: list[object] = []
-    retries: list[tuple[Any, str, Any]] = []
-
-    async def publish(given: object) -> None:
-        """Fail the first write, as a database blip at start would."""
-        published.append(given)
-        if len(published) == 1:
-            raise ConnectionError("database unreachable")
-
-    monkeypatch.setattr(catalog, "publish_harness_catalog", publish)
-    monkeypatch.setattr(catalog, "retry_beside", lambda *asked: retries.append(asked))
-    await catalog.start_harness_catalog(sessions)  # type: ignore[arg-type]
-    [(attempt, _, key)] = retries
-    assert key == catalog.START_PASS
-    await attempt()
-    assert published == [sessions, sessions]
-
-
-async def test_a_published_start_asks_no_retry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A start whose write succeeds arms nothing."""
-    retries: list[object] = []
-
-    async def publish(_: object) -> None:
-        """Write the catalog."""
-
-    monkeypatch.setattr(catalog, "publish_harness_catalog", publish)
-    monkeypatch.setattr(catalog, "retry_beside", lambda *asked: retries.append(asked))
-    await catalog.start_harness_catalog(object())  # type: ignore[arg-type]
-    assert retries == []
-
-
-async def test_an_unchanged_catalog_writes_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A start whose rows all match the stored digests only locks and reads."""
+    """An unchanged release only locks and reads, logging zero writes even under
+    the WARNING root."""
     items = [_item("a"), _item("b")]
     _build(monkeypatch, items)
     session = _Session(_digests(items))
 
-    await catalog.publish_harness_catalog(lambda: session)  # type: ignore[arg-type]
+    with _capture_under_warning_root() as records:
+        published = await catalog.publish_harness_catalog(lambda: session)  # type: ignore[arg-type]
 
+    assert published is True
     assert [sql.split()[0] for sql, _ in session.statements] == ["LOCK", "SELECT"]
+    assert [
+        (r.levelname, r.getMessage())
+        for r in records
+        if r.name == "ge_api.services.harness_catalog"
+    ] == [("INFO", "harness catalog: 2 entries, 0 written, 0 removed")]
 
 
 async def test_a_changed_catalog_rewrites_only_moved_rows_and_drops_gone_ones(
@@ -268,8 +277,10 @@ async def test_a_changed_catalog_rewrites_only_moved_rows_and_drops_gone_ones(
     _build(monkeypatch, after)
     session = _Session(_digests(before))
 
-    await catalog.publish_harness_catalog(lambda: session)  # type: ignore[arg-type]
+    with _capture_under_warning_root() as records:
+        published = await catalog.publish_harness_catalog(lambda: session)  # type: ignore[arg-type]
 
+    assert published is True
     (delete, removed), (upsert, written) = session.statements[2:]
     assert delete.startswith("DELETE FROM harness_catalog")
     assert ["c"] in removed.values()
@@ -278,13 +289,45 @@ async def test_a_changed_catalog_rewrites_only_moved_rows_and_drops_gone_ones(
     assert [value for key, value in written.items() if key.startswith("id")] == ["b"]
     assert written["position_m0"] == 1
     assert written["item_m0"]["description"] == "Edited"
+    assert [
+        (r.levelname, r.getMessage())
+        for r in records
+        if r.name == "ge_api.services.harness_catalog"
+    ] == [("INFO", "harness catalog: 2 entries, 1 written, 1 removed")]
 
 
-async def test_a_degraded_discovery_removes_the_stored_catalog(
+async def test_an_intentional_rollback_restores_older_rows_and_drops_newer_ones(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A start whose Harbor agent failed to load stores none of the catalog, so the
-    pages read REST, which retries discovery itself, until a confirmed start writes."""
+    """Running an older release image overwrites newer rows with the older catalog
+    and removes entries that only existed in the newer release."""
+    newer = [_item("a"), _item("b", description="Newer"), _item("only-new")]
+    older = [_item("a"), _item("b", description="Older")]
+    _build(monkeypatch, older)
+    session = _Session(_digests(newer))
+
+    with _capture_under_warning_root() as records:
+        published = await catalog.publish_harness_catalog(lambda: session)  # type: ignore[arg-type]
+
+    assert published is True
+    (delete, removed), (upsert, written) = session.statements[2:]
+    assert delete.startswith("DELETE FROM harness_catalog")
+    assert ["only-new"] in removed.values()
+    assert upsert.startswith("INSERT INTO harness_catalog")
+    assert [value for key, value in written.items() if key.startswith("id")] == ["b"]
+    assert written["item_m0"]["description"] == "Older"
+    assert [
+        (r.levelname, r.getMessage())
+        for r in records
+        if r.name == "ge_api.services.harness_catalog"
+    ] == [("INFO", "harness catalog: 2 entries, 1 written, 1 removed")]
+
+
+async def test_a_degraded_discovery_keeps_the_stored_catalog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A release whose Harbor discovery is degraded warns and leaves prior rows
+    untouched without locking or deleting."""
     items = [_item("a")]
     _build(monkeypatch, items)
     failed = NativeAgentDefinition(
@@ -297,8 +340,96 @@ async def test_a_degraded_discovery_removes_the_stored_catalog(
     monkeypatch.setattr(catalog, "native_agent_definitions", lambda: (failed,))
     session = _Session(_digests(items))
 
-    await catalog.publish_harness_catalog(lambda: session)  # type: ignore[arg-type]
+    with _capture_under_warning_root() as records:
+        published = await catalog.publish_harness_catalog(lambda: session)  # type: ignore[arg-type]
 
-    (_, _), (delete, removed) = session.statements
-    assert delete == "DELETE FROM harness_catalog"
-    assert removed == {}
+    assert published is False
+    assert session.statements == []
+    assert [
+        (r.levelname, r.getMessage())
+        for r in records
+        if r.name == "ge_api.services.harness_catalog"
+    ] == [
+        (
+            "WARNING",
+            "harness catalog: Harbor discovery degraded; leaving previous catalog",
+        )
+    ]
+
+
+async def test_cli_skips_when_zero_is_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With Zero disabled, the release CLI does not connect or write and exits 0."""
+    get_sessionmaker = AsyncMock()
+    dispose = AsyncMock()
+    monkeypatch.setattr(catalog, "get_sessionmaker", get_sessionmaker)
+    monkeypatch.setattr(catalog, "dispose_engine", dispose)
+
+    with _capture_under_warning_root() as records:
+        code = await catalog.publish_from_settings(ApiSettings(zero_enabled=False))
+
+    assert code == 0
+    get_sessionmaker.assert_not_called()
+    dispose.assert_not_awaited()
+    assert [
+        (r.levelname, r.getMessage())
+        for r in records
+        if r.name == "ge_api.services.harness_catalog"
+    ] == [("INFO", "harness catalog: skipped (zero disabled)")]
+
+
+@pytest.mark.parametrize(("published", "expected_code"), [(True, 0), (False, 1)])
+async def test_cli_publishes_and_disposes_engine(
+    monkeypatch: pytest.MonkeyPatch, published: bool, expected_code: int
+) -> None:
+    """With Zero enabled, the CLI runs one publication, disposes the engine, and
+    returns 0 on success or 1 when degraded."""
+    sessions = object()
+    seen: list[object] = []
+
+    async def publish(given: object) -> bool:
+        """Record the sessionmaker and answer with *published*."""
+        seen.append(given)
+        return published
+
+    dispose = AsyncMock()
+    monkeypatch.setattr(catalog, "get_sessionmaker", lambda _: sessions)
+    monkeypatch.setattr(catalog, "publish_harness_catalog", publish)
+    monkeypatch.setattr(catalog, "dispose_engine", dispose)
+
+    code = await catalog.publish_from_settings(ApiSettings(zero_enabled=True))
+
+    assert code == expected_code
+    assert seen == [sessions]
+    dispose.assert_awaited_once_with()
+
+
+async def test_cli_logs_only_exception_class_on_failure_and_disposes_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A database error never leaks DSNs or bound values into logs and exits 1."""
+
+    async def fail(_: object) -> bool:
+        """Raise an error carrying sensitive connection and parameter text."""
+        raise RuntimeError(
+            "postgresql+asyncpg://ge:secret-pass@db/prod params={'token': 'xyz'}"
+        )
+
+    dispose = AsyncMock()
+    monkeypatch.setattr(catalog, "get_sessionmaker", lambda _: object())
+    monkeypatch.setattr(catalog, "publish_harness_catalog", fail)
+    monkeypatch.setattr(catalog, "dispose_engine", dispose)
+
+    with _capture_under_warning_root() as records:
+        code = await catalog.publish_from_settings(ApiSettings(zero_enabled=True))
+
+    assert code == 1
+    dispose.assert_awaited_once_with()
+    messages = [
+        (r.levelname, r.getMessage())
+        for r in records
+        if r.name == "ge_api.services.harness_catalog"
+    ]
+    assert messages == [("WARNING", "harness catalog failed: RuntimeError")]
+    assert all("secret-pass" not in msg and "xyz" not in msg for _, msg in messages)

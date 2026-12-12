@@ -195,6 +195,20 @@ drain plus its shutdown, so a step in flight can finish instead of being killed 
 default (2026-11-02). A stage cut anyway retries: `plugin_run_stage` has no attempt cap
 ([temporal-orchestration](../architectures/temporal-orchestration.md)).
 
+Once `healthy_within` passes and before reporting `healthy` (and before `docker image prune -af`),
+`ge-release.sh` runs one non-gating catalog publication step in the selected API image:
+`compose run --rm --no-deps -T api python -m ge_api.services.harness_catalog` (STA-470,
+[ADR-0027](../adrs/adr-0027-harness-catalog-through-zero.md)). Running after the swap and health
+check ensures old `api` containers are stopped and cannot overwrite newer catalog rows, while
+intentional rollbacks naturally publish the rolled-back image's catalog. With Zero enabled, it
+rewrites only rows whose digest moved and emits `harness catalog: <N> entries, <W> written, <R> removed`
+at `INFO` through `ge_core.process_logging.info_line` even under the API's `WARNING` root; on
+failure or degraded Harbor discovery it warns (class name only on errors), leaves prior rows intact,
+and still reports the release `healthy` (no gate or retry timer). On an older image from
+`6e156ec3c`..`main` (which has the module without `__main__`), `python -m` exits 0 as a no-op while
+that image's own startup writer ran during `swap`; on an image predating `6e156ec3c`, the step logs
+its non-gating warning and still reports `healthy`.
+
 ## 1. Apply the VM
 
 `main_vm_enabled = true` is already set in `infra/control-plane/dev/dev.auto.tfvars`; run

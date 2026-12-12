@@ -276,9 +276,13 @@ Since 2026-12-09 (STA-470, [ADR-0027](../adrs/adr-0027-harness-catalog-through-z
 gives every signed-in viewer every `harness_catalog` row ordered by `position`, as
 `GET /agents/catalog` answers any signed-in caller the same list, so it carries no
 viewer key. The table publishes `id`, `position`, `item`, `original_unavailable` and
-`adapter_unavailable`, not its `digest`. Each API start with Zero enabled rewrites only
-the rows whose digest moved ([harness library](harness-library.md)), so an unchanged
-catalog sends Zero nothing. `useZeroHarnessCatalog` in `web/src/lib/zero-reads.tsx` feeds
+`adapter_unavailable`, not its `digest`. Since 2026-12-12, API startup does not write
+this table: `infra/main-vm/ge-release.sh` runs `python -m ge_api.services.harness_catalog`
+once in the selected API image after health checks pass and before reporting `healthy`,
+rewriting only rows whose digest moved and keeping prior rows on failure or degraded
+discovery ([harness library](harness-library.md)), so an unchanged catalog sends Zero
+nothing; isolated local Zero stacks run that CLI explicitly when populating
+`harness_catalog`. `useZeroHarnessCatalog` in `web/src/lib/zero-reads.tsx` feeds
 `useAgentCatalog`, which asks REST only with Zero off, a withdrawn read, no rows or a row
 the wire schema refuses, and waits without a REST read while the replica is pending.
 
