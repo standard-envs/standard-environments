@@ -99,6 +99,46 @@ def test_a_fresh_checkout_installs_web_before_linking(
     assert 0 <= install < planned.stdout.find("ln -sfn")
 
 
+@pytest.mark.parametrize(
+    ("locks", "run", "execute"),
+    [
+        (("pnpm-lock.yaml",), "pnpm", "pnpm exec"),
+        (("bun.lock",), "bun run", "bun run"),
+        (("pnpm-lock.yaml", "bun.lock"), "pnpm", "pnpm exec"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("target", "scripts"),
+    [
+        ("test-web", ("test",)),
+        ("coverage-web", ()),
+        ("build-web", ("build",)),
+        ("lint-web", ("type-check", "lint")),
+        ("fmt", ("lint:fix",)),
+    ],
+)
+def test_web_recipes_use_the_lock_selected_manager(
+    tmp_path: Path,
+    locks: tuple[str, ...],
+    run: str,
+    execute: str,
+    target: str,
+    scripts: tuple[str, ...],
+) -> None:
+    """Make dispatches package scripts and Vitest through the selected manager."""
+    _web_and_zero(tmp_path)
+    (tmp_path / "web/pnpm-lock.yaml").unlink()
+    for lock in locks:
+        (tmp_path / "web" / lock).touch()
+    planned = subprocess.run(
+        ["make", "-n", target], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    if target == "coverage-web":
+        assert f"cd web && {execute} vitest run --coverage.enabled" in planned.stdout
+    for script in scripts:
+        assert f"cd web && {run} {script}" in planned.stdout.splitlines()
+
+
 @pytest.mark.parametrize("input_name", ["bun.lock", "bunfig.toml"])
 def test_the_shared_web_install_uses_bun_input_freshness(
     tmp_path: Path, input_name: str

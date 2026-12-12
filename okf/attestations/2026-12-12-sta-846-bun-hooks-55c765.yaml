@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the landing paragraph against NODE_PACKAGES, NODE_PACKAGE_INPUTS and run_node_packages, and checked the linked pre-push section. The rest of the note was not re-read."
   details: "Landing checks use the pushed tree's lockfile to select its package commands."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-846-bun-hooks"
+  at: "2026-12-12T13:42:19.708927Z"
+  kind: reread
+  status: pass
+  method: "Compared the package-manager section with the Makefile lock, install, script and binary variables and the five web recipes, and read the matching dispatch tests in cli/tests/test_zero_package_links.py. Other sections were not re-read for this round."
+  details: "Record the lock-selected Make web test, coverage, build, lint and format commands."

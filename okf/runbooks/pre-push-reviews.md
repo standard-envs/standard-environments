@@ -604,8 +604,10 @@ checks for either lock format. Each root uses Bun when its pushed tree has `bun.
 A `pnpm-lock.yaml` takes precedence when both exist, and pnpm is the default with neither.
 The gate runs either manager from that package's directory so Corepack can select pnpm's pin.
 Bun runs package test scripts with `bun run test`, and the web gate runs the local ESLint and
-Vitest binaries with Node on PATH. The shared Make install reads the web lock from the pushed
-tree and checks `bunfig.toml` freshness for Bun. A missing Zero manifest skips link enumeration.
+Vitest binaries with Node on PATH. Make uses the web lock in its working directory for the
+frozen install and for `test-web`, `coverage-web`, `build-web`, `lint-web` and `fmt`.
+Under Bun, those targets call scripts with `bun run` and coverage calls `bun run vitest run`.
+The Bun install also checks `bunfig.toml` freshness. A missing Zero manifest skips link enumeration.
 
 With `make install-hooks`, the absolute `core.hooksPath` runs the root checkout's hook for every
 worktree. Fast-forward that root `main` to pick up the mixed-package hooks. With relative
