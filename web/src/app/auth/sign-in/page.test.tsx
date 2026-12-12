@@ -8,6 +8,7 @@ import SignIn from "./page";
 beforeEach(() => {
   vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
   vi.stubEnv("GE_ENVIRONMENT_NAME", "local");
+  vi.stubEnv("GE_WEB_OPEN_SIGN_UP", undefined);
 });
 afterEach(() => vi.unstubAllEnvs());
 
