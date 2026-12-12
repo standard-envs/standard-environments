@@ -432,6 +432,9 @@ class Organization(Base):
         sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True
     )
     created_at: Mapped[datetime] = created_at()
+    #: Attempts launched from here on post ledger charges; NULL is not enrolled, and a
+    #: trigger refuses a time already past (ADR-0039).
+    charges_from: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
 
 class OrganizationMember(Base):

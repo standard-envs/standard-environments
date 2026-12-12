@@ -172,6 +172,7 @@ class LedgerEntryKind(StrEnum):
     CONTRIBUTOR_CREDIT = "contributor_credit"
     PLATFORM_FEE = "platform_fee"
     PAYOUT = "payout"  # stub until a processor exists
+    COMPUTE_CHARGE = "compute_charge"  # a closed attempt an enrolled organization pays
 
 
 class LedgerEntry(BaseModel):

@@ -27,6 +27,8 @@ from ge_api.db.tables import (
     ComputeUsageClose,
     ComputeUsageMeasurement,
     JobSubmission,
+    LedgerEntry,
+    Organization,
 )
 from ge_api.services.compute_usage import current_markup
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as BATCH_JOB_PREFIX
@@ -39,6 +41,7 @@ from ge_core.adapters.cloud_run_jobs import (
 from ge_core.bundle import task_reference_digest
 from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
 from ge_core.gcp_batch.usage import PhaseUsage
+from ge_core.metering.charges import charge_cents
 from ge_core.metering.payer import (
     PAYER_RULE_VERSION,
     AttemptOutcome,
@@ -57,12 +60,14 @@ from ge_core.metering.pricing import (
 from ge_core.metering.shapes import machine_shape
 from ge_core.metering.usage import (
     BILL_DAY,
+    PLATFORM_COMPUTE_ACCOUNT,
     AmountKind,
     UsageSource,
     account_for,
     month_of,
     open_month,
 )
+from ge_core.models.market import LedgerEntryKind
 from ge_core.ports.runner import LaunchRecord, PhaseEnding, RunStatus
 from ge_core.retry_policy import SystemErrorKind
 
@@ -242,6 +247,48 @@ async def _record_estimate(
     await insert_estimate_amounts(session, [row])
 
 
+async def _record_charge(
+    session: AsyncSession,
+    attempt: ComputeUsageAttempt,
+    payer: Payer,
+    running_at: datetime | None,
+    ended_at: datetime,
+) -> None:
+    """Post *attempt*'s charge to the ledger when its organization was enrolled at
+    launch; the charge is the one Settings → Charges shows (ADR-0039)."""
+    cents = charge_cents(
+        lane=attempt.lane,
+        charge_micros_per_second=attempt.charge_micros_per_second,
+        payer=payer,
+        started_at=attempt.started_at,
+        running_at=running_at,
+        ended_at=ended_at,
+    )
+    if not cents or attempt.organization_id is None:
+        return
+    # An attempt keeps its organization's id as text.
+    charges_from = await session.scalar(
+        sa.select(Organization.charges_from).where(
+            sa.cast(Organization.organization_id, sa.Text) == attempt.organization_id
+        )
+    )
+    if charges_from is None or attempt.started_at < charges_from:
+        return
+    await session.execute(
+        sa.insert(LedgerEntry).values(
+            kind=LedgerEntryKind.COMPUTE_CHARGE,
+            amount_usd_cents=cents,
+            debit_account=account_for(
+                payer, attempt.user_id or "", organization_id=attempt.organization_id
+            ),
+            credit_account=PLATFORM_COMPUTE_ACCOUNT,
+            transaction_id=attempt.attempt_id,
+            ref_type="compute_usage_attempt",
+            ref_id=attempt.attempt_id,
+        )
+    )
+
+
 async def record_launch(session: AsyncSession, launch: Launch) -> None:
     """Insert *launch* with its fixed per-second rates unless already recorded."""
     if (
@@ -326,8 +373,8 @@ async def record_close(
     usage: Mapping[str, Any] | None = None,
     closed_months: Container[str] | None = None,
 ) -> bool:
-    """Close *attempt_key* once and write its estimate from its launch rate;
-    False when the attempt was never recorded."""
+    """Close *attempt_key* once and write its estimate and any ledger charge from its
+    launch rate; False when the attempt was never recorded."""
     attempt = await session.scalar(
         sa.select(ComputeUsageAttempt).where(
             ComputeUsageAttempt.attempt_key == attempt_key
@@ -368,6 +415,7 @@ async def record_close(
             ended_at,
             closed_months=closed_months,
         )
+        await _record_charge(session, attempt, payer, running_at, ended_at)
     if usage:
         await _record_measurement(session, attempt, PhaseUsage.model_validate(usage))
     return True
