@@ -1,0 +1,77 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-847-share-candidates"
+  at: "2026-12-12T12:42:59.480615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for custom-benchmarks.md, openapi.json (one docstring line) or the custom-benchmarks guide. Searched each for share-candidates, share_candidates, suggestions of accounts or emails, 'every account' and 'grantable'; the 5 hits are about other things (board keys, cohorts, permission rewrites, profile names, rosters). Not otherwise read."
+  details: "Share suggestions now come only from the caller's shared organization (STA-847); none of these notes describes them."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-847-share-candidates"
+  at: "2026-12-12T12:42:59.480615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for custom-benchmarks.md, openapi.json (one docstring line) or the custom-benchmarks guide. Searched each for share-candidates, share_candidates, suggestions of accounts or emails, 'every account' and 'grantable'; the 5 hits are about other things (board keys, cohorts, permission rewrites, profile names, rosters). Not otherwise read."
+  details: "Share suggestions now come only from the caller's shared organization (STA-847); none of these notes describes them."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-847-share-candidates"
+  at: "2026-12-12T12:42:59.480615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for custom-benchmarks.md, openapi.json (one docstring line) or the custom-benchmarks guide. Searched each for share-candidates, share_candidates, suggestions of accounts or emails, 'every account' and 'grantable'; the 5 hits are about other things (board keys, cohorts, permission rewrites, profile names, rosters). Not otherwise read."
+  details: "Share suggestions now come only from the caller's shared organization (STA-847); none of these notes describes them."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-847-share-candidates"
+  at: "2026-12-12T12:42:59.480615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for custom-benchmarks.md, openapi.json (one docstring line) or the custom-benchmarks guide. Searched each for share-candidates, share_candidates, suggestions of accounts or emails, 'every account' and 'grantable'; the 5 hits are about other things (board keys, cohorts, permission rewrites, profile names, rosters). Not otherwise read."
+  details: "Share suggestions now come only from the caller's shared organization (STA-847); none of these notes describes them."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-847-share-candidates"
+  at: "2026-12-12T12:42:59.480615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for custom-benchmarks.md, openapi.json (one docstring line) or the custom-benchmarks guide. Searched each for share-candidates, share_candidates, suggestions of accounts or emails, 'every account' and 'grantable'; the 5 hits are about other things (board keys, cohorts, permission rewrites, profile names, rosters). Not otherwise read."
+  details: "Share suggestions now come only from the caller's shared organization (STA-847); none of these notes describes them."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-847-share-candidates"
+  at: "2026-12-12T12:42:59.480615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for custom-benchmarks.md, openapi.json (one docstring line) or the custom-benchmarks guide. Searched each for share-candidates, share_candidates, suggestions of accounts or emails, 'every account' and 'grantable'; the 5 hits are about other things (board keys, cohorts, permission rewrites, profile names, rosters). Not otherwise read."
+  details: "Share suggestions now come only from the caller's shared organization (STA-847); none of these notes describes them."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-847-share-candidates"
+  at: "2026-12-12T12:42:59.480615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for custom-benchmarks.md, openapi.json (one docstring line) or the custom-benchmarks guide. Searched each for share-candidates, share_candidates, suggestions of accounts or emails, 'every account' and 'grantable'; the 5 hits are about other things (board keys, cohorts, permission rewrites, profile names, rosters). Not otherwise read."
+  details: "Share suggestions now come only from the caller's shared organization (STA-847); none of these notes describes them."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-847-share-candidates"
+  at: "2026-12-12T12:42:59.480615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for custom-benchmarks.md, openapi.json (one docstring line) or the custom-benchmarks guide. Searched each for share-candidates, share_candidates, suggestions of accounts or emails, 'every account' and 'grantable'; the 5 hits are about other things (board keys, cohorts, permission rewrites, profile names, rosters). Not otherwise read."
+  details: "Share suggestions now come only from the caller's shared organization (STA-847); none of these notes describes them."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-847-share-candidates"
+  at: "2026-12-12T12:42:59.480615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for custom-benchmarks.md, openapi.json (one docstring line) or the custom-benchmarks guide. Searched each for share-candidates, share_candidates, suggestions of accounts or emails, 'every account' and 'grantable'; the 5 hits are about other things (board keys, cohorts, permission rewrites, profile names, rosters). Not otherwise read."
+  details: "Share suggestions now come only from the caller's shared organization (STA-847); none of these notes describes them."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-847-share-candidates"
+  at: "2026-12-12T12:42:59.480615Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for custom-benchmarks.md, openapi.json (one docstring line) or the custom-benchmarks guide. Searched each for share-candidates, share_candidates, suggestions of accounts or emails, 'every account' and 'grantable'; the 5 hits are about other things (board keys, cohorts, permission rewrites, profile names, rosters). Not otherwise read."
+  details: "Share suggestions now come only from the caller's shared organization (STA-847); none of these notes describes them."
+- note: "okf/adrs/adr-0038-share-suggestions-from-organization.md"
+  by: "claude/sta-847-share-candidates"
+  at: "2026-12-12T12:59:28.863385Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR against share_candidates and grant_benchmark (benchmark_sharing.py), own_organizations and shared_organization (organization_access.py), create_benchmark's Contributor guard (routers/custom_benchmarks.py), add_member's refusals (services/orgs.py), and the read-only production counts of 2026-12-12 (8 offered, 0 shared organizations)."
+  details: "New ADR: Share suggestions are members of the caller's shared organizations; typed exact email still grants; the grant keeps its per-email 422."

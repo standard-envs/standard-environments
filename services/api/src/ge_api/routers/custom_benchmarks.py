@@ -1340,7 +1340,8 @@ class BenchmarkShareCandidateRead(BaseModel):
 async def read_share_candidates(
     benchmark_id: UUID, principal: CurrentUser, session: DbSession
 ) -> list[BenchmarkShareCandidateRead]:
-    """List grantable accounts only to those who manage this benchmark's recipients."""
+    """List grantable accounts in the caller's shared organization, only to those who
+    manage this benchmark's recipients."""
     try:
         users = await share_candidates(session, principal, benchmark_id)
     except (CustomBenchmarkNotFound, CustomBenchmarkInvalid) as exc:

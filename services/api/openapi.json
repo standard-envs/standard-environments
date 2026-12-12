@@ -43424,7 +43424,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/share-candidates": {
       "get": {
-        "description": "List grantable accounts only to those who manage this benchmark's recipients.",
+        "description": "List grantable accounts in the caller's shared organization, only to those who\nmanage this benchmark's recipients.",
         "operationId": "readShareCandidates",
         "parameters": [
           {
