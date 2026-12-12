@@ -126,6 +126,9 @@ export function useZeroConnection(zero: ConnectionSource | undefined): { connect
   return seen?.zero === zero ? seen : { connected: false, answering: zeroWillAnswer(zero.connection.state.current) && !failedClients.has(zero), epoch: 0 };
 }
 
+// Review finding, shown invalid: each mounted read adds one `visibilitychange` listener here, as `useZeroConnection`
+// already adds one connection-state subscription per read; the event fires only when the tab is shown or hidden, and
+// no measured cost asks for one shared listener.
 /** Call *onChange* at each `visibilitychange`, the event Zero waits on before it connects; returns the function that removes the listener. */
 function subscribeVisibility(onChange: () => void): () => void {
   document.addEventListener("visibilitychange", onChange);
