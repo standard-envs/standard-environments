@@ -158,8 +158,8 @@ covers:
   - "scripts/polling_guard/parser/src/worker.mjs"
   - "scripts/polling_guard/parser/setup.sh"
   - "scripts/polling_guard/parser/package.json"
-  - "scripts/polling_guard/parser/pnpm-lock.yaml"
-  - "scripts/polling_guard/parser/pnpm-workspace.yaml"
+  - "scripts/polling_guard/parser/bun.lock"
+  - "scripts/polling_guard/parser/bunfig.toml"
   - "scripts/probe_cli_self_update.py"
   - "mise.toml"
   - "services/api/tests/test_harbor_dataset_import.py"
@@ -1107,14 +1107,18 @@ imports a dependency only from the package's own `node_modules`, never a parent 
 package's pinned setup is separate from runtime and does not enable scanning,
 classify polling sites or prove that a source has no polling. The pre-push gate and
 the tests that read the parser both go through `ensure_parser_installed`
-(`scripts/polling_parser_install.py`), which runs setup only when a declared dependency
-is missing, has an unreadable manifest or is not at its pinned version, or
-`pnpm-lock.yaml` differs from the lockfile pnpm last installed, under a lock on
-`setup.sh`; the gate calls it
+(`scripts/polling_parser_install.py`), which runs setup only when
+`node_modules/.bun-install-receipt.json` is missing or unreadable or no longer matches:
+it holds the hashes of `package.json`, `bun.lock` and `bunfig.toml` and each direct
+package's installed version, and a direct package that is missing, unreadable or off its
+exact pin fails the match. It checks and installs under a lock on `setup.sh`; the gate calls it
 once before its test lanes, the tests through the `parser_setup` fixture
 (`cli/tests/parser_install.py`). The launcher runs
 mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
-Setup checks and runs pnpm from the parser package so package-manager shims select its pin.
+Setup checks Bun against the root `.bun-version`, clears the receipt, installs the frozen
+`bun.lock` with scripts off under `bunfig.toml` (isolated layout, 14-day release age), and
+records the receipt through `python3 scripts/polling_parser_install.py` only after the install
+and its pin check pass, in the format the lane readiness check of rex-agent-teams PR 24 reads.
 
 `scripts/polling_guard/javascript_recognition.py` consumes a supplied lexical
 analysis and recognizes candidate intervals, direct recursive timeouts, loop waits

@@ -55,7 +55,8 @@ Search every lockfile, not just the one the finding names:
 | Ecosystem | Lockfiles |
 | --- | --- |
 | Python (uv) | `uv.lock`, `infra/litellm/uv.lock` |
-| pnpm | `web/pnpm-lock.yaml`, `landing/pnpm-lock.yaml`, `ramp-up/pnpm-lock.yaml`, `motion/pnpm-lock.yaml`, `scripts/polling_guard/parser/pnpm-lock.yaml` |
+| pnpm | `web/pnpm-lock.yaml`, `landing/pnpm-lock.yaml`, `ramp-up/pnpm-lock.yaml`, `motion/pnpm-lock.yaml` |
+| Bun | `scripts/polling_guard/parser/bun.lock` |
 | npm | `services/zero/package-lock.json` |
 
 For each copy, record the lockfile, the locked version, its major line and the dependency path that pulls it in (#1439's note tables these).
@@ -77,6 +78,8 @@ Then search the whole repository for the package name outside the lockfiles: ima
   - pnpm: an exact `<package>@<version>` entry under `minimumReleaseAgeExclude` in that root's `pnpm-workspace.yaml`, with the same comment.
     Exclude every package the fixed release needs that is also younger than 14 days, not just the advisory's package (#1124 excluded `next`, `@next/env`, the `@next/swc-*` builds, `@next/eslint-plugin-next` and `eslint-config-next` at 16.4.1).
     `minimumReleaseAge` stays `20160`.
+  - Bun: an exact `<package>@<version>` entry under `minimumReleaseAgeExcludes` in that root's `bunfig.toml`, with the same comment.
+    `minimumReleaseAge` stays `1209600`, in seconds.
   - npm (`services/zero`): nothing enforces the cooldown, so diff each changed npm lock and check the publish date of every package it adds or updates, not only the advisory's, and record them in the research note.
   - Node.js itself is pinned by version and digest, not resolved, so it needs no exception.
 - When the finding is in Node.js, first raise `NODE_FLOOR` in the floor test to the fixed release, so the old runtime fails `test_nvmrc_is_at_the_node_floor`.
@@ -93,7 +96,8 @@ Then search the whole repository for the package name outside the lockfiles: ima
   An older cutoff already listed for the package blocks even a fix past 14 days, so it moves to just after the chosen release too (grpcio's 2026-08-30 quarantine cutoff moved for 1.83.2 on 2026-12-06).
 - For a transitive Node copy, first check its parent: when a newer release of the parent accepts the fixed version, upgrade the parent (#1124 moved `solid-js` to 1.9.16, whose `~1.6.8` range takes the fixed seroval; 1.9.15 allowed only `~1.5.4`).
 - An exact override in the root's `package.json` is for a parent that still pins the vulnerable release:
-  - pnpm roots (`web`, `landing`, `ramp-up`, `motion`, `scripts/polling_guard/parser`) keep overrides under `pnpm.overrides`;
+  - pnpm roots (`web`, `landing`, `ramp-up`, `motion`) keep overrides under `pnpm.overrides`;
+  - Bun roots (`scripts/polling_guard/parser`) keep them under top-level `overrides`;
   - `services/zero` (npm) keeps them under top-level `overrides`.
 - When one root locks the package on several major lines, write one override per major, keyed by its range (`"undici@^7": "7.30.1"`, `"undici@^8": "8.12.3"`), so an override never moves a copy to another major.
 - The research note names the parent that pins the vulnerable release. An override stays after that parent moves, because a `pinned` floor row requires it (#1124's `sharp` override is the example).
@@ -114,11 +118,11 @@ Run it as `uv run --frozen pytest cli/tests/test_aikido_dependency_floors.py`: a
 
 ## 6. Regenerate the lockfiles
 
-Regenerate each lockfile with its own package manager, never by hand: `uv lock`, `pnpm install --ignore-scripts` in each pnpm root, `npx --yes npm@11.21.1 install --ignore-scripts` in `services/zero`.
+Regenerate each lockfile with its own package manager, never by hand: `uv lock`, `pnpm install --ignore-scripts` in each pnpm root, `bun install --ignore-scripts` in each Bun root, `npx --yes npm@11.21.1 install --ignore-scripts` in `services/zero`.
 Zero's lock is written by npm 11 because npm 10 drops each Linux binding's `libc`, and the musl image's `npm ci` then installs the glibc binding as well (PR 1582); `test_npm_locks_keep_the_libc_of_each_linux_binding` fails on such a lock.
 The frozen check runs the image's npm, `npx --yes npm@10.9.9 ci --ignore-scripts`, which `packageManager` names and which honours the field.
 A transitive Python copy moves with `uv lock --upgrade-package '<package>==<version>'` (and `--project infra/litellm` for that lock); a bare `--upgrade-package <package>` takes the newest release the cutoff allows instead, so name the version and read the lock entry back.
-Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts`, `npm ci --ignore-scripts`) and read the installed versions back.
+Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts`, `bun install --frozen-lockfile --ignore-scripts`, `npm ci --ignore-scripts`) and read the installed versions back.
 Lifecycle scripts stay off because a new release is publisher code nobody has reviewed; #1439's frozen installs ran with them disabled.
 For the same reason, pass `--no-build` to every `uv lock`, so no build backend runs while resolving; it works on both projects because the `harbor` git dependencies' metadata comes from the lock.
 `uv sync` cannot take `--no-build`, since `harbor` has no wheel, so pass it `--no-build-package` for every package the lock diff adds or updates, not only the fixed one; no registry package in either `uv.lock` is sdist-only today.
