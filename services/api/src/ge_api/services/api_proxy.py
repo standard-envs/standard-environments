@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 import httpx
+from pydantic import SecretStr
 
 from ge_api.db.tables import UserCredential
 from ge_cli_core.models.credential import CredentialKind, CredentialProvider
@@ -16,7 +17,9 @@ from ge_cli_core.models.model_providers import (
     litellm_byok_provider,
 )
 from ge_cli_core.models.provider_upstreams import provider_upstream
+from ge_core import config
 from ge_core.adapters.direct_openrouter_gateway import SystemResolver
+from ge_core.adapters.litellm_proxy import proxy_egress_base
 from ge_core.adapters.self_hosted_probe import (
     HttpxEndpointTransport,
 )
@@ -168,13 +171,21 @@ async def discover_proxy(
     return make_catalog(provider, url, names, datetime.now(UTC))
 
 
-async def gateway_base(credential: UserCredential, endpoint: str | None) -> str:
+async def gateway_base(
+    credential: UserCredential, endpoint: str | None, key: SecretStr
+) -> str:
     """Use the admitted destination only while it matches the vault row."""
     if credential.kind is CredentialKind.API_PROXY:
         if not credential.proxy_url or endpoint != credential.proxy_url + "/v1/models":
             raise CredentialShapeRejected("The API proxy destination changed")
-        await public_address(credential.proxy_url)
-        return proxy_channel(credential.provider).endpoint(credential.proxy_url)
+        token = config.get_settings().meter.gateway_hook_token
+        if not token:
+            raise CredentialShapeRejected(
+                "The gateway proxy signing token is unavailable"
+            )
+        address = await public_address(credential.proxy_url)
+        base = proxy_egress_base(credential.proxy_url, address, key, token)
+        return proxy_channel(credential.provider).endpoint(base)
     row = litellm_byok_provider(credential.provider)
     if row is None or row.upstream is None:
         raise CredentialShapeRejected("No API key upstream for this provider")

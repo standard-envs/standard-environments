@@ -182,9 +182,20 @@ async def test_proxy_listing_to_scoped_route(monkeypatch, provider, cli, model):
     assert entry.api_base == base
     assert entry.input_cost_per_token is None and entry.output_cost_per_token is None
     assert "proxy-secret" not in repr(entry)
-    assert await api_proxy.gateway_base(credential, route.catalog_endpoint) == base
+    monkeypatch.setattr(
+        "ge_core.config.get_settings",
+        lambda: SimpleNamespace(meter=SimpleNamespace(gateway_hook_token="test-token")),
+    )
+    pinned = await api_proxy.gateway_base(
+        credential, route.catalog_endpoint, entry.api_key
+    )
+    assert pinned.startswith("http://127.0.0.1:4000/ge-cli/")
+    assert pinned.endswith("/v1") == (wire_provider == "openai")
+    assert "proxy-secret" not in pinned and "test-token" not in pinned
     with pytest.raises(CredentialShapeRejected, match="changed"):
-        await api_proxy.gateway_base(credential, "https://elsewhere.example/v1/models")
+        await api_proxy.gateway_base(
+            credential, "https://elsewhere.example/v1/models", entry.api_key
+        )
     with pytest.raises(jobs.JobSubmissionRefused, match="unavailable"):
         await plugin_runs.freeze_gateway_route(
             session,
@@ -234,3 +245,32 @@ def test_gateway_delivery_for_grok_and_agy():
         "env_key": "OPENAI_API_KEY",
         "api_backend": "chat_completions",
     }
+
+
+def test_proxy_refresh_wakes_the_owners_picker_and_roster(monkeypatch):
+    """A manual refresh may change only the proxy catalog on an existing login."""
+    import runpy
+
+    from alembic import op
+
+    from ge_api.testing import API_ROOT
+
+    migration = runpy.run_path(
+        str(API_ROOT / "migrations/versions/20261212_api_proxy.py")
+    )
+    sql = []
+    monkeypatch.setattr(op, "execute", sql.append)
+    for name in (
+        "add_column",
+        "alter_column",
+        "drop_constraint",
+        "create_check_constraint",
+    ):
+        monkeypatch.setattr(op, name, MagicMock())
+    monkeypatch.setattr(op, "f", str)
+    migration["upgrade"]()
+    statements = " ".join(sql)
+    assert "AFTER UPDATE ON user_credentials" in statements
+    assert "OLD.proxy_listed_at IS DISTINCT FROM NEW.proxy_listed_at" in statements
+    assert "pg_notify('ge_live_changes', 'listings:' || NEW.user_id)" in statements
+    assert "agent_verdict_mark(NEW.user_id)" in statements

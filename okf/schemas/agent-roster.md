@@ -107,7 +107,7 @@ returns the models as the last sync marked them (the sync marks a price older th
 hours `cache_expired`), so a model priced fresh at the sync stays listed after its price
 passes 24 hours, until the next start or admin refresh; a provider with no row yet adds
 no rows. The picker (`listingExpiresAt` in `agent-selector.tsx`) marks a held credential
-listing stale at its earliest future price or freshness deadline without reading it again.
+listing stale at its listing freshness deadline. Price age alone leaves it selectable.
 A listing event triggers the next read. A newer roster observation also drops a held
 credential listing and asks again once per roster read, when that listing is fresh and
 timestamped and a route was observed after it (`rosterObservedAt`). This replaces a read
@@ -545,7 +545,9 @@ database error leaves every mark set instead, and the pass retries.
 the same transaction (`services/agent_pick_cards.py`). Every mark of `dirty_version` therefore
 rebuilds cards as well. A write that changes only cards sets
 `agent_verdict_viewers.cards_version` instead, because Zero publishes `dirty_version` and an
-open picker empties while that is set. The deferred triggers of migration `b6d41f9c27ae` set it:
+open picker empties while that is set. A proxy refresh (`852a1b2c3d4e`) marks the owner's roster
+and publishes `listings:` for that owner at commit. The deferred triggers of migration
+`b6d41f9c27ae` set the card marker for these writes:
 
 - for the owner: a `user_plugin_picks` or `user_cli_models` insert or delete, a change of a
   pick's `agent` or `credential_id`, and a change of a list row's `versions` or `requested`

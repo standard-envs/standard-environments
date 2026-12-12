@@ -795,3 +795,62 @@ def test_the_gateway_serves_one_keyless_catch_all_per_saved_key_provider() -> No
 
     assert {name: params["model"] for name, params in catch_alls.items()} == wanted
     assert {params["api_key"] for params in catch_alls.values()} == {"ge-no-key"}
+
+
+@pytest.mark.parametrize(
+    ("path", "auth"),
+    [
+        ("chat/completions", {"Authorization": "Bearer test-key"}),
+        ("messages", {"x-api-key": "test-key"}),
+    ],
+)
+async def test_proxy_egress_uses_the_checked_address(monkeypatch, path, auth):
+    """Pin the IP, verify the original TLS name and refuse redirects."""
+    from fastapi import FastAPI
+    from pydantic import SecretStr
+
+    from ge_core.adapters.litellm_proxy import proxy_egress_base
+
+    module = _callbacks()
+    monkeypatch.setenv("GE_GATEWAY_API_TOKEN", "test-token")
+    app = FastAPI()
+    module.install_proxy_egress(app)
+    base = proxy_egress_base(
+        "https://proxy.example:8443/cli", "1.1.1.1", SecretStr("test-key"), "test-token"
+    )
+    sent = []
+
+    async def upstream(request):
+        """Capture the final request before it leaves the gateway."""
+        sent.append(request)
+        if len(sent) == 1:
+            return httpx.Response(
+                200, content=b"event", headers={"content-type": "text/event-stream"}
+            )
+        return httpx.Response(307, headers={"location": "https://elsewhere.example"})
+
+    monkeypatch.setattr(
+        module,
+        "_egress_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream)),
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as client:
+        url = base + "/v1/" + path
+        reply = await client.post(url, headers=auth, content=b"request")
+        assert reply.content == b"event"
+        assert str(sent[0].url) == f"https://1.1.1.1:8443/cli/v1/{path}"
+        assert sent[0].headers["host"] == "proxy.example:8443"
+        assert sent[0].extensions["sni_hostname"] == "proxy.example"
+        assert sent[0].content == b"request"
+        assert all(sent[0].headers[k] == v for k, v in auth.items())
+        assert (await client.post(url, headers=auth)).status_code == 502
+        assert (
+            await client.post(url, headers={"Authorization": "Bearer other-key"})
+        ).status_code == 403
+        unsafe = proxy_egress_base(
+            "https://proxy.example", "10.0.0.1", SecretStr("test-key"), "test-token"
+        )
+        assert (
+            await client.post(unsafe + "/v1/" + path, headers=auth)
+        ).status_code == 403
+        assert len(sent) == 2

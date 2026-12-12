@@ -29,17 +29,20 @@ proxy credential per provider in Settings. The user controls the public HTTPS
 base URL and the proxy client key. OAuth subscriptions and direct keys keep
 their existing credential types.
 
-The vault stores the secret separately. Saving, replacing and refreshing a
-credential discover the available model IDs at the proxy’s `/v1/models`.
+The vault stores the secret separately. When the user saves, replaces or refreshes a
+credential, GE reads the model IDs from the proxy’s `/v1/models`.
 Each credential has its own listing. The provider registry selects the family
 and the upstream protocol. Claude uses Messages. The other families use the
-OpenAI-compatible surface. No private connector is involved.
+OpenAI-compatible endpoint. No private connector is involved.
 
 ## Consequences
 
 A trial or plugin role selects a specific credential and model. GE registers
 that pair on the existing gateway. The sandbox receives the gateway address
 and a scoped key, limiting access even if the proxy key serves many providers.
+The private LiteLLM callback connects to the IP the worker checked. Passing
+the origin directly to LiteLLM would allow a later DNS answer to select a
+private address. The existing gateway hook token authenticates this route.
 External plugin orders cannot issue that key. The existing trial requirement
 for a verified harness transport still applies.
 

@@ -70,11 +70,28 @@ def upgrade() -> None:
     op.add_column(
         "user_credentials", sa.Column("proxy_listed_at", sa.DateTime(timezone=True))
     )
+    op.execute("""
+        CREATE FUNCTION proxy_listing_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM agent_verdict_mark(NEW.user_id);
+            PERFORM pg_notify('ge_live_changes', 'listings:' || NEW.user_id);
+            RETURN NULL;
+        END;
+        $$
+    """)
+    op.execute("""
+        CREATE CONSTRAINT TRIGGER proxy_listing_refresh AFTER UPDATE ON user_credentials
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+        WHEN (OLD.proxy_listed_at IS DISTINCT FROM NEW.proxy_listed_at)
+        EXECUTE FUNCTION proxy_listing_changed()
+    """)
     _rates(True, _WITH_PROXY)
 
 
 def downgrade() -> None:
     """Retire proxy and unpriced routes first. Keep the PostgreSQL enum value."""
     _rates(False, _BEFORE_PROXY)
+    op.execute("DROP TRIGGER proxy_listing_refresh ON user_credentials")
+    op.execute("DROP FUNCTION proxy_listing_changed()")
     for column in ("proxy_listed_at", "proxy_models", "proxy_url"):
         op.drop_column("user_credentials", column)

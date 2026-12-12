@@ -304,12 +304,17 @@ async def test_proxy_gateway_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(SystemResolver, "resolve", AsyncMock(return_value=("1.1.1.1",)))
     store = AsyncMock()
     store.get.return_value = "vault-key"
+    monkeypatch.setattr(
+        "ge_core.config.get_settings",
+        lambda: SimpleNamespace(meter=SimpleNamespace(gateway_hook_token="test-token")),
+    )
     deps: Any = SimpleNamespace(
         gateway=gateway, byok_enabled=True, store=store, catalogs=None
     )
     runtime = await plugin_runs.activate_gateway(deps, session, route, payer="owner")
     assert gateway.registered[0].api_key.get_secret_value() == "vault-key"
-    assert gateway.registered[0].api_base == "https://proxy.example/cli/v1"
+    assert gateway.registered[0].api_base.startswith("http://127.0.0.1:4000/ge-cli/")
+    assert gateway.registered[0].api_base.endswith("/v1")
     assert gateway.prepared[0].model == "gpt-6-luna"
     assert gateway.prepared[0].deployment_alias == route.deployment_alias
     assert runtime.key == "sk-run-key"

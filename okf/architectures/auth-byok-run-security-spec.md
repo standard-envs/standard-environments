@@ -665,10 +665,11 @@ run is refused where there is no gateway (`gateway_required`, `routed_env`). Onl
 the CLI must hold itself, is still handed to the sandbox as before.
 
 A CLI API proxy credential follows the same per-role isolation. GE sends its
-client key only for discovery at the checked public HTTPS endpoint and for
-registration with the gateway. Discovery pins the resolved address and follows
-no redirects. Registration rechecks DNS, then the gateway resolves the name
-itself for inference. The sandbox sees the GE URL and the scoped key.
+client key to the gateway and to the user's public HTTPS proxy. The sandbox
+sees the GE URL and the scoped key. Discovery pins the public address. At
+activation the worker signs the URL, checked address and key together. The
+gateway verifies the signature and connects to that IP with the original
+TLS hostname. Neither discovery nor inference follows redirects.
 
 A plugin that declares roles (2026-11-08) spends one saved credential per role, each of which a save
 refuses unless it is the saver's own. Each role has its own gateway key and its own secret

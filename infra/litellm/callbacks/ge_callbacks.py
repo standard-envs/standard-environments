@@ -1,17 +1,22 @@
 """LiteLLM callbacks GE runs inside its gateway."""
 
+import base64
 import copy
 import hashlib
+import hmac
+import ipaddress
 import json
 import logging
 import os
 import re
+import sys
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 import httpx
 import litellm
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from litellm.exceptions import AuthenticationError
 
 # The gateway and its tests share the pinned LiteLLM cache-control helpers.
@@ -331,5 +336,123 @@ async def _serve_from_saved_key(
         # One field: LiteLLM's model map writes each provider's own (probe 2026-11-10).
         data["reasoning_effort"] = level
 
+
+def _egress_client() -> httpx.AsyncClient:
+    """Connect directly to the signed address and never follow a redirect."""
+    return httpx.AsyncClient(
+        trust_env=False, follow_redirects=False, timeout=httpx.Timeout(600, connect=10)
+    )
+
+
+def _proxy_target(signature: str, target: str, key: str) -> tuple[httpx.URL, str]:
+    """Only the worker can authorize an HTTPS origin, address and key together."""
+    token = os.environ.get("GE_GATEWAY_API_TOKEN")
+    signed = f"ge-cli/{target}/{key}".encode()
+    if (
+        not token
+        or not key
+        or not hmac.compare_digest(
+            hmac.digest(token.encode(), signed, "sha256").hex().encode(),
+            signature.encode(),
+        )
+    ):
+        raise HTTPException(403)
+    url, address = json.loads(base64.urlsafe_b64decode(target + "==="))
+    origin, ip = httpx.URL(url), ipaddress.ip_address(address)
+    if origin.scheme != "https" or not ip.is_global or ip.is_multicast:
+        raise HTTPException(403)
+    return origin, str(ip)
+
+
+async def _proxy_egress(
+    request: Request, signature: str, target: str, path: str
+) -> Response:
+    """Stream provider requests to the pinned IP with the original Host and TLS name."""
+    if path not in {
+        "messages",
+        "messages/count_tokens",
+        "chat/completions",
+        "responses",
+        "responses/compact",
+        "completions",
+    }:
+        raise HTTPException(404)
+    auth = request.headers.get("authorization", "")
+    key = request.headers.get("x-api-key") or auth.removeprefix("Bearer ")
+    origin, ip = _proxy_target(signature, target, key)
+    headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k
+        in {
+            "accept",
+            "content-type",
+            "content-encoding",
+            "anthropic-version",
+            "anthropic-beta",
+            "openai-beta",
+        }
+    }
+    headers["host"] = origin.netloc.decode()
+    if "x-api-key" in request.headers:
+        headers["x-api-key"] = key
+    else:
+        headers["authorization"] = f"Bearer {key}"
+    url = origin.copy_with(host=ip, path=f"{origin.path.rstrip('/')}/v1/{path}")
+    client = _egress_client()
+    try:
+        outbound = client.build_request(
+            "POST",
+            url,
+            headers=headers,
+            params=request.query_params,
+            content=request.stream(),
+            extensions={"sni_hostname": origin.raw_host.decode()},
+        )
+        reply = await client.send(outbound, stream=True)
+        if reply.is_redirect:
+            raise HTTPException(502)
+    except BaseException as exc:
+        await client.aclose()
+        if isinstance(exc, httpx.HTTPError):
+            raise HTTPException(502) from None
+        raise
+
+    async def chunks():
+        """Release the upstream connection on completion or cancellation."""
+        try:
+            async for chunk in reply.aiter_bytes():
+                yield chunk
+        finally:
+            await reply.aclose()
+            await client.aclose()
+
+    return StreamingResponse(
+        chunks(),
+        status_code=reply.status_code,
+        headers={
+            k: v
+            for k, v in reply.headers.items()
+            if k in {"content-type", "retry-after", "x-request-id"}
+        },
+    )
+
+
+def install_proxy_egress(app: FastAPI) -> None:
+    """Install the worker-signed route on LiteLLM's private listener."""
+    app.add_api_route(
+        "/ge-cli/{signature}/{target}/v1/{path:path}",
+        _proxy_egress,
+        methods=["POST"],
+        include_in_schema=False,
+    )
+
+
+# LiteLLM imports its configured callbacks during proxy startup. Offline tools
+# load this file without the proxy server or its optional dependencies.
+if (
+    server_app := getattr(sys.modules.get("litellm.proxy.proxy_server"), "app", None)
+) is not None:
+    install_proxy_egress(server_app)
 
 proxy_handler_instance = ServingProviderStamp()

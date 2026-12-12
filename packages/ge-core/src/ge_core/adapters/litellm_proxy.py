@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import hmac
 import json
 import logging
 import re
@@ -164,6 +166,18 @@ class ModelRegistration(BaseModel):
                 "ge_provenance": "self_hosted",
             },
         }
+
+
+def proxy_egress_base(url: str, address: str, key: SecretStr, token: str) -> str:
+    """Bind LiteLLM's local forwarder to this login, HTTPS origin and checked IP."""
+    target = (
+        base64.urlsafe_b64encode(json.dumps([url, address]).encode())
+        .decode()
+        .rstrip("=")
+    )
+    signed = f"ge-cli/{target}/{key.get_secret_value()}".encode()
+    signature = hmac.digest(token.encode(), signed, "sha256").hex()
+    return f"http://127.0.0.1:4000/ge-cli/{signature}/{target}"
 
 
 class ByokModelRegistration(BaseModel):

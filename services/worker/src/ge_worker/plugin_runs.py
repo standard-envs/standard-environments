@@ -944,18 +944,19 @@ async def activate_gateway(
     # Review (PR 1614), edge case: this locks the credential after the run's row, the
     # order jobs' `_gateway_runtime` uses; a revoke racing it is one deadlock Postgres
     # aborts cleanly, failing that launch or that revoke for a retry.
+    api_key = await resolve_gateway_api_key(
+        session,
+        deps.store,
+        credential_id=route.credential_id,
+        user_id=payer,
+        admitted_secret_ref=route.credential_secret_ref,
+    )
     await ensure_login_model(
         session,
         lifecycle,
         route=route,
-        api_base=await gateway_base(credential, route.catalog_endpoint),
-        api_key=await resolve_gateway_api_key(
-            session,
-            deps.store,
-            credential_id=route.credential_id,
-            user_id=payer,
-            admitted_secret_ref=route.credential_secret_ref,
-        ),
+        api_base=await gateway_base(credential, route.catalog_endpoint, api_key),
+        api_key=api_key,
     )
     activated = await lifecycle.prepare(
         GatewayRouteRequest(

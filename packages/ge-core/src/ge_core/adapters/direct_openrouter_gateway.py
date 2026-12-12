@@ -332,7 +332,11 @@ def _normalize(
             continue
         eligible.append(model_id)
         try:
-            models.append(_catalog_model(row, observed_at))
+            model = _catalog_model(row, observed_at)
+            if credential is None and model.price is None:
+                dropped.append(model_id)
+            else:
+                models.append(model)
         except (ValueError, ArithmeticError):
             dropped.append(model_id)
     drift = len(dropped) > max(_DROP_FLOOR, len(eligible) // _DROP_SHARE)

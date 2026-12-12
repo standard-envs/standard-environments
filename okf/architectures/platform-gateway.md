@@ -149,8 +149,12 @@ Each user saves a public HTTPS base and a key for one provider in Settings.
 The vault keeps a secret reference and a separate list of model IDs for that login.
 Save, replacement and manual refresh read `/v1/models` at a validated public address.
 The worker checks the destination against the frozen route and resolves it again.
-The login entry uses the proxy's Messages surface for Claude and its OpenAI-compatible
-surface for the other families. Each task or role receives its own GE key.
+The worker signs the address, URL and key with `GE_METER__GATEWAY_HOOK_TOKEN`.
+The login entry points at the private LiteLLM listener's `/ge-cli/` route on port
+4000. Deploy the updated `ge_callbacks.py` with the matching `GE_GATEWAY_API_TOKEN`.
+This route checks the signature and forwards inference to the signed public IP over
+HTTPS with the original hostname. Claude uses Messages and the other providers use
+the OpenAI-compatible endpoint. Each task or role receives its own GE key.
 [ADR-0040](../adrs/adr-0040-cli-api-proxy.md) covers the boundary.
 
 ## Two addresses, one gateway
@@ -594,7 +598,8 @@ row: `admit_own_key_price` gets no snapshot reader there, so a model only OpenRo
 prices borrows that price from a live admission fetch inside the open transaction,
 and a prime would not change it. Own-key task and run-group
 pricing borrows from the same stored snapshot when the credential's listing has no
-launch-fresh price for the exact model. A price keeps its own observation time. Its age does not gate launch. A job checks its task
+current price for the exact model. A price keeps its own observation time.
+Its age does not affect admission. A job checks its task
 or draft and a group or comparison checks its runnable selection before admission
 asks the credential's provider. Admission closes its read transaction before
 each distinct account lookup, regardless of the public row's age or presence.
@@ -605,7 +610,8 @@ account lookup. A standalone task or draft with a matching fresh retained quote
 skips account preparation and goes to the existing intent checks. On a fresh
 public row with a missing price, admission refreshes the list once before
 writing any job, group or campaign if the credential needs to borrow that price.
-An unsuccessful public fetch keeps the current row and the launch proceeds without a new quote. A new pledge that can wait in a
+If the public fetch fails, admission keeps the stored row and proceeds without
+a new quote. A new pledge that can wait in a
 filling campaign uses that same lookup even with a valid stored price, so its
 borrowed quote starts at pledge time. An immediate campaign launch can borrow
 the stored price. A fresh public membership lookup
@@ -655,7 +661,8 @@ holds no listing and sends no event. A price keeps the time the sync priced it (
 when it differs from the row's `observed_at`). The sync marks a price older than 24 hours
 `cache_expired` as it fetches, and a read marks nothing again, so a model priced fresh at
 the sync stays in `GET /agents` and the CheaperInference and DeepSeek judge pickers after
-its price passes 24 hours, until the next worker start or admin refresh. Neither funding path blocks on an expired model price. A provider with no row yet is skipped by the
+its price passes 24 hours, until the next worker start or admin refresh. A BYOK run
+can proceed with an expired model price. A provider with no row yet is skipped by the
 roster and answers `provider_unavailable` in the judge picker. A list that comes back
 empty, the public one or a gateway's, fails the pass and keeps its row, because a
 provider that answers with no models has failed rather than listed none; the start

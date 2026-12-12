@@ -1355,7 +1355,9 @@ class JobService:
                     session,
                     lifecycle,
                     route=row,
-                    api_base=await gateway_base(credential, row.catalog_endpoint),
+                    api_base=await gateway_base(
+                        credential, row.catalog_endpoint, api_key
+                    ),
                     api_key=api_key,
                 )
             team_aliases: dict[str, str] = {}
