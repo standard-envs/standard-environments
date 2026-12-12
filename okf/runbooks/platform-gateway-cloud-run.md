@@ -54,10 +54,18 @@ REPO_ROOT=$(git rev-parse --show-toplevel)
 set -a; source "$REPO_ROOT/.env"; set +a
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"     # from the repo .env, never a tfvars file
 export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
+GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"; export GOOGLE_OAUTH_ACCESS_TOKEN  # never print it
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" init -backend-config=bucket=<project>-tfstate
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" plan
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 ```
+
+Export `GOOGLE_OAUTH_ACCESS_TOKEN` from your `gcloud` login before `init`, `plan` and
+`apply`, as Deploy's gateway job does in `deploy.yml`. Without it Terraform uses the
+machine's application-default login, which can be an impersonated service account
+without the rights: on beast it is `ge-dev-runtime`, and `init` fails with a 403 on
+`storage.objects.list` for the `<project>-tfstate` bucket (2026-12-12). Never echo or
+log the token.
 
 An edit to `infra/litellm/config.yaml` creates a config secret version and changes
 the gateway service template to that version. Apply rolls a new revision so
