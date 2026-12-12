@@ -49,6 +49,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Refused while an organization is enrolled or a charge is posted;
     'compute_charge' stays a label (no DROP VALUE)."""
+    # bounded: two EXISTS probes that stop at the first row; it writes nothing.
     op.execute(
         """
         DO $$ BEGIN
