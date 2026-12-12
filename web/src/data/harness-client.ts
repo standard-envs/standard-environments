@@ -27,7 +27,15 @@ export const harnessVersionSchema = z.object({
   created_at: z.iso.datetime({ offset: true }),
 });
 export const harnessVersionsSchema = z.array(harnessVersionSchema);
+// `view=default` answers the tree of the view a bare page opens on, or why that view has no source here.
+export const harnessDefaultSchema = z.union([harnessTreeSchema, z.object({ view: z.enum(HARNESS_VIEWS), unavailable: z.string() })]);
 export type HarnessTree = z.infer<typeof harnessTreeSchema>;
+
+/** The view a page opens on with none named: the adapter only when the original has no source here and the
+ *  adapter has, as the API's `default_view` picks (`harness-default-views.json` holds both to one table). */
+export function defaultHarnessView(item: { originalUnavailable: string | null; adapterUnavailable: string | null } | undefined): HarnessView {
+  return item?.originalUnavailable && !item.adapterUnavailable ? "adapter" : "original";
+}
 export type HarnessVersion = z.infer<typeof harnessVersionSchema>;
 
 /** Read a harness endpoint and retain the server's actionable refusal. */

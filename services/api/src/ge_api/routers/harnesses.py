@@ -20,6 +20,7 @@ from ge_api.routers.source_admission import (
     uploaded_archive,
 )
 from ge_api.routers.source_responses import ARCHIVE_BODY, FILE_BODY, file_response
+from ge_api.services.harness_catalog import default_view
 from ge_api.services.harness_sources import (
     SourceTree,
     installed_harbor_source,
@@ -168,21 +169,37 @@ async def download_head(
     return response
 
 
+class SourceUnavailableView(BaseModel):
+    """The view `view=default` picked and why it has no source; no tree was read."""
+
+    view: Literal["original", "adapter"]
+    unavailable: str
+
+
 @router.get(
-    "/{name}/tree", response_model=SourceTree, dependencies=[Depends(source_slot)]
+    "/{name}/tree",
+    response_model=SourceTree | SourceUnavailableView,
+    dependencies=[Depends(source_slot)],
 )
 async def tree(
     principal: CurrentUser,
     session: DbSession,
     name: str,
-    view: Literal["original", "adapter"] = "original",
+    view: Literal["original", "adapter", "default"] = "original",
     refresh: bool = False,
     revision: str | None = None,
-) -> SourceTree:
-    """Expose source files independently of runtime availability."""
+) -> SourceTree | SourceUnavailableView:
+    """Expose source files independently of runtime availability; `default` reads the
+    view a page opens on with none named, or says why it has no source here."""
     try:
+        if view == "default":
+            read, reason = await source_thread(default_view, name)
+            if reason is not None:
+                return SourceUnavailableView(view=read, unavailable=reason)
+        else:
+            read = view
         async with httpx.AsyncClient(timeout=30) as client:
-            return await source_tree(session, client, name, view, refresh, revision)
+            return await source_tree(session, client, name, read, refresh, revision)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except SourceUnavailable as exc:

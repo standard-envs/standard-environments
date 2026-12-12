@@ -124,6 +124,8 @@ export const MARK_CASES: MarkCase[] = [
   { page: "harnesses-library", state: "private versions read", marks: 1 },
   { page: "harnesses-library", state: "private versions cached with a retained failure", marks: 1 },
   { page: "harnesses-source", state: "catalog pending", marks: 0 },
+  { page: "harnesses-source", state: "default read before the catalog", marks: 0 },
+  { page: "harnesses-source", state: "default read the catalog confirms", marks: 1 },
   { page: "harnesses-source", state: "tree pending", marks: 0 },
   { page: "harnesses-source", state: "tree read failed", marks: 0 },
   { page: "harnesses-source", state: "file pending", marks: 0 },

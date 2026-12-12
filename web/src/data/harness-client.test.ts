@@ -1,5 +1,8 @@
 import { afterEach, expect, expectTypeOf, it, vi } from "vitest";
+import defaultViews from "./harness-default-views.json";
 import {
+  defaultHarnessView,
+  harnessDefaultSchema,
   harnessRequest,
   harnessTreeSchema,
   harnessVersionSchema,
@@ -132,4 +135,19 @@ it("restricts public source URL views to original and adapter", /** Check public
     .toEqualTypeOf<"original" | "adapter">();
   expectTypeOf<Parameters<typeof harnessArchiveUrl>[1]>()
     .toEqualTypeOf<"original" | "adapter">();
+});
+
+it.each(defaultViews)("opens on $view for original $originalUnavailable and adapter $adapterUnavailable",
+  /** The page picks each case's view as the API's `default_view` does, from the same table. */ (row) => {
+    expect(defaultHarnessView({ originalUnavailable: row.originalUnavailable, adapterUnavailable: row.adapterUnavailable })).toBe(row.view);
+  });
+
+it("opens on the original before the catalog names the harness", /** No entry yet is no reason to leave the original. */ () => {
+  expect(defaultHarnessView(undefined)).toBe("original");
+});
+
+it("reads the default answer as a tree or a view's reason, and nothing else", /** `view=default` answers one of two shapes. */ () => {
+  expect(harnessDefaultSchema.parse(tree)).toEqual(tree);
+  expect(harnessDefaultSchema.parse({ view: "original", unavailable: "Browse upstream" })).toEqual({ view: "original", unavailable: "Browse upstream" });
+  expect(harnessDefaultSchema.safeParse({ view: "private", unavailable: "Browse upstream" }).success).toBe(false);
 });

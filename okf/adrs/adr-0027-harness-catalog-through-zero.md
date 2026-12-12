@@ -91,6 +91,17 @@ old container is not a requested rollback.
 4. **Default view.** With no view in the address, the source page opens on the adapter only when the
    original cannot be browsed and the adapter can, else on the original. A view with a reason shows it
    as muted status, requests no tree, and counts as the page's settled content for `page_load`.
+   Amended 2026-12-12 (STA-463): a page whose address names no view, revision or file and that opens
+   while the reader's replica is still starting (a full load, or a click made before startup finishes)
+   asks `GET /harnesses/<name>/tree?view=default` once, beside the catalog. The API picks the view by the
+   same rule (`default_view`, held to the page's `defaultHarnessView` by one shared table) and answers that
+   view's tree, or, for a harness with nothing to browse, that view's reason with HTTP 200, reading no tree
+   and contacting no upstream; an address with no `view` still means the original. While no catalog, tab or
+   Refresh has ruled it out, the page also reads the selected file of that tree. It shows nothing from
+   either until the catalog has a row for this harness that opens the same view as browsable; the page's
+   first tree read then takes the early tree once, and its first file read the early file, instead of
+   asking again. A catalog that names another view, an unbrowsable one, no row or an error drops them, and
+   the page reads as above. `page_load` still waits for the catalog.
 
 ## Alternatives considered
 
@@ -103,6 +114,13 @@ old container is not a requested rollback.
 - **One "original can be browsed" flag.** It would send the two Hugging Face harnesses to an adapter
   that does not exist and leave the 14 adapter-less views on a warning 404.
 - **REST with a longer browser cache.** Still a REST read where a stored row and its event exist.
+- **Only the catalog sooner, for the default view.** Registering the catalog query before the replica
+  connects, within the default header budget, gained nothing measurable. Sending it in the connection
+  upgrade with a larger header budget delivered the catalog about 260 ms sooner in a local fixture, and is
+  not verified through the production ingress. It shortens the wait for the catalog; the early default
+  read overlaps the separate wait for the tree and file with it, so neither replaces the other.
+- **A catalog snapshot in the server render, so the page knows the view at once.** A second catalog read
+  path that Zero would deliver again, and the browser replica cannot be seeded from it.
 
 ## Consequences
 
@@ -124,3 +142,6 @@ old container is not a requested rollback.
   explicitly with `GE_API_ZERO_ENABLED=true uv run python -m ge_api.services.harness_catalog` (otherwise
   local pages fall back to `GET /agents/catalog`). Non-Zero local stacks need no seed and write nothing.
 - With Zero off, REST answers as before, with the same two reasons.
+- On a load decision 4's amendment applies to, the two harnesses with nothing to browse send one tree
+  request, answered 200 with the reason, where they sent none; and a tab click made while the early tree
+  read is in flight waits for it, because source admission takes one tree read per reader at a time.
