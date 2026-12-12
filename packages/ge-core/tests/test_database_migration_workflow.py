@@ -19,9 +19,8 @@ def workflow() -> dict[str, object]:
 
 
 def test_a_pause_holds_the_tick_but_not_the_owners_dispatch() -> None:
-    """A tick ships only while releases are not paused and tests no actor, since its commit
-    reaches it only through a Build run the owner's push admitted; a release's Migrate obeys
-    the pause and a dispatch runs through it so Deploy stays paused (ADR-0028)."""
+    """A tick obeys the pause and tests no actor, as only an admitted Build reaches it;
+    a release's Migrate obeys the pause, and a dispatch runs through it (ADR-0028)."""
     pending = workflow()["jobs"]["pending"]
     assert pending["if"] == (
         "github.ref == 'refs/heads/main' && github.run_attempt == 1 "
@@ -35,9 +34,8 @@ def test_a_pause_holds_the_tick_but_not_the_owners_dispatch() -> None:
 
 
 def test_the_migrators_identity_admits_every_event_the_workflow_runs_on() -> None:
-    """A tick's OIDC token carries event_name `schedule` and no triggering account, so the
-    GCP trust policy admits that event without the actor clause; a dispatch or a release
-    still needs the owner's actor, and every event still needs this workflow on main."""
+    """The trust policy admits a `schedule` tick without the owner's actor; a dispatch
+    or a release still needs it, and every event needs this workflow on main."""
     provider = (ROOT / "infra/control-plane/dev/github_migrations.tf").read_text()
     assert (
         "\"assertion.event_name in ['workflow_dispatch', 'workflow_run', 'schedule']\""
@@ -55,7 +53,7 @@ def test_the_migrators_identity_admits_every_event_the_workflow_runs_on() -> Non
 
 def test_migration_runs_on_a_tick_the_owner_dispatch_or_a_release() -> None:
     """ADR-0028: a four-hourly tick, an owner dispatch and a published release migrate,
-    not a merge; `pending` starts the gated migrate job only for an unapplied migration."""
+    not a merge; `pending` starts the migrate job only for an unapplied migration."""
     config = workflow()
     assert config["on"] == {
         "workflow_dispatch": "",
