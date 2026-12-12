@@ -12,8 +12,7 @@ from typing import Any
 IMAGE_POLICY_ON_DEMAND = "on_demand"
 
 STEPS_DIR = "steps"
-#: Refused before reading the body into memory: past this a bundle is a mistake or an
-#: image that should be a registry component (SPEC 8.4). The API and the CLI use it.
+#: Reject oversized bundles before reading them into memory; shared by API and CLI.
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 #: The most an upload may unpack to; a gzip bomb stops here.
 MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3

@@ -1,23 +1,9 @@
-"""Why a gate rung could not answer, named once for every caller.
-
-The same reasoning as `scoring.main_score`. The gate runs in two places -- the
-CLI runs it against a `harbor run` on a contributor's laptop (SPEC 3.4), the
-worker runs it server-side against ingested trials (ticket 010) -- and both have
-to turn a Harbor exception into one of 009's `GateError` codes. Two copies of
-this table is two taxonomies: the same failure would be `image_unresolvable` on
-the server and `harness_error` locally, and SPEC 8.4d's "exclude voids from
-metrics by cause" would be counting two different things.
-
-Neither caller can import the other -- `ge-cli` declares no dependency on the
-services and `services/api` declares none on `ge-cli` -- so it lives here, which
-is also where it belongs: this is an interpretation of Harbor's exception names
-rather than of ours.
-"""
+"""Classify Harbor exceptions consistently for local and server-side gates."""
 
 from __future__ import annotations
 
-# Review finding shown invalid: this module moved by `git mv` (STA-793) with only its
-# import repointed, so its docstrings are unchanged lines, not added ones.
+# Review finding shown invalid: the original move only repointed the import;
+# its docstrings were unchanged at that time.
 from ge_cli_core.gate import GateError
 
 #: Harbor exception type -> our `GateError`. Substring match on the type name,

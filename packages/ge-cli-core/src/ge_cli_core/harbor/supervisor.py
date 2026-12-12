@@ -1,5 +1,4 @@
-"""Launch Harbor with role credentials over a one-shot pipe, never argv or environment,
-for the worker and ``se`` alike (why: okf/architectures/security-threat-model.md)."""
+"""Launch Harbor with role credentials over a one-shot pipe, not argv or environment."""
 
 from __future__ import annotations
 

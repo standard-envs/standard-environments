@@ -1,8 +1,4 @@
-"""Platform I/O for `se auth` and `se push`: one stored API key, task uploads, trust.
-
-The key is the platform's own CLI credential (`ge-sk-...`, SPEC 402), sent as a bearer
-token; it is stored once, mode 0600, and never printed back.
-"""
+"""Authenticate and upload tasks with a stored, owner-readable CLI credential."""
 
 from __future__ import annotations
 
@@ -136,9 +132,8 @@ def login_path() -> Path:
 def save_login(login: Login) -> Path:
     """Write the login readable by its owner only."""
     path = config_path()
-    # Review finding shown invalid (keep following a dotfiles symlink): refusing it is
-    # STA-85's fix, since a linked key lands in a file another tool manages, and the
-    # getattr form is `_harbor.py`'s for the same reason.
+    # Review finding shown invalid: a linked key lands in a file another tool
+    # manages, so the login must refuse the symlink.
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

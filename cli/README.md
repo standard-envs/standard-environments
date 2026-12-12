@@ -1,13 +1,13 @@
 # `se` — the Standard Environments CLI
 
-A **thin wrapper over `harbor`** (SPEC §4), not a replacement for it. `se` owns
+A **thin wrapper over `harbor`**, not a replacement for it. `se` owns
 four things — the ge task profile, the submission validity gate, our grading
 entry point, and platform I/O — and leaves task execution to Harbor.
 
 Task initialization uses `ge-cli-core`'s reviewed snapshot of the pinned Harbor
 scaffold, so CLI and API authoring write identical files. Task execution remains
 a subprocess, and each ge task stays runnable by stock `harbor run` unless it
-relies on a patch in the Harbor fork (`okf/architectures/harbor-fork-pin-history.md`). Publishing
+relies on a patch in the Harbor fork. Publishing
 a task selects files by the pinned Harbor publisher's rules, held in `ge-cli-core`
 without importing Harbor; the monorepo-only `se registry` commands use Harbor.
 `se` depends on `ge-cli-core`, Typer and HTTPX, not on `ge-core`.
@@ -17,7 +17,7 @@ without importing Harbor; the monorepo-only `se registry` commands use Harbor.
 | Command | What it does | What it shells out to |
 | --- | --- | --- |
 | `se task init <org/name>` or `se task init <name> --org <org>` | Write the shared pinned Harbor-native scaffold used by API authoring | — |
-| `se task validate [dir]` | The §3.4 validity gate — five checks, non-zero exit on failure | `harbor run -a nop`, `harbor run -a oracle`, `harbor check` |
+| `se task validate [dir]` | The validity gate — five checks, non-zero exit on failure | `harbor run -a nop`, `harbor run -a oracle`, `harbor check` |
 | `se task ls` | List visible, benchmark, or owned tasks (`--scope`, `--query`, `--limit`, `--offset`, `--json`) | — |
 | `se task pull <ref> [dir]` | Download a visible task version by `org/name` or UUID (`--version N`) | — |
 | `se task fork <ref> [dir]` | Create a private fork of a runnable task version and check it out (`--version N`) | — |
@@ -120,7 +120,7 @@ preview; `--json` prints each event as one JSON object per line.
 
 ## The validity gate
 
-`se task validate` enforces SPEC §3.4:
+`se task validate` runs five checks:
 
 1. **`nop` scores 0.0** — a task passable by doing nothing grades nothing.
 2. **`solution/solve.sh` scores 1.0** — the rubric is satisfiable.
@@ -180,7 +180,7 @@ These scaffold choices are easy to miss when adapting the generated task:
    right key and it is not: harbor then treats the image as owning `/tests` and
    skips uploading the task's own `tests/`, so grading dies with
    `/tests/test.sh: No such file or directory`. Harbor builds a separate
-   verifier from `tests/` as the build context (SPEC §5.3), so the image is
+   verifier from `tests/` as the build context, so the image is
    selected by `tests/Dockerfile`.
 
 2. **It does not default to `network_mode = "no-network"`.** Harbor probes the
@@ -198,9 +198,9 @@ These scaffold choices are easy to miss when adapting the generated task:
    artifacts = [{ source = "/app/output.csv" }]
    ```
 
-   A separate verifier sees only copied artifacts, never live container state
-   (SPEC §5.2a/D9). If the list is empty or omits a required output, the verifier
-   grades an empty or incomplete workspace. `se task validate` fails a
+   A separate verifier sees only copied artifacts, never live container state.
+   If the list is empty or omits a required output, the verifier grades an
+   empty or incomplete workspace. `se task validate` fails a
    separate-verifier task that declares no artifacts.
 
 ## Install

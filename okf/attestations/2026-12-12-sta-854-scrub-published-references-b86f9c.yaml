@@ -1,0 +1,21 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-854"
+  at: "2026-12-12T23:30:13.741227Z"
+  kind: reread
+  status: pass
+  method: "Read the effort and model routing passages against the model_shapes and model_providers diff; only source comments changed, and the remaining note bodies were not re-read."
+  details: "Removed internal references from comments without changing routing or effort values."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "codex/sta-854"
+  at: "2026-12-12T23:30:13.741227Z"
+  kind: reread
+  status: pass
+  method: "Read the effort and model routing passages against the model_shapes and model_providers diff; only source comments changed, and the remaining note bodies were not re-read."
+  details: "Removed internal references from comments without changing routing or effort values."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-854"
+  at: "2026-12-12T23:30:13.741227Z"
+  kind: reread
+  status: pass
+  method: "Read the effort and model routing passages against the model_shapes and model_providers diff; only source comments changed, and the remaining note bodies were not re-read."
+  details: "Removed internal references from comments without changing routing or effort values."

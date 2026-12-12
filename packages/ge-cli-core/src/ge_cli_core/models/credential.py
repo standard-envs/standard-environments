@@ -18,7 +18,7 @@ class CredentialProvider(StrEnum):
     #: Existing Google subscription rows keep their original meaning.
     ANTIGRAVITY = "antigravity"
     #: xAI's `grok` CLI signed in with `grok login`: a session file that grok-build
-    #: reads from `~/.grok/auth.json`, refreshed by the platform alone (ADR-0008).
+    #: reads from `~/.grok/auth.json`, refreshed by the platform alone.
     XAI = "xai"
     #: Cursor's CLI. An API key is `CURSOR_API_KEY`; a browser login is the JSON
     #: `agent login` writes, seeded at `~/.config/cursor/auth.json` on Linux.
@@ -92,7 +92,7 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         "GROK_AUTH_JSON_PATH",
         "XAI_API_KEY",
         # cursor-cli: the key Harbor already forwards, and the login file it
-        # seeds from CURSOR_AUTH_JSON_PATH (harbor-patches cursor auth file).
+        # seeds from CURSOR_AUTH_JSON_PATH.
         "CURSOR_API_KEY",
         "CURSOR_AUTH_JSON",
         "CURSOR_AUTH_JSON_PATH",

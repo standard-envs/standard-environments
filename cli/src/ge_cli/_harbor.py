@@ -1,14 +1,4 @@
-"""The boundary between `se` and `harbor`.
-
-Every harbor interaction goes through this module as a subprocess. That is the
-whole architectural commitment of the CLI (SPEC 4): `se` adds the profile, the
-gate, and platform I/O, and shells out for everything else. Importing harbor
-would make `se` co-versioned with it and put us one refactor away from
-reimplementing the runner.
-
-Keeping it as a subprocess also means a contributor can drop to plain `harbor`
-at any point and lose nothing, which is the portability promise in SPEC 3.1.
-"""
+"""Run Harbor as a subprocess so tasks remain portable to plain Harbor."""
 
 from __future__ import annotations
 
@@ -525,12 +515,8 @@ def _trial_dir_for(artifact: Path, job_dir: Path) -> Path:
     return artifact.parent
 
 
-#: Re-exported, not defined here. The server-side gate (SPEC 3.4, ticket 010)
-#: asks the same two questions of the same reward map from `services/worker`,
-#: which cannot import this package -- and a second definition would let a task
-#: pass the gate on a laptop and fail it on the server with no way to say which
-#: answer was right. `NoMainScore` comes with it so callers keep catching an
-#: authoring defect rather than a bare ValueError.
+#: Re-export the shared score interpretation so local and server gates agree.
+#: `NoMainScore` identifies an authoring defect.
 __all__ = [
     "EmptyRewardFile",
     "InvalidRewardFile",

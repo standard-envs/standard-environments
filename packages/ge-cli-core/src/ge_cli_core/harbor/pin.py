@@ -1,42 +1,4 @@
-"""The pinned Harbor, read from where it is declared.
-
-Repo rule 1 pins Harbor exactly, and ticket 002 made that pin load-bearing: our
-`tasks.digest` is a hand reimplementation of Harbor's content-digest algorithm,
-so a Harbor that is not the pinned one can silently stop trials resolving to
-tasks. `se doctor` therefore has to be able to say *which* Harbor is on PATH and
-whether it is the one we conform to (ticket 011).
-
-The declaration lives in `packages/ge-core/pyproject.toml` as the `harbor`
-extra, and this reads it from the installed distribution's metadata rather than
-restating the number. Two copies of a version string is one copy too many: the
-day someone bumps the dependency, a hardcoded constant keeps asserting the old
-number and the drift check passes while drifting. `services/api/tests` already
-reads it straight from the pyproject for the same reason; this is the same fact
-reachable from an installed wheel, where the pyproject is not.
-
-**Two shapes, one invariant** (ticket 125). `harbor==0.21.0` was the only shape
-until the agy patches -- a rewritten `antigravity-cli` adapter and rewardkit's
-`agy` judge backend -- landed in a fork nobody has released. `harbor @
-git+<url>@<sha>` is what carries them. That widens rule 1 without bending it: a
-commit is a *stricter* pin than a version, because a release can be yanked and
-re-uploaded under the same number and a SHA cannot. What would bend it is a
-branch or a tag, which resolves to a different tree every time somebody pushes
-while still looking like a pin -- so those are refused by name.
-
-**Two questions, deliberately separate.** `harbor_pin()` answers "what did we
-declare", which for a git pin is a URL and a commit. `pinned_harbor_version()`
-answers "which Harbor version is this", which is still a version string even
-under a git pin -- it goes into every scaffolded task's `task.toml`, where a
-SHA would be the wrong kind of value. For a `==` pin the declaration answers
-both. For a git pin the commit is the declaration, and the version that commit
-builds is a property of the commit, which the installed distribution reports.
-The drift check follows the same split: version equality cannot detect a fork
-(whose `__version__` still reads `0.21.0`), so the git form is checked against
-PEP 610's `direct_url.json`, which records the commit uv actually resolved.
-
-An image installs a wheel instead, which PEP 610 records only by hash; the build
-manifest (`write_wheel_manifest`) maps that hash back to the commit it was built from.
-"""
+"""Read the declared Harbor pin and verify the installed version or commit."""
 
 from __future__ import annotations
 

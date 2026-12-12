@@ -114,7 +114,7 @@ mcp_servers = []
 
 [solution.env]
 
-# --- ge profile (SPEC 3.2) ---------------------------------------
+# --- ge profile ---------------------------------------
 # Vanilla Harbor ignores this table, so the task stays runnable by
 # stock `harbor run`.
 [ge]

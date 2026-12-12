@@ -6,30 +6,12 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 
-# Review finding shown invalid: the long docstrings and comments below moved verbatim
-# from ge_core/models/task.py (STA-793; `git diff --color-moved` shows them as moved),
-# and trimming them during the move would mix an edit into it.
+# Review finding shown invalid: the original move kept the docstrings and comments
+# verbatim to avoid mixing wording edits into the move.
 
 
 class GateRung(StrEnum):
-    """The two rungs of the validity gate, in the order they must run.
-
-    A ladder, not a pair. The rungs are not equivalent and the difference is
-    the whole reason the order matters:
-
-    * **nop is free.** A do-nothing agent writes no answer, so a well-authored
-      `tests/test.sh` short-circuits to a zero reward without ever calling a
-      judge. It can be run across an entire corpus for nothing.
-    * **oracle costs money.** `solution/solve.sh` writes the gold answer, so the
-      verifier grades for real and any task with a rubric invokes a judge.
-
-    The gate exists to establish that a task is *in order* before a real agent
-    is pointed at it (SPEC 3.4), and oracle **is** a real agent. A task where
-    doing nothing already scores is measuring something other than the work, so
-    running the reference solution against it answers no question -- it just
-    spends money confirming a task we have already disqualified. So a failed nop
-    ends the ladder, and `oracle` is only ever queued behind a clean `nop`.
-    """
+    """Validity gate rungs: run nop first and oracle only after nop passes."""
 
     NOP = "nop"
     ORACLE = "oracle"
@@ -65,39 +47,26 @@ RUNG_TARGETS: dict[GateRung, float] = {GateRung.NOP: 0.0, GateRung.ORACLE: 1.0}
 
 
 class GateError(StrEnum):
-    """Why the validity gate produced no trial result at all.
-
-    A taxonomy rather than free text because "how many tasks voided, and on
-    what" is a question the authoring loop has to answer continuously (SPEC
-    8.4b-i layer 2, 8.4d harness attribution). Free text answers it with a
-    `LIKE '%image%'` that is wrong the first time someone rewords a message,
-    and a void that cannot be counted cannot be excluded from metrics -- which
-    is exactly what SPEC 8.4d requires of a harness-attributable failure.
-
-    Every member below is a failure mode the spec already observed or named;
-    none is invented. The catch-all exists so an unrecognised failure is
-    recorded honestly rather than forced into the nearest wrong bucket, and
-    `gate_error_detail` carries the message the code cannot.
-    """
+    """Classify why a gate produced no result for reporting and metrics."""
 
     #: Harbor's `RewardFileNotFoundError`: the trial ran and wrote no reward
-    #: file. The canonical void, verified in the spike (SPEC 5.3a).
+    #: file. This is a void.
     REWARD_FILE_MISSING = "reward_file_missing"
-    #: The agent or verifier image could not be resolved or pulled (SPEC 8.4b).
+    #: The agent or verifier image could not be resolved or pulled.
     IMAGE_UNRESOLVABLE = "image_unresolvable"
-    #: The verifier itself crashed rather than scoring low (SPEC 8.4b).
+    #: The verifier itself crashed rather than scoring low.
     VERIFIER_FAILED = "verifier_failed"
     #: An expected artifact handoff between agent and verifier was absent
-    #: (SPEC 8.4b, the `environment_mode = "separate"` path).
+    #: in the `environment_mode = "separate"` path.
     ARTIFACT_MISSING = "artifact_missing"
     #: A judge API error -- auth, rate limit, overload -- voided the whole
-    #: trial, taking the programmatic dimensions with it (SPEC 5.3a).
+    #: trial, taking the programmatic dimensions with it.
     JUDGE_UNAVAILABLE = "judge_unavailable"
-    #: The trial exceeded its wall clock (SPEC 8.4d, harness-attributable).
+    #: The trial exceeded its wall clock.
     TIMEOUT = "timeout"
-    #: The container died mid-trial (SPEC 8.4d, harness-attributable).
+    #: The container died mid-trial.
     CONTAINER_CRASHED = "container_crashed"
-    #: Credentials failed at run time (SPEC 8.4d, harness-attributable).
+    #: Credentials failed at run time.
     CREDENTIALS_FAILED = "credentials_failed"
     #: Anything else the runner could not classify. Deliberately last: a code
     #: that means "unclassified" is honest, and forcing an unknown failure into
@@ -106,16 +75,7 @@ class GateError(StrEnum):
 
 
 class GateOutcome(StrEnum):
-    """What a recorded gate row *means*, named once for every caller.
-
-    SPEC 8.4b gives four meanings and R9 insists they stay distinct; a fifth,
-    `NOT_RUN`, is the state every row is in before the gate has ever executed,
-    and a sixth, `CHECKS_FAILED`, is the remainder (see `gate_outcome`).
-
-    The API, the CLI, and the web client all need this vocabulary. Deriving it
-    three times is how three surfaces end up disagreeing about whether a void
-    trial is a zero -- which is the confusion this whole ticket exists to end.
-    """
+    """Name the gate outcomes shared by the CLI, API and web client."""
 
     #: Positive evidence that the gate could not answer: an exception count
     #: above zero, or a harness-level failure that produced no trial at all.
@@ -132,16 +92,7 @@ class GateOutcome(StrEnum):
     PASSING = "passing"
 
 
-#: The order `gate_outcome` tests its branches. The ordering *is* the product
-#: decision, so it is written down once here rather than implied by the shape of
-#: an if-chain.
-#:
-#: `VOID` outranks everything, including `NOT_RUN`. A recorded exception is
-#: positive evidence that a trial happened and produced nothing; a NULL
-#: `checked_at` is only the absence of evidence, and absence must not outrank
-#: presence. It also outranks the two reward outcomes because a void trial wrote
-#: no reward file, so any reward value sitting beside it is stale or meaningless
-#: and must never be the headline (SPEC 5.3a, R9).
+#: Outcome precedence: a void outranks absence of evidence and stale rewards.
 GATE_OUTCOME_PRECEDENCE: tuple[GateOutcome, ...] = (
     GateOutcome.VOID,
     GateOutcome.NOT_RUN,
@@ -208,17 +159,8 @@ def gate_outcome(
     schema_valid: bool,
     quality_check_passed: bool,
 ) -> GateOutcome:
-    """Map a stored gate row to its SPEC 8.4b meaning.
-
-    One function, so the API, the CLI, and the web client cannot each invent a
-    slightly different reading of the same row. Precedence is
-    `GATE_OUTCOME_PRECEDENCE` and the reasoning lives there.
-
-    `PASSING` mirrors `gate_passed` rather than a friendlier four-check
-    variant. `quality_check_passed` is false on every row today, so `PASSING` is
-    currently unreachable -- that is a real gap in the pipeline, not something
-    to paper over by giving the read model a lower bar than the database.
-    """
+    """Map a stored gate row to the shared outcome in precedence order.
+    Passing uses the same checks as `gate_passed`."""
     if gate_error is not None or not gate_exceptions_clear(
         nop_exceptions, oracle_exceptions
     ):

@@ -122,7 +122,7 @@ GROK_MODEL_ID_PATTERN = r"^grok-[a-z0-9][a-z0-9.-]{0,60}$"
 #: A Cursor `agent models` id (2026-11-16): lowercase, dots and hyphens. No length cap:
 #: the listing that day was all lowercase, and a longer id must still be offered.
 CURSOR_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]*$"
-#: What grok-build's `--reasoning-effort` accepts (harbor-patches grok_build.py).
+#: What grok-build's `--reasoning-effort` accepts.
 GROK_EFFORT_VALUES = frozenset(
     {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 )
@@ -133,7 +133,7 @@ MUSE_CODE_EFFORT_VALUES = frozenset(
 #: What `claude --effort` accepts (2.1.322 `--help`), for the claude-code judge.
 CLAUDE_CODE_EFFORT_VALUES = frozenset({"low", "medium", "high", "xhigh", "max"})
 #: The variable carrying a routed (LiteLLM) judge's level, which RewardKit applies
-#: over the rubric's `reasoning_effort` (harbor-patches #84).
+#: over the rubric's `reasoning_effort`.
 MODEL_JUDGE_EFFORT_ENV = "REWARDKIT_JUDGE_EFFORT"
 #: LiteLLM's levels without `max`, which the pinned LiteLLM runs as `xhigh`.
 MODEL_JUDGE_EFFORT_VALUES = frozenset(

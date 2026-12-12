@@ -1,10 +1,4 @@
-"""`se` -- the Standard Environments CLI (also installed as `ge`).
-
-A thin wrapper over `harbor` (SPEC 4). It adds four things and delegates the
-rest: the ge profile, the validity gate, our grading entry point, and platform
-I/O. Anyone comfortable with `harbor` can use it directly for most of the loop;
-`se` exists so that the parts which are *ours* have one obvious front door.
-"""
+"""Wrap Harbor with task profiles, validation, grading and platform I/O."""
 
 from __future__ import annotations
 
@@ -486,14 +480,7 @@ def task_fork(
 
 
 def _render_gate(gate: LocalGate, *, skip_run: bool, skip_quality: bool) -> None:
-    """Print the gate's verdict in the four SPEC 8.4b outcomes.
-
-    The old rendering printed `PASS`/`FAIL` beside each rung, which collapsed
-    three unrelated defects into one red mark -- and rendered a *void* rung, one
-    that produced no trustworthy complete reward, as `run failed: ...`, which reads to
-    anyone scanning output as a score of zero. Each outcome now names the defect
-    (SPEC 8.4b, R9): what is wrong, not that something is.
-    """
+    """Print the gate verdict, distinguishing a void from a zero score."""
     typer.echo("\nReward bounds")
     if skip_run:
         typer.secho("  SKIP  nop and oracle runs (--skip-run)", fg=typer.colors.YELLOW)
@@ -549,12 +536,7 @@ def _rung_line(rung: RungResult) -> str:
 
 
 def _gate_quality(task_dir: Path, model: str) -> Finding:
-    """Delegate the LLM quality check to `harbor check`.
-
-    SPEC 3.4 called for porting terminal_bench_qc's 11 checks. Harbor already
-    ships that as `harbor check`, with a default rubric and a pluggable one, so
-    the port is a delegation.
-    """
+    """Delegate the LLM quality check to Harbor and its rubric."""
     with tempfile.TemporaryDirectory(prefix="ge-quality-") as raw_jobs_dir:
         jobs_dir = Path(raw_jobs_dir)
         job_name = "quality"

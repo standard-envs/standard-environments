@@ -544,7 +544,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 harbor_model_prefix=CredentialProvider.ANTHROPIC.value,
                 harness="claude-code",
                 admits=is_claude_judge_model,
-                #: The judge's `--effort` (harbor-patches #84); Anthropic's catalog
+                #: The judge's `--effort`; Anthropic's catalog
                 #: lists no levels, so the judge offers all of these, as codex does.
                 effort_env="CLAUDE_CODE_MODEL_EFFORT",
                 effort_values=CLAUDE_CODE_EFFORT_VALUES,
@@ -784,7 +784,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 catalog_credential_kinds=(CredentialKind.API_KEY,),
                 catalog_source=CatalogSource.LIVE_ENUMERATED,
                 # Review finding shown invalid: every provider's judge key reaches the
-                # verifier env (`local_runner.py` judge apply, ADR-0004); this row only
+                # verifier environment; this row only
                 # narrows what main admitted, and a trusted-judge rule for all
                 # providers is its own change.
                 surfaces=_RUN_AND_TASK_JUDGE,
