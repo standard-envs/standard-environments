@@ -195,6 +195,42 @@ drain plus its shutdown, so a step in flight can finish instead of being killed 
 default (2026-11-02). A stage cut anyway retries: `plugin_run_stage` has no attempt cap
 ([temporal-orchestration](../architectures/temporal-orchestration.md)).
 
+Once `healthy_within` passes and before reporting `healthy` (and before `docker image prune -af`),
+`ge-release.sh` runs one non-gating catalog publication step in the unique running `api` container
+of the selected `control_plane` image within one shared `HEALTH_TIMEOUT` budget (STA-470,
+[ADR-0027](../adrs/adr-0027-harness-catalog-through-zero.md)). When `HEALTH_TIMEOUT` is zero or
+otherwise not a positive integer, the step skips with a warning rather than running unbounded or
+failing deployment. Otherwise, a host-side process-group deadline (`timeout --signal=KILL
+"${HEALTH_TIMEOUT}s"`, omitting `--foreground` so any Docker plugin or child holding stdout/stderr is
+killed together) bounds both container selection (`docker ps -q` filtered by `status=running`,
+`label=com.docker.compose.project=ge`, `label=com.docker.compose.service=api`,
+`label=com.docker.compose.oneoff=False`, and `ancestor=<selected image>`) and `docker exec` by
+container ID — never bare `compose exec` or a guessed slot, creating no extra container, adding no
+privilege, and sharing the live `api` container's `/run/ge` tmpfs and `65532:65532` user. If zero or
+multiple running containers match, it warns and skips without invoking a wrong image. A shared
+integer-second expiry (`date +%s` + `HEALTH_TIMEOUT`, 1-second granularity) is passed into the target
+container's `sh -c`: zero or negative remaining time exits `124` before launching Python (preventing
+delayed stale writes), remaining time is capped at `HEALTH_TIMEOUT`, and `exec timeout --foreground
+--signal=KILL "${left}s" python -m ge_api.services.harness_catalog` bounds lock waits, stalled
+queries, and stuck worker threads under that same budget (no arbitrary new duration, second cleanup
+budget, polling, detached writers, or deployment gate; this bounds the publication step and cannot
+guarantee recovery of the entire watcher from a globally dead Docker daemon). Because updated API
+processes cannot publish at startup and arm no background retry, only this release step writes
+`harness_catalog` (while `healthy_within` itself checks running services and restart deltas, and
+`swap` warns if stopping an old container fails), and intentional rollbacks naturally publish the
+rolled-back image's catalog. Because `docker exec` writes to its client rather than Docker's `gcplogs`
+driver, its stdout/stderr reach `ge-release.service` (systemd journal / stderr) rather than `gcplogs`.
+With Zero enabled, it rewrites only rows whose digest moved and emits
+`harness catalog: <N> entries, <W> written, <R> removed` at `INFO` through
+`ge_core.process_logging.info_line` even under the API's `WARNING` root; on degraded Harbor discovery
+it warns and skips the table entirely, and on a database or runtime error its transaction rolls back
+and the CLI warns with the exception class only (and guards `dispose_engine()` the same way) while
+`ge-release.sh` still reports the release `healthy` (no gate or retry timer). If `SIGKILL` terminates
+the publisher after commit and before exit, the committed rows stand and the outcome is unknown to
+the watcher. On an older image carrying the prior startup writer without the CLI entrypoint,
+`python -m` exits 0 as a no-op while that image's own startup writer runs; on an image predating the
+module, the step logs its non-gating warning and still reports `healthy`.
+
 ## 1. Apply the VM
 
 `main_vm_enabled = true` is already set in `infra/control-plane/dev/dev.auto.tfvars`; run

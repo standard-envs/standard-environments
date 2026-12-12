@@ -1,4 +1,4 @@
-"""The harness catalog REST answers, and the rows Zero reads, written at API start."""
+"""The harness catalog REST answers, and the Zero rows written on release apply."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import json
 import logging
-from functools import partial
 from typing import Any, Literal
 
 import sqlalchemy as sa
@@ -14,16 +13,17 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.adapters.harbor_roster import discovery_degraded, native_agent_definitions
-from ge_api.db.background import retry_beside
+from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_api.db.tables import HarnessCatalogRow
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.harness_sources import item_location
+from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.agent_catalog import AgentCatalog, AgentCatalogItem
+from ge_core.process_logging import configure_process_logging, info_line
 
-logger = logging.getLogger(__name__)
+logger = info_line("ge_api.services.harness_catalog")
 
 _COLUMNS = ("position", "item", "original_unavailable", "adapter_unavailable", "digest")
-START_PASS = "harness catalog start pass"
 
 
 class HarnessCatalogItemRead(AgentCatalogItem):
@@ -67,8 +67,8 @@ def harness_catalog() -> HarnessCatalogRead:
 
 
 def _confirmed_catalog() -> HarnessCatalogRead | None:
-    """The catalog, or None while Harbor discovery is degraded: REST retries that
-    itself, and stored rows would keep the failure until the next start."""
+    """The catalog, or None while Harbor discovery is degraded so prior stored rows
+    stay intact instead of storing a failed discovery."""
     if discovery_degraded(native_agent_definitions()):
         return None
     return harness_catalog()
@@ -89,26 +89,25 @@ def catalog_row(position: int, item: HarnessCatalogItemRead) -> dict[str, Any]:
     return {**row, "digest": hashlib.sha256(canonical.encode()).hexdigest()}
 
 
-# Review finding (the last start wins, older code included) stands as designed: ADR-0027
-# records that a rollback's, or any older code's, start restores the catalog that code
-# builds until a newer start.
-async def publish_harness_catalog(sessions: async_sessionmaker[AsyncSession]) -> None:
-    """At start, rewrite the rows whose digest moved and drop entries no longer built;
-    an unchanged catalog writes nothing, so Zero sees no change."""
+async def publish_harness_catalog(sessions: async_sessionmaker[AsyncSession]) -> bool:
+    """Rewrite rows whose digest moved and drop removed entries; an unchanged catalog
+    writes nothing, and degraded discovery warns while keeping prior rows."""
+    # Review finding (r4885686014, concurrent roster discovery race) does not hold:
+    # `_HARBOR_IMPORT_LOCK` serializes discovery in-process, publication runs as one
+    # release step, and degraded discovery leaves prior stored rows intact.
     catalog = await asyncio.to_thread(_confirmed_catalog)
+    if catalog is None:
+        # Review finding (delete rows on degraded discovery for REST fallback) does not
+        # apply: STA-470 Option A / ADR-0027 explicitly keep last good rows on failure
+        # or degraded discovery instead of deleting stored rows.
+        logger.warning(
+            "harness catalog: Harbor discovery degraded; leaving previous catalog"
+        )
+        return False
+    rows = [catalog_row(n, item) for n, item in enumerate(catalog.items)]
     async with sessions() as session, session.begin():
-        # Two starts at once write in turn; plain reads, Zero's copy included, go on.
+        # Concurrent runs write in turn; plain reads, Zero's copy included, go on.
         await session.execute(sa.text("LOCK TABLE harness_catalog IN EXCLUSIVE MODE"))
-        if catalog is None:
-            # With no rows the pages read REST until a confirmed discovery's start.
-            # Review finding (an empty table shows an empty catalog) does not hold:
-            # the Zero read sets no `emptyIsAnswer`, so `useZeroRows` answers no rows
-            # or a revocation, and `useAgentCatalog` asks REST for either
-            # (`zero-reads.test.tsx`, `agent-catalog-hooks.test.tsx`).
-            await session.execute(sa.delete(HarnessCatalogRow))
-            logger.warning("harness catalog: Harbor discovery degraded, rows removed")
-            return
-        rows = [catalog_row(n, item) for n, item in enumerate(catalog.items)]
         stored = dict(
             (
                 await session.execute(
@@ -138,14 +137,41 @@ async def publish_harness_catalog(sessions: async_sessionmaker[AsyncSession]) ->
         len(changed),
         len(gone),
     )
+    return True
 
 
-async def start_harness_catalog(sessions: async_sessionmaker[AsyncSession]) -> None:
-    """Publish the catalog at start; no later path writes it, so a failure is logged and
-    the start-pass retry publishes again on a doubling wait until one succeeds."""
+async def publish_from_settings(settings: ApiSettings | None = None) -> int:
+    """Run one release publication from *settings*; returns 0 when published or skipped
+    with Zero off, and 1 when degraded or failed (keeping prior rows)."""
     try:
-        await publish_harness_catalog(sessions)
-    except Exception as exc:  # noqa: BLE001 -- the stored rows stay until the retry
+        resolved = settings or get_api_settings()
+    except Exception as exc:  # noqa: BLE001 -- avoid leaking raw env values in logs
+        logger.warning("harness catalog failed: %s", type(exc).__name__)
+        return 1
+    if not resolved.zero_enabled:
+        logger.info("harness catalog: skipped (zero disabled)")
+        return 0
+    try:
+        published = await publish_harness_catalog(get_sessionmaker(resolved))
+    except Exception as exc:  # noqa: BLE001 -- non-gating release step keeps prior rows
         # A database error repeats its bound values, so only its class is logged.
         logger.warning("harness catalog failed: %s", type(exc).__name__)
-        retry_beside(partial(publish_harness_catalog, sessions), START_PASS, START_PASS)
+        return 1
+    finally:
+        try:
+            await dispose_engine()
+        except Exception as exc:  # noqa: BLE001 -- keep publish result and class-only log
+            logger.warning(
+                "harness catalog engine close failed: %s", type(exc).__name__
+            )
+    return 0 if published else 1
+
+
+def main() -> int:
+    """Publish the installed harness catalog once under the API's WARNING log level."""
+    configure_process_logging(logging.WARNING)
+    return asyncio.run(publish_from_settings())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

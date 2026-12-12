@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
+import sys
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,7 +38,48 @@ SERVICES = "api worker identity-sync web"
 # `ps -q <service>` names its running container `<service>-old`; `ps -aq` adds the
 # `<service>-new` a scale-up started.
 FAKE_DOCKER = """#!/usr/bin/env bash
+stall_child() {
+  python3 -c 'import os,sys,threading
+print(f"CHILD_PID={os.getpid()}", file=sys.stderr, flush=True)
+threading.Event().wait(30)' &
+  wait
+}
 case " $* " in
+  " ps -q --filter "*)
+    [[ -n "${FAKE_DOCKER_PS_STALL:-}" ]] && stall_child
+    [[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]] || exit 1
+    f_status="" f_proj="" f_svc="" f_oneoff="" f_anc=""
+    for arg in "$@"; do
+      case "$arg" in
+        status=*) f_status="${arg#status=}" ;;
+        label=com.docker.compose.project=*) f_proj="${arg#*=*=}" ;;
+        label=com.docker.compose.service=*) f_svc="${arg#*=*=}" ;;
+        label=com.docker.compose.oneoff=*) f_oneoff="${arg#*=*=}" ;;
+        ancestor=*) f_anc="${arg#ancestor=}" ;;
+      esac
+    done
+    if [[ -n "${FAKE_API_CONTAINERS+x}" ]]; then
+      entries="${FAKE_API_CONTAINERS}"
+    else
+      selected="$(sed -n 's/^GE_CONTROL_PLANE_IMAGE=//p' "${GE_ROOT}/deploy.env" \
+        2>/dev/null || true)"
+      entries="api-selected|running|ge|api|False|${selected}"
+    fi
+    for row in ${entries}; do
+      IFS='|' read -r id st proj svc oneoff img <<<"${row}"
+      [[ -z "$f_status" || "$st" == "$f_status" ]] || continue
+      [[ -z "$f_proj" || "$proj" == "$f_proj" ]] || continue
+      [[ -z "$f_svc" || "$svc" == "$f_svc" ]] || continue
+      [[ -z "$f_oneoff" || "$oneoff" == "$f_oneoff" ]] || continue
+      [[ -z "$f_anc" || "$img" == "$f_anc" ]] || continue
+      echo "$id"
+    done
+    exit 0 ;;
+  " exec "*)
+    echo "$*" >>"$FAKE_DOCKER_LOG"
+    [[ -n "${FAKE_DOCKER_EXEC_STALL:-}" ]] && stall_child
+    [[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]]
+    exit $? ;;
   *" config --services "*) printf '%s\\n' $FAKE_SERVICES; exit 0 ;;
   *" ps --services --status running "*)
     printf '%s\\n' ${FAKE_RUNNING-$FAKE_SERVICES}; exit 0 ;;
@@ -60,6 +104,46 @@ case " $* " in
 esac
 echo "$*" >>"$FAKE_DOCKER_LOG"
 [[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]]
+"""
+
+# Event-driven timeout shim (macOS + Linux): one-shot ITIMER_REAL/SIGALRM with
+# blocking proc.wait() (no waitpid polling), killing the process group without -f.
+FAKE_TIMEOUT = """import os, signal, subprocess, sys
+args = sys.argv[1:]
+foreground = False
+while args and args[0].startswith("-"):
+    flag = args.pop(0)
+    if flag in ("-f", "--foreground"):
+        foreground = True
+    elif flag in ("-s", "--signal"):
+        args.pop(0)
+    elif flag.startswith("--signal="):
+        pass
+dur_raw = args.pop(0)
+seconds = float(dur_raw[:-1] if dur_raw.endswith("s") else dur_raw)
+override = os.environ.get("FAKE_TIMEOUT_OVERRIDE_SECONDS")
+budget = float(override) if override else seconds
+log_path = os.environ.get("FAKE_TIMEOUT_LOG")
+if log_path:
+    cmd = args[0] if args else ""
+    with open(log_path, "a") as fh:
+        fh.write(f"foreground={foreground} dur={dur_raw} cmd={cmd}\\n")
+proc = subprocess.Popen(args, start_new_session=not foreground)
+def _expire(_signum, _frame):
+    raise TimeoutError()
+signal.signal(signal.SIGALRM, _expire)
+signal.setitimer(signal.ITIMER_REAL, budget)
+try:
+    rc = proc.wait()
+except TimeoutError:
+    if foreground:
+        proc.kill()
+    else:
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
+    raise SystemExit(137)
+signal.setitimer(signal.ITIMER_REAL, 0)
+raise SystemExit(rc)
 """
 
 # `ss -Hltn "sport = :<port>"` for a GE_SWAPS port: the old container's listener, plus
@@ -215,6 +299,8 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
     (bin_dir / "docker").chmod(0o755)
     (bin_dir / "ss").write_text(FAKE_SS)
     (bin_dir / "ss").chmod(0o755)
+    (bin_dir / "timeout").write_text(f"#!{sys.executable}\n{FAKE_TIMEOUT}")
+    (bin_dir / "timeout").chmod(0o755)
     sleep_env = tmp_path / "sleep-env.sh"
     sleep_env.write_text("sleep() { SECONDS=$((SECONDS + 2)); }\n")
     root = tmp_path / "opt-ge"
@@ -233,11 +319,13 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "GE_PLUGIN_RUN_REGION=us-east1\n"
     )
     docker_log = tmp_path / "docker.log"
+    timeout_log = tmp_path / "timeout.log"
     env = {
         **os.environ,
         "BASH_ENV": str(sleep_env),
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_DOCKER_LOG": str(docker_log),
+        "FAKE_TIMEOUT_LOG": str(timeout_log),
         "GE_METADATA_URL": f"{base}/computeMetadata/v1",
         "GE_STORAGE_URL": base,
         "GE_RELEASE_POLL_SECONDS": "0.2",
@@ -279,6 +367,27 @@ def _swapped(root: Path, *services: str) -> list[str]:
     return calls
 
 
+_IN_CONTAINER_CMD = (
+    'left=$(($1 - $(date +%s))); [ "$left" -gt 0 ] || exit 124; '
+    '[ "$left" -le "$2" ] || left="$2"; '
+    'exec timeout --foreground --signal=KILL "${left}s" '
+    "python -m ge_api.services.harness_catalog"
+)
+
+
+def _normalize_catalog_exec(calls: list[str]) -> list[str]:
+    """Replace the dynamic unix-epoch deadline in `docker exec` catalog calls."""
+    pattern = re.compile(
+        r"^(exec \S+ sh -c " + re.escape(_IN_CONTAINER_CMD) + r" sh )(\d+)( \d+)$"
+    )
+    return [pattern.sub(r"\1<DEADLINE>\3", call) for call in calls]
+
+
+def _catalog_publish(target: str = "api-selected", timeout: str = "1") -> str:
+    """The normalized `docker exec` call targeting the selected API container ID."""
+    return f"exec {target} sh -c {_IN_CONTAINER_CMD} sh <DEADLINE> {timeout}"
+
+
 def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
     watcher: Watcher,
 ) -> None:
@@ -301,13 +410,16 @@ def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
     }
     assert (watcher.root / "deploy.env").stat().st_mode & 0o777 == 0o600
     assert (watcher.root / "compose.yaml").read_text() == "name: ge\n"
-    assert watcher.docker_calls() == [
+    assert _normalize_catalog_exec(watcher.docker_calls()) == [
         _compose(watcher.root, "pull"),
         *_swapped(watcher.root, "api", "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        _catalog_publish(),
         "image prune -af",
     ]
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    timeout_lines = Path(watcher.env["FAKE_TIMEOUT_LOG"]).read_text().splitlines()
+    assert timeout_lines == ["foreground=False dur=1s cmd=bash"]
 
 
 @pytest.mark.parametrize(
@@ -709,10 +821,11 @@ def test_the_loop_applies_a_release_once_while_it_is_unchanged(
     )
     assert done.returncode == 0, done.stderr
 
-    assert watcher.docker_calls() == [
+    assert _normalize_catalog_exec(watcher.docker_calls()) == [
         _compose(watcher.root, "pull"),
         *_swapped(watcher.root, "api", "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        _catalog_publish(),
         "image prune -af",
     ]
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
@@ -754,12 +867,13 @@ def test_a_new_api_that_never_listens_is_removed_and_recreated_as_before(
     done = watcher.once()
 
     scale = ("up", "-d", "--no-deps", "--no-recreate", "--scale", "api=2", "api")
-    assert watcher.docker_calls() == [
+    assert _normalize_catalog_exec(watcher.docker_calls()) == [
         _compose(watcher.root, "pull"),
         _compose(watcher.root, *scale),
         "rm -f api-new",
         *_swapped(watcher.root, "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        _catalog_publish(),
         "image prune -af",
     ]
     assert "the new api did not listen on :18001" in done.stderr
@@ -800,3 +914,307 @@ def test_two_running_containers_skip_the_swap(watcher: Watcher) -> None:
     assert not any("--scale api=2" in call for call in calls)
     assert not any(call.startswith(("stop api", "rm api")) for call in calls)
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+def test_a_failed_catalog_publish_warns_without_failing_deployment(
+    watcher: Watcher,
+) -> None:
+    """Catalog publication is non-gating: a failure warns and still reports healthy."""
+    watcher.env["FAKE_DOCKER_FAIL"] = "ge_api.services.harness_catalog"
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert (
+        "harness catalog update failed; keeping last committed catalog" in done.stderr
+    )
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert _catalog_publish() in _normalize_catalog_exec(watcher.docker_calls())
+    assert watcher.docker_calls().count("image prune -af") == 1
+
+
+def test_catalog_publish_runs_after_health_and_before_reporting_healthy(
+    watcher: Watcher,
+) -> None:
+    """Publication waits for a healthy release and finishes before reporting healthy."""
+    bin_dir = Path(watcher.env["PATH"].split(":")[0])
+    (bin_dir / "docker").write_text(
+        FAKE_DOCKER.replace(
+            'echo "$*" >>"$FAKE_DOCKER_LOG"\n',
+            'echo "$*" >>"$FAKE_DOCKER_LOG"\n'
+            '[[ " $* " == *" ge_api.services.harness_catalog "* ]] '
+            '&& echo "catalog-published-marker"\n',
+        )
+    )
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    lines = done.stdout.splitlines()
+    assert lines.index("catalog-published-marker") < lines.index(
+        f"ge-release: {RELEASE['commit']} healthy"
+    )
+
+
+def test_unhealthy_release_skips_catalog_publish(watcher: Watcher) -> None:
+    """A release that fails health checks never publishes its catalog."""
+    watcher.state.status["api"] = "degraded"
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} failed:api"]
+    assert not any("harness_catalog" in call for call in watcher.docker_calls())
+
+
+def test_an_intentional_rollback_publishes_the_selected_rollback_image(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    """Rolling back publishes the catalog from the rolled-back control-plane image."""
+    images_seen = tmp_path / "catalog-images.log"
+    bin_dir = Path(watcher.env["PATH"].split(":")[0])
+    (bin_dir / "docker").write_text(
+        FAKE_DOCKER.replace(
+            'echo "$*" >>"$FAKE_DOCKER_LOG"\n',
+            'echo "$*" >>"$FAKE_DOCKER_LOG"\n'
+            'if [[ " $* " == *" ge_api.services.harness_catalog "* ]]; then\n'
+            f'  grep ^GE_CONTROL_PLANE_IMAGE= "{watcher.root}/deploy.env" '
+            f'>>"{images_seen}"\n'
+            "fi\n",
+        )
+    )
+    old = {
+        **RELEASE,
+        "commit": "1111111",
+        "control_plane": f"{REGISTRY}/control-plane@{OLD_DIGEST}",
+        "web": f"{REGISTRY}/web@{OLD_DIGEST}",
+    }
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    watcher.state.release = json.dumps(old)
+    watcher.once()
+
+    assert images_seen.read_text().splitlines() == [
+        f"GE_CONTROL_PLANE_IMAGE={RELEASE['control_plane']}",
+        f"GE_CONTROL_PLANE_IMAGE={old['control_plane']}",
+    ]
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy", "1111111 healthy"]
+
+
+def test_a_later_release_applies_normally_after_a_failed_catalog_publish(
+    watcher: Watcher,
+) -> None:
+    """A timed-out or failed catalog step warns, reports healthy, prunes, and does
+    not block a subsequent release generation."""
+    watcher.env["FAKE_DOCKER_FAIL"] = "ge_api.services.harness_catalog"
+    watcher.state.release = json.dumps(RELEASE)
+    first = watcher.once()
+    assert (
+        "harness catalog update failed; keeping last committed catalog" in first.stderr
+    )
+    prunes_after_first = watcher.docker_calls().count("image prune -af")
+    assert prunes_after_first == 1
+
+    del watcher.env["FAKE_DOCKER_FAIL"]
+    next_release = {**RELEASE, "commit": "2222222"}
+    watcher.state.release = json.dumps(next_release)
+    second = watcher.once()
+
+    assert "harness catalog update failed" not in second.stderr
+    assert watcher.docker_calls().count("image prune -af") == prunes_after_first + 1
+    assert watcher.state.reports == [
+        f"{RELEASE['commit']} healthy",
+        "2222222 healthy",
+    ]
+
+
+@pytest.mark.parametrize("bad_timeout", ["0", "-5"])
+def test_non_positive_health_timeout_skips_catalog_publish_with_warning(
+    watcher: Watcher, bad_timeout: str
+) -> None:
+    """A zero or non-positive HEALTH_TIMEOUT would disable timeout; skip with a
+    warning without failing deployment or launching an unbounded publisher."""
+    watcher.env["GE_HEALTH_TIMEOUT_SECONDS"] = bad_timeout
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert (
+        f"skipping harness catalog update: HEALTH_TIMEOUT ({bad_timeout})"
+        in done.stderr
+    )
+    assert not any("harness_catalog" in call for call in watcher.docker_calls())
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert watcher.docker_calls().count("image prune -af") == 1
+
+
+def test_two_slot_overlap_targets_only_selected_image_container(
+    watcher: Watcher,
+) -> None:
+    """When swap leaves an older api container alongside the new one, exec targets
+    only the container ID running the selected control_plane image."""
+    old_image = f"{REGISTRY}/control-plane@{OLD_DIGEST}"
+    watcher.env["FAKE_API_CONTAINERS"] = " ".join(
+        [
+            f"api-old|running|ge|api|False|{old_image}",
+            f"api-new|running|ge|api|False|{RELEASE['control_plane']}",
+        ]
+    )
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert "no unique running api container" not in done.stderr
+    calls = _normalize_catalog_exec(watcher.docker_calls())
+    assert _catalog_publish(target="api-new") in calls
+    assert not any("api-old sh -c" in call for call in calls)
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+def test_container_selection_enforces_status_project_service_oneoff_and_ancestor(
+    watcher: Watcher,
+) -> None:
+    """Selection excludes exited, other-project, non-api, oneoff, and stale-image
+    containers, targeting only the one matching all five filters."""
+    img = RELEASE["control_plane"]
+    old_img = f"{REGISTRY}/control-plane@{OLD_DIGEST}"
+    watcher.env["FAKE_API_CONTAINERS"] = " ".join(
+        [
+            f"api-exited|exited|ge|api|False|{img}",
+            f"api-other-proj|running|other|api|False|{img}",
+            f"worker-same-img|running|ge|worker|False|{img}",
+            f"api-oneoff|running|ge|api|True|{img}",
+            f"api-stale|running|ge|api|False|{old_img}",
+            f"api-match|running|ge|api|False|{img}",
+        ]
+    )
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert "no unique running api container" not in done.stderr
+    calls = _normalize_catalog_exec(watcher.docker_calls())
+    assert _catalog_publish(target="api-match") in calls
+    for rejected in (
+        "api-exited",
+        "api-other-proj",
+        "worker-same-img",
+        "api-oneoff",
+        "api-stale",
+    ):
+        assert not any(f"exec {rejected} " in call for call in calls)
+
+
+@pytest.mark.parametrize(
+    "containers",
+    [
+        f"api-old|running|ge|api|False|{REGISTRY}/control-plane@{OLD_DIGEST}",
+        " ".join(
+            [
+                f"api-1|running|ge|api|False|{RELEASE['control_plane']}",
+                f"api-2|running|ge|api|False|{RELEASE['control_plane']}",
+            ]
+        ),
+        f"api-oneoff|running|ge|api|True|{RELEASE['control_plane']}",
+        f"worker-only|running|ge|worker|False|{RELEASE['control_plane']}",
+        f"other-proj|running|other|api|False|{RELEASE['control_plane']}",
+        "",
+    ],
+)
+def test_missing_stale_or_ambiguous_api_containers_skip_exec_with_warning(
+    watcher: Watcher, containers: str
+) -> None:
+    """With zero or multiple matching running api containers, warn and skip without
+    guessing a slot or invoking a wrong image."""
+    watcher.env["FAKE_API_CONTAINERS"] = containers
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert "no unique running api container for selected image" in done.stderr
+    assert not any(call.startswith("exec ") for call in watcher.docker_calls())
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert watcher.docker_calls().count("image prune -af") == 1
+
+
+@pytest.mark.parametrize(
+    "stall_env", ["FAKE_DOCKER_PS_STALL", "FAKE_DOCKER_EXEC_STALL"]
+)
+def test_host_timeout_kills_process_group_and_child_holding_stderr(
+    watcher: Watcher, stall_env: str
+) -> None:
+    """Host timeout runs without --foreground so a stalled selection or exec plus
+    any spawned child inheriting stderr are killed together within HEALTH_TIMEOUT."""
+    watcher.env[stall_env] = "1"
+    watcher.env["FAKE_TIMEOUT_OVERRIDE_SECONDS"] = "0.25"
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert (
+        "harness catalog update failed; keeping last committed catalog" in done.stderr
+    )
+    match = re.search(r"CHILD_PID=(\d+)", done.stderr)
+    assert match, f"expected child pid marker in stderr: {done.stderr!r}"
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(match.group(1)), 0)
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert watcher.docker_calls().count("image prune -af") == 1
+    timeout_lines = Path(watcher.env["FAKE_TIMEOUT_LOG"]).read_text().splitlines()
+    assert timeout_lines == ["foreground=False dur=1s cmd=bash"]
+
+
+@pytest.mark.parametrize("offset", [0, -5])
+def test_in_container_shared_expiry_exits_124_without_launching_python_when_expired(
+    tmp_path: Path, offset: int
+) -> None:
+    """Zero or negative remaining time exits 124 before python ever launches."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    marker = tmp_path / "python-ran"
+    (bin_dir / "python").write_text(f"#!/bin/sh\ntouch {marker}\n")
+    (bin_dir / "python").chmod(0o755)
+    deadline = int(time.time()) + offset
+
+    done = subprocess.run(
+        ["sh", "-c", _IN_CONTAINER_CMD, "sh", str(deadline), "120"],
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+
+    assert done.returncode == 124
+    assert not marker.exists()
+
+
+def test_in_container_shared_expiry_caps_remaining_to_budget_on_clock_step(
+    tmp_path: Path,
+) -> None:
+    """If wall clock steps backward, remaining seconds are capped at HEALTH_TIMEOUT."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    logged = tmp_path / "timeout-args"
+    (bin_dir / "timeout").write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {logged}\n")
+    (bin_dir / "timeout").chmod(0o755)
+    far_future = int(time.time()) + 9999
+
+    done = subprocess.run(
+        ["sh", "-c", _IN_CONTAINER_CMD, "sh", str(far_future), "15"],
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+
+    assert done.returncode == 0
+    assert logged.read_text().splitlines() == [
+        "--foreground",
+        "--signal=KILL",
+        "15s",
+        "python",
+        "-m",
+        "ge_api.services.harness_catalog",
+    ]

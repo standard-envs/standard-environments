@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0027-harness-catalog-through-zero.md"
+  by: "agent9/sta-470-release-catalog-writer"
+  at: "2026-12-12T04:53:30.747675Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited sections after host-bounded docker exec edits (adr-0027 lines 51-126, harness-library.md lines 57-63, main-vm.md lines 196-245; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (ge-release.sh lines 175-215, harness_catalog.py lines 90-177, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
+  details: "STA-470 Option A + r4896857048 host-bounded docker exec by selected running API container ID: host process-group timeout (no --foreground) + shared integer-second expiry into container sh -c with --foreground timeout on python, no extra container, stdout/stderr via ge-release.service rather than gcplogs, shared /run/ge tmpfs."
+- note: "okf/architectures/harness-library.md"
+  by: "agent9/sta-470-release-catalog-writer"
+  at: "2026-12-12T04:53:30.747675Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited sections after host-bounded docker exec edits (adr-0027 lines 51-126, harness-library.md lines 57-63, main-vm.md lines 196-245; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (ge-release.sh lines 175-215, harness_catalog.py lines 90-177, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
+  details: "STA-470 Option A + r4896857048 host-bounded docker exec by selected running API container ID: host process-group timeout (no --foreground) + shared integer-second expiry into container sh -c with --foreground timeout on python, no extra container, stdout/stderr via ge-release.service rather than gcplogs, shared /run/ge tmpfs."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-470-release-catalog-writer"
+  at: "2026-12-12T04:53:30.747675Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited sections after host-bounded docker exec edits (adr-0027 lines 51-126, harness-library.md lines 57-63, main-vm.md lines 196-245; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (ge-release.sh lines 175-215, harness_catalog.py lines 90-177, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
+  details: "STA-470 Option A + r4896857048 host-bounded docker exec by selected running API container ID: host process-group timeout (no --foreground) + shared integer-second expiry into container sh -c with --foreground timeout on python, no extra container, stdout/stderr via ge-release.service rather than gcplogs, shared /run/ge tmpfs."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent9/sta-470-release-catalog-writer"
+  at: "2026-12-12T04:53:30.747675Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited sections after host-bounded docker exec edits (adr-0027 lines 51-126, harness-library.md lines 57-63, main-vm.md lines 196-245; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (ge-release.sh lines 175-215, harness_catalog.py lines 90-177, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
+  details: "STA-470 Option A + r4896857048 host-bounded docker exec by selected running API container ID: host process-group timeout (no --foreground) + shared integer-second expiry into container sh -c with --foreground timeout on python, no extra container, stdout/stderr via ge-release.service rather than gcplogs, shared /run/ge tmpfs."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "agent9/sta-470-release-catalog-writer"
+  at: "2026-12-12T04:53:30.747675Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited sections after host-bounded docker exec edits (adr-0027 lines 51-126, harness-library.md lines 57-63, main-vm.md lines 196-245; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (ge-release.sh lines 175-215, harness_catalog.py lines 90-177, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
+  details: "STA-470 Option A + r4896857048 host-bounded docker exec by selected running API container ID: host process-group timeout (no --foreground) + shared integer-second expiry into container sh -c with --foreground timeout on python, no extra container, stdout/stderr via ge-release.service rather than gcplogs, shared /run/ge tmpfs."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-470-release-catalog-writer"
+  at: "2026-12-12T04:53:32.889116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
+  details: "STA-470 Option A + host-bounded docker exec: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-470-release-catalog-writer"
+  at: "2026-12-12T04:53:32.889116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
+  details: "STA-470 Option A + host-bounded docker exec: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent9/sta-470-release-catalog-writer"
+  at: "2026-12-12T04:53:32.889116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
+  details: "STA-470 Option A + host-bounded docker exec: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-470-release-catalog-writer"
+  at: "2026-12-12T04:53:32.889116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
+  details: "STA-470 Option A + host-bounded docker exec: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-470-release-catalog-writer"
+  at: "2026-12-12T04:53:32.889116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
+  details: "STA-470 Option A + host-bounded docker exec: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."

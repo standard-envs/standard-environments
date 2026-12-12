@@ -178,6 +178,29 @@ apply() {
   local failed_service="" baseline settled crashed
   baseline="$(restarts)" || baseline=""
   if healthy_within; then
+    # Publish once in the selected running API container within one shared HEALTH_TIMEOUT deadline.
+    if [[ "${HEALTH_TIMEOUT}" =~ ^[1-9][0-9]*$ ]]; then
+      local publish_deadline in_container
+      publish_deadline=$(($(date +%s) + HEALTH_TIMEOUT))
+      in_container='left=$(($1 - $(date +%s))); [ "$left" -gt 0 ] || exit 124; [ "$left" -le "$2" ] || left="$2"; exec timeout --foreground --signal=KILL "${left}s" python -m ge_api.services.harness_catalog'
+      timeout --signal=KILL "${HEALTH_TIMEOUT}s" bash -euo pipefail -c '
+        image="$1" deadline="$2" budget="$3" cmd="$4"
+        targets="$(docker ps -q \
+          --filter "status=running" \
+          --filter "label=com.docker.compose.project=ge" \
+          --filter "label=com.docker.compose.service=api" \
+          --filter "label=com.docker.compose.oneoff=False" \
+          --filter "ancestor=${image}")"
+        if [[ -z "${targets}" || "$(printf "%s\n" "${targets}" | wc -l)" -ne 1 ]]; then
+          echo "ge-release: no unique running api container for selected image; keeping last committed catalog" >&2
+          exit 0
+        fi
+        exec docker exec "${targets}" sh -c "${cmd}" sh "${deadline}" "${budget}"
+      ' bash "${refs[0]}" "${publish_deadline}" "${HEALTH_TIMEOUT}" "${in_container}" \
+        || echo "ge-release: harness catalog update failed; keeping last committed catalog" >&2
+    else
+      echo "ge-release: skipping harness catalog update: HEALTH_TIMEOUT (${HEALTH_TIMEOUT}) must be a positive integer" >&2
+    fi
     report "${commit} healthy"
     # Old digests are never run again here; a rollback pulls by digest.
     docker image prune -af >/dev/null || echo "ge-release: image prune failed" >&2
