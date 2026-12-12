@@ -17,3 +17,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched okf/architectures/docs-authoring.md with rg for judging, board_judging, Grader agreement, reference_agreement, and analyze.json (0 matches); docs_seed/analyze.json text update does not change docs authoring architecture. Rest of note not read."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "agent9/sta-111-judge-auc"
+  at: "2026-12-12T04:22:30.258810Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0034 lines 1-197 in full, specifically 'Judge metrics: option B' (lines 77-122) and 'Delivery and access' (lines 164-174), and verified our per-viewer analyze_judging.board_judging implementation and Agreement with a reference judge UI card satisfy every contract requirement (SciPy Mann-Whitney U with half-credit ties, PASS_LINE=0.5, comparable run pairing, exclusions, per-viewer authorization)."
+  details: "Implemented ADR-0034 option B judge agreement metrics in analyze_judging.py and Analyze board UI."
