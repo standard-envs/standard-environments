@@ -36,8 +36,8 @@ def _declared(
 
 
 def test_migration_builds_the_declared_indexes_concurrently_without_dml() -> None:
-    """Upgrade rebuilds an invalid index and creates both concurrently inside the
-    autocommit block, as the models declare them; downgrade drops both."""
+    """Upgrade drops an invalid index and creates both concurrently in autocommit, as
+    the models declare them; downgrade drops both from their tables if they exist."""
     module = run_path(str(_MIGRATION))
     events: list[tuple[str, Any]] = []
     in_autocommit = False
@@ -59,9 +59,16 @@ def test_migration_builds_the_declared_indexes_concurrently_without_dml() -> Non
         return SimpleNamespace(scalar=lambda: False if invalid else None)
 
     def drop_index(name: str, **kwargs: Any) -> None:
-        """Record a drop; a concurrent one must run in autocommit."""
-        assert in_autocommit or not kwargs.get("postgresql_concurrently")
-        events.append(("drop", name))
+        """Record a drop's table, whether it is concurrent and whether it tolerates a
+        missing index; a concurrent one must run in autocommit."""
+        concurrently = kwargs.get("postgresql_concurrently") is True
+        assert in_autocommit or not concurrently
+        events.append(
+            (
+                "drop",
+                (name, kwargs["table_name"], concurrently, kwargs.get("if_exists")),
+            )
+        )
 
     def create_index(name: str, table: str, columns: list[str], **kwargs: Any) -> None:
         """Record a create, which must be concurrent, idempotent and in autocommit."""
@@ -93,8 +100,9 @@ def test_migration_builds_the_declared_indexes_concurrently_without_dml() -> Non
 
     module["upgrade"]()
 
+    reviews, usage = RunGroupTask.__tablename__, ComputeUsageAttempt.__tablename__
     assert events == [
-        ("drop", "ix_run_group_tasks_reviewed"),
+        ("drop", ("ix_run_group_tasks_reviewed", reviews, True, None)),
         ("create", _declared(RunGroupTask, "ix_run_group_tasks_reviewed")),
         (
             "create",
@@ -104,6 +112,6 @@ def test_migration_builds_the_declared_indexes_concurrently_without_dml() -> Non
     events.clear()
     module["downgrade"]()
     assert events == [
-        ("drop", "ix_compute_usage_attempts_kind_attempt"),
-        ("drop", "ix_run_group_tasks_reviewed"),
+        ("drop", ("ix_compute_usage_attempts_kind_attempt", usage, False, True)),
+        ("drop", ("ix_run_group_tasks_reviewed", reviews, False, True)),
     ]
