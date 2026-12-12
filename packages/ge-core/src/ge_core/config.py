@@ -9,6 +9,7 @@ from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+from uuid import UUID
 
 from pydantic import (
     BaseModel,
@@ -559,6 +560,8 @@ class GcpBatchSettings(BaseModel):
     #: Reserved for U14; parsed only in Phase A (R23).
     cancel_stuck_seconds: int = Field(default=3600, gt=0)
     runner_service_account: str | None = None
+    #: Infra's canary account map, keyed by the GE job UUID.
+    canary_runner_service_accounts: dict[UUID, str] = {}
     #: The in-VM runner image as a registry tag (resolved to its digest at
     #: every launch) or an explicit digest (principal ruling, 2026-09-03).
     runner_image: str | None = None

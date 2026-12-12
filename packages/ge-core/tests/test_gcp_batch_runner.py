@@ -46,6 +46,7 @@ from ge_core.gcp_batch.client import (
     BatchJobMissing,
     BatchJobRequest,
     BatchJobView,
+    GoogleBatchClient,
     GoogleSecretClient,
     ReservationHold,
 )
@@ -1958,6 +1959,109 @@ async def test_every_phase_of_a_trial_is_launched_for_its_submitter(
     assert _typed(handle).phase is BatchPhase.GRADER
     assert [request.user_id for request in h.batch.requests] == [USER, USER]
     assert [request.organization_id for request in h.batch.requests] == [ORG, ORG]
+
+
+async def test_canary_uses_the_same_account_for_its_secret_and_all_attempts(
+    tmp_path: Path,
+) -> None:
+    """A placement retry and the grader use the account from the stored handle."""
+    job_id = uuid4()
+    account = "canary@proj.iam.gserviceaccount.com"
+    h = Harness(
+        tmp_path, batch_settings(canary_runner_service_accounts={job_id: account})
+    )
+    h.batch.async_cancel = True
+    await h.launch(h.spec(job_id=job_id))
+    assert h.secrets.accessors[f"ge-job-{job_id}"] == account
+    assert h.batch.requests[0].service_account == account
+
+    h.settings.canary_runner_service_accounts.clear()
+    handle = RunHandle(job_id=job_id)
+    agent = h.job_name(job_id, BatchPhase.AGENT)
+    h.batch.set_state(agent, SCHEDULED, at=h.now)
+    h.now += timedelta(seconds=700)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(agent, CANCELLED)
+    handle = await h.runner.status(handle)
+    retry = _typed(handle).agent.job_name
+    assert retry is not None and retry.endswith("-agent-r1")
+
+    h.batch.set_state(retry, SUCCEEDED)
+    await h.ship_done(job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    assert _typed(handle).phase is BatchPhase.GRADER
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    assert [
+        client._build(request).allocation_policy.service_account.email
+        for request in h.batch.requests
+    ] == [account, account, account]
+
+
+def test_blank_canary_account_does_not_use_the_shared_runner(tmp_path: Path) -> None:
+    """A blank canary entry fails account selection with a shared runner set."""
+    job_id = uuid4()
+    settings = batch_settings(canary_runner_service_accounts={job_id: ""})
+    runner = Harness(tmp_path, settings).runner
+    with pytest.raises(
+        AssertionError, match="Batch runner service account must be set"
+    ):
+        runner._runner_account(settings.canary_runner_service_accounts.get(job_id))
+
+
+async def test_canary_map_does_not_change_a_legacy_handle_or_another_job(
+    tmp_path: Path,
+) -> None:
+    """Only a fresh submission for the exact enrolled UUID can select its account."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    await h.launch(spec)
+    old = json.loads(h.handles.rows[spec.job_id])
+    old.pop("runner_service_account", None)
+    h.handles.rows[spec.job_id] = json.dumps(old)
+    h.settings.canary_runner_service_accounts[spec.job_id] = (
+        "canary@proj.iam.gserviceaccount.com"
+    )
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    await h.runner.status(RunHandle(job_id=spec.job_id))
+    other = h.spec()
+    await h.launch(other)
+    assert h.secrets.accessors[f"ge-job-{other.job_id}"] == (
+        "runner@proj.iam.gserviceaccount.com"
+    )
+    assert [request.service_account for request in h.batch.requests] == [
+        "runner@proj.iam.gserviceaccount.com"
+    ] * 3
+
+
+async def test_a_canary_regrade_uses_its_own_account_for_its_vm_and_secret(
+    tmp_path: Path,
+) -> None:
+    """Retained output identifies the source, while IAM follows the replacement UUID."""
+    source, replacement = uuid4(), uuid4()
+    account = "replacement@proj.iam.gserviceaccount.com"
+    h = Harness(
+        tmp_path,
+        batch_settings(
+            canary_runner_service_accounts={
+                source: "source@proj.iam.gserviceaccount.com",
+                replacement: account,
+            }
+        ),
+    )
+    spec = h.spec(job_id=replacement)
+    spec.harbor_job_config.pop("agents")
+    spec.harbor_job_config["source_jobs"] = [
+        {"action": "regrade", "type": "cas", "path": f"cas:sha256:{'b' * 64}:{source}"}
+    ]
+
+    handle = await h.launch(spec)
+    assert _typed(handle).regrade_source_job_id == source
+    [request] = h.batch.requests
+    assert request.job_id == batch_job_id(replacement, BatchPhase.GRADER)
+    assert request.service_account == account
+    assert h.secrets.accessors[f"ge-job-{replacement}"] == account
 
 
 async def test_a_handle_saved_before_1796_runs_its_later_phase_with_no_user(

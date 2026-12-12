@@ -55,6 +55,7 @@ verified:
     status: pass
 stale_after: "2027-08-29"
 covers:
+  - "infra/gcpbatch/job_identities.tf"
   - "packages/ge-core/src/ge_core/gcp_batch/handle.py"
   - "packages/ge-core/tests/test_gcp_batch_runner_live.py"
   - "packages/ge-core/src/ge_core/gcp_batch/usage.py"
@@ -642,7 +643,7 @@ input remains accepted during rollout.
    registry token over TLS. A VM booted from that image moved to `deb12u2` (G3 gone; G1, C1
    and C3 kept) in about 15 s on an e2-small. If apt fails, the task runs on with the image's
    bundle and logs `ge: the host CA refresh was skipped`.
-5. **A VM token cannot delete or alter a stored run tree under `sha256/`; `jobs/` is mutable shared scratch (454)**: `infra/gcpbatch/main.tf` grants the
+5. **A VM token cannot delete or alter a stored run tree under `sha256/` (454)**: `infra/gcpbatch/main.tf` grants the shared
    runner identity `objectViewer` on the bucket, `objectCreator` only under `sha256/` (trees are
    uploaded with `if_generation_match=0`, never overwritten) and `objectAdmin` only under
    `jobs/`, `skill2env/generation/` and `skill2env/validation/` (the last two outlive the
@@ -654,12 +655,18 @@ input remains accepted during rollout.
    Since U9 a new job's trees go to the shared `-cas` bucket under the same create-only
    grant (`runner_cas_trees`, `sha256/` only); the worker may create its wheels there
    (`worker_cas_trees`) and read trees back (`worker_cas_read`), and `-batch` keeps `jobs/`.
-   `jobs/` is shared scratch: one runner identity serves every VM, so IAM cannot keep one job's
-   token out of another job's `jobs/` objects; the metadata guard restricts ordinary task
-   containers but does not contain a privileged verifier's host authority. `test_run_bucket_access.py` fails if an unconditional runner grant can delete, if a
+   The shared runner can write across `jobs/`. The metadata guard restricts ordinary task
+   containers below host privilege. `test_run_bucket_access.py` fails if an unconditional runner grant can delete, if a
    conditional one is not built from the prefix table, or if any prefix outside those three
    output prefixes carries a role that can delete. The bucket declares a 90-day soft-delete window, so an object deleted
    or overwritten by anything stays recoverable.
+
+   For a job identity canary (STA-325), Terraform grants the dedicated account
+   object read, list and overwrite access at `jobs/<job_id>/`. The worker binds
+   the payload to the same account and saves it on the handle for each later
+   launch. Regrades use their own UUID. The shared account can still write
+   across canary folders until it is drained and its broad grant is removed.
+   See [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).
 
    No automatic or age-based rule deletes anything here (453) -- the one caller that deletes is
    an admin's explicit purge of a failed/cancelled run (ticket 455,

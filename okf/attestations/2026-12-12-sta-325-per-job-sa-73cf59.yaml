@@ -1,0 +1,133 @@
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:37.673284Z"
+  kind: reread
+  status: pass
+  method: "Read the changed canary passages against infra/gcpbatch/job_identities.tf, GcpBatchRunner.submit, _submit_grading_only and _job_request, GcpBatchHandle, live relay listing, and the pinned provider managed folder documentation. Checked local Terraform plans and the three runner canary tests. Production IAM and the rest of each note were not verified."
+  details: "Added the opt-in Batch job identity and the conditions for retiring the legacy shared grant."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:37.673284Z"
+  kind: reread
+  status: pass
+  method: "Read the changed canary passages against infra/gcpbatch/job_identities.tf, GcpBatchRunner.submit, _submit_grading_only and _job_request, GcpBatchHandle, live relay listing, and the pinned provider managed folder documentation. Checked local Terraform plans and the three runner canary tests. Production IAM and the rest of each note were not verified."
+  details: "Added the opt-in Batch job identity and the conditions for retiring the legacy shared grant."
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:37.673284Z"
+  kind: reread
+  status: pass
+  method: "Read the changed canary passages against infra/gcpbatch/job_identities.tf, GcpBatchRunner.submit, _submit_grading_only and _job_request, GcpBatchHandle, live relay listing, and the pinned provider managed folder documentation. Checked local Terraform plans and the three runner canary tests. Production IAM and the rest of each note were not verified."
+  details: "Added the opt-in Batch job identity and the conditions for retiring the legacy shared grant."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:37.673284Z"
+  kind: reread
+  status: pass
+  method: "Read the changed canary passages against infra/gcpbatch/job_identities.tf, GcpBatchRunner.submit, _submit_grading_only and _job_request, GcpBatchHandle, live relay listing, and the pinned provider managed folder documentation. Checked local Terraform plans and the three runner canary tests. Production IAM and the rest of each note were not verified."
+  details: "Added the opt-in Batch job identity and the conditions for retiring the legacy shared grant."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:37.673284Z"
+  kind: reread
+  status: pass
+  method: "Read the changed canary passages against infra/gcpbatch/job_identities.tf, GcpBatchRunner.submit, _submit_grading_only and _job_request, GcpBatchHandle, live relay listing, and the pinned provider managed folder documentation. Checked local Terraform plans and the three runner canary tests. Production IAM and the rest of each note were not verified."
+  details: "Added the opt-in Batch job identity and the conditions for retiring the legacy shared grant."
+- note: "okf/architectures/network-topology.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:39.861657Z"
+  kind: reread
+  status: pass
+  method: "Read the network topology Batch VM address section and benchmark onboarding prerequisites and Terraform step against the README change and the role extraction in main.tf. Network resources, dataset provisioning and the bucket lifecycle are unchanged. The rest of the notes and the deployed estate were not read."
+  details: "The Batch README adds an opt-in IAM canary."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:39.861657Z"
+  kind: reread
+  status: pass
+  method: "Read the network topology Batch VM address section and benchmark onboarding prerequisites and Terraform step against the README change and the role extraction in main.tf. Network resources, dataset provisioning and the bucket lifecycle are unchanged. The rest of the notes and the deployed estate were not read."
+  details: "The Batch README adds an opt-in IAM canary."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:42.033960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for managed folders, the runner account, canaries and named job files. Read the launch recording and Google billing label passages against the Batch request diff, which preserves metering inputs. The rest of this note and billing data were not read."
+  details: "The lane contract adds the optional Batch VM account and managed folder."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:44.295470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for managed folders, runner service accounts, canaries, the storage map and jobs/ prefixes. Read the Temporal storage-map citation and worker live relay passage against the changed storage paragraph. The notes were not otherwise re-read and live IAM was not verified."
+  details: "The run submission storage map records the optional per-job IAM grant at the existing Batch object prefix."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:44.295470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for managed folders, runner service accounts, canaries, the storage map and jobs/ prefixes. Read the Temporal storage-map citation and worker live relay passage against the changed storage paragraph. The notes were not otherwise re-read and live IAM was not verified."
+  details: "The run submission storage map records the optional per-job IAM grant at the existing Batch object prefix."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:44.295470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for managed folders, runner service accounts, canaries, the storage map and jobs/ prefixes. Read the Temporal storage-map citation and worker live relay passage against the changed storage paragraph. The notes were not otherwise re-read and live IAM was not verified."
+  details: "The run submission storage map records the optional per-job IAM grant at the existing Batch object prefix."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:44.295470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for managed folders, runner service accounts, canaries, the storage map and jobs/ prefixes. Read the Temporal storage-map citation and worker live relay passage against the changed storage paragraph. The notes were not otherwise re-read and live IAM was not verified."
+  details: "The run submission storage map records the optional per-job IAM grant at the existing Batch object prefix."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T04:20:44.295470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for managed folders, runner service accounts, canaries, the storage map and jobs/ prefixes. Read the Temporal storage-map citation and worker live relay passage against the changed storage paragraph. The notes were not otherwise re-read and live IAM was not verified."
+  details: "The run submission storage map records the optional per-job IAM grant at the existing Batch object prefix."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T05:08:57.605806Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0004 against GcpBatchRunner.submit, _advance_to_grader, _submit_grading_only, _job_request and the VM payload construction. Checked separate standard phases, the existing in-place path, the retained CAS digest and the grader-only payload. Live provisioning and IAM were not checked."
+  details: "STA-325 saves a per-job canary VM account in the Batch handle and uses it for the secret grant and both phase requests. The standard two-VM topology, in-place exception and grader-only regrade paths still apply."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T06:38:25.735136Z"
+  kind: reread
+  status: pass
+  method: "Read the per-job role, overwrite and retention decisions against job_identities.tf, main.tf, the named Batch writes and Google Cloud Storage object permissions. Checked the Terraform plan graph and mocked plans. Live IAM and the rest of each architecture note were not verified."
+  details: "The custom role waits for the IAM API. The role keeps create and delete for object replacement, with 90-day soft delete on the Batch bucket."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T06:38:25.735136Z"
+  kind: reread
+  status: pass
+  method: "Read the per-job role, overwrite and retention decisions against job_identities.tf, main.tf, the named Batch writes and Google Cloud Storage object permissions. Checked the Terraform plan graph and mocked plans. Live IAM and the rest of each architecture note were not verified."
+  details: "The custom role waits for the IAM API. The role keeps create and delete for object replacement, with 90-day soft delete on the Batch bucket."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T07:32:30.658653Z"
+  kind: reread
+  status: pass
+  method: "Read canary rollout, standard two-VM placement and regrade, and storage identity passages against the Terraform role condition, runner account selection and handle serialization. Checked the retained-role plan, default and two-job plans, and canary/schema tests. Live deployment and the rest of the notes were not verified."
+  details: "The retention setting preserves the unbound role between canaries. The worker map and the drain-before-rollback procedure remain the rollout requirements."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T07:32:30.658653Z"
+  kind: reread
+  status: pass
+  method: "Read canary rollout, standard two-VM placement and regrade, and storage identity passages against the Terraform role condition, runner account selection and handle serialization. Checked the retained-role plan, default and two-job plans, and canary/schema tests. Live deployment and the rest of the notes were not verified."
+  details: "The retention setting preserves the unbound role between canaries. The worker map and the drain-before-rollback procedure remain the rollout requirements."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T07:32:30.658653Z"
+  kind: reread
+  status: pass
+  method: "Read canary rollout, standard two-VM placement and regrade, and storage identity passages against the Terraform role condition, runner account selection and handle serialization. Checked the retained-role plan, default and two-job plans, and canary/schema tests. Live deployment and the rest of the notes were not verified."
+  details: "The retention setting preserves the unbound role between canaries. The worker map and the drain-before-rollback procedure remain the rollout requirements."

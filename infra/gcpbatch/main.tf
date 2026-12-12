@@ -128,17 +128,21 @@ resource "google_service_account" "runner" {
   display_name = "GE Batch runner VM"
 }
 
-resource "google_project_iam_member" "runner_roles" {
-  for_each = toset([
+locals {
+  runner_project_roles = toset([
     "roles/batch.agentReporter",
     "roles/logging.logWriter",
     "roles/artifactregistry.reader",
     # The storage client bills API calls to the project as quota project.
     "roles/serviceusage.serviceUsageConsumer",
   ])
-  project = var.project_id
-  role    = each.value
-  member  = "serviceAccount:${google_service_account.runner.email}"
+}
+
+resource "google_project_iam_member" "runner_roles" {
+  for_each = local.runner_project_roles
+  project  = var.project_id
+  role     = each.value
+  member   = "serviceAccount:${google_service_account.runner.email}"
 }
 
 # Identity of the worker that submits jobs. This is the platform compute

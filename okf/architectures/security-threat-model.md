@@ -517,6 +517,15 @@ short for open Critical and High items.
 
 ### Security follow-ups
 
+**TM-27 — cross-job write authority (STA-325).** An opt-in GCP Batch canary
+uses one keyless service account per job and grants writes at its
+`jobs/<job_id>/` managed folder. The saved account follows the job through
+its phases and placement retries. The shared identity described in the
+register remains the default and can still write across canary folders.
+Fleet isolation requires live IAM verification, draining shared-account jobs,
+and removing any remaining broad grants.
+[ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md)
+
 **TM-14/TM-15 — saved leaderboard group storage; owner: Platform.** The principal
 explicitly deferred an account-wide retained-byte quota on 2026-10-15; no such
 quota is authorized in this change; see [PR #985's storage discussion](https://github.com/davidbzyk/general-environments/pull/985#discussion_r4288964872).

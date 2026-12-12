@@ -90,6 +90,22 @@ def test_only_live_output_prefixes_carry_a_role_that_can_delete() -> None:
     }
 
 
+def test_canary_job_role_waits_for_the_iam_api() -> None:
+    """A fresh project enables IAM before creating the canary's custom role."""
+    header = 'resource "google_project_iam_custom_role" "canary_job_objects" {'
+    [role] = [
+        block
+        for block in _blocks("google_project_iam_custom_role")
+        if block.startswith(header)
+    ]
+    assert re.search(
+        r"^\s*depends_on\s*=\s*\[google_project_service\.apis"
+        r'\["iam\.googleapis\.com"\]\]\s*$',
+        role,
+        re.MULTILINE,
+    )
+
+
 def test_skill2env_phase_outputs_allow_progress_replacement_without_control_writes():
     """Phase outputs can be replaced; trusted control records stay read-only."""
     from uuid import uuid4

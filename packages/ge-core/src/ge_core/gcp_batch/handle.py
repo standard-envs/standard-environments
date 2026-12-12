@@ -152,6 +152,9 @@ class GcpBatchHandle(BaseModel):
     gpu_shapes: dict[str, list[str]] = Field(default_factory=dict)
     phase: BatchPhase = BatchPhase.AGENT
     secret_id: str | None = None
+    #: The dedicated VM account chosen at submission, if this job is a canary.
+    # ADR-0036 drains canaries before rollback to workers that ignore this field.
+    runner_service_account: str | None = None
     secret_deleted: bool = False
     cancel_requested: bool = False
     #: The exact grader job selected for ordinary group cancellation.

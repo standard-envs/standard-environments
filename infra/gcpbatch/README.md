@@ -25,16 +25,37 @@ Runtime settings, all names:
 | `GE_GCPBATCH__BUCKET` | `bucket` |
 | `GE_GCPBATCH__BOOT_IMAGE` / `DATASET_BOOT_IMAGES` | `boot_image` / `dataset_boot_images` (JSON) |
 | `GE_GCPBATCH__RUNNER_SERVICE_ACCOUNT` | `runner_service_account` |
+| `GE_GCPBATCH__CANARY_RUNNER_SERVICE_ACCOUNTS` | `canary_runner_service_accounts` (JSON map, defaults empty) |
 | `GE_GCPBATCH__NETWORK` / `SUBNETWORK` | `network` / `subnetwork` |
 | `GE_GCPBATCH__REGISTRY_HOST` | `<region>-docker.pkg.dev` |
 | `GE_GCPBATCH__RUNNER_IMAGE` | `<registry>/ge/batch-runner:main` — a tag, resolved to its digest on every lookup (`RegistryImageResolver` keeps no cache, 2026-11-21), so the next runner preparation picks up a rebuild; a job already prepared launches on the digest it stored |
 | `GE_GCPBATCH__WORKER_SERVICE_ACCOUNT` | `worker_service_account` |
 
-The runner sets `allocationPolicy.serviceAccount` to the runner SA. The worker
+The runner sets `allocationPolicy.serviceAccount` to the job's saved account
+or the shared runner account for ordinary jobs. The worker
 holds no key: it impersonates `worker_service_account` from its own identity
 (the main VM's runtime account, granted in `infra/control-plane/dev`, or a
 laptop's `gcloud auth application-default login`, granted by
 `batch_worker_token_creators`), and every token it mints lasts at most an hour.
+
+### Job identity canary (STA-325)
+
+For an authorized canary, set `retain_canary_job_objects_role = true`, reserve
+fresh GE job UUIDs in `job_identity_canaries`, and provision them through the
+release's Terraform job. Put the `canary_runner_service_accounts` output JSON in
+the worker setting above. Submit the controlled run with the reserved
+`JobSpec.job_id` through the Batch runner. The ordinary API allocates its own
+UUID. Keep the map stable through submission.
+
+Use disposable objects to check that each VM can read its manifest, append and
+resume live output, overwrite its completion marker, and is denied writes to
+a sibling prefix. Check the actual VM identity, job secret, CAS handoff and
+quota before wider rollout. Finish the canaries before removing their
+Terraform entries or downgrading the worker. Keep `retain_canary_job_objects_role`
+enabled between canaries so the next one reuses the role ID. The flag defaults
+to `false`. Removing the managed folders preserves the stored objects. The
+shared account retains its bucket write grant during this rollout. See
+[ADR-0036](../../okf/adrs/adr-0036-gcp-batch-job-write-isolation.md).
 
 **Version skew is refused at submit, not tolerated mid-trial (187).** The
 runner image bakes its `PhaseManifest` schema hash into an OCI label at
