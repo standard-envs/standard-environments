@@ -178,10 +178,15 @@ apply() {
   local failed_service="" baseline settled crashed
   baseline="$(restarts)" || baseline=""
   if healthy_within; then
-    # Publish once from the selected API image within HEALTH_TIMEOUT; failures warn and keep prior rows.
-    compose run --rm --no-deps -T -e "GE_HEALTH_TIMEOUT_SECONDS=${HEALTH_TIMEOUT}" api \
-      python -m ge_api.services.harness_catalog \
-      || echo "ge-release: harness catalog update failed; leaving previous catalog" >&2
+    # Publish once inside the selected API container within HEALTH_TIMEOUT; never run unbounded.
+    if [[ "${HEALTH_TIMEOUT}" =~ ^[1-9][0-9]*$ ]]; then
+      compose run --rm --no-deps -T api \
+        timeout --foreground --signal=KILL "${HEALTH_TIMEOUT}s" \
+        python -m ge_api.services.harness_catalog \
+        || echo "ge-release: harness catalog update failed; keeping last committed catalog" >&2
+    else
+      echo "ge-release: skipping harness catalog update: HEALTH_TIMEOUT (${HEALTH_TIMEOUT}) must be a positive integer" >&2
+    fi
     report "${commit} healthy"
     # Old digests are never run again here; a rollback pulls by digest.
     docker image prune -af >/dev/null || echo "ge-release: image prune failed" >&2

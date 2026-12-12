@@ -280,16 +280,18 @@ def _swapped(root: Path, *services: str) -> list[str]:
 
 
 def _catalog_publish(root: Path, timeout: str = "1") -> str:
-    """The one-shot catalog publication run in the selected API image."""
+    """The one-shot catalog publication bounded inside the selected API container."""
     return _compose(
         root,
         "run",
         "--rm",
         "--no-deps",
         "-T",
-        "-e",
-        f"GE_HEALTH_TIMEOUT_SECONDS={timeout}",
         "api",
+        "timeout",
+        "--foreground",
+        "--signal=KILL",
+        f"{timeout}s",
         "python",
         "-m",
         "ge_api.services.harness_catalog",
@@ -831,10 +833,12 @@ def test_a_failed_catalog_publish_warns_without_failing_deployment(
 
     done = watcher.once()
 
-    assert "harness catalog update failed; leaving previous catalog" in done.stderr
+    assert (
+        "harness catalog update failed; keeping last committed catalog" in done.stderr
+    )
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
     assert _catalog_publish(watcher.root) in watcher.docker_calls()
-    assert "image prune -af" in watcher.docker_calls()
+    assert watcher.docker_calls().count("image prune -af") == 1
 
 
 def test_catalog_publish_runs_after_health_and_before_reporting_healthy(
@@ -908,12 +912,16 @@ def test_an_intentional_rollback_publishes_the_selected_rollback_image(
 def test_a_later_release_applies_normally_after_a_failed_catalog_publish(
     watcher: Watcher,
 ) -> None:
-    """A timed-out or failed catalog step warns, reports healthy, and does not block
-    a subsequent release generation."""
+    """A timed-out or failed catalog step warns, reports healthy, prunes, and does
+    not block a subsequent release generation."""
     watcher.env["FAKE_DOCKER_FAIL"] = "ge_api.services.harness_catalog"
     watcher.state.release = json.dumps(RELEASE)
     first = watcher.once()
-    assert "harness catalog update failed; leaving previous catalog" in first.stderr
+    assert (
+        "harness catalog update failed; keeping last committed catalog" in first.stderr
+    )
+    prunes_after_first = watcher.docker_calls().count("image prune -af")
+    assert prunes_after_first == 1
 
     del watcher.env["FAKE_DOCKER_FAIL"]
     next_release = {**RELEASE, "commit": "2222222"}
@@ -921,7 +929,28 @@ def test_a_later_release_applies_normally_after_a_failed_catalog_publish(
     second = watcher.once()
 
     assert "harness catalog update failed" not in second.stderr
+    assert watcher.docker_calls().count("image prune -af") == prunes_after_first + 1
     assert watcher.state.reports == [
         f"{RELEASE['commit']} healthy",
         "2222222 healthy",
     ]
+
+
+@pytest.mark.parametrize("bad_timeout", ["0", "-5"])
+def test_non_positive_health_timeout_skips_catalog_publish_with_warning(
+    watcher: Watcher, bad_timeout: str
+) -> None:
+    """A zero or non-positive HEALTH_TIMEOUT would disable timeout; skip with a
+    warning without failing deployment or launching an unbounded publisher."""
+    watcher.env["GE_HEALTH_TIMEOUT_SECONDS"] = bad_timeout
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert (
+        f"skipping harness catalog update: HEALTH_TIMEOUT ({bad_timeout})"
+        in done.stderr
+    )
+    assert not any("harness_catalog" in call for call in watcher.docker_calls())
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert watcher.docker_calls().count("image prune -af") == 1

@@ -1,70 +1,70 @@
 - note: "okf/adrs/adr-0027-harness-catalog-through-zero.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T04:07:12.792751Z"
+  at: "2026-12-12T04:16:45.807657Z"
   kind: reread
   status: pass
-  method: "Re-read edited sections after deadline edits (adr-0027 lines 45-111, harness-library.md lines 57-63, main-vm.md lines 196-225; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (harness_catalog.py lines 90-224, ge-release.sh lines 175-195, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
-  details: "STA-470 Option A + r4896679614 one-shot deadline: pass existing HEALTH_TIMEOUT via GE_HEALTH_TIMEOUT_SECONDS into the selected container to bound transaction-local lock_timeout/statement_timeout and asyncio.timeout on publish and engine disposal."
+  method: "Re-read edited sections after redesign edits (adr-0027 lines 50-115, harness-library.md lines 57-63, main-vm.md lines 196-230; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (ge-release.sh lines 175-200, harness_catalog.py lines 90-177, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
+  details: "STA-470 Option A + r4896679614 redesign: wrap in-container publisher process in coreutils timeout --foreground --signal=KILL using existing HEALTH_TIMEOUT, skip with warning on non-positive HEALTH_TIMEOUT, revert Python asyncio deadline plumbing, note near-commit unknown outcome and non-Docker-daemon scope."
 - note: "okf/architectures/harness-library.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T04:07:12.792751Z"
+  at: "2026-12-12T04:16:45.807657Z"
   kind: reread
   status: pass
-  method: "Re-read edited sections after deadline edits (adr-0027 lines 45-111, harness-library.md lines 57-63, main-vm.md lines 196-225; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (harness_catalog.py lines 90-224, ge-release.sh lines 175-195, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
-  details: "STA-470 Option A + r4896679614 one-shot deadline: pass existing HEALTH_TIMEOUT via GE_HEALTH_TIMEOUT_SECONDS into the selected container to bound transaction-local lock_timeout/statement_timeout and asyncio.timeout on publish and engine disposal."
+  method: "Re-read edited sections after redesign edits (adr-0027 lines 50-115, harness-library.md lines 57-63, main-vm.md lines 196-230; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (ge-release.sh lines 175-200, harness_catalog.py lines 90-177, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
+  details: "STA-470 Option A + r4896679614 redesign: wrap in-container publisher process in coreutils timeout --foreground --signal=KILL using existing HEALTH_TIMEOUT, skip with warning on non-positive HEALTH_TIMEOUT, revert Python asyncio deadline plumbing, note near-commit unknown outcome and non-Docker-daemon scope."
 - note: "okf/architectures/zero-display-sync.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T04:07:12.792751Z"
+  at: "2026-12-12T04:16:45.807657Z"
   kind: reread
   status: pass
-  method: "Re-read edited sections after deadline edits (adr-0027 lines 45-111, harness-library.md lines 57-63, main-vm.md lines 196-225; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (harness_catalog.py lines 90-224, ge-release.sh lines 175-195, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
-  details: "STA-470 Option A + r4896679614 one-shot deadline: pass existing HEALTH_TIMEOUT via GE_HEALTH_TIMEOUT_SECONDS into the selected container to bound transaction-local lock_timeout/statement_timeout and asyncio.timeout on publish and engine disposal."
+  method: "Re-read edited sections after redesign edits (adr-0027 lines 50-115, harness-library.md lines 57-63, main-vm.md lines 196-230; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (ge-release.sh lines 175-200, harness_catalog.py lines 90-177, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
+  details: "STA-470 Option A + r4896679614 redesign: wrap in-container publisher process in coreutils timeout --foreground --signal=KILL using existing HEALTH_TIMEOUT, skip with warning on non-positive HEALTH_TIMEOUT, revert Python asyncio deadline plumbing, note near-commit unknown outcome and non-Docker-daemon scope."
 - note: "okf/runbooks/main-vm.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T04:07:12.792751Z"
+  at: "2026-12-12T04:16:45.807657Z"
   kind: reread
   status: pass
-  method: "Re-read edited sections after deadline edits (adr-0027 lines 45-111, harness-library.md lines 57-63, main-vm.md lines 196-225; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (harness_catalog.py lines 90-224, ge-release.sh lines 175-195, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
-  details: "STA-470 Option A + r4896679614 one-shot deadline: pass existing HEALTH_TIMEOUT via GE_HEALTH_TIMEOUT_SECONDS into the selected container to bound transaction-local lock_timeout/statement_timeout and asyncio.timeout on publish and engine disposal."
+  method: "Re-read edited sections after redesign edits (adr-0027 lines 50-115, harness-library.md lines 57-63, main-vm.md lines 196-230; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (ge-release.sh lines 175-200, harness_catalog.py lines 90-177, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
+  details: "STA-470 Option A + r4896679614 redesign: wrap in-container publisher process in coreutils timeout --foreground --signal=KILL using existing HEALTH_TIMEOUT, skip with warning on non-positive HEALTH_TIMEOUT, revert Python asyncio deadline plumbing, note near-commit unknown outcome and non-Docker-daemon scope."
 - note: "okf/runbooks/isolated-worktree-dev-stack.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T04:07:12.792751Z"
+  at: "2026-12-12T04:16:45.807657Z"
   kind: reread
   status: pass
-  method: "Re-read edited sections after deadline edits (adr-0027 lines 45-111, harness-library.md lines 57-63, main-vm.md lines 196-225; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (harness_catalog.py lines 90-224, ge-release.sh lines 175-195, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
-  details: "STA-470 Option A + r4896679614 one-shot deadline: pass existing HEALTH_TIMEOUT via GE_HEALTH_TIMEOUT_SECONDS into the selected container to bound transaction-local lock_timeout/statement_timeout and asyncio.timeout on publish and engine disposal."
+  method: "Re-read edited sections after redesign edits (adr-0027 lines 50-115, harness-library.md lines 57-63, main-vm.md lines 196-230; zero-display-sync.md lines 275-290 and isolated-worktree-dev-stack.md lines 218-245 unchanged since prior read) against final code (ge-release.sh lines 175-200, harness_catalog.py lines 90-177, db/tables/harness_catalog.py, main.py); unrelated sections were not re-read."
+  details: "STA-470 Option A + r4896679614 redesign: wrap in-container publisher process in coreutils timeout --foreground --signal=KILL using existing HEALTH_TIMEOUT, skip with warning on non-positive HEALTH_TIMEOUT, revert Python asyncio deadline plumbing, note near-commit unknown outcome and non-Docker-daemon scope."
 - note: "okf/architectures/campaigns.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T04:07:15.033547Z"
+  at: "2026-12-12T04:16:48.016062Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
-  details: "STA-470 Option A + one-shot deadline: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
+  details: "STA-470 Option A + in-container timeout redesign: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
 - note: "okf/research/zero-comparison-2026-10-20.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T04:07:15.033547Z"
+  at: "2026-12-12T04:16:48.016062Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
-  details: "STA-470 Option A + one-shot deadline: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
+  details: "STA-470 Option A + in-container timeout redesign: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
 - note: "okf/architectures/gcp-control-plane.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T04:07:15.033547Z"
+  at: "2026-12-12T04:16:48.016062Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
-  details: "STA-470 Option A + one-shot deadline: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
+  details: "STA-470 Option A + in-container timeout redesign: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
 - note: "okf/architectures/live-events.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T04:07:15.033547Z"
+  at: "2026-12-12T04:16:48.016062Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
-  details: "STA-470 Option A + one-shot deadline: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
+  details: "STA-470 Option A + in-container timeout redesign: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
 - note: "okf/architectures/task-qa.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T04:07:15.033547Z"
+  at: "2026-12-12T04:16:48.016062Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
-  details: "STA-470 Option A + one-shot deadline: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
+  details: "STA-470 Option A + in-container timeout redesign: main.py drops start_harness_catalog at API start and ge-release.sh runs a bounded post-health catalog publish; nothing these notes state changed."
