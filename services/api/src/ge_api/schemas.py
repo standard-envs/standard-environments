@@ -4790,8 +4790,8 @@ class AnalyzeBoardRead(BaseModel):
 
 
 class AnalyzeBoardStatus(BaseModel):
-    """A stored board's ids and live state without its document: the score flags and
-    how many of its runs this viewer may read a grade, or several, of."""
+    """A stored board's ids, score flags and per-viewer stats (regrades, judging and
+    invented-claim assessments) without its document."""
 
     board_id: UUID
     judge_board_id: UUID | None
@@ -4801,6 +4801,8 @@ class AnalyzeBoardStatus(BaseModel):
     regrades: dict[str, int]
     #: Every grade of the board's runs this viewer may read, by judge (analyze_judging).
     judging: dict[str, Any] | None = None
+    #: Model-judged invented-claim counts over reports this viewer may read.
+    invented_claims: dict[str, Any] | None = None
     #: The board is held for a run still going: its statistics are built at the run's
     #: end, and the leaderboard page moves meanwhile.
     run_in_progress: bool = False
