@@ -48,6 +48,10 @@ from ge_cli_core.models.job_env import (
 
 HARBOR = "harbor"
 REWARDKIT = "ge-rewardkit"
+# Harbor's precedence: reward.json first, else its one-number reward.txt.
+REWARD_FILES = ("reward.json", "reward.txt")
+REWARD_FILES_TEXT = " or ".join(REWARD_FILES)
+_AGENT_WRITABLE_SUBDIRS = frozenset({"agent", "artifacts"})
 
 
 class ToolMissing(typer.Exit):
@@ -301,14 +305,70 @@ def rewardkit(*args: str, cwd: Path | None = None) -> int:
     return subprocess.run([exe, *args], cwd=cwd, text=True).returncode
 
 
-def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, float]:
-    """Find and parse the reward.json a trial produced under *job_dir*.
+def _pick_verifier_reward(verifier: Path) -> Path | None:
+    """Pick *verifier*'s reward file by precedence, keeping symlink refusal."""
+    for name in REWARD_FILES:
+        if entry_present(verifier / name):
+            return verifier / name
+    if verifier.is_symlink():
+        return verifier / REWARD_FILES[0]
+    return None
 
-    Harbor's job layout nests trials by name, and the exact depth has changed
-    between versions, so this globs inside the already-resolved latest trial
-    rather than hard-coding a path. It never borrows a reward from an older
-    successful trial when the latest trial produced only an error sidecar.
-    """
+
+def _is_agent_writable_artifact(path: Path, root: Path) -> bool:
+    """Whether *path* sits inside agent/ or artifacts/, skipping step names."""
+    dirs = path.relative_to(root).parts[:-1]
+    index = 0
+    while index < len(dirs):
+        part = dirs[index]
+        if part == "steps":
+            index += 2
+            continue
+        if part in _AGENT_WRITABLE_SUBDIRS:
+            return True
+        index += 1
+    return False
+
+
+def _find_reward_file(trial: Path) -> Path | None:
+    """Pick *trial*'s reward from verifier/, steps/*/verifier/, or a bare root;
+    in one folder reward.json beats reward.txt, as it does for Harbor."""
+    direct = _pick_verifier_reward(trial / "verifier")
+    if direct is not None:
+        return direct
+    steps_dir = trial / "steps"
+    if steps_dir.is_symlink():
+        return steps_dir / REWARD_FILES[0]
+    step_candidates: list[Path] = []
+    if steps_dir.is_dir():
+        for step_dir in sorted(steps_dir.iterdir()):
+            if step_dir.is_symlink():
+                return step_dir / "verifier" / REWARD_FILES[0]
+            if not step_dir.is_dir():
+                continue
+            step_verifier = step_dir / "verifier"
+            matched = [
+                step_verifier / name
+                for name in REWARD_FILES
+                if entry_present(step_verifier / name)
+            ]
+            if matched:
+                step_candidates.extend(matched)
+            elif step_verifier.is_symlink():
+                return step_verifier / REWARD_FILES[0]
+    if step_candidates:
+        found = _newest_first(step_candidates)
+        beside = found[0].with_name(REWARD_FILES[0])
+        return beside if entry_present(beside) else found[0]
+    for name in REWARD_FILES:
+        if entry_present(trial / name):
+            return trial / name
+    return None
+
+
+def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, float]:
+    """Read the newest trial's reward from reward.json, else Harbor's one-number
+    reward.txt, never borrowing from an older trial when the latest has none."""
     try:
         base = resolve_chosen_root(job_dir)
     except ConfinedReadRefusedError as exc:
@@ -323,19 +383,14 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     else:
         trial = resolve_trial_dir(base)
     read_root = base if trial.is_relative_to(base) else trial
-    direct = trial / "verifier" / "reward.json"
-    candidates = (
-        [direct]
-        if entry_present(direct) or (trial / "verifier").is_symlink()
-        else _newest_first(trial.rglob("reward.json"))
-    )
-    if not candidates:
-        raise FileNotFoundError(f"no reward.json found under {job_dir}")
+    path = _find_reward_file(trial)
+    if path is None:
+        raise FileNotFoundError(f"no {REWARD_FILES_TEXT} found under {job_dir}")
 
-    path = candidates[0]
     try:
-        data = json.loads(read_confined_text(path, root=read_root, encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        text = read_confined_text(path, root=read_root, encoding="utf-8")
+        data = {"reward": float(text)} if path.suffix == ".txt" else json.loads(text)
+    except (OSError, ValueError) as exc:
         raise InvalidRewardFile(f"cannot read {path.name}: {exc}") from exc
     if not isinstance(data, dict):
         raise InvalidRewardFile(f"{path.name} must contain a JSON object")
@@ -343,10 +398,12 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     rewards: dict[str, float] = {}
     for name, value in data.items():
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise InvalidRewardFile(f"reward {name!r} is not a finite number")
+            raise InvalidRewardFile(
+                f"{path.name}: reward {name!r} is not a finite number"
+            )
         number = float(value)
         if not math.isfinite(number):
-            raise InvalidRewardFile(f"reward {name!r} is not finite")
+            raise InvalidRewardFile(f"{path.name}: reward {name!r} is not finite")
         rewards[str(name)] = number
     if not rewards:
         raise EmptyRewardFile(f"{path.name} contains no rewards")
@@ -383,7 +440,7 @@ _TRIAL_RESULT_KEYS = frozenset(
 )
 
 
-_NON_TRIAL_RESULT_SUBDIRS = frozenset({"agent", "artifacts", "steps", "verifier"})
+_NON_TRIAL_RESULT_SUBDIRS = _AGENT_WRITABLE_SUBDIRS | frozenset({"steps", "verifier"})
 
 
 def _iter_trial_results(base: Path) -> Iterator[tuple[Path, bool]]:
@@ -423,10 +480,10 @@ def resolve_trial_dir(job_dir: Path) -> Path:
     # Unit fixtures and interrupted Harbor versions may lack a result document.
     # In that compatibility case only, anchor to the newest verifier artifact.
     artifacts = _newest_first(
-        [
-            *base.rglob("reward.json"),
-            *base.rglob("reward-errors.json"),
-        ]
+        path
+        for name in (*REWARD_FILES, "reward-errors.json")
+        for path in base.rglob(name)
+        if not _is_agent_writable_artifact(path, base)
     )
     if artifacts:
         return _trial_dir_for(artifacts[0], base)

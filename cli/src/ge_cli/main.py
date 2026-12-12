@@ -1436,7 +1436,7 @@ def run(
         else:
             typer.secho(
                 "error: run is void -- no trustworthy complete reward was produced "
-                "(reward.json is missing).",
+                f"(no {_harbor.REWARD_FILES_TEXT} was written).",
                 fg=typer.colors.RED,
                 err=True,
             )
@@ -1446,14 +1446,14 @@ def run(
             rewards = {}
         else:
             typer.secho(
-                f"error: run is void -- reward.json is untrustworthy: {exc}",
+                f"error: run is void -- reward file is untrustworthy: {exc}",
                 fg=typer.colors.RED,
                 err=True,
             )
             raise typer.Exit(code=1) from None
     except _harbor.InvalidRewardFile as exc:
         typer.secho(
-            f"error: run is void -- reward.json is untrustworthy: {exc}",
+            f"error: run is void -- reward file is untrustworthy: {exc}",
             fg=typer.colors.RED,
             err=True,
         )

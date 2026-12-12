@@ -388,6 +388,7 @@ def _fake_harbor_artifacts(
     *,
     reward: object | None = None,
     reward_text: str | None = None,
+    reward_txt: str | None = None,
     reward_errors: object | None = None,
     exception_type: str | None = None,
     exception_message: str = "",
@@ -405,6 +406,8 @@ def _fake_harbor_artifacts(
             (verifier / "reward.json").write_text(reward_text)
         elif reward is not None:
             (verifier / "reward.json").write_text(json.dumps(reward))
+        if reward_txt is not None:
+            (verifier / "reward.txt").write_text(reward_txt)
         if reward_errors is not None:
             (verifier / "reward-errors.json").write_text(json.dumps(reward_errors))
         (trial / "result.json").write_text(
@@ -453,6 +456,17 @@ def test_terminal_dimension_error_voids_numeric_survivors(
     assert rung.error is GateError.JUDGE_UNAVAILABLE
     assert "judged" in (rung.detail or "")
     assert "3 attempt" in (rung.detail or "")
+
+
+def test_a_reward_txt_trial_is_scored_not_void(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A verifier that writes only Harbor's reward.txt is scored, not void."""
+    _fake_harbor_artifacts(monkeypatch, reward_txt="0\n")
+
+    rung = _gate.run_rung(tmp_path, GateRung.NOP)
+
+    assert (rung.reward, rung.exceptions, rung.error) == (0.0, 0, None)
 
 
 @pytest.mark.parametrize("agent", ["oracle", "claude-code"])

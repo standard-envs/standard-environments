@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-848-agent2"
+  at: "2026-12-12T22:20:15.361412Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: grep -i for reward, read_reward, _harbor, se run, task-format in each note: adr-0030 matches only its sources entry (line 41) and line 144 (safe_read and reward_errors moved); adr-0031 has none; docs-authoring matches only ge-rewardkit criteria passages (lines 249-258, 310), none about reward files. The rest of each note was not read."
+  details: "STA-848: ge_cli._harbor.read_reward and resolve_trial_dir read reward.json else reward.txt; se run's missing-reward line; one task-format guide paragraph."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "claude/sta-848-agent2"
+  at: "2026-12-12T22:20:15.361412Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: grep -i for reward, read_reward, _harbor, se run, task-format in each note: adr-0030 matches only its sources entry (line 41) and line 144 (safe_read and reward_errors moved); adr-0031 has none; docs-authoring matches only ge-rewardkit criteria passages (lines 249-258, 310), none about reward files. The rest of each note was not read."
+  details: "STA-848: ge_cli._harbor.read_reward and resolve_trial_dir read reward.json else reward.txt; se run's missing-reward line; one task-format guide paragraph."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-848-agent2"
+  at: "2026-12-12T22:20:15.361412Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: grep -i for reward, read_reward, _harbor, se run, task-format in each note: adr-0030 matches only its sources entry (line 41) and line 144 (safe_read and reward_errors moved); adr-0031 has none; docs-authoring matches only ge-rewardkit criteria passages (lines 249-258, 310), none about reward files. The rest of each note was not read."
+  details: "STA-848: ge_cli._harbor.read_reward and resolve_trial_dir read reward.json else reward.txt; se run's missing-reward line; one task-format guide paragraph."

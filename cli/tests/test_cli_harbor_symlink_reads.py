@@ -87,6 +87,21 @@ def test_cli_read_reward_refuses_symlinks_dangling_links_and_fifos(
     _with_alarm(2, "read_reward hung on FIFO", _read_fifo)
 
 
+def test_cli_read_reward_refuses_a_symlinked_reward_txt(tmp_path: Path) -> None:
+    """CLI read_reward raises InvalidRewardFile on a linked reward.txt."""
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("1\n", encoding="utf-8")
+    job = tmp_path / "job"
+    (job / "t" / "verifier").mkdir(parents=True)
+    (job / "t" / "result.json").write_text('{"trial_name": "t"}', encoding="utf-8")
+    (job / "t" / "verifier" / "reward.txt").symlink_to(outside)
+    with pytest.raises(InvalidRewardFile):
+        read_reward(job)
+
+
 def test_cli_resolve_trial_dirs_and_trial_exception_ignore_symlinked_result(
     tmp_path: Path,
 ) -> None:
@@ -325,3 +340,109 @@ def test_trial_discovery_ignores_regular_nested_result_files(tmp_path: Path) -> 
 
     assert resolve_trial_dirs(job_dir) == (trial.resolve(),)
     assert resolve_trial_dir(job_dir) == trial.resolve()
+
+
+def test_read_reward_ignores_reward_files_under_agent_and_artifacts(
+    tmp_path: Path,
+) -> None:
+    """Fallback reward discovery ignores agent-writable agent/ and artifacts/ dirs."""
+    job_dir = tmp_path / "job"
+    trial = job_dir / "t1"
+    (trial / "verifier").mkdir(parents=True)
+    (trial / "result.json").write_text(
+        json.dumps({"trial_name": "t1"}), encoding="utf-8"
+    )
+    for rel, content in (
+        ("agent/reward.txt", "1\n"),
+        ("artifacts/reward.txt", "1\n"),
+        ("agent/reward.json", '{"reward": 1.0}'),
+        ("steps/1/artifacts/reward.txt", "1\n"),
+    ):
+        target = trial / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError):
+        read_reward(job_dir)
+
+
+def test_resolve_trial_dir_ignores_agent_and_artifacts_reward_files(
+    tmp_path: Path,
+) -> None:
+    """No-result.json fallback never anchors on agent/ or artifacts/ reward files."""
+    job_dir = tmp_path / "job"
+    real_trial = job_dir / "t_real"
+    (real_trial / "verifier").mkdir(parents=True)
+    real_reward = real_trial / "verifier" / "reward.txt"
+    real_reward.write_text("0.5\n", encoding="utf-8")
+    os.utime(real_reward, (1_700_000_000, 1_700_000_000))
+
+    fake_trial = job_dir / "t_fake"
+    for idx, subdir in enumerate(("artifacts", "agent"), start=1):
+        target = fake_trial / subdir / "reward.txt"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("1\n", encoding="utf-8")
+        stamp = 1_700_000_000 + idx * 10
+        os.utime(target, (stamp, stamp))
+
+    assert resolve_trial_dir(job_dir) == real_trial.resolve()
+    assert read_reward(job_dir) == {"reward": 0.5}
+
+
+def test_read_reward_reads_steps_named_agent_or_artifacts(tmp_path: Path) -> None:
+    """Multi-step trials with steps named agent or artifacts read verifier rewards."""
+    for step_name, reward_name, body, expected in (
+        ("agent", "reward.txt", "1\n", 1.0),
+        ("artifacts", "reward.json", '{"reward": 0.75}', 0.75),
+    ):
+        job_dir = tmp_path / f"job_{step_name}"
+        trial = job_dir / "t1"
+        trial.mkdir(parents=True)
+        (trial / "result.json").write_text(
+            json.dumps({"trial_name": "t1"}), encoding="utf-8"
+        )
+        older = trial / "steps" / "first" / "verifier" / "reward.json"
+        older.parent.mkdir(parents=True)
+        older.write_text('{"reward": 0.0}', encoding="utf-8")
+        os.utime(older, (1_700_000_100, 1_700_000_100))
+
+        newer = trial / "steps" / step_name / "verifier" / reward_name
+        newer.parent.mkdir(parents=True)
+        newer.write_text(body, encoding="utf-8")
+        os.utime(newer, (1_700_000_200, 1_700_000_200))
+
+        for forged_dir, stamp in (
+            ("agent", 1_700_000_300),
+            ("artifacts", 1_700_000_400),
+        ):
+            forged = trial / "steps" / step_name / forged_dir / "reward.txt"
+            forged.parent.mkdir(parents=True)
+            forged.write_text("0.25\n", encoding="utf-8")
+            os.utime(forged, (stamp, stamp))
+
+        assert read_reward(job_dir) == {"reward": expected}
+
+
+def test_resolve_trial_dir_accepts_step_named_agent_and_rejects_agent_dir(
+    tmp_path: Path,
+) -> None:
+    """No-result.json fallback anchors on steps/agent/verifier, never agent/verifier."""
+    job_dir = tmp_path / "job"
+    real_trial = job_dir / "t_real"
+    real_reward = real_trial / "steps" / "agent" / "verifier" / "reward.txt"
+    real_reward.parent.mkdir(parents=True)
+    real_reward.write_text("0.5\n", encoding="utf-8")
+    os.utime(real_reward, (1_700_000_100, 1_700_000_100))
+
+    fake_trial = job_dir / "t_fake"
+    for rel, stamp in (
+        ("steps/agent/artifacts/reward.txt", 1_700_000_200),
+        ("agent/verifier/reward.txt", 1_700_000_300),
+    ):
+        forged = fake_trial / rel
+        forged.parent.mkdir(parents=True)
+        forged.write_text("1\n", encoding="utf-8")
+        os.utime(forged, (stamp, stamp))
+
+    assert resolve_trial_dir(job_dir) == real_trial.resolve()
+    assert read_reward(job_dir) == {"reward": 0.5}
