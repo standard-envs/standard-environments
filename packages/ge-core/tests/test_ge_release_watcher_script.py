@@ -48,20 +48,32 @@ case " $* " in
   " ps -q --filter "*)
     [[ -n "${FAKE_DOCKER_PS_STALL:-}" ]] && stall_child
     [[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]] || exit 1
-    ancestor=""
+    f_status="" f_proj="" f_svc="" f_oneoff="" f_anc=""
     for arg in "$@"; do
-      case "$arg" in ancestor=*) ancestor="${arg#ancestor=}" ;; esac
+      case "$arg" in
+        status=*) f_status="${arg#status=}" ;;
+        label=com.docker.compose.project=*) f_proj="${arg#*=*=}" ;;
+        label=com.docker.compose.service=*) f_svc="${arg#*=*=}" ;;
+        label=com.docker.compose.oneoff=*) f_oneoff="${arg#*=*=}" ;;
+        ancestor=*) f_anc="${arg#ancestor=}" ;;
+      esac
     done
     if [[ -n "${FAKE_API_CONTAINERS+x}" ]]; then
-      for pair in ${FAKE_API_CONTAINERS}; do
-        id="${pair%%=*}" img="${pair#*=}"
-        [[ "$img" == "$ancestor" ]] && echo "$id"
-      done
+      entries="${FAKE_API_CONTAINERS}"
     else
       selected="$(sed -n 's/^GE_CONTROL_PLANE_IMAGE=//p' "${GE_ROOT}/deploy.env" \
         2>/dev/null || true)"
-      [[ "$ancestor" == "$selected" ]] && echo "api-selected"
+      entries="api-selected|running|ge|api|False|${selected}"
     fi
+    for row in ${entries}; do
+      IFS='|' read -r id st proj svc oneoff img <<<"${row}"
+      [[ -z "$f_status" || "$st" == "$f_status" ]] || continue
+      [[ -z "$f_proj" || "$proj" == "$f_proj" ]] || continue
+      [[ -z "$f_svc" || "$svc" == "$f_svc" ]] || continue
+      [[ -z "$f_oneoff" || "$oneoff" == "$f_oneoff" ]] || continue
+      [[ -z "$f_anc" || "$img" == "$f_anc" ]] || continue
+      echo "$id"
+    done
     exit 0 ;;
   " exec "*)
     echo "$*" >>"$FAKE_DOCKER_LOG"
@@ -94,8 +106,8 @@ echo "$*" >>"$FAKE_DOCKER_LOG"
 [[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]]
 """
 
-# Portable GNU-compatible timeout shim for macOS and Linux tests: records its flags
-# and enforces process-group SIGKILL when `--foreground` is omitted.
+# Event-driven timeout shim (macOS + Linux): one-shot ITIMER_REAL/SIGALRM with
+# blocking proc.wait() (no waitpid polling), killing the process group without -f.
 FAKE_TIMEOUT = """import os, signal, subprocess, sys
 args = sys.argv[1:]
 foreground = False
@@ -109,21 +121,29 @@ while args and args[0].startswith("-"):
         pass
 dur_raw = args.pop(0)
 seconds = float(dur_raw[:-1] if dur_raw.endswith("s") else dur_raw)
+override = os.environ.get("FAKE_TIMEOUT_OVERRIDE_SECONDS")
+budget = float(override) if override else seconds
 log_path = os.environ.get("FAKE_TIMEOUT_LOG")
 if log_path:
     cmd = args[0] if args else ""
     with open(log_path, "a") as fh:
         fh.write(f"foreground={foreground} dur={dur_raw} cmd={cmd}\\n")
 proc = subprocess.Popen(args, start_new_session=not foreground)
+def _expire(_signum, _frame):
+    raise TimeoutError()
+signal.signal(signal.SIGALRM, _expire)
+signal.setitimer(signal.ITIMER_REAL, budget)
 try:
-    raise SystemExit(proc.wait(timeout=seconds))
-except subprocess.TimeoutExpired:
+    rc = proc.wait()
+except TimeoutError:
     if foreground:
         proc.kill()
     else:
         os.killpg(proc.pid, signal.SIGKILL)
     proc.wait()
     raise SystemExit(137)
+signal.setitimer(signal.ITIMER_REAL, 0)
+raise SystemExit(rc)
 """
 
 # `ss -Hltn "sport = :<port>"` for a GE_SWAPS port: the old container's listener, plus
@@ -1034,8 +1054,11 @@ def test_two_slot_overlap_targets_only_selected_image_container(
     """When swap leaves an older api container alongside the new one, exec targets
     only the container ID running the selected control_plane image."""
     old_image = f"{REGISTRY}/control-plane@{OLD_DIGEST}"
-    watcher.env["FAKE_API_CONTAINERS"] = (
-        f"api-old={old_image} api-new={RELEASE['control_plane']}"
+    watcher.env["FAKE_API_CONTAINERS"] = " ".join(
+        [
+            f"api-old|running|ge|api|False|{old_image}",
+            f"api-new|running|ge|api|False|{RELEASE['control_plane']}",
+        ]
     )
     watcher.state.release = json.dumps(RELEASE)
 
@@ -1048,11 +1071,53 @@ def test_two_slot_overlap_targets_only_selected_image_container(
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
 
 
+def test_container_selection_enforces_status_project_service_oneoff_and_ancestor(
+    watcher: Watcher,
+) -> None:
+    """Selection excludes exited, other-project, non-api, oneoff, and stale-image
+    containers, targeting only the one matching all five filters."""
+    img = RELEASE["control_plane"]
+    old_img = f"{REGISTRY}/control-plane@{OLD_DIGEST}"
+    watcher.env["FAKE_API_CONTAINERS"] = " ".join(
+        [
+            f"api-exited|exited|ge|api|False|{img}",
+            f"api-other-proj|running|other|api|False|{img}",
+            f"worker-same-img|running|ge|worker|False|{img}",
+            f"api-oneoff|running|ge|api|True|{img}",
+            f"api-stale|running|ge|api|False|{old_img}",
+            f"api-match|running|ge|api|False|{img}",
+        ]
+    )
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert "no unique running api container" not in done.stderr
+    calls = _normalize_catalog_exec(watcher.docker_calls())
+    assert _catalog_publish(target="api-match") in calls
+    for rejected in (
+        "api-exited",
+        "api-other-proj",
+        "worker-same-img",
+        "api-oneoff",
+        "api-stale",
+    ):
+        assert not any(f"exec {rejected} " in call for call in calls)
+
+
 @pytest.mark.parametrize(
     "containers",
     [
-        f"api-old={REGISTRY}/control-plane@{OLD_DIGEST}",
-        f"api-1={RELEASE['control_plane']} api-2={RELEASE['control_plane']}",
+        f"api-old|running|ge|api|False|{REGISTRY}/control-plane@{OLD_DIGEST}",
+        " ".join(
+            [
+                f"api-1|running|ge|api|False|{RELEASE['control_plane']}",
+                f"api-2|running|ge|api|False|{RELEASE['control_plane']}",
+            ]
+        ),
+        f"api-oneoff|running|ge|api|True|{RELEASE['control_plane']}",
+        f"worker-only|running|ge|worker|False|{RELEASE['control_plane']}",
+        f"other-proj|running|other|api|False|{RELEASE['control_plane']}",
         "",
     ],
 )
@@ -1081,6 +1146,7 @@ def test_host_timeout_kills_process_group_and_child_holding_stderr(
     """Host timeout runs without --foreground so a stalled selection or exec plus
     any spawned child inheriting stderr are killed together within HEALTH_TIMEOUT."""
     watcher.env[stall_env] = "1"
+    watcher.env["FAKE_TIMEOUT_OVERRIDE_SECONDS"] = "0.25"
     watcher.state.release = json.dumps(RELEASE)
 
     done = watcher.once()
