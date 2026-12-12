@@ -167,6 +167,19 @@ def test_auth_defaults_the_url_to_the_hosted_api_bridge(tmp_path, monkeypatch):
     }
 
 
+def test_a_saved_login_on_the_old_host_follows_the_move(tmp_path, monkeypatch):
+    """A login saved before the host move asks the new host, not the 302."""
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    _push.save_login(_push.Login(url="https://dev.standardenvs.com/api/ge", key=KEY))
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"items": [], "total": 0}),
+    )
+    result = runner.invoke(app, ["task", "ls"])
+    assert result.exit_code == 0, result.output
+    assert [request.url.host for request in seen] == ["app.standardenvs.com"]
+
+
 def test_auth_refused_key_is_not_saved(tmp_path, monkeypatch):
     """A key the platform refuses leaves no login behind."""
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))

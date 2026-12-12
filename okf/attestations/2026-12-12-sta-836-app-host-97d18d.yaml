@@ -131,3 +131,10 @@
   status: pass
   method: "Read the CLI, API keys and MCP catalogue passages against the changed docs_seed blocks and test; the rest of the note was not re-read."
   details: "The guides run se auth with no --url and the API keys example quotes the platform the CLI now reports."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:26:25.235968Z"
+  kind: reread
+  status: pass
+  method: "Read the API key section's bridge sentence against the changed CLI default and the API keys guide; the rest of the note was not re-read."
+  details: "se auth signs in to the hosted bridge by default; --url remains for another site."

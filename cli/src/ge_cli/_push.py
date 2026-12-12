@@ -52,6 +52,8 @@ CONFIG_NAME = "auth.json"
 BRIDGE_PATH = "/api/ge"
 #: The hosted app's bridge, which `se auth` writes when `--url` is not given.
 DEFAULT_API_URL = "https://app.standardenvs.com/api/ge"
+#: The hosted app's old site; a login saved there moves to the default's site.
+LEGACY_SITE = "https://dev.standardenvs.com"
 _TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
 #: Bytes of a file read, hashed or sent at a time.
 UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
@@ -158,9 +160,17 @@ def load_login() -> Login:
     path = login_path()
     try:
         raw = json.loads(path.read_text())
-        return Login(url=raw["url"], key=raw["key"])
+        return _on_the_hosted_site(Login(url=raw["url"], key=raw["key"]))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise PushRefused(f"no login at {path}; run `{COMMAND} auth` first") from exc
+
+
+def _on_the_hosted_site(login: Login) -> Login:
+    """A login saved on the site the app left, moved to where it answers now."""
+    if login.url != LEGACY_SITE and not login.url.startswith(f"{LEGACY_SITE}/"):
+        return login
+    site = DEFAULT_API_URL.removesuffix(BRIDGE_PATH)
+    return Login(url=site + login.url.removeprefix(LEGACY_SITE), key=login.key)
 
 
 def whoami(login: Login, client: httpx.Client) -> str:

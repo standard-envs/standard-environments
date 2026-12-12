@@ -438,7 +438,8 @@ the shared initiate-login URL with one developer's localhost address.
    ```
    curl -H "Authorization: Bearer ge-sk-<prefix>.<secret>" http://localhost:8001/identity/current
    ```
-   or through the site's bridge, which is how `se auth --url https://<site>/api/ge` reaches it.
+   or through the site's bridge, which is what `se auth` signs in to by default since the
+   2026-12-11 host move (`https://app.standardenvs.com/api/ge`; pass `--url` for another site).
    Revoke it later with:
    ```
    ge-ingest users api-key revoke <prefix>
