@@ -123,7 +123,7 @@ supersedes: []
 ## Scope and current evidence
 
 GE's hosted development app uses invite-only WorkOS sign-in until the Production
-cutover in [ADR-0035](../adrs/adr-0035-open-self-signup.md). The existing
+cutover in [ADR-0036](../adrs/adr-0036-open-self-signup.md). The existing
 application is in WorkOS staging. On 2026-10-01 its dashboard was updated to
 allow localhost callback and sign-out URLs on ports 3000 and 3028, preserving
 the hosted defaults and initiate-login URL. New-developer local

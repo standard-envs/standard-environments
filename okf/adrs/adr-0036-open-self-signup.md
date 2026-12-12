@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0035: Open Self Sign-Up"
+title: "ADR-0036: Open Self Sign-Up"
 description: "Open WorkOS Production sign-up with contributor defaults and own credentials."
 resource: "web/src/app/auth/sign-in/page.tsx"
 tags: [adr, identity, workos, security]
@@ -21,7 +21,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-838"
 ---
 
-# ADR-0035: Open Self Sign-Up
+# ADR-0036: Open Self Sign-Up
 
 ## Status
 

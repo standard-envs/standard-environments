@@ -429,7 +429,7 @@ a 409 "that person is already a member". The platform owner's invite of an email
 account asks WorkOS, so its 400 or 503 comes only for such an email; the platform owner
 sees every account in People anyway.
 
-Accounts remain invite-only in Staging; Production open sign-up is planned in [ADR-0035](../adrs/adr-0035-open-self-signup.md).
+Accounts remain invite-only in Staging; Production open sign-up is planned in [ADR-0036](../adrs/adr-0036-open-self-signup.md).
 When the platform owner invites an email with no account, to an organization they own,
 the route also sends the WorkOS invitation People sends, unless one is still open.
 Any other owner's invitation to such an email is stored with no email sent. Once an
