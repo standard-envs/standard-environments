@@ -324,8 +324,8 @@ its submitter every value.
   or after it, posts a `compute_charge` ledger entry ([compute usage](compute-usage-metering.md#what-accounts-are-charged-sta-65),
   [ADR-0039](../adrs/adr-0039-compute-charges-post-to-ledger.md)). Triggers
   refuse an insert or change that sets it before the clock at that write
-  (`clock_timestamp()`); clearing it, or an
-  update that leaves it unchanged, passes. Zero does not publish it, since the
+  (`clock_timestamp()`), so enrollment names a time ahead of the write; clearing
+  it, or an update that leaves it unchanged, passes. Zero does not publish it, since the
   publication lists the other four columns by name.
 
 ## Members and invitations (step 3, STA-65)
