@@ -1,0 +1,21 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-831-ledger-at-close"
+  at: "2026-12-12T13:36:37.898930Z"
+  kind: reread
+  status: pass
+  method: "Whole note read at planning (plan file, What I read). This session re-read lines 1-30, 92-104, 215-232 and 500-520 against metering.py record_close and _record_charge, charges.py charge_cents, usage.py account_for and migration 20261212_ledger_compute_charge.py. Not re-read: the bill, month close, Google billing and access sections, which this change does not touch."
+  details: "What accounts are charged: record_close posts each close's charge_cents as one compute_charge ledger entry for an organization enrolled (charges_from) at or before launch, once per close, never 0 cents; nothing reads the entries yet (STA-831, ADR-0039)."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-831-ledger-at-close"
+  at: "2026-12-12T13:36:43.715456Z"
+  kind: reread
+  status: pass
+  method: "Kinds, provisioning, metering accounts and rollout boundary sections read at planning. This session re-read lines 1-20, 297-320 and 495-520 against identity.py Organization, migration 20261212_ledger_compute_charge.py (column and triggers), metering.py _record_charge and services/zero/publication.json lines 713-719. Not re-read: members and invitations, live reads, Settings and tasks/benchmarks sections."
+  details: "Metering accounts: new charges_from bullet (NULL for every organization, triggers refuse a past boundary, not published to Zero); covers the new migration (STA-831, ADR-0039)."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "claude/sta-831-ledger-at-close"
+  at: "2026-12-12T13:36:44.808664Z"
+  kind: reread
+  status: pass
+  method: "Written this session from metering.py record_close and _record_charge, the migration, identity.py Organization, ledger.py lines 1-80, charges.py lines 18-45, the read-only production counts (ge-dev-db-dump, 2026-12-12) and the scratch-database run on c31bfa9544."
+  details: "New ADR: compute charges post to the ledger from an organization's enrollment (STA-831)."

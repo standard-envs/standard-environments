@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import runpy
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -38,6 +39,23 @@ _MIGRATION_PATH = (
     / "versions"
     / "20261203_organizations.py"
 )
+#: Later migrations that add columns to these tables; the model maps them too.
+_LATER_COLUMN_MIGRATIONS = (
+    _MIGRATION_PATH.with_name("20261212_ledger_compute_charge.py"),
+)
+
+
+def _columns_added_later(table: str) -> dict[str, bool | None]:
+    """Name and nullability of each column the later migrations add to *table*."""
+    added: dict[str, bool | None] = {}
+    for path in _LATER_COLUMN_MIGRATIONS:
+        upgrade = runpy.run_path(str(path))["upgrade"]
+        upgrade.__globals__["op"] = operations = MagicMock()
+        upgrade()
+        for call in operations.add_column.call_args_list:
+            if call.args[0] == table:
+                added[call.args[1].name] = call.args[1].nullable
+    return added
 
 
 def _load_migration() -> ModuleType:
@@ -423,7 +441,7 @@ def test_organizations_migration_columns_match_models() -> None:
         item.name: item.nullable
         for item in created_tables["organizations"]
         if isinstance(item, sa.Column)
-    }
+    } | _columns_added_later("organizations")
     assert org_cols == {
         col.name: col.nullable for col in Organization.__table__.columns
     }
