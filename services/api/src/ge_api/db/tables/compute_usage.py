@@ -72,6 +72,14 @@ class ComputeUsageAttempt(Base):
             "ix_compute_usage_attempts_org_started", "organization_id", "started_at"
         ),
         sa.Index("ix_compute_usage_attempts_subject", "subject_kind", "subject_id"),
+        # The usage close's anti-join reads only these columns. A partial index on
+        # `subject_kind = 'job'` would go unused, since a generic plan binds the kind.
+        sa.Index(
+            "ix_compute_usage_attempts_kind_attempt",
+            "subject_kind",
+            "attempt_id",
+            postgresql_include=["subject_id"],
+        ),
     )
 
     attempt_id: Mapped[UUID] = _uuid_pk()

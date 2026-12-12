@@ -412,9 +412,11 @@ preparing and opening it still answer 409. A ready round counts its samples and 
 non-ready one counts eligible coverage entries.
 
 Only the worker prepares, so the API process never reads a run's retained outputs for a
-review. Job finish triggers preparation after its execution transaction, and one
-housekeeping sweep repairs pending work every minute in bounded batches ordered by each
-pair's last attempt. The sweep takes only tasks with a job that finished after their
+review. Job finish triggers preparation after its execution transaction, and the
+`human_reviews` step of the deployment's one reconcile (every 300 s) repairs pending work
+in bounded batches ordered by each pair's last attempt. It reads the tasks that keep a
+review through `ix_run_group_tasks_reviewed` (`task_id` where `review_snapshot IS NOT
+NULL`), not the whole `run_group_tasks` table. The sweep takes only tasks with a job that finished after their
 `review_prepared_at`, a slot whose automatic retry decision was settled
 after it (`automatic_retry_evaluated_at`, with no new finish), or a newest round with
 `artifacts_pending`. The start-time retry drain prepares each source it settles once its

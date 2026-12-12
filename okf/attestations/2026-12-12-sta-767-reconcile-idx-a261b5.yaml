@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-767-reconcile-idx"
+  at: "2026-12-12T01:51:56.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one paragraph adding ix_run_group_tasks_reviewed). Searched each note for review_snapshot, run_group_tasks, ix_run_group, ix_compute_usage, human_reviews, prepare_human_reviews, usage_close, close_usage_attempts, compute_usage_attempts: no hits in campaigns, human-review-artifacts, task-qa. Read the hits in temporal-orchestration.md (747-756, 1011) and worker-loop.md (1640, 1663): step order, 5-minute cadence and idle no-commit still hold, since the change only adds two indexes. Nothing else in these notes was read."
+  details: "Two indexes for the reconcile's idle reads; no step, cadence or behaviour changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent1/sta-767-reconcile-idx"
+  at: "2026-12-12T01:51:56.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one paragraph adding ix_run_group_tasks_reviewed). Searched each note for review_snapshot, run_group_tasks, ix_run_group, ix_compute_usage, human_reviews, prepare_human_reviews, usage_close, close_usage_attempts, compute_usage_attempts: no hits in campaigns, human-review-artifacts, task-qa. Read the hits in temporal-orchestration.md (747-756, 1011) and worker-loop.md (1640, 1663): step order, 5-minute cadence and idle no-commit still hold, since the change only adds two indexes. Nothing else in these notes was read."
+  details: "Two indexes for the reconcile's idle reads; no step, cadence or behaviour changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agent1/sta-767-reconcile-idx"
+  at: "2026-12-12T01:51:56.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one paragraph adding ix_run_group_tasks_reviewed). Searched each note for review_snapshot, run_group_tasks, ix_run_group, ix_compute_usage, human_reviews, prepare_human_reviews, usage_close, close_usage_attempts, compute_usage_attempts: no hits in campaigns, human-review-artifacts, task-qa. Read the hits in temporal-orchestration.md (747-756, 1011) and worker-loop.md (1640, 1663): step order, 5-minute cadence and idle no-commit still hold, since the change only adds two indexes. Nothing else in these notes was read."
+  details: "Two indexes for the reconcile's idle reads; no step, cadence or behaviour changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/sta-767-reconcile-idx"
+  at: "2026-12-12T01:51:56.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one paragraph adding ix_run_group_tasks_reviewed). Searched each note for review_snapshot, run_group_tasks, ix_run_group, ix_compute_usage, human_reviews, prepare_human_reviews, usage_close, close_usage_attempts, compute_usage_attempts: no hits in campaigns, human-review-artifacts, task-qa. Read the hits in temporal-orchestration.md (747-756, 1011) and worker-loop.md (1640, 1663): step order, 5-minute cadence and idle no-commit still hold, since the change only adds two indexes. Nothing else in these notes was read."
+  details: "Two indexes for the reconcile's idle reads; no step, cadence or behaviour changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent1/sta-767-reconcile-idx"
+  at: "2026-12-12T01:51:56.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one paragraph adding ix_run_group_tasks_reviewed). Searched each note for review_snapshot, run_group_tasks, ix_run_group, ix_compute_usage, human_reviews, prepare_human_reviews, usage_close, close_usage_attempts, compute_usage_attempts: no hits in campaigns, human-review-artifacts, task-qa. Read the hits in temporal-orchestration.md (747-756, 1011) and worker-loop.md (1640, 1663): step order, 5-minute cadence and idle no-commit still hold, since the change only adds two indexes. Nothing else in these notes was read."
+  details: "Two indexes for the reconcile's idle reads; no step, cadence or behaviour changed."

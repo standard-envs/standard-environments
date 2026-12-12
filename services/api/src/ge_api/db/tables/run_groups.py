@@ -346,6 +346,12 @@ class RunGroupTask(Base):
         digest_check("task_digest"),
         digest_check("archive_digest"),
         sa.CheckConstraint("ordinal >= 0", name="ordinal_nonnegative"),
+        # The review repair sweep reads only these rows (24 of 16,507, 2026-12-12).
+        sa.Index(
+            "ix_run_group_tasks_reviewed",
+            "task_id",
+            postgresql_where=sa.text("review_snapshot IS NOT NULL"),
+        ),
     )
 
     group_id: Mapped[UUID] = mapped_column(
