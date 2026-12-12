@@ -198,16 +198,19 @@ default (2026-11-02). A stage cut anyway retries: `plugin_run_stage` has no atte
 Once `healthy_within` passes and before reporting `healthy` (and before `docker image prune -af`),
 `ge-release.sh` runs one non-gating catalog publication step in the selected API image:
 `compose run --rm --no-deps -T api python -m ge_api.services.harness_catalog` (STA-470,
-[ADR-0027](../adrs/adr-0027-harness-catalog-through-zero.md)). Running after the swap and health
-check ensures old `api` containers are stopped and cannot overwrite newer catalog rows, while
-intentional rollbacks naturally publish the rolled-back image's catalog. With Zero enabled, it
-rewrites only rows whose digest moved and emits `harness catalog: <N> entries, <W> written, <R> removed`
-at `INFO` through `ge_core.process_logging.info_line` even under the API's `WARNING` root; on
-failure or degraded Harbor discovery it warns (class name only on errors), leaves prior rows intact,
-and still reports the release `healthy` (no gate or retry timer). On an older image from
-`6e156ec3c`..`main` (which has the module without `__main__`), `python -m` exits 0 as a no-op while
-that image's own startup writer ran during `swap`; on an image predating `6e156ec3c`, the step logs
-its non-gating warning and still reports `healthy`.
+[ADR-0027](../adrs/adr-0027-harness-catalog-through-zero.md)). Because updated API processes cannot
+publish at startup and arm no background retry, only this release step writes `harness_catalog`
+(while `healthy_within` itself checks running services and restart deltas, and `swap` warns if
+stopping an old container fails), and intentional rollbacks naturally publish the rolled-back image's
+catalog. With Zero enabled, it rewrites only rows whose digest moved and emits
+`harness catalog: <N> entries, <W> written, <R> removed` at `INFO` through
+`ge_core.process_logging.info_line` even under the API's `WARNING` root; on degraded Harbor discovery
+it warns and skips the table entirely, and on a database or runtime error its transaction rolls back
+and the CLI warns with the exception class only (and guards `dispose_engine()` the same way) while
+`ge-release.sh` still reports the release `healthy` (no gate or retry timer). On an older image
+carrying the prior startup writer without the CLI entrypoint, `python -m` exits 0 as a no-op while
+that image's own startup writer runs; on an image predating the module, the step logs its non-gating
+warning and still reports `healthy`.
 
 ## 1. Apply the VM
 

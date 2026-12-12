@@ -1,69 +1,69 @@
 - note: "okf/adrs/adr-0027-harness-catalog-through-zero.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T02:53:32.415602Z"
+  at: "2026-12-12T03:09:19.975657Z"
   kind: reread
   status: pass
-  method: "Re-read the edited sections after final edits (adr-0027 lines 1-102, harness-library.md lines 55-63, zero-display-sync.md lines 273-292, main-vm.md lines 190-218, isolated-worktree-dev-stack.md lines 218-245) against the edited code (harness_catalog.py lines 1-169, db/tables/harness_catalog.py lines 1-26, main.py lines 315-345, ge-release.sh lines 170-192); unrelated sections of those notes were not re-read."
-  details: "STA-470 Option A: move harness catalog publication from API startup to one non-gating post-health step in ge-release.sh, keep prior rows on failure/degraded discovery, log counts via info_line, document explicit isolated Zero CLI."
+  method: "Re-read the final edited sections (adr-0027 lines 1-106, harness-library.md lines 57-63, zero-display-sync.md lines 275-290, main-vm.md lines 196-220, isolated-worktree-dev-stack.md lines 218-245) against the final code including disposal guard and release script notes (harness_catalog.py lines 1-177, db/tables/harness_catalog.py lines 1-26, main.py lines 315-345, ge-release.sh lines 175-196); unrelated sections of those notes were not re-read."
+  details: "STA-470 Option A: move harness catalog publication from API startup to one non-gating post-health step in ge-release.sh, distinguish degraded-discovery skip from rolled-back write errors and guarded engine disposal, clarify ownership invariant and older-image wording, document explicit isolated Zero CLI."
 - note: "okf/architectures/harness-library.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T02:53:32.415602Z"
+  at: "2026-12-12T03:09:19.975657Z"
   kind: reread
   status: pass
-  method: "Re-read the edited sections after final edits (adr-0027 lines 1-102, harness-library.md lines 55-63, zero-display-sync.md lines 273-292, main-vm.md lines 190-218, isolated-worktree-dev-stack.md lines 218-245) against the edited code (harness_catalog.py lines 1-169, db/tables/harness_catalog.py lines 1-26, main.py lines 315-345, ge-release.sh lines 170-192); unrelated sections of those notes were not re-read."
-  details: "STA-470 Option A: move harness catalog publication from API startup to one non-gating post-health step in ge-release.sh, keep prior rows on failure/degraded discovery, log counts via info_line, document explicit isolated Zero CLI."
+  method: "Re-read the final edited sections (adr-0027 lines 1-106, harness-library.md lines 57-63, zero-display-sync.md lines 275-290, main-vm.md lines 196-220, isolated-worktree-dev-stack.md lines 218-245) against the final code including disposal guard and release script notes (harness_catalog.py lines 1-177, db/tables/harness_catalog.py lines 1-26, main.py lines 315-345, ge-release.sh lines 175-196); unrelated sections of those notes were not re-read."
+  details: "STA-470 Option A: move harness catalog publication from API startup to one non-gating post-health step in ge-release.sh, distinguish degraded-discovery skip from rolled-back write errors and guarded engine disposal, clarify ownership invariant and older-image wording, document explicit isolated Zero CLI."
 - note: "okf/architectures/zero-display-sync.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T02:53:32.415602Z"
+  at: "2026-12-12T03:09:19.975657Z"
   kind: reread
   status: pass
-  method: "Re-read the edited sections after final edits (adr-0027 lines 1-102, harness-library.md lines 55-63, zero-display-sync.md lines 273-292, main-vm.md lines 190-218, isolated-worktree-dev-stack.md lines 218-245) against the edited code (harness_catalog.py lines 1-169, db/tables/harness_catalog.py lines 1-26, main.py lines 315-345, ge-release.sh lines 170-192); unrelated sections of those notes were not re-read."
-  details: "STA-470 Option A: move harness catalog publication from API startup to one non-gating post-health step in ge-release.sh, keep prior rows on failure/degraded discovery, log counts via info_line, document explicit isolated Zero CLI."
+  method: "Re-read the final edited sections (adr-0027 lines 1-106, harness-library.md lines 57-63, zero-display-sync.md lines 275-290, main-vm.md lines 196-220, isolated-worktree-dev-stack.md lines 218-245) against the final code including disposal guard and release script notes (harness_catalog.py lines 1-177, db/tables/harness_catalog.py lines 1-26, main.py lines 315-345, ge-release.sh lines 175-196); unrelated sections of those notes were not re-read."
+  details: "STA-470 Option A: move harness catalog publication from API startup to one non-gating post-health step in ge-release.sh, distinguish degraded-discovery skip from rolled-back write errors and guarded engine disposal, clarify ownership invariant and older-image wording, document explicit isolated Zero CLI."
 - note: "okf/runbooks/main-vm.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T02:53:32.415602Z"
+  at: "2026-12-12T03:09:19.975657Z"
   kind: reread
   status: pass
-  method: "Re-read the edited sections after final edits (adr-0027 lines 1-102, harness-library.md lines 55-63, zero-display-sync.md lines 273-292, main-vm.md lines 190-218, isolated-worktree-dev-stack.md lines 218-245) against the edited code (harness_catalog.py lines 1-169, db/tables/harness_catalog.py lines 1-26, main.py lines 315-345, ge-release.sh lines 170-192); unrelated sections of those notes were not re-read."
-  details: "STA-470 Option A: move harness catalog publication from API startup to one non-gating post-health step in ge-release.sh, keep prior rows on failure/degraded discovery, log counts via info_line, document explicit isolated Zero CLI."
+  method: "Re-read the final edited sections (adr-0027 lines 1-106, harness-library.md lines 57-63, zero-display-sync.md lines 275-290, main-vm.md lines 196-220, isolated-worktree-dev-stack.md lines 218-245) against the final code including disposal guard and release script notes (harness_catalog.py lines 1-177, db/tables/harness_catalog.py lines 1-26, main.py lines 315-345, ge-release.sh lines 175-196); unrelated sections of those notes were not re-read."
+  details: "STA-470 Option A: move harness catalog publication from API startup to one non-gating post-health step in ge-release.sh, distinguish degraded-discovery skip from rolled-back write errors and guarded engine disposal, clarify ownership invariant and older-image wording, document explicit isolated Zero CLI."
 - note: "okf/runbooks/isolated-worktree-dev-stack.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T02:53:32.415602Z"
+  at: "2026-12-12T03:09:19.975657Z"
   kind: reread
   status: pass
-  method: "Re-read the edited sections after final edits (adr-0027 lines 1-102, harness-library.md lines 55-63, zero-display-sync.md lines 273-292, main-vm.md lines 190-218, isolated-worktree-dev-stack.md lines 218-245) against the edited code (harness_catalog.py lines 1-169, db/tables/harness_catalog.py lines 1-26, main.py lines 315-345, ge-release.sh lines 170-192); unrelated sections of those notes were not re-read."
-  details: "STA-470 Option A: move harness catalog publication from API startup to one non-gating post-health step in ge-release.sh, keep prior rows on failure/degraded discovery, log counts via info_line, document explicit isolated Zero CLI."
+  method: "Re-read the final edited sections (adr-0027 lines 1-106, harness-library.md lines 57-63, zero-display-sync.md lines 275-290, main-vm.md lines 196-220, isolated-worktree-dev-stack.md lines 218-245) against the final code including disposal guard and release script notes (harness_catalog.py lines 1-177, db/tables/harness_catalog.py lines 1-26, main.py lines 315-345, ge-release.sh lines 175-196); unrelated sections of those notes were not re-read."
+  details: "STA-470 Option A: move harness catalog publication from API startup to one non-gating post-health step in ge-release.sh, distinguish degraded-discovery skip from rolled-back write errors and guarded engine disposal, clarify ownership invariant and older-image wording, document explicit isolated Zero CLI."
 - note: "okf/architectures/campaigns.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T02:53:34.719446Z"
+  at: "2026-12-12T03:09:22.134498Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
   details: "STA-470 Option A: main.py drops start_harness_catalog at API start and ge-release.sh adds a post-health one-shot catalog publish; nothing these notes state changed."
 - note: "okf/research/zero-comparison-2026-10-20.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T02:53:34.719446Z"
+  at: "2026-12-12T03:09:22.134498Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
   details: "STA-470 Option A: main.py drops start_harness_catalog at API start and ge-release.sh adds a post-health one-shot catalog publish; nothing these notes state changed."
 - note: "okf/architectures/gcp-control-plane.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T02:53:34.719446Z"
+  at: "2026-12-12T03:09:22.134498Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
   details: "STA-470 Option A: main.py drops start_harness_catalog at API start and ge-release.sh adds a post-health one-shot catalog publish; nothing these notes state changed."
 - note: "okf/architectures/live-events.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T02:53:34.719446Z"
+  at: "2026-12-12T03:09:22.134498Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."
   details: "STA-470 Option A: main.py drops start_harness_catalog at API start and ge-release.sh adds a post-health one-shot catalog publish; nothing these notes state changed."
 - note: "okf/architectures/task-qa.md"
   by: "agent9/sta-470-release-catalog-writer"
-  at: "2026-12-12T02:53:34.719446Z"
+  at: "2026-12-12T03:09:22.134498Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all five notes with rg for harness_catalog, start_harness_catalog, publish_harness_catalog, ge-release, agents/catalog, and harnesses.catalog. Only live-events.md matched (lines 97, 1498 on ge-release.sh's 30 s poll and health/listener probes, read lines 1490-1510, unchanged). The rest of each note was not read."

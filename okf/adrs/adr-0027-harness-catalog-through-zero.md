@@ -45,8 +45,8 @@ On the main VM, `infra/main-vm/ge-release.sh` starts the new `api` container bes
 `:8001` (`SO_REUSEPORT`) during swaps. When each API container wrote `harness_catalog` at startup (with
 `retry_beside`), an older container restarting or retrying during the overlap could acquire
 `LOCK TABLE harness_catalog IN EXCLUSIVE MODE` after the new container and leave older rows stored
-permanently while deployment reported `healthy`. An automatic restart of an old container is not a
-requested rollback.
+until the next successful publication while deployment reported `healthy`. An automatic restart of an
+old container is not a requested rollback.
 
 ## Decision
 
@@ -58,9 +58,11 @@ requested rollback.
    command builds the catalog and, under `LOCK TABLE harness_catalog IN EXCLUSIVE MODE`, upserts only rows
    whose digest moved and deletes entries no longer built, so an unchanged catalog writes nothing. It logs
    actual `entries`, `written`, and `removed` counts through `ge_core.process_logging.info_line`, keeping
-   the line visible under the API's `WARNING` root. On degraded Harbor discovery or any runtime/database
-   failure, it logs a warning (class name only on exceptions, never bound values or credentials), leaves
-   the previous rows intact, and does not fail deployment. With Zero disabled it skips cleanly.
+   the line visible under the API's `WARNING` root. On degraded Harbor discovery it logs a warning and
+   returns without opening a database transaction or touching `harness_catalog`; on a runtime/database
+   failure its transaction rolls back (leaving the previous committed rows intact) and the CLI logs only
+   the exception class (and guards `dispose_engine()` the same way) without failing deployment. With Zero
+   disabled it skips cleanly.
 2. **Two reasons, not one flag.** Each row records why its original and its adapter view cannot be
    browsed here (`original_unavailable`, `adapter_unavailable`): the tree route's own refusal, or the
    import failure of a Harbor agent whose module does not load. `GET /agents/catalog` returns them too.
@@ -84,14 +86,16 @@ requested rollback.
 
 ## Consequences
 
-- Only the release selected by `ge-release.sh` writes `harness_catalog`, after old API containers are
-  stopped and health checks pass, closing overlapping-container and off-VM startup stale-writer races
-  without adding a schema migration, version column, timer, or deployment gate.
+- Because updated API processes cannot publish `harness_catalog` at startup and arm no background retry,
+  only the single `ge-release.sh` step invoked in the selected release image after `swap` and
+  `healthy_within` writes the table. That closes overlapping-container and off-VM startup stale-writer
+  races without relying on `healthy_within` to prove every old container is gone, and without adding a
+  schema migration, version column, timer, or deployment gate.
 - Intentional rollbacks remain supported: rolling back re-applies the target release through
   `ge-release.sh`, which runs the target image's catalog publisher and restores that release's rows.
-- Transition and older-image compatibility: when `ge-release.sh` applies an image from `6e156ec3c`..`main`
-  (where `ge_api.services.harness_catalog` exists without a `__main__` block), `python -m` exits 0 as a
-  no-op while that image's own startup writer runs; an image predating `6e156ec3c` logs a non-gating
+- Transition and older-image compatibility: when `ge-release.sh` applies an older image that carries the
+  prior startup writer without the CLI entrypoint, `python -m ge_api.services.harness_catalog` exits 0 as
+  a no-op while that image's own startup writer runs; an image predating the module logs a non-gating
   warning and still reports `healthy`. If a release applies the new API image before `ge-release.sh` is
   updated, prior stored rows stay intact until the updated release script runs.
 - A failure or degraded Harbor discovery during the release step leaves the last good rows in place until
