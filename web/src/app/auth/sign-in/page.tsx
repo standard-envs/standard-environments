@@ -18,19 +18,16 @@ export default async function SignIn({
   const reauth = params.reauth === "1";
   const openSignUp = openSignUpEnabled();
   const startHref = `/auth/start?returnTo=${encodeURIComponent(returnTo)}${reauth ? "&reauth=1" : ""}`;
+  let intro = "Access is by invitation. Use the email your invite went to, or the Google or GitHub account with that email.";
+  if (reauth) intro = "Confirm your identity to continue this admin action.";
+  else if (openSignUp) intro = "Sign in or create an account with Google, GitHub, or an email code.";
   return <main className="app-atmosphere grid min-h-screen place-items-center px-4">
     <section className="w-full max-w-sm rounded-2xl border border-border bg-panel/80 p-8 shadow-[0_24px_64px_color-mix(in_oklab,var(--bg)_70%,transparent)] backdrop-blur-xl">
       <span className="grid h-10 w-10 place-items-center rounded-xl border border-accent/45 bg-accent-dim text-accent shadow-[0_0_26px_var(--accent-dim)]">
         <Boxes size={18} strokeWidth={2.2} />
       </span>
       <h1 className="mt-6 text-xl font-semibold tracking-[-0.02em]">Sign in to {SITE_NAME.toLowerCase()}</h1>
-      <p className="mt-2 text-sm text-muted">
-        {reauth
-          ? "Confirm your identity to continue this admin action."
-          : openSignUp
-            ? "Sign in or create an account with Google, GitHub, or an email code."
-            : "Access is by invitation. Use the email your invite went to, or the Google or GitHub account with that email."}
-      </p>
+      <p className="mt-2 text-sm text-muted">{intro}</p>
       <p className="mt-3 text-sm text-muted">
         By signing in you agree to the{" "}
         <a href={TERMS_URL} className="underline">Terms</a>

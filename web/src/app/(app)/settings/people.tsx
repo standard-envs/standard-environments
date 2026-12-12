@@ -26,10 +26,16 @@ export function People({ openSignUp }: { openSignUp: boolean }) {
   const setRole = useSetPersonRole();
   useMarkContent(queryView(people, { keepsData: true }) === "content");
 
+  let accessNotice: string | null = null;
+  if (!isDevelopment) {
+    if (openSignUp) accessNotice = "Anyone can sign up. ";
+    else accessNotice = "Access is by invitation. ";
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
-        {isDevelopment ? null : openSignUp ? "Anyone can sign up. " : "Access is by invitation. "}
+        {accessNotice}
         A dev sees every run and admin section, and launches only
         with their own provider keys. Only you send WorkOS invitations from People,
         change roles, or spend the owner&apos;s keys.
