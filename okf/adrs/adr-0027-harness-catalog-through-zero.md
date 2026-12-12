@@ -53,15 +53,20 @@ old container is not a requested rollback.
 1. **Release-owned stored rows.** `harness_catalog` holds one row per catalog entry: the item, its list
    position, and a digest over both plus the reasons below. API startup does not write `harness_catalog`
    and arms no background retry (`retry_beside`). Instead, `infra/main-vm/ge-release.sh` runs one
-   non-gating step in the selected API image once `healthy_within` passes and before reporting `healthy`:
-   `compose run --rm --no-deps -T api python -m ge_api.services.harness_catalog`. With Zero enabled, that
-   command builds the catalog and, under `LOCK TABLE harness_catalog IN EXCLUSIVE MODE`, upserts only rows
-   whose digest moved and deletes entries no longer built, so an unchanged catalog writes nothing. It logs
-   actual `entries`, `written`, and `removed` counts through `ge_core.process_logging.info_line`, keeping
-   the line visible under the API's `WARNING` root. On degraded Harbor discovery it logs a warning and
-   returns without opening a database transaction or touching `harness_catalog`; on a runtime/database
-   failure its transaction rolls back (leaving the previous committed rows intact) and the CLI logs only
-   the exception class (and guards `dispose_engine()` the same way) without failing deployment. With Zero
+   non-gating step in the selected API image once `healthy_within` passes and before reporting `healthy`,
+   passing its existing `HEALTH_TIMEOUT` budget:
+   `compose run --rm --no-deps -T -e "GE_HEALTH_TIMEOUT_SECONDS=${HEALTH_TIMEOUT}" api python -m ge_api.services.harness_catalog`.
+   Inside that container, `GE_HEALTH_TIMEOUT_SECONDS` sets a one-shot deadline (transaction-local
+   PostgreSQL `lock_timeout` and `statement_timeout` plus `asyncio.timeout` on publication and
+   `dispose_engine()`, with no arbitrary new duration, polling, or detached writer) so lock contention or
+   a stalled database cannot hang the release watcher. With Zero enabled, that command builds the catalog
+   and, under `LOCK TABLE harness_catalog IN EXCLUSIVE MODE`, upserts only rows whose digest moved and
+   deletes entries no longer built, so an unchanged catalog writes nothing. It logs actual `entries`,
+   `written`, and `removed` counts through `ge_core.process_logging.info_line`, keeping the line visible
+   under the API's `WARNING` root. On degraded Harbor discovery it logs a warning and returns without
+   opening a database transaction or touching `harness_catalog`; on a timeout or runtime/database failure
+   its transaction rolls back (leaving the previous committed rows intact) and the CLI logs only the
+   exception class (and guards `dispose_engine()` the same way) without failing deployment. With Zero
    disabled it skips cleanly.
 2. **Two reasons, not one flag.** Each row records why its original and its adapter view cannot be
    browsed here (`original_unavailable`, `adapter_unavailable`): the tree route's own refusal, or the

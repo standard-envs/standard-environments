@@ -196,17 +196,21 @@ default (2026-11-02). A stage cut anyway retries: `plugin_run_stage` has no atte
 ([temporal-orchestration](../architectures/temporal-orchestration.md)).
 
 Once `healthy_within` passes and before reporting `healthy` (and before `docker image prune -af`),
-`ge-release.sh` runs one non-gating catalog publication step in the selected API image:
-`compose run --rm --no-deps -T api python -m ge_api.services.harness_catalog` (STA-470,
-[ADR-0027](../adrs/adr-0027-harness-catalog-through-zero.md)). Because updated API processes cannot
-publish at startup and arm no background retry, only this release step writes `harness_catalog`
+`ge-release.sh` runs one non-gating catalog publication step in the selected API image within the
+existing `HEALTH_TIMEOUT` budget:
+`compose run --rm --no-deps -T -e "GE_HEALTH_TIMEOUT_SECONDS=${HEALTH_TIMEOUT}" api python -m ge_api.services.harness_catalog`
+(STA-470, [ADR-0027](../adrs/adr-0027-harness-catalog-through-zero.md)). Because updated API processes
+cannot publish at startup and arm no background retry, only this release step writes `harness_catalog`
 (while `healthy_within` itself checks running services and restart deltas, and `swap` warns if
 stopping an old container fails), and intentional rollbacks naturally publish the rolled-back image's
-catalog. With Zero enabled, it rewrites only rows whose digest moved and emits
+catalog. Inside the container, `GE_HEALTH_TIMEOUT_SECONDS` enforces a one-shot deadline (transaction-local
+`lock_timeout` and `statement_timeout` plus `asyncio.timeout` on publication and `dispose_engine()`),
+bounding lock contention or a stalled database without adding an arbitrary duration, polling, detached
+writers, or a deployment gate. With Zero enabled, it rewrites only rows whose digest moved and emits
 `harness catalog: <N> entries, <W> written, <R> removed` at `INFO` through
 `ge_core.process_logging.info_line` even under the API's `WARNING` root; on degraded Harbor discovery
-it warns and skips the table entirely, and on a database or runtime error its transaction rolls back
-and the CLI warns with the exception class only (and guards `dispose_engine()` the same way) while
+it warns and skips the table entirely, and on a timeout or database/runtime error its transaction rolls
+back and the CLI warns with the exception class only (and guards `dispose_engine()` the same way) while
 `ge-release.sh` still reports the release `healthy` (no gate or retry timer). On an older image
 carrying the prior startup writer without the CLI entrypoint, `python -m` exits 0 as a no-op while
 that image's own startup writer runs; on an image predating the module, the step logs its non-gating

@@ -178,10 +178,9 @@ apply() {
   local failed_service="" baseline settled crashed
   baseline="$(restarts)" || baseline=""
   if healthy_within; then
-    # Publish once from the selected API image; failures warn and keep previous rows.
-    # Review finding (add timeout or move after report) declined: Code rule 12 bars
-    # unmeasured caps (pull/up/prune have none) and STA-470 runs this before report.
-    compose run --rm --no-deps -T api python -m ge_api.services.harness_catalog \
+    # Publish once from the selected API image within HEALTH_TIMEOUT; failures warn and keep prior rows.
+    compose run --rm --no-deps -T -e "GE_HEALTH_TIMEOUT_SECONDS=${HEALTH_TIMEOUT}" api \
+      python -m ge_api.services.harness_catalog \
       || echo "ge-release: harness catalog update failed; leaving previous catalog" >&2
     report "${commit} healthy"
     # Old digests are never run again here; a rollback pulls by digest.

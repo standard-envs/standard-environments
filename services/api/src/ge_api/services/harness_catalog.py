@@ -6,6 +6,9 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
+import os
+import time
 from typing import Any, Literal
 
 import sqlalchemy as sa
@@ -89,9 +92,26 @@ def catalog_row(position: int, item: HarnessCatalogItemRead) -> dict[str, Any]:
     return {**row, "digest": hashlib.sha256(canonical.encode()).hexdigest()}
 
 
-async def publish_harness_catalog(sessions: async_sessionmaker[AsyncSession]) -> bool:
+def _release_deadline_seconds() -> float | None:
+    """Read the release health budget from `GE_HEALTH_TIMEOUT_SECONDS`, or None when
+    unset so local invocations invent no cap."""
+    raw = os.environ.get("GE_HEALTH_TIMEOUT_SECONDS", "").strip()
+    if not raw:
+        return None
+    seconds = float(raw)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("GE_HEALTH_TIMEOUT_SECONDS must be positive")
+    return seconds
+
+
+async def publish_harness_catalog(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    deadline_seconds: float | None = None,
+) -> bool:
     """Rewrite rows whose digest moved and drop removed entries; an unchanged catalog
     writes nothing, and degraded discovery warns while keeping prior rows."""
+    deadline = None if deadline_seconds is None else time.monotonic() + deadline_seconds
     # Review finding (r4885686014, concurrent roster discovery race) does not hold:
     # `_HARBOR_IMPORT_LOCK` serializes discovery in-process, publication runs as one
     # release step, and degraded discovery leaves prior stored rows intact.
@@ -105,7 +125,19 @@ async def publish_harness_catalog(sessions: async_sessionmaker[AsyncSession]) ->
         )
         return False
     rows = [catalog_row(n, item) for n, item in enumerate(catalog.items)]
+    if deadline is not None and deadline - time.monotonic() <= 0:
+        raise TimeoutError("harness catalog deadline elapsed before database write")
     async with sessions() as session, session.begin():
+        if deadline is not None:
+            remaining_ms = max(1, int(max(0.0, deadline - time.monotonic()) * 1000))
+            await session.execute(
+                sa.select(sa.func.set_config("lock_timeout", f"{remaining_ms}ms", True))
+            )
+            await session.execute(
+                sa.select(
+                    sa.func.set_config("statement_timeout", f"{remaining_ms}ms", True)
+                )
+            )
         # Concurrent runs write in turn; plain reads, Zero's copy included, go on.
         await session.execute(sa.text("LOCK TABLE harness_catalog IN EXCLUSIVE MODE"))
         stored = dict(
@@ -140,11 +172,22 @@ async def publish_harness_catalog(sessions: async_sessionmaker[AsyncSession]) ->
     return True
 
 
-async def publish_from_settings(settings: ApiSettings | None = None) -> int:
+async def publish_from_settings(
+    settings: ApiSettings | None = None,
+    *,
+    deadline_seconds: float | None = None,
+) -> int:
     """Run one release publication from *settings*; returns 0 when published or skipped
-    with Zero off, and 1 when degraded or failed (keeping prior rows)."""
+    with Zero off, and 1 when degraded, timed out, or failed (keeping prior rows)."""
     try:
         resolved = settings or get_api_settings()
+        budget = (
+            _release_deadline_seconds()
+            if deadline_seconds is None
+            else deadline_seconds
+        )
+        if budget is not None and (not math.isfinite(budget) or budget <= 0):
+            raise ValueError("deadline_seconds must be positive")
     except Exception as exc:  # noqa: BLE001 -- avoid leaking raw env values in logs
         logger.warning("harness catalog failed: %s", type(exc).__name__)
         return 1
@@ -152,14 +195,18 @@ async def publish_from_settings(settings: ApiSettings | None = None) -> int:
         logger.info("harness catalog: skipped (zero disabled)")
         return 0
     try:
-        published = await publish_harness_catalog(get_sessionmaker(resolved))
+        async with asyncio.timeout(budget):
+            published = await publish_harness_catalog(
+                get_sessionmaker(resolved), deadline_seconds=budget
+            )
     except Exception as exc:  # noqa: BLE001 -- non-gating release step keeps prior rows
         # A database error repeats its bound values, so only its class is logged.
         logger.warning("harness catalog failed: %s", type(exc).__name__)
         return 1
     finally:
         try:
-            await dispose_engine()
+            async with asyncio.timeout(budget):
+                await dispose_engine()
         except Exception as exc:  # noqa: BLE001 -- keep publish result and class-only log
             logger.warning(
                 "harness catalog engine close failed: %s", type(exc).__name__

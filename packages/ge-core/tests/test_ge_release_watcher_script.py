@@ -279,7 +279,7 @@ def _swapped(root: Path, *services: str) -> list[str]:
     return calls
 
 
-def _catalog_publish(root: Path) -> str:
+def _catalog_publish(root: Path, timeout: str = "1") -> str:
     """The one-shot catalog publication run in the selected API image."""
     return _compose(
         root,
@@ -287,6 +287,8 @@ def _catalog_publish(root: Path) -> str:
         "--rm",
         "--no-deps",
         "-T",
+        "-e",
+        f"GE_HEALTH_TIMEOUT_SECONDS={timeout}",
         "api",
         "python",
         "-m",
@@ -901,3 +903,25 @@ def test_an_intentional_rollback_publishes_the_selected_rollback_image(
         f"GE_CONTROL_PLANE_IMAGE={old['control_plane']}",
     ]
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy", "1111111 healthy"]
+
+
+def test_a_later_release_applies_normally_after_a_failed_catalog_publish(
+    watcher: Watcher,
+) -> None:
+    """A timed-out or failed catalog step warns, reports healthy, and does not block
+    a subsequent release generation."""
+    watcher.env["FAKE_DOCKER_FAIL"] = "ge_api.services.harness_catalog"
+    watcher.state.release = json.dumps(RELEASE)
+    first = watcher.once()
+    assert "harness catalog update failed; leaving previous catalog" in first.stderr
+
+    del watcher.env["FAKE_DOCKER_FAIL"]
+    next_release = {**RELEASE, "commit": "2222222"}
+    watcher.state.release = json.dumps(next_release)
+    second = watcher.once()
+
+    assert "harness catalog update failed" not in second.stderr
+    assert watcher.state.reports == [
+        f"{RELEASE['commit']} healthy",
+        "2222222 healthy",
+    ]

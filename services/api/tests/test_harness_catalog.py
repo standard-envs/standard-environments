@@ -3,6 +3,7 @@ that writes only rows whose digest moved, against a mocked session."""
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import logging
 from contextlib import contextmanager
@@ -361,6 +362,7 @@ async def test_cli_skips_when_zero_is_disabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With Zero disabled, the release CLI does not connect or write and exits 0."""
+    monkeypatch.delenv("GE_HEALTH_TIMEOUT_SECONDS", raising=False)
     get_sessionmaker = AsyncMock()
     dispose = AsyncMock()
     monkeypatch.setattr(catalog, "get_sessionmaker", get_sessionmaker)
@@ -385,12 +387,13 @@ async def test_cli_publishes_and_disposes_engine(
 ) -> None:
     """With Zero enabled, the CLI runs one publication, disposes the engine, and
     returns 0 on success or 1 when degraded."""
+    monkeypatch.delenv("GE_HEALTH_TIMEOUT_SECONDS", raising=False)
     sessions = object()
-    seen: list[object] = []
+    seen: list[tuple[object, float | None]] = []
 
-    async def publish(given: object) -> bool:
-        """Record the sessionmaker and answer with *published*."""
-        seen.append(given)
+    async def publish(given: object, *, deadline_seconds: float | None = None) -> bool:
+        """Record the sessionmaker and deadline and answer with *published*."""
+        seen.append((given, deadline_seconds))
         return published
 
     dispose = AsyncMock()
@@ -401,7 +404,7 @@ async def test_cli_publishes_and_disposes_engine(
     code = await catalog.publish_from_settings(ApiSettings(zero_enabled=True))
 
     assert code == expected_code
-    assert seen == [sessions]
+    assert seen == [(sessions, None)]
     dispose.assert_awaited_once_with()
 
 
@@ -409,8 +412,9 @@ async def test_cli_logs_only_exception_class_on_failure_and_disposes_engine(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A database error never leaks DSNs or bound values into logs and exits 1."""
+    monkeypatch.delenv("GE_HEALTH_TIMEOUT_SECONDS", raising=False)
 
-    async def fail(_: object) -> bool:
+    async def fail(_: object, *, deadline_seconds: float | None = None) -> bool:
         """Raise an error carrying sensitive connection and parameter text."""
         raise RuntimeError(
             "postgresql+asyncpg://ge:secret-pass@db/prod params={'token': 'xyz'}"
@@ -422,7 +426,10 @@ async def test_cli_logs_only_exception_class_on_failure_and_disposes_engine(
     monkeypatch.setattr(catalog, "dispose_engine", dispose)
 
     with _capture_under_warning_root() as records:
-        code = await catalog.publish_from_settings(ApiSettings(zero_enabled=True))
+        code = await asyncio.wait_for(
+            catalog.publish_from_settings(ApiSettings(zero_enabled=True)),
+            timeout=1.0,
+        )
 
     assert code == 1
     dispose.assert_awaited_once_with()
@@ -439,8 +446,9 @@ async def test_cli_guards_dispose_engine_failure_without_leaking_or_failing_publ
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An error closing the engine logs only its class and preserves a good publish."""
+    monkeypatch.delenv("GE_HEALTH_TIMEOUT_SECONDS", raising=False)
 
-    async def publish(_: object) -> bool:
+    async def publish(_: object, *, deadline_seconds: float | None = None) -> bool:
         """Succeed before cleanup raises."""
         return True
 
@@ -453,7 +461,10 @@ async def test_cli_guards_dispose_engine_failure_without_leaking_or_failing_publ
     monkeypatch.setattr(catalog, "dispose_engine", fail_dispose)
 
     with _capture_under_warning_root() as records:
-        code = await catalog.publish_from_settings(ApiSettings(zero_enabled=True))
+        code = await asyncio.wait_for(
+            catalog.publish_from_settings(ApiSettings(zero_enabled=True)),
+            timeout=1.0,
+        )
 
     assert code == 0
     messages = [
@@ -463,3 +474,134 @@ async def test_cli_guards_dispose_engine_failure_without_leaking_or_failing_publ
     ]
     assert messages == [("WARNING", "harness catalog engine close failed: OSError")]
     assert all("secret-token" not in msg and "abc" not in msg for _, msg in messages)
+
+
+async def test_publish_sets_transaction_local_lock_and_statement_timeouts_from_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deadline sets transaction-local lock_timeout and statement_timeout before
+    taking LOCK TABLE."""
+    items = [_item("a")]
+    _build(monkeypatch, items)
+    session = _Session(_digests(items))
+
+    published = await catalog.publish_harness_catalog(
+        lambda: session,  # type: ignore[arg-type]
+        deadline_seconds=30.0,
+    )
+
+    assert published is True
+    assert [sql.split()[0] for sql, _ in session.statements] == [
+        "SELECT",
+        "SELECT",
+        "LOCK",
+        "SELECT",
+    ]
+    lock_sql, lock_params = session.statements[0]
+    stmt_sql, stmt_params = session.statements[1]
+    assert "set_config" in lock_sql and "lock_timeout" in lock_params.values()
+    assert "set_config" in stmt_sql and "statement_timeout" in stmt_params.values()
+    assert True in lock_params.values() and True in stmt_params.values()
+    lock_ms = next(
+        int(v[:-2])
+        for v in lock_params.values()
+        if isinstance(v, str) and v.endswith("ms")
+    )
+    stmt_ms = next(
+        int(v[:-2])
+        for v in stmt_params.values()
+        if isinstance(v, str) and v.endswith("ms")
+    )
+    assert 1 <= lock_ms <= 30_000
+    assert 1 <= stmt_ms <= 30_000
+
+
+async def test_cli_reads_release_health_timeout_and_aborts_hung_publish(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GE_HEALTH_TIMEOUT_SECONDS bounds a hung publication and exits 1 cleanly."""
+    monkeypatch.setenv("GE_HEALTH_TIMEOUT_SECONDS", "0.05")
+    seen_deadlines: list[float | None] = []
+
+    async def hang(_: object, *, deadline_seconds: float | None = None) -> bool:
+        """Wait forever unless cancelled by the one-shot deadline."""
+        seen_deadlines.append(deadline_seconds)
+        await asyncio.Future()
+        return True
+
+    dispose = AsyncMock()
+    monkeypatch.setattr(catalog, "get_sessionmaker", lambda _: object())
+    monkeypatch.setattr(catalog, "publish_harness_catalog", hang)
+    monkeypatch.setattr(catalog, "dispose_engine", dispose)
+
+    with _capture_under_warning_root() as records:
+        code = await asyncio.wait_for(
+            catalog.publish_from_settings(ApiSettings(zero_enabled=True)),
+            timeout=1.0,
+        )
+
+    assert code == 1
+    assert seen_deadlines == [0.05]
+    dispose.assert_awaited_once_with()
+    assert [
+        (r.levelname, r.getMessage())
+        for r in records
+        if r.name == "ge_api.services.harness_catalog"
+    ] == [("WARNING", "harness catalog failed: TimeoutError")]
+
+
+async def test_cli_bounds_hung_dispose_engine_with_release_health_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hung engine close is bounded by GE_HEALTH_TIMEOUT_SECONDS and keeps rc 0."""
+    monkeypatch.setenv("GE_HEALTH_TIMEOUT_SECONDS", "0.05")
+
+    async def publish(_: object, *, deadline_seconds: float | None = None) -> bool:
+        """Succeed before cleanup hangs."""
+        return True
+
+    async def hang_dispose() -> None:
+        """Hang indefinitely unless bounded by the deadline."""
+        await asyncio.Future()
+
+    monkeypatch.setattr(catalog, "get_sessionmaker", lambda _: object())
+    monkeypatch.setattr(catalog, "publish_harness_catalog", publish)
+    monkeypatch.setattr(catalog, "dispose_engine", hang_dispose)
+
+    with _capture_under_warning_root() as records:
+        code = await asyncio.wait_for(
+            catalog.publish_from_settings(ApiSettings(zero_enabled=True)),
+            timeout=1.0,
+        )
+
+    assert code == 0
+    assert [
+        (r.levelname, r.getMessage())
+        for r in records
+        if r.name == "ge_api.services.harness_catalog"
+    ] == [("WARNING", "harness catalog engine close failed: TimeoutError")]
+
+
+async def test_cli_rejects_invalid_release_health_timeout_without_leaking_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A malformed GE_HEALTH_TIMEOUT_SECONDS logs only ValueError and exits 1."""
+    monkeypatch.setenv("GE_HEALTH_TIMEOUT_SECONDS", "bad-secret-value")
+    get_sessionmaker = AsyncMock()
+    monkeypatch.setattr(catalog, "get_sessionmaker", get_sessionmaker)
+
+    with _capture_under_warning_root() as records:
+        code = await asyncio.wait_for(
+            catalog.publish_from_settings(ApiSettings(zero_enabled=True)),
+            timeout=1.0,
+        )
+
+    assert code == 1
+    get_sessionmaker.assert_not_called()
+    messages = [
+        (r.levelname, r.getMessage())
+        for r in records
+        if r.name == "ge_api.services.harness_catalog"
+    ]
+    assert messages == [("WARNING", "harness catalog failed: ValueError")]
+    assert all("bad-secret-value" not in msg for _, msg in messages)
