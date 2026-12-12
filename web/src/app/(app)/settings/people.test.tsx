@@ -98,9 +98,11 @@ describe("People", () => {
     serve(base());
     mount();
 
-    const intro = (await screen.findByText(/Only you invite people/)) as HTMLElement;
+    const intro = (await screen.findByText(/Anyone can sign up/)) as HTMLElement;
     expect(intro).toHaveTextContent("or spend the owner's keys.");
+    expect(intro).toHaveTextContent("Only you send WorkOS invitations from People");
     expect(intro).not.toHaveTextContent(/platform/i);
+    expect(screen.getByText("Invitations send a sign-up link and grant no extra role.")).toBeInTheDocument();
   });
 
   it("shows Unnamed and no email, never the account id, for an account with neither", async () => {

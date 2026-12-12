@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0035-open-self-signup.md"
+  by: "codex/sta-835"
+  at: "2026-12-12T02:09:51.468798Z"
+  kind: reread
+  status: pass
+  method: "Read the sign-up page, auth route, identity creation and owner-key predicate against the ADR; planned provider settings and cutover are not live-verified."
+  details: "Records the open sign-up decision and its release prerequisites."

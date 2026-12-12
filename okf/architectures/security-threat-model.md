@@ -792,7 +792,9 @@ Each review must answer:
 
 A picked harness CLI release reaches Harbor installers that splice it into shell commands unquoted (13 of the 15 installers that honor a version). For an unknown pick the API fetches only after the harness row admits its shape, and an explicit catalog refresh is admin-only. The API admits only releases present in the synced catalog, and the runner re-checks each against its release row's anchored shape and the character set `[A-Za-z0-9._+-]` before Harbor sees it; a row whose shape matches a shell probe is refused at construction. See [Harness release catalog](harness-release-catalog.md).
 
-## Invite-only hosting surfaces (2026-09-25)
+## Hosting and open sign-up surfaces (2026-09-25)
+
+Open Production sign-up is planned under [ADR-0035](../adrs/adr-0035-open-self-signup.md), after STA-830 and STA-838. New accounts are contributors and use their own model credentials; hosted compute remains monitored. Radar starts in Log mode, with Enforce planned after one week. Staging remains invite-only.
 
 - **Anonymous reads (closed at the site, 2026-09-30).** The API still answers a request with no credential for the dataset list, facets, detail and leaderboard and runs of completed, graded benchmark tasks, and an invalid credential is 401. The web bridge, the only internet path to the API (the tunnel reaches port 3000 alone), now answers every call without a session 401 and forwards nothing.
 - **Dev role.** A dev has admin reach but not `is_owner`, so it cannot spend the owner's keys (the gateway's `platform` route) outside `local`, invite, or change roles.

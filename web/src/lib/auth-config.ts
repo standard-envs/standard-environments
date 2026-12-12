@@ -44,6 +44,11 @@ export function signInHref(returnTo: string): string {
   return `/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`;
 }
 
+/** Start sign-up and return to a safe local path after authentication. */
+export function signUpHref(returnTo: string): string {
+  return `/auth/start?screen=sign-up&returnTo=${encodeURIComponent(safeReturnPath(returnTo))}`;
+}
+
 /** Sign-in path that forces WorkOS reauthentication (`max_age=0`) and returns safely. */
 export function reauthHref(returnTo: string): string {
   return `/auth/sign-in?returnTo=${encodeURIComponent(safeReturnPath(returnTo))}&reauth=1`;

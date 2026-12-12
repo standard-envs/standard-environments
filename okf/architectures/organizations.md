@@ -427,12 +427,14 @@ what joins or deletes.
 account, so a successful invitation never reveals one. An email a member already holds is
 a 409 "that person is already a member". The platform owner's invite of an email with no
 account asks WorkOS, so its 400 or 503 comes only for such an email; the platform owner
-sees every account in People anyway. Accounts stay invite-only
-([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)): when the platform owner invites an
-email with no account, to an organization they own, the route also sends the WorkOS
-invitation People sends, unless one is still open. Any other owner's invitation to such an
-email is stored with no email sent. Once an account holds that email, its owner sees the
-invitation, until it is accepted, declined or withdrawn, or expires after 7 days.
+sees every account in People anyway.
+
+Accounts remain invite-only in Staging; Production open sign-up is planned in [ADR-0035](../adrs/adr-0035-open-self-signup.md).
+When the platform owner invites an email with no account, to an organization they own,
+the route also sends the WorkOS invitation People sends, unless one is still open.
+Any other owner's invitation to such an email is stored with no email sent. Once an
+account holds that email, its owner sees the invitation, until it is accepted, declined
+or withdrawn, or expires after 7 days.
 Withdrawing the organization's invitation does not revoke that one; People does.
 
 ## Live reads (step 3, STA-65)

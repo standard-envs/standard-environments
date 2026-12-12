@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
-import { authConfiguration, safeReturnPath, signInHref, workosEnabled } from "./auth-config";
+import { authConfiguration, safeReturnPath, signInHref, signUpHref, workosEnabled } from "./auth-config";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -62,4 +62,9 @@ it("accepts explicit deployment origins", () => {
 
 it("sends a signed-out caller to the sign-in screen with the page they wanted", () => {
   expect(signInHref("/runs?group=7")).toBe("/auth/sign-in?returnTo=%2Fruns%3Fgroup%3D7");
+});
+
+it("starts sign-up with a safe return path", () => {
+  expect(signUpHref("/runs?group=7")).toBe("/auth/start?screen=sign-up&returnTo=%2Fruns%3Fgroup%3D7");
+  expect(signUpHref("//attacker.test")).toBe("/auth/start?screen=sign-up&returnTo=%2Fbenchmarks");
 });

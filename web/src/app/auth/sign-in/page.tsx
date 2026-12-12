@@ -2,7 +2,7 @@ import { Boxes } from "lucide-react";
 import { notFound } from "next/navigation";
 
 import { buttonVariants } from "@/components/ui/button";
-import { safeReturnPath, workosEnabled } from "@/lib/auth-config";
+import { safeReturnPath, signUpHref, workosEnabled } from "@/lib/auth-config";
 import { cn } from "@/lib/utils";
 import { SITE_NAME, TERMS_URL } from "@/lib/site";
 
@@ -26,7 +26,7 @@ export default async function SignIn({
       <p className="mt-2 text-sm text-muted">
         {reauth
           ? "Confirm your identity to continue this admin action."
-          : "Access is by invitation. Use the email your invite went to, or the Google or GitHub account with that email."}
+          : "Sign in or create an account with Google, GitHub, or an email code."}
       </p>
       <p className="mt-3 text-sm text-muted">
         By signing in you agree to the{" "}
@@ -39,6 +39,12 @@ export default async function SignIn({
       >
         Continue
       </a>
+      {!reauth && <a
+        href={signUpHref(returnTo)}
+        className={cn(buttonVariants({ variant: "default" }), "mt-3 h-10 w-full text-sm")}
+      >
+        Create account
+      </a>}
     </section>
   </main>;
 }

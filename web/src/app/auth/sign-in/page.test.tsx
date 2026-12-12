@@ -11,12 +11,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-it("says access is by invitation and continues to the WorkOS handoff with the return path", async () => {
+it("offers sign-in and account creation with the return path", async () => {
   render(await SignIn({ searchParams: Promise.resolve({ returnTo: "/tasks/123?tab=history" }) }));
   expect(screen.getByRole("heading", { name: "Sign in to standard environments" })).toBeInTheDocument();
-  expect(screen.getByText(/Access is by invitation/)).toBeInTheDocument();
+  expect(screen.getByText(/Sign in or create an account with Google, GitHub, or an email code/)).toBeInTheDocument();
+  expect(screen.queryByText(/Access is by invitation/)).toBeNull();
   expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute(
     "href", `/auth/start?returnTo=${encodeURIComponent("/tasks/123?tab=history")}`,
+  );
+  expect(screen.getByRole("link", { name: "Create account" })).toHaveAttribute(
+    "href", `/auth/start?screen=sign-up&returnTo=${encodeURIComponent("/tasks/123?tab=history")}`,
   );
 });
 
@@ -33,14 +37,15 @@ it("says that signing in agrees to the terms, with the terms linked", async () =
   expect(terms).not.toHaveClass("font-semibold");
 });
 
-it("offers no way in without an account", async () => {
+it("offers sign-in and account creation as plain links", async () => {
   render(await SignIn({ searchParams: Promise.resolve({}) }));
-  expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["https://standardenvs.com/terms/", "/auth/start?returnTo=%2Fbenchmarks"]);
+  expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["https://standardenvs.com/terms/", "/auth/start?returnTo=%2Fbenchmarks", "/auth/start?screen=sign-up&returnTo=%2Fbenchmarks"]);
 });
 
 it("drops a hostile return path before it reaches the handoff link", async () => {
   render(await SignIn({ searchParams: Promise.resolve({ returnTo: "//evil.invalid/x" }) }));
   expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/auth/start?returnTo=%2Fbenchmarks");
+  expect(screen.getByRole("link", { name: "Create account" })).toHaveAttribute("href", "/auth/start?screen=sign-up&returnTo=%2Fbenchmarks");
 });
 
 it("is not a login step in development identity mode", async () => {
@@ -55,6 +60,7 @@ it("explains step-up reauthentication and preserves reauth=1 on the handoff link
     }),
   );
   expect(screen.getByText(/Confirm your identity/)).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Create account" })).toBeNull();
   expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute(
     "href",
     `/auth/start?returnTo=${encodeURIComponent("/settings?section=failed-runs")}&reauth=1`,
