@@ -250,7 +250,9 @@ def create_app(
         if parts is not None:
             request_path = parts[0]
         raw_path = request.scope.get("raw_path", b"")
-        unsafe_encoding = any(marker in raw_path.lower() for marker in (b"%2e", b"%5c"))
+        unsafe_encoding = any(
+            marker in raw_path.lower() for marker in (b"%2e", b"%5c", b"%3f", b"%23")
+        )
         if unsafe_encoding or not runtime_route_allowed(request.method, request_path):
             return JSONResponse({"detail": "Not found"}, status_code=404)
         headers = _forwarded_headers(

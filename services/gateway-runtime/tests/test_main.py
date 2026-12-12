@@ -648,6 +648,64 @@ async def test_encoded_path_confusion_is_rejected(path: str) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("marker", ["%3f", "%3F", "%23"])
+@pytest.mark.parametrize("prefix", ["", "/k/demo"])
+async def test_encoded_url_delimiters_are_not_forwarded(
+    marker: str, prefix: str
+) -> None:
+    """Reject decoded URL delimiters before constructing an upstream URL."""
+    contacted = False
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        """Record an unexpected upstream call."""
+        nonlocal contacted
+        contacted = True
+        return httpx.Response(200)
+
+    app = create_app(
+        upstream_base_url="https://upstream.example",
+        upstream_audience="https://upstream.example",
+        token_provider=_unused_identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.get(
+            f"{prefix}/v1/models/vendor{marker}model", headers=_bearer()
+        )
+    assert response.status_code == 404
+    assert not contacted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["", "/k/demo"])
+async def test_encoded_vendor_separator_keeps_model_lookup_working(prefix: str) -> None:
+    """An OpenAI SDK model lookup may encode the slash in a model ID."""
+    seen: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Record the upstream model path."""
+        seen.append(request.url.path)
+        return httpx.Response(200)
+
+    app = create_app(
+        upstream_base_url="https://upstream.example",
+        upstream_audience="https://upstream.example",
+        token_provider=_unused_identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.get(
+            f"{prefix}/v1/models/vendor%2Fmodel", headers=_bearer()
+        )
+    assert response.status_code == 200
+    assert seen == ["/v1/models/vendor/model"]
+
+
+@pytest.mark.asyncio
 async def test_rejected_management_request_does_not_log_secret(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

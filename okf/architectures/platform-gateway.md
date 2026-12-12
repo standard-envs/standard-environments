@@ -168,6 +168,10 @@ insufficient for public reachability. They can be the same only locally: the lap
 reaches it at `127.0.0.1:4000`, a Docker Desktop container at
 `host.docker.internal:4000`, and a GCP Batch VM not at all.
 
+The facade rejects percent-encoded `?` and `#` in raw paths before forwarding, as
+well as encoded dots and backslashes. Encoded slashes remain accepted for model
+lookups: the OpenAI Python client encodes the slash in `vendor/model`.
+
 ## The runtime address flows to the sandbox
 
 ```
