@@ -10,6 +10,7 @@ from contextlib import AbstractContextManager, asynccontextmanager
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 import sqlalchemy as sa
 from pydantic import SecretStr
@@ -53,7 +54,8 @@ class _Connection:
 
 
 _connections: dict[str, _Connection] = {}
-_connecting: dict[str, asyncio.Lock] = {}
+# Each waiter holds a strong reference, including while a failed join releases the lock.
+_connecting: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
 async def _reap(
@@ -150,16 +152,13 @@ async def peer_socket(tailnet_id: UUID, key: SecretStr, url: str) -> AsyncIterat
     ).hexdigest()
     lock = _connecting.setdefault(identity, asyncio.Lock())
     async with lock:
-        try:
-            connection = _connections.get(identity)
-            if connection is None or connection.process.returncode is not None:
-                connection = await _join(identity, host, port, key)
-                _connections[identity] = connection
-            if connection.expiry:
-                connection.expiry.cancel()
-            connection.users += 1
-        finally:
-            _connecting.pop(identity, None)
+        connection = _connections.get(identity)
+        if connection is None or connection.process.returncode is not None:
+            connection = await _join(identity, host, port, key)
+            _connections[identity] = connection
+        if connection.expiry:
+            connection.expiry.cancel()
+        connection.users += 1
     try:
         yield connection.socket
     finally:

@@ -431,3 +431,53 @@ def test_proxy_rate_schema_preserves_complete_quotes_and_history(monkeypatch):
         "gateway_login_models",
     ):
         assert table in statement
+
+
+async def test_failed_join_keeps_queued_and_new_requests_serialized(monkeypatch):
+    """A third request must wait behind the retry after the first join fails."""
+    import asyncio
+
+    from ge_api.services import tailnets
+
+    link = uuid4()
+    first, retry, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def join(identity, host, port, key):
+        """Fail the first attempt and hold the second until another request arrives."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            first.set()
+            await release.wait()
+            raise CredentialShapeRejected("offline")
+        retry.set()
+        await finish.wait()
+        return tailnets._Connection(
+            "socket", SimpleNamespace(returncode=None, stdin=None)
+        )
+
+    async def connect(started):
+        """Signal entry before waiting for the shared peer."""
+        started.set()
+        async with tailnets.peer_socket(
+            link, SecretStr("key"), "https://peer.example.ts.net"
+        ) as path:
+            return path
+
+    monkeypatch.setattr(tailnets, "_connections", {})
+    monkeypatch.setattr(tailnets, "_join", join)
+    queued, arrived, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    initial = asyncio.create_task(connect(asyncio.Event()))
+    await first.wait()
+    second = asyncio.create_task(connect(queued))
+    await queued.wait()
+    release.set()
+    with pytest.raises(CredentialShapeRejected, match="offline"):
+        await initial
+    await retry.wait()
+    third = asyncio.create_task(connect(arrived))
+    await arrived.wait()
+    finish.set()
+    assert await asyncio.gather(second, third) == ["socket", "socket"]
+    assert calls == 2
