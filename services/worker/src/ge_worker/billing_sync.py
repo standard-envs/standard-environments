@@ -136,6 +136,7 @@ async def import_window(session: AsyncSession, lines: Sequence[ExportLine]) -> i
                 sku=line.sku,
                 resource_name=line.resource_name,
                 has_job_label=bool(line.ge_job_id or line.batch_job_id),
+                batch_job_id=line.batch_job_id,
             )
         )
         rows.append(

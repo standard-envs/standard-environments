@@ -1,0 +1,7 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-842-review-runner-ip"
+  at: "2026-12-12T02:20:33.765979Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Who pays review-runners paragraph (lines 265-274) and covers list against cost_classes.py (COST_CLASS_VERSION, BillLineFacts, CostClassRow, COST_CLASS_ROWS) and billing_sync.py (import_window); did not re-read the allocation, month-close, Cloud Run or charges sections, which this diff does not touch."
+  details: "Documented COST_CLASS_VERSION 2026-12-12.1 (STA-842) matching review-runner Compute Engine lines by batch_job_id as well as resource_name, and added services/worker/tests/test_billing_sync.py to covers."

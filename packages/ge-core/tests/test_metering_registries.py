@@ -7,7 +7,13 @@ import hashlib
 import pytest
 
 from ge_core.metering import payer as payer_module
-from ge_core.metering.cost_classes import BillLineFacts, CostClass, classify
+from ge_core.metering.cost_classes import (
+    COST_CLASS_VERSION,
+    BillLineFacts,
+    CostClass,
+    CostClassRow,
+    classify,
+)
 from ge_core.metering.payer import AttemptOutcome, Payer, payer_for
 from ge_core.retry_policy import SystemErrorKind, TerminalOutcomeKind
 
@@ -135,6 +141,64 @@ def test_a_reason_without_a_row_fails_the_check(monkeypatch):
 def test_cost_classes(facts, expected):
     """Each probed bill line shape lands on the line the plan assigns it."""
     assert classify(facts)[0] is expected
+
+
+def test_review_runner_external_ip_matches_by_batch_job_id():
+    """Review-runner lines without a resource name classify as platform via job id."""
+    ext_ip_review = BillLineFacts(
+        "Compute Engine",
+        "External IP Charge on a Standard VM",
+        None,
+        True,
+        batch_job_id="review-runner-1381",
+    )
+    ext_ip_user = BillLineFacts(
+        "Compute Engine",
+        "External IP Charge on a Standard VM",
+        None,
+        True,
+        batch_job_id="ge-1d3c-agent",
+    )
+    ext_ip_user_substring = BillLineFacts(
+        "Compute Engine",
+        "External IP Charge on a Standard VM",
+        None,
+        True,
+        batch_job_id="ge-review-runner-1",
+    )
+    vm_resource_only = BillLineFacts(
+        "Compute Engine",
+        "E2 Instance Core running in Americas",
+        "projects/453345977606/instances/review-runner-1381-group0-0-36qn",
+        True,
+    )
+
+    assert COST_CLASS_VERSION == "2026-12-12.1"
+    assert classify(ext_ip_review) == (CostClass.PLATFORM, "review-runners")
+    assert classify(ext_ip_user) == (CostClass.RUN_COMPUTE, "batch-vm")
+    assert classify(ext_ip_user_substring) == (CostClass.RUN_COMPUTE, "batch-vm")
+    assert classify(vm_resource_only) == (CostClass.PLATFORM, "review-runners")
+
+
+def test_cost_class_row_requires_both_resource_and_batch_job_when_set():
+    """Setting both `resource` and `batch_job` on one row requires both to match."""
+    row = CostClassRow(
+        "both",
+        "Compute Engine",
+        CostClass.PLATFORM,
+        resource=r"^res-",
+        batch_job=r"^job-",
+    )
+
+    assert row.matches(
+        BillLineFacts("Compute Engine", "sku", "res-1", True, batch_job_id="job-1")
+    )
+    assert not row.matches(
+        BillLineFacts("Compute Engine", "sku", "res-1", True, batch_job_id="other-1")
+    )
+    assert not row.matches(
+        BillLineFacts("Compute Engine", "sku", "other-1", True, batch_job_id="job-1")
+    )
 
 
 def test_a_timestamp_falls_in_its_bill_days_month() -> None:
