@@ -432,6 +432,12 @@ class PluginRunGatewayRoute(Base):
     minted_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
+#: Static predicate shared by the TTFT query and its index, including on generic plans.
+TTFT_CALL_PREDICATE = (
+    "key_kind = 'job' AND status = 'success' AND started_at IS NOT NULL"
+)
+
+
 class GatewayCallRecord(Base):
     """One gateway call's record, indexed from its GCS object's finalize notice: the
     object holds the request and response, this row holds what lists and sums need."""
@@ -441,6 +447,12 @@ class GatewayCallRecord(Base):
         sa.Index("ix_gateway_call_records_user_started", "user_id", "started_at"),
         sa.Index("ix_gateway_call_records_object_created_at", "object_created_at"),
         sa.Index("ix_gateway_call_records_user_session", "user_id", "session"),
+        sa.Index(
+            "ix_gateway_call_records_ttft",
+            "job_id",
+            "model",
+            postgresql_where=sa.text(TTFT_CALL_PREDICATE),
+        ),
         sa.Index(
             "ix_gateway_call_records_user_se_key_started",
             "user_id",

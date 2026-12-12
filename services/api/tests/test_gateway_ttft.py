@@ -3,15 +3,23 @@ each call goes to the one trial whose agent window holds it (ADR-0035)."""
 
 from __future__ import annotations
 
+import io
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from runpy import run_path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock
 from uuid import UUID
 
+import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from score_projection_support import array_binds
 from session_reads_support import Rows
+from sqlalchemy.dialects import postgresql
 
+from ge_api.db.tables import GatewayCallRecord
 from ge_api.services.gateway_ttft import (
     GatewayCall,
     agent_windows,
@@ -96,20 +104,17 @@ def test_agent_windows_read_the_phase_else_each_agent_step():
     assert agent_windows("nope", "nope") == []
 
 
-def _reader(
-    route: SimpleNamespace, calls: list[tuple[str, float, datetime | None]]
-) -> Any:
+def _reader(route: SimpleNamespace, calls: list[tuple[float, datetime | None]]) -> Any:
     """A session answering the reader's route, calls and window reads for one trial."""
     rows = [
         SimpleNamespace(
             job_id=str(JOB),
-            model=model,
             started_at=_at(seconds),
             first_token_at=first,
             session=None,
             trial_id=None,
         )
-        for model, seconds, first in calls
+        for seconds, first in calls
     ]
     window = SimpleNamespace(
         trial_id=T1, job_id=JOB, agent_execution=_phase(0, 10), step_results=None
@@ -119,23 +124,20 @@ def _reader(
     )
 
 
-async def test_only_successful_calls_to_the_jobs_own_model_become_delays():
-    """A judge call is not counted, nor is a call with no first token; the calls read
-    asks only for the job's successful job-key calls."""
+async def test_a_matching_call_with_no_first_token_adds_no_delay():
+    """The selected job calls still need a first token to contribute a delay."""
     route = SimpleNamespace(job_id=JOB, model="agent-model", deployment_alias=None)
     session = _reader(
         route,
         [
-            ("agent-model", 1, _at(1.25)),
-            ("agent-model", 2, None),
-            ("judge-model", 3, _at(3.1)),
+            (1, _at(1.25)),
+            (2, None),
         ],
     )
     assert await trial_ttft(session, {JOB}) == {T1: (250.0,)}
     calls_read = session.execute.await_args_list[1].args[0]
     assert (str(JOB),) in array_binds(calls_read)
-    wanted = {"key_kind_1": "job", "status_1": "success"}
-    assert wanted.items() <= calls_read.compile().params.items()
+    assert ("agent-model",) in array_binds(calls_read)
 
 
 async def test_a_call_under_the_routes_gateway_entry_counts():
@@ -148,8 +150,15 @@ async def test_a_call_under_the_routes_gateway_entry_counts():
     ]
     for model, entry in entries:
         route = SimpleNamespace(job_id=JOB, model=model, deployment_alias=entry)
-        session = _reader(route, [(entry, 1, _at(1.5)), ("other-entry", 2, _at(2.1))])
+        session = _reader(route, [(1, _at(1.5))])
         assert await trial_ttft(session, {JOB}) == {T1: (500.0,)}
+        calls_read = session.execute.await_args_list[1].args[0]
+        assert set(
+            next(values for values in array_binds(calls_read) if entry in values)
+        ) == {
+            model,
+            entry,
+        }
 
 
 async def test_a_job_with_no_gateway_route_reads_no_call_record():
@@ -158,3 +167,55 @@ async def test_a_job_with_no_gateway_route_reads_no_call_record():
     assert await trial_ttft(session, {JOB}) == {}
     session.execute.assert_awaited_once()
     assert (JOB,) in array_binds(session.execute.await_args.args[0])
+
+
+async def test_call_read_binds_exact_job_model_pairs_for_a_generic_plan():
+    """Each model or alias belongs to its own job; the partial predicate is fixed."""
+    other = UUID("00000000-0000-0000-0000-0000000000b2")
+    routes = [
+        SimpleNamespace(job_id=JOB, model="primary", deployment_alias="entry"),
+        SimpleNamespace(job_id=other, model="other", deployment_alias=None),
+    ]
+    session: Any = SimpleNamespace(
+        execute=AsyncMock(side_effect=[Rows(routes), Rows([])])
+    )
+    assert await trial_ttft(session, {JOB, other}) == {}
+    statement = session.execute.await_args.args[0].compile(
+        dialect=postgresql.dialect(), compile_kwargs={"render_postcompile": True}
+    )
+    assert len(statement.params) == 2
+    job_ids, models = statement.params.values()
+    assert set(zip(job_ids, models, strict=True)) == {
+        (str(JOB), "primary"),
+        (str(JOB), "entry"),
+        (str(other), "other"),
+    }
+    assert str(statement).count("unnest(") == 2
+
+
+def test_ttft_migration_indexes_routed_pairs_and_queues_inserted_rows():
+    """The partial index is concurrent and the insert uses the shared score queue."""
+    indexes = {
+        str(idx.name): idx
+        for idx in cast(sa.Table, GatewayCallRecord.__table__).indexes
+    }
+    index = indexes["ix_gateway_call_records_ttft"]
+    assert [column.name for column in index.columns] == ["job_id", "model"]
+
+    api = Path(__file__).resolve().parents[1]
+    output = io.StringIO()
+    migration = run_path(
+        str(api / "migrations" / "versions" / "20261212_gateway_call_ttft.py")
+    )
+    context = MigrationContext.configure(
+        dialect=postgresql.dialect(),
+        opts={"as_sql": True, "output_buffer": output},
+    )
+    with Operations.context(context):
+        migration["upgrade"]()
+    sql = output.getvalue()
+    assert "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_gateway_call_records_ttft" in sql
+    assert str(index.dialect_options["postgresql"]["where"]) in sql
+    assert "AFTER INSERT ON gateway_call_records" in sql
+    assert "REFERENCING NEW TABLE AS new_score_rows" in sql
+    assert "FOR EACH STATEMENT EXECUTE FUNCTION queue_score_refresh(" in sql

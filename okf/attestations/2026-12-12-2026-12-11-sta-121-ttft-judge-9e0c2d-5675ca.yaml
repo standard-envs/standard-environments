@@ -1,0 +1,6 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-121-ttft-judge"
+  at: "2026-12-12T03:28:25.224788Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs.md for gateway, score, TTFT and live events because live-events.md added score refreshes for late gateway call records. The only hit was the live-events.md dependency. The persistence and API passages were not read against this change."

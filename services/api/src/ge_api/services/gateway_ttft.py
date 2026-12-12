@@ -13,8 +13,9 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.base import text_array, uuid_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import GatewayCallRecord, JobGatewayRoute, Trial
+from ge_api.db.tables.gateway_routes import TTFT_CALL_PREDICATE
 from ge_core.harbor.step_agents import steps_with_agent
 
 Window = tuple[datetime, datetime]
@@ -117,7 +118,7 @@ async def trial_ttft(
     model; a job with no gateway route reads no call record."""
     # A call names the gateway entry its key maps the model to (`deployment_alias`).
     routes = {
-        str(row.job_id): {name for name in (row.model, row.deployment_alias) if name}
+        (str(row.job_id), model)
         for row in await session.execute(
             sa.select(
                 JobGatewayRoute.job_id,
@@ -125,31 +126,32 @@ async def trial_ttft(
                 JobGatewayRoute.deployment_alias,
             ).where(JobGatewayRoute.job_id == sa.any_(uuid_array(jobs)))
         )
+        for model in (row.model, row.deployment_alias)
+        if model
     }
     if not routes:
         return {}
+    job_ids, models = zip(*routes, strict=True)
     by_job: dict[str, list[GatewayCall]] = defaultdict(list)
     for row in await session.execute(
         sa.select(
             GatewayCallRecord.job_id,
-            GatewayCallRecord.model,
             GatewayCallRecord.started_at,
             GatewayCallRecord.first_token_at,
             GatewayCallRecord.session,
             GatewayCallRecord.trial_id,
         ).where(
-            GatewayCallRecord.key_kind == "job",
-            GatewayCallRecord.job_id == sa.any_(text_array(routes)),
-            GatewayCallRecord.status == "success",
-            GatewayCallRecord.started_at.is_not(None),
+            in_arrays(
+                (GatewayCallRecord.job_id, GatewayCallRecord.model),
+                text_array(job_ids),
+                text_array(models),
+            ),
+            sa.text(TTFT_CALL_PREDICATE),
         )
     ):
-        if row.model in routes[row.job_id]:
-            by_job[row.job_id].append(
-                GatewayCall(
-                    row.started_at, row.first_token_at, row.session, row.trial_id
-                )
-            )
+        by_job[row.job_id].append(
+            GatewayCall(row.started_at, row.first_token_at, row.session, row.trial_id)
+        )
     if not by_job:
         return {}
     windows: dict[str, dict[UUID, list[Window]]] = defaultdict(dict)

@@ -58,6 +58,9 @@ sources:
   - resource: "services/api/migrations/versions/20261119_gateway_call_record_trace_fields.py"
   - resource: "services/api/migrations/versions/20261119_se_key_access_minted_at.py"
   - resource: "services/api/migrations/versions/20261211_gateway_call_records_live.py"
+  - resource: "services/api/migrations/versions/20261212_gateway_call_ttft.py"
+  - resource: "services/api/src/ge_api/db/tables/gateway_routes.py"
+  - resource: "services/api/src/ge_api/services/gateway_ttft.py"
   - resource: "services/api/src/ge_api/services/gateway_calls.py"
   - resource: "services/api/src/ge_api/routers/gateway_calls.py"
 verified:
@@ -1834,8 +1837,11 @@ its `trial_id` names, else to the one trial of the job whose agent window holds 
 included. That window is `harbor_payload.agent_execution`, else each agent-running step's. A call in two
 windows goes to the trial that holds all its session's single-window calls, else to none, and a call in no
 window goes to none. A trial's delays are `first_token_at - started_at` in milliseconds for the calls
-that have a first token. The read has no index on `job_id`: on 2026-12-11 a sequential scan for the
-busiest job took 13.9 ms over 53,868 rows.
+that have a first token. The paired `(job_id, model)` lookup uses the partial index
+`ix_gateway_call_records_ttft` for successful job-key calls with a start time. The same migration,
+`a512af7012c9`, queues a score refresh for each affected routed job and task family when such a
+call is inserted. A record that arrives after its trial was scored can update the Analyze board
+through the standard score drain. Duplicate finalize notices insert no row and queue no refresh.
 
 **Front door.** It forwards `x-claude-code-session-id`, `x-claude-code-agent-id`,
 `x-claude-code-parent-agent-id`, `session-id`, `thread-id`, `traceparent` and `baggage`, so the

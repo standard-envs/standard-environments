@@ -806,7 +806,7 @@ it("prints a rate under 0.1 with a third decimal, so it neither reads as zero no
 
 it("prints a first-token delay in milliseconds below a second and in seconds above", () => {
   // Gateway calls' median first-token delays run 579 to 721 ms (production, 2026-12-11).
-  expect([554, 999.4, 999.6, 1234, 12345].map((x) => fmt("milliseconds", x))).toEqual(["554 ms", "999 ms", "1.00 s", "1.23 s", "12.3 s"]);
+  expect([554, 999.4, 999.5, 999.6, 999.999, 1000, 1234, 12345].map((x) => fmt("milliseconds", x))).toEqual(["554 ms", "999 ms", "999 ms", "999 ms", "999 ms", "1.00 s", "1.23 s", "12.3 s"]);
 });
 
 it("offers a millisecond measure in Time and speed's By task, beside the seconds ones", () => {
@@ -1321,6 +1321,9 @@ it("compacts large reward counts, token rates, and ratios to fit a 40 px upright
   expect(labelOf("reward", 125000)).toBe("125K");
   expect(labelOf("tokens_per_second", 125000)).toBe("125K");
   expect(labelOf("ratio", 12500)).toBe("13K×");
+  expect(labelOf("milliseconds", 999.5)).toBe("999ms");
+  expect(labelOf("milliseconds", 999.999)).toBe("999ms");
+  expect(labelOf("milliseconds", 1000)).toBe("1s");
   expect(labelOf("milliseconds", 123456)).toBe("123s");
 });
 

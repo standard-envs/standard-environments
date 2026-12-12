@@ -1021,9 +1021,11 @@ percentile first-token delay from `gateway_ttft`, as `platform-gateway.md` descr
 job with a gateway route and at least one placed streamed call to the route's model has them, so a
 run whose agent did not call its model through the gateway shows neither row. Each value is
 complete, as the board reads only complete values: a call with no `first_token_at` (a non-streamed
-call) adds no delay, and a failed call does not count. A trial's TTFT lasts only as long as its job's
-call records (ADR-0035). A score rebuild covering the trial after those records are deleted, on the
-owner's request or at expiry, stores no TTFT for it. That hides both rows for the trial on every lane.
+call) adds no delay, and a failed call does not count. Inserting a qualifying record queues a score
+refresh for its routed job in each affected task family, including after trial completion. Text and
+upright chart labels use milliseconds below 1,000 ms and seconds from 1,000 ms. A score rebuild
+covering the trial after its call records are deleted, on the owner's request or at expiry, stores
+no TTFT for it. That hides both rows for the trial on every lane.
 A grader's reward dimension (`reward:<dimension>`, `metric_registry.REWARD_PREFIX`) is stored
 only when some run group has it on two or more tasks, or on every task the board covers. A key
 graded on a single case, such as each of APEX's `reward:ver_*` rubric items, compares no run

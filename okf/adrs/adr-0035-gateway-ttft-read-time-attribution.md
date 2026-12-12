@@ -8,6 +8,7 @@ timestamp: "2026-12-11"
 status: stable
 sources:
   - "services/api/src/ge_api/services/gateway_ttft.py"
+  - "services/api/migrations/versions/20261212_gateway_call_ttft.py"
   - "services/api/src/ge_api/services/metric_registry.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
@@ -42,7 +43,10 @@ route's own model go to the trial they name, else to the one trial whose agent w
 call's start, else, where windows overlap, to the trial that holds all its session's other calls. A
 call names the route's model, or its gateway entry where the route stores one (`deployment_alias`:
 a login's alias, or a self-hosted endpoint's). Any other call is left out, never guessed. The
-registry stores each trial's p50 and p90 delay in milliseconds.
+registry stores each trial's p50 and p90 delay in milliseconds. A partial index on
+`(job_id, model)` serves the record lookup. The insert statement queues one drain-only score
+refresh per matching job and task family in the same commit, including for records that arrive
+after trial completion.
 
 ## Alternatives considered
 
@@ -59,8 +63,7 @@ calls, judge calls and calls to other models (a harness's background model inclu
 at once with no session header leave their shared calls unplaced. Until a run of two or more
 concurrent trials is measured, how often that happens is unknown.
 
-Rule: a trial's stored TTFT lasts only as long as its job's call records, and is never kept past
-them. Each score rebuild that covers the trial reads its calls again (`_metric_values`,
+Each score rebuild that covers the trial computes TTFT from its remaining calls (`_metric_values`,
 `score_projection.py:471`). A rebuild covers a trial when a job in its lineage changes, or when a
 change names no job and the whole family is rebuilt (`project_changes`, `score_projection.py:905`).
 The records go when their owner asks for deletion (`call_record_deletion.py:107`, rows deleted at
