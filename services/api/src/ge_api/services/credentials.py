@@ -61,6 +61,7 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
+from ge_api.db.tables.credentials import UserTailnet
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import live_chats, mark_access_looks, runs_spending
 from ge_api.services.gateway_cleanup import (
@@ -333,6 +334,7 @@ CREDENTIAL_KIND_LABELS = {
 
 #: Every durable column that may hold a secret ref; GC keeps what these name.
 _SECRET_REFERENCE_COLUMNS = (
+    UserTailnet.secret_ref,
     UserCredential.secret_ref,
     JobGatewayRoute.secret_ref,
     JobGatewayRoute.judge_secret_ref,
@@ -353,6 +355,7 @@ _SECRET_OWNER_WRITTEN = {
 }
 #: Set when a row's material was destroyed on purpose; its reference stays behind.
 _SECRET_OWNER_RETIRED = {
+    UserTailnet.__tablename__: UserTailnet.revoked_at,
     UserCredential.__tablename__: UserCredential.revoked_at,
     JobGatewayRoute.__tablename__: JobGatewayRoute.released_at,
     PluginRunGatewayRoute.__tablename__: PluginRunGatewayRoute.released_at,
@@ -1720,6 +1723,22 @@ async def _store_or_request_listings(
         )
 
 
+async def _check_tailnet(session: AsyncSession, user_id: str, tailnet_id: UUID) -> None:
+    """Recheck ownership after discovery under the secret registry lock."""
+    if not await session.scalar(
+        sa.select(
+            sa.exists().where(
+                UserTailnet.user_id == user_id,
+                UserTailnet.tailnet_id == tailnet_id,
+                UserTailnet.revoked_at.is_(None),
+            )
+        )
+    ):
+        raise CredentialShapeRejected(
+            "The selected Tailscale key is no longer available"
+        )
+
+
 async def register_credential(
     session: AsyncSession,
     store: SecretStore,
@@ -1735,6 +1754,7 @@ async def register_credential(
     admin_credential_id: UUID | None = None,
     stated: StatedBalance | None = None,
     listed: ModelCatalog | None = None,
+    tailnet_id: UUID | None = None,
 ) -> UserCredential:
     """Store a credential and return its metadata row.
 
@@ -1785,6 +1805,8 @@ async def register_credential(
 
     # No per-user limit, by the owner's decision (PR 1679): a user holds as many
     # credentials as the work needs, and no incident or measurement called for a cap.
+    if tailnet_id:
+        await _check_tailnet(session, user_id, tailnet_id)
     ref = await store.put(secret)
     # Review finding shown invalid: a file's own expiry wins over a stated one, as on
     # replacement and refresh (`_row_expiry`), so the row reads the date its token
@@ -1798,6 +1820,7 @@ async def register_credential(
         label=label,
         secret_ref=ref,
         fingerprint=printed,
+        tailnet_id=tailnet_id,
         hint=hint(secret),
         expires_at=expires_at,
         admin_credential_id=admin_credential_id,
@@ -1915,6 +1938,7 @@ async def replace_credential_secret(
     secret: str,
     salt: str,
     listed: ModelCatalog | None = None,
+    tailnet_id: UUID | None = None,
 ) -> tuple[UserCredential, str | None]:
     """Swap this credential's material in place behind registration's checks.
 
@@ -1955,7 +1979,10 @@ async def replace_credential_secret(
     if printed == credential.fingerprint and not (
         credential.kind is CredentialKind.API_PROXY
         and listed
-        and listed.endpoint != f"{credential.proxy_url}/v1/models"
+        and (
+            listed.endpoint != f"{credential.proxy_url}/v1/models"
+            or credential.tailnet_id != tailnet_id
+        )
     ):
         return credential, None
 
@@ -1973,6 +2000,9 @@ async def replace_credential_secret(
         credential=credential,
         listed=listed,
     )
+    if tailnet_id:
+        await _check_tailnet(session, user_id, tailnet_id)
+    credential.tailnet_id = tailnet_id
     replaced = credential.secret_ref
     ref = await store.put(secret)
     credential.secret_ref = ref

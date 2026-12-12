@@ -4,11 +4,13 @@ import json
 import re
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import httpx
 from pydantic import SecretStr
 
 from ge_api.db.tables import UserCredential
+from ge_api.services.tailnets import peer_socket
 from ge_cli_core.models.credential import CredentialKind, CredentialProvider
 from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
@@ -19,8 +21,9 @@ from ge_cli_core.models.model_providers import (
 from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_core import config
 from ge_core.adapters.direct_openrouter_gateway import SystemResolver
-from ge_core.adapters.litellm_proxy import proxy_egress_base
+from ge_core.adapters.litellm_proxy import BYOK_MODEL_NAME_LENGTH, proxy_egress_base
 from ge_core.adapters.self_hosted_probe import (
+    MAX_ENDPOINT_MODELS,
     HttpxEndpointTransport,
 )
 from ge_core.adapters.self_hosted_probe import (
@@ -114,7 +117,12 @@ def make_catalog(
 
 
 async def discover_proxy(
-    provider: CredentialProvider, url: str, secret: str
+    provider: CredentialProvider,
+    url: str,
+    secret: str,
+    *,
+    tailnet_id: UUID | None = None,
+    auth_key: SecretStr | None = None,
 ) -> ModelCatalog:
     """Read only the model list, without redirects or upstream error text."""
     if not secret.isascii() or any(
@@ -123,15 +131,28 @@ async def discover_proxy(
         raise CredentialShapeRejected("Enter the proxy client key without whitespace")
     if secret in url:
         raise CredentialShapeRejected("Keep the proxy client key out of its public URL")
-    address = await public_address(url)
+    host = urlsplit(url).hostname or ""
+    headers = {"Authorization": f"Bearer {secret}", "Accept": "application/json"}
     try:
-        response = await HttpxEndpointTransport().request(
-            "GET",
-            url + "/v1/models",
-            headers={"Authorization": f"Bearer {secret}", "Accept": "application/json"},
-            resolved_ip=address,
-            server_hostname=urlsplit(url).hostname or "",
-        )
+        if tailnet_id is not None:
+            if not auth_key:
+                raise CredentialShapeRejected("The linked Tailscale key is unavailable")
+            async with peer_socket(tailnet_id, auth_key, url) as socket:
+                response = await HttpxEndpointTransport(uds=socket).request(
+                    "GET",
+                    url + "/v1/models",
+                    headers=headers,
+                    resolved_ip=host,
+                    server_hostname=host,
+                )
+        else:
+            response = await HttpxEndpointTransport().request(
+                "GET",
+                url + "/v1/models",
+                headers=headers,
+                resolved_ip=await public_address(url),
+                server_hostname=host,
+            )
         if response.status_code in (401, 403):
             raise CredentialShapeRejected("The API proxy rejected the client key")
         if response.status_code != 200:
@@ -153,17 +174,23 @@ async def discover_proxy(
             "Could not read the API proxy model list"
         ) from None
     families = PROXY_PROVIDERS[provider][1]
-    names = sorted(
-        {
-            name
-            for item in data
-            if isinstance(item, dict)
+    # 2026-12-12: 26,886 IDs fit the response budget. Reuse the endpoint
+    # catalog budget and only keep names the gateway can register.
+    prefix = proxy_channel(provider).harbor_provider
+    matched: set[str] = set()
+    for item in data:
+        if (
+            isinstance(item, dict)
             and isinstance(name := item.get("id"), str)
             and name.startswith(families)
+            and len(f"{prefix}/{name}") <= BYOK_MODEL_NAME_LENGTH
             and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:-]*", name)
             and secret not in name
-        }
-    )
+        ):
+            matched.add(name)
+            if len(matched) == MAX_ENDPOINT_MODELS:
+                break
+    names = sorted(matched)
     if not names:
         raise CredentialShapeRejected(
             "The API proxy listed no models for this provider"
@@ -183,7 +210,11 @@ async def gateway_base(
             raise CredentialShapeRejected(
                 "The gateway proxy signing token is unavailable"
             )
-        address = await public_address(credential.proxy_url)
+        address = (
+            f"tailnet:{credential.credential_id}:{credential.tailnet_id}"
+            if credential.tailnet_id
+            else await public_address(credential.proxy_url)
+        )
         base = proxy_egress_base(credential.proxy_url, address, key, token)
         return proxy_channel(credential.provider).endpoint(base)
     row = litellm_byok_provider(credential.provider)

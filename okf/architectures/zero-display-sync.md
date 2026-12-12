@@ -184,7 +184,7 @@ revoked, or after a pending-write hold expires while Zero still holds older rows
 
 Settings Credentials, Plugins, run setup and the benchmark run launcher read the
 owner's live credentials through `vault.credentials` (STA-223). For CLI API proxy
-credentials this includes the public `proxy_url`. The proxy client key, vault
+credentials this includes `proxy_url` and the optional `tailnet_id`. Both keys, vault
 reference and per-login model list stay out of this publication. The server takes
 the owner from the verified Zero token. Named columns expose credential metadata,
 stored health and reason, entered balance and the current safe usage answer.

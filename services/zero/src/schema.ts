@@ -102,6 +102,7 @@ const userCredentials = table('userCredentials').from('user_credentials').column
   expiresAt: number().from('expires_at').optional(), revokedAt: number().from('revoked_at').optional(),
   displayHealth: string().from('display_health').optional(), displayUnusableReason: string().from('display_unusable_reason').optional(),
   proxyUrl: string().from('proxy_url').optional(),
+  tailnetId: string().from('tailnet_id').optional(),
   adminCredentialId: string().from('admin_credential_id').optional(), vaultStatedBalance: json().from('vault_stated_balance').optional(),
   vaultUsage: json().from('vault_usage').optional(),
 }).primaryKey('credentialId');

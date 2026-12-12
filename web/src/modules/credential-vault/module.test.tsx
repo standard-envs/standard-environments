@@ -890,6 +890,30 @@ describe("adding a credential", () => {
     });
   });
 
+  it("links a saved Tailscale key by id without copying its auth key to the proxy", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn(async () => {});
+    const fetcher = vi.fn(async () => Response.json([{ label: "My network", tailnet_id: "network-id" }]));
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      renderVault([], {}, { "credentials.add": add }, [
+        { provider: "openai", label: "OpenAI", kinds: ["api_key", "api_proxy"], delivery: "multiple" },
+      ]);
+      await user.click(screen.getByRole("button", { name: /Add credential/ }));
+      await user.selectOptions(screen.getByLabelText("kind"), "api_proxy");
+      await user.selectOptions(screen.getByLabelText("Proxy network"), await screen.findByRole("option", { name: /My network/ }));
+      await user.type(screen.getByLabelText("Proxy URL"), "https://cli.mine.ts.net");
+      await user.type(screen.getByLabelText("Proxy API key"), "proxy-client-key");
+      await user.click(screen.getByRole("button", { name: /Store credential/ }));
+      expect(add).toHaveBeenCalledWith({
+        provider: "openai", kind: "api_proxy", proxyUrl: "https://cli.mine.ts.net",
+        tailnetId: "network-id", secret: "proxy-client-key",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("refuses a name that could not be part of a gateway URL", async () => {
     const user = userEvent.setup();
     const add = vi.fn(async () => {});

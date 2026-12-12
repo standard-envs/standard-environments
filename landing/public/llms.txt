@@ -64,7 +64,7 @@ A trial page shows everything one attempt did: the transcript, the files, the gr
 Runs use credentials you save in **Settings → Credentials**:
 
 - **Sign-ins (subscriptions)**: Claude Code, Codex, Antigravity, Grok, Cursor and Muse Code.
-- **CLI API proxy**. Save a public HTTPS base URL and proxy client key for OpenAI, Anthropic, Antigravity, xAI or DeepSeek. Supported trials and plugins receive a scoped gateway key.
+- **CLI API proxy**. Save an HTTPS base URL and proxy client key for OpenAI, Anthropic, Antigravity, xAI or DeepSeek. For a private proxy, link a reusable Tailscale key from your account. Supported trials and plugins receive a scoped gateway key.
 - **API keys**: Anthropic, OpenAI, Google, OpenRouter, DeepSeek, CheaperInference, Cursor and Meta.
 - **Your own hardware**: any OpenAI-compatible server, including Unsloth Studio, LM Studio, Ollama, vLLM, llama.cpp and LiteLLM. Connect it through an outbound relay, so no inbound port is opened, or at a public HTTPS address.
 

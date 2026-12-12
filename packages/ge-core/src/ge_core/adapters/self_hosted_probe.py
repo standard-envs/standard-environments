@@ -29,6 +29,7 @@ __all__ = [
     "KIND_PROBES",
     "PROBE_TIMEOUT_SECONDS",
     "EndpointTransport",
+    "MAX_ENDPOINT_MODELS",
     "HttpResponse",
     "HttpxEndpointTransport",
     "KindProbe",
@@ -47,7 +48,7 @@ PROBE_TIMEOUT_SECONDS = 10.0
 _TIMEOUT = PROBE_TIMEOUT_SECONDS
 #: Codex security review (2026-11-28): 100,000 ids in a 1.59 MiB body each became a
 #: serial gateway reload under the endpoint lock.
-_MAX_MODELS = 512
+MAX_ENDPOINT_MODELS = 512
 _PG_INTEGER_MAX = 2_147_483_647
 _JSON_SAFE_INTEGER_MAX = 9_007_199_254_740_991
 
@@ -74,8 +75,9 @@ class EndpointTransport(Protocol):
 class HttpxEndpointTransport:
     """Connect to the checked IP while keeping the reviewed Host and SNI."""
 
-    def __init__(self, timeout: float = _TIMEOUT) -> None:
+    def __init__(self, timeout: float = _TIMEOUT, *, uds: str | None = None) -> None:
         self.timeout = timeout
+        self.uds = uds
 
     async def request(
         self,
@@ -93,9 +95,19 @@ class HttpxEndpointTransport:
         pinned = urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
         request_headers = dict(headers) | {"Host": parsed.netloc}
         config = httpx.Timeout(self.timeout, connect=2.0)
-        async with httpx.AsyncClient(follow_redirects=False, timeout=config) as client:
+        transport = (
+            httpx.AsyncHTTPTransport(uds=self.uds, trust_env=False)
+            if self.uds
+            else None
+        )
+        async with httpx.AsyncClient(
+            follow_redirects=False, timeout=config, transport=transport, trust_env=False
+        ) as client:
             request = client.build_request(
-                method, pinned, headers=request_headers, json=json_body
+                method,
+                url if self.uds else pinned,
+                headers=request_headers,
+                json=json_body,
             )
             request.extensions["sni_hostname"] = server_hostname
             response = await client.send(request, stream=True)
@@ -210,7 +222,7 @@ def _model_ids_unique(models: list[ProbedModel]) -> tuple[ProbedModel, ...]:
     if len(ids) != len(set(ids)):
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
     models.sort(key=lambda model: model.model_id)
-    return tuple(models[:_MAX_MODELS])
+    return tuple(models[:MAX_ENDPOINT_MODELS])
 
 
 def _within_copy_budget(model: ProbedModel) -> ProbedModel:

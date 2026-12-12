@@ -37,6 +37,7 @@ from weakref import WeakValueDictionary
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import iterate_in_threadpool
 
@@ -50,6 +51,7 @@ from ge_api.db.tables import (
     UserCredential,
     UserPluginPick,
 )
+from ge_api.db.tables.credentials import UserTailnet
 from ge_api.db.tables.gateway_routes import GatewayCallDeletion
 from ge_api.db.tables.identity import ApiKey
 from ge_api.db.tables.task_qa import TaskQaSession
@@ -95,6 +97,8 @@ from ge_api.schemas import (
     PluginRunRead,
     PluginSettingsRead,
     PluginSettingsWrite,
+    TailnetRead,
+    TailnetWrite,
     UsageBalanceRead,
     UsageWindowRead,
     UserCredentialCreate,
@@ -131,6 +135,7 @@ from ge_api.services.credentials import (
     assign_admin_key,
     credential_health,
     list_credentials,
+    lock_secret_registry,
     read_credential,
     read_current_secret,
     register_credential,
@@ -175,6 +180,7 @@ from ge_api.services.plugin_runs import (
 )
 from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.se_key_access import grant_se_key
+from ge_api.services.tailnets import tailnet_key
 from ge_api.services.task_qa import artifact_download, conversational_plugin
 from ge_api.services.user_cli_models import listing_groups, request_sign_in_listings
 from ge_cli_core.models.model_providers import (
@@ -236,6 +242,8 @@ async def _validate_registration_material(
     secret: str,
     store: SecretStore,
     proxy_url: str | None = None,
+    tailnet_id: UUID | None = None,
+    auth_key: SecretStr | None = None,
 ) -> ModelCatalog | None:
     """One validation per user at a time, four per process; no verdict is kept."""
     tenant_slot = _VALIDATION_TENANT_SLOTS.setdefault(user_id, asyncio.Semaphore(1))
@@ -243,8 +251,114 @@ async def _validate_registration_material(
         if kind is CredentialKind.API_PROXY:
             if not proxy_url:
                 raise CredentialShapeRejected("Missing API proxy URL")
-            return await discover_proxy(provider, proxy_url, secret)
+            return await discover_proxy(
+                provider, proxy_url, secret, tailnet_id=tailnet_id, auth_key=auth_key
+            )
         return await validate_credential_material(provider, kind, secret, store)
+
+
+@router.get("/tailnets")
+async def list_tailnets(
+    principal: CurrentUser, session: DbSession
+) -> list[TailnetRead]:
+    """Return the caller's saved network names without any secrets."""
+    rows = await session.scalars(
+        sa.select(UserTailnet)
+        .where(
+            UserTailnet.user_id == principal.user_id, UserTailnet.revoked_at.is_(None)
+        )
+        .order_by(UserTailnet.label)
+    )
+    return [TailnetRead(tailnet_id=row.tailnet_id, label=row.label) for row in rows]
+
+
+async def _owned_tailnet(
+    session: AsyncSession, user_id: str, tailnet_id: UUID
+) -> UserTailnet:
+    """Serialize key changes for the owner."""
+    row = await session.scalar(
+        sa.select(UserTailnet)
+        .where(
+            UserTailnet.user_id == user_id,
+            UserTailnet.tailnet_id == tailnet_id,
+            UserTailnet.revoked_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if row is None:
+        raise HTTPException(404, "No such Tailscale key")
+    return row
+
+
+@router.post("/tailnets", status_code=201)
+@router.put("/tailnets/{tailnet_id}")
+async def save_tailnet(
+    body: TailnetWrite,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    tailnet_id: UUID | None = None,
+) -> TailnetRead:
+    """Save or rotate an owner's reusable auth key without copying it to proxy rows."""
+    if (
+        not body.label.strip()
+        or not body.secret.startswith("tskey-auth-")
+        or any(c.isspace() for c in body.secret)
+    ):
+        raise HTTPException(
+            422, "Enter a name and a reusable, ephemeral Tailscale auth key"
+        )
+    await lock_secret_registry(session)
+    row = (
+        await _owned_tailnet(session, principal.user_id, tailnet_id)
+        if tailnet_id
+        else UserTailnet(user_id=principal.user_id)
+    )
+    existing = await session.scalar(
+        sa.select(UserTailnet.tailnet_id).where(
+            UserTailnet.user_id == principal.user_id,
+            UserTailnet.label == body.label.strip(),
+            UserTailnet.revoked_at.is_(None),
+        )
+    )
+    if existing and existing != tailnet_id:
+        raise HTTPException(409, "Choose a different name for this Tailscale key")
+    previous = row.secret_ref
+    row.label = body.label.strip()
+    row.secret_ref = await services.secrets.put(body.secret)
+    session.add(row)
+    await session.flush()
+    result = TailnetRead(tailnet_id=row.tailnet_id, label=row.label)
+    await session.commit()
+    if previous:
+        await destroy_secret(services.secrets, previous)
+    return result
+
+
+@router.delete("/tailnets/{tailnet_id}", status_code=204)
+async def remove_tailnet(
+    tailnet_id: UUID, principal: CurrentUser, session: DbSession, services: CoreServices
+) -> Response:
+    """Keep linked private proxies from silently switching to public networking."""
+    await lock_secret_registry(session)
+    row = await _owned_tailnet(session, principal.user_id, tailnet_id)
+    linked = await session.scalar(
+        sa.select(
+            sa.exists().where(
+                UserCredential.tailnet_id == tailnet_id,
+                UserCredential.revoked_at.is_(None),
+            )
+        )
+    )
+    if linked:
+        raise HTTPException(
+            409, "Unlink or revoke the proxy credentials using this Tailscale key first"
+        )
+    row.revoked_at = datetime.now(UTC)
+    ref = row.secret_ref
+    await session.commit()
+    await destroy_secret(services.secrets, ref)
+    return Response(status_code=204)
 
 
 @router.get(
@@ -313,6 +427,7 @@ def _read(
         provider=credential.provider,
         kind=credential.kind,
         proxy_url=credential.proxy_url,
+        tailnet_id=credential.tailnet_id,
         label=credential.label,
         fingerprint=credential.fingerprint,
         hint=credential.hint,
@@ -535,8 +650,13 @@ async def create_user_credential(
         )
         # The provider call must not hold a pool connection; nothing is written yet,
         # so ending the read transaction here gives up nothing.
+        auth_key = await tailnet_key(
+            session, services.secrets, principal.user_id, body.tailnet_id
+        )
         await session.commit()
         listed = await _validate_registration_material(
+            tailnet_id=body.tailnet_id,
+            auth_key=auth_key,
             user_id=principal.user_id,
             provider=body.provider,
             kind=body.kind,
@@ -557,6 +677,7 @@ async def create_user_credential(
             admin_credential_id=body.admin_credential_id,
             stated=_stated(body.stated_balance, body.stated_balance_on),
             listed=listed,
+            tailnet_id=body.tailnet_id,
         )
     return _read(credential)
 
@@ -696,12 +817,18 @@ async def refresh_credential_models(
             )
             url = credential.proxy_url or ""
             provider = credential.provider
+            tailnet_id = credential.tailnet_id
+            auth_key = await tailnet_key(
+                session, services.secrets, principal.user_id, tailnet_id
+            )
             await session.commit()
             listing = await _validate_registration_material(
                 user_id=principal.user_id,
                 provider=provider,
                 kind=CredentialKind.API_PROXY,
                 proxy_url=url,
+                tailnet_id=tailnet_id,
+                auth_key=auth_key,
                 secret=secret,
                 store=services.secrets,
             )
@@ -711,6 +838,7 @@ async def refresh_credential_models(
                 credential.revoked_at
                 or credential.secret_ref != ref
                 or credential.proxy_url != url
+                or credential.tailnet_id != tailnet_id
             ):
                 raise HTTPException(409, "The API proxy changed while listing models")
             credential.proxy_models = [
@@ -796,7 +924,11 @@ async def update_user_credential(
         # Unlocked on purpose: an edit landing after this read is the same outcome as
         # that edit running second, and a real replacement re-checks under its locks.
         if fingerprint(body.secret, salt=salt) != credential.fingerprint or (
-            body.proxy_url and body.proxy_url != credential.proxy_url
+            body.proxy_url
+            and (
+                body.proxy_url != credential.proxy_url
+                or credential.tailnet_id != body.tailnet_id
+            )
         ):
             _refuse_disabled_byok(credential.provider, services, credential.kind)
             with _material_refusals():
@@ -810,8 +942,13 @@ async def update_user_credential(
                     excluding=credential_id,
                 )
                 # As in POST: no pool connection waits on the provider call.
+                auth_key = await tailnet_key(
+                    session, services.secrets, principal.user_id, body.tailnet_id
+                )
                 await session.commit()
                 listed = await _validate_registration_material(
+                    tailnet_id=body.tailnet_id,
+                    auth_key=auth_key,
                     user_id=principal.user_id,
                     provider=credential.provider,
                     kind=credential.kind,
@@ -827,6 +964,7 @@ async def update_user_credential(
                     secret=body.secret,
                     salt=salt,
                     listed=listed,
+                    tailnet_id=body.tailnet_id,
                 )
     if "admin_credential_id" in body.model_fields_set:
         with _material_refusals():

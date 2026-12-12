@@ -358,6 +358,8 @@ def _proxy_target(signature: str, target: str, key: str) -> tuple[httpx.URL, str
     ):
         raise HTTPException(403)
     url, address = json.loads(base64.urlsafe_b64decode(target + "==="))
+    if address.startswith("tailnet:"):
+        return httpx.URL(url), address
     origin, ip = httpx.URL(url), ipaddress.ip_address(address)
     if origin.scheme != "https" or not ip.is_global or ip.is_multicast:
         raise HTTPException(403)
@@ -393,12 +395,28 @@ async def _proxy_egress(
             "openai-beta",
         }
     }
-    headers["host"] = origin.netloc.decode()
-    if "x-api-key" in request.headers:
-        headers["x-api-key"] = key
+    extensions = {}
+    if ip.startswith("tailnet:"):
+        api = os.environ.get("GE_GATEWAY_API_URL", "").rstrip("/")
+        if not api:
+            raise HTTPException(503)
+        url = httpx.URL(api + "/internal/gateway/tailnet")
+        headers.update(
+            {
+                "x-ge-gateway-token": os.environ["GE_GATEWAY_API_TOKEN"],
+                "x-ge-credential": ip.split(":")[1],
+                "x-ge-signature": signature,
+                "x-ge-operation": path,
+            }
+        )
     else:
-        headers["authorization"] = f"Bearer {key}"
-    url = origin.copy_with(host=ip, path=f"{origin.path.rstrip('/')}/v1/{path}")
+        headers["host"] = origin.netloc.decode()
+        if "x-api-key" in request.headers:
+            headers["x-api-key"] = key
+        else:
+            headers["authorization"] = f"Bearer {key}"
+        url = origin.copy_with(host=ip, path=f"{origin.path.rstrip('/')}/v1/{path}")
+        extensions["sni_hostname"] = origin.raw_host.decode()
     client = _egress_client()
     try:
         outbound = client.build_request(
@@ -407,7 +425,7 @@ async def _proxy_egress(
             headers=headers,
             params=request.query_params,
             content=request.stream(),
-            extensions={"sni_hostname": origin.raw_host.decode()},
+            extensions=extensions,
         )
         reply = await client.send(outbound, stream=True)
         if reply.is_redirect:

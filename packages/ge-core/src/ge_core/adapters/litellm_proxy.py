@@ -180,11 +180,14 @@ def proxy_egress_base(url: str, address: str, key: SecretStr, token: str) -> str
     return f"http://127.0.0.1:4000/ge-cli/{signature}/{target}"
 
 
+BYOK_MODEL_NAME_LENGTH = 500
+
+
 class ByokModelRegistration(BaseModel):
     """One own-key gateway entry and the cache points its requests send."""
 
     alias: str = Field(min_length=1, max_length=120)
-    upstream_model: str = Field(min_length=1, max_length=500)
+    upstream_model: str = Field(min_length=1, max_length=BYOK_MODEL_NAME_LENGTH)
     api_base: str = Field(min_length=1, max_length=2048)
     api_key: SecretStr
     input_cost_per_token: float | None = Field(ge=0, allow_inf_nan=False)

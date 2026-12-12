@@ -274,3 +274,109 @@ def test_proxy_refresh_wakes_the_owners_picker_and_roster(monkeypatch):
     assert "OLD.proxy_listed_at IS DISTINCT FROM NEW.proxy_listed_at" in statements
     assert "pg_notify('ge_live_changes', 'listings:' || NEW.user_id)" in statements
     assert "agent_verdict_mark(NEW.user_id)" in statements
+
+
+async def test_proxy_catalog_reuses_user_endpoint_budget(monkeypatch):
+    """A large listing retains only distinct, usable models for this provider."""
+    from ge_core.adapters.self_hosted_probe import MAX_ENDPOINT_MODELS
+
+    monkeypatch.setattr(api_proxy, "public_address", AsyncMock(return_value="1.1.1.1"))
+    names = ["claude-other", "gpt-a", "gpt-a", "gpt-" + "x" * 1000] + [
+        f"gpt-{i}" for i in range(MAX_ENDPOINT_MODELS + 1)
+    ]
+    response = HttpResponse(
+        200, json.dumps({"data": [{"id": name} for name in names]}).encode()
+    )
+    monkeypatch.setattr(
+        api_proxy.HttpxEndpointTransport, "request", AsyncMock(return_value=response)
+    )
+    catalog = await api_proxy.discover_proxy(
+        CredentialProvider.OPENAI, URL, "example-key"
+    )
+    assert {m.provider_model_id for m in catalog.models} == {
+        "gpt-a",
+        *(f"gpt-{i}" for i in range(MAX_ENDPOINT_MODELS - 1)),
+    }
+
+
+async def test_private_proxy_requires_own_key_and_never_uses_public_dns(monkeypatch):
+    """An inaccessible link cannot fall through to the public or host network."""
+    from ge_api.services.tailnets import tailnet_key
+
+    session, store = AsyncMock(), AsyncMock()
+    session.scalar.return_value = None
+    link = uuid4()
+    with pytest.raises(CredentialShapeRejected):
+        await tailnet_key(session, store, "other-owner", link)
+    query = session.scalar.await_args.args[0].compile()
+    assert {"other-owner", link} == set(query.params.values())
+    assert "revoked_at IS NULL" in str(query)
+    store.get.assert_not_awaited()
+    dns = AsyncMock()
+    monkeypatch.setattr(api_proxy, "public_address", dns)
+    with pytest.raises(CredentialShapeRejected):
+        await api_proxy.discover_proxy(
+            CredentialProvider.OPENAI, URL, "secret-key", tailnet_id=link
+        )
+    with pytest.raises(CredentialShapeRejected):
+        await api_proxy.discover_proxy(
+            CredentialProvider.OPENAI,
+            URL,
+            "secret-key",
+            tailnet_id=link,
+            auth_key=SecretStr("fake"),
+        )
+    dns.assert_not_awaited()
+
+
+async def test_peer_connections_are_separate_for_owners_and_rotations(monkeypatch):
+    """Only calls using the same key version, owner link and peer share a socket."""
+    from ge_api.services import tailnets
+
+    async def join(identity, host, port, key):
+        """Return a distinct socket on every actual join."""
+        return tailnets._Connection(
+            str(uuid4()), SimpleNamespace(returncode=None, stdin=None)
+        )
+
+    monkeypatch.setattr(tailnets, "_connections", {})
+    monkeypatch.setattr(tailnets, "_join", join)
+    a, b = uuid4(), uuid4()
+    key = SecretStr("session")
+    host = "https://proxy.test.ts.net:8317"
+    async with tailnets.peer_socket(a, key, host) as first:
+        async with tailnets.peer_socket(a, key, host) as same:
+            assert first == same
+        for owner, secret, url in [
+            (b, key, host),
+            (a, SecretStr("rotated"), host),
+            (a, key, "https://other.test.ts.net"),
+        ]:
+            async with tailnets.peer_socket(owner, secret, url) as separate:
+                assert first != separate
+
+
+async def test_private_gateway_signature_cannot_follow_a_relinked_credential():
+    """The private relay rejects an earlier route before joining the new network."""
+    from fastapi import HTTPException
+
+    from ge_api.routers.internal_gateway import tailnet_request
+    from ge_core.adapters.litellm_proxy import proxy_egress_base
+
+    cid = uuid4()
+    old = proxy_egress_base(
+        URL, f"tailnet:{cid}:{uuid4()}", SecretStr("client"), "hook"
+    )
+    row = SimpleNamespace(
+        user_id="owner", proxy_url=URL, tailnet_id=uuid4(), secret_ref="proxy"
+    )
+    session = AsyncMock()
+    session.scalar.side_effect = [row, "key-ref"]
+    services = MagicMock()
+    services.settings.meter.gateway_hook_token = "hook"
+    services.secrets.get = AsyncMock(side_effect=["client", "tskey-auth-synthetic"])
+    with pytest.raises(HTTPException) as exc:
+        await tailnet_request(
+            MagicMock(), session, services, cid, "responses", old.split("/")[-2], "hook"
+        )
+    assert exc.value.status_code == 403

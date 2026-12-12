@@ -145,9 +145,10 @@ job submission through the ordinary gateway path.
 
 ## CLI API proxy credentials (STA-852)
 
-Each user saves a public HTTPS base and a key for one provider in Settings.
+Each user saves an HTTPS base and a key for one provider in Settings.
 The vault keeps a secret reference and a separate list of model IDs for that login.
-Save, replacement and manual refresh read `/v1/models` at a validated public address.
+Save, replacement and manual refresh read `/v1/models`. For a public proxy
+the API checks every resolved address.
 The worker checks the destination against the frozen route and resolves it again.
 The worker signs the address, URL and key with `GE_METER__GATEWAY_HOOK_TOKEN`.
 The login entry points at the private LiteLLM listener's `/ge-cli/` route on port
@@ -155,6 +156,15 @@ The login entry points at the private LiteLLM listener's `/ge-cli/` route on por
 This route checks the signature and forwards inference to the signed public IP over
 HTTPS with the original hostname. Claude uses Messages and the other providers use
 the OpenAI-compatible endpoint. Each task or role receives its own GE key.
+For Tailscale, the worker signs the credential and network IDs in place of the IP.
+LiteLLM sends the signature and operation to `GE_GATEWAY_API_URL` at
+`/internal/gateway/tailnet`. The web relay streams only the required headers
+and body. The API checks the hook token, re-derives the signature from the active
+credential and fetches the owner's linked key. Only this process has both keys.
+`ge-tailnet` joins an ephemeral userspace node with in-memory state, selects
+the advertised peer by its full DNS name and bridges TLS bytes over a private
+Unix socket. Socket reuse requires the same link, auth key, peer and port.
+The last stream releases its lease and an idle node disconnects after a minute.
 [ADR-0040](../adrs/adr-0040-cli-api-proxy.md) covers the boundary.
 
 ## Two addresses, one gateway

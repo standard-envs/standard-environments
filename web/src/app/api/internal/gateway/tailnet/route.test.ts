@@ -1,0 +1,29 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from "vitest";
+import { POST } from "./route";
+
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+it("streams only the signed gateway request to the fixed API route", async () => {
+  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
+  const send = vi.fn(async (_url: URL, init: RequestInit) => new Response(init.body, {
+    headers: { "content-type": "text/event-stream", "set-cookie": "sensitive" },
+  }));
+  vi.stubGlobal("fetch", send);
+  const response = await POST(new Request("https://app.example/api/internal/gateway/tailnet?beta=true", {
+    method: "POST", headers: {
+      "x-ge-gateway-token": "hook", "x-ge-signature": "signature", "x-ge-credential": "credential",
+      "x-ge-operation": "messages", "authorization": "Bearer private", "cookie": "private",
+    }, body: "event",
+  }));
+  const [url, init] = send.mock.calls[0];
+  expect(String(url)).toBe("http://127.0.0.1:8001/internal/gateway/tailnet?beta=true");
+  const headers = new Headers(init.headers);
+  expect(headers.get("x-ge-signature")).toBe("signature");
+  expect(headers.get("x-ge-operation")).toBe("messages");
+  expect(headers.get("x-ge-gateway-token")).toBe("hook");
+  expect(headers.has("authorization")).toBe(false);
+  expect(headers.has("cookie")).toBe(false);
+  expect(response.headers.has("set-cookie")).toBe(false);
+  expect(await response.text()).toBe("event");
+});

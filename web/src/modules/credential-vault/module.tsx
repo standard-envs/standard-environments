@@ -31,7 +31,8 @@
  * see `lib/credential-catalog.ts`.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { savedTailnets, type SavedTailnet } from "@/data/client";
 
 import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
@@ -93,6 +94,8 @@ export default function CredentialVault({
   actions,
   capabilities,
 }: Props) {
+  const [networks, setNetworks] = useState<readonly SavedTailnet[]>([]);
+  const [managing, setManaging] = useState(false);
   const [adding, setAdding] = useState(false);
   const [showRevoked, setShowRevoked] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -200,6 +203,7 @@ export default function CredentialVault({
 
   return (
     <div>
+      <TailnetContext.Provider value={{ networks, setNetworks, open: () => setManaging(true) }}>
       <header data-docs-target="settings-credentials-add" tabIndex={-1} className="flex items-center gap-2.5 border-b border-border-soft px-3 py-3">
         <span className="section-label">Stored credentials</span>
         <Chip>{live.length}</Chip>
@@ -231,6 +235,11 @@ export default function CredentialVault({
             {catalogPending ? "Refreshing…" : "Refresh catalog"}
           </Button>
         ) : null}
+        {config.allowAdd && options.some((o) => o.kinds.includes("api_proxy")) ? (
+          <Button size="sm" aria-expanded={managing} onClick={() => setManaging(!managing)}>
+            Tailscale keys
+          </Button>
+        ) : null}
         {config.allowAdd ? (
           <Button
             variant={adding ? "default" : "primary"}
@@ -241,6 +250,7 @@ export default function CredentialVault({
           </Button>
         ) : null}
       </header>
+      {managing ? <TailnetManager close={() => setManaging(false)} /> : null}
 
       {config.showTierNotice ? (
         <p data-docs-target="settings-credentials-gateway" tabIndex={-1} className="border-b border-border-soft bg-elev px-3 py-2 text-[11.5px] leading-relaxed text-muted">
@@ -351,6 +361,7 @@ export default function CredentialVault({
           </div>
         ) : null}
       </div>
+      </TailnetContext.Provider>
     </div>
   );
 }
@@ -717,15 +728,109 @@ const SHORT_SECRET =
   "the artifact scrubber would replace every occurrence of it in trial " +
   "logs and verifier output, corrupting them.";
 
+const TailnetContext = createContext<{
+  networks: readonly SavedTailnet[];
+  setNetworks: (keys: readonly SavedTailnet[]) => void;
+  open: () => void;
+} | null>(null);
+
+/** Read the owner's names only when a network control opens. */
+function useTailnets() {
+  const { networks, setNetworks, open } = useContext(TailnetContext)!;
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void savedTailnets().then(
+      (rows) => { if (active) setNetworks(rows); },
+      () => { if (active) setError("Could not load Tailscale keys."); },
+    );
+    return () => { active = false; };
+  }, [setNetworks]);
+  return { networks, setNetworks, open, error, setError };
+}
+
+/** Manage a reusable key separately from each provider's proxy login. */
+function TailnetManager({ close }: { close: () => void }) {
+  const { networks, setNetworks, error, setError } = useTailnets();
+  const [id, setId] = useState("");
+  const [label, setLabel] = useState("");
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [remove, setRemove] = useState("");
+  async function change(value: NonNullable<Parameters<typeof savedTailnets>[0]>) {
+    setBusy(true);
+    setError("");
+    try {
+      setNetworks(await savedTailnets(value));
+      setId(""); setLabel(""); setSecret(""); setRemove("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change Tailscale key.");
+    } finally { setBusy(false); }
+  }
+  return (
+    <section className="grid gap-3 border-b border-border-soft p-3">
+      <h3 className="section-label">Tailscale keys</h3>
+      {networks.map((item) => (
+        <div key={item.tailnet_id} className="flex items-center gap-2">
+          <span className="flex-1">{item.label}</span>
+          <Button size="sm" disabled={busy} onClick={() => {
+            setId(item.tailnet_id); setLabel(item.label); setSecret(""); setRemove("");
+          }}>Replace key</Button>
+          <Button size="sm" disabled={busy} onClick={() => {
+            if (remove === item.tailnet_id) void change({ remove });
+            else setRemove(item.tailnet_id);
+          }}>{remove === item.tailnet_id ? "Confirm removal" : "Remove"}</Button>
+        </div>
+      ))}
+      <div className="grid items-end gap-2 md:grid-cols-2">
+        <label className="grid gap-1">Network name
+          <input className={FIELD} value={label} onChange={(e) => setLabel(e.target.value)} />
+        </label>
+        <label className="grid gap-1">Reusable, ephemeral Tailscale auth key
+          <input className={FIELD} type="password" autoComplete="new-password" value={secret}
+            onChange={(e) => setSecret(e.target.value)} />
+        </label>
+      </div>
+      {error && <span role="alert" className="text-warn">{error}</span>}
+      <div className="flex gap-2">
+        <Button size="sm" variant="primary" disabled={busy || !label.trim() || !secret.trim()}
+          onClick={() => void change({ id, label: label.trim(), secret: secret.trim() })}>
+          {id ? "Save replacement" : "Save Tailscale key"}
+        </Button>
+        <Button size="sm" disabled={busy} onClick={close}>Done</Button>
+      </div>
+    </section>
+  );
+}
+
 /** The client key is write-only. Changing the address also requires the key. */
-function ProxyFields({ url, secret, onUrl, onSecret }: {
+function ProxyFields({ url, secret, onUrl, onSecret, network, onNetwork }: {
+  network: string;
+  onNetwork: (id: string) => void;
   url: string;
   secret: string;
   onUrl: (value: string) => void;
   onSecret: (value: string) => void;
 }) {
+  const { networks, open, error } = useTailnets();
   return (
     <div className="mt-2.5 grid gap-2">
+      <div className="flex items-end gap-2">
+        <label className="grid flex-1 gap-1">
+          <span className="font-mono text-[10.5px] text-faint">Proxy network</span>
+          <select className={FIELD} value={network} onChange={(e) => onNetwork(e.target.value)}>
+            <option value="">Public HTTPS</option>
+            {network && !networks.some((row) => row.tailnet_id === network) && (
+              <option value={network}>Linked Tailscale key</option>
+            )}
+            {networks.map((row) => (
+              <option value={row.tailnet_id} key={row.tailnet_id}>Tailscale · {row.label}</option>
+            ))}
+          </select>
+        </label>
+        <Button type="button" size="sm" onClick={open}>Manage keys</Button>
+      </div>
+      {error && <span className="text-warn">{error}</span>}
       <label className="grid gap-1">
         <span className="font-mono text-[10.5px] text-faint">Proxy URL</span>
         <input
@@ -771,6 +876,7 @@ function EditCredentialForm({
   const assignable =
     credential.kind === "api_key" &&
     (adminKeys.length > 0 || Boolean(credential.adminCredentialId));
+  const [network, setNetwork] = useState(credential.tailnetId ?? "");
   const [proxyUrl, setProxyUrl] = useState(credential.proxyUrl ?? "");
   const [secret, setSecret] = useState("");
   const [sourceFile, setSourceFile] = useState<string | null>(null);
@@ -831,13 +937,13 @@ function EditCredentialForm({
       (stated !== null && stated.on !== credential.statedBalance?.on);
     if (
       credential.kind === "api_proxy" &&
-      (!proxyUrl.trim() || (proxyUrl.trim() !== credential.proxyUrl && !secret))
+      (!proxyUrl.trim() || ((proxyUrl.trim() !== credential.proxyUrl || network !== (credential.tailnetId ?? "")) && !secret))
     ) {
       setError("Enter the proxy URL and its key to change destinations.");
       return;
     }
     const patch: CredentialPatch = {
-      ...(credential.kind === "api_proxy" && secret ? { proxyUrl: proxyUrl.trim() } : {}),
+      ...(credential.kind === "api_proxy" && secret ? { proxyUrl: proxyUrl.trim(), ...(network ? { tailnetId: network } : {}) } : {}),
       ...(label !== credential.label && trimmed !== credential.label
         ? { label: trimmed }
         : {}),
@@ -919,7 +1025,7 @@ function EditCredentialForm({
       </label>
 
       {credential.kind === "api_proxy" ? (
-        <ProxyFields url={proxyUrl} secret={secret} onUrl={setProxyUrl} onSecret={setSecret} />
+        <ProxyFields network={network} onNetwork={setNetwork} url={proxyUrl} secret={secret} onUrl={setProxyUrl} onSecret={setSecret} />
       ) : (
         <div className="grid gap-1">
           <span className="font-mono text-[10.5px] text-faint">
@@ -1005,6 +1111,7 @@ function AddCredentialForm({
    * add" branch permanently even once the roster arrived. Deriving means late
    * options simply populate, with no effect and no setState-in-render.
    */
+  const [network, setNetwork] = useState("");
   const [proxyUrl, setProxyUrl] = useState("");
   const [chosenProvider, setChosenProvider] = useState<string | null>(null);
   const [chosenKind, setChosenKind] = useState<CredentialKind | null>(null);
@@ -1064,7 +1171,7 @@ function AddCredentialForm({
 
   function selectProvider(next: string) {
     setChosenProvider(next);
-    setProxyUrl("");
+    setNetwork(""); setProxyUrl("");
     setChosenAdmin(null);
     // Clearing the kind override re-derives it from the new provider's own
     // list, which is why there is no snap-to-valid branch here any more.
@@ -1091,7 +1198,7 @@ function AddCredentialForm({
 
   async function submit() {
     if (kind === "api_proxy" && !proxyUrl.trim()) {
-      setError("Enter the public HTTPS URL of your API proxy.");
+      setError("Enter the HTTPS URL of your API proxy.");
       return;
     }
     if (secret.length < MIN_CREDENTIAL_LENGTH) {
@@ -1125,7 +1232,7 @@ function AddCredentialForm({
         // numbers the name when this person already has that one.
         ...(label.trim() ? { label: label.trim() } : {}),
         secret: submittedSecret,
-        ...(kind === "api_proxy" ? { proxyUrl: proxyUrl.trim() } : {}),
+        ...(kind === "api_proxy" ? { proxyUrl: proxyUrl.trim(), ...(network ? { tailnetId: network } : {}) } : {}),
         ...(adminId ? { adminCredentialId: adminId } : {}),
         ...(stated ? { statedBalance: stated } : {}),
       });
@@ -1169,7 +1276,7 @@ function AddCredentialForm({
             value={kind}
             onChange={(e) => {
               setChosenKind(e.target.value as CredentialKind);
-              setProxyUrl("");
+              setNetwork(""); setProxyUrl("");
               setSecret("");
               setSourceFile(null);
             }}
@@ -1218,7 +1325,7 @@ function AddCredentialForm({
       </label>
 
       {kind === "api_proxy" ? (
-        <ProxyFields url={proxyUrl} secret={secret} onUrl={setProxyUrl} onSecret={setSecret} />
+        <ProxyFields network={network} onNetwork={setNetwork} url={proxyUrl} secret={secret} onUrl={setProxyUrl} onSecret={setSecret} />
       ) : (
         <div className="mt-2.5 grid gap-1">
           <label

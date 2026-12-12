@@ -120,12 +120,17 @@ path never reads a live secret as absent.
 
 ## CLI API proxy (STA-852)
 
-The `api_proxy` kind pairs a provider with a public HTTPS base and a vault key.
+The `api_proxy` kind pairs a provider with an HTTPS base and a vault key.
 Save validates the destination and lists its models with the submitted key.
-Changing the URL requires entering the client key again. A manual refresh reads
+Changing the URL or network requires entering the client key again. A manual refresh reads
 the stored secret and discards its result if a replacement or revoke wins.
-The credential row holds the public URL, model IDs and listing time. Only the
-URL joins the owner's Zero metadata. The key has no native `env_for` path.
+The credential row holds the URL, model IDs, listing time and optional tailnet ID.
+Only the URL and tailnet ID join the owner's Zero metadata. A composite foreign key
+binds the link to an owner. Settings lists the owner's active network names and IDs.
+Replacing an auth key preserves the link. Removal requires unlinking or revoking
+the live proxies first. The secret registry protects active network key references.
+A proxy listing retains the first 512 distinct matching IDs whose upstream name
+fits the gateway's 500 characters. The key has no native `env_for` path.
 A [gateway route](platform-gateway.md) delivers a scoped key to each run or role.
 
 ## Selection and delivery

@@ -854,3 +854,51 @@ async def test_proxy_egress_uses_the_checked_address(monkeypatch, path, auth):
             await client.post(unsafe + "/v1/" + path, headers=auth)
         ).status_code == 403
         assert len(sent) == 2
+
+
+async def test_a_tailnet_proxy_uses_only_the_fixed_authenticated_relay(monkeypatch):
+    """A private name never reaches the gateway's DNS or gets either key in transit."""
+    from fastapi import FastAPI
+    from pydantic import SecretStr
+
+    from ge_core.adapters.litellm_proxy import proxy_egress_base
+
+    module = _callbacks()
+    monkeypatch.setenv("GE_GATEWAY_API_TOKEN", "hook")
+    monkeypatch.setenv("GE_GATEWAY_API_URL", "https://ge.example/api")
+    app = FastAPI()
+    module.install_proxy_egress(app)
+    base = proxy_egress_base(
+        "https://example.tailnet.ts.net:8317",
+        "tailnet:credential:network",
+        SecretStr("proxy-secret"),
+        "hook",
+    )
+    calls = []
+
+    async def relay(request):
+        """Collect the callback's destination and actual outgoing headers."""
+        calls.append(request)
+        return httpx.Response(200, content=b"ok")
+
+    monkeypatch.setattr(
+        module,
+        "_egress_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(relay)),
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as client:
+        result = await client.post(
+            base + "/v1/responses",
+            headers={
+                "Authorization": "Bearer proxy-secret",
+                "x-ge-credential": "forged",
+            },
+            content=b"stream",
+        )
+    assert result.content == b"ok"
+    assert str(calls[0].url) == "https://ge.example/api/internal/gateway/tailnet"
+    assert calls[0].headers["x-ge-credential"] == "credential"
+    assert calls[0].headers["x-ge-gateway-token"] == "hook"
+    assert calls[0].headers["x-ge-operation"] == "responses"
+    assert "authorization" not in calls[0].headers
+    assert "x-api-key" not in calls[0].headers

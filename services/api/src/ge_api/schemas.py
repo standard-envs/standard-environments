@@ -4066,6 +4066,20 @@ def proxy_origin(value: str) -> str:
     return url
 
 
+class TailnetWrite(BaseModel):
+    """A named reusable, ephemeral Tailscale auth key."""
+
+    label: str = Field(min_length=1)
+    secret: CredentialSecret
+
+
+class TailnetRead(BaseModel):
+    """The only tailnet fields returned to the owner."""
+
+    tailnet_id: UUID
+    label: str
+
+
 class UserCredentialCreate(BaseModel):
     """Register one provider credential.
 
@@ -4098,6 +4112,7 @@ class UserCredentialCreate(BaseModel):
     #: than a password-strength one.
     secret: CredentialSecret
     proxy_url: str | None = None
+    tailnet_id: UUID | None = None
     #: When the provider says it stops working, if known (a sign-in's own expiry wins).
     #: Stored, surfaced, and enforced at run time; refresh is unspecified and not built.
     expires_at: datetime | None = None
@@ -4122,7 +4137,7 @@ class UserCredentialCreate(BaseModel):
                 raise ValueError("An API proxy needs a supported provider and URL")
             self.proxy_url = proxy_origin(self.proxy_url)
             return self
-        if self.proxy_url is not None:
+        if self.proxy_url is not None or self.tailnet_id is not None:
             raise ValueError("Only an API proxy takes a proxy URL")
         if (
             self.provider
@@ -4158,6 +4173,7 @@ class UserCredentialRead(ORMModel):
     provider: CredentialProvider
     kind: CredentialKind
     proxy_url: str | None = None
+    tailnet_id: UUID | None = None
     label: str
     #: Salted digest. Identity, not material.
     fingerprint: str
@@ -4245,6 +4261,7 @@ class UserCredentialUpdate(BaseModel):
     ) = None
     secret: CredentialSecret | SkipJsonSchema[None] = None
     proxy_url: str | None = None
+    tailnet_id: UUID | None = None
     #: An admin key to read this API key's spend through; null removes it.
     admin_credential_id: UUID | None = None
     #: An admin key's entered balance and its day, sent together; both null clear it.
@@ -4254,7 +4271,7 @@ class UserCredentialUpdate(BaseModel):
     @model_validator(mode="after")
     def some_field_was_set(self) -> UserCredentialUpdate:
         """Require a replacement key when changing where it is sent."""
-        if "proxy_url" in self.model_fields_set:
+        if {"proxy_url", "tailnet_id"} & self.model_fields_set:
             if not self.proxy_url or not self.secret:
                 raise ValueError("Supply the proxy URL and key together")
             self.proxy_url = proxy_origin(self.proxy_url)

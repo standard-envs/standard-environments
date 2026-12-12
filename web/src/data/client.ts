@@ -598,6 +598,7 @@ export const credentialWireSchema = z
     gateway_env: z.record(z.string(), z.string()).nullable().optional(),
     lists_models: z.boolean().optional(),
     proxy_url: z.string().nullable().optional(),
+    tailnet_id: z.string().nullable().optional(),
     admin_credential_id: z.string().uuid().nullable().optional(),
     stated_balance: z.string().nullable().optional(),
     stated_balance_on: z.string().nullable().optional(),
@@ -1832,6 +1833,7 @@ export function credentialFromWire(
       : {}),
     ...(wire.gateway_env ? { gatewayEnv: wire.gateway_env } : {}),
     ...(wire.lists_models ? { listsModels: true } : {}),
+    ...(wire.tailnet_id ? { tailnetId: wire.tailnet_id } : {}),
     ...(wire.proxy_url ? { proxyUrl: wire.proxy_url } : {}),
     ...(wire.admin_credential_id
       ? { adminCredentialId: wire.admin_credential_id }
@@ -1918,11 +1920,37 @@ function refuseShortSecret(secret: string): void {
   }
 }
 
+const tailnetSchema = z.object({ tailnet_id: z.string(), label: z.string() });
+export type SavedTailnet = z.infer<typeof tailnetSchema>;
+
+/** Read names on demand. Only a write carries an auth key. */
+export async function savedTailnets(
+  change?: { id?: string; label: string; secret: string } | { remove: string },
+): Promise<readonly SavedTailnet[]> {
+  const url = API_BASE_URL + "/settings/tailnets";
+  if (change) {
+    const result = "remove" in change
+      ? await fetch(url + "/" + encodeURIComponent(change.remove), { method: "DELETE" })
+      : await fetch(change.id ? url + "/" + encodeURIComponent(change.id) : url, {
+          method: change.id ? "PUT" : "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ label: change.label, secret: change.secret }),
+        });
+    if (!result.ok) {
+      throw new Error(requestErrorDetail(await result.json().catch(() => null), result.status, "Credential"));
+    }
+    await result.body?.cancel();
+  }
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) throw new Error("Could not load Tailscale keys.");
+  return z.array(tailnetSchema).parse(await response.json());
+}
+
 export async function addCredential(
   draft: CredentialDraft,
 ): Promise<Credential> {
   refuseShortSecret(draft.secret);
-  const { adminCredentialId, statedBalance, proxyUrl, ...wire } = draft;
+  const { adminCredentialId, statedBalance, proxyUrl, tailnetId, ...wire } = draft;
   return credentialResponse(
     await fetch(`${API_BASE_URL}/settings/credentials`, {
       method: "POST",
@@ -1930,6 +1958,7 @@ export async function addCredential(
       body: JSON.stringify({
         ...wire,
         ...(proxyUrl ? { proxy_url: proxyUrl } : {}),
+        ...(tailnetId ? { tailnet_id: tailnetId } : {}),
         ...(adminCredentialId ? { admin_credential_id: adminCredentialId } : {}),
         ...(statedBalance ? statedBalanceWire(statedBalance) : {}),
       }),
@@ -1951,7 +1980,7 @@ export async function updateCredential(
   patch: CredentialPatch,
 ): Promise<Credential> {
   if (patch.secret !== undefined) refuseShortSecret(patch.secret);
-  const { adminCredentialId, statedBalance, proxyUrl, ...wire } = patch;
+  const { adminCredentialId, statedBalance, proxyUrl, tailnetId, ...wire } = patch;
   return credentialResponse(
     await fetch(
       `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}`,
@@ -1961,6 +1990,7 @@ export async function updateCredential(
         body: JSON.stringify({
           ...wire,
           ...(proxyUrl ? { proxy_url: proxyUrl } : {}),
+        ...(tailnetId ? { tailnet_id: tailnetId } : {}),
           ...(adminCredentialId === undefined
             ? {}
             : { admin_credential_id: adminCredentialId }),

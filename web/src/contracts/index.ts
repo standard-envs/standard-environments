@@ -139,6 +139,7 @@ export interface Credential {
   readonly provider: CredentialProvider;
   readonly kind: CredentialKind;
   readonly proxyUrl?: string;
+  readonly tailnetId?: string;
   /** The user's own name for it. Two keys from one provider are otherwise
    *  indistinguishable in a list. */
   readonly label: string;
@@ -223,6 +224,7 @@ export interface CredentialDraft {
   readonly provider: CredentialProvider;
   readonly kind: CredentialKind;
   readonly proxyUrl?: string;
+  readonly tailnetId?: string;
   /** Left out, the server names it after the provider. */
   readonly label?: string;
   readonly secret: string;
@@ -236,6 +238,7 @@ export interface CredentialDraft {
  *  the stored one in place, and provider and kind never change. */
 export interface CredentialPatch {
   readonly proxyUrl?: string;
+  readonly tailnetId?: string;
   readonly label?: string;
   readonly secret?: string;
   /** A new admin key for an API key; `null` removes the assignment. */

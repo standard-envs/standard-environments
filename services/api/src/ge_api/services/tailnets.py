@@ -1,0 +1,157 @@
+"""Private TLS connections to a single peer on the credential owner's tailnet."""
+
+import asyncio
+import hashlib
+import json
+import shutil
+import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import sqlalchemy as sa
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables.credentials import UserTailnet
+from ge_core.models.credential import CredentialShapeRejected
+from ge_core.ports.secrets import SecretNotFound, SecretStore
+
+
+async def tailnet_key(
+    session: AsyncSession, store: SecretStore, user_id: str, tailnet_id: UUID | None
+) -> SecretStr | None:
+    """Resolve only an active key belonging to the caller, including on refresh."""
+    if tailnet_id is None:
+        return None
+    ref = await session.scalar(
+        sa.select(UserTailnet.secret_ref).where(
+            UserTailnet.user_id == user_id,
+            UserTailnet.tailnet_id == tailnet_id,
+            UserTailnet.revoked_at.is_(None),
+        )
+    )
+    if ref:
+        try:
+            return SecretStr(await store.get(ref))
+        except SecretNotFound:
+            pass
+    raise CredentialShapeRejected("Choose an active Tailscale key from your account")
+
+
+@dataclass
+class _Connection:
+    """A live Unix socket lease. No saved keys or peer records reside in the pool."""
+
+    socket: str
+    process: asyncio.subprocess.Process
+    users: int = 0
+    expiry: asyncio.TimerHandle | None = None
+
+
+_connections: dict[str, _Connection] = {}
+_connecting: dict[str, asyncio.Lock] = {}
+
+
+async def _reap(
+    identity: str,
+    process: asyncio.subprocess.Process,
+    directory: tempfile.TemporaryDirectory[str],
+) -> None:
+    """Release the socket directory when the userspace node exits."""
+    await process.wait()
+    directory.cleanup()
+    active = _connections.get(identity)
+    if active and active.process is process:
+        del _connections[identity]
+
+
+_reapers: set[asyncio.Task[None]] = set()
+
+
+async def _join(identity: str, host: str, port: int, key: SecretStr) -> _Connection:
+    """Give the helper its auth key on a pipe. Closing the pipe logs the node out."""
+    directory = tempfile.TemporaryDirectory(prefix="ge-ts-")
+    try:
+        process = await asyncio.create_subprocess_exec(
+            shutil.which("ge-tailnet") or "ge-tailnet",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            env={"HOME": directory.name},
+        )
+    except OSError:
+        directory.cleanup()
+        raise CredentialShapeRejected(
+            "The Tailscale connector is unavailable"
+        ) from None
+    task = asyncio.create_task(_reap(identity, process, directory))
+    _reapers.add(task)
+    task.add_done_callback(_reapers.discard)
+    assert process.stdin and process.stdout
+    try:
+        process.stdin.write(
+            json.dumps(
+                dict(
+                    Key=key.get_secret_value(),
+                    Host=host,
+                    Port=str(port),
+                    Dir=directory.name,
+                    Name="ge-" + identity[:12],
+                )
+            ).encode()
+            + b"\n"
+        )
+        if await process.stdout.readline() != b"ready\n":
+            raise CredentialShapeRejected(
+                "Could not reach the tailnet peer. Check the key, name and access."
+            )
+    except BaseException:
+        process.stdin.close()
+        raise
+    return _Connection(directory.name + "/peer", process)
+
+
+def _expire(identity: str, connection: _Connection) -> None:
+    """Disconnect an idle peer without affecting an in-flight stream."""
+    if _connections.get(identity) is connection:
+        del _connections[identity]
+    if connection.process.stdin:
+        connection.process.stdin.close()
+
+
+@asynccontextmanager
+async def peer_socket(tailnet_id: UUID, key: SecretStr, url: str) -> AsyncIterator[str]:
+    """Share a transport only within one saved key version and HTTPS peer."""
+    parsed = urlsplit(url)
+    host = parsed.hostname
+    if parsed.scheme != "https" or not host or not host.endswith(".ts.net"):
+        raise CredentialShapeRejected(
+            "Enter the proxy's full HTTPS Tailscale name ending in .ts.net"
+        )
+    port = parsed.port or 443
+    identity = hashlib.sha256(
+        f"{tailnet_id}/{host}/{port}/{key.get_secret_value()}".encode()
+    ).hexdigest()
+    lock = _connecting.setdefault(identity, asyncio.Lock())
+    async with lock:
+        try:
+            connection = _connections.get(identity)
+            if connection is None or connection.process.returncode is not None:
+                connection = await _join(identity, host, port, key)
+                _connections[identity] = connection
+            if connection.expiry:
+                connection.expiry.cancel()
+            connection.users += 1
+        finally:
+            _connecting.pop(identity, None)
+    try:
+        yield connection.socket
+    finally:
+        connection.users -= 1
+        if not connection.users:
+            connection.expiry = asyncio.get_running_loop().call_later(
+                60, _expire, identity, connection
+            )

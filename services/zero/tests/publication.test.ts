@@ -113,7 +113,7 @@ test('the vault publishes only owner metadata, prepared usage and deployment opt
   const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** Match the requested table. */ (entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(columns('user_credentials'), [
     'admin_credential_id', 'created_at', 'credential_id', 'display_health', 'display_unusable_reason', 'expires_at',
-    'hint', 'is_default', 'kind', 'label', 'last_used_at', 'provider', 'proxy_url', 'revoked_at', 'user_id', 'vault_stated_balance', 'vault_usage',
+    'hint', 'is_default', 'kind', 'label', 'last_used_at', 'provider', 'proxy_url', 'revoked_at', 'tailnet_id', 'user_id', 'vault_stated_balance', 'vault_usage',
   ]);
   assert.deepEqual(columns('credential_vault_options'), ['display_facts', 'id', 'options']);
   for (const name of ['user_credentials', 'credential_vault_options']) {
