@@ -68,3 +68,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes for usage_close, usage close and metering. The impact check named their live-events and temporal-orchestration dependencies. The in-app guide and capacity note bodies were outside the read."
+- note: "okf/adrs/adr-0041-terminal-compute-usage-recovery.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T23:53:26.635126Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR against both migrations and the worker recovery savepoint. Replayed the migrations and worker on scratch PostgreSQL at 6c956e9a1. Exercised late inserts, status writes, rollout backfill, rollback and idle selection, and matched normalized outcomes including the ledger."
+  details: "The index was valid and ready. Three idle passes read neither book. Both paths wrote six closes, six estimates and four charges."
