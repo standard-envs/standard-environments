@@ -719,33 +719,45 @@ def test_deploy_admits_a_migrate_the_four_hourly_tick_started() -> None:
 
 
 def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -> None:
-    """STA-582: GitHub opens an environment Deployment for every job that names one, what-
-    ever its steps decide, so a no-op tick must skip the jobs themselves."""
+    """STA-582: GitHub opens an environment Deployment for every job that names one,
+    whatever its steps decide, so a no-op tick must skip the jobs themselves."""
     workflow = _workflow()
     jobs = workflow["jobs"]
     assert jobs["pending"]["outputs"]["noop"] == "${{ steps.check.outputs.noop }}"
     check = {step.get("name"): step for step in jobs["pending"]["steps"]}[
         "Decide whether anything deployable changed since the last production release"
     ]
-    assert check["env"]["TICK"] == "${{ github.event.workflow_run.event == 'schedule' }}"
+    assert (
+        check["env"]["TICK"] == "${{ github.event.workflow_run.event == 'schedule' }}"
+    )
     assert 'echo "noop=true" >> "$GITHUB_OUTPUT"' in check["run"]
-    # The mark needs the gateway's and Terraform's own decisions: an apply that was never
-    # attempted (a pause skipped it) or failed keeps its job. The gateway compares against
-    # its own last apply, not the release's commit.
-    assert 'gateway_since="$(infra/main-vm/last-release.sh gateway-sha)"' in check["run"]
-    assert '--since "$gateway_since" --head "$HEAD_SHA" --failed "$gateway_failed"' in (
-        check["run"]
+    # The mark needs the gateway's and Terraform's own decisions (a skipped or failed
+    # apply keeps its job); the gateway compares against its own last apply.
+    assert (
+        'gateway_since="$(infra/main-vm/last-release.sh gateway-sha)"' in check["run"]
+    )
+    assert (
+        '--since "$gateway_since" --head "$HEAD_SHA" --failed "$gateway_failed"'
+        in (check["run"])
     )
     assert '"$decision" == *deploy=false*' in check["run"]
-    assert '--commit "$HEAD_SHA" --last "$last" --failed "$failed" --tick' in (check["run"])
-    assert '"$gateway" == *gateway=false* && "$terraform" == *SUPERSEDED=true*' in (
-        check["run"]
+    assert (
+        '--commit "$HEAD_SHA" --last "$last" --failed "$failed" --tick'
+        in (check["run"])
+    )
+    assert (
+        '"$gateway" == *gateway=false* && "$terraform" == *SUPERSEDED=true*'
+        in (check["run"])
     )
     # Every job that names an environment: build and apply gate on deploy, gateway and
     # terraform also on noop, billing rides build. A new one fails this list.
-    assert {
-        name for name, job in jobs.items() if "environment" in job
-    } == {"build", "apply", "billing", "gateway", "terraform"}
+    assert {name for name, job in jobs.items() if "environment" in job} == {
+        "build",
+        "apply",
+        "billing",
+        "gateway",
+        "terraform",
+    }
     for name in ("gateway", "terraform"):
         assert "needs.pending.outputs.noop != 'true'" in jobs[name]["if"], name
     for name in ("build", "apply"):
@@ -765,7 +777,7 @@ def test_a_tick_skips_only_an_apply_that_succeeded_at_the_same_commit() -> None:
     assert mod.superseded(commit, "", tick=True) is False
 
 
-#: A release lookup as main has it now, and one from before `terraform-failed` (STA-582).
+#: A release lookup as main has it, and one from before `terraform-failed` (STA-582).
 LAST_RELEASE_STUB = """#!/usr/bin/env bash
 case "${1:-}" in
   pending-args) echo "--since=${SINCE:-${SHA}}${RETRY:+ --retry}" ;;
@@ -789,16 +801,19 @@ UV_STUB = """#!/usr/bin/env bash
 echo "$*" >> "${UV_LOG}"
 case "$*" in
   *"deploy_decide.py pending"*)
-    if [[ "$*" == *--retry* ]]; then echo deploy=true; else echo "deploy=${PENDING:-false}"; fi ;;
+    if [[ "$*" == *--retry* ]]; then echo deploy=true
+    else echo "deploy=${PENDING:-false}"; fi ;;
   *"deploy_decide.py gateway"*)
+    gw="${GATEWAY_SHA-cccccccccccccccccccccccccccccccccccccccc}"
     if [ -n "${GATEWAY_FAILED:-}" ]; then echo gateway=true
-    elif [[ "$*" == *"--since ${GATEWAY_SHA-cccccccccccccccccccccccccccccccccccccccc} --head"* ]]
+    elif [[ "$*" == *"--since $gw --head"* ]]
     then echo gateway=false
     else echo gateway=true; fi ;;
   *"deploy_decide.py superseded"*)
     case "$*" in
       *--tick*)
-        if [ -n "${TERRAFORM_FAILED:-}" ]; then echo SUPERSEDED=false; else echo SUPERSEDED=true; fi ;;
+        if [ -n "${TERRAFORM_FAILED:-}" ]; then echo SUPERSEDED=false
+        else echo SUPERSEDED=true; fi ;;
       *) echo SUPERSEDED=false ;;
     esac ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
@@ -856,7 +871,9 @@ SKIP_APPLY = "Skip a merge a newer Terraform apply already carries"
 def test_a_noop_tick_needs_every_decision_to_find_nothing(tmp_path: Path) -> None:
     """STA-582: the no-op mark needs Deploy's, the gateway's and Terraform's own
     decisions, so an apply a pause skipped, or one that failed, keeps its job."""
-    done, outputs, log = _run_deploy_step(tmp_path, DECIDE, "pending", LAST_RELEASE_STUB)
+    done, outputs, log = _run_deploy_step(
+        tmp_path, DECIDE, "pending", LAST_RELEASE_STUB
+    )
     assert done.returncode == 0, done.stderr
     assert outputs == f"commit={'a' * 40}\ndeploy=false\nnoop=true\n"
     # The gateway's own baseline: its last apply, not the last release's commit.
@@ -879,7 +896,9 @@ def test_a_tick_reads_the_failed_attempt_and_skips_only_when_it_succeeded(
 ) -> None:
     """STA-582: on this change's checkout a tick passes the failed attempt and the flag;
     the old checkout keeps the old command so an older ship still applies its roots."""
-    done, env, log = _run_deploy_step(tmp_path, SKIP_APPLY, "terraform", LAST_RELEASE_STUB)
+    done, env, log = _run_deploy_step(
+        tmp_path, SKIP_APPLY, "terraform", LAST_RELEASE_STUB
+    )
     assert done.returncode == 0, done.stderr
     assert "--failed" in log and "--tick" in log
     assert env == "SUPERSEDED=true\n"

@@ -49,10 +49,10 @@ every state counted), and broken merges reached production one after another bef
 anyone could see what each changed. The owner decided that production moves only when he
 chooses a batch.
 
-On 2026-12-11 the owner changed the cadence again: choosing batches by hand held merged
-PRs for hours or days, and the decision added nothing over shipping what `main` had built
-and tested. He chose a four-hour tick around the clock, with Release now kept for an
-outage.
+On 2026-12-11 the cadence changed again (STA-582): choosing batches by hand held merged
+PRs for hours or days, and the choice added nothing over shipping what `main` had built
+and tested. The plan's recommended defaults were taken: a four-hour tick around the clock,
+with Release now kept for an outage.
 
 ## Decision
 
@@ -111,7 +111,8 @@ outage.
    failed Build for `main`'s tip so a release can name it, and no longer dispatches
    Migrate when the tip is not live, which would deploy every merge 20 minutes late.
    `DEPLOY_PAUSED` no longer stops that repair, since CI and Build never read it.
-8. **A four-hourly tick ships `main`'s built tip** (owner's decision, 2026-12-11).
+8. **A four-hourly tick ships `main`'s built tip** (recommended defaults taken 2026-12-11;
+   STA-582 / run 12-10-26-mac-i).
    `migrate-database.yml` adds `schedule: [{cron: "23 */4 * * *"}]`: UTC, around the
    clock, off the hour because GitHub starts a cron late. A tick names `GITHUB_SHA`
    (`main`'s tip) and the preflight of decision 4 refuses it unless that commit is on
@@ -139,11 +140,11 @@ outage.
   `refs/tags/...` ref and the `release` event, which the migrator's trust policy and the
   migration environment's branch rule refuse, and changing both widens who can migrate.
 - **A nightly or scheduled release.** First rejected as in ADR-0011 (the owner picks the
-  batch, and a clock cannot tell when a PR needs another live first), then chosen by the
-  owner on 2026-12-11 as a four-hour tick around the clock: a clock ships what is built
-  and tested, and an outage still has Release now. It needs more than a `schedule:` line:
-  Migrate's and Deploy's `pending` conditions and the migrator's trust policy must admit
-  the event, as decision 8 does.
+  batch, and a clock cannot tell when a PR needs another live first), then taken on
+  2026-12-11 as STA-582's recommended default, a four-hour tick around the clock: a clock
+  ships what is built and tested, and an outage still has Release now. It needs more than
+  a `schedule:` line: Migrate's and Deploy's `pending` conditions and the migrator's trust
+  policy must admit the event, as decision 8 does.
 - **Let an unbuilt or off-main release fail in Deploy.** First chosen under the
   no-new-gates rule, then overruled by the owner: by the time Deploy's `build` fails,
   Migrate may have applied the migration and beast may have run the commit's build
