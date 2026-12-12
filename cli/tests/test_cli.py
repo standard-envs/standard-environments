@@ -237,7 +237,7 @@ def test_run_all_errored_grade_writes_structured_summary_before_exiting(
 
     assert result.exit_code == 1
     assert "see reward_errors in the summary" in result.output
-    assert "reward.json is untrustworthy" not in result.output
+    assert "reward file is untrustworthy" not in result.output
     summary = json.loads((jobs / "ge-summary.json").read_text())
     assert summary["rewards"] == {}
     assert summary["reward_errors"]["programmatic"]["kind"] == "programmatic"
@@ -268,7 +268,7 @@ def test_run_does_not_tolerate_malformed_reward_because_a_sidecar_exists(
     )
 
     assert result.exit_code == 1
-    assert "reward.json is untrustworthy" in result.output
+    assert "reward file is untrustworthy" in result.output
     assert not (jobs / "ge-summary.json").exists()
 
 
@@ -315,7 +315,7 @@ def test_run_invalid_reward_has_diagnostic_not_traceback(
     )
 
     assert result.exit_code == 1
-    assert "reward.json is untrustworthy" in result.output
+    assert "reward file is untrustworthy" in result.output
     assert "Traceback" not in result.output
 
 
@@ -458,6 +458,28 @@ def test_read_reward_rejects_an_unparseable_reward_txt(tmp_path: Path, text: str
     _write_trial(tmp_path, reward_txt=text)
     with pytest.raises(_harbor.InvalidRewardFile):
         _harbor.read_reward(tmp_path)
+
+
+@pytest.mark.parametrize("text", ["pass", "nan"])
+def test_run_voids_a_bad_reward_txt_without_blaming_reward_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+):
+    """The void line names no reward.json when only a bad reward.txt was written."""
+
+    def fake(*args: str, **_kwargs):
+        """Write a trial whose verifier left only a bad reward.txt."""
+        _write_trial(Path(args[args.index("--jobs-dir") + 1]) / "job", reward_txt=text)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(_harbor, "harbor", fake)
+
+    result = runner.invoke(
+        app, ["run", "--task", str(tmp_path), "--jobs-dir", str(tmp_path / "runs")]
+    )
+
+    assert result.exit_code == 1
+    assert "reward file is untrustworthy" in result.output
+    assert "reward.json" not in result.output
 
 
 def test_run_reads_a_reward_txt_trial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
