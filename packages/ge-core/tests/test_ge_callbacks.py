@@ -938,7 +938,8 @@ async def test_egress_disconnect_before_first_chunk_closes_upstream(monkeypatch)
     assert reply.request.url.params.get_list("tag") == ["a", "b"]
 
 
-async def test_private_relays_share_only_their_network_pool(monkeypatch):
+@pytest.mark.parametrize("isolation", ["network", "host", "ip", "key"])
+async def test_relays_share_only_their_signed_pool(monkeypatch, isolation):
     """Overlapping calls share capacity, but never cookies or stream lifetimes."""
     from unittest.mock import AsyncMock
 
@@ -977,12 +978,17 @@ async def test_private_relays_share_only_their_network_pool(monkeypatch):
 
     async def call(credential, network):
         """Leave the response open until ASGI consumes or disconnects it."""
-        base = proxy_egress_base(
-            "https://peer.example.ts.net",
-            f"tailnet:{credential}:{network}",
-            SecretStr("key"),
-            "hook",
-        )
+        other = network == "b"
+        key = "new" if isolation == "key" and other else "key"
+        if isolation == "network":
+            url = "https://peer.example.ts.net"
+            address = f"tailnet:{credential}:{network}"
+        else:
+            host = "other" if isolation == "host" and other else "proxy"
+            url = f"https://{host}.example"
+            address = "1.0.0.1" if isolation == "ip" and other else "1.1.1.1"
+        scope["headers"] = [(b"authorization", f"Bearer {key}".encode())]
+        base = proxy_egress_base(url, address, SecretStr(key), "hook")
         sig, target = base.split("/")[-2:]
         receive = AsyncMock(return_value={"type": "http.request", "body": b"{}"})
         return await module._proxy_egress(
@@ -994,6 +1000,7 @@ async def test_private_relays_share_only_their_network_pool(monkeypatch):
     other = await call("three", "b")
     assert len(clients) == 2
     assert all("cookie" not in req.headers for req in requests)
+    assert all(not client.cookies for client in clients)
     with pytest.raises(RuntimeError, match="gone"):
         await first(scope, AsyncMock(), AsyncMock(side_effect=RuntimeError("gone")))
     assert not clients[0].is_closed

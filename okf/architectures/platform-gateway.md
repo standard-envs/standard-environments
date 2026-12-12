@@ -158,13 +158,16 @@ The worker signs the address, URL and key with `GE_METER__GATEWAY_HOOK_TOKEN`.
 The login entry points at the private LiteLLM listener's `/ge-cli/` route on port
 4000. Deploy the updated `ge_callbacks.py` with the matching `GE_GATEWAY_API_TOKEN`.
 This route checks the signature and forwards inference to the signed public IP over
-HTTPS with the original hostname. Claude uses Messages and the other providers use
+HTTPS with the original hostname. Overlapping public calls share an HTTPX
+pool only for the same verified signature, which binds the URL, IP and key.
+Two hostnames on one IP therefore keep separate TLS connections.
+Claude uses Messages and the other providers use
 the OpenAI-compatible endpoint. Each task or role receives its own GE key.
 For Tailscale, the worker signs the credential and network IDs in place of the IP.
 LiteLLM sends the signature and operation to `GE_GATEWAY_API_URL` at
 `/internal/gateway/tailnet`. Overlapping calls on one signed network share
 one HTTPX connection pool per gateway process. Calls wait for a free connection
-before reaching the web relay. The gateway strips cookies from each request
+before reaching the web relay. On both paths the gateway discards cookies
 and closes the pool when the last call ends. The web relay streams only the required headers
 and body. The API checks the hook token, re-derives the signature from the active
 credential and fetches the owner's linked key. Only this process has both keys.

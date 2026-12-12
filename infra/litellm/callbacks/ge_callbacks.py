@@ -346,30 +346,25 @@ def _egress_client() -> httpx.AsyncClient:
     )
 
 
-# On 2026-12-12, 101 stalled private calls opened 101 connections despite
-# HTTPX's 100-connection pool. Share the pool before entering the web relay.
-_tailnet_clients: dict[str, tuple[httpx.AsyncClient, int]] = {}
+# 2026-12-12: 101 stalled calls opened 101 sockets on both relay paths.
+# Overlapping calls now share HTTPX's existing 100-connection pool.
+_proxy_clients: dict[str, tuple[httpx.AsyncClient, int]] = {}
 
 
 @asynccontextmanager
-async def _proxy_client(network: str | None) -> AsyncIterator[httpx.AsyncClient]:
-    """Share HTTPX capacity only while calls overlap on the same signed network."""
-    if network is None:
-        async with _egress_client() as client:
-            yield client
-        return
-
-    client, users = _tailnet_clients.get(network) or (_egress_client(), 0)
-    _tailnet_clients[network] = client, users + 1
+async def _proxy_client(pool: str) -> AsyncIterator[httpx.AsyncClient]:
+    """Lease a shared client for one signed public route or private network."""
+    client, users = _proxy_clients.get(pool) or (_egress_client(), 0)
+    _proxy_clients[pool] = client, users + 1
     try:
         yield client
     finally:
-        _, users = _tailnet_clients[network]
+        _, users = _proxy_clients[pool]
         if users == 1:
-            del _tailnet_clients[network]
+            del _proxy_clients[pool]
             await client.aclose()
         else:
-            _tailnet_clients[network] = client, users - 1
+            _proxy_clients[pool] = client, users - 1
 
 
 def _proxy_target(signature: str, target: str, key: str) -> tuple[httpx.URL, str]:
@@ -424,9 +419,9 @@ async def _proxy_egress(
         }
     }
     extensions = {}
-    network = None
     if ip.startswith("tailnet:"):
         _, credential, network = ip.split(":")
+        pool = f"tailnet:{network}"
         api = os.environ.get("GE_GATEWAY_API_URL", "").rstrip("/")
         if not api:
             raise HTTPException(503)
@@ -440,6 +435,9 @@ async def _proxy_egress(
             }
         )
     else:
+        # HTTPX pools by IP here. The verified signature also binds the TLS
+        # hostname and key, so unrelated callers cannot reuse this connection.
+        pool = signature
         headers["host"] = origin.netloc.decode()
         if "x-api-key" in request.headers:
             headers["x-api-key"] = key
@@ -449,7 +447,7 @@ async def _proxy_egress(
         extensions["sni_hostname"] = origin.raw_host.decode()
     stack = AsyncExitStack()
     try:
-        client = await stack.enter_async_context(_proxy_client(network))
+        client = await stack.enter_async_context(_proxy_client(pool))
         outbound = client.build_request(
             "POST",
             url,
@@ -461,6 +459,7 @@ async def _proxy_egress(
         outbound.headers.pop("cookie", None)
         reply = await client.send(outbound, stream=True)
         stack.push_async_callback(reply.aclose)
+        client.cookies.clear()
         if reply.is_redirect:
             raise HTTPException(502)
     except BaseException as exc:
