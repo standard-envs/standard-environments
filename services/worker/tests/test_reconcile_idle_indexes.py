@@ -12,8 +12,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql import operators, visitors
 from sqlalchemy.sql.elements import BooleanClauseList
 
-from ge_api.db.tables import RunGroupTask
-from ge_api.db.tables.compute_usage import ComputeUsageAttempt
+from ge_api.db.tables import JobSubmission, RunGroupTask
 from ge_worker.human_reviews import prepare_reviews
 from ge_worker.metering import close_terminal_attempts
 
@@ -91,9 +90,8 @@ async def test_review_sweep_filter_is_the_reviewed_index_predicate() -> None:
 
 
 @pytest.mark.asyncio
-async def test_usage_close_reads_only_what_the_kind_attempt_index_holds() -> None:
-    """The close's anti-join ANDs an equality on the non-partial index's leading column
-    and reads no attempt column outside it, so it never visits the attempts table."""
+async def test_idle_usage_close_reads_only_pending_jobs() -> None:
+    """An idle recovery consults the pending-job index without reading either book."""
     recorder = _Recorder()
 
     closed = await close_terminal_attempts(
@@ -101,27 +99,16 @@ async def test_usage_close_reads_only_what_the_kind_attempt_index_holds() -> Non
     )
 
     assert closed == 0
-    index = _index(ComputeUsageAttempt, "ix_compute_usage_attempts_kind_attempt")
-    attempts = ComputeUsageAttempt.__table__
-    options = index.dialect_options["postgresql"]
-    keys = [column.name for column in index.columns]
-    assert keys == ["subject_kind", "attempt_id"]
-    assert options["where"] is None
-    elements = list(visitors.iterate(recorder.statements[0]))
-    read = {
+    (read,) = recorder.statements
+    assert {
         element.name
-        for element in elements
-        if isinstance(element, sa.Column) and element.table is attempts
-    }
-    assert read and read <= {*keys, *options["include"]}
-    anti_join = next(
-        element
-        for element in elements
-        if isinstance(element, sa.Select) and attempts in element.columns_clause_froms
-    )
-    assert any(
-        isinstance(term, sa.BinaryExpression)
-        and term.left.compare(attempts.c.subject_kind)
-        and term.operator is operators.eq
-        for term in _conjuncts(anti_join.whereclause)
+        for element in visitors.iterate(read)
+        if isinstance(element, sa.Table)
+    } == {"job_submissions"}
+    index = _index(JobSubmission, "ix_job_submissions_usage_close_pending")
+    assert [column.name for column in index.columns] == ["job_id"]
+    predicate = str(read.whereclause).removeprefix("job_submissions.")
+    assert predicate == str(index.dialect_options["postgresql"]["where"])
+    assert str(read.compile(dialect=postgresql.dialect())).endswith(
+        "FOR NO KEY UPDATE SKIP LOCKED"
     )

@@ -1008,7 +1008,11 @@ timeout. See [Task QA](task-qa.md).
 
 ## Compute usage metering (2026-10-18)
 
-Usage closing (`close_usage_attempts`) now runs as an isolated step of `remote-lane-reconcile` (no standalone `usage-close` row), returning `0` immediately when `usage_close_enabled` is false and committing nothing when idle. The bill import and the usage split are not Schedules: the `ge-billing` Cloud Run job runs them (`compute-usage-metering.md`).
+Usage closing (`close_usage_attempts`) runs as an isolated step of
+`remote-lane-reconcile`. It returns zero when `usage_close_enabled` is false. When
+enabled, the idle step reads only the index of jobs marked for usage recovery and
+commits nothing. The `ge-billing` Cloud Run job runs the bill import and the usage
+split. See [compute usage metering](compute-usage-metering.md).
 
 
 ## Long job steps outlast Batch's longest job

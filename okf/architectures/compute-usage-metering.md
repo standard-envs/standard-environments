@@ -41,6 +41,9 @@ covers:
   - "services/api/migrations/versions/20261203_compute_usage_attempt_views.py"
   - "services/api/migrations/versions/20261207_compute_markup_125.py"
   - "services/api/migrations/versions/20261208_compute_charges.py"
+  - "services/api/migrations/versions/20261212_usage_close_marks.py"
+  - "services/api/migrations/versions/20261212_usage_close_backfill.py"
+  - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/src/ge_api/routers/charges.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
@@ -245,9 +248,26 @@ never started. A lane with no report falls back to launch-to-terminal time, mark
 open. Some terminal paths skip the ack: a launch that runs out of attempts in
 `store.nack`, `fail_pending`, `fail_unstarted_launch`. For those, `remote-lane-reconcile`'s
 folded `usage_close` step (`close_usage_attempts`) runs `close_terminal_attempts` at the reconcile interval (300 s default), closing every
-open attempt of a finished job at the job's `finished_at` (a no-op when `GE_WORKER_USAGE_CLOSE_ENABLED` is false, and one read with no commit when idle). That read takes the job attempts from `ix_compute_usage_attempts_kind_attempt` (`subject_kind, attempt_id` including `subject_id`) in an index-only scan. It visits the attempts table only for pages that vacuum has not yet marked all-visible. On 2026-12-12 all 1,967 of production's pages were, since the books only take inserts. The index is not partial, because the app sends the kind as a bound parameter and a generic plan cannot use an index limited to `subject_kind = 'job'`. It still reads every `compute_usage_closes` row to find the attempts without one. A report still unreadable there falls back as above,
-marked `report_unavailable` too. The close runs only where `GE_WORKER_USAGE_CLOSE_ENABLED` is true
-(`settings.usage_close_enabled`, default false; `service.py`), which the main VM's worker sets.
+open attempt of a finished job at the job's `finished_at`. The step is disabled when
+`GE_WORKER_USAGE_CLOSE_ENABLED` is false (the default, enabled on the main VM). When
+enabled and idle it reads the partial pending-job index once and commits nothing.
+
+The job's `usage_close_pending` flag is set when its status becomes terminal with
+an open attempt, or when a late job-attempt insert commits while the job is terminal.
+PostgreSQL takes the same job-row lock for late inserts and recovery. The attempt
+trigger runs at commit, so a backfill that writes the attempt and its close in the
+same transaction needs no job lock or mark. An attempt with no matching job keeps
+its book row without a recovery mark. The reconcile takes marked jobs by ID in
+order, skips locked jobs, and reads their open attempts by subject key. A failed
+close keeps the flag. A complete pass clears it in the close savepoint, including
+when a direct close already wrote the last row. The existing report fallback marks
+`report_unavailable` if the final read still fails.
+
+During rollout the migration marks existing open terminal jobs by key. Older
+workers still write attempts, closes and status with the same SQL, which fires the
+new triggers where applicable. Their direct closes can leave a mark for the next
+reconcile to clear. The append-only books and the single-close ledger rule stay
+in `record_close`.
 
 ## Who pays
 

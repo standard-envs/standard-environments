@@ -689,6 +689,8 @@ async def close_job_attempts(
                 final=final,
                 closed_months=closed_months,
             )
+            if final:
+                job.usage_close_pending = False
     except Exception:  # noqa: BLE001 -- the sweep retries what this pass could not close
         logger.warning("usage close failed for %s", job.job_id, exc_info=True)
 
@@ -779,23 +781,13 @@ async def close_terminal_attempts(
     metadata: Callable[[JobSubmission], Awaitable[Mapping[str, Any] | None]],
     now: datetime,
 ) -> int:
-    """Close the open attempts of every terminal job, however it got there; the jobs
-    closed. Covers terminal paths that skip the ack and reports unreadable at ack."""
+    """Recover marked terminal jobs, locking each against a concurrent late attempt."""
     jobs = (
         await session.scalars(
             sa.select(JobSubmission)
-            .where(
-                JobSubmission.status.in_(tuple(JOB_OUTCOMES)),
-                JobSubmission.job_id.in_(
-                    sa.select(sa.cast(ComputeUsageAttempt.subject_id, sa.Uuid))
-                    .outerjoin(ComputeUsageClose)
-                    .where(
-                        ComputeUsageAttempt.subject_kind == "job",
-                        ComputeUsageClose.attempt_id.is_(None),
-                    )
-                ),
-            )
+            .where(JobSubmission.usage_close_pending.is_(True))
             .order_by(JobSubmission.job_id)
+            .with_for_update(key_share=True, skip_locked=True)
         )
     ).all()
     if not jobs:
