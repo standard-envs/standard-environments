@@ -127,6 +127,9 @@ the stored secret and discards its result if a replacement or revoke wins.
 The credential row holds the URL, model IDs, listing time and optional tailnet ID.
 Only the URL and tailnet ID join the owner's Zero metadata. A composite foreign key
 binds the link to an owner. Settings lists the owner's active network names and IDs.
+Both create and replace check the submitted network name (120 characters)
+and auth key (4,096 characters) before whitespace cleanup, locking or vault
+writes. These limits apply only to the Tailscale form.
 Replacing an auth key preserves the link. Removal requires unlinking or revoking
 the live proxies first. The secret registry protects active network key references.
 A proxy listing retains the first 512 distinct matching IDs whose upstream name

@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from ge_api.schemas import UserCredentialCreate
+from ge_api.schemas import TailnetWrite, UserCredentialCreate
 from ge_api.services import api_proxy, jobs, plugin_runs
 from ge_api.services.credential_vault_options import build_credential_options
 from ge_api.services.credentials import register_credential
@@ -42,6 +42,31 @@ def test_proxy_credentials_are_offered_only_for_enabled_rex_providers():
         "api_proxy" not in o.kinds
         for o in build_credential_options(cheaperinference_byok_enabled=False)
     )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("label", "n" * 121),
+        ("secret", "tskey-auth-".ljust(4097, "x")),
+        ("secret", "tskey-auth-example".ljust(4097)),
+    ],
+    ids=["network name", "auth key", "before whitespace cleanup"],
+)
+def test_tailnet_create_and_replacement_reject_oversized_inputs(field, value):
+    """Validate the raw fields before either write can scan or store the key."""
+    payload = {"label": "network", "secret": "tskey-auth-example", field: value}
+    with pytest.raises(ValidationError) as caught:
+        TailnetWrite.model_validate(payload)
+    assert [error["loc"] for error in caught.value.errors()] == [(field,)]
+
+
+def test_tailnet_accepts_boundary_values_and_cleans_pasted_keys():
+    """The enrollment bounds are inclusive and retain normal paste cleanup."""
+    key = "tskey-auth-".ljust(4096, "x")
+    assert TailnetWrite(label="n" * 120, secret=key).secret == key
+    pasted = TailnetWrite(label="network", secret=" tskey-auth-\nexample ")
+    assert pasted.secret == "tskey-auth-example"
 
 
 def test_proxy_shape():

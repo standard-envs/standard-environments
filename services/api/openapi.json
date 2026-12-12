@@ -31062,11 +31062,13 @@
         "description": "A named reusable, ephemeral Tailscale auth key.",
         "properties": {
           "label": {
+            "maxLength": 120,
             "minLength": 1,
             "title": "Label",
             "type": "string"
           },
           "secret": {
+            "maxLength": 4096,
             "minLength": 1,
             "title": "Secret",
             "type": "string"

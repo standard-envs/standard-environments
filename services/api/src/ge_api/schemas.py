@@ -4071,8 +4071,15 @@ def proxy_origin(value: str) -> str:
 class TailnetWrite(BaseModel):
     """A named reusable, ephemeral Tailscale auth key."""
 
-    label: str = Field(min_length=1)
-    secret: CredentialSecret
+    # 2026-12-12: a 1 MiB name reached the row and a 1 MiB key made a
+    # 1,398,225-byte vault envelope. Bound both before cleaning the pasted key.
+    label: str = Field(min_length=1, max_length=120)
+    secret: Annotated[
+        str,
+        Field(max_length=4096),
+        AfterValidator(without_stray_whitespace),
+        Field(min_length=1),
+    ]
 
 
 class TailnetRead(BaseModel):
