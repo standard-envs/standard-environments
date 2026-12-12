@@ -15,6 +15,25 @@ run "default_leaves_legacy_jobs_running" {
   }
 }
 
+run "retains_the_unbound_role_between_canaries" {
+  command = plan
+
+  variables {
+    retain_canary_job_objects_role = true
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_custom_role.canary_job_objects) == 1 &&
+      length(google_service_account.canary_runner) == 0 &&
+      length(google_storage_managed_folder.canary_job) == 0 &&
+      length(google_storage_managed_folder_iam_member.canary_job_objects) == 0 &&
+      length(output.canary_runner_service_accounts) == 0
+    )
+    error_message = "Role retention reserves the role ID without provisioning a job or granting access."
+  }
+}
+
 run "each_job_gets_its_own_folder_and_account" {
   command = plan
 

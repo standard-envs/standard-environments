@@ -12,6 +12,12 @@ variable "job_identity_canaries" {
   }
 }
 
+variable "retain_canary_job_objects_role" {
+  description = "Keep the shared job-object role after removing the last canary UUID."
+  type        = bool
+  default     = false
+}
+
 locals {
   canary_project_roles = {
     for grant in setproduct(var.job_identity_canaries, local.runner_project_roles) :
@@ -49,7 +55,7 @@ resource "google_storage_managed_folder" "canary_job" {
 }
 
 resource "google_project_iam_custom_role" "canary_job_objects" {
-  count       = length(var.job_identity_canaries) > 0 ? 1 : 0
+  count       = var.retain_canary_job_objects_role || length(var.job_identity_canaries) > 0 ? 1 : 0
   project     = var.project_id
   role_id     = "geBatchJobObjects"
   title       = "GE Batch job objects"

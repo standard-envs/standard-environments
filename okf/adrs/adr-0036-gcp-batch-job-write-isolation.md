@@ -56,9 +56,12 @@ cannot meet the measured workload.
 ## Rollout
 
 1. Prepare dedicated accounts and managed folders for fresh canary UUIDs
-   through the Batch Terraform root. Use its output to configure the worker.
-   Both inputs default empty. A controlled submission supplies the reserved
-   UUID, since the normal API generates its own UUID.
+   through the Batch Terraform root. Enable `retain_canary_job_objects_role`
+   at first provisioning and keep it enabled between canaries so the next one
+   can reuse the shared role ID. The flag defaults to `false`. Use Terraform's
+   account map to configure the worker. The UUID set and worker map default
+   empty. A controlled submission supplies the reserved UUID, since the normal
+   API generates its own UUID.
 2. In the authorized canary, verify effective IAM, IAM propagation, quota,
    role-secret access, CAS handoff, relay resume, and writes using the real
    VM identity. Verify sibling-prefix writes are denied using synthetic

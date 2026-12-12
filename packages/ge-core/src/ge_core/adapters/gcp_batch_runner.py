@@ -2803,6 +2803,8 @@ class GcpBatchRunner:
         if existing is not None:
             return self._run_handle(existing, RunStatus.RUNNING)
 
+        # The worker map enrolls new UUIDs. The rollout installs Terraform's
+        # output in that map before controlled submission (ADR-0036).
         runner_service_account = s.canary_runner_service_accounts.get(spec.job_id)
         # A stale toolchain is refused before any manifest is written or Batch
         # job created; `_create` repeats the check for every later phase.

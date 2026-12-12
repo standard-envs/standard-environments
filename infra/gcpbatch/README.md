@@ -40,19 +40,22 @@ laptop's `gcloud auth application-default login`, granted by
 
 ### Job identity canary (STA-325)
 
-For an authorized canary, reserve fresh GE job UUIDs in `job_identity_canaries`
-and provision them through the release's Terraform job. Put the
-`canary_runner_service_accounts` output JSON in the worker setting above. Submit
-the controlled run with the reserved `JobSpec.job_id` through the Batch runner.
-The ordinary API allocates its own UUID. Keep the map stable through submission.
+For an authorized canary, set `retain_canary_job_objects_role = true`, reserve
+fresh GE job UUIDs in `job_identity_canaries`, and provision them through the
+release's Terraform job. Put the `canary_runner_service_accounts` output JSON in
+the worker setting above. Submit the controlled run with the reserved
+`JobSpec.job_id` through the Batch runner. The ordinary API allocates its own
+UUID. Keep the map stable through submission.
 
 Use disposable objects to check that each VM can read its manifest, append and
 resume live output, overwrite its completion marker, and is denied writes to
 a sibling prefix. Check the actual VM identity, job secret, CAS handoff and
 quota before wider rollout. Finish the canaries before removing their
-Terraform entries or downgrading the worker. Removing the managed folders
-preserves the stored objects. The shared account retains its bucket write
-grant during this rollout. See [ADR-0036](../../okf/adrs/adr-0036-gcp-batch-job-write-isolation.md).
+Terraform entries or downgrading the worker. Keep `retain_canary_job_objects_role`
+enabled between canaries so the next one reuses the role ID. The flag defaults
+to `false`. Removing the managed folders preserves the stored objects. The
+shared account retains its bucket write grant during this rollout. See
+[ADR-0036](../../okf/adrs/adr-0036-gcp-batch-job-write-isolation.md).
 
 **Version skew is refused at submit, not tolerated mid-trial (187).** The
 runner image bakes its `PhaseManifest` schema hash into an OCI label at
