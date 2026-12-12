@@ -4,3 +4,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched in-app-docs.md for gateway, score, TTFT and live events because live-events.md added score refreshes for late gateway call records. The only hit was the live-events.md dependency. The persistence and API passages were not read against this change."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "codex/sta-121-ttft-judge"
+  at: "2026-12-12T03:52:28.201246Z"
+  kind: reread
+  status: pass
+  method: "Checked the attribution, query narrowing and late-record refresh decision against gateway_ttft.py, the metric registry and migration a512af7012c9. Checked rebuild-time retention against score_projection.py and the worker deletion/expiry paths. Disposable PostgreSQL 18 exercised the real lookup, concurrent index and committed score asks, including duplicate and rolled-back inserts. No production run was performed."
+  details: "Verified the ADR against the indexed lookup and statement-trigger implementation."
