@@ -300,8 +300,7 @@ the push by name. A push with no merge base with the remote's main is refused by
 test step that follows.
 
 A push that changes JavaScript, TypeScript or Astro needs the parser package installed in
-the root checkout, because the absolute `core.hooksPath` runs the root's hook and scripts
-for every worktree. The refusal names that `setup.sh` by absolute path. The launcher runs
+the hook checkout. The refusal names that `setup.sh` by absolute path. The launcher runs
 mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
 Setup checks the pnpm version in the parser package, the same directory its install uses.
 `--inventory` prints every candidate in the checkout. The scanners catch ordinary literal
@@ -590,15 +589,37 @@ runtime module (`.d.mts` to `.mjs`) and the `package.json` and lockfile of each 
 such as `web/pnpm-lock.yaml`. Only a changed `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` or
 `.json` path, or a lockfile, reads the graph, a web one included, so a Python or Markdown push never starts tsc.
 When motion's tsc is missing, as in a scratch tree the hook builds for a pushed commit, the hook first runs
-only motion's own install (`cd motion && pnpm install --frozen-lockfile`), the second step of motion's check,
+only motion's own frozen install, the second step of motion's check,
 which runs `make web/node_modules` before it; the graph needs no web install, as a tree with no `node_modules`
 lists the same repository files as an installed one. When
 that install or tsc fails or cannot start, motion's check runs, and the hook prints one line saying why (the
 command's exit code and last error line, why it could not start, or that the install left no tsc). A pushed tree with no `motion/` folder, such as a
 branch from before motion existed, never reads the graph and so never selects motion through it. A deleted path runs it too when the graph holds a file in the
 same folder, to two levels (`web/src/`), since tsc skips an import of a missing file.
-The gate runs pnpm with each package directory as its working directory so Corepack selects
-that package's pinned version; non-pnpm commands still run from the repository root.
+
+### Package managers in pushed trees
+
+The STA-846 mixed-package hooks revision first dispatches selected Motion, landing and web
+checks for either lock format. Each root uses Bun when its pushed tree has `bun.lock` alone.
+A `pnpm-lock.yaml` takes precedence when both exist, and pnpm is the default with neither.
+The gate runs either manager from that package's directory so Corepack can select pnpm's pin.
+Bun runs package test scripts with `bun run test`, and the web gate runs the local ESLint and
+Vitest binaries with Node on PATH. Make uses the web lock in its working directory for the
+frozen install and for `test-web`, `coverage-web`, `build-web`, `lint-web` and `fmt`.
+Under Bun, those targets call scripts with `bun run` and coverage calls `bun run vitest run`.
+The Bun install also checks `bunfig.toml` freshness. A missing Zero manifest skips link enumeration.
+
+With `make install-hooks`, the absolute `core.hooksPath` runs the root checkout's hook for every
+worktree. Fast-forward that root `main` to pick up the mixed-package hooks. With relative
+`.githooks`, update the pushing worktree. Run that hook checkout's
+`scripts/polling_guard/parser/setup.sh` with `.nvmrc`'s Node and the manager it pins on PATH.
+Before #3912, the parser uses pinned pnpm. Keep pnpm on PATH for older refs that still need it.
+
+Land the mixed-package hooks and #3912 before migrating a client root. #3912 supplies the Bun
+parser setup, dependency policy and selection for the new lock, config and pin files. Keep
+the pnpm-shaped command registry through migration. Remove its conversion once all client
+roots have moved and support for older pnpm refs is retired.
+
 Landing's check and tests run for two web files it copies (`NODE_PACKAGE_INPUTS["landing/"]`): the brand mark
 `web/src/components/brand-mark.tsx` and the sector hues `web/src/components/analyze-board/board-theme.ts`.
 Every pnpm root (`web/`, `landing/`, `motion/`, `ramp-up/` and `scripts/polling_guard/parser/`) sets

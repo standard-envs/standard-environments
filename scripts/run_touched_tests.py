@@ -1598,14 +1598,13 @@ def _shared_guard_readers(path: str) -> list[str]:
     return list(dict.fromkeys([*rows, *scans, *trees]))
 
 
-# Motion's install from its own lockfile, which its check and its compile graph run.
-MOTION_INSTALL = ("pnpm", "install", "--frozen-lockfile")
+NODE_INSTALL = ("pnpm", "install", "--frozen-lockfile")
 
 # Self-contained JavaScript packages outside web/: a path prefix and the commands, run
-# from their package for pnpm and the repository root otherwise. The next one is a row.
+# from their package for pnpm or Bun and the repository root otherwise.
 NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
     "landing/": (
-        ("pnpm", "install", "--frozen-lockfile"),
+        NODE_INSTALL,
         ("pnpm", "run", "check"),
         ("pnpm", "test"),
     ),
@@ -1630,7 +1629,7 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
     # Motion renders web's components, and its imports resolve from web's packages.
     "motion/": (
         ("make", "web/node_modules"),
-        MOTION_INSTALL,
+        NODE_INSTALL,
         ("pnpm", "run", "typecheck"),
         ("pnpm", "test"),
     ),
@@ -1649,8 +1648,36 @@ NODE_PACKAGE_INPUTS: dict[str, tuple[str, ...]] = {
 # Each package's tsconfig, whose `tsc --listFilesOnly` names the files outside the
 # package's prefix that it compiles, and the install that puts that tsc in place.
 NODE_PACKAGE_GRAPHS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "motion/": ("motion/tsconfig.json", MOTION_INSTALL),
+    "motion/": ("motion/tsconfig.json", NODE_INSTALL),
 }
+
+
+def _node_manager(prefix: str) -> str:
+    """Choose Bun for a Bun-only lock, otherwise keep the legacy pnpm default."""
+    if (
+        not Path(prefix, "pnpm-lock.yaml").is_file()
+        and Path(prefix, "bun.lock").is_file()
+    ):
+        return "bun"
+    return "pnpm"
+
+
+def _node_command(manager: str, command: tuple[str, ...]) -> tuple[str, ...]:
+    """Resolve the registry's pnpm commands for the selected manager."""
+    if manager == "pnpm":
+        return command
+    match command:
+        case ("pnpm", "exec", tool, "--", *args):
+            # Bun strips the first separator before it invokes the local binary.
+            return ("bun", "run", tool, "--", "--", *args)
+        case ("pnpm", "exec", *args):
+            return ("bun", "run", *args)
+        case ("pnpm", "test", *args):
+            return ("bun", "run", "test", *args)
+        case ("pnpm", *args):
+            return ("bun", *args)
+        case _:
+            return command
 
 
 def _compiles(prefix: str, paths: list[str]) -> bool:
@@ -1660,7 +1687,12 @@ def _compiles(prefix: str, paths: list[str]) -> bool:
     # A pushed tree from before the package existed has nothing of it to break.
     if prefix not in NODE_PACKAGE_GRAPHS or not changed or not Path(prefix).is_dir():
         return False
-    graph = compile_graph(str(Path.cwd().resolve()), *NODE_PACKAGE_GRAPHS[prefix])
+    tsconfig, install = NODE_PACKAGE_GRAPHS[prefix]
+    graph = compile_graph(
+        str(Path.cwd().resolve()),
+        tsconfig,
+        _node_command(_node_manager(prefix), install),
+    )
     return graph is None or any(
         p in graph or (not Path(p).exists() and reached(p, graph)) for p in changed
     )
@@ -1684,9 +1716,10 @@ def run_node_packages(paths: list[str]) -> None:
 
     Always installs: an existing node_modules may predate the lockfile being checked."""
     for prefix in node_packages(paths):
+        manager = _node_manager(prefix)
         for command in NODE_PACKAGES[prefix]:
             if command[0] == "pnpm":
-                run(list(command), cwd=prefix)
+                run(list(_node_command(manager, command)), cwd=prefix)
             else:
                 run(list(command))
 
@@ -1929,11 +1962,13 @@ def link_zero_packages() -> None:
     run(["make", "-f", str(SHARED_MAKEFILE), "services/zero/node_modules"])
 
 
-def ensure_web_dependencies() -> None:
-    """Install web's packages when missing, and link Zero's to them."""
+def ensure_web_dependencies() -> str:
+    """Install web's packages when missing, link Zero's, and return web's manager."""
+    manager = _node_manager("web")
     if not Path("web/node_modules").is_dir():
-        run(["pnpm", "install", "--frozen-lockfile"], cwd="web")
+        run(list(_node_command(manager, NODE_INSTALL)), cwd="web")
     link_zero_packages()
+    return manager
 
 
 def install_polling_parser(targets: list[str]) -> None:
@@ -2074,8 +2109,11 @@ def execute(
         if web_sources
         else []
     )
-    if web_paths or readers or web_sources or full_web:
+    web_manager = (
         ensure_web_dependencies()
+        if web_paths or readers or web_sources or full_web
+        else "pnpm"
+    )
     if python_paths and lint_python:
         run(["uv", "run", "ruff", "check", "--", *python_paths])
         run(["uv", "run", "ruff", "format", "--check", "--", *python_paths])
@@ -2132,9 +2170,15 @@ def execute(
         run_bounded_suite(pytest_targets)
     relative_web_paths = [path.removeprefix("web/") for path in web_paths]
     if lint_web and relative_web_paths:
-        run(["pnpm", "exec", "eslint", "--", *relative_web_paths], cwd="web")
+        lint = _node_command(
+            web_manager, ("pnpm", "exec", "eslint", "--", *relative_web_paths)
+        )
+        run(list(lint), cwd="web")
     if full_web:
-        run(["pnpm", "exec", "vitest", "run"], cwd="web")
+        run(
+            list(_node_command(web_manager, ("pnpm", "exec", "vitest", "run"))),
+            cwd="web",
+        )
     elif web_paths or readers or web_sources:
         if readers:
             print(
@@ -2158,16 +2202,19 @@ def execute(
         # A test file passed to `related` runs even when no source leads to it: vitest
         # counts every given path as affected, with or without `vi.mock`. So these
         # test paths need no second `vitest run`.
-        run(
-            [
-                *("pnpm", "exec", "vitest"),
+        tests = _node_command(
+            web_manager,
+            (
+                "pnpm",
+                "exec",
+                "vitest",
                 *command,
                 *relative_web_paths,
                 *reader_paths,
                 *opener_paths,
-            ],
-            cwd="web",
+            ),
         )
+        run(list(tests), cwd="web")
 
 
 def execute_gate(

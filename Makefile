@@ -199,11 +199,24 @@ test-okf:
 test-okf-live:
 	uv run pytest packages/ge-okf/tests/test_e2e_suite.py -q -m live
 
+# Match the hook's precedence in the pushed cwd, even when make reads an absolute -f.
+WEB_NODE_LOCK := $(or $(wildcard web/pnpm-lock.yaml),$(wildcard web/bun.lock),web/pnpm-lock.yaml)
+ifeq ($(WEB_NODE_LOCK),web/bun.lock)
+WEB_NODE_MANAGER := bun
+WEB_NODE_CONFIG := $(wildcard web/bunfig.toml)
+WEB_NODE_RUN := $(WEB_NODE_MANAGER) run
+WEB_NODE_EXEC := $(WEB_NODE_RUN)
+else
+WEB_NODE_MANAGER := pnpm
+WEB_NODE_RUN := $(WEB_NODE_MANAGER)
+WEB_NODE_EXEC := $(WEB_NODE_MANAGER) exec
+endif
+
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript
 # viewer's derived state. jsdom, no server, no database.
 test-web: web/node_modules services/zero/node_modules
-	cd web && pnpm test
+	cd web && $(WEB_NODE_RUN) test
 
 # On-demand coverage and timing for every suite, never a gate (STA-107). A red test still
 # writes its reports; `coverage-map` adds per-test seconds and redundant tests.
@@ -221,7 +234,7 @@ coverage-py:
 
 coverage-web: web/node_modules services/zero/node_modules
 	rm -rf $(COVERAGE_DIR)/web
-	-start=$$(date +%s); cd web && pnpm exec vitest run --coverage.enabled --coverage.reportOnFailure --coverage.include='src/**' --coverage.include='scripts/**' --coverage.reporter=json-summary --coverage.reporter=text-summary --coverage.reportsDirectory=$(COVERAGE_DIR)/web --reporter=default --reporter=json --outputFile.json=$(COVERAGE_DIR)/web/results.json; echo $$(( $$(date +%s) - start )) > $(COVERAGE_DIR)/web/wall_seconds
+	-start=$$(date +%s); cd web && $(WEB_NODE_EXEC) vitest run --coverage.enabled --coverage.reportOnFailure --coverage.include='src/**' --coverage.include='scripts/**' --coverage.reporter=json-summary --coverage.reporter=text-summary --coverage.reportsDirectory=$(COVERAGE_DIR)/web --reporter=default --reporter=json --outputFile.json=$(COVERAGE_DIR)/web/results.json; echo $$(( $$(date +%s) - start )) > $(COVERAGE_DIR)/web/wall_seconds
 
 coverage-zero: services/zero/node_modules
 	npm --prefix services/zero ci --ignore-scripts
@@ -233,7 +246,7 @@ coverage-map:
 	uv run python scripts/coverage_map.py report --out $(COVERAGE_DIR)
 
 build-web: web/node_modules services/zero/node_modules
-	cd web && pnpm build
+	cd web && $(WEB_NODE_RUN) build
 
 # Anything needing a real multi-gigabyte image. Never runs in CI.
 test-docker:
@@ -278,20 +291,21 @@ type-py:
 	uv run mypy packages/ge-cli-core/src packages/ge-core/src packages/ge-criteria/src packages/ge-adapter-apex/src packages/ge-cloud-run-identity/src packages/ge-okf/src services/api/src services/gateway-runtime/src services/orchestrator/src services/worker/src cli/src
 
 lint-web: web/node_modules services/zero/node_modules
-	cd web && pnpm type-check
-	cd web && pnpm lint
+	cd web && $(WEB_NODE_RUN) type-check
+	cd web && $(WEB_NODE_RUN) lint
 
 # `web/` is its own project root with its own lockfile -- there is no root JS
 # workspace. Installing on demand keeps `make check` runnable on a fresh
 # checkout instead of failing with a bare "vitest: not found".
-web/node_modules: web/package.json web/pnpm-lock.yaml
-	cd web && pnpm install --frozen-lockfile
+
+web/node_modules: web/package.json $(WEB_NODE_LOCK) $(WEB_NODE_CONFIG)
+	cd web && $(WEB_NODE_MANAGER) install --frozen-lockfile
 	@touch web/node_modules
 
 # The web imports services/zero's sources: each package they depend on and lack links to
 # web's copy, so `npm ci` there unlinks them and leaves web's alone; installed ones stay.
 services/zero/node_modules: | web/node_modules
-	test ! -d services/zero || for package in $$(node -p "Object.keys(require('./services/zero/package.json').dependencies).join(' ')"); do \
+	test ! -f services/zero/package.json || for package in $$(node -p "Object.keys(require('./services/zero/package.json').dependencies).join(' ')"); do \
 		if test -e "web/node_modules/$$package" && ! test -e "$@/$$package"; then \
 			mkdir -p "$$(dirname "$@/$$package")" && ln -sfn "$(CURDIR)/web/node_modules/$$package" "$@/$$package"; \
 		fi; \
@@ -300,4 +314,4 @@ services/zero/node_modules: | web/node_modules
 fmt:
 	uv run ruff format .
 	uv run ruff check --fix .
-	cd web && pnpm lint:fix
+	cd web && $(WEB_NODE_RUN) lint:fix

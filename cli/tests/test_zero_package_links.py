@@ -2,6 +2,7 @@
 made by the Makefile and by the pre-push gate."""
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -69,10 +70,23 @@ def test_web_checks_link_the_zero_sources_to_web_packages(
     assert ignored.returncode == 0
 
 
-def test_a_fresh_checkout_installs_web_before_linking(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("locks", "manager"),
+    [
+        (("pnpm-lock.yaml",), "pnpm"),
+        (("bun.lock",), "bun"),
+        (("pnpm-lock.yaml", "bun.lock"), "pnpm"),
+    ],
+)
+def test_a_fresh_checkout_installs_web_before_linking(
+    tmp_path: Path, locks: tuple[str, ...], manager: str
+) -> None:
     """The hook may link ahead of an older tree's own web lint, before anything is
     installed, so the link target installs web's packages first."""
     _web_and_zero(tmp_path)
+    (tmp_path / "web/pnpm-lock.yaml").unlink()
+    for lock in locks:
+        (tmp_path / "web" / lock).touch()
     shutil.rmtree(tmp_path / "web/node_modules")
     planned = subprocess.run(
         ["make", "-n", "services/zero/node_modules"],
@@ -81,8 +95,72 @@ def test_a_fresh_checkout_installs_web_before_linking(tmp_path: Path) -> None:
         text=True,
     )
     assert planned.returncode == 0, planned.stderr
-    install = planned.stdout.find("cd web && pnpm install --frozen-lockfile")
+    install = planned.stdout.find(f"cd web && {manager} install --frozen-lockfile")
     assert 0 <= install < planned.stdout.find("ln -sfn")
+
+
+@pytest.mark.parametrize(
+    ("locks", "run", "execute"),
+    [
+        (("pnpm-lock.yaml",), "pnpm", "pnpm exec"),
+        (("bun.lock",), "bun run", "bun run"),
+        (("pnpm-lock.yaml", "bun.lock"), "pnpm", "pnpm exec"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("target", "scripts"),
+    [
+        ("test-web", ("test",)),
+        ("coverage-web", ()),
+        ("build-web", ("build",)),
+        ("lint-web", ("type-check", "lint")),
+        ("fmt", ("lint:fix",)),
+    ],
+)
+def test_web_recipes_use_the_lock_selected_manager(
+    tmp_path: Path,
+    locks: tuple[str, ...],
+    run: str,
+    execute: str,
+    target: str,
+    scripts: tuple[str, ...],
+) -> None:
+    """Make dispatches package scripts and Vitest through the selected manager."""
+    _web_and_zero(tmp_path)
+    (tmp_path / "web/pnpm-lock.yaml").unlink()
+    for lock in locks:
+        (tmp_path / "web" / lock).touch()
+    planned = subprocess.run(
+        ["make", "-n", target], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    if target == "coverage-web":
+        assert f"cd web && {execute} vitest run --coverage.enabled" in planned.stdout
+    for script in scripts:
+        assert f"cd web && {run} {script}" in planned.stdout.splitlines()
+
+
+@pytest.mark.parametrize("input_name", ["bun.lock", "bunfig.toml"])
+def test_the_shared_web_install_uses_bun_input_freshness(
+    tmp_path: Path, input_name: str
+) -> None:
+    """GNU Make reinstalls for stale Bun inputs but reuses fresh modules."""
+    _web_and_zero(tmp_path)
+    web = tmp_path / "web"
+    (web / "pnpm-lock.yaml").unlink()
+    for name in ("package.json", "bun.lock", "bunfig.toml"):
+        (web / name).touch()
+        os.utime(web / name, (1, 1))
+    os.utime(web / "node_modules", (2, 2))
+    command = ["make", "-n", "-f", str(ROOT / "Makefile"), "services/zero/node_modules"]
+
+    fresh = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert fresh.returncode == 0, fresh.stderr
+    assert "install --frozen-lockfile" not in fresh.stdout
+
+    os.utime(web / input_name, (3, 3))
+    stale = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert stale.returncode == 0, stale.stderr
+    assert "cd web && bun install --frozen-lockfile" in stale.stdout
 
 
 def test_a_zero_dependency_added_after_linking_links_on_the_next_check(
@@ -177,6 +255,24 @@ def test_a_pushed_tree_without_zero_needs_no_link(
     _installed_web(tmp_path)
     gate.ensure_web_dependencies()
     assert not (tmp_path / "services").exists()
+
+
+def test_a_partial_zero_directory_without_its_manifest_needs_no_link(
+    tmp_path: Path,
+) -> None:
+    """A partial tree with a Zero directory never tries to read a missing manifest."""
+    _web_and_zero(tmp_path)
+    zero = tmp_path / "services/zero"
+    (zero / "package.json").unlink()
+    linked = subprocess.run(
+        ["make", "services/zero/node_modules"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert linked.returncode == 0, linked.stderr
+    assert linked.stderr == ""
+    assert not (zero / "node_modules").exists()
 
 
 @pytest.mark.parametrize(
