@@ -24,9 +24,8 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://standardenvs.com/"
-Documentation = "https://dev.standardenvs.com/docs/cli"
-Repository = "https://github.com/davidbzyk/general-environments"
-Issues = "https://github.com/davidbzyk/general-environments/issues"
+Documentation = "https://standardenvs.com/docs/cli"
+Support = "https://standardenvs.com/contact/"
 
 [build-system]
 requires = ["hatchling==1.33.0"]

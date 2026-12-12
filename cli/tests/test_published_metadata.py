@@ -41,6 +41,16 @@ def test_cli_pins_its_core_version() -> None:
 
 
 @pytest.mark.parametrize("directory", PACKAGES, ids=("ge-cli", "ge-cli-core"))
+def test_published_project_urls_are_public(directory: Path) -> None:
+    """Every PyPI project link points to a public Standard Environments page."""
+    assert _project(directory)["project"]["urls"] == {
+        "Homepage": "https://standardenvs.com/",
+        "Documentation": "https://standardenvs.com/docs/cli",
+        "Support": "https://standardenvs.com/contact/",
+    }
+
+
+@pytest.mark.parametrize("directory", PACKAGES, ids=("ge-cli", "ge-cli-core"))
 def test_published_package_files(directory: Path) -> None:
     """Metadata identifies the license, readme, Python floor and sdist inputs."""
     document = _project(directory)

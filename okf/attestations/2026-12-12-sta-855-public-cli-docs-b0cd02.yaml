@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-855-public-cli-docs"
+  at: "2026-12-12T22:23:24.483635Z"
+  kind: reread
+  status: pass
+  method: "Read the status, distribution and release decisions against the STA-296 D1\u2013D5 record, STA-854 scope, both package manifests and the public Astro page. The metadata URL tests failed before the edit and passed after it."
+  details: "Records the selected packaging decisions and public URLs. Tracks remaining publisher setup and the separate published-source scrub."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-855-public-cli-docs"
+  at: "2026-12-12T22:23:26.706825Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI setup paragraph against the affected CLI seed blocks and the CLI guide setup test. Other sections were outside this reread."
+  details: "The CLI guide links to the public command reference."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-855-public-cli-docs"
+  at: "2026-12-12T22:23:28.901832Z"
+  kind: reread
+  status: pass
+  method: "Read the new release overview sentence against [project.urls] in both package manifests and the landing CLI route. Release setup was outside this reread."
+  details: "Documents the public Documentation and Support links."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-855-public-cli-docs"
+  at: "2026-12-12T22:23:31.155526Z"
+  kind: reread
+  status: pass
+  method: "Read the landing route paragraph against the static Astro config, Wrangler asset paths, Header prop default and the new CLI page. The rest of the deployment runbook was outside this reread."
+  details: "Adds the static CLI route and its header behavior."

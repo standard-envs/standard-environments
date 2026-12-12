@@ -1,0 +1,65 @@
+---
+import { SITE_NAME } from "../../lib/brand";
+import Header from "../../components/Header.astro";
+import SiteFooter from "../../components/SiteFooter.astro";
+import Base from "../../layouts/Base.astro";
+import "../../styles/blog.css";
+---
+
+<Base title={`CLI reference · ${SITE_NAME}`} description="Install and use the Standard Environments CLI to author tasks, run evaluations and follow gateway calls.">
+  <Header showSignIn={false} />
+  <main id="main" class="post">
+    <div class="postHead">
+      <h1>CLI reference</h1>
+      <p class="dek">Use <code>se</code> to author Harbor tasks, work with your Standard Environments account and follow model calls.</p>
+    </div>
+    <div class="prose">
+      <h2>Install</h2>
+      <p>Install <code>ge-cli</code> with Python 3.12 or newer. The package provides the <code>se</code> command and the <code>ge</code> alias.</p>
+      <div class="codeBlock"><pre><code>uv tool install ge-cli</code></pre></div>
+      <p>To install in an active Python virtual environment, use <code>pip install ge-cli</code>.</p>
+      <p>For local Docker runs, install and start Docker and put <a href="https://harborframework.com/docs">Harbor</a> on your PATH. <code>se task init</code> also needs Harbor in the same Python environment as <code>se</code>. The CLI supports Harbor 0.28.0.</p>
+      <div class="codeBlock"><pre><code>uv tool install --with-executables-from harbor==0.28.0 ge-cli</code></pre></div>
+      <p>With a pip installation, use <code>pip install harbor==0.28.0</code> in the same virtual environment. Account and gateway commands work without Harbor or Docker.</p>
+
+      <h2>Authenticate</h2>
+      <p>Create a key in your Standard Environments account under <strong>Settings → API keys</strong>. Replace <code>&lt;your-platform-host&gt;</code> with your platform hostname, then paste the <code>ge-sk-</code> key at the prompt.</p>
+      <div class="codeBlock"><pre><code>se auth --url 'https://&lt;your-platform-host&gt;/api/ge'</code></pre></div>
+      <p><code>se auth</code> verifies the key and saves it locally for later commands. Use <code>--key-stdin</code> to supply it through standard input.</p>
+
+      <h2>Author and run tasks</h2>
+      <ul>
+        <li><code>se task init &lt;org/name&gt;</code> creates a task folder with instructions, an environment, a reference solution and a verifier. For a separate verifier, declare each file it grades in the top-level <code>artifacts</code> list in <code>task.toml</code>.</li>
+        <li><code>se task ls</code> lists visible tasks. Add <code>--scope mine</code> for tasks you own.</li>
+        <li><code>se task pull &lt;ref&gt; [dir]</code> downloads a visible task by <code>org/name</code> or exact version UUID. With a name, add <code>--version N</code> to select a specific version.</li>
+        <li><code>se task fork &lt;ref&gt; [dir]</code> copies a runnable version into your private My tasks and downloads it. Use a vacant destination or omit it to use the assigned name. If checkout fails after fork creation, retry with the printed <code>se task pull</code> command.</li>
+        <li><code>se task validate [dir]</code> checks the task profile and canary, runs the no-op and reference solutions for scores of 0 and 1, and runs Harbor's quality check. For a structure-only check, pass both <code>--skip-run</code> and <code>--skip-quality</code>.</li>
+        <li><code>se push &lt;dir&gt;...</code> uploads tasks to My tasks. It refuses symlinks and scans files, including archive contents, for credentials. When editing a fork, keep its assigned task name to push a new version of that fork.</li>
+        <li><code>se run -t &lt;task&gt; -a &lt;agent&gt; -m &lt;model&gt;</code> runs the task through Harbor and writes a run summary in <code>runs/</code> or the <code>--jobs-dir</code> you specify.</li>
+        <li><code>se grade [tests] --workspace &lt;dir&gt;</code> scores an existing workspace. It needs <code>ge-rewardkit</code> on PATH, as in the verifier container.</li>
+      </ul>
+
+      <h2>Follow gateway calls</h2>
+      <p><code>se trace</code> uses the key saved by <code>se auth</code>. A gateway call appears when it finishes and is indexed.</p>
+      <ul>
+        <li><code>se trace live</code> follows new calls. <code>se trace ls</code> lists recorded calls and <code>se trace sessions</code> groups them by key and session. Send a <code>Session-Id</code> header from your client to group its calls.</li>
+        <li><code>se trace recording</code> shows whether calls are recorded. Pass <code>on</code> or <code>off</code> to change it for future calls.</li>
+        <li><code>se trace delete --yes</code> requests deletion of your saved call records up to that point. <code>se trace delete --status</code> shows whether deletion is pending.</li>
+        <li><code>se trace env --saved-key &lt;name&gt;</code> prints shell settings that route a tool through one of your saved gateway API keys. It uses a placeholder for your SE key unless you pass <code>--reveal-key</code>.</li>
+        <li><code>se trace exec --saved-key &lt;name&gt; -- &lt;command&gt;</code> runs a tool with the gateway settings and your SE key in the child's environment.</li>
+        <li><code>se trace trial &lt;trial_id&gt;</code> follows steps and state changes from a hosted trial. Add <code>--json</code> for one JSON object per event.</li>
+      </ul>
+
+      <h2>Traces, harnesses and other tools</h2>
+      <ul>
+        <li><code>se traces push &lt;paths&gt;... --folder &lt;name&gt;</code> masks and uploads local agent traces to a folder you own. <code>se traces ls</code> lists readable folders and their trace groups.</li>
+        <li><code>se harness init</code> and <code>se harness validate</code> scaffold and check a harness package. Use <code>se harness push</code> to upload a private version and <code>se harness pull &lt;source&gt; &lt;destination&gt;</code> to download a version or clone a catalog source.</li>
+        <li><code>se mcp pull &lt;slug&gt; &lt;destination&gt;</code> downloads a Model Context Protocol server from the catalog. Publishing with <code>se mcp push</code> requires an admin API key.</li>
+        <li><code>se criteria list</code> lists grading criteria. <code>se skills push &lt;skills-dir&gt;</code> uploads skills as a private overlay for runs.</li>
+        <li><code>se doctor</code> reports Harbor, Docker and <code>ge-rewardkit</code> availability. On a standalone install, the Harbor check reports the versions it finds but fails because it cannot verify the platform's fork commit.</li>
+      </ul>
+      <p>Run a command with <code>--help</code> for its options, or <a href="/contact/">contact support</a>.</p>
+    </div>
+  </main>
+  <SiteFooter />
+</Base>

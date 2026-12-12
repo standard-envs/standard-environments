@@ -14,6 +14,7 @@ related:
   - "okf/adrs/adr-0030-cli-pypi-packaging.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-790"
+  - "https://linear.app/standard-environments/issue/STA-855"
   - "https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/"
   - "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers"
 ---
@@ -29,6 +30,8 @@ GitHub groups runs by event and ref. A newer run can replace a queued run in
 its group while the active run finishes.
 Each build uses a fresh uv cache on the runner and requires hashes for its
 build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
+Both distributions link to the signed-out CLI reference at
+`https://standardenvs.com/docs/cli` and the public contact page for support.
 
 ## One-time setup
 

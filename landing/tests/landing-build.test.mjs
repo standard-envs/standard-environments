@@ -31,6 +31,14 @@ test("the landing page keeps its hero, the problem, how it works, early access a
   assert.match(html, /<meta property="og:image" content="https:\/\/standardenvs\.com\/assets\/og-image\.png"/);
 });
 
+/** Checks the package documentation target ships as readable public HTML. */
+test("the CLI reference is built without dev or private repository links", () => {
+  const html = readBuilt(site.out, "docs/cli/index.html");
+  assert.match(html, /<h1>CLI reference<\/h1>/);
+  assert.match(html, /uv tool install ge-cli/);
+  assert.doesNotMatch(html, /dev\.standardenvs\.com|github\.com\/davidbzyk\/general-environments/);
+});
+
 test("the built page carries no count: the strip ships hidden with empty slots", () => {
   const html = readBuilt(site.out, "index.html");
   assert.doesNotMatch(html, /Counts from the deployment/);

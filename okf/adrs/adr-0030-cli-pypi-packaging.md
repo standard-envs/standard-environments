@@ -28,6 +28,7 @@ sources:
   - "cli/hatch_build.py"
   - "packages/ge-cli-core/pyproject.toml"
   - "packages/ge-cli-core/hatch_build.py"
+  - "landing/src/pages/docs/cli.astro"
   - "packages/ge-core/src/ge_core/harbor/source_identity.py"
   - "packages/ge-cli-core/src/ge_cli_core/scrubber.py"
   - "packages/ge-cli-core/src/ge_cli_core/secret_scan.py"
@@ -58,6 +59,8 @@ links:
   - "https://linear.app/standard-environments/issue/STA-804"
   - "https://linear.app/standard-environments/issue/STA-789"
   - "https://linear.app/standard-environments/issue/STA-790"
+  - "https://linear.app/standard-environments/issue/STA-854"
+  - "https://linear.app/standard-environments/issue/STA-855"
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
@@ -72,10 +75,10 @@ in [STA-793](https://linear.app/standard-environments/issue/STA-793), and the th
 [STA-787](https://linear.app/standard-environments/issue/STA-787). The provider registry
 moved in [STA-788](https://linear.app/standard-environments/issue/STA-788), and the CLI's cutover
 to `ge-cli-core` alone is [STA-802](https://linear.app/standard-environments/issue/STA-802). These moves
-follow the D1 recommendation. [STA-784](https://linear.app/standard-environments/issue/STA-784)
+implement D1. [STA-784](https://linear.app/standard-environments/issue/STA-784)
 adds `se trace` as a base group under that boundary. STA-789 prepares the distribution metadata
-on the D2–D5 recommendations, and STA-790 adds the publishing workflow. The remaining
-decisions, publisher setup and first release are tracked on STA-296.
+and STA-790 adds the publishing workflow. STA-855 provides the public documentation URL
+from QA finding F1. Publisher setup and the first release are tracked on STA-296.
 
 ## Context
 
@@ -226,10 +229,16 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   (`hatch_build.py`) to drop `.gitignore` entries from `build_data["force_include"]` while
   keeping the unpacked sdist rebuildable. `ge-cli` pins the matching `ge-cli-core` release and
   its third-party dependencies.
-  This implements the D3 recommendation while the licence decision remains open. D4 recommends
-  retaining source comments; D5 recommends the metadata invariant test. The D2 recommendation
-  is an optional Harbor extra once the upstream release is old enough. There is no extra yet:
-  Harbor 0.28.0 was published on 2026-12-03 and reaches the 14-day cutoff on 2026-12-17.
+  D3 selects Apache-2.0. D5 uses metadata invariant tests and the publishing action's
+  built-in metadata validation. D2 keeps Harbor separate from the base installation.
+  The optional extra is deferred until upstream Harbor 0.28.0 reaches the dependency age
+  floor on 2026-12-17.
+- **Public package links (STA-855).** Both distributions point Documentation at
+  `https://standardenvs.com/docs/cli`, served as a static landing page without a sign-in,
+  and Support at the public contact page. The repository and issue tracker URLs are
+  omitted while the repository is private. D4 removes internal references from the
+  published distributions before the first release. STA-855 cleans up the package
+  manifests, and STA-854 tracks the source and README scrub.
 - **Trusted Publishing (STA-790).** A `cli-v<version>` tag must match both
   package versions. The workflow uses `uv build --no-sources` to build both
   packages once with a fresh uv cache. Both builds require hashes for Hatchling
@@ -244,19 +253,10 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   [release runbook](../runbooks/cli-pypi-release.md) covers environment setup,
   registration and release approval.
 
-## Planned, not decided
+## Release setup
 
-The STA-769 research plans these as later PRs. Each waits on a decision still open on STA-296:
-
-- **D1, move style.** The first four slices are built on the recommendation while the user's answer is
-  pending: delete each old path and rewrite its importers, keeping `X as X` re-exports only where
-  a module stays and gives some symbols away. The alternative is a re-export at every old path.
-- **D2, Harbor.** How a PyPI user gets Harbor: an optional extra pinned to upstream Harbor once
-  it is 14 days old, or the fork published.
-- **D3, licence.** Apache-2.0 is the recommendation used in the prepared distributions;
-  the licence for publication remains open.
-- **D6, publisher setup.** Register `ge-cli-core` and `ge-cli` on both indexes
-  and confirm the protected PyPI environment before the first tagged release.
+Register `ge-cli-core` and `ge-cli` on both indexes and confirm the protected PyPI
+environment before the first tagged release (D6).
 
 ## Alternatives considered
 
