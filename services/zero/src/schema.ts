@@ -209,10 +209,10 @@ const billingOrganizations = table('billingOrganizations').from('organizations')
 const billingOrganizationMembers = table('billingOrganizationMembers').from('organization_members').columns({
   organizationId: string().from('organization_id'), userId: string().from('user_id'), role: string(), createdAt: number().from('created_at'),
 }).primaryKey('organizationId', 'userId');
-// One pending invitation: its email goes to the organization's members and the account that holds it; who sent it stays unpublished.
+// One pending invitation and who sent it. Its email goes to the organization's members and the account that holds it.
 const billingOrganizationInvitations = table('billingOrganizationInvitations').from('organization_invitations').columns({
   invitationId: string().from('invitation_id'), organizationId: string().from('organization_id'),
-  email: string(), role: string(), createdAt: number().from('created_at'),
+  email: string(), role: string(), invitedBy: string().from('invited_by'), createdAt: number().from('created_at'),
 }).primaryKey('invitationId');
 // The benchmark each eval set of a connected repository keeps.
 const repoBenchmarks = table('repoBenchmarks').from('repo_benchmarks').columns({
@@ -611,8 +611,9 @@ const billingOrganizationRelations = relationships(billingOrganizations, /** A b
 const billingOrganizationMemberRelations = relationships(billingOrganizationMembers, /** A member's published account name and role. */ ({one}) => ({
   user: one({sourceField: ['userId'], destField: ['userId'], destSchema: scrubOwners}),
 }));
-const billingOrganizationInvitationRelations = relationships(billingOrganizationInvitations, /** The organization an invitation joins. */ ({one}) => ({
+const billingOrganizationInvitationRelations = relationships(billingOrganizationInvitations, /** The organization an invitation joins, and who sent it. */ ({one}) => ({
   organization: one({sourceField: ['organizationId'], destField: ['organizationId'], destSchema: billingOrganizations}),
+  inviter: one({sourceField: ['invitedBy'], destField: ['userId'], destSchema: scrubOwners}),
 }));
 const computeChargeTotalRelations = relationships(computeChargeTotals, /** The organization a total was charged in. */ ({one}) => ({
   organization: one({sourceField: ['organizationId'], destField: ['organizationId'], destSchema: billingOrganizations}),

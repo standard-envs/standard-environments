@@ -24215,7 +24215,7 @@
         "type": "object"
       },
       "ReceivedInvitationRead": {
-        "description": "An invitation the caller can accept.",
+        "description": "An invitation the caller can accept or decline, and who sent it.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -24226,6 +24226,17 @@
             "format": "uuid",
             "title": "Invitation Id",
             "type": "string"
+          },
+          "invited_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invited By Name"
           },
           "organization_id": {
             "format": "uuid",
@@ -24244,6 +24255,7 @@
           "invitation_id",
           "organization_id",
           "organization_name",
+          "invited_by_name",
           "role",
           "created_at"
         ],
@@ -52506,7 +52518,7 @@
     },
     "/organizations/invitations/{invitation_id}/accept": {
       "post": {
-        "description": "Join with the email WorkOS says is verified now, not one stored or in a token.",
+        "description": "Join the organization an invitation to the caller's verified email names.",
         "operationId": "acceptOrganizationInvitation",
         "parameters": [
           {
@@ -52555,6 +52567,52 @@
           }
         },
         "summary": "Accept Organization Invitation",
+        "tags": [
+          "organizations"
+        ]
+      }
+    },
+    "/organizations/invitations/{invitation_id}/decline": {
+      "post": {
+        "description": "Turn down an invitation to the caller's verified email; nothing is joined.",
+        "operationId": "declineOrganizationInvitation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invitation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Invitation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "WorkOS has not verified the caller's email"
+          },
+          "404": {
+            "description": "No such invitation to the caller's verified email"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "WorkOS is unreachable or unconfigured"
+          }
+        },
+        "summary": "Decline Organization Invitation",
         "tags": [
           "organizations"
         ]
@@ -52612,7 +52670,7 @@
     },
     "/organizations/{organization_id}/invitations": {
       "post": {
-        "description": "Invite an email. Accounts are invite-only (ADR-0010), so only the platform owner\nmay invite one with no account, and WorkOS then emails it an invitation.",
+        "description": "Invite any email; the answer never says if it has an account. When the platform\nowner invites one with no account, WorkOS also emails a sign-up (ADR-0010).",
         "operationId": "inviteToOrganization",
         "parameters": [
           {

@@ -143,7 +143,7 @@ test('billing organizations publish no email but a pending invitation’s', /** 
   const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(columns('organizations'), ['created_at', 'kind', 'name', 'organization_id']);
   assert.deepEqual(columns('organization_members'), ['created_at', 'organization_id', 'role', 'user_id']);
-  assert.deepEqual(columns('organization_invitations'), ['created_at', 'email', 'invitation_id', 'organization_id', 'role']);
+  assert.deepEqual(columns('organization_invitations'), ['created_at', 'email', 'invitation_id', 'invited_by', 'organization_id', 'role']);
 });
 
 test('canonical datasets and publications publish approved Library and header columns only', /** Pin datasets and canonical_dataset_publications allowlists. */ () => {

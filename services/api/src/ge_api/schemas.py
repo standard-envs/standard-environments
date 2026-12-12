@@ -45,6 +45,7 @@ from pydantic import (
     model_validator,
 )
 from pydantic.json_schema import SkipJsonSchema
+from pydantic_core import PydanticCustomError
 
 from ge_api.analysis_targets import (
     ANALYZE_PLUGIN,
@@ -64,6 +65,7 @@ from ge_api.retry_spend import (
     RETRY_SPEND_DECIMAL_PLACES,
     RETRY_SPEND_MAX_DIGITS,
 )
+from ge_api.services.blog_reviews import EMAIL_SHAPE
 from ge_api.services.effective_effort import effective_effort
 from ge_api.services.evaluation_config import (
     NO_STORED_REASON_TEXT,
@@ -1169,13 +1171,14 @@ class OrganizationRead(BaseModel):
 
 
 class ReceivedInvitationRead(BaseModel):
-    """An invitation the caller can accept."""
+    """An invitation the caller can accept or decline, and who sent it."""
 
     model_config = ConfigDict(from_attributes=True)
 
     invitation_id: UUID
     organization_id: UUID
     organization_name: str
+    invited_by_name: str | None
     role: OrganizationRole
     created_at: datetime
 
@@ -1223,13 +1226,22 @@ class OrganizationMembersRead(BaseModel):
     invitations: list[OrganizationInvitationRead]
 
 
+def _email_shaped(value: str) -> str:
+    """Refuse an address with no name, @ or domain, in words the page shows as is."""
+    if not EMAIL_SHAPE.match(value):
+        raise PydanticCustomError("email_shape", "needs a name, an @ and a domain")
+    return value
+
+
 class OrganizationInvitationCreate(BaseModel):
     """Invite one email to a shared organization, in a role."""
 
     model_config = ConfigDict(extra="forbid")
 
     email: Annotated[
-        str, StringConstraints(strip_whitespace=True, to_lower=True, min_length=3)
+        str,
+        StringConstraints(strip_whitespace=True, to_lower=True, min_length=3),
+        AfterValidator(_email_shaped),
     ]
     role: OrganizationRole
 

@@ -254,6 +254,7 @@
     {"method":"GET","path":"/organizations","tag":"organizations","summary":"Read Organizations","kind":"page-read","files":["src/data/organizations-client.ts"]},
     {"method":"POST","path":"/organizations","tag":"organizations","summary":"Create Organization","kind":"write","files":["src/data/organizations-client.ts"]},
     {"method":"POST","path":"/organizations/invitations/{invitation_id}/accept","tag":"organizations","summary":"Accept Organization Invitation","kind":"write","files":["src/data/organizations-client.ts"]},
+    {"method":"POST","path":"/organizations/invitations/{invitation_id}/decline","tag":"organizations","summary":"Decline Organization Invitation","kind":"write","files":["src/data/organizations-client.ts"]},
     {"method":"GET","path":"/organizations/{organization_id}/charges","tag":"charges","summary":"Read Organization Charges","kind":"page-read","files":["src/data/charges-client.ts","src/data/organizations-client.ts"]},
     {"method":"POST","path":"/organizations/{organization_id}/invitations","tag":"organizations","summary":"Invite To Organization","kind":"write","files":["src/data/organizations-client.ts"]},
     {"method":"DELETE","path":"/organizations/{organization_id}/invitations/{invitation_id}","tag":"organizations","summary":"Revoke Organization Invitation","kind":"write","files":["src/data/organizations-client.ts"]},

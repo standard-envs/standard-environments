@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
+import { detailMessage } from "./request-detail";
+
 const roleSchema = z.enum(["owner", "member"]);
 
 /** `OrganizationRead` as `routers/organizations.py` returns it. */
@@ -12,11 +14,12 @@ const organizationWireSchema = z.object({
   role: roleSchema.nullable(),
 });
 
-/** `ReceivedInvitationRead`: an invitation the caller can accept. */
+/** `ReceivedInvitationRead`: an invitation the caller can accept or decline, and who sent it. */
 const receivedWireSchema = z.object({
   invitation_id: z.string(),
   organization_id: z.string(),
   organization_name: z.string(),
+  invited_by_name: z.string().nullable(),
   role: roleSchema,
 });
 
@@ -41,6 +44,8 @@ export interface ReceivedInvitation {
   readonly invitationId: string;
   readonly organizationId: string;
   readonly organizationName: string;
+  /** Who sent it, by display name; null when they have none. */
+  readonly invitedByName: string | null;
   readonly role: BillingRole;
 }
 
@@ -94,10 +99,7 @@ async function organizationsRequest(path: string, init: RequestInit): Promise<un
   const result = await fetch(`${API_BASE_URL}/organizations${path}`, init);
   const payload: unknown = await result.json().catch(() => null);
   if (!result.ok) {
-    const detail = z.object({ detail: z.unknown() }).safeParse(payload);
-    const message = detail.success && typeof detail.data.detail === "string"
-      ? detail.data.detail
-      : `Organization request failed with HTTP ${result.status}`;
+    const message = detailMessage(payload) ?? `Organization request failed with HTTP ${result.status}`;
     throw new OrganizationRequestError(message, result.status);
   }
   return payload;
@@ -119,6 +121,7 @@ export async function fetchBillingOrganizations(signal?: AbortSignal): Promise<B
       invitationId: each.invitation_id,
       organizationId: each.organization_id,
       organizationName: each.organization_name,
+      invitedByName: each.invited_by_name,
       role: each.role,
     })),
   };
@@ -155,6 +158,11 @@ export async function withdrawInvitation(organizationId: string, invitationId: s
 export async function acceptInvitation(invitationId: string): Promise<BillingOrganization> {
   const path = `/invitations/${encodeURIComponent(invitationId)}/accept`;
   return organizationFromWire(organizationWireSchema.parse(await organizationsRequest(path, { method: "POST" })));
+}
+
+/** Turns down an invitation; nothing is joined. */
+export async function declineInvitation(invitationId: string): Promise<void> {
+  await organizationsRequest(`/invitations/${encodeURIComponent(invitationId)}/decline`, { method: "POST" });
 }
 
 /** Makes a member an owner or a plain member. */

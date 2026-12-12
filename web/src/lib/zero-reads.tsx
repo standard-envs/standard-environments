@@ -545,13 +545,13 @@ export function useZeroGithubOrganizations(enabled: boolean): ZeroGithubGrant[] 
 /** One account's role in a billing organization, with the published name; no email is replicated. */
 export type ZeroBillingMember = { organizationId: string; userId: string; role: string; createdAt: number; user?: { displayName?: string | null } | null };
 /** One pending invitation to a billing organization; its email reaches the organization's members and the invited account. */
-export type ZeroBillingInvitation = { invitationId: string; organizationId: string; email: string; role: string; createdAt: number };
+export type ZeroBillingInvitation = { invitationId: string; organizationId: string; email: string; role: string; invitedBy: string; createdAt: number };
 /** One billing organization as the replica lists it, with the viewer's own member row, which an admin or dev without one in `internal` lacks. */
 export type ZeroBillingOrganization = { organizationId: string; name: string; kind: string; createdAt: number; members?: ZeroBillingMember[] };
 /** One organization with every member and pending invitation, as `billingOrganizations.detail` returns it. */
 export type ZeroBillingDetail = ZeroBillingOrganization & { invitations?: ZeroBillingInvitation[] };
-/** One invitation to the viewer's own email, with the organization that sent it. */
-export type ZeroReceivedInvitation = ZeroBillingInvitation & { organization?: ZeroBillingOrganization | null };
+/** One invitation to the viewer's own email, with the organization that sent it and the sender's name. */
+export type ZeroReceivedInvitation = ZeroBillingInvitation & { organization?: ZeroBillingOrganization | null; inviter?: { displayName?: string | null } | null };
 
 /** The billing organizations the viewer may use, live. */
 const openUsableOrganizations = (zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.usable({}), { ttl: 60 }) as FileView;

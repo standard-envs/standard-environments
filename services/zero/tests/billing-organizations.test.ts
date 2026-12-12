@@ -29,11 +29,11 @@ function replica(sent: number): QueryDelegate {
   db.exec('CREATE TABLE "scrubOwners" ("userId" TEXT PRIMARY KEY, "displayName" TEXT, "role" TEXT, "displayScrubGeneration" REAL, "permissionsGeneration" REAL)');
   db.exec('CREATE TABLE "billingOrganizations" ("organizationId" TEXT PRIMARY KEY, "name" TEXT, "kind" TEXT, "createdAt" REAL)');
   db.exec('CREATE TABLE "billingOrganizationMembers" ("organizationId" TEXT, "userId" TEXT, "role" TEXT, "createdAt" REAL, PRIMARY KEY ("organizationId", "userId"))');
-  db.exec('CREATE TABLE "billingOrganizationInvitations" ("invitationId" TEXT PRIMARY KEY, "organizationId" TEXT, "email" TEXT, "role" TEXT, "createdAt" REAL)');
+  db.exec('CREATE TABLE "billingOrganizationInvitations" ("invitationId" TEXT PRIMARY KEY, "organizationId" TEXT, "email" TEXT, "role" TEXT, "invitedBy" TEXT, "createdAt" REAL)');
   db.exec(`INSERT INTO "scrubOwners" VALUES ('ann', 'Ann', 'contributor', 1, 1), ('bob', 'Bob', 'contributor', 1, 1), ('cat', 'Cat', 'contributor', 1, 1), ('dora', 'Dora', 'contributor', 1, 1)`);
   db.exec(`INSERT INTO "billingOrganizations" VALUES ('${INTERNAL}', 'Standard Environments', 'internal', 1), ('${ANNS}', 'Personal', 'personal', 2), ('${ACME}', 'Acme', 'shared', 3), ('${BETA}', 'Beta', 'shared', 4)`);
   db.exec(`INSERT INTO "billingOrganizationMembers" VALUES ('${ACME}', 'bob', 'member', 4), ('${ACME}', 'ann', 'owner', 3), ('${BETA}', 'cat', 'owner', 4), ('${ANNS}', 'ann', 'owner', 2), ('${INTERNAL}', 'dora', 'owner', 1)`);
-  db.exec(`INSERT INTO "billingOrganizationInvitations" VALUES ('${TO_ZED}', '${ACME}', 'zed@example.com', 'member', ${sent}), ('${TO_ANN}', '${BETA}', 'ann@example.com', 'owner', ${sent})`);
+  db.exec(`INSERT INTO "billingOrganizationInvitations" VALUES ('${TO_ZED}', '${ACME}', 'zed@example.com', 'member', 'ann', ${sent}), ('${TO_ANN}', '${BETA}', 'ann@example.com', 'owner', 'cat', ${sent})`);
   return new QueryDelegate(silent, db, schema);
 }
 
@@ -54,7 +54,7 @@ test('a plain member reads who is in their organization by name, and who is invi
       {organizationId: ACME, userId: 'ann', role: 'owner', createdAt: 3, user: {userId: 'ann', displayName: 'Ann', role: 'contributor', displayScrubGeneration: 1, permissionsGeneration: 1}},
       {organizationId: ACME, userId: 'bob', role: 'member', createdAt: 4, user: {userId: 'bob', displayName: 'Bob', role: 'contributor', displayScrubGeneration: 1, permissionsGeneration: 1}},
     ],
-    invitations: [{invitationId: TO_ZED, organizationId: ACME, email: 'zed@example.com', role: 'member', createdAt: SENT}],
+    invitations: [{invitationId: TO_ZED, organizationId: ACME, email: 'zed@example.com', role: 'member', invitedBy: 'ann', createdAt: SENT}],
   });
 });
 
@@ -83,10 +83,10 @@ test('the browser, which has no role, keeps the internal organization the server
   assert.deepEqual(ids(await answer('usable', {userId: 'ann'})), [INTERNAL, ANNS, ACME]);
 });
 
-test('an account reads the invitations sent to its own email, on the server and in the browser', /** Ann's own organization invited zed, which is not an invitation to ann. */ async () => {
+test('an account reads the invitations sent to its own email, on the server and in the browser', /** Ann's own organization invited zed, which is not an invitation to ann; cat sent ann hers. */ async () => {
   for (const ctx of [viewer('ann'), {userId: 'ann', email: 'ann@example.com'}]) {
     const [invitation, ...rest] = await answer('received', ctx);
-    assert.deepEqual([invitation.invitationId, invitation.organization.name, rest], [TO_ANN, 'Beta', []]);
+    assert.deepEqual([invitation.invitationId, invitation.organization.name, invitation.inviter?.displayName, rest], [TO_ANN, 'Beta', 'Cat', []]);
   }
   for (const ctx of [viewer('bob'), {userId: 'ann', email: null}, {userId: 'ann'}]) {
     assert.deepEqual(await answer('received', ctx), []);

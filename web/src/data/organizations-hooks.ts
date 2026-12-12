@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   acceptInvitation,
   createBillingOrganization,
+  declineInvitation,
   fetchBillingMembers,
   fetchBillingOrganizations,
   inviteToOrganization,
@@ -65,7 +66,8 @@ export function billingFromZero(
       role: roleOf(org.members?.find(/** The viewer's own row. */ (member) => member.userId === viewerId)?.role),
     })),
     invitations: received.flatMap(/** An invitation whose organization the replica carries. */ (each) => each.organization
-      ? [{ invitationId: each.invitationId, organizationId: each.organizationId, organizationName: each.organization.name, role: roleOf(each.role) ?? "member" }]
+      ? [{ invitationId: each.invitationId, organizationId: each.organizationId, organizationName: each.organization.name,
+        invitedByName: each.inviter?.displayName ?? null, role: roleOf(each.role) ?? "member" }]
       : []),
   };
 }
@@ -228,6 +230,16 @@ export function useBillingChanges(userId: string) {
         remember<BillingOrganizations | undefined>(listKey(userId), `org:${org.organizationId}`, context?.sequence,
           /** Add the organization and drop the invitation. */ (base) => withOrganization(base, org, invitationId),
           /** Whether the replica lists the organization and no longer the invitation. */ (replica) => listsOrganization(replica, org.organizationId) && !listsInvitation(replica, invitationId), true);
+        refreshList();
+      },
+    }),
+    decline: useMutation({
+      mutationFn: /** Turn the invitation down through REST. */ (invitationId: string) => declineInvitation(invitationId),
+      onMutate: start,
+      onSuccess: /** Keep the invitation gone until the replica agrees. */ (_none, invitationId, context) => {
+        remember<BillingOrganizations | undefined>(listKey(userId), `invitation:${invitationId}`, context?.sequence,
+          /** Drop the invitation. */ (base) => base && { ...base, invitations: base.invitations.filter(/** The invitations still open. */ (each) => each.invitationId !== invitationId) },
+          /** Whether the replica lists it. */ (replica) => listsInvitation(replica, invitationId), false);
         refreshList();
       },
     }),

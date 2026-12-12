@@ -331,6 +331,7 @@ an API key gets 403 (`deps.require_session`).
 | `POST /organizations/{id}/invitations` | an owner | Invites an email as `owner` or `member` |
 | `DELETE /organizations/{id}/invitations/{invitation_id}` | an owner | Withdraws an invitation |
 | `POST /organizations/invitations/{invitation_id}/accept` | the invited account | Joins |
+| `POST /organizations/invitations/{invitation_id}/decline` | the invited account | Deletes the invitation; nothing is joined |
 | `PUT /organizations/{id}/members/{user_id}` | an owner | Changes a role |
 | `DELETE /organizations/{id}/members/{user_id}` | an owner, or that member | Removes a member, or leaves |
 
@@ -343,9 +344,12 @@ A 409 with the reason refuses:
 - every membership change to a `personal` or `internal` organization;
 - an owner's change made by a plain member;
 - an email that is already invited or already a member;
-- an email with no account, unless the platform owner invites it (below);
 - a removal, a departure or a role change that would leave no owner who can sign in
   (`can_sign_in()`), except that an only member may leave.
+
+An invitation to an address with no name, @ or domain is a 422 (`OrganizationInvitationCreate`,
+by `EMAIL_SHAPE`, the rule a blog reviewer's address meets). Before STA-830 the 409 for an
+email with no account also refused such an address.
 
 **The last owner.** Each change to an organization first locks its `organizations`
 row (`FOR NO KEY UPDATE`), then reads the caller's role and the owners. When two
@@ -363,15 +367,13 @@ there. But a join deletes its invitation before it adds the member, so leaving l
 invitations (`FOR UPDATE`) before it reads who else is a member:
 
 - A join under way finishes first, and the owner is refused unless the newcomer is an owner.
-- A join that comes second finds no invitation. Accepting gets 404, and a first sign-in joins
-  nothing.
+- A join that comes second finds no invitation, and accepting gets 404.
 
 **Locks around a membership.** Joining or leaving a shared organization rewrites the
 account's `users` row, through the key trigger above, as the last step.
 
 - Accepting an invitation and creating an organization lock that row first
-  (`lock_joining_account`), as a first sign-in does. Two joins that took it last could
-  deadlock.
+  (`lock_joining_account`). Two joins that took it last could deadlock.
 - Removing a member takes the board-key lock (`lock_board_keys`) before it deletes the
   membership, as ending a benchmark share does. A board key written from the old membership is
   then committed in time to be dropped with the account's other keys.
@@ -392,7 +394,7 @@ accepted rows. Joining and withdrawing both delete the row, so only one of them 
 **An invitation expires 7 days after it is sent** (`ORGANIZATION_INVITATION_LIFETIME` in
 `services/identity.py`), which is how long WorkOS's own last. From then on:
 
-- Accepting it answers 404, and a first sign-in does not join by it.
+- Accepting or declining it answers 404.
 - Neither the person invited nor the organization's members see it, over REST or Zero.
 - An owner can invite that email again. `invite` deletes the expired row, which still holds
   the email's place in `uq_organization_invitations_email`, and adds a new one.
@@ -400,24 +402,33 @@ accepted rows. Joining and withdrawing both delete the row, so only one of them 
 Nothing deletes an expired row before then, and no timer runs. A page opened before the
 invitation expired shows it until the page is opened again; Accept there gets the 404.
 
-**Joining needs an email WorkOS has verified.** `email_verified` comes from WorkOS's
-user record, and anything but a literal `true` counts as unverified. The invitation is
-matched to the email in that same record.
+**Nobody joins until they click Accept** ([ADR-0014](../adrs/adr-0014-private-means-organization.md)
+decision 5, STA-830). A first sign-in joins nothing, whatever waits for its email.
 
-- A brand-new account joins during its first sign-in, which already makes that lookup,
-  when exactly one pending invitation waits for its email. With several it joins none, and
-  the person accepts one in Settings. If the lookup fails, or the person has meanwhile joined
-  another organization, sign-in still works and the invitation stays pending.
-- An existing account accepts the invitation, and the lookup runs then. Accepting
-  answers 403 when the email is unverified, 404 when the invitation is for another
-  email, and 503 when WorkOS is down or sign-in is not WorkOS (local `dev_header`).
-  It never changes a role the account already has. An invitation that has expired or is
-  not to the account's stored email is a 404 before WorkOS is asked, and the lookup holds
-  no database connection. One that expires during the lookup is a 404 after it.
+**Accepting and declining need an email WorkOS has verified.** `email_verified` comes from
+WorkOS's user record, read when the button is clicked, and anything but a literal `true`
+counts as unverified. The invitation is matched to the email in that same record. Both
+answer 403 when the email is unverified, 404 when the invitation is for another email, and
+503 when WorkOS is down or sign-in is not WorkOS (local `dev_header`). An invitation that
+has expired or is not to the account's stored email is a 404 before WorkOS is asked, and
+the lookup holds no database connection. One that expires during the lookup is a 404 after
+it.
 
-**Accounts stay invite-only** ([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)).
-When the platform owner invites an email with no account, to an organization they own,
-the route also sends the WorkOS invitation People sends, unless one is still open.
+- Accepting joins, and never changes a role the account already has.
+- Declining (`decline_invitation`) deletes the invitation and joins nothing. The organization
+  sees it gone, and an owner may invite that email again.
+
+The invitations an account sees are matched to its stored `users.email`, which holds only a
+verified email on new writes (STA-838). A row written before that keeps its email until the
+next verified token or WorkOS refresh, so the verified-email check on Accept and Decline is
+what joins or deletes.
+
+**Any owner may invite any email.** The answer is the same 201 whether or not the email
+has an account, so an invitation never reveals one. Accounts stay invite-only
+([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)): when the platform owner invites an
+email with no account, to an organization they own, the route also sends the WorkOS
+invitation People sends, unless one is still open. Any other owner's invitation to such an
+email is stored with no email sent, and waits there until that person has an account.
 Withdrawing the organization's invitation does not revoke that one; People does.
 
 ## Live reads (step 3, STA-65)
@@ -430,7 +441,7 @@ rows as the two REST reads above:
 | --- | --- | --- |
 | `billingOrganizations.usable` | any account | Their organizations, each with their own member row; `internal` for an admin or dev only |
 | `billingOrganizations.detail` | a member, but not of `internal` | One organization, its members by name, and its pending invitations with their email |
-| `billingOrganizations.received` | the invited account | The pending invitations sent to their stored email, each with its organization |
+| `billingOrganizations.received` | the invited account | The pending invitations sent to their stored email, each with its organization and its sender's name (`inviter`, from `invited_by`) |
 
 `internal` goes by the viewer's stored role. A demotion also changes their permission
 list, so an open tab asks for a new token and Zero runs its queries again
@@ -460,8 +471,8 @@ the viewer's role. An admin or dev may have no role in `internal`.
 | `internal` | The name and kind. No member read is made, because the list is a 404 for everyone |
 
 A create form sits above the cards unless the viewer is in a shared organization; it waits
-for the list to load, and shows if that read fails. An Invitations to you list with Accept
-appears when the viewer's stored email has any. The page offers only what the viewer's role
+for the list to load, and shows if that read fails. An Invitations to you list, with who sent each
+and Accept and Decline, appears when the viewer's stored email has any. The page offers only what the viewer's role
 permits, and the API still decides each change: a refusal (409, 403, 503) shows its
 `detail` in one red line, a message that several failed list reads and writes share shows once
 there, a card's own failed members read shows on that card, and typed text stays in place. A create or invite still running keeps its disabled button and its own result when its field is edited or another action runs, and on success its field empties only if it still holds the text that was sent. Names, member names and emails wrap inside their card. The in-app guide is `settings-billing-organizations`
@@ -480,17 +491,19 @@ Local `dev_header` sign-in has none, so there the list (organizations and invita
 `GET /organizations`, and each card's members still read Zero.
 
 **Writes** go to the `/organizations` routes. Each answer stays over the replica's rows
-until the replica shows it (create, accept, invite, withdraw, role change, remove or
+until the replica shows it (create, accept, decline, invite, withdraw, role change, remove or
 leave), then the page refreshes the read once. A removal counts as shown only when a replica
 row lacks the item, so while REST answers it stays gone until its one shot ends. When the shot
 ends first, REST rereads and the answer stays on screen until that read returns; the
 fallback then ends only when the replica shows the one value the write set (a role, or
 whether a member, invitation or organization is listed) or that value changes to another, so
 a change to anything else, a member's display name included, does not end it. An accepted
-invitation counts as shown only when the organization is listed and the invitation is gone.
+invitation counts as shown only when the organization is listed and the invitation is gone,
+and a declined one when the invitation is gone.
 
-Accepting needs an email WorkOS has verified, and local sign-in is `dev_header`, so a local
-run reaches only the 503 refusal from `/organizations/invitations/{id}/accept`.
+Accepting and declining need an email WorkOS has verified, and local sign-in is
+`dev_header`, so a local run reaches only their 503 refusal from
+`/organizations/invitations/{id}/accept` and `/decline`.
 
 ## Rollout boundary
 

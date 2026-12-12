@@ -80,9 +80,10 @@ an operator-level friend must not be able to spend them.
    `is_owner` (`deps.Owner`), and role changes (`PUT /admin/people/{user_id}/role`)
    require `deps.FreshOwner` (OIDC `auth_time` within `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS`,
    900 s default, else `403 reauthentication_required`).
-   Since 2026-12-07 (STA-65) an organization's owner may invite existing accounts to it;
-   only the platform owner may invite an email with no account
-   ([Billing organizations](../architectures/organizations.md)).
+   Since 2026-12-12 (STA-830) an organization's owner may invite any email to it, and the
+   answer never says whether the email has an account; only the platform owner's invitation
+   to an email with no account also has WorkOS send a sign-up. Nobody joins until they
+   accept ([Billing organizations](../architectures/organizations.md)).
    People in Settings sends, resends and revokes WorkOS invitations and moves
    accounts only between `contributor` and `dev`. Since 2026-10-07 People lists each
    account by its saved name ("Unnamed" when it has none), its WorkOS email ("no
