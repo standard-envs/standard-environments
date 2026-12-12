@@ -96,3 +96,17 @@
   status: pass
   method: "Read ADR-0004 against GcpBatchRunner.submit, _advance_to_grader, _submit_grading_only, _job_request and the VM payload construction. Checked separate standard phases, the existing in-place path, the retained CAS digest and the grader-only payload. Live provisioning and IAM were not checked."
   details: "STA-325 saves a per-job canary VM account in the Batch handle and uses it for the secret grant and both phase requests. The standard two-VM topology, in-place exception and grader-only regrade paths still apply."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T06:38:25.735136Z"
+  kind: reread
+  status: pass
+  method: "Read the per-job role, overwrite and retention decisions against job_identities.tf, main.tf, the named Batch writes and Google Cloud Storage object permissions. Checked the Terraform plan graph and mocked plans. Live IAM and the rest of each architecture note were not verified."
+  details: "The custom role waits for the IAM API. The role keeps create and delete for object replacement, with 90-day soft delete on the Batch bucket."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T06:38:25.735136Z"
+  kind: reread
+  status: pass
+  method: "Read the per-job role, overwrite and retention decisions against job_identities.tf, main.tf, the named Batch writes and Google Cloud Storage object permissions. Checked the Terraform plan graph and mocked plans. Live IAM and the rest of each architecture note were not verified."
+  details: "The custom role waits for the IAM API. The role keeps create and delete for object replacement, with 90-day soft delete on the Batch bucket."
