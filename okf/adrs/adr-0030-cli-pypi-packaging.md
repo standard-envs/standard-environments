@@ -287,6 +287,8 @@ environment before the first tagged release (D6).
 - `se trace` is listed on every install. Its commands load `_gateway_trace` only when run.
 - Every custom agent's source hash moved once more with STA-802, because `harbor/pin.py` is in
   every closure and gained `PinNotDeclared`. The closure's paths and its other files did not change.
+- STA-854 removes internal references from `harbor/pin.py` and `scrubber.py`; both are in
+  every custom agent source closure, so their hashes move once and the registry rebuilds stale rows.
 - A `--judge` selector or `--judge-env-file` on `se task validate` and `se push --trust` now
   works without `ge-core`, as it did in a monorepo checkout. Those flags launch
   `python -m ge_cli_core.harbor.supervisor` (STA-804). Before, they launched

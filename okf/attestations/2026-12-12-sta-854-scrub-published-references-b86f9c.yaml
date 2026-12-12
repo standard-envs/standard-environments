@@ -19,3 +19,38 @@
   status: pass
   method: "Read the effort and model routing passages against the model_shapes and model_providers diff; only source comments changed, and the remaining note bodies were not re-read."
   details: "Removed internal references from comments without changing routing or effort values."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-854"
+  at: "2026-12-12T23:55:42.219929Z"
+  kind: reread
+  status: pass
+  method: "Read the fork decision, scaffold layout and TOML example, and supervisor paragraph against the diff; removed citations change no described behavior. Other note sections were not re-read."
+  details: "Remove internal citations from published source and generated comments."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "codex/sta-854"
+  at: "2026-12-12T23:55:42.219929Z"
+  kind: reread
+  status: pass
+  method: "Read the fork decision, scaffold layout and TOML example, and supervisor paragraph against the diff; removed citations change no described behavior. Other note sections were not re-read."
+  details: "Remove internal citations from published source and generated comments."
+- note: "okf/schemas/task-toml.md"
+  by: "codex/sta-854"
+  at: "2026-12-12T23:55:42.219929Z"
+  kind: reread
+  status: pass
+  method: "Read the fork decision, scaffold layout and TOML example, and supervisor paragraph against the diff; removed citations change no described behavior. Other note sections were not re-read."
+  details: "Remove internal citations from published source and generated comments."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-854"
+  at: "2026-12-12T23:55:42.219929Z"
+  kind: reread
+  status: pass
+  method: "Read the fork decision, scaffold layout and TOML example, and supervisor paragraph against the diff; removed citations change no described behavior. Other note sections were not re-read."
+  details: "Remove internal citations from published source and generated comments."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-854"
+  at: "2026-12-12T23:55:50.549065Z"
+  kind: reread
+  status: pass
+  method: "Searched for task_layout, MAX_BUNDLE_BYTES and bundle limits; read the image-policy passage against task_layout, where only the bundle-limit comment changed. The rest of the note was not re-read."
+  details: "The task layout code and image policy are unchanged."
