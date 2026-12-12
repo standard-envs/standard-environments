@@ -53,15 +53,26 @@ old container is not a requested rollback.
 1. **Release-owned stored rows.** `harness_catalog` holds one row per catalog entry: the item, its list
    position, and a digest over both plus the reasons below. API startup does not write `harness_catalog`
    and arms no background retry (`retry_beside`). Instead, `infra/main-vm/ge-release.sh` runs one
-   non-gating step in the selected API image once `healthy_within` passes and before reporting `healthy`,
-   wrapping the publisher process in one in-container deadline using the existing `HEALTH_TIMEOUT` budget:
-   `compose run --rm --no-deps -T api timeout --foreground --signal=KILL "${HEALTH_TIMEOUT}s" python -m ge_api.services.harness_catalog`.
-   If `HEALTH_TIMEOUT` is zero or otherwise not a positive integer, the step skips with a warning rather
-   than launching `timeout 0s` (which would disable the deadline) or failing deployment. Using `SIGKILL`
-   around the whole Python process bounds lock waits, stalled queries, and stuck `to_thread` worker
-   threads under one budget (no arbitrary new duration, second cleanup budget, polling, detached writer,
-   or deployment gate); it bounds the publisher inside the container, not Docker container startup or a
-   Docker daemon stall. With Zero enabled, that command builds the catalog and, under
+   non-gating step once `healthy_within` passes and before reporting `healthy`, targeting the running
+   `api` container ID of the selected `control_plane` image (`docker ps -q` filtered by
+   `status=running`, `label=com.docker.compose.project=ge`, `label=com.docker.compose.service=api`,
+   `label=com.docker.compose.oneoff=False`, and `ancestor=<selected image>` — never bare `compose exec`
+   or a guessed slot, creating no extra container, adding no privilege, and using the existing runtime
+   user `65532:65532` and shared `/run/ge` tmpfs). If zero or multiple running containers match, it logs
+   a warning and skips without invoking a wrong image or failing deployment. If `HEALTH_TIMEOUT` is zero
+   or otherwise not a positive integer, the step skips with a warning rather than running unbounded.
+   Selection and `docker exec` share one host-side process-group deadline (`timeout --signal=KILL
+   "${HEALTH_TIMEOUT}s"` without `--foreground`, killing any Docker plugin or child holding stdout/stderr)
+   and pass one shared integer-second expiry (`date +%s` + `HEALTH_TIMEOUT`, 1-second granularity) into
+   the target container's `sh -c`: zero or negative remaining time exits `124` before Python launches (so
+   a late-starting exec cannot write), remaining seconds are capped at `HEALTH_TIMEOUT` against backward
+   clock steps, and `exec timeout --foreground --signal=KILL "${left}s" python -m
+   ge_api.services.harness_catalog` bounds lock waits, stalled queries, and stuck `to_thread` workers
+   under that same expiry (no arbitrary new duration, second cleanup budget, polling, detached writer, or
+   deploy gate). This host deadline bounds the publication step and cannot guarantee recovery of the
+   entire watcher from a globally dead Docker daemon. Because `docker exec` writes to the client rather
+   than Docker's `gcplogs` driver, its output reaches `ge-release.service` (systemd journal / stderr)
+   rather than `gcplogs`. With Zero enabled, the publisher builds the catalog and, under
    `LOCK TABLE harness_catalog IN EXCLUSIVE MODE`, upserts only rows whose digest moved and deletes
    entries no longer built, so an unchanged catalog writes nothing. It logs actual `entries`, `written`,
    and `removed` counts through `ge_core.process_logging.info_line`, keeping the line visible under the
