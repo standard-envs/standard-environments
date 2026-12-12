@@ -236,8 +236,10 @@ export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Reco
   return document;
 }
 
-/** The board statistics a status read counts for its viewer, which no stored part holds. */
-export const viewerStats = ({ regrades, judging, invented_claims }: BoardStatus) => ({ regrades, judging, invented_claims });
+/** The board statistics a status read counts for its viewer, which no stored part holds; a field the
+    read left out is left out here too, so it never blanks the board's own. */
+export const viewerStats = ({ regrades, judging, invented_claims }: BoardStatus) => ({
+  regrades, ...(judging === undefined ? {} : { judging }), ...(invented_claims === undefined ? {} : { invented_claims }) });
 
 /** A board and judge pairing assembled from their replicated parts, with the viewer's regrade
     counts from the status read, checked as the REST read is. */
