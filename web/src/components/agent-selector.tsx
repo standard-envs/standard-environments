@@ -608,6 +608,7 @@ export function AgentSelector({
   pickHarnessVersions = false,
   harnessVersionError,
   ownRoutesOnly = false,
+  onDemandReads = false,
   targetLocked = false,
   onLoadAgentModels: loadAgentModels,
   rows,
@@ -679,6 +680,8 @@ export function AgentSelector({
   /** A campaign launch or a plugin pick: the caller's own routes only, each with why it
    *  cannot be used; the platform key's routes are neither offered nor counted. */
   ownRoutesOnly?: boolean;
+  /** A plugin pick: only the selected keys are listed on open, and the model search waits for the viewer. */
+  onDemandReads?: boolean;
   /** A join: the card stays as its host seeded it, and only the route can change. */
   targetLocked?: boolean;
   /** Reads a picked agent in full at `version`, with the list of the sign-in it names; a
@@ -738,9 +741,13 @@ export function AgentSelector({
         }
       }
     }
-    const rest = Array.from(ids).filter((id) => !active.has(id)).sort();
+    // On demand, only a key a card names is listed; another is listed when its route is picked.
+    const named = new Set(targets.flatMap((target) => (target.credentialId ? [target.credentialId] : [])));
+    const rest = Array.from(ids)
+      .filter((id) => !active.has(id) && (!onDemandReads || named.has(id)))
+      .sort();
     return [...Array.from(active).sort(), ...rest].join(",");
-  }, [rows, targets]);
+  }, [rows, targets, onDemandReads]);
   // `listing` is absent for a rejected request (network, non-2xx, bad
   // payload): the id-only fallback stays and the request is retried (r3).
   const [listingRecords, setListingRecords] = useState<ReadonlyMap<string, ListingRecord>>(
@@ -1835,6 +1842,7 @@ export function AgentSelector({
                       source={pickerSource}
                       devUserId={devUserId}
                       credentialListings={credentialListings}
+                      searchOnDemand={onDemandReads}
                       notOffered={
                         ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
                         gatewayPickNotOffered(agent, target.providerModelId, target.gateway, target.credentialId)

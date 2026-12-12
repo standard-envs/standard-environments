@@ -1222,6 +1222,43 @@
       "children": []
     },
     {
+      "id": "settings-plugins-pick-your-own-lists",
+      "type": "paragraph",
+      "props": {},
+      "content": [
+        {
+          "type": "text",
+          "text": "The picker opens on the pick you saved and reads only what that pick needs. The models of the key it names are listed on open; another key's models are listed when you choose its route. The Model box shows the models already held, and searches the full OpenRouter catalog only when you type in it, tick ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Free only",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", or select ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Show more",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " (offered when the list held is the first page of a longer one). A route whose key cannot be used stays in the list, disabled with its reason, and a saved model the catalog no longer offers is named as no longer offered.",
+          "styles": {}
+        }
+      ],
+      "children": []
+    },
+    {
       "id": "settings-plugins-pick-your-own-p-2",
       "type": "paragraph",
       "props": {},

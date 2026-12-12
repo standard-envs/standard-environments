@@ -442,6 +442,7 @@ function PickSelector({
           endpoints={vault.resources.endpoints}
           maxTargets={1}
           ownRoutesOnly
+          onDemandReads
           onCredentialListingsChange={setListings}
           onLoadAgentModels={pick.agents.loadAgentModels}
         />

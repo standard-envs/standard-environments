@@ -347,6 +347,21 @@ model disables picking entirely. A failed "Show more" page keeps every
 already-loaded live item and offers a retry rather than falling back to the
 embedded page.
 
+Plugin picks read on demand (STA-866, 2026-12-12). The plugin settings picker passes
+`onDemandReads` to `AgentSelector`; the launchers do not, since a launch judges each own
+key by its live listing. With it the selector asks `GET /settings/credentials/{id}/models` only
+for a key a card names (`credentialId`), not for every own-key route of the harness: another
+key's models are read when the viewer picks its route (the row read naming it, then the
+listing of the key the card is then on). The combobox (`searchOnDemand`) opens on the embedded
+list and starts the live search at the first query, Free only change or Show more; while the
+embedded `modelCatalog` or `gatewayModels` is `truncated` it offers Show more before any
+search, and pressing it runs the first page (offset 0). `useDelistedTargetConfirmation` is
+unchanged: a saved pick past the embedded page still does its one `limit=1` lookup, and a
+confirmed-delisted model is still refused as "no longer offered". A stored plugin card holds
+an own-key route's `choices` only (`_own_key_route`, `include_models=False`), so the selected
+key's display names, prices and efforts still come from its listing until a card carries them.
+Not verified here: Zero-served cards in a live database (the checks used synthetic transport).
+
 A row picked from that search on a gateway route launches on the gateway even when
 it is past the embedded page (2026-10-07): `agentOffersGatewayModel` accepts a
 `gateway`-marked pick that a `truncated` page has no row for, and the server admits

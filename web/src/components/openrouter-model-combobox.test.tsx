@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -2430,5 +2430,107 @@ describe("source groups (principal, 2026-09-16)", () => {
     await waitFor(() => expect(within(screen.getByRole("listbox", { name: /model results/ })).getByText("OpenRouter · 2 of 420")).toBeInTheDocument());
     expect(within(screen.getByRole("listbox", { name: /model results/ })).getByText("Self-hosted · 1")).toBeInTheDocument();
     expect(screen.getByText(/showing 2 of 420/)).toBeInTheDocument();
+  });
+});
+
+describe("search on demand (STA-866)", () => {
+  /** One page of a live search answer. */
+  const page = (items: ReturnType<typeof model>[], total = items.length) => ({
+    items,
+    total,
+    limit: 20,
+    offset: 0,
+    providerTotal: total,
+  });
+  /** An embedded catalog that holds a page of a longer list. */
+  const truncated = () =>
+    agent({
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["acme/one"],
+        freshness: "fresh",
+        models: [model("acme/one")],
+        providerTotal: 300,
+        truncated: true,
+      },
+    });
+  /** Mounts the combobox with a fake search that answers `result`. */
+  function mount(result: ReturnType<typeof page>, onDemand: boolean, catalogAgent = agent()) {
+    vi.useFakeTimers();
+    const searchModels = vi.fn().mockResolvedValue(result);
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={catalogAgent}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        searchOnDemand={onDemand}
+        debounceMs={0}
+      />,
+    );
+    return searchModels;
+  }
+  const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+
+  it("sends no search on mount and shows the embedded list", async () => {
+    const searchModels = mount(page([]), true);
+    await settle();
+
+    expect(searchModels).not.toHaveBeenCalled();
+    expect(screen.getByRole("option", { name: /acme\/one/ })).toBeInTheDocument();
+    expect(screen.queryByText(/searching…/)).toBeNull();
+  });
+
+  it("searches once the viewer types", async () => {
+    const searchModels = mount(page([]), true);
+    await settle();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "aider model" }), { target: { value: "ling" } });
+    await settle();
+
+    expect(searchModels).toHaveBeenCalledTimes(1);
+    expect(searchModels).toHaveBeenCalledWith({ q: "ling", freeOnly: false, limit: 20, offset: 0 }, expect.anything());
+  });
+
+  it("searches once Free only is checked", async () => {
+    const searchModels = mount(page([]), true);
+    await settle();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Free only" }));
+    await settle();
+
+    expect(searchModels).toHaveBeenCalledTimes(1);
+    expect(searchModels).toHaveBeenCalledWith({ q: undefined, freeOnly: true, limit: 20, offset: 0 }, expect.anything());
+  });
+
+  it("offers Show more over a truncated catalog and runs the first page when pressed", async () => {
+    const searchModels = mount(page([model("acme/live")], 300), true, truncated());
+    await settle();
+    expect(searchModels).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await settle();
+
+    expect(searchModels).toHaveBeenCalledTimes(1);
+    expect(searchModels).toHaveBeenCalledWith({ q: undefined, freeOnly: false, limit: 20, offset: 0 }, expect.anything());
+    expect(screen.getByRole("option", { name: /acme\/live/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
+  });
+
+  it("offers no Show more over a whole catalog", async () => {
+    mount(page([]), true);
+    await settle();
+
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("still searches on mount when not asked to wait", async () => {
+    const searchModels = mount(page([]), false);
+    await settle();
+
+    expect(searchModels).toHaveBeenCalledTimes(1);
+    expect(searchModels).toHaveBeenCalledWith({ q: undefined, freeOnly: false, limit: 20, offset: 0 }, expect.anything());
   });
 });

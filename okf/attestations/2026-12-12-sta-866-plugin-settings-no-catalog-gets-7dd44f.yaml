@@ -1,0 +1,20 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-866-plugin-settings-no-catalog-gets"
+  at: "2026-12-12T23:57:28.199061Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added 'Plugin picks read on demand' paragraph against the diffs of agent-selector.tsx, openrouter-model-combobox.tsx and plugins.tsx, credential-switch.ts line 283 (pickByokRoute) and a real run on the branch (1 credential GET on open, 1 on route switch, Show more at offset 0 then 20, one limit=1 delisting lookup). Not re-read: the rest of the note; Zero not checked."
+  details: "Added the STA-866 paragraph on plugin picks reading on demand."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-866-plugin-settings-no-catalog-gets"
+  at: "2026-12-12T23:57:32.951900Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added sentence against settings-plugins.json block settings-plugins-pick-your-own-lists (id present at line 1225). Not re-read: the rest of the note."
+  details: "Added the sentence naming the STA-866 Pick your own paragraph."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-866-plugin-settings-no-catalog-gets"
+  at: "2026-12-12T23:57:35.961889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because plugins.tsx (listed at line 135) changed. Searched the note for picker, credentials models, openrouter models, catalog, plugin settings and model list: hits are the evidence and group pickers and the harness catalog, none about the plugin settings model picker. Not read: the rest of its 1623 lines."
