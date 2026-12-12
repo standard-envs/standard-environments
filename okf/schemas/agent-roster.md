@@ -254,8 +254,10 @@ the full row adds one `byo_api_key` route per such key whose catalog is fresh or
 read did not list (#1784). Both need
 `cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
 natively is left to its credential path. With the flag those are the row's only own-key routes:
-a trial's gateway proof adds none, so a harness a plugin runs on a sign-in only (`grok-build`,
-no gateway channel) lists no key route a save would refuse. The flag also drops the
+a trial's gateway proof adds none. A CLI API proxy gets its own `byo_api_key`
+route with the saved model list even beside the same provider's native credential.
+Grok and Antigravity accept the proxy route while retaining their sign-in path.
+The flag also drops the
 platform-funded route and catalog and the self-hosted catalog, whatever the caller's funding: a
 plugin pick with no credential of the caller's own is never saved (`routeRefusal` on the page,
 `check_pick_credential` on the API). A harness with a gateway channel, no native credential path and no such key stays

@@ -119,6 +119,9 @@ class UserCredential(Base):
     #: words, because the fingerprint hint alone does not distinguish two keys
     #: from the same provider in any way a human recognises.
     label: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    proxy_url: Mapped[str | None] = mapped_column(sa.Text)
+    proxy_models: Mapped[list[str] | None] = mapped_column(JSONB)
+    proxy_listed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     #: **A reference, not a secret.** Resolved through `SecretStore`; the local
     #: adapter's form is `file:<32 hex>` and the cloud adapter's is a Secret
     #: Manager resource name. Nothing here is usable as a credential.

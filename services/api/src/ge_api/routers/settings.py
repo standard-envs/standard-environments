@@ -110,6 +110,7 @@ from ge_api.services.api_keys import (
     list_own_keys_with_gateway_access,
     revoke_own_key,
 )
+from ge_api.services.api_proxy import discover_proxy
 from ge_api.services.credential_usage import (
     CredentialUsageReport,
     check_credential_usage,
@@ -131,6 +132,7 @@ from ge_api.services.credentials import (
     credential_health,
     list_credentials,
     read_credential,
+    read_current_secret,
     register_credential,
     reject_duplicate_credential,
     rename_credential,
@@ -233,10 +235,15 @@ async def _validate_registration_material(
     kind: CredentialKind,
     secret: str,
     store: SecretStore,
+    proxy_url: str | None = None,
 ) -> ModelCatalog | None:
     """One validation per user at a time, four per process; no verdict is kept."""
     tenant_slot = _VALIDATION_TENANT_SLOTS.setdefault(user_id, asyncio.Semaphore(1))
     async with tenant_slot, _VALIDATION_PROCESS_SLOTS:
+        if kind is CredentialKind.API_PROXY:
+            if not proxy_url:
+                raise CredentialShapeRejected("Missing API proxy URL")
+            return await discover_proxy(provider, proxy_url, secret)
         return await validate_credential_material(provider, kind, secret, store)
 
 
@@ -305,6 +312,7 @@ def _read(
         credential_id=credential.credential_id,
         provider=credential.provider,
         kind=credential.kind,
+        proxy_url=credential.proxy_url,
         label=credential.label,
         fingerprint=credential.fingerprint,
         hint=credential.hint,
@@ -323,7 +331,8 @@ def _read(
             else None
         ),
         gateway_env=_gateway_env(credential, gateway_base_url),
-        lists_models=bool(listing_groups(credential.provider, credential.kind)),
+        lists_models=credential.kind is CredentialKind.API_PROXY
+        or bool(listing_groups(credential.provider, credential.kind)),
         admin_credential_id=credential.admin_credential_id,
         stated_balance=credential.stated_balance,
         stated_balance_on=credential.stated_balance_on,
@@ -375,12 +384,14 @@ def _usage(report: CredentialUsageReport) -> CredentialUsageRead:
     )
 
 
-def _refuse_disabled_byok(provider: CredentialProvider, services: Services) -> None:
+def _refuse_disabled_byok(
+    provider: CredentialProvider, services: Services, kind: CredentialKind
+) -> None:
     """409 for new custody of a gateway-only key while user-funded routing is off."""
     if (
         provider in gateway_only_credential_providers()
-        and not services.settings.cheaperinference_byok_enabled
-    ):
+        or kind is CredentialKind.API_PROXY
+    ) and not services.settings.cheaperinference_byok_enabled:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -509,7 +520,7 @@ async def create_user_credential(
     and a contributor told "invalid credential" would reasonably retype the
     same thing.
     """
-    _refuse_disabled_byok(body.provider, services)
+    _refuse_disabled_byok(body.provider, services, body.kind)
     with _material_refusals():
         # The local artifact-safety rule precedes provider I/O. Besides keeping
         # the documented 422 stable, invalid material never leaves this process.
@@ -529,6 +540,7 @@ async def create_user_credential(
             user_id=principal.user_id,
             provider=body.provider,
             kind=body.kind,
+            proxy_url=body.proxy_url,
             secret=body.secret,
             store=services.secrets,
         )
@@ -656,6 +668,7 @@ async def get_credential_models(
     summary="List again each model list one of your own sign-ins belongs to",
 )
 async def refresh_credential_models(
+    services: CoreServices,
     principal: CurrentUser,
     session: DbSession,
     credential_id: UUID,
@@ -676,6 +689,36 @@ async def refresh_credential_models(
                 "does not imply access to it"
             ),
         ) from exc
+    if credential.kind is CredentialKind.API_PROXY and credential.revoked_at is None:
+        with _material_refusals():
+            ref, secret = await read_current_secret(
+                session, services.secrets, credential
+            )
+            url = credential.proxy_url or ""
+            provider = credential.provider
+            await session.commit()
+            listing = await _validate_registration_material(
+                user_id=principal.user_id,
+                provider=provider,
+                kind=CredentialKind.API_PROXY,
+                proxy_url=url,
+                secret=secret,
+                store=services.secrets,
+            )
+            assert listing is not None
+            await session.refresh(credential, with_for_update=True)
+            if (
+                credential.revoked_at
+                or credential.secret_ref != ref
+                or credential.proxy_url != url
+            ):
+                raise HTTPException(409, "The API proxy changed while listing models")
+            credential.proxy_models = [
+                model.provider_model_id for model in listing.models
+            ]
+            credential.proxy_listed_at = listing.observed_at
+            await session.flush()
+            return CredentialModelsRefreshRead(requested=[])
     # Review (2026-11-19), shown invalid: refreshes queue on the row lock, held for one
     # read, a database_now and a flush with no provider or VM call, until this request
     # commits. Bounding waiters is a cap with no incident (Code rule 12); skip_locked
@@ -731,6 +774,14 @@ async def update_user_credential(
                 "not imply access to it"
             ),
         ) from exc
+    if body.proxy_url is not None and credential.kind is not CredentialKind.API_PROXY:
+        raise HTTPException(422, "Only an API proxy takes a URL")
+    if (
+        credential.kind is CredentialKind.API_PROXY
+        and body.secret is not None
+        and not body.proxy_url
+    ):
+        raise HTTPException(422, "Supply the proxy URL with the new key")
     replaced: str | None = None
     if body.secret is not None:
         # Only a new secret is refused on a revoked row; renaming one stays allowed,
@@ -744,8 +795,10 @@ async def update_user_credential(
         # The stored secret again changes nothing; skip the replacement-only checks.
         # Unlocked on purpose: an edit landing after this read is the same outcome as
         # that edit running second, and a real replacement re-checks under its locks.
-        if fingerprint(body.secret, salt=salt) != credential.fingerprint:
-            _refuse_disabled_byok(credential.provider, services)
+        if fingerprint(body.secret, salt=salt) != credential.fingerprint or (
+            body.proxy_url and body.proxy_url != credential.proxy_url
+        ):
+            _refuse_disabled_byok(credential.provider, services, credential.kind)
             with _material_refusals():
                 require_credential_shape(body.secret)
                 await reject_duplicate_credential(
@@ -762,6 +815,7 @@ async def update_user_credential(
                     user_id=principal.user_id,
                     provider=credential.provider,
                     kind=credential.kind,
+                    proxy_url=body.proxy_url,
                     secret=body.secret,
                     store=services.secrets,
                 )

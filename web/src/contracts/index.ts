@@ -83,7 +83,7 @@ export type CredentialProvider = KnownCredentialProvider | (string & {});
 /** OAuth is the primary path, not the fallback (R24) — it is materially
  *  cheaper than API billing for Gemini, Claude, and Codex. R27 has users
  *  supplying both, so this is per-credential rather than per-user. */
-export type CredentialKind = "oauth_subscription" | "api_key" | "admin_key";
+export type CredentialKind = "oauth_subscription" | "api_key" | "api_proxy" | "admin_key";
 
 /** One server-authored credential path offered by this deployment. */
 export interface CredentialOption {
@@ -138,6 +138,7 @@ export interface Credential {
   readonly id: string;
   readonly provider: CredentialProvider;
   readonly kind: CredentialKind;
+  readonly proxyUrl?: string;
   /** The user's own name for it. Two keys from one provider are otherwise
    *  indistinguishable in a list. */
   readonly label: string;
@@ -221,6 +222,7 @@ export interface CredentialUsage {
 export interface CredentialDraft {
   readonly provider: CredentialProvider;
   readonly kind: CredentialKind;
+  readonly proxyUrl?: string;
   /** Left out, the server names it after the provider. */
   readonly label?: string;
   readonly secret: string;
@@ -233,6 +235,7 @@ export interface CredentialDraft {
 /** What the edit form sends. A field left out is kept; a `secret` replaces
  *  the stored one in place, and provider and kind never change. */
 export interface CredentialPatch {
+  readonly proxyUrl?: string;
   readonly label?: string;
   readonly secret?: string;
   /** A new admin key for an API key; `null` removes the assignment. */

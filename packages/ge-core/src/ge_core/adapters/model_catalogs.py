@@ -579,7 +579,7 @@ def build_model_catalog_service(
 
 
 def _needs_price(model: CatalogModel) -> bool:
-    """Whether admission would refuse this model's price: none, or no longer fresh."""
+    """Whether an OpenRouter quote could improve this model’s price estimate."""
     return model.price is None or not cheaperinference_price_is_fresh(
         model.price.observed_at
     )

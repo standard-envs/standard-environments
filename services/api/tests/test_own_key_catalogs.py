@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID
 
+import pytest
+
 from ge_api.services.jobs import admit_own_key_price
 from ge_api.services.model_catalogs import (
     StoredAccountCatalogs,
@@ -232,3 +234,41 @@ async def test_old_openrouter_stored_prices_leave_model_selectable_on_both_reads
     assert listing.models == (model,) and listing.models[0].available
     assert await credential_models_catalog(session, service, key) == listing
     gateway.list_models.assert_not_awaited()
+
+
+@pytest.mark.parametrize("priced", [False, True])
+async def test_account_admission_needs_no_current_price(priced: bool) -> None:
+    """Price age cannot refuse a model the account still lists."""
+    key = _key(LISTED, default=True)
+    key.provider = CredentialProvider.OPENROUTER
+    old = datetime.now(UTC) - timedelta(days=10)
+    rate = ModelPrice(Decimal("0.000001"), Decimal("0.000002"), old) if priced else None
+    listing = ModelCatalog(
+        provider=key.provider,
+        credential_id=key.credential_id,
+        endpoint="https://openrouter.ai/api/v1",
+        freshness=CatalogFreshness.FRESH,
+        observed_at=datetime.now(UTC),
+        fresh_until=None,
+        stale_until=None,
+        models=(
+            CatalogModel(
+                "vendor/model", "openrouter/vendor/model", "Model", price=rate
+            ),
+        ),
+    )
+    service = SimpleNamespace(own_key_catalog=AsyncMock(return_value=listing))
+    quote = await admit_own_key_price(
+        AsyncMock(),
+        service,
+        MODEL_PROVIDERS["openrouter"],
+        key,
+        model_id="vendor/model",
+    )
+    if priced:
+        assert quote.catalog_observed_at == old
+        assert quote.input_cost_per_token == 1e-6
+    else:
+        assert (
+            quote.input_cost_per_token is None and quote.output_cost_per_token is None
+        )

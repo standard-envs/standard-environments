@@ -1,0 +1,49 @@
+---
+type: adr
+title: "ADR-0040: Run CLIs through a user’s public API proxy"
+description: "Each provider login binds its proxy URL and client key. The platform gateway issues a scoped key to each run."
+resource: "services/api/src/ge_api/services/api_proxy.py"
+tags: [adr, credentials, gateway, plugins]
+timestamp: "2026-12-12"
+status: stable
+sources:
+  - "services/api/src/ge_api/services/api_proxy.py"
+  - "services/api/src/ge_api/services/jobs.py"
+  - "services/api/src/ge_api/services/plugin_runs.py"
+  - "services/worker/src/ge_worker/plugin_runs.py"
+  - "services/api/migrations/versions/20261212_api_proxy.py"
+related:
+  - "okf/architectures/platform-gateway.md"
+  - "okf/architectures/run-submission.md"
+  - "okf/architectures/run-analysis-plugin.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-852"
+---
+
+# Run CLIs through a user’s public API proxy
+
+## Decision
+
+A person who already manages CLI logins behind a proxy can register one API
+proxy credential per provider in Settings. The user controls the public HTTPS
+base URL and the proxy client key. OAuth subscriptions and direct keys keep
+their existing credential types.
+
+The vault stores the secret separately. Saving, replacing and refreshing a
+credential discover the available model IDs at the proxy’s `/v1/models`.
+Each credential has its own listing. The provider registry selects the family
+and the upstream protocol. Claude uses Messages. The other families use the
+OpenAI-compatible surface. No private connector is involved.
+
+## Consequences
+
+A trial or plugin role selects a specific credential and model. GE registers
+that pair on the existing gateway. The sandbox receives the gateway address
+and a scoped key, limiting access even if the proxy key serves many providers.
+External plugin orders cannot issue that key. The existing trial requirement
+for a verified harness transport still applies.
+
+Model prices describe usage. The compute ledger is independent of those
+estimates. BYOK runs can proceed with expired or absent model rates. Keep
+reported cost and token counts, and use existing catalog estimates when
+available. An absent rate is distinct from a published zero rate.

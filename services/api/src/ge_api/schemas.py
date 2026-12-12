@@ -82,6 +82,7 @@ from ge_cli_core.models.job_env import (
 )
 from ge_cli_core.models.model_providers import (
     CODEX_MODEL_EFFORTS,
+    PROXY_PROVIDERS,
     admits_own_key_judge,
     gateway_only_credential_providers,
 )
@@ -127,7 +128,12 @@ from ge_core.models.review import (
 )
 from ge_core.models.sampling import SamplingValues, validate_sampling
 from ge_core.models.saved_key_routes import SAVED_KEY_NAME_PATTERN
-from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+from ge_core.models.self_hosted import (
+    EndpointAccess,
+    EndpointStatus,
+    ServerKind,
+    validate_public_base_url,
+)
 from ge_core.models.task import (
     GateCredentialPolicy,
     GateError,
@@ -4050,6 +4056,16 @@ class StudioLoadStatus(BaseModel):
 # --------------------------------------------------------------------------
 
 
+def proxy_origin(value: str) -> str:
+    """Accept the base address or its OpenAI-compatible /v1 root."""
+    from urllib.parse import urlsplit
+
+    url = validate_public_base_url(value).removesuffix("/v1")
+    if urlsplit(url).port == 0 or any(ch.isspace() for ch in url):
+        raise ValueError("Invalid API proxy URL")
+    return url
+
+
 class UserCredentialCreate(BaseModel):
     """Register one provider credential.
 
@@ -4081,6 +4097,7 @@ class UserCredentialCreate(BaseModel):
     #: `ge_cli_core.scrubber` for why that is an artifact-integrity rule rather
     #: than a password-strength one.
     secret: CredentialSecret
+    proxy_url: str | None = None
     #: When the provider says it stops working, if known (a sign-in's own expiry wins).
     #: Stored, surfaced, and enforced at run time; refresh is unspecified and not built.
     expires_at: datetime | None = None
@@ -4099,6 +4116,14 @@ class UserCredentialCreate(BaseModel):
 
     @model_validator(mode="after")
     def api_key_only_providers(self) -> UserCredentialCreate:
+        """Bind proxy credentials to supported providers and public destinations."""
+        if self.kind is CredentialKind.API_PROXY:
+            if self.provider not in PROXY_PROVIDERS or not self.proxy_url:
+                raise ValueError("An API proxy needs a supported provider and URL")
+            self.proxy_url = proxy_origin(self.proxy_url)
+            return self
+        if self.proxy_url is not None:
+            raise ValueError("Only an API proxy takes a proxy URL")
         if (
             self.provider
             in {CredentialProvider.OPENROUTER, *gateway_only_credential_providers()}
@@ -4132,6 +4157,7 @@ class UserCredentialRead(ORMModel):
     credential_id: UUID
     provider: CredentialProvider
     kind: CredentialKind
+    proxy_url: str | None = None
     label: str
     #: Salted digest. Identity, not material.
     fingerprint: str
@@ -4218,6 +4244,7 @@ class UserCredentialUpdate(BaseModel):
         | SkipJsonSchema[None]
     ) = None
     secret: CredentialSecret | SkipJsonSchema[None] = None
+    proxy_url: str | None = None
     #: An admin key to read this API key's spend through; null removes it.
     admin_credential_id: UUID | None = None
     #: An admin key's entered balance and its day, sent together; both null clear it.
@@ -4226,6 +4253,11 @@ class UserCredentialUpdate(BaseModel):
 
     @model_validator(mode="after")
     def some_field_was_set(self) -> UserCredentialUpdate:
+        """Require a replacement key when changing where it is sent."""
+        if "proxy_url" in self.model_fields_set:
+            if not self.proxy_url or not self.secret:
+                raise ValueError("Supply the proxy URL and key together")
+            self.proxy_url = proxy_origin(self.proxy_url)
         if not self.model_fields_set:
             raise ValueError("nothing to change")
         balance = {"stated_balance", "stated_balance_on"} & self.model_fields_set

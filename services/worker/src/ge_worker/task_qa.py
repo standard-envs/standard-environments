@@ -37,6 +37,7 @@ from ge_api.services.task_qa import (
     runtime_allowed,
 )
 from ge_api.services.task_qa_expiry import mark_expiring_sessions
+from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.models.credential import CredentialKind, agent_secret
 from ge_core.pinned_clis import pinned_cli
@@ -188,7 +189,7 @@ class TaskQaActivities:
                 (row.session_id, DEFAULT_ROLE),
                 with_for_update=True,
             )
-            if kind is CredentialKind.API_KEY and route is None:
+            if kind in GATEWAY_KINDS and route is None:
                 raise ValueError(NO_ROUTE)
             # Each generation gets its own key; minting it revokes the previous one.
             # Review (PR 1614), edge case: a commit failing after the mint leaves the

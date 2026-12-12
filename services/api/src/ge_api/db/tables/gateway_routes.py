@@ -261,8 +261,8 @@ class GatewayLoginModel(Base):
     api_base: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The key version the entry holds; a rotated key makes the row stale.
     credential_secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    input_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
-    output_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    input_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
+    output_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
     cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     #: One request fee, in USD, last sent on this entry. Null is an unrecorded
@@ -411,8 +411,8 @@ class PluginRunGatewayRoute(Base):
     )
     upstream_model: Mapped[str] = mapped_column(sa.Text, nullable=False)
     deployment_alias: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    input_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
-    output_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    input_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
+    output_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
     cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     request_cost: Mapped[float | None] = mapped_column(sa.Float)

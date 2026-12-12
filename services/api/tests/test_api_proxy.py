@@ -1,0 +1,236 @@
+"""CLI proxy contracts across settings, catalogs and user-funded execution."""
+
+import json
+import tomllib
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+from pydantic import SecretStr, ValidationError
+
+from ge_api.schemas import UserCredentialCreate
+from ge_api.services import api_proxy, jobs, plugin_runs
+from ge_api.services.credential_vault_options import build_credential_options
+from ge_api.services.credentials import register_credential
+from ge_api.services.gateway_login_models import _login_registration
+from ge_core.adapters.self_hosted_probe import HttpResponse
+from ge_core.harbor.provider_support import (
+    PINNED_HARNESS_PROVIDER_SUPPORT,
+    gateway_channel_for,
+)
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+    CredentialShapeRejected,
+    usable_kinds_for,
+)
+from ge_core.pinned_clis import pinned_cli
+from ge_core.plugin_exec import gateway_env, gateway_file_texts
+from ge_core.ports.gateway_route import GatewayRoutePlan
+
+
+def test_proxy_credentials_are_offered_only_for_enabled_rex_providers():
+    """The vault and launch health must agree on every offered pair."""
+    options = build_credential_options(cheaperinference_byok_enabled=True)
+    providers = {o.provider.value for o in options if "api_proxy" in o.kinds}
+    assert providers == {"anthropic", "openai", "xai", "antigravity", "deepseek"}
+    for name in providers:
+        assert "api_proxy" in usable_kinds_for(CredentialProvider(name))
+    assert all(
+        "api_proxy" not in o.kinds
+        for o in build_credential_options(cheaperinference_byok_enabled=False)
+    )
+
+
+def test_proxy_shape():
+    """A URL only belongs to a proxy credential."""
+    data = dict(provider="openai", kind="api_proxy", secret="a-proxy-key")
+    created = UserCredentialCreate.model_validate(
+        dict(data, proxy_url="https://example.org:8317/cli/v1/")
+    )
+    assert created.proxy_url == "https://example.org:8317/cli"
+    for url in [
+        None,
+        "http://example.org",
+        "https://127.0.0.1",
+        "https://user@example.org",
+        "https://example.org?q=secret",
+    ]:
+        with pytest.raises(ValidationError):
+            UserCredentialCreate.model_validate(dict(data, proxy_url=url))
+    with pytest.raises(ValidationError):
+        UserCredentialCreate.model_validate(
+            dict(data, kind="api_key", proxy_url=created.proxy_url)
+        )
+
+
+EXAMPLES = [
+    ("openai", "codex", "gpt-5.4"),
+    ("anthropic", "claude-code", "claude-opus-4-6"),
+    ("antigravity", "antigravity-cli", "gemini-3-pro"),
+    ("xai", "grok-build", "grok-4"),
+    ("deepseek", "codex", "deepseek-v4-pro"),
+]
+URL = "https://proxy.example.com/cli"
+
+
+@pytest.mark.parametrize(("provider", "cli", "model"), EXAMPLES)
+async def test_proxy_listing_to_scoped_route(monkeypatch, provider, cli, model):
+    """A shared upstream advertises many families. Each login gets its own subset."""
+    monkeypatch.setattr(
+        api_proxy.SystemResolver, "resolve", AsyncMock(return_value=["1.1.1.1"])
+    )
+    body = json.dumps({"data": [{"id": name} for _, _, name in EXAMPLES]}).encode()
+    request = AsyncMock(return_value=HttpResponse(200, body))
+    monkeypatch.setattr(api_proxy.HttpxEndpointTransport, "request", request)
+    provider = CredentialProvider(provider)
+    listed = await api_proxy.discover_proxy(provider, URL, "proxy-secret")
+    request.assert_awaited_once_with(
+        "GET",
+        URL + "/v1/models",
+        headers={"Authorization": "Bearer proxy-secret", "Accept": "application/json"},
+        resolved_ip="1.1.1.1",
+        server_hostname="proxy.example.com",
+    )
+    assert [m.provider_model_id for m in listed.models] == [model]
+    session = AsyncMock()
+    session.add = MagicMock()
+    session.scalar.return_value = None
+    store = AsyncMock()
+    store.put.return_value = "vault/proxy"
+    credential = await register_credential(
+        session,
+        store,
+        user_id="owner",
+        provider=provider,
+        kind=CredentialKind.API_PROXY,
+        label="proxy",
+        secret="proxy-secret",
+        salt="test",
+        listed=listed,
+    )
+    credential.credential_id = uuid4()
+    assert credential.proxy_url == URL
+    assert credential.proxy_models == [model]
+    services = SimpleNamespace(
+        gateway_route_lifecycle=SimpleNamespace(
+            gateway_id="test", secret_ref=lambda rid: f"vault/route/{rid}"
+        ),
+        settings=SimpleNamespace(cheaperinference_byok_enabled=True),
+    )
+    plugin_runs.check_pick_credential(cli, credential)
+    name = listed.models[0].harbor_model_name
+    session.get.return_value = credential
+    registry = MagicMock()
+    harness = "pi" if provider is CredentialProvider.DEEPSEEK else cli
+    channel = gateway_channel_for(harness)
+    registry.platform_litellm_plan.return_value = GatewayRoutePlan(
+        name,
+        channel.harbor_model(name),
+        PINNED_HARNESS_PROVIDER_SUPPORT[harness].gateway_protocol,
+        channel,
+    )
+    intent = await jobs._litellm_byok_intent(
+        session,
+        services.gateway_route_lifecycle,
+        registry,
+        AsyncMock(),
+        job_id=uuid4(),
+        submitted_by="owner",
+        credential_id=credential.credential_id,
+        targets=[],
+        agents=[harness],
+        models=[name],
+        self_hosted={},
+        judge_selector=None,
+        judge_credential_id=None,
+    )
+    wire_provider = (
+        "anthropic" if provider is CredentialProvider.ANTHROPIC else "openai"
+    )
+    base = URL if wire_provider == "anthropic" else URL + "/v1"
+    assert intent.upstream_model == wire_provider + "/" + model
+    assert intent.credential_secret_ref == "vault/proxy"
+    assert intent.input_cost_per_token is None
+    assert intent.plan.delivery() == channel
+    pick = plugin_runs.picked_model(name, None, credential)
+    assert pick.cli_model == model
+    await jobs.validate_models_for_selected_credential(
+        session,
+        models=[pick.name],
+        selected={CredentialRole.AGENT: credential},
+        catalogs=[],
+        agents=[cli],
+    )
+    route = await plugin_runs.freeze_gateway_route(
+        session,
+        services,
+        AsyncMock(),
+        credential,
+        run_id=uuid4(),
+        cli=cli,
+        cli_model=model,
+    )
+    assert route.upstream_model == wire_provider + "/" + model
+    assert route.credential_id == credential.credential_id
+    assert route.input_cost_per_token is None and route.output_cost_per_token is None
+    assert route.secret_ref.startswith("vault/route/")
+    assert route.credential_secret_ref == "vault/proxy"
+    entry = _login_registration(route, api_base=base, api_key=SecretStr("proxy-secret"))
+    assert entry.api_base == base
+    assert entry.input_cost_per_token is None and entry.output_cost_per_token is None
+    assert "proxy-secret" not in repr(entry)
+    assert await api_proxy.gateway_base(credential, route.catalog_endpoint) == base
+    with pytest.raises(CredentialShapeRejected, match="changed"):
+        await api_proxy.gateway_base(credential, "https://elsewhere.example/v1/models")
+    with pytest.raises(jobs.JobSubmissionRefused, match="unavailable"):
+        await plugin_runs.freeze_gateway_route(
+            session,
+            services,
+            AsyncMock(),
+            credential,
+            run_id=uuid4(),
+            cli=cli,
+            cli_model="missing",
+        )
+
+
+async def test_proxy_rejects_private_answers_and_auth_failures(monkeypatch):
+    """Never send to mixed DNS answers or return untrusted error text."""
+    resolver = AsyncMock(return_value=["1.1.1.1", "10.0.0.1"])
+    monkeypatch.setattr(api_proxy.SystemResolver, "resolve", resolver)
+    request = AsyncMock(return_value=HttpResponse(401, b"proxy-secret"))
+    monkeypatch.setattr(api_proxy.HttpxEndpointTransport, "request", request)
+    with pytest.raises(CredentialShapeRejected, match="public"):
+        await api_proxy.discover_proxy(CredentialProvider.OPENAI, URL, "proxy-secret")
+    with pytest.raises(CredentialShapeRejected, match="out of"):
+        await api_proxy.discover_proxy(
+            CredentialProvider.OPENAI, URL + "/proxy-secret", "proxy-secret"
+        )
+    request.assert_not_awaited()
+    resolver.return_value = ["1.1.1.1"]
+    with pytest.raises(CredentialShapeRejected, match="rejected") as exc:
+        await api_proxy.discover_proxy(CredentialProvider.OPENAI, URL, "proxy-secret")
+    assert "proxy-secret" not in str(exc.value)
+
+
+def test_gateway_delivery_for_grok_and_agy():
+    """The two formerly sign-in-only CLIs use the GE URL and the scoped key variable."""
+    base = "https://ge.example"
+    agy = pinned_cli("antigravity-cli").run
+    assert agy.api_key_env == "AGY_LLM_GATEWAY_API_KEY"
+    assert gateway_env(agy, base_url=base, model="gemini-3-pro") == {
+        "AGY_LLM_GATEWAY_URL": base + "/v1",
+        "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai",
+        "AGY_LLM_GATEWAY_MODELS": "gemini-3-pro",
+    }
+    grok = pinned_cli("grok-build").run
+    files = gateway_file_texts(grok, base_url=base, model="grok-4")
+    assert tomllib.loads(files[".grok/config.toml"])["model"]["grok-4"] == {
+        "base_url": base + "/v1",
+        "model": "grok-4",
+        "env_key": "OPENAI_API_KEY",
+        "api_backend": "chat_completions",
+    }

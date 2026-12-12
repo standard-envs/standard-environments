@@ -869,6 +869,27 @@ describe("adding a credential", () => {
     });
   });
 
+  it("adds a provider-specific API proxy with a masked client key", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn(async () => {});
+    renderVault([], {}, { "credentials.add": add }, [
+      { provider: "openai", label: "OpenAI", kinds: ["api_key", "api_proxy"], delivery: "multiple" },
+    ]);
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+    await user.selectOptions(screen.getByLabelText("kind"), "api_proxy");
+    const key = screen.getByLabelText("Proxy API key");
+    expect(key).toHaveAttribute("type", "password");
+    await user.type(screen.getByLabelText("Proxy URL"), "https://proxy.example.com/cli");
+    await user.type(key, "proxy-client-key");
+    await user.click(screen.getByRole("button", { name: /Store credential/ }));
+    expect(add).toHaveBeenCalledWith({
+      provider: "openai",
+      kind: "api_proxy",
+      proxyUrl: "https://proxy.example.com/cli",
+      secret: "proxy-client-key",
+    });
+  });
+
   it("refuses a name that could not be part of a gateway URL", async () => {
     const user = userEvent.setup();
     const add = vi.fn(async () => {});

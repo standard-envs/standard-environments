@@ -171,6 +171,7 @@ export const PROVIDER_DESCRIPTORS: Record<
 export const KIND_LABEL: Record<CredentialKind, string> = {
   oauth_subscription: "OAuth subscription",
   api_key: "API key",
+  api_proxy: "API proxy",
   admin_key: "Admin key",
 };
 
@@ -210,6 +211,7 @@ export function secretDescriptor(
   provider: CredentialProvider,
   kind: CredentialKind,
 ): SecretDescriptor {
+  if (kind === "api_proxy") return { entry: "paste", hint: "Proxy API key" };
   if (!isKnown(provider)) return PASTE_FALLBACK;
   return PROVIDER_DESCRIPTORS[provider].secrets[kind] ?? PASTE_FALLBACK;
 }
@@ -238,6 +240,7 @@ export function filterProviderOptions(
 const KIND_ORDER: readonly CredentialKind[] = [
   "oauth_subscription",
   "api_key",
+  "api_proxy",
   "admin_key",
 ];
 

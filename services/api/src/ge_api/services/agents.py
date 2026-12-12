@@ -55,6 +55,7 @@ from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import gateway_providers, stored_gateway_models
 from ge_api.services.plugin_runs import own_key_gateway_pair, plugin_gateway_channel
 from ge_api.settings import CredentialModelCatalog
+from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.models.model_providers import (
     CatalogSource,
     ModelSurface,
@@ -361,10 +362,17 @@ def _plugin_keys(
     return [
         credential
         for credential in credentials
-        if credential.kind is CredentialKind.API_KEY
-        and credential.provider is not native
+        if credential.kind in GATEWAY_KINDS
+        and (
+            credential.kind is CredentialKind.API_PROXY
+            or credential.provider is not native
+        )
         and credential_health(credential) in RUNNABLE_HEALTH
-        and all(own_key_gateway_pair(name, credential.provider))
+        and (
+            plugin_gateway_channel(name, proxy=True) is not None
+            if credential.kind is CredentialKind.API_PROXY
+            else all(own_key_gateway_pair(name, credential.provider))
+        )
     ]
 
 
@@ -713,7 +721,10 @@ async def list_agent_roster(
                 and not cheaper.models
             ):
                 continue
-            if cheaper_credential.provider is native_key_provider(definition):
+            if (
+                cheaper_credential.kind is CredentialKind.API_KEY
+                and cheaper_credential.provider is native_key_provider(definition)
+            ):
                 continue  # this harness takes that provider's key natively
             # A plugin pick lists only the keys a save admits, never a trial's proof.
             if cheaper_credential in plugin_keys if plugin_picks else gateway_routes:

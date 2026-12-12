@@ -96,8 +96,8 @@ def _login_registration(
         upstream_model=route.upstream_model or "",
         api_base=api_base,
         api_key=api_key,
-        input_cost_per_token=route.input_cost_per_token or 0,
-        output_cost_per_token=route.output_cost_per_token or 0,
+        input_cost_per_token=route.input_cost_per_token,
+        output_cost_per_token=route.output_cost_per_token,
         cache_read_input_token_cost=route.cache_read_input_token_cost,
         cache_creation_input_token_cost=route.cache_creation_input_token_cost,
         input_cost_per_request=route.request_cost,
@@ -122,8 +122,7 @@ async def ensure_login_model(
         alias is None
         or route.credential_id is None
         or route.upstream_model is None
-        or route.input_cost_per_token is None
-        or route.output_cost_per_token is None
+        or (route.input_cost_per_token is None) != (route.output_cost_per_token is None)
     ):
         raise ValueError("own-key gateway route is incomplete")
     registration = _login_registration(route, api_base=api_base, api_key=api_key)
@@ -157,6 +156,8 @@ async def ensure_login_model(
             any(
                 getattr(row, name) is not None and wanted[name] is None
                 for name in (
+                    "input_cost_per_token",
+                    "output_cost_per_token",
                     "cache_read_input_token_cost",
                     "cache_creation_input_token_cost",
                     "request_cost",

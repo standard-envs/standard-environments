@@ -664,6 +664,12 @@ serving only the CLI's model (`plugin_runs.freeze_gateway_route`, `activate_gate
 run is refused where there is no gateway (`gateway_required`, `routed_env`). Only a sign-in, which
 the CLI must hold itself, is still handed to the sandbox as before.
 
+A CLI API proxy credential follows the same per-role isolation. GE sends its
+client key only for discovery at the checked public HTTPS endpoint and for
+registration with the gateway. Discovery pins the resolved address and follows
+no redirects. Registration rechecks DNS, then the gateway resolves the name
+itself for inference. The sandbox sees the GE URL and the scoped key.
+
 A plugin that declares roles (2026-11-08) spends one saved credential per role, each of which a save
 refuses unless it is the saver's own. Each role has its own gateway key and its own secret
 (`ge-plugin-<analysis_id>-<role>` for roles after the first), and revoking any role's credential, or

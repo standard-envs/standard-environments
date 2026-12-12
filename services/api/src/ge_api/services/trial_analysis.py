@@ -46,6 +46,7 @@ from ge_api.services.trial_artifacts import (
     resolve_job_trial,
     trial_present,
 )
+from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.models.model_shapes import names_self_hosted_model
 from ge_cli_core.scrubber import scrub
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -60,7 +61,6 @@ from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
-    CredentialKind,
     CredentialRole,
 )
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
@@ -610,7 +610,7 @@ async def trial_analysis_readiness(
                 session, user_id=user_id, include_revoked=True
             )
             if credential.provider == route.provider
-            and credential.kind is CredentialKind.API_KEY
+            and credential.kind in GATEWAY_KINDS
         ]
         runnable_candidates = [
             c for c in candidates if credential_health(c) in RUNNABLE_HEALTH

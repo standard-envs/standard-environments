@@ -7636,6 +7636,7 @@
         "enum": [
           "oauth_subscription",
           "api_key",
+          "api_proxy",
           "admin_key"
         ],
         "title": "CredentialKind",
@@ -35973,6 +35974,17 @@
           "provider": {
             "$ref": "#/components/schemas/CredentialProvider"
           },
+          "proxy_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Url"
+          },
           "secret": {
             "minLength": 1,
             "title": "Secret",
@@ -36122,6 +36134,17 @@
           "provider": {
             "$ref": "#/components/schemas/CredentialProvider"
           },
+          "proxy_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Url"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -36215,6 +36238,17 @@
             "pattern": "^[a-z0-9_]+$",
             "title": "Label",
             "type": "string"
+          },
+          "proxy_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Url"
           },
           "secret": {
             "minLength": 1,

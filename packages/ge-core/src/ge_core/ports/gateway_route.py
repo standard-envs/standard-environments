@@ -232,8 +232,8 @@ class LoginModelRegistration:
     upstream_model: str
     api_base: str
     api_key: SecretStr
-    input_cost_per_token: float
-    output_cost_per_token: float
+    input_cost_per_token: float | None
+    output_cost_per_token: float | None
     cache_read_input_token_cost: float | None = None
     cache_creation_input_token_cost: float | None = None
     #: Flat fee for one request. None sends no per-request rate.

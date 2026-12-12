@@ -63,6 +63,7 @@ function metadataFromZero(row: ZeroVaultCredential, facts: DisplayFacts): Creden
         name, value.replace("{credential_name}", /** Keep dollar sequences in labels literal. */ () => row.label),
       ]),
     ) : null,
+    proxy_url: row.proxyUrl,
     admin_credential_id: row.adminCredentialId,
     stated_balance: balance?.amount,
     stated_balance_on: balance?.on,

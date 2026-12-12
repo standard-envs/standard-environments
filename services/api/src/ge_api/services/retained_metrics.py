@@ -185,8 +185,11 @@ async def estimate_retained_cost(
         provider = prefix if _provider_prefix(prefix) is not None else None
     prices: dict[str, tuple[Any, Any, Any, Any]] = {}
     current_sources: dict[str, dict[str, Any]] = {}
-    observed = {target.price_observed_at.isoformat() for target in targets}
+    observed: set[str] = set()
     for target in targets:
+        if target.price_observed_at is None:
+            continue
+        observed.add(target.price_observed_at.isoformat())
         prices[
             canonical_model(target.harbor_model_name) or target.provider_model_id
         ] = (

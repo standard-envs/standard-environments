@@ -123,6 +123,25 @@ async def test_keyless_fetch_sends_no_authorization_header() -> None:
     assert catalog.provider_total == len(catalog.models)
 
 
+async def test_missing_rates_leave_an_account_model_selectable() -> None:
+    """Price data can be absent even on a live account listing."""
+    raw = json.loads(_OPENROUTER_FIXTURE.read_bytes())
+    for item in raw["data"]:
+        item.pop("pricing", None)
+    gateway = _gateway(
+        _RecordingTransport(json.dumps(raw).encode()), secret_store=_SecretStore()
+    )
+    result = await gateway.list_models(
+        _credential(), FreshnessRequirement.ADMISSION_FRESH
+    )
+    assert any(
+        m.provider_model_id == "inclusionai/ling-3.0-flash-sante:free"
+        and m.price is None
+        and m.available
+        for m in result.models
+    )
+
+
 async def test_catalog_omits_models_that_platform_admission_would_reject() -> None:
     raw = json.loads(_OPENROUTER_FIXTURE.read_bytes())
     rejected = dict(raw["data"][0])

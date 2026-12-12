@@ -77,6 +77,9 @@ We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
      funds a run the same way (see `okf/architectures/platform-gateway.md`).
      Since 2026-11-10 (#1703) a DeepSeek key also judges, like every other
      own-key provider; no platform-funded DeepSeek judge is wired.
+   - [ADR-0040](adr-0040-cli-api-proxy.md) adds per-user CLI proxy destinations
+     behind the same gateway. BYOK models can be listed and run without a price.
+     A missing token rate is stored as null.
    - Dynamic provider catalogs are stored as provider-tagged LiteLLM database
      rows. Rows reference a process environment variable and never contain the
      upstream API key value.

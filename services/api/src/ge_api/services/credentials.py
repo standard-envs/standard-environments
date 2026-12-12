@@ -79,6 +79,7 @@ from ge_api.services.user_cli_models import (
     request_sign_in_listings,
 )
 from ge_cli_core.models.model_providers import (
+    PROXY_PROVIDERS,
     gateway_only_credential_providers,
     litellm_byok_provider,
     own_key_gateway_providers,
@@ -327,6 +328,7 @@ SPENDLESS_AGENTS = credentialless_harnesses()
 CREDENTIAL_KIND_LABELS = {
     CredentialKind.OAUTH_SUBSCRIPTION: "subscription",
     CredentialKind.API_KEY: "API key",
+    CredentialKind.API_PROXY: "API proxy",
 }
 
 #: Every durable column that may hold a secret ref; GC keeps what these name.
@@ -1620,6 +1622,8 @@ def _reject_inadmissible_secret(
             f"{provider_display_name(provider)} admin keys have no usage reader yet"
         )
 
+    if kind is CredentialKind.API_PROXY:
+        return
     if provider is CredentialProvider.ANTIGRAVITY:
         reject_wrong_antigravity_token(secret)
     if provider is CredentialProvider.XAI:
@@ -1681,6 +1685,13 @@ async def _store_or_request_listings(
 ) -> None:
     """Store a gateway key's validated catalog as its group's list (its own, on a
     per-key row), or queue its groups for the main VM's sweep."""
+    if credential.kind is CredentialKind.API_PROXY:
+        if listed is None:
+            raise CredentialShapeRejected("Missing API proxy model listing")
+        credential.proxy_url = listed.endpoint.removesuffix("/v1/models")
+        credential.proxy_models = [model.provider_model_id for model in listed.models]
+        credential.proxy_listed_at = listed.observed_at
+        return
     if listed is None:
         await request_sign_in_listings(
             session,
@@ -1860,6 +1871,7 @@ async def _read_credential_for_update(
         sa.select(UserCredential)
         .where(UserCredential.credential_id == credential_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if credential is None:
         raise CredentialNotFound(str(credential_id))
@@ -1940,7 +1952,11 @@ async def replace_credential_secret(
     # Still a no-op after a platform refresh moved the blob: the original upload's
     # refresh token was rotated away (oauth_refresh.py), so writing it back would
     # swap a live login for a spent one.
-    if printed == credential.fingerprint:
+    if printed == credential.fingerprint and not (
+        credential.kind is CredentialKind.API_PROXY
+        and listed
+        and listed.endpoint != f"{credential.proxy_url}/v1/models"
+    ):
         return credential, None
 
     # A different login may be refused or see other models, so its groups are listed
@@ -2604,8 +2620,16 @@ async def resolve_gateway_api_key(
     moment = now or datetime.now(UTC)
     health = credential_health(credential, now=moment)
     if (
-        credential.provider not in own_key_gateway_providers()
-        or credential.kind is not CredentialKind.API_KEY
+        not (
+            (
+                credential.kind is CredentialKind.API_KEY
+                and credential.provider in own_key_gateway_providers()
+            )
+            or (
+                credential.kind is CredentialKind.API_PROXY
+                and credential.provider in PROXY_PROVIDERS
+            )
+        )
         or health not in RUNNABLE_HEALTH
     ):
         raise CredentialUnusable("gateway credential is not runnable")

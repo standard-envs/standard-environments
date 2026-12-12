@@ -509,6 +509,10 @@ def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
         *_compute_kinds(provider),
         *_task_secret_kinds(provider),
     }
+    from ge_cli_core.models.model_providers import PROXY_PROVIDERS
+
+    if provider in PROXY_PROVIDERS:
+        usable.add(CredentialKind.API_PROXY)
     if _gateway_only(provider):
         usable.add(CredentialKind.API_KEY)
     for candidate in CredentialKind:
@@ -538,6 +542,8 @@ def reject_kind_without_a_path(
     is never advertised by the roster -- a credential that exists only to fail.
     Registration is where a person is present to be told which kinds work.
     """
+    if kind is CredentialKind.API_PROXY and kind in usable_kinds_for(provider):
+        return
     try:
         env_for(provider, kind, "probe-value-never-a-secret")
     except ValueError:

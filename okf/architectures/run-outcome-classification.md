@@ -188,6 +188,12 @@ covers:
 
 # Run Outcome Classification
 
+## Trial analysis credentials
+
+Analysis readiness includes the caller's API proxy credentials when matching a
+user-funded gateway route. It prefers the original usable credential. The
+selected login still has to list the model when the analysis launches.
+
 ## Result presentation
 
 The general and active run lists apply visibility and filters before selecting

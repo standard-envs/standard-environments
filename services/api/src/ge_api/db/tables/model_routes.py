@@ -131,12 +131,8 @@ class JobModelTarget(Base):
     harness_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     provider_model_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     harbor_model_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    input_usd_per_token: Mapped[Decimal] = mapped_column(
-        sa.Numeric(30, 18), nullable=False
-    )
-    output_usd_per_token: Mapped[Decimal] = mapped_column(
-        sa.Numeric(30, 18), nullable=False
-    )
+    input_usd_per_token: Mapped[Decimal | None] = mapped_column(sa.Numeric(30, 18))
+    output_usd_per_token: Mapped[Decimal | None] = mapped_column(sa.Numeric(30, 18))
     request_usd: Mapped[Decimal | None] = mapped_column(sa.Numeric(30, 18))
     image_usd: Mapped[Decimal | None] = mapped_column(sa.Numeric(30, 18))
     web_search_usd: Mapped[Decimal | None] = mapped_column(sa.Numeric(30, 18))
@@ -147,7 +143,7 @@ class JobModelTarget(Base):
     input_cache_write_usd_per_token: Mapped[Decimal | None] = mapped_column(
         sa.Numeric(30, 18)
     )
-    price_observed_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    price_observed_at: Mapped[datetime | None] = mapped_column(Timestamp)
     currency: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="USD")
     token_unit: Mapped[str] = mapped_column(
         sa.Text, nullable=False, server_default="token"

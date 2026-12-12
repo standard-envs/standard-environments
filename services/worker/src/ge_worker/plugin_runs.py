@@ -42,6 +42,7 @@ from ge_api.plugin_inputs import (
 from ge_api.plugin_result_files import read_plugin_result
 from ge_api.services.analysis_findings import keep_findings
 from ge_api.services.analysis_usage import retain_final_usage
+from ge_api.services.api_proxy import gateway_base, gateway_provider
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
@@ -68,10 +69,8 @@ from ge_api.services.plugin_runs import (
     route_price,
 )
 from ge_api.services.skill_refinement import announce_run, collect_run
-from ge_cli_core.models.model_providers import litellm_byok_provider
-from ge_cli_core.models.provider_upstreams import provider_upstream
+from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.scrubber import scrub
-from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionListing,
     ExecutionState,
@@ -184,6 +183,7 @@ def started_execution(exc: ActivityError) -> str:
 _KINDS = {
     CredentialKind.OAUTH_SUBSCRIPTION: RunCredential.SIGNIN,
     CredentialKind.API_KEY: RunCredential.API_KEY,
+    CredentialKind.API_PROXY: RunCredential.API_KEY,
 }
 
 
@@ -285,7 +285,7 @@ class PluginRunDeps:
     gateway: GatewayRouteLifecycle | None = None
     #: The operator's switch for user-funded gateway routing, as jobs read it.
     byok_enabled: bool = False
-    #: Prices a route again when its frozen price is older than admission allows.
+    #: Revalidates a route when its credential has been replaced.
     catalogs: ModelCatalogService | None = None
 
 
@@ -921,7 +921,6 @@ async def activate_gateway(
     """Write the payer's login entry if its key or price moved, then mint the run's
     key, which serves only the route's model and revokes the route's previous key."""
     lifecycle = deps.gateway
-    upstream = provider_upstream(route.provider)
     if lifecycle is None:
         raise PluginRunUnavailable("the run's gateway is not reachable from here")
     if route.gateway_id != lifecycle.gateway_id:
@@ -932,23 +931,15 @@ async def activate_gateway(
         discard_secret(session, route.secret_ref)
         route.gateway_id = lifecycle.gateway_id
         route.secret_ref = lifecycle.secret_ref(route.route_id)
-    if upstream is None:
-        raise PluginRunUnavailable("the run's gateway route names no provider")
     if not deps.byok_enabled:
         raise PluginRunUnavailable("user-funded gateway routing is not enabled")
     credential = await session.get(UserCredential, route.credential_id)
     replaced = credential is not None and (
         credential.secret_ref != route.credential_secret_ref
     )
-    # A stale price, an unrecorded fee, or a replaced key is admitted again.
-    # A stored zero stays fee-free and does not refresh for that reason.
-    if (
-        replaced
-        or not route.request_cost_known
-        or route.request_cost is None
-        or route.catalog_observed_at is None
-        or not cheaperinference_price_is_fresh(route.catalog_observed_at)
-    ):
+    if credential is None:
+        raise PluginRunUnavailable("The saved credential is unavailable")
+    if replaced:
         await _reprice(deps, session, route)
     # Review (PR 1614), edge case: this locks the credential after the run's row, the
     # order jobs' `_gateway_runtime` uses; a revoke racing it is one deadlock Postgres
@@ -957,7 +948,7 @@ async def activate_gateway(
         session,
         lifecycle,
         route=route,
-        api_base=upstream.api_base,
+        api_base=await gateway_base(credential, route.catalog_endpoint),
         api_key=await resolve_gateway_api_key(
             session,
             deps.store,
@@ -999,12 +990,11 @@ async def _reprice(
     session: AsyncSession,
     route: PluginRunGatewayRoute,
 ) -> None:
-    """Price a route whose frozen price expired (a queued run, or a conversation
-    resumed days later) the way launch admission did, so no key bills a stale price."""
-    row = litellm_byok_provider(route.provider)
+    """Check a replaced credential against its current model list."""
     credential = await session.get(UserCredential, route.credential_id)
+    row = gateway_provider(credential) if credential else None
     if deps.catalogs is None or row is None or credential is None:
-        raise PluginRunUnavailable("the run's gateway price expired")
+        raise PluginRunUnavailable("the run's replacement credential is unavailable")
     try:
         price = await admit_own_key_price(
             session,
@@ -1415,7 +1405,7 @@ async def _activate_role(
         (analysis.analysis_id, checked.role),
         with_for_update=True,
     )
-    if credential.kind is CredentialKind.API_KEY and route is None:
+    if credential.kind in GATEWAY_KINDS and route is None:
         raise PluginRunUnavailable(NO_ROUTE)
     # Review (PR 1614), shown not to occur: a launch failing after the mint still
     # reaches `plugin_run_finish` (the workflow's `finally`), which revokes by alias

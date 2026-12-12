@@ -23,7 +23,6 @@ from ge_cli_core.models.model_providers import (
 )
 from ge_core.adapters.cheaperinference_catalog import (
     PRICE_MAX_AGE,
-    cheaperinference_price_is_fresh,
     contains_secret,
     normalize_cheaperinference_catalog,
 )
@@ -174,11 +173,6 @@ class _HttpCatalog:
         view._stored_account = stored_account
         return view
 
-    def _admission_prices_are_fresh(self, catalog: ModelCatalog) -> bool:
-        """Whether a listing's prices still prove paid admission safety."""
-        del catalog
-        return True
-
     async def list_with_secret(
         self, secret: str, kind: CredentialKind, *, credential_id: UUID
     ) -> ModelCatalog:
@@ -239,9 +233,7 @@ class _HttpCatalog:
         credential: ModelCredentialRef,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
-        """The supplied credential's own account, never the platform key
-        (424, Codex r2): what a per-credential picker must show. A refresh
-        whose prices are already expired reads stale, never fresh (r3)."""
+        """List the supplied account independently of the age of its model prices."""
         if credential.kind not in self._provider.catalog_credential_kinds:
             return self._unavailable(
                 CatalogUnavailableReason.CREDENTIAL_UNUSABLE, credential.credential_id
@@ -251,17 +243,7 @@ class _HttpCatalog:
         )
         if stored is not None:
             return stored
-        catalog = await self._list(credential, prefer_credential=True)
-        if (
-            catalog.freshness is CatalogFreshness.FRESH
-            and not self._admission_prices_are_fresh(catalog)
-        ):
-            return replace(
-                catalog,
-                freshness=CatalogFreshness.STALE,
-                reason=CatalogUnavailableReason.CACHE_EXPIRED,
-            )
-        return catalog
+        return await self._list(credential, prefer_credential=True)
 
     async def _list(
         self, credential: ModelCredentialRef | None, *, prefer_credential: bool
@@ -369,7 +351,6 @@ class _HttpCatalog:
         if model.price is not None or price is None:
             return model
         verified = self._provider.static_prices_by_slug[model.provider_model_id]
-        expired = static_price_is_expired(verified, now)
         return replace(
             model,
             price=ModelPrice(
@@ -379,11 +360,6 @@ class _HttpCatalog:
                     model.provider_model_id
                 ),
                 observed_at=static_price_observed_at(verified, now),
-            ),
-            availability_reason=(
-                CatalogUnavailableReason.CACHE_EXPIRED
-                if expired
-                else model.availability_reason
             ),
         )
 
@@ -707,13 +683,6 @@ class OpenAICompatibleModelsCatalog(_UpstreamListingCatalog):
 
     _PREFER_SUPPLIED_CREDENTIAL = True
 
-    def _admission_prices_are_fresh(self, catalog: ModelCatalog) -> bool:
-        return all(
-            model.price is None
-            or cheaperinference_price_is_fresh(model.price.observed_at)
-            for model in catalog.models
-        )
-
     async def _fetch(
         self, secret: str, kind: CredentialKind
     ) -> tuple[CatalogModel, ...]:
@@ -728,11 +697,8 @@ class OpenAICompatibleModelsCatalog(_UpstreamListingCatalog):
             if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                 continue
             model = self._model(item["id"], str(item.get("name") or item["id"]))
-            if model is None or (
-                self._provider.static_prices
-                and self._provider.price_for_model(item["id"]) is None
-            ):
-                continue  # a row that prices its models lists only priced ones
+            if model is None:
+                continue
             efforts, default_effort = _entry_efforts(item.get("effort"))
             context = item.get("context_window")
             models.append(
@@ -802,13 +768,6 @@ class GoogleModelsCatalog(_HttpCatalog):
 class CheaperInferenceModelsCatalog(_UpstreamListingCatalog):
     _PREFER_SUPPLIED_CREDENTIAL = True
 
-    def _admission_prices_are_fresh(self, catalog: ModelCatalog) -> bool:
-        return bool(catalog.models) and all(
-            model.price is not None
-            and cheaperinference_price_is_fresh(model.price.observed_at)
-            for model in catalog.models
-        )
-
     async def _fetch(
         self, secret: str, kind: CredentialKind
     ) -> tuple[CatalogModel, ...]:
@@ -818,7 +777,9 @@ class CheaperInferenceModelsCatalog(_UpstreamListingCatalog):
         )
         document = _parse_json(body)
         try:
-            return normalize_cheaperinference_catalog(document, secret=secret).models
+            return normalize_cheaperinference_catalog(
+                document, secret=secret, allow_unpriced=True
+            ).models
         except ValueError:
             raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from None
 

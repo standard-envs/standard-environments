@@ -112,6 +112,7 @@ class PluginRun:
     argv: tuple[str, ...]
     effort: tuple[str, ...] = ()
     api_key_env: str | None = None
+    proxy_only: bool = False
     signin_env: str | None = None
     #: Globs under HOME for the files the CLI keeps of a run (its sessions); kept whole.
     traces: tuple[str, ...] = ()
@@ -326,6 +327,7 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         argv=argv,
         effort=tuple(str(part) for part in raw.get("effort") or ()),
         api_key_env=None if key is None else str(key),
+        proxy_only=bool(raw.get("proxy_only")),
         signin_env=str(raw["signin_env"]) if raw.get("signin_env") else None,
         traces=traces,
         harbor_agent=None if agent is None else str(agent),

@@ -143,6 +143,16 @@ records bound to the current hashes of all twelve policies. Their roster rows
 map to the caller's OpenRouter API-key credential, which is then selected for
 job submission through the ordinary gateway path.
 
+## CLI API proxy credentials (STA-852)
+
+Each user saves a public HTTPS base and a key for one provider in Settings.
+The vault keeps a secret reference and a separate list of model IDs for that login.
+Save, replacement and manual refresh read `/v1/models` at a validated public address.
+The worker checks the destination against the frozen route and resolves it again.
+The login entry uses the proxy's Messages surface for Claude and its OpenAI-compatible
+surface for the other families. Each task or role receives its own GE key.
+[ADR-0040](../adrs/adr-0040-cli-api-proxy.md) covers the boundary.
+
 ## Two addresses, one gateway
 
 | Address | Who dials it | Setting |
@@ -487,10 +497,8 @@ pricing page: all six figures match, and `verified_on` is 2026-11-17.
 `effort.supported_levels`, context window and modalities, and prices a listed
 model from the row. Each `ProviderPrice` carries `verified_on`, the day the
 vendor's page was read: within `STATIC_PRICE_MAX_AGE` (30 days) of it the price is stamped
-with the listing's time, so the 24-hour admission freshness rule applies
-unchanged; past it the price keeps its verified day and admission refuses the
-model until the row is re-verified (PR 476 review). A row that prices its
-models lists only the ones it prices, so nothing selectable is unlaunchable.
+with the listing's time. Older prices keep their verification date. Account listings
+retain available models even when they carry no price.
 `provider_sync.py` stamps each registration's `pricing_checked_at` and
 `pricing_version` from the same day, and refuses an empty or wholly unpriced
 listing before retiring anything, as the CheaperInference sync does.
@@ -530,33 +538,10 @@ plus one request fee per trial, through the same attempt helper as admission.
 Model calls inside a trial sit outside that bound. It writes the fresh fee
 onto `job_gateway_routes.request_cost` with the other refreshed prices. When that account lists an eligible model
 without a fresh price, admission can borrow its matching public OpenRouter rate.
-Before minting, the worker rechecks the route and credential and recomputes the
-estimate from those inputs. The worker checks the ceiling against that estimate
-plus the stored estimates of siblings that can still launch with unminted keys.
-It uses the [submission rounding rule](run-submission.md) for that total.
-The balance check uses spend supplied to the configured meter. The worker stores
-trial cost attribution separately. When the check passes, the worker stores the
-refreshed route prices and revised `JobSubmission.estimated_usd` together.
-Each child of a multi-child pledge is limited to its admitted estimate even
-when siblings refresh concurrently. A rebuilt own-key estimate equal to the stored one
-at one hundred-millionth of a dollar keeps that stored number, so a fee-free
-resubmit does not 409 and the pledge is not refused; a larger difference still is.
-A finite estimate the decimal context cannot quantize compares as itself, so
-that replay does not 500.
-An ordinary submission compares `estimated_usd` exactly, except that an estimate difference does not block the replay when both sides already have a model route.
-The activation reread includes the request fee in the route identity. A legacy job without saved inputs can
-refresh only when each input, output, cache-read and cache-write
-price is no higher than its stored counterpart, and a fresh request fee
-refuses the refresh because the stored route has none. On this legacy path, the worker
-keeps the existing estimate and checks it against the same account ceiling before minting.
-For rows with stored budget inputs, the upper bound is the token bound plus one request
-fee per trial; model calls inside a trial sit outside it. If the
-account listing returns a retryable error such as throttling or a timeout, the
-worker uses the existing gateway transport backoff and restores the unstarted
-launch attempt. Exhausting that budget records a retryable gateway transport
-failure. A nonretryable listing failure, missing price, ceiling refusal, higher
-legacy rate, missing, replaced or unusable key, or route mismatch keeps the
-expiry refusal.
+The worker applies a refreshed quote only to the same credential version, route
+and budget. When prices are missing or expired the admitted route remains usable.
+Replaced or revoked credentials still fail the job's authorization check.
+
 
 The public OpenRouter list is one stored row, not a list each API process holds.
 `platform_catalogs` keeps one row per `catalog_public` provider (`endpoint`,
@@ -590,9 +575,8 @@ the list live once with no transaction open on its session and stores it
 (`refresh_stored_catalog`). If that fetch fails, the row stands and, as before,
 the native-key check refuses (`openrouter catalog <reason>`) and the launch-option check
 refuses (`Gateway capabilities are unavailable`), while the effort-tier check and the
-reasoning default refuse nothing, so a gateway launch with no launch options still queues,
-unless it runs on an own key whose model only OpenRouter prices: `own_key_catalog` borrows
-no price from a list that is not fresh, and `admit_own_key_price` refuses the unpriced model. The frozen reasoning default still
+reasoning default refuse nothing. A missing public quote leaves the model unpriced.
+The frozen reasoning default still
 reads the row at any age when that fetch fails or lists no models, as before. The
 public row check applies even when the launch uses a different provider. Concurrent
 eligible requests that miss each fetch and store, and the advisory lock below keeps
@@ -610,8 +594,7 @@ row: `admit_own_key_price` gets no snapshot reader there, so a model only OpenRo
 prices borrows that price from a live admission fetch inside the open transaction,
 and a prime would not change it. Own-key task and run-group
 pricing borrows from the same stored snapshot when the credential's listing has no
-launch-fresh price for the exact model. A price keeps its own observation time and
-must be under 24 hours old both at admission and at launch. A job checks its task
+launch-fresh price for the exact model. A price keeps its own observation time. Its age does not gate launch. A job checks its task
 or draft and a group or comparison checks its runnable selection before admission
 asks the credential's provider. Admission closes its read transaction before
 each distinct account lookup, regardless of the public row's age or presence.
@@ -622,8 +605,7 @@ account lookup. A standalone task or draft with a matching fresh retained quote
 skips account preparation and goes to the existing intent checks. On a fresh
 public row with a missing price, admission refreshes the list once before
 writing any job, group or campaign if the credential needs to borrow that price.
-An unsuccessful public fetch keeps the current row and the launch refuses
-when the selected key still has no fresh price. A new pledge that can wait in a
+An unsuccessful public fetch keeps the current row and the launch proceeds without a new quote. A new pledge that can wait in a
 filling campaign uses that same lookup even with a valid stored price, so its
 borrowed quote starts at pledge time. An immediate campaign launch can borrow
 the stored price. A fresh public membership lookup
@@ -673,10 +655,7 @@ holds no listing and sends no event. A price keeps the time the sync priced it (
 when it differs from the row's `observed_at`). The sync marks a price older than 24 hours
 `cache_expired` as it fetches, and a read marks nothing again, so a model priced fresh at
 the sync stays in `GET /agents` and the CheaperInference and DeepSeek judge pickers after
-its price passes 24 hours, until the next worker start or admin refresh. Only the own-key
-lane refuses that price (admission in `jobs.py`, launch in the worker's `service.py`); a
-platform-billed route carries no price time, so that lane refuses nothing at submission
-or launch. A provider with no row yet is skipped by the
+its price passes 24 hours, until the next worker start or admin refresh. Neither funding path blocks on an expired model price. A provider with no row yet is skipped by the
 roster and answers `provider_unavailable` in the judge picker. A list that comes back
 empty, the public one or a gateway's, fails the pass and keeps its row, because a
 provider that answers with no models has failed rather than listed none; the start
@@ -744,32 +723,24 @@ cache-read and cache-write input rates, plus the output rate, plus one request
 fee per trial. Model calls inside a trial sit outside that bound. Cache prices
 remain optional because not every provider model publishes
 them. The fee is `job_gateway_routes.request_cost`: zero means a fee-free quote,
-and NULL on a pre-deploy job means the fee is unknown. An unminted job with an
-unknown fee is refused unless an eligible held pledge is safely repriced. Plugin
-and judge routes freeze and refresh the fee too. A matching standalone replay
+and NULL on a pre-deploy job means the fee is unknown. An unknown fee does not prevent activation. A matching standalone replay
 can save a freshly checked price before minting; an already-minted route keeps
 its stored quote. They share the login entry with
 jobs on that model, so a later route with a different fee can still change the
 entry under an active key; fee isolation is a follow-up. An admitted zero is sent
-explicitly to clear a previous fee. A plugin or judge route created before fees
-were recorded, or one whose stored request fee is still null, refreshes before
-its next registration. A stored zero stays fee-free. The login entry sends that fee as LiteLLM's
+explicitly to clear a previous fee. The login entry sends that fee as LiteLLM's
 `input_cost_per_request` and stores it on `gateway_login_models.request_cost`,
 so a changed fee rewrites the entry. A platform row's `input_cost_per_request`
 is read back into `ModelPrice.request_usd`. CheaperInference's catalog pricing
 object publishes no per-request rate, so its parser leaves `request_usd` unset. A held pledge stores its trial count on
 `ge_own_key_budget` inside `harbor_job_config`, because the stored agent list is
 the unique harnesses and cannot recover a gateway order's target count.
-Paid admission lists the credential's catalog live on every read and decides on
-that listing; a refresh whose CheaperInference price is past its 24-hour proof
-window reads stale (`cache_expired`), never fresh.
+A live account listing remains usable regardless of its price date.
 Provider price timestamps without an explicit timezone are rejected rather than
 reinterpreted as UTC. Submission and revocation share a credential-scoped
 transaction lock: submission revalidates health while holding it, and revocation
 cannot snapshot active routes until a concurrent route insert is committed.
-Every worker launch attempt rechecks the containment switch and retained price
-timestamp, including retries that already hold a LiteLLM token. An expired
-snapshot is refused before the upstream key is resolved or a runner is submitted.
+Every worker launch rechecks the routing switch. A stale quote alone cannot stop a queued run.
 
 Platform and BYOK rows are separate funding choices even when their canonical
 model matches. Every runnable CheaperInference credential produces its own labeled
@@ -1048,7 +1019,7 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   never fetches OpenRouter's catalog).
   Anthropic and OpenAI list no prices (probe `models-listing-fields.json`), so both take
   OpenRouter's. Matching makes version separators and a trailing date uniform and requires
-  exactly one match in the namespace; an unmatched model stays unpriced and launch refuses it.
+  exactly one match in the namespace; an unmatched model remains selectable without a price.
   A static price past its 30-day window counts as missing: it takes OpenRouter's fresh price,
   and a listing that was stale only for expired prices reads fresh once every one is replaced.
 - **Registration checks.** Only gateway-only keys list their catalog at save time; Anthropic
@@ -1495,7 +1466,7 @@ if that job ends before the submission lock the order runs direct as before, and
 job another request started in that window makes a retriable 409), the order names a judge
 the gateway serves (self-hosted or CheaperInference, which the direct route refuses; before
 STA-101 the redirect would also have put that judge's alias on the agent's key, TM-26),
-or `_litellm_byok_intent` refuses it (no fresh price, a platform-billed judge, an unrunnable
+or `_litellm_byok_intent` refuses it (a platform-billed judge, an unrunnable
 key): `submit_task_job` then drops the redirect and runs the order direct, so the direct
 route's refusal text stands. A run
 group's aggregate ceiling check still sums each job's stored estimate, so several redirected

@@ -136,7 +136,8 @@ export default function CredentialVault({
   /** Queue a fresh listing for one sign-in. An empty queue is status, not an error. */
   // Review (2026-11-19), shown invalid: the clears stay written out. Each one returns the
   // same map or set when that sign-in is absent, so a helper would not change it.
-  async function refreshModels(credentialId: string) {
+  async function refreshModels(credential: Credential) {
+    const credentialId = credential.id;
     setModelsPending((current) => new Set(current).add(credentialId));
     setModelsErrors((current) => {
       if (!current.has(credentialId)) return current;
@@ -153,7 +154,10 @@ export default function CredentialVault({
     try {
       const queued = await actions["credentials.refreshModels"](credentialId);
       if (queued) {
-        setModelsNotes((current) => new Map(current).set(credentialId, modelsRefreshNote(queued)));
+        const note = credential.kind === "api_proxy"
+          ? { text: "Refreshed proxy models.", empty: false }
+          : modelsRefreshNote(queued);
+        setModelsNotes((current) => new Map(current).set(credentialId, note));
       }
     } catch (error) {
       setModelsNotes((current) => {
@@ -311,7 +315,7 @@ export default function CredentialVault({
             refreshingModels={modelsPending.has(credential.id)}
             modelsNote={modelsNotes.get(credential.id) ?? null}
             modelsError={modelsErrors.get(credential.id) ?? null}
-            onRefreshModels={() => void refreshModels(credential.id)}
+            onRefreshModels={() => void refreshModels(credential)}
             usage={credential.revokedAt ? undefined : usageById.get(credential.id)}
             adminKeys={
               offersAdminKey(options, credential.provider)
@@ -713,6 +717,40 @@ const SHORT_SECRET =
   "the artifact scrubber would replace every occurrence of it in trial " +
   "logs and verifier output, corrupting them.";
 
+/** The client key is write-only. Changing the address also requires the key. */
+function ProxyFields({ url, secret, onUrl, onSecret }: {
+  url: string;
+  secret: string;
+  onUrl: (value: string) => void;
+  onSecret: (value: string) => void;
+}) {
+  return (
+    <div className="mt-2.5 grid gap-2">
+      <label className="grid gap-1">
+        <span className="font-mono text-[10.5px] text-faint">Proxy URL</span>
+        <input
+          type="url"
+          className={FIELD}
+          value={url}
+          placeholder="https://proxy.example.com:8317"
+          autoComplete="off"
+          onChange={(event) => onUrl(event.target.value)}
+        />
+      </label>
+      <label className="grid gap-1">
+        <span className="font-mono text-[10.5px] text-faint">Proxy API key</span>
+        <input
+          type="password"
+          autoComplete="new-password"
+          className={FIELD}
+          value={secret}
+          onChange={(event) => onSecret(event.target.value)}
+        />
+      </label>
+    </div>
+  );
+}
+
 function EditCredentialForm({
   credential,
   adminKeys,
@@ -733,6 +771,7 @@ function EditCredentialForm({
   const assignable =
     credential.kind === "api_key" &&
     (adminKeys.length > 0 || Boolean(credential.adminCredentialId));
+  const [proxyUrl, setProxyUrl] = useState(credential.proxyUrl ?? "");
   const [secret, setSecret] = useState("");
   const [sourceFile, setSourceFile] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -790,7 +829,15 @@ function EditCredentialForm({
     const balanceChanged =
       stated?.amount !== credential.statedBalance?.amount ||
       (stated !== null && stated.on !== credential.statedBalance?.on);
+    if (
+      credential.kind === "api_proxy" &&
+      (!proxyUrl.trim() || (proxyUrl.trim() !== credential.proxyUrl && !secret))
+    ) {
+      setError("Enter the proxy URL and its key to change destinations.");
+      return;
+    }
     const patch: CredentialPatch = {
+      ...(credential.kind === "api_proxy" && secret ? { proxyUrl: proxyUrl.trim() } : {}),
       ...(label !== credential.label && trimmed !== credential.label
         ? { label: trimmed }
         : {}),
@@ -871,38 +918,42 @@ function EditCredentialForm({
         />
       </label>
 
-      <div className="grid gap-1">
-        <span className="font-mono text-[10.5px] text-faint">
-          {descriptor.hint} (leave blank to keep the current one)
-        </span>
-        {descriptor.entry === "file" ? (
-          <div className="flex items-center gap-2">
-            <input
-              ref={fileInput}
-              type="file"
-              aria-label="replacement file"
-              accept={descriptor.accept}
-              className="text-[11.5px] text-muted file:mr-2 file:rounded-[var(--radius)] file:border file:border-border file:bg-elev file:px-2 file:py-1 file:text-[11.5px] file:text-text"
-              onChange={(e) => void readFile(e.target.files?.[0])}
-            />
-            {sourceFile ? <Chip tone="ok">{sourceFile} loaded</Chip> : null}
-          </div>
-        ) : null}
-        <textarea
-          aria-label="replacement secret"
-          autoComplete="off"
-          rows={descriptor.entry === "file" ? 4 : 2}
-          className="w-full resize-y rounded-[var(--radius)] border border-border bg-elev px-2 py-1.5 font-mono text-[11.5px] text-text outline-none focus:border-accent"
-          value={secret}
-          onChange={(e) => {
-            // Typing supersedes a file still being read.
-            readGeneration.current += 1;
-            setReading(false);
-            setSecret(e.target.value);
-            setSourceFile(null);
-          }}
-        />
-      </div>
+      {credential.kind === "api_proxy" ? (
+        <ProxyFields url={proxyUrl} secret={secret} onUrl={setProxyUrl} onSecret={setSecret} />
+      ) : (
+        <div className="grid gap-1">
+          <span className="font-mono text-[10.5px] text-faint">
+            {descriptor.hint} (leave blank to keep the current one)
+          </span>
+          {descriptor.entry === "file" ? (
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInput}
+                type="file"
+                aria-label="replacement file"
+                accept={descriptor.accept}
+                className="text-[11.5px] text-muted file:mr-2 file:rounded-[var(--radius)] file:border file:border-border file:bg-elev file:px-2 file:py-1 file:text-[11.5px] file:text-text"
+                onChange={(e) => void readFile(e.target.files?.[0])}
+              />
+              {sourceFile ? <Chip tone="ok">{sourceFile} loaded</Chip> : null}
+            </div>
+          ) : null}
+          <textarea
+            aria-label="replacement secret"
+            autoComplete="off"
+            rows={descriptor.entry === "file" ? 4 : 2}
+            className="w-full resize-y rounded-[var(--radius)] border border-border bg-elev px-2 py-1.5 font-mono text-[11.5px] text-text outline-none focus:border-accent"
+            value={secret}
+            onChange={(e) => {
+              // Typing supersedes a file still being read.
+              readGeneration.current += 1;
+              setReading(false);
+              setSecret(e.target.value);
+              setSourceFile(null);
+            }}
+          />
+        </div>
+      )}
 
       {error ? (
         <p
@@ -954,6 +1005,7 @@ function AddCredentialForm({
    * add" branch permanently even once the roster arrived. Deriving means late
    * options simply populate, with no effect and no setState-in-render.
    */
+  const [proxyUrl, setProxyUrl] = useState("");
   const [chosenProvider, setChosenProvider] = useState<string | null>(null);
   const [chosenKind, setChosenKind] = useState<CredentialKind | null>(null);
   // Null until picked: one admin key for the provider is then preselected.
@@ -1012,6 +1064,7 @@ function AddCredentialForm({
 
   function selectProvider(next: string) {
     setChosenProvider(next);
+    setProxyUrl("");
     setChosenAdmin(null);
     // Clearing the kind override re-derives it from the new provider's own
     // list, which is why there is no snap-to-valid branch here any more.
@@ -1037,6 +1090,10 @@ function AddCredentialForm({
   }
 
   async function submit() {
+    if (kind === "api_proxy" && !proxyUrl.trim()) {
+      setError("Enter the public HTTPS URL of your API proxy.");
+      return;
+    }
     if (secret.length < MIN_CREDENTIAL_LENGTH) {
       setError(SHORT_SECRET);
       return;
@@ -1068,6 +1125,7 @@ function AddCredentialForm({
         // numbers the name when this person already has that one.
         ...(label.trim() ? { label: label.trim() } : {}),
         secret: submittedSecret,
+        ...(kind === "api_proxy" ? { proxyUrl: proxyUrl.trim() } : {}),
         ...(adminId ? { adminCredentialId: adminId } : {}),
         ...(stated ? { statedBalance: stated } : {}),
       });
@@ -1111,6 +1169,7 @@ function AddCredentialForm({
             value={kind}
             onChange={(e) => {
               setChosenKind(e.target.value as CredentialKind);
+              setProxyUrl("");
               setSecret("");
               setSourceFile(null);
             }}
@@ -1158,48 +1217,52 @@ function AddCredentialForm({
         />
       </label>
 
-      <div className="mt-2.5 grid gap-1">
-        <label
-          className="font-mono text-[10.5px] text-faint"
-          htmlFor={`${instanceId}-secret`}
-        >
-          {descriptor.hint}
-        </label>
-        {descriptor.entry === "file" ? (
-          <div className="flex items-center gap-2">
-            <input
-              ref={fileInput}
-              id={`${instanceId}-file`}
-              type="file"
-              aria-label="credential file"
-              accept={descriptor.accept}
-              className="text-[11.5px] text-muted file:mr-2 file:rounded-[var(--radius)] file:border file:border-border file:bg-elev file:px-2 file:py-1 file:text-[11.5px] file:text-text"
-              onChange={(e) => void readFile(e.target.files?.[0])}
-            />
-            {sourceFile ? (
-              <Chip tone="ok">{sourceFile} loaded</Chip>
-            ) : (
-              <span className="font-mono text-[10.5px] text-faint">
-                or paste below
-              </span>
+      {kind === "api_proxy" ? (
+        <ProxyFields url={proxyUrl} secret={secret} onUrl={setProxyUrl} onSecret={setSecret} />
+      ) : (
+        <div className="mt-2.5 grid gap-1">
+          <label
+            className="font-mono text-[10.5px] text-faint"
+            htmlFor={`${instanceId}-secret`}
+          >
+            {descriptor.hint}
+          </label>
+          {descriptor.entry === "file" ? (
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInput}
+                id={`${instanceId}-file`}
+                type="file"
+                aria-label="credential file"
+                accept={descriptor.accept}
+                className="text-[11.5px] text-muted file:mr-2 file:rounded-[var(--radius)] file:border file:border-border file:bg-elev file:px-2 file:py-1 file:text-[11.5px] file:text-text"
+                onChange={(e) => void readFile(e.target.files?.[0])}
+              />
+              {sourceFile ? (
+                <Chip tone="ok">{sourceFile} loaded</Chip>
+              ) : (
+                <span className="font-mono text-[10.5px] text-faint">
+                  or paste below
+                </span>
+              )}
+            </div>
+          ) : null}
+          <textarea
+            id={`${instanceId}-secret`}
+            aria-label="credential secret"
+            rows={descriptor.entry === "file" ? 4 : 2}
+            className={cn(
+              "w-full resize-y rounded-[var(--radius)] border bg-elev px-2 py-1.5 font-mono text-[11.5px] text-text outline-none focus:border-accent",
+              tooShort ? "border-warn" : "border-border",
             )}
-          </div>
-        ) : null}
-        <textarea
-          id={`${instanceId}-secret`}
-          aria-label="credential secret"
-          rows={descriptor.entry === "file" ? 4 : 2}
-          className={cn(
-            "w-full resize-y rounded-[var(--radius)] border bg-elev px-2 py-1.5 font-mono text-[11.5px] text-text outline-none focus:border-accent",
-            tooShort ? "border-warn" : "border-border",
-          )}
-          value={secret}
-          onChange={(e) => {
-            setSecret(e.target.value);
-            setSourceFile(null);
-          }}
-        />
-      </div>
+            value={secret}
+            onChange={(e) => {
+              setSecret(e.target.value);
+              setSourceFile(null);
+            }}
+          />
+        </div>
+      )}
 
       {error ? (
         <p
@@ -1213,6 +1276,8 @@ function AddCredentialForm({
       <p className="mt-2 text-[11px] leading-relaxed text-faint">
         {kind === "admin_key" ? (
           "Stored behind a reference and used only by Check usage to read billing. It never runs a model. "
+        ) : kind === "api_proxy" ? (
+          "The gateway uses your proxy key. Each run gets a separate key scoped to its selected model. "
         ) : selected?.delivery === "task" ? (
           `Stored behind a reference and given only to a task that declares ${(selected.taskSecretEnv ?? []).join(", ")} in its environment, in that task's own run. `
         ) : (

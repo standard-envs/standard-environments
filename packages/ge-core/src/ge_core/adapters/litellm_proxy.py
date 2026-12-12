@@ -173,8 +173,8 @@ class ByokModelRegistration(BaseModel):
     upstream_model: str = Field(min_length=1, max_length=500)
     api_base: str = Field(min_length=1, max_length=2048)
     api_key: SecretStr
-    input_cost_per_token: float = Field(ge=0, allow_inf_nan=False)
-    output_cost_per_token: float = Field(ge=0, allow_inf_nan=False)
+    input_cost_per_token: float | None = Field(ge=0, allow_inf_nan=False)
+    output_cost_per_token: float | None = Field(ge=0, allow_inf_nan=False)
     cache_read_input_token_cost: float | None = Field(
         default=None, ge=0, allow_inf_nan=False
     )
@@ -199,9 +199,11 @@ class ByokModelRegistration(BaseModel):
             "api_base": self.api_base,
             "api_key": self.api_key.get_secret_value(),
             "drop_params": True,
-            "input_cost_per_token": self.input_cost_per_token,
-            "output_cost_per_token": self.output_cost_per_token,
         }
+        if self.input_cost_per_token is not None:
+            params["input_cost_per_token"] = self.input_cost_per_token
+        if self.output_cost_per_token is not None:
+            params["output_cost_per_token"] = self.output_cost_per_token
         if self.cache_read_input_token_cost is not None:
             params["cache_read_input_token_cost"] = self.cache_read_input_token_cost
         if self.cache_creation_input_token_cost is not None:

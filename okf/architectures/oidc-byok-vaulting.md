@@ -118,6 +118,16 @@ object is a missing secret: a key wrapped for another reference, a tampered body
 a KMS fault or a response failing Google's CRC32C checks raises, so a masking
 path never reads a live secret as absent.
 
+## CLI API proxy (STA-852)
+
+The `api_proxy` kind pairs a provider with a public HTTPS base and a vault key.
+Save validates the destination and lists its models with the submitted key.
+Changing the URL requires entering the client key again. A manual refresh reads
+the stored secret and discards its result if a replacement or revoke wins.
+The credential row holds the public URL, model IDs and listing time. Only the
+URL joins the owner's Zero metadata. The key has no native `env_for` path.
+A [gateway route](platform-gateway.md) delivers a scoped key to each run or role.
+
 ## Selection and delivery
 
 The credential model and channel registry determine supported provider/kind
