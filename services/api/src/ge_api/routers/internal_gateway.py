@@ -120,10 +120,14 @@ async def tailnet_request(
             "openai-beta",
         }
     }
-    headers["authorization"] = "Bearer " + key
+    if operation in {"messages", "messages/count_tokens"}:
+        headers["x-api-key"] = key
+        headers.setdefault("anthropic-version", "2023-06-01")
+    else:
+        headers["authorization"] = "Bearer " + key
     stack = AsyncExitStack()
     try:
-        socket = await stack.enter_async_context(peer_socket(network, auth, url))
+        socket = await stack.enter_async_context(peer_socket(network, auth.secret, url))
         client = await stack.enter_async_context(
             httpx.AsyncClient(
                 transport=httpx.AsyncHTTPTransport(uds=socket, trust_env=False),
@@ -136,7 +140,7 @@ async def tailnet_request(
                 "POST",
                 url + "/v1/" + operation,
                 headers=headers,
-                params=request.query_params,
+                params=str(request.query_params),
                 content=request.stream(),
             )
         )
@@ -148,14 +152,16 @@ async def tailnet_request(
             raise HTTPException(502, "Tailscale proxy unavailable") from None
         raise
 
-    async def stream():
-        """Keep the private connection alive through the final streaming chunk."""
-        async with stack:
-            async for chunk in reply.aiter_bytes():
-                yield chunk
+    class RelayResponse(StreamingResponse):
+        """Hold the upstream lease through ASGI headers, body and disconnects."""
 
-    return StreamingResponse(
-        stream(),
+        async def __call__(self, scope, receive, send) -> None:
+            """Release all resources even if response.start fails."""
+            async with stack:
+                await super().__call__(scope, receive, send)
+
+    return RelayResponse(
+        reply.aiter_bytes(),
         status_code=reply.status_code,
         headers={
             k: v

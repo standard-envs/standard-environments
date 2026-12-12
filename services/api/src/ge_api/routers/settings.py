@@ -180,7 +180,7 @@ from ge_api.services.plugin_runs import (
 )
 from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.se_key_access import grant_se_key
-from ge_api.services.tailnets import tailnet_key
+from ge_api.services.tailnets import check_tailnet, tailnet_key
 from ge_api.services.task_qa import artifact_download, conversational_plugin
 from ge_api.services.user_cli_models import listing_groups, request_sign_in_listings
 from ge_cli_core.models.model_providers import (
@@ -656,7 +656,7 @@ async def create_user_credential(
         await session.commit()
         listed = await _validate_registration_material(
             tailnet_id=body.tailnet_id,
-            auth_key=auth_key,
+            auth_key=auth_key.secret if auth_key else None,
             user_id=principal.user_id,
             provider=body.provider,
             kind=body.kind,
@@ -678,6 +678,7 @@ async def create_user_credential(
             stated=_stated(body.stated_balance, body.stated_balance_on),
             listed=listed,
             tailnet_id=body.tailnet_id,
+            tailnet_ref=auth_key.ref if auth_key else None,
         )
     return _read(credential)
 
@@ -815,6 +816,8 @@ async def refresh_credential_models(
             ref, secret = await read_current_secret(
                 session, services.secrets, credential
             )
+            if ref != credential.secret_ref:
+                raise HTTPException(409, "The API proxy changed. Refresh models again.")
             url = credential.proxy_url or ""
             provider = credential.provider
             tailnet_id = credential.tailnet_id
@@ -828,7 +831,7 @@ async def refresh_credential_models(
                 kind=CredentialKind.API_PROXY,
                 proxy_url=url,
                 tailnet_id=tailnet_id,
-                auth_key=auth_key,
+                auth_key=auth_key.secret if auth_key else None,
                 secret=secret,
                 store=services.secrets,
             )
@@ -841,6 +844,10 @@ async def refresh_credential_models(
                 or credential.tailnet_id != tailnet_id
             ):
                 raise HTTPException(409, "The API proxy changed while listing models")
+            if tailnet_id and auth_key:
+                await check_tailnet(
+                    session, principal.user_id, tailnet_id, auth_key.ref
+                )
             credential.proxy_models = [
                 model.provider_model_id for model in listing.models
             ]
@@ -910,6 +917,12 @@ async def update_user_credential(
         and not body.proxy_url
     ):
         raise HTTPException(422, "Supply the proxy URL with the new key")
+    tailnet_id = body.tailnet_id
+    if (
+        credential.kind is CredentialKind.API_PROXY
+        and "tailnet_id" not in body.model_fields_set
+    ):
+        tailnet_id = credential.tailnet_id
     replaced: str | None = None
     if body.secret is not None:
         # Only a new secret is refused on a revoked row; renaming one stays allowed,
@@ -927,7 +940,7 @@ async def update_user_credential(
             body.proxy_url
             and (
                 body.proxy_url != credential.proxy_url
-                or credential.tailnet_id != body.tailnet_id
+                or credential.tailnet_id != tailnet_id
             )
         ):
             _refuse_disabled_byok(credential.provider, services, credential.kind)
@@ -943,12 +956,12 @@ async def update_user_credential(
                 )
                 # As in POST: no pool connection waits on the provider call.
                 auth_key = await tailnet_key(
-                    session, services.secrets, principal.user_id, body.tailnet_id
+                    session, services.secrets, principal.user_id, tailnet_id
                 )
                 await session.commit()
                 listed = await _validate_registration_material(
-                    tailnet_id=body.tailnet_id,
-                    auth_key=auth_key,
+                    tailnet_id=tailnet_id,
+                    auth_key=auth_key.secret if auth_key else None,
                     user_id=principal.user_id,
                     provider=credential.provider,
                     kind=credential.kind,
@@ -964,7 +977,8 @@ async def update_user_credential(
                     secret=body.secret,
                     salt=salt,
                     listed=listed,
-                    tailnet_id=body.tailnet_id,
+                    tailnet_id=tailnet_id,
+                    tailnet_ref=auth_key.ref if auth_key else None,
                 )
     if "admin_credential_id" in body.model_fields_set:
         with _material_refusals():

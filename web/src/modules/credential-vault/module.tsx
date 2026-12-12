@@ -31,7 +31,7 @@
  * see `lib/credential-catalog.ts`.
  */
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
@@ -97,6 +97,20 @@ export default function CredentialVault({
   capabilities,
 }: Props) {
   const [networks, setNetworks] = useState<readonly SavedTailnet[]>([]);
+  const [listError, setListError] = useState("");
+  const networkRevision = useRef(0);
+  const savedTailnets = actions["credentials.tailnets"];
+  const loadNetworks = useCallback(async () => {
+    const revision = ++networkRevision.current;
+    try {
+      const rows = await savedTailnets();
+      if (revision !== networkRevision.current || !rows) return;
+      setNetworks(rows);
+      setListError("");
+    } catch {
+      if (revision === networkRevision.current) setListError("Could not load Tailscale keys.");
+    }
+  }, [savedTailnets]);
   const [managing, setManaging] = useState(false);
   const [adding, setAdding] = useState(false);
   const [showRevoked, setShowRevoked] = useState(false);
@@ -205,7 +219,7 @@ export default function CredentialVault({
 
   return (
     <div>
-      <TailnetContext.Provider value={{ savedTailnets: actions["credentials.tailnets"], networks, setNetworks, open: () => setManaging(true) }}>
+      <TailnetContext.Provider value={{ savedTailnets, networks, loadNetworks, listError, open: () => setManaging(true) }}>
       <header data-docs-target="settings-credentials-add" tabIndex={-1} className="flex items-center gap-2.5 border-b border-border-soft px-3 py-3">
         <span className="section-label">Stored credentials</span>
         <Chip>{live.length}</Chip>
@@ -731,30 +745,25 @@ const SHORT_SECRET =
   "logs and verifier output, corrupting them.";
 
 const TailnetContext = createContext<{
-  savedTailnets: (change?: TailnetChange) => Promise<readonly SavedTailnet[]>;
+  savedTailnets: (change?: TailnetChange) => Promise<readonly SavedTailnet[] | void>;
   networks: readonly SavedTailnet[];
-  setNetworks: (keys: readonly SavedTailnet[]) => void;
+  loadNetworks: () => Promise<void>;
+  listError: string;
   open: () => void;
 } | null>(null);
 
-/** Read the owner's names only when a network control opens. */
+/** Reload the shared list when a network control opens. */
 function useTailnets() {
-  const { networks, setNetworks, open, savedTailnets } = useContext(TailnetContext)!;
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let active = true;
-    void savedTailnets().then(
-      (rows) => { if (active) setNetworks(rows); },
-      () => { if (active) setError("Could not load Tailscale keys."); },
-    );
-    return () => { active = false; };
-  }, [savedTailnets, setNetworks]);
-  return { networks, setNetworks, open, error, setError, savedTailnets };
+  const context = useContext(TailnetContext)!;
+  const { loadNetworks } = context;
+  useEffect(() => { void loadNetworks(); }, [loadNetworks]);
+  return context;
 }
 
-/** Manage a reusable key separately from each provider's proxy login. */
+/** Manage reusable private networks separately from each provider login. */
 function TailnetManager({ close }: { close: () => void }) {
-  const { networks, setNetworks, error, setError, savedTailnets } = useTailnets();
+  const { networks, listError, loadNetworks, savedTailnets } = useTailnets();
+  const [error, setError] = useState("");
   const [id, setId] = useState("");
   const [label, setLabel] = useState("");
   const [secret, setSecret] = useState("");
@@ -764,8 +773,9 @@ function TailnetManager({ close }: { close: () => void }) {
     setBusy(true);
     setError("");
     try {
-      setNetworks(await savedTailnets(value));
+      await savedTailnets(value);
       setId(""); setLabel(""); setSecret(""); setRemove("");
+      await loadNetworks();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not change Tailscale key.");
     } finally { setBusy(false); }
@@ -773,6 +783,12 @@ function TailnetManager({ close }: { close: () => void }) {
   return (
     <section className="grid gap-3 border-b border-border-soft p-3">
       <h3 className="section-label">Tailscale keys</h3>
+      {listError && (
+        <div className="flex items-center gap-2">
+          <span role="alert" className="text-warn">{listError}</span>
+          <Button size="sm" disabled={busy} onClick={() => void loadNetworks()}>Retry list</Button>
+        </div>
+      )}
       {networks.map((item) => (
         <div key={item.tailnet_id} className="flex items-center gap-2">
           <span className="flex-1">{item.label}</span>
@@ -815,7 +831,7 @@ function ProxyFields({ url, secret, onUrl, onSecret, network, onNetwork }: {
   onUrl: (value: string) => void;
   onSecret: (value: string) => void;
 }) {
-  const { networks, open, error } = useTailnets();
+  const { networks, open, listError: error } = useTailnets();
   return (
     <div className="mt-2.5 grid gap-2">
       <div className="flex items-end gap-2">
@@ -946,7 +962,7 @@ function EditCredentialForm({
       return;
     }
     const patch: CredentialPatch = {
-      ...(credential.kind === "api_proxy" && secret ? { proxyUrl: proxyUrl.trim(), ...(network ? { tailnetId: network } : {}) } : {}),
+      ...(credential.kind === "api_proxy" && secret ? { proxyUrl: proxyUrl.trim(), tailnetId: network || null } : {}),
       ...(label !== credential.label && trimmed !== credential.label
         ? { label: trimmed }
         : {}),

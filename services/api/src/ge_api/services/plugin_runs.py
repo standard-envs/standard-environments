@@ -910,7 +910,7 @@ async def external_order(
             effort,
             credential.kind,
             gateway_env(cli.run, base_url=address, model=model),
-            gateway_file_texts(cli.run, base_url=address),
+            gateway_file_texts(cli.run, base_url=address, model=model),
             cli.run.api_key_env,
         )
     # Reviewed 2026-11-12 (pre-push review): a login the runner's CLI rotates is not

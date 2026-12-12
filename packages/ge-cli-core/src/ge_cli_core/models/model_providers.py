@@ -425,6 +425,16 @@ class ModelProvider:
             return None
         return f"{OWN_KEY_JUDGE_WRAPPER}/{self.harbor_model_prefix}"
 
+    def judge_kinds(self, *, own_key: bool) -> tuple[CredentialKind, ...]:
+        """A proxy judge requires a provider-supported scoped gateway route."""
+        if (
+            own_key
+            and self.own_key_judge_prefix
+            and self.credential_provider in PROXY_PROVIDERS
+        ):
+            return (*self.credential_kinds, CredentialKind.API_PROXY)
+        return tuple(self.credential_kinds)
+
     def admits_model(self, value: str) -> bool:
         if self.admits is not None:
             return self.admits(value)
@@ -892,7 +902,7 @@ def serves_judge(
     rows = providers if providers is not None else MODEL_PROVIDERS.values()
     if kind is CredentialKind.API_PROXY and provider in PROXY_PROVIDERS:
         row = litellm_byok_provider(provider, rows)
-        return bool(row and row.own_key_judge_prefix)
+        return bool(row and kind in row.judge_kinds(own_key=True))
     surfaces = {ModelSurface.JUDGE}
     if task_default:
         surfaces.add(ModelSurface.TASK_JUDGE)

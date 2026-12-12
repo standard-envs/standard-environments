@@ -51,6 +51,9 @@ and a scoped key, limiting access even if the proxy key serves many providers.
 For public URLs the private LiteLLM callback connects to the IP the worker checked. Passing
 the origin directly to LiteLLM would allow a later DNS answer to select a
 private address. The existing gateway hook token authenticates this route.
+A proxy can assert a vendor model ID without proving which model actually
+answered. Evaluation configurations separate proxy agent and judge results
+from vendor rounds under the `api-proxy` provider, including on regrade.
 External plugin orders cannot issue that key. The existing trial requirement
 for a verified harness transport still applies.
 

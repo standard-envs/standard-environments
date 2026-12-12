@@ -2436,3 +2436,20 @@ def test_another_model_or_level_is_another_judge() -> None:
     assert not same_judge_selectors(
         HAIKU_CLI_MEDIUM, {**HAIKU_CLI_MEDIUM, "CLAUDE_CODE_MODEL_EFFORT": "low"}
     )
+
+
+def test_proxy_identity_cannot_join_the_claimed_vendor_round() -> None:
+    """A proxy can supply any response under a familiar vendor model ID."""
+    trial = retained_config_payload()
+    vendor = resolved_config(trial)
+    assert vendor is not None
+    setups = {vendor[1]}
+    for agent, judge in ((True, False), (False, True), (True, True)):
+        result = resolved_config(trial, agent_proxy=agent, judge_proxy=judge)
+        assert result is not None
+        model, digest = result
+        assert model["model_provider"] == "api-proxy"
+        assert "proxy" in model["model_name"]
+        assert vendor[0]["model_name"] in model["model_name"]
+        setups.add(digest)
+    assert len(setups) == 4

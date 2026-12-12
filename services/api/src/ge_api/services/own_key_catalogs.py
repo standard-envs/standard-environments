@@ -110,6 +110,9 @@ async def own_key_catalogs(
     unlisted = [
         key.credential_id for key, _row in keys if key.credential_id not in fetched
     ]
+    unlisted.extend(
+        key.credential_id for key in credentials if key.kind is CredentialKind.API_PROXY
+    )
     if unlisted:
         # One query reloads every unlisted key, however many there are, so a key revoked
         # during the awaits is dropped, as a listed key is.

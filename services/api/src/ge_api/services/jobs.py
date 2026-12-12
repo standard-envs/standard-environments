@@ -3107,7 +3107,8 @@ def _judge_credential_refusal(
         return None
     if (
         row.credential_provider is credential.provider
-        and credential.kind in row.credential_kinds
+        and credential.kind
+        in row.judge_kinds(own_key=own_key_judge_row(judge_selector or "") is not None)
     ):
         return None
     return (

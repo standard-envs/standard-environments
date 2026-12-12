@@ -133,6 +133,8 @@ async def discover_proxy(
         raise CredentialShapeRejected("Keep the proxy client key out of its public URL")
     host = urlsplit(url).hostname or ""
     headers = {"Authorization": f"Bearer {secret}", "Accept": "application/json"}
+    if provider is CredentialProvider.ANTHROPIC:
+        headers.update({"x-api-key": secret, "anthropic-version": "2023-06-01"})
     try:
         if tailnet_id is not None:
             if not auth_key:

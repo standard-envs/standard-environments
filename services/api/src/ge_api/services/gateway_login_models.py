@@ -139,35 +139,40 @@ async def ensure_login_model(
     if not secret_ref:
         raise ValueError("own-key gateway route names no stored key")
     wanted = _wanted(route, api_base=api_base, secret_ref=secret_ref)
-    # Locked, so a sweep deleting this entry finishes before it is written again.
-    row = await session.get(
-        GatewayLoginModel, alias, populate_existing=True, with_for_update=True
-    )
-    if (
-        row is not None
-        and row.removed_at is None
-        and all(getattr(row, name) == value for name, value in wanted.items())
-    ):
-        return False
-    if (
-        row is not None
-        and row.removed_at is None
-        and (
-            any(
-                getattr(row, name) is not None and wanted[name] is None
-                for name in (
-                    "input_cost_per_token",
-                    "output_cost_per_token",
-                    "cache_read_input_token_cost",
-                    "cache_creation_input_token_cost",
-                    "request_cost",
-                    "drop_params",
-                )
+    # The alias lock serializes writers. Invalidate before a destructive rewrite
+    # in a separate transaction so a failed activation cannot roll the marker back.
+    row = await session.get(GatewayLoginModel, alias, populate_existing=True)
+    reset = row is not None and (
+        any(
+            getattr(row, name) is not None and wanted[name] is None
+            for name in (
+                "input_cost_per_token",
+                "output_cost_per_token",
+                "cache_read_input_token_cost",
+                "cache_creation_input_token_cost",
+                "request_cost",
+                "drop_params",
             )
-            or (row.cache_markers and not wanted["cache_markers"])
         )
-    ):
-        # A gateway update keeps a price the new registration omits; start clean.
+        or (row.cache_markers and not wanted["cache_markers"])
+    )
+    if reset and row is not None and row.removed_at is None:
+        assert session.bind is not None
+        async with session.bind.engine.begin() as connection:
+            await connection.execute(
+                sa.update(GatewayLoginModel)
+                .where(GatewayLoginModel.deployment_alias == alias)
+                .values(removed_at=sa.func.now())
+            )
+    if row is not None:
+        await session.refresh(row, with_for_update=True)
+        if (
+            not reset
+            and row.removed_at is None
+            and all(getattr(row, name) == value for name, value in wanted.items())
+        ):
+            return False
+    if reset:
         await lifecycle.forget_login_model(alias)
     # Review (PR 737): this rewrites the entry under the login's runs still in flight,
     # so they finish on the new key and price. Intended: the same login replaced its

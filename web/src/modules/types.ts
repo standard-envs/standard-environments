@@ -151,7 +151,7 @@ export interface ActionMap {
   "credentials.setDefault": (credentialId: string) => Promise<void>;
   "credentials.update": (credentialId: string, patch: CredentialPatch) => Promise<void>;
   /** One click. `void` is a host that no-oped the write. */
-  "credentials.tailnets": (change?: TailnetChange) => Promise<readonly SavedTailnet[]>;
+  "credentials.tailnets": (change?: TailnetChange) => Promise<readonly SavedTailnet[] | void>;
   "credentials.checkUsage": () => Promise<readonly CredentialUsage[] | void>;
   /** Queues a fresh listing for this sign-in. `void` is a host that no-oped the write. */
   "credentials.refreshModels": (credentialId: string) => Promise<readonly CliListing[] | void>;

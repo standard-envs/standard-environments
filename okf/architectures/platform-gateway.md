@@ -147,7 +147,11 @@ job submission through the ordinary gateway path.
 
 Each user saves an HTTPS base and a key for one provider in Settings.
 The vault keeps a secret reference and a separate list of model IDs for that login.
-Save, replacement and manual refresh read `/v1/models`. For a public proxy
+Save, replacement and manual refresh read `/v1/models`. A refresh that follows a
+new secret reference stops before sending it to the old destination. A saved
+listing must still match the version of the owner's Tailscale key used for
+discovery. Omitting the network on a key rotation retains the link. Explicit
+null clears it. For a public proxy
 the API checks every resolved address.
 The worker checks the destination against the frozen route and resolves it again.
 The worker signs the address, URL and key with `GE_METER__GATEWAY_HOOK_TOKEN`.
@@ -163,7 +167,10 @@ and body. The API checks the hook token, re-derives the signature from the activ
 credential and fetches the owner's linked key. Only this process has both keys.
 `ge-tailnet` joins an ephemeral userspace node with in-memory state, selects
 the advertised peer by its full DNS name and bridges TLS bytes over a private
-Unix socket. Socket reuse requires the same link, auth key, peer and port.
+Unix socket. A disconnect during the dial cancels it. Both relays preserve
+repeated query parameters and close their upstream connections even if the
+caller disconnects before receiving headers. Messages requests on the private
+relay use the stored client key in `x-api-key`. Socket reuse requires the same link, auth key, peer and port.
 The last stream releases its lease and an idle node disconnects after a minute.
 [ADR-0040](../adrs/adr-0040-cli-api-proxy.md) covers the boundary.
 
@@ -779,10 +786,10 @@ comparison. A temporary catalog outage therefore cannot hide the already-active
 job, while any changed request is still refused as incompatible. The active row
 is looked up again under the submission lock; if it changed while admission was
 running, the gateway intent is rehydrated from that locked result or receives a
-new job-scoped alias. Replayed prices must also pass the normal age/skew predicate.
-New work
-requires a credential-scoped price timestamp within the same 24-hour age and
-five-minute future-skew bounds used by the platform catalog.
+new job-scoped alias. Missing or expired BYOK quotes leave the rate unknown.
+Before dropping a gateway entry to clear an omitted rate or setting, the worker
+marks the alias removed in an independent transaction. If re-registration fails,
+the next activation writes the alias again, including when the old price returns.
 
 The worker rechecks durable cancellation immediately after the prepared route and
 log-redaction context are committed and before `runner.submit`. A request that

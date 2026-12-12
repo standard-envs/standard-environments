@@ -902,3 +902,37 @@ async def test_a_tailnet_proxy_uses_only_the_fixed_authenticated_relay(monkeypat
     assert calls[0].headers["x-ge-operation"] == "responses"
     assert "authorization" not in calls[0].headers
     assert "x-api-key" not in calls[0].headers
+
+
+async def test_egress_disconnect_before_first_chunk_closes_upstream(monkeypatch):
+    """Closing during response.start must release both the reply and its client."""
+    from unittest.mock import AsyncMock
+
+    from pydantic import SecretStr
+    from starlette.requests import Request
+
+    from ge_core.adapters.litellm_proxy import proxy_egress_base
+
+    module = _callbacks()
+    monkeypatch.setenv("GE_GATEWAY_API_TOKEN", "token")
+    base = proxy_egress_base(
+        "https://proxy.example", "1.1.1.1", SecretStr("key"), "token"
+    )
+    sig, target = base.split("/")[-2:]
+    reply = httpx.Response(200, stream=httpx.ByteStream(b"event"))
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: reply))
+    monkeypatch.setattr(module, "_egress_client", lambda: client)
+    scope = {
+        "type": "http",
+        "asgi": {"spec_version": "2.4"},
+        "headers": [(b"authorization", b"Bearer key")],
+        "query_string": b"tag=a&tag=b",
+    }
+    receive = AsyncMock(return_value={"type": "http.request", "body": b"{}"})
+    response = await module._proxy_egress(
+        Request(scope, receive), sig, target, "responses"
+    )
+    with pytest.raises(RuntimeError, match="gone"):
+        await response(scope, receive, AsyncMock(side_effect=RuntimeError("gone")))
+    assert reply.is_closed and client.is_closed
+    assert reply.request.url.params.get_list("tag") == ["a", "b"]

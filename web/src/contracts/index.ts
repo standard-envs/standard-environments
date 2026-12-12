@@ -248,7 +248,7 @@ export interface CredentialDraft {
  *  the stored one in place, and provider and kind never change. */
 export interface CredentialPatch {
   readonly proxyUrl?: string;
-  readonly tailnetId?: string;
+  readonly tailnetId?: string | null;
   readonly label?: string;
   readonly secret?: string;
   /** A new admin key for an API key; `null` removes the assignment. */

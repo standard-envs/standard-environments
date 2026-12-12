@@ -315,6 +315,7 @@ from ge_core.harbor.verifier_details import (
 )
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import (
+    CredentialKind,
     CredentialProvider,
     CredentialRole,
     credential_source_for,
@@ -1636,8 +1637,8 @@ async def ingest_job_result(
     ).all()
     agent_credential = next(
         (
-            (row_credential_id, provider)
-            for role, row_credential_id, _, provider in credential_rows
+            (row_credential_id, provider, kind)
+            for role, row_credential_id, kind, provider in credential_rows
             if role == CredentialRole.AGENT
         ),
         None,
@@ -1649,6 +1650,7 @@ async def ingest_job_result(
                     sa.select(
                         JobCredential.credential_id,
                         UserCredential.provider,
+                        UserCredential.kind,
                     )
                     .join(
                         UserCredential,
@@ -1663,8 +1665,10 @@ async def ingest_job_result(
             .tuples()
             .one_or_none()
         )
-    agent_credential_id, agent_credential_provider = (
-        agent_credential if agent_credential is not None else (credential_id, None)
+    agent_credential_id, agent_credential_provider, agent_kind = (
+        agent_credential
+        if agent_credential is not None
+        else (credential_id, None, None)
     )
     judge_credential = next(
         (
@@ -1746,6 +1750,8 @@ async def ingest_job_result(
                     _canonical_model_provider=canonical_model_provider,
                     _judge_env=judge_env,
                     _gateway_quantizations=gateway_quantizations,
+                    _agent_proxy=agent_kind is CredentialKind.API_PROXY,
+                    _judge_proxy=judge_kind is CredentialKind.API_PROXY,
                     _agent_credential_provider=agent_credential_provider,
                     _judge_credential_source=judge_credential_source,
                     _judge_credential_provider=judge_credential_provider,
@@ -2072,6 +2078,8 @@ async def ingest_trial_result(
     _canonical_model_provider: str | None = None,
     _judge_env: Mapping[str, str] | None = None,
     _gateway_quantizations: tuple[str | None, str | None] | None = None,
+    _agent_proxy: bool = False,
+    _judge_proxy: bool = False,
     _agent_credential_provider: CredentialProvider | None | object = (
         _AGENT_CREDENTIAL_PROVIDER_UNSET
     ),
@@ -2629,8 +2637,8 @@ async def ingest_trial_result(
         ).all()
         loaded_agent_credential = next(
             (
-                (row_credential_id, provider)
-                for role, row_credential_id, _, provider in credential_rows
+                (row_credential_id, provider, kind)
+                for role, row_credential_id, kind, provider in credential_rows
                 if role == CredentialRole.AGENT
             ),
             None,
@@ -2642,6 +2650,7 @@ async def ingest_trial_result(
                         sa.select(
                             JobCredential.credential_id,
                             UserCredential.provider,
+                            UserCredential.kind,
                         )
                         .join(
                             UserCredential,
@@ -2656,10 +2665,10 @@ async def ingest_trial_result(
                 .tuples()
                 .one_or_none()
             )
-        loaded_agent_credential_id, loaded_agent_provider = (
+        loaded_agent_credential_id, loaded_agent_provider, agent_kind = (
             loaded_agent_credential
             if loaded_agent_credential is not None
-            else (credential_id, None)
+            else (credential_id, None, None)
         )
         judge_credential = next(
             (
@@ -2672,6 +2681,8 @@ async def ingest_trial_result(
         judge_credential_id, judge_kind, loaded_provider = (
             judge_credential if judge_credential is not None else (None, None, None)
         )
+        _agent_proxy = agent_kind is CredentialKind.API_PROXY
+        _judge_proxy = judge_kind is CredentialKind.API_PROXY
         if not agent_credential_provider_loaded:
             agent_credential_provider = loaded_agent_provider
             agent_credential_provider_loaded = True
@@ -2860,6 +2871,8 @@ async def ingest_trial_result(
             self_hosted_model=self_hosted_model,
             judge_credential_source=judge_credential_source,
             judge_credential_provider=judge_credential_provider,
+            agent_proxy=_agent_proxy,
+            judge_proxy=_judge_proxy,
             agent_credential_provider=agent_credential_provider,
             uses_gateway_route=uses_gateway_route,
             judge_credential_exposed=judge_credential_exposed,
@@ -3081,6 +3094,8 @@ async def ingest_trial_result(
                 self_hosted_model=self_hosted_model,
                 judge_credential_source=judge_credential_source,
                 judge_credential_provider=judge_credential_provider,
+                agent_proxy=_agent_proxy,
+                judge_proxy=_judge_proxy,
                 agent_credential_provider=agent_credential_provider,
                 uses_gateway_route=uses_gateway_route,
                 judge_credential_exposed=judge_credential_exposed,

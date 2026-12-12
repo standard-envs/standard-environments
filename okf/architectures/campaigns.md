@@ -110,8 +110,8 @@ store estimate inputs in `ge_own_key_budget` inside the existing
 field still replays when a resubmit only adds it. At launch the worker fetches
 from the original account, recomputes the estimate from the token bound plus
 one fresh request fee per trial, and stores the refreshed prices and estimate
-together for a matching route. Each child of a multi-task pledge stays at or below
-its admitted estimate. A legacy pledge can refresh only if no component rises.
+together for a matching route. Every pledge, including a single task, keeps its admitted
+estimate when a refreshed quote would raise it. Launch can still proceed. A legacy pledge can refresh only if no component rises.
 Missing or expired price information leaves the original estimate in place.
 Launch still requires the original usable credential. See
 [platform gateway](platform-gateway.md) for the route checks.

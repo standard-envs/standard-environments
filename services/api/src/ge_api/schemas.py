@@ -4060,6 +4060,8 @@ def proxy_origin(value: str) -> str:
     """Accept the base address or its OpenAI-compatible /v1 root."""
     from urllib.parse import urlsplit
 
+    # Reviewed 2026-12-12. Linked peers require a full .ts.net name for peer
+    # lookup and TLS verification. A literal CGNAT address cannot identify that peer.
     url = validate_public_base_url(value).removesuffix("/v1")
     if urlsplit(url).port == 0 or any(ch.isspace() for ch in url):
         raise ValueError("Invalid API proxy URL")

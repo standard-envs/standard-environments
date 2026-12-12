@@ -35,6 +35,7 @@ from ge_api.services.evaluation_config_lineage import (
     self_hosted_route_facts,
 )
 from ge_core.models.credential import (
+    CredentialKind,
     CredentialProvider,
     CredentialRole,
     credential_source_for,
@@ -118,6 +119,7 @@ async def backfill_evaluation_configs(
     source_credential_sources: dict[UUID, CredentialSource | None] = {}
     judge_sources_by_job: dict[UUID, CredentialSource] = {}
     judge_providers_by_job: dict[UUID, CredentialProvider] = {}
+    proxy_roles: set[tuple[UUID, CredentialRole]] = set()
     agent_providers_by_job: dict[UUID, CredentialProvider] = {}
     agent_credential_ids_by_job: dict[UUID, UUID] = {}
     judge_credential_ids_by_job: dict[UUID, UUID] = {}
@@ -238,6 +240,8 @@ async def backfill_evaluation_configs(
             )
         )
         for source_job_id, role, credential_id, kind, provider in judge_rows:
+            if kind is CredentialKind.API_PROXY:
+                proxy_roles.add((source_job_id, role))
             if role == CredentialRole.AGENT:
                 agent_providers_by_job[source_job_id] = provider
                 agent_credential_ids_by_job[source_job_id] = credential_id
@@ -298,6 +302,10 @@ async def backfill_evaluation_configs(
             )
             document = evaluate_configuration(
                 payload,
+                agent_proxy=agent_credential_job_id is not None
+                and (agent_credential_job_id, CredentialRole.AGENT) in proxy_roles,
+                judge_proxy=trial.job_id is not None
+                and (trial.job_id, CredentialRole.JUDGE) in proxy_roles,
                 judge_env=(
                     env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
                 ),

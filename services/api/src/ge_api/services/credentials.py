@@ -70,6 +70,7 @@ from ge_api.services.gateway_cleanup import (
     start_gateway_cleanup,
 )
 from ge_api.services.last_used import stamp_last_used
+from ge_api.services.tailnets import check_tailnet
 from ge_api.services.user_cli_models import (
     UNVERSIONED,
     ListingGroup,
@@ -1723,22 +1724,6 @@ async def _store_or_request_listings(
         )
 
 
-async def _check_tailnet(session: AsyncSession, user_id: str, tailnet_id: UUID) -> None:
-    """Recheck ownership after discovery under the secret registry lock."""
-    if not await session.scalar(
-        sa.select(
-            sa.exists().where(
-                UserTailnet.user_id == user_id,
-                UserTailnet.tailnet_id == tailnet_id,
-                UserTailnet.revoked_at.is_(None),
-            )
-        )
-    ):
-        raise CredentialShapeRejected(
-            "The selected Tailscale key is no longer available"
-        )
-
-
 async def register_credential(
     session: AsyncSession,
     store: SecretStore,
@@ -1755,6 +1740,7 @@ async def register_credential(
     stated: StatedBalance | None = None,
     listed: ModelCatalog | None = None,
     tailnet_id: UUID | None = None,
+    tailnet_ref: str | None = None,
 ) -> UserCredential:
     """Store a credential and return its metadata row.
 
@@ -1806,7 +1792,7 @@ async def register_credential(
     # No per-user limit, by the owner's decision (PR 1679): a user holds as many
     # credentials as the work needs, and no incident or measurement called for a cap.
     if tailnet_id:
-        await _check_tailnet(session, user_id, tailnet_id)
+        await check_tailnet(session, user_id, tailnet_id, tailnet_ref)
     ref = await store.put(secret)
     # Review finding shown invalid: a file's own expiry wins over a stated one, as on
     # replacement and refresh (`_row_expiry`), so the row reads the date its token
@@ -1939,6 +1925,7 @@ async def replace_credential_secret(
     salt: str,
     listed: ModelCatalog | None = None,
     tailnet_id: UUID | None = None,
+    tailnet_ref: str | None = None,
 ) -> tuple[UserCredential, str | None]:
     """Swap this credential's material in place behind registration's checks.
 
@@ -2001,7 +1988,7 @@ async def replace_credential_secret(
         listed=listed,
     )
     if tailnet_id:
-        await _check_tailnet(session, user_id, tailnet_id)
+        await check_tailnet(session, user_id, tailnet_id, tailnet_ref)
     credential.tailnet_id = tailnet_id
     replaced = credential.secret_ref
     ref = await store.put(secret)

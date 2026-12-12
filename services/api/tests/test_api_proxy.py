@@ -90,7 +90,15 @@ async def test_proxy_listing_to_scoped_route(monkeypatch, provider, cli, model):
     request.assert_awaited_once_with(
         "GET",
         URL + "/v1/models",
-        headers={"Authorization": "Bearer proxy-secret", "Accept": "application/json"},
+        headers={
+            "Authorization": "Bearer proxy-secret",
+            "Accept": "application/json",
+            **(
+                {"x-api-key": "proxy-secret", "anthropic-version": "2023-06-01"}
+                if provider is CredentialProvider.ANTHROPIC
+                else {}
+            ),
+        },
         resolved_ip="1.1.1.1",
         server_hostname="proxy.example.com",
     )

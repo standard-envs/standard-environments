@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -15,14 +16,43 @@ import (
 	"tailscale.com/tsnet"
 )
 
+// dialer opens a stream to the selected tailnet peer.
+type dialer interface {
+	Dial(context.Context, string, string) (net.Conn, error)
+}
+
 // bridge forwards encrypted TLS bytes without terminating the client's session.
-func bridge(node *tsnet.Server, conn net.Conn, address string) {
+func bridge(node dialer, conn net.Conn, address string) {
 	defer conn.Close()
-	peer, err := node.Dial(context.Background(), "tcp", address)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Buffer the local TLS ClientHello while dialing. EOF cancels a stalled dial.
+	hello := make(chan []byte, 1)
+	go func() {
+		data, err := io.ReadAll(conn)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			cancel()
+		}
+		hello <- data
+	}()
+	peer, err := node.Dial(ctx, "tcp", address)
 	if err != nil {
 		return
 	}
 	defer peer.Close()
+	// Interrupt the pending read, then give the live stream its normal deadline.
+	if conn.SetReadDeadline(time.Now()) != nil {
+		return
+	}
+	data := <-hello
+	if ctx.Err() != nil || conn.SetReadDeadline(time.Time{}) != nil {
+		return
+	}
+	if len(data) > 0 {
+		if _, err = peer.Write(data); err != nil {
+			return
+		}
+	}
 	go func() { io.Copy(peer, conn); peer.Close() }()
 	io.Copy(conn, peer)
 }

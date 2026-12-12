@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import sys
+from contextlib import AsyncExitStack
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -417,36 +418,38 @@ async def _proxy_egress(
             headers["authorization"] = f"Bearer {key}"
         url = origin.copy_with(host=ip, path=f"{origin.path.rstrip('/')}/v1/{path}")
         extensions["sni_hostname"] = origin.raw_host.decode()
+    stack = AsyncExitStack()
     client = _egress_client()
+    stack.push_async_callback(client.aclose)
     try:
         outbound = client.build_request(
             "POST",
             url,
             headers=headers,
-            params=request.query_params,
+            params=str(request.query_params),
             content=request.stream(),
             extensions=extensions,
         )
         reply = await client.send(outbound, stream=True)
+        stack.push_async_callback(reply.aclose)
         if reply.is_redirect:
             raise HTTPException(502)
     except BaseException as exc:
-        await client.aclose()
+        await stack.aclose()
         if isinstance(exc, httpx.HTTPError):
             raise HTTPException(502) from None
         raise
 
-    async def chunks():
-        """Release the upstream connection on completion or cancellation."""
-        try:
-            async for chunk in reply.aiter_bytes():
-                yield chunk
-        finally:
-            await reply.aclose()
-            await client.aclose()
+    class RelayResponse(StreamingResponse):
+        """Hold the upstream lease through ASGI headers, body and disconnects."""
 
-    return StreamingResponse(
-        chunks(),
+        async def __call__(self, scope, receive, send) -> None:
+            """Release all resources even if response.start fails."""
+            async with stack:
+                await super().__call__(scope, receive, send)
+
+    return RelayResponse(
+        reply.aiter_bytes(),
         status_code=reply.status_code,
         headers={
             k: v

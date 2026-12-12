@@ -37,7 +37,6 @@ from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import stored_gateway_models
 from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.models.model_providers import (
-    PROXY_PROVIDERS,
     AccessMode,
     CatalogSource,
     JudgeSelector,
@@ -306,11 +305,7 @@ async def judge_model_catalogs(
                     if own_key_routing and provider.serves(ModelSurface.JUDGE)
                     else None
                 ),
-                credential_kinds=[*provider.credential_kinds, CredentialKind.API_PROXY]
-                if own_key_routing
-                and provider.own_key_judge_prefix
-                and provider.credential_provider in PROXY_PROVIDERS
-                else list(provider.credential_kinds),
+                credential_kinds=list(provider.judge_kinds(own_key=own_key_routing)),
                 effort_selector=provider.judge_effort_env,
                 effort_values=sorted(provider.judge_unlisted_levels),
                 default_effort=(

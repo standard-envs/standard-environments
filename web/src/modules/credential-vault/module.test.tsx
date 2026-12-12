@@ -895,6 +895,51 @@ describe("adding a credential", () => {
     });
   });
 
+  /** Open the network picker while managing the same owner's saved keys. */
+  async function openProxy(networks: NonNullable<ActionMap["credentials.tailnets"]>) {
+    const user = userEvent.setup();
+    renderVault([], {}, { "credentials.tailnets": networks }, [
+      { provider: "openai", label: "OpenAI", kinds: ["api_key", "api_proxy"], delivery: "multiple" },
+    ]);
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+    await user.selectOptions(screen.getByLabelText("kind"), "api_proxy");
+    return user;
+  }
+
+  it("ignores an older network list after a more recent read", async () => {
+    let finish!: (rows: []) => void;
+    const initial = new Promise<[]>((resolve) => { finish = resolve; });
+    const networks = vi.fn().mockReturnValueOnce(initial).mockResolvedValue([{label:"Latest", tailnet_id:"id"}]);
+    const user = await openProxy(networks);
+    await user.click(screen.getByRole("button", { name: "Manage keys" }));
+    await screen.findByRole("option", { name: /Latest/ });
+    await act(async () => finish([]));
+    expect(screen.getByRole("option", { name: /Latest/ })).toBeInTheDocument();
+  });
+
+  it("clears a network read failure when the manager reloads", async () => {
+    const networks = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue([]);
+    const user = await openProxy(networks);
+    await screen.findByText("Could not load Tailscale keys.");
+    await user.click(screen.getByRole("button", { name: "Manage keys" }));
+    expect(screen.queryByText("Could not load Tailscale keys.")).not.toBeInTheDocument();
+  });
+
+  it("retries only the list after an accepted tailnet change", async () => {
+    const networks = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([])
+      .mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline")).mockResolvedValue([]);
+    const user = await openProxy(networks);
+    await user.click(screen.getByRole("button", { name: "Manage keys" }));
+    await user.type(screen.getByLabelText("Network name"), "Home");
+    const field = screen.getByLabelText(/ephemeral Tailscale auth key/);
+    await user.type(field, "tskey-auth-test");
+    await user.click(screen.getByRole("button", { name: "Save Tailscale key" }));
+    expect(field).toHaveValue("");
+    await user.click(await screen.findByRole("button", { name: "Retry list" }));
+    expect(networks.mock.calls.filter(([change]) => change)).toHaveLength(1);
+    expect(networks).toHaveBeenCalledTimes(5);
+  });
+
   it("links a saved Tailscale key by id without copying its auth key to the proxy", async () => {
     const user = userEvent.setup();
     const add = vi.fn(async () => {});

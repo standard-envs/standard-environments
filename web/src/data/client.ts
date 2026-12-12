@@ -1928,7 +1928,7 @@ const tailnetSchema = z.object({ tailnet_id: z.string(), label: z.string() });
 /** Read names on demand. Only a write carries an auth key. */
 export async function savedTailnets(
   change?: TailnetChange,
-): Promise<readonly SavedTailnet[]> {
+): Promise<readonly SavedTailnet[] | void> {
   const url = API_BASE_URL + "/settings/tailnets";
   if (change) {
     const result = "remove" in change
@@ -1941,7 +1941,7 @@ export async function savedTailnets(
     if (!result.ok) {
       throw new Error(requestErrorDetail(await result.json().catch(() => null), result.status, "Credential"));
     }
-    await result.body?.cancel();
+    return;
   }
   const response = await fetch(url, { cache: "no-store" });
   if (!response.ok) throw new Error("Could not load Tailscale keys.");
@@ -1992,7 +1992,7 @@ export async function updateCredential(
         body: JSON.stringify({
           ...wire,
           ...(proxyUrl ? { proxy_url: proxyUrl } : {}),
-        ...(tailnetId ? { tailnet_id: tailnetId } : {}),
+        ...(tailnetId !== undefined ? { tailnet_id: tailnetId } : {}),
           ...(adminCredentialId === undefined
             ? {}
             : { admin_credential_id: adminCredentialId }),

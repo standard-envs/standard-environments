@@ -22,9 +22,36 @@ from ge_core.models.credential import CredentialShapeRejected
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 
+@dataclass(frozen=True)
+class TailnetKey:
+    """The secret and the exact vault version that reached the peer."""
+
+    ref: str
+    secret: SecretStr
+
+
+async def check_tailnet(
+    session: AsyncSession, user_id: str, tailnet_id: UUID, ref: str | None
+) -> None:
+    """Keep the selected network version locked through saving its discovered models."""
+    current = await session.scalar(
+        sa.select(UserTailnet.secret_ref)
+        .where(
+            UserTailnet.user_id == user_id,
+            UserTailnet.tailnet_id == tailnet_id,
+            UserTailnet.revoked_at.is_(None),
+        )
+        .with_for_update(read=True)
+    )
+    if not current or current != ref:
+        raise CredentialShapeRejected(
+            "The selected Tailscale key changed during discovery"
+        )
+
+
 async def tailnet_key(
     session: AsyncSession, store: SecretStore, user_id: str, tailnet_id: UUID | None
-) -> SecretStr | None:
+) -> TailnetKey | None:
     """Resolve only an active key belonging to the caller, including on refresh."""
     if tailnet_id is None:
         return None
@@ -37,7 +64,7 @@ async def tailnet_key(
     )
     if ref:
         try:
-            return SecretStr(await store.get(ref))
+            return TailnetKey(ref, SecretStr(await store.get(ref)))
         except SecretNotFound:
             pass
     raise CredentialShapeRejected("Choose an active Tailscale key from your account")

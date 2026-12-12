@@ -879,7 +879,13 @@ def _pledge_price_components(
 
 def _pledge_budget_matches(job: JobSubmission, quote: _PledgeQuote) -> bool:
     """Keep the original budget inputs or legacy upper bound under the launch lock."""
-    if quote.child_count > 1 and job.estimated_usd != quote.previous_estimated_usd:
+    # A costlier BYOK estimate leaves the admitted budget intact. A rate change
+    # never refuses a compute-funded launch (ADR-0040).
+    if (
+        job.estimated_usd is None
+        or job.estimated_usd != quote.previous_estimated_usd
+        or stored_estimate_rose(quote.estimated_usd, job.estimated_usd)
+    ):
         return False
     if quote.budget is None:
         return (
