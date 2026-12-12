@@ -180,3 +180,10 @@
   status: pass
   method: "Redesign claim table: read the organization-invitations bullet against invite_to_organization, check_invite, origin/main's threat-model bullet (browser session only predates STA-830), and services/zero/src/schema.ts lines 7-11 for scrubOwners. Other bullets not re-read."
   details: "Attribution fixed, platform owner's WorkOS answers named, scrubOwners columns listed in full."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:32:20.141755Z"
+  kind: reread
+  status: pass
+  method: "Per the redesign ruling: read the member-409 sentence against check_invite's refusal (services/organizations.py:311) and OrganizationMemberRead (schemas.py:1201, members by name and never by email). Other bullets not re-read."
+  details: "The 409 names no member: it says one of the owner's own members uses the email."
