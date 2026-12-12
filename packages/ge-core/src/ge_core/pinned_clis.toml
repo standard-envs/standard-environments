@@ -104,7 +104,6 @@ member = "antigravity"
 # Native stream input and the empty custom-agent tool list were probed on 1.4.2.
 [cli.run]
 skills_dir = ".gemini/antigravity-cli/skills"
-api_key_env = "AGY_LLM_GATEWAY_API_KEY"
 proxy_only = true
 gateway_env = { AGY_LLM_GATEWAY_MODELS = "{model}" }
 gateway_files = { ".gemini/antigravity-cli/settings.json" = '{"modelProvider":"gateway"}' }
@@ -183,7 +182,6 @@ harbor_logs = "sessions/plugin"
 harbor_source = "chat_history.jsonl"
 harbor_stream = "grok-build.txt"
 proxy_only = true
-api_key_env = "OPENAI_API_KEY"
 
 [cli.run.gateway_files]
 ".grok/config.toml" = '''

@@ -368,11 +368,7 @@ def _plugin_keys(
             or credential.provider is not native
         )
         and credential_health(credential) in RUNNABLE_HEALTH
-        and (
-            plugin_gateway_channel(name, proxy=True) is not None
-            if credential.kind is CredentialKind.API_PROXY
-            else all(own_key_gateway_pair(name, credential.provider))
-        )
+        and all(own_key_gateway_pair(name, credential))
     ]
 
 

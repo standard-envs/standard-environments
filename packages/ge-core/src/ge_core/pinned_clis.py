@@ -299,6 +299,10 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         if not glob or parts.is_absolute() or ".." in parts.parts:
             raise ValueError(f"{cli}: run.traces must stay inside HOME")
     agent = raw.get("harbor_agent")
+    if raw.get("proxy_only") and agent:
+        from ge_core.harbor.provider_support import gateway_channel_for
+
+        key = gateway_channel_for(str(agent)).api_key_env
     for field_name in ("harbor_source", "harbor_filename", "harbor_stream"):
         if (value := raw.get(field_name)) is not None and (
             not isinstance(value, str)

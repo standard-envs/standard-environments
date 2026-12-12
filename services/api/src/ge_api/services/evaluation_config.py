@@ -1160,6 +1160,13 @@ def _model_identity(
             return (provider_name, stable_name) if stable_name is not None else None
 
     native = (harness, requested, observed_provider, observed_name, resolved_model_name)
+    # A historical vendor prefix can also name today's gateway protocol.
+    if (
+        not routed
+        and (provider := provider_row_for_harness(harness)) is not None
+        and requested.partition("/")[0] in provider.earlier_prefixes
+    ):
+        return _native_identity(*native)
     try:
         channel = _recorded_channel(harness, agent)
     except ValueError:

@@ -1202,10 +1202,9 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
         _row(
             "antigravity-cli",
             "harbor.agents.installed.antigravity_cli",
-            GateKind.EXPLICIT_ENDPOINT_HANDOFF,
-            frozenset({"openai"}),
-            "Harbor selects agy's enterprise gateway when given AGY_LLM_GATEWAY_URL.",
-            branch=frozenset({"openai"}),
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "Agy accepts an OpenAI wire protocol only through its gateway channel.",
             evidence=(
                 "def _resolve_api_key",
                 'if self._get_env("AGY_LLM_GATEWAY_URL")',

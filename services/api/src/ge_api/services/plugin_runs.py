@@ -79,7 +79,6 @@ from ge_api.settings import ApiSettings
 from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.models.model_providers import (
     ModelProvider,
-    litellm_byok_provider,
     own_key_judge_model,
     own_key_judge_row,
     own_key_model,
@@ -96,7 +95,6 @@ from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
-    CredentialProvider,
     CredentialRole,
     agent_secret,
     provider_display_name,
@@ -561,13 +559,14 @@ def plugin_gateway_channel(agent: str, *, proxy: bool = False) -> GatewayChannel
 
 
 def own_key_gateway_pair(
-    agent: str, provider: CredentialProvider
+    agent: str, credential: UserCredential
 ) -> tuple[ModelProvider | None, GatewayChannel | None]:
-    """The rule for a plugin pick on an API key, read by admission and by the picker's
-    roster: *provider*'s own-key row (the upstream) and *agent*'s gateway channel."""
-    own_key = litellm_byok_provider(provider)
-    upstream = own_key if own_key is not None and own_key.upstream is not None else None
-    return upstream, plugin_gateway_channel(agent)
+    """Resolve the same upstream and CLI channel for the picker and admission."""
+    proxy = credential.kind is CredentialKind.API_PROXY
+    row = gateway_provider(credential)
+    if not proxy and row is not None and row.upstream is None:
+        row = None
+    return row, plugin_gateway_channel(agent, proxy=proxy)
 
 
 def _gateway_pair(
@@ -575,12 +574,7 @@ def _gateway_pair(
 ) -> tuple[ModelProvider, GatewayChannel]:
     """The key's own-key row (the upstream) and the harness's gateway channel (its own
     protocol); a refusal names the one that is missing."""
-    own_key, channel = (
-        gateway_provider(credential),
-        plugin_gateway_channel(
-            agent, proxy=credential.kind is CredentialKind.API_PROXY
-        ),
-    )
+    own_key, channel = own_key_gateway_pair(agent, credential)
     if channel is None:
         raise PluginRunRefused(
             f"{agent} takes a sign-in only; it has no API-key gateway route",

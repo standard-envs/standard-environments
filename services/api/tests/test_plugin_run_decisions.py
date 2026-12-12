@@ -320,7 +320,7 @@ def test_an_own_key_pick_uses_the_catalogs_name_and_keeps_another(monkeypatch) -
     assert picked_model("model", "picked", sign_in) == plugin_runs.PickedModel(
         "model", "picked", "picked"
     )
-    monkeypatch.setattr(plugin_runs, "litellm_byok_provider", lambda name: None)
+    monkeypatch.setattr(plugin_runs, "gateway_provider", lambda credential: None)
     assert picked_model("model", None, api_key) == plugin_runs.PickedModel(
         "model", "model", None
     )
@@ -329,7 +329,7 @@ def test_an_own_key_pick_uses_the_catalogs_name_and_keeps_another(monkeypatch) -
     )
 
     own_key = SimpleNamespace(harbor_model_prefix="bridge")
-    monkeypatch.setattr(plugin_runs, "litellm_byok_provider", lambda name: own_key)
+    monkeypatch.setattr(plugin_runs, "gateway_provider", lambda credential: own_key)
     monkeypatch.setattr(
         plugin_runs, "own_key_model", lambda row, name: f"bridge/{name}-v2"
     )
