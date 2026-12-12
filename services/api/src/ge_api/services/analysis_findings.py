@@ -251,13 +251,16 @@ def _objects(document: dict[str, Any], key: str) -> list[dict[str, Any]]:
 
 
 def _storable(value: object) -> bool:
-    """Whether every string in decoded JSON *value*, keys included, passes `_text`;
-    walked without recursion, so no depth json accepted can fail it."""
+    """Whether every string in decoded JSON *value*, keys included, passes `_text` and
+    every float is finite; walked without recursion, so no depth json accepted fails."""
     pending = [value]
     while pending:
         item = pending.pop()
         if isinstance(item, str):
             if item and _text(item) is None:
+                return False
+        elif isinstance(item, float):
+            if not math.isfinite(item):
                 return False
         elif isinstance(item, dict):
             pending.extend(item.keys())

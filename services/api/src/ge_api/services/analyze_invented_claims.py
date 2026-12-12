@@ -4,9 +4,7 @@ each scored run's newest explicit assessment from an SE Analyze report they read
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import datetime
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -30,38 +28,6 @@ from ge_core.ports.identity import Principal
 
 #: The `invented_claim_schema` versions this read understands; another stays unknown.
 SCHEMAS = frozenset({1})
-
-
-@dataclass(frozen=True)
-class Assessment:
-    """One projected attempt's assessment of a run, and the report that made it."""
-
-    run: UUID
-    analysis_id: UUID
-    published: datetime
-    position: int
-    schema: int
-    invented: bool | None
-
-
-def newest(
-    assessments: Iterable[Assessment], eligible: Collection[UUID]
-) -> dict[UUID, bool | None]:
-    """Each run's newest explicit assessment from an eligible report, the higher id
-    winning a tie; a null one stays the run's, so it supplies no label."""
-    picked: dict[UUID, Assessment] = {}
-    for found in assessments:
-        if found.analysis_id not in eligible or found.schema not in SCHEMAS:
-            continue
-        held = picked.get(found.run)
-        if held is None or _order(found) > _order(held):
-            picked[found.run] = found
-    return {run: found.invented for run, found in picked.items()}
-
-
-def _order(found: Assessment) -> tuple[datetime, UUID, int]:
-    """Newer report first, then the higher report id, then its earlier results line."""
-    return (found.published, found.analysis_id, -found.position)
 
 
 def _counts(
@@ -114,46 +80,55 @@ async def board_invented_claims(
         return summarize({}, configs)
     # A regrade grades the same agent output, so its root is the attempt's identity.
     attempt_run = aliased(TrialOutcome)
-    rows = (
-        await session.execute(
-            sa.select(
-                attempt_run.root_trial_id,
-                AnalysisAttempt.analysis_id,
-                sa.func.coalesce(Analysis.ended_at, Analysis.created_at),
-                AnalysisAttempt.position,
-                AnalysisAttempt.invented_claim_schema,
-                AnalysisAttempt.invented_claim,
-            )
-            .join(attempt_run, attempt_run.trial_id == AnalysisAttempt.trial_id)
-            .join(Analysis, Analysis.analysis_id == AnalysisAttempt.analysis_id)
-            .join(Trial, Trial.trial_id == AnalysisAttempt.trial_id)
-            .where(
-                attempt_run.root_trial_id == sa.any_(uuid_array(list(configs))),
-                # Review finding (newer null masks older label) shown invalid:
-                # ADR-0034 H1 takes the newest explicit assessment and a null
-                # supplies no label (Stop 1, Q1), so a null row stays the newest;
-                # test_a_newest_null_leaves_the_run_without_a_label pins it.
-                AnalysisAttempt.invented_claim_schema.is_not(None),
-                Analysis.status == AnalysisStatus.READY,
-                trial_visible_to(principal),
-            )
-        )
-    ).all()
-    found = [Assessment(*row) for row in rows]
-    if not found:
-        return summarize({}, configs)
-    reports = list(
-        await session.scalars(
-            sa.select(Analysis).where(
-                Analysis.analysis_id.in_(list({row.analysis_id for row in found}))
-            )
+    assessed = (
+        sa.select(AnalysisAttempt.analysis_id)
+        .join(attempt_run, attempt_run.trial_id == AnalysisAttempt.trial_id)
+        .join(Trial, Trial.trial_id == AnalysisAttempt.trial_id)
+        .where(
+            attempt_run.root_trial_id == sa.any_(uuid_array(list(configs))),
+            # Review finding (newer null masks older label) shown invalid:
+            # ADR-0034 H1 takes the newest explicit assessment and a null
+            # supplies no label (Stop 1, Q1), so a null row stays the newest;
+            # test_each_run_s_newest_assessment_is_picked_in_sql pins it.
+            AnalysisAttempt.invented_claim_schema.in_(sorted(SCHEMAS)),
+            trial_visible_to(principal),
         )
     )
+    # The metrics rule goes first, so a report whose metrics this viewer may not use
+    # costs the readers' rule nothing, however many there are.
+    reports = [
+        report
+        for report in await session.scalars(
+            sa.select(Analysis).where(
+                Analysis.status == AnalysisStatus.READY,
+                Analysis.analysis_id.in_(assessed),
+            )
+        )
+        if may_read_analysis_metrics(report, principal)
+    ]
+    if not reports:
+        return summarize({}, configs)
     readable = (await analysis_facts(session, reports, principal)).readable
-    eligible = {
-        report.analysis_id
-        for report in reports
-        if report.analysis_id in readable
-        and may_read_analysis_metrics(report, principal)
-    }
-    return summarize(newest(found, eligible), configs)
+    eligible = [
+        report.analysis_id for report in reports if report.analysis_id in readable
+    ]
+    if not eligible:
+        return summarize({}, configs)
+    # One row per run: its newest report's assessment, then the higher report id's,
+    # then that report's earlier results line's.
+    newest = (
+        assessed.with_only_columns(
+            attempt_run.root_trial_id, AnalysisAttempt.invented_claim
+        )
+        .join(Analysis, Analysis.analysis_id == AnalysisAttempt.analysis_id)
+        .where(AnalysisAttempt.analysis_id == sa.any_(uuid_array(eligible)))
+        .distinct(attempt_run.root_trial_id)
+        .order_by(
+            attempt_run.root_trial_id,
+            sa.func.coalesce(Analysis.ended_at, Analysis.created_at).desc(),
+            Analysis.analysis_id.desc(),
+            AnalysisAttempt.position,
+        )
+    )
+    labels = {run: invented for run, invented in (await session.execute(newest)).all()}
+    return summarize(labels, configs)

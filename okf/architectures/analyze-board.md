@@ -1357,17 +1357,24 @@ The board build adds three sections to the document, and the status read adds on
   from READY reports on trials the viewer may see (`trial_visible_to`). A report counts only when
   `analysis_facts(...).readable` admits it and `may_read_analysis_metrics` does, so a round report
   counts only for its launcher and admins, on custom benchmark, public dataset and model-setup
-  boards alike. Each run takes its newest assessment (`coalesce(ended_at, created_at)`, then the
-  higher report id, then the report's earlier results line); a newest null gives no label and no
-  older report is read instead. Per run group and for the board it returns `invented`, `assessed`
+  boards alike. It finds those reports first, one row each, and drops any whose metrics the viewer
+  may not read before `analysis_facts` runs; then one `DISTINCT ON (root_trial_id)` statement gives
+  each run its newest assessment from the eligible reports (`coalesce(ended_at, created_at)`, then
+  the higher report id, then the report's earlier results line), so one row per run reaches Python
+  however many reports assessed it (STA-111 review); a newest null gives no label and no older report
+  is read instead. Per run group and for the board it returns `invented`, `assessed`
   (invented plus not), `unknown` (scored runs with no usable assessment) and `rate`
   (`invented / assessed`, null at none assessed). Uploaded reports are never projected, so they
   never count. The Model-judged hallucination (invented-claim) rate card in Outcome and quality
   draws it once `total.assessed` is above 0, its totals under (i).
 
   On a scratch database (2026-12-12: 1,400 runs, 21,406 trials, 26,009 attempts in 204 reports)
-  it read in 43 to 47 ms for an admin and 168 to 181 ms for a contributor, most of the
+  the first form read in 43 to 47 ms for an admin and 168 to 181 ms for a contributor, most of the
   contributor's in `analysis_facts`; its attempts statement drives from `ix_trial_outcomes_root_trial_id` (12 ms).
+  With 200 more reports by another user's round, each assessing every run (306,009 attempts), that
+  form took 2.3 to 5.4 s for either viewer and the current one 0.71 to 0.79 s for an admin and 0.40 to
+  1.42 s for a contributor (medians 0.58 and 0.71 s over two runs), with identical results; what is
+  left grows with the attempts on the board's runs inside Postgres's index scans.
   Production counts are unmeasured, since no report yet records the assessment.
 
 Two extractors change with it. `setup_seconds` reads Harbor's `environment_setup` phase,

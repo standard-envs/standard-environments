@@ -1,5 +1,5 @@
-"""A report value its column cannot store leaves that one field out, so a NUL or a
-lone surrogate never fails the report's projection."""
+"""A report value its column cannot store leaves that one field out, so a NUL, a lone
+surrogate or a non-finite number never fails the report's projection."""
 
 from __future__ import annotations
 
@@ -81,3 +81,16 @@ def test_objects_leave_out_an_item_holding_a_string_postgres_cannot_store() -> N
     }
 
     assert findings._objects(document, "suggestions") == [kept]
+
+
+def test_objects_leave_out_an_item_holding_a_number_postgres_cannot_store() -> None:
+    """json decodes `NaN`, `Infinity` and an overflowing `1e400` to floats that jsonb
+    refuses, so an item holding one anywhere is left out; a finite one stays."""
+    document = json.loads(
+        '{"suggestions": [{"id": "s1", "score": NaN},'
+        ' {"id": "s2", "where": {"weights": [1, -Infinity]}},'
+        ' {"id": "s3", "score": 1e400},'
+        ' {"id": "s4", "score": 1e308, "count": 3, "ok": true}]}'
+    )
+
+    assert [item["id"] for item in findings._objects(document, "suggestions")] == ["s4"]
