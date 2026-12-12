@@ -329,8 +329,15 @@ async def test_generated_members_are_checked_in_existing_and_added_versions():
         await sharing.require_approved_members(session, BENCHMARK)
 
 
-async def test_share_candidates_honor_account_and_benchmark_filters(monkeypatch):
-    """Only active, unique, unshared non-owner emails are offered in order."""
+@pytest.mark.parametrize(
+    ("caller", "offered"),
+    [(OWNER, ["alpha", "zeta"]), (ADMIN, ["beta", "operator"])],
+)
+async def test_share_candidates_honor_account_and_benchmark_filters(
+    monkeypatch, caller, offered
+):
+    """Only active, unique, unshared non-owner emails in the caller's shared
+    organization are offered in order, whoever owns the benchmark."""
     users = [
         account("zeta", "zeta@example.com"),
         account("owner", "owner@example.com"),
@@ -342,7 +349,19 @@ async def test_share_candidates_honor_account_and_benchmark_filters(monkeypatch)
         account("no-email", None),
         account("empty", ""),
         account("alpha", "alpha@example.com"),
+        account("beta", "beta@example.com"),
+        account("gamma", "gamma@example.com"),
+        account("operator", "operator@example.com"),
     ]
+    team = {u.user_id for u in users} - {"beta", "gamma", "operator"}
+    kinds = {"team": "shared", "elsewhere": "shared", "staff": "internal"}
+    members = {
+        *{(user, "team") for user in team},
+        ("beta", "elsewhere"),
+        ("operator", "elsewhere"),
+        ("owner", "staff"),
+        ("gamma", "staff"),
+    }
     benchmark = SimpleNamespace(benchmark_id=BENCHMARK, owner_id="owner")
     events = []
 
@@ -390,6 +409,25 @@ async def test_share_candidates_honor_account_and_benchmark_filters(monkeypatch)
             if any("users.user_id NOT IN" in c for c in criteria):
                 shared = {BENCHMARK: {"shared"}}.get(params["benchmark_id_1"], set())
                 rows = [u for u in rows if u.user_id not in shared]
+            for condition in statement._where_criteria:
+                scoped = condition.compile(dialect=postgresql.dialect())
+                if "organization_members" not in str(scoped):
+                    continue
+                bound = scoped.params
+                viewer = [v for k, v in bound.items() if k.startswith("user_id")]
+                wanted = {
+                    getattr(v, "value", v)
+                    for k, v in bound.items()
+                    if k.startswith("kind")
+                }
+                teams = {
+                    org
+                    for user, org in members
+                    if [user] == viewer and kinds[org] in wanted
+                }
+                rows = [
+                    u for u in rows if any((u.user_id, org) in members for org in teams)
+                ]
             if any("lower(users.email) NOT IN" in c for c in criteria):
                 counts: dict[str, int] = {}
                 for user in active:
@@ -415,9 +453,9 @@ async def test_share_candidates_honor_account_and_benchmark_filters(monkeypatch)
     session = CandidateSession()
 
     async def manager(actual_session, principal, benchmark_id):
-        """Only the benchmark's owner gets its candidate list."""
+        """The owner or an operator gets the owner's benchmark's candidate list."""
         assert actual_session is session
-        assert principal is OWNER
+        assert principal is caller
         assert benchmark_id == BENCHMARK
         events.append("manager")
         return benchmark
@@ -432,9 +470,9 @@ async def test_share_candidates_honor_account_and_benchmark_filters(monkeypatch)
     monkeypatch.setattr(sharing, "require_share_manager", manager)
     monkeypatch.setattr(sharing, "require_approved_members", approved)
 
-    result = await sharing.share_candidates(session, OWNER, BENCHMARK)
+    result = await sharing.share_candidates(session, caller, BENCHMARK)
 
-    assert [user.user_id for user in result] == ["alpha", "zeta"]
+    assert [user.user_id for user in result] == offered
     assert events == ["manager", "approved"]
 
 

@@ -14,7 +14,7 @@ export function canShareBenchmark(benchmark: CustomBenchmark, userId: string, is
 }
 
 /** Manage named recipients without changing their application role; the email field
-    suggests every account a share would accept. */
+    suggests accounts in the caller's shared organization and takes any exact email. */
 export function BenchmarkSharing({ benchmarkId, userId, onClose }: {
   benchmarkId: string; userId: string; onClose: () => void;
 }) {

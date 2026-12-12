@@ -8,9 +8,11 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task, User
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.identity import OrganizationMember
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkInvalid,
@@ -18,6 +20,7 @@ from ge_api.services.custom_benchmarks import (
     load_owned,
 )
 from ge_api.services.identity import can_sign_in
+from ge_api.services.organization_access import own_organizations
 from ge_api.services.prompt_discovery import lock_source
 from ge_core.ports.identity import Principal
 
@@ -71,14 +74,16 @@ async def require_approved_members(
 async def share_candidates(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> list[User]:
-    """Active accounts a grant by email would accept: a unique email, not the owner,
-    and not already a recipient of this benchmark."""
+    """Accounts in the caller's shared organization that a grant by email would accept:
+    a unique email, not the owner, and not already a recipient of this benchmark."""
     benchmark = await require_share_manager(session, principal, benchmark_id)
     await require_approved_members(session, benchmark_id)
-    # Review note (2026-10-18): the principal chose to list every grantable account to
-    # any share manager, over owner-only or typed lookup; it reverses #1004's
-    # no-directory rule, is stated in okf/datasets/custom-benchmarks.md, and has no
-    # cap because no measured problem calls for one.
+    # No directory of other accounts (ADR-0038): anyone outside the caller's shared
+    # organization is shared with by typing their exact email.
+    teammate = aliased(OrganizationMember)
+    team = sa.select(teammate.user_id).where(
+        teammate.organization_id.in_(own_organizations(principal.user_id))
+    )
     email = sa.func.lower(User.email)
     duplicated = (
         sa.select(email)
@@ -99,6 +104,7 @@ async def share_candidates(
                 User.user_id != benchmark.owner_id,
                 User.user_id.not_in(shared),
                 email.not_in(duplicated),
+                User.user_id.in_(team),
             )
             .order_by(email, User.user_id)
         )
