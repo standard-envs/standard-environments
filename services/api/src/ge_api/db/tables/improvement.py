@@ -49,7 +49,9 @@ class AnalysisAttempt(Base):
     invented_claim: Mapped[bool | None] = mapped_column(sa.Boolean)
     invented_claim_schema: Mapped[int | None] = mapped_column(sa.SmallInteger)
     #: A positive finding's `[{path, locator}]`; its claim stays in the report files.
-    invented_claim_evidence: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB)
+    invented_claim_evidence: Mapped[list[dict[str, str]] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
 
 
 class AnalysisMiss(Base):

@@ -174,13 +174,13 @@ def _attempt(
         "job_id": _uuid(line.get("job_id")),
         "group_id": _uuid(line.get("run_group_id")),
         "task_id": _uuid(line.get("task_id")),
-        "task_name": line.get("task_name") or None,
-        "capability_key": line.get("capability_key") or None,
-        "harness": line.get("harness") or None,
-        "model": line.get("model") or None,
-        "outcome": line.get("outcome") or None,
+        "task_name": _text(line.get("task_name")),
+        "capability_key": _text(line.get("capability_key")),
+        "harness": _text(line.get("harness")),
+        "model": _text(line.get("model")),
+        "outcome": _text(line.get("outcome")),
         "reward": _number(line.get("reward")),
-        "error_type": line.get("error_type") or None,
+        "error_type": _text(line.get("error_type")),
         **_invented_claim(line),
     }
 
@@ -238,18 +238,42 @@ def _read_json(storage: ObjectStorage, file: AnalysisFile) -> dict[str, Any]:
 
 
 def _objects(document: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    """The objects in one of a document's lists."""
+    """The objects in one of a document's lists that Postgres can store whole."""
     found = document.get(key)
     return (
-        [item for item in found if isinstance(item, dict)]
+        [item for item in found if isinstance(item, dict) and _storable(item)]
         if isinstance(found, list)
         else []
     )
 
 
+def _storable(value: object) -> bool:
+    """Whether every string in decoded JSON *value*, keys included, passes `_text`;
+    walked without recursion, so no depth json accepted can fail it."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if item and _text(item) is None:
+                return False
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return True
+
+
 def _text(value: object) -> str | None:
-    """*value* when it is a non-empty string."""
-    return value if isinstance(value, str) and value else None
+    """*value* when it is a non-empty string Postgres can store: no NUL, and UTF-8
+    encodable, which a report's JSON escapes or CSV cells need not be."""
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return None
+    try:
+        value.encode()
+    except UnicodeEncodeError:  # a lone surrogate
+        return None
+    return value
 
 
 async def _insert_misses(
