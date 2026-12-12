@@ -119,9 +119,7 @@ def fleiss_kappa(verdicts: Sequence[Sequence[bool]]) -> float | None:
     return (observed - expected) / (1 - expected)
 
 
-type _ComparableKey = tuple[
-    UUID, UUID, str | None, UUID | None, str | None, int | None, str | None
-]
+type _ComparableKey = tuple[UUID, UUID, UUID | None, str | None, int | None, str | None]
 
 
 def _comparable_key(grade: ComparableGrade) -> _ComparableKey | None:
@@ -153,7 +151,6 @@ def _comparable_key(grade: ComparableGrade) -> _ComparableKey | None:
     return (
         grade.run_trial_id,
         source_job,
-        grade.retained_output_ref,
         grade.task_id,
         grade.task_digest,
         grade.task_version,
@@ -212,12 +209,17 @@ def reference_agreement(
                 if ref not in group or cand not in group:
                     continue
                 ref_rows, cand_rows = group[ref], group[cand]
+                refs = {
+                    row.retained_output_ref
+                    for row in (*ref_rows, *cand_rows)
+                    if row.retained_output_ref
+                }
                 digests = {
                     row.source_evidence_digest
                     for row in (*ref_rows, *cand_rows)
                     if row.source_evidence_digest
                 }
-                if len(digests) > 1:
+                if len(refs) > 1 or len(digests) > 1:
                     continue
                 ref_mean = sum(
                     r.reward for r in ref_rows if r.reward is not None
@@ -405,6 +407,8 @@ async def board_judging(
         if (named := named_by_job.get(r.grading_job_id)) is not None:
             judges_per_run[r.run_trial_id].add(named)
     multi_judge_runs = {run for run, js in judges_per_run.items() if len(js) >= 2}
+    # Review (local): TrialGrade.grade_trial_id is the primary key of trial_grades, so
+    # at most one row per run_trial_id can satisfy grade_trial_id == run_trial_id.
     root_sources = {
         r.run_trial_id: r.source_agent_job_id or r.grading_job_id
         for r in rows

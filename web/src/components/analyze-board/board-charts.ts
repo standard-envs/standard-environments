@@ -655,6 +655,8 @@ export function referenceJudgeBars(v: View, entry: ReferenceAgreement, metric: R
   if (!rows.length) return empty(v, `${label} is unavailable for ${refName} at ${entry.threshold.toFixed(2)}`);
   const names = rows.map((r) => displayModelName(r.judge));
   const layout = fit(rows.length, names.map((n) => n.length));
+  const colorIndex = new Map(entry.candidates.map((c, i) => [c.judge, i]));
+  /** Format a nullable agreement figure to two decimals, or a dash. */
   const f = (x: number | null) => (bad(x) ? "–" : fmt("fraction", x));
   /** Tooltip HTML for one candidate judge bar against the named reference judge. */
   const tipFor = (idx: number) => {
@@ -695,7 +697,7 @@ export function referenceJudgeBars(v: View, entry: ReferenceAgreement, metric: R
         emphasis: { itemStyle: { borderColor: v.T.ink, borderWidth: 1.5 } },
         data: rows.map((r, i) => ({
           value: r[metric]!, name: names[i],
-          itemStyle: { color: PALETTE[i % PALETTE.length], borderRadius: [3, 3, 0, 0] },
+          itemStyle: { color: PALETTE[(colorIndex.get(r.judge) ?? 0) % PALETTE.length], borderRadius: [3, 3, 0, 0] },
         })),
         label: {
           show: true, position: "top", distance: 4, color: v.T.ink, fontFamily: v.T.mono, fontSize: 12, fontWeight: 600,

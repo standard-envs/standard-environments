@@ -122,6 +122,7 @@ it("lets the viewer pick a named reference judge and switch between ROC-AUC, Pre
   render(<ReferenceJudgeBars v={patched({ stats: { ...stored.stats, judging } })} draw={draw} />);
   const select = screen.getByRole("combobox", { name: "Reference judge" }) as HTMLSelectElement;
   expect([...select.options].map((o) => o.value)).toEqual(["claude-code claude-haiku-5-5", "codex gpt-6-luna"]);
+  /** Return the drawn upright bars as [candidateName, value] pairs. */
   const firstBar = () => ((drawn.at(-1)!.opt.series as { data: { name: string; value: number }[] }[])[0].data.map((d) => [d.name, d.value]));
   expect(firstBar()).toEqual([["codex gpt-6-luna", 0.5]]);
 

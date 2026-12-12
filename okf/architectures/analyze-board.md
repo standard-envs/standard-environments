@@ -1316,10 +1316,10 @@ The board build adds three sections to the document, and the status read adds on
     recall at `PASS_LINE` (0.5 inclusive) for each named candidate judge against each named
     reference judge on comparable scored runs. `board_judging` joins an aliased `Task`
     (`grade_task = aliased(Task)` so `trial_visible_to` subqueries never auto-correlate) and
-    matches `(run_trial_id, source_agent_job_id, retained_output_ref, task_id, task_digest,
-    task_version, scoring_contract)` with `source_evidence_digest` consistency (resolving
-    legacy NULL `source_agent_job_id` rows via a conditional PK lookup when needed, and
-    calling `reward_keys` only on multi-judge runs). Repeated usable grades of one judge on
+    matches `(run_trial_id, source_agent_job_id, task_id, task_digest, task_version,
+    scoring_contract)` with `retained_output_ref` and `source_evidence_digest` consistency
+    (resolving legacy NULL `source_agent_job_id` rows via a conditional PK lookup when needed,
+    and calling `reward_keys` only on multi-judge runs). Repeated usable grades of one judge on
     one run average into one observation. `no judge`, unnamed CLI judges (`judge_model_unnamed`),
     self-pairs, missing/errored/non-finite rewards and mismatched revisions or contracts are
     excluded; zero denominators and single-class references yield `None`. The Grader agreement

@@ -125,6 +125,7 @@ export function ReferenceJudgeBars({ v, draw }: { v: View; draw: (built: Built) 
   const active = entries.find((e) => e.reference === pickedRef) ?? entries[0];
   const build = useCallback((fit: Fit) => referenceJudgeBars(v, active!, metric, fit), [v, active, metric]);
   if (!active) return null;
+  /** Format a nullable agreement figure to two decimals, or a dash. */
   const r2 = (x: number | null) => (bad(x) ? "–" : x.toFixed(2));
   const line = active.threshold.toFixed(2);
   return <div className="space-y-3">

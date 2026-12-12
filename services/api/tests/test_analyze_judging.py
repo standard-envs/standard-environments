@@ -364,6 +364,20 @@ def test_reference_agreement_rejects_mismatched_lineage_version_and_contract():
     )
     assert reference_agreement([g1, g2]) == []
 
+    # Legacy regrade with NULL retained_output_ref still pairs with a CAS root grade.
+    legacy = _grade(
+        r,
+        HAIKU,
+        0.8,
+        source_agent_job_id=src1,
+        task_id=t1,
+        retained_output_ref=None,
+        source_evidence_digest="cas:sha256:aaa:job",
+        is_regrade=True,
+    )
+    by_ref = {e["reference"]: e for e in reference_agreement([base, legacy])}
+    assert by_ref[LUNA]["candidates"][0]["runs"] == 1
+
 
 def test_reference_agreement_excludes_errored_missing_non_finite_and_no_judge():
     """Unusable grades and `no judge` never supply labels or predictions."""
@@ -541,6 +555,7 @@ async def test_board_judging_compiles_for_both_roles_and_resolves_legacy_lineage
     executed = []
 
     async def fake_execute(stmt):
+        """Compile each statement with PostgreSQL dialect and return canned rows."""
         stmt.compile(dialect=postgresql.dialect())
         executed.append(stmt)
         if len(executed) == 1:
