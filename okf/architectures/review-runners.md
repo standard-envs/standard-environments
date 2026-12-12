@@ -142,7 +142,7 @@ Each step changes production and needs the principal's yes. Steps 1 to 5 were do
      -t us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/review-runner:"$(git rev-parse --short HEAD)" --push .
    ```
 3. Add the five settings as a new version of `ge-main-control-plane-env` and rewrite the VM's env file ([main VM](../runbooks/main-vm.md)) (done 2026-11-16).
-4. Set the App's webhook URL to `https://app.standardenvs.com/api/github/review-runners` (done 2026-11-16 at `dev.standardenvs.com`; repoint it in the 2026-12-11 cutover).
+4. Set the App's webhook URL to `https://app.standardenvs.com/api/github/review-runners` (done 2026-11-16 at `dev.standardenvs.com`, which the App still names until the 2026-12-11 cutover repoints it).
 5. Install the App on this repository alone (done by 2026-11-16).
 
 ## Turning it off

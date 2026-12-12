@@ -209,6 +209,10 @@ def test_auth_on_the_old_host_saves_the_new_one(tmp_path, monkeypatch):
     )
     assert result.exit_code == 0, result.output
     assert [request.url.host for request in seen] == ["app.standardenvs.com"]
+    assert (
+        "note: https://dev.standardenvs.com/api/ge moved to "
+        "https://app.standardenvs.com/api/ge" in result.output
+    )
     assert json.loads(_push.config_path().read_text()) == {
         "url": "https://app.standardenvs.com/api/ge",
         "key": KEY,

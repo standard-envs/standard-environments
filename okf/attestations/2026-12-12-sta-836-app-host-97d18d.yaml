@@ -138,3 +138,10 @@
   status: pass
   method: "Read the API key section's bridge sentence against the changed CLI default and the API keys guide; the rest of the note was not re-read."
   details: "se auth signs in to the hosted bridge by default; --url remains for another site."
+- note: "okf/architectures/review-runners.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:34:28.575052Z"
+  kind: reread
+  status: pass
+  method: "Read step 4's webhook sentence against the cutover ordering; the rest of the note was not re-read."
+  details: "The GitHub App still names dev until the 2026-12-11 cutover repoints it."

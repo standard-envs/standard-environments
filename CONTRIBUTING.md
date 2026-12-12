@@ -18,12 +18,12 @@ Ask the repository owner, David, for the access your work needs:
 
 Create an account at
 [app.standardenvs.com](https://app.standardenvs.com/auth/sign-in), which runs the
-hosted app on the WorkOS Production application after the 2026-12-11 cutover. A
-local stack signs in to the invite-only Staging application instead (section 4),
-so it is a different GE account. After first sign-in, ask the owner to grant your
-hosted GE account the Dev role through Settings → People if your work needs
-developer permissions. First login otherwise creates a contributor account.
-WorkOS authentication does not assign GE roles.
+hosted app on the WorkOS Production application once the 2026-12-11 cutover
+lands. A local stack signs in to the invite-only Staging application instead
+(section 4), so it is a different GE account. After first sign-in, ask the owner
+to grant your hosted GE account the Dev role through Settings → People if your
+work needs developer permissions. First login otherwise creates a contributor
+account. WorkOS authentication does not assign GE roles.
 
 The public `standardenvs.com` site is separate from the app. A WorkOS
 account does not grant GitHub, GCP or SSH access.
