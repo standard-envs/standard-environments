@@ -18,3 +18,39 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because docs_seed/harnesses.json changed (one sentence added to harnesses-source-default-p). Searched the note for harness, source page and view=default: its harness mentions are the guide list order, init, Run setup options and se commands, none about the source page's default view. The rest of the note was not read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-463-overlap-source-preview"
+  at: "2026-12-12T05:42:57.240355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported: GET /harnesses/{name}/tree gains view=default and a SourceTree | SourceUnavailableView 200 answer. Searched each note for /harnesses/{name}/tree, harnesses/<name>/tree, view=default, SourceTree, source tree and openapi; none describes that route, and web/rest-inventory.json's row for it is unchanged (pnpm rest-inventory:check up to date). The rest of each note was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-463-overlap-source-preview"
+  at: "2026-12-12T05:42:57.240355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported: GET /harnesses/{name}/tree gains view=default and a SourceTree | SourceUnavailableView 200 answer. Searched each note for /harnesses/{name}/tree, harnesses/<name>/tree, view=default, SourceTree, source tree and openapi; none describes that route, and web/rest-inventory.json's row for it is unchanged (pnpm rest-inventory:check up to date). The rest of each note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-463-overlap-source-preview"
+  at: "2026-12-12T05:42:57.240355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported: GET /harnesses/{name}/tree gains view=default and a SourceTree | SourceUnavailableView 200 answer. Searched each note for /harnesses/{name}/tree, harnesses/<name>/tree, view=default, SourceTree, source tree and openapi; none describes that route, and web/rest-inventory.json's row for it is unchanged (pnpm rest-inventory:check up to date). The rest of each note was not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-463-overlap-source-preview"
+  at: "2026-12-12T05:42:57.240355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported: GET /harnesses/{name}/tree gains view=default and a SourceTree | SourceUnavailableView 200 answer. Searched each note for /harnesses/{name}/tree, harnesses/<name>/tree, view=default, SourceTree, source tree and openapi; none describes that route, and web/rest-inventory.json's row for it is unchanged (pnpm rest-inventory:check up to date). The rest of each note was not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-463-overlap-source-preview"
+  at: "2026-12-12T05:42:57.240355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported: GET /harnesses/{name}/tree gains view=default and a SourceTree | SourceUnavailableView 200 answer. Searched each note for /harnesses/{name}/tree, harnesses/<name>/tree, view=default, SourceTree, source tree and openapi; none describes that route, and web/rest-inventory.json's row for it is unchanged (pnpm rest-inventory:check up to date). The rest of each note was not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-463-overlap-source-preview"
+  at: "2026-12-12T05:42:57.240355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported: GET /harnesses/{name}/tree gains view=default and a SourceTree | SourceUnavailableView 200 answer. Searched each note for /harnesses/{name}/tree, harnesses/<name>/tree, view=default, SourceTree, source tree and openapi; none describes that route, and web/rest-inventory.json's row for it is unchanged (pnpm rest-inventory:check up to date). The rest of each note was not read."

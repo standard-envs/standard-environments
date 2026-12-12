@@ -30348,6 +30348,29 @@
         "title": "SourceTree",
         "type": "object"
       },
+      "SourceUnavailableView": {
+        "description": "The view `view=default` picked and why it has no source; no tree was read.",
+        "properties": {
+          "unavailable": {
+            "title": "Unavailable",
+            "type": "string"
+          },
+          "view": {
+            "enum": [
+              "original",
+              "adapter"
+            ],
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "view",
+          "unavailable"
+        ],
+        "title": "SourceUnavailableView",
+        "type": "object"
+      },
       "StudioLoadOptionsRead": {
         "description": "What the launcher prefills for this model; null off an Unsloth Studio.",
         "properties": {
@@ -50953,7 +50976,7 @@
     },
     "/harnesses/{name}/tree": {
       "get": {
-        "description": "Expose source files independently of runtime availability.",
+        "description": "Expose source files independently of runtime availability; `default` reads the\nview a page opens on with none named, or says why it has no source here.",
         "operationId": "tree",
         "parameters": [
           {
@@ -50973,7 +50996,8 @@
               "default": "original",
               "enum": [
                 "original",
-                "adapter"
+                "adapter",
+                "default"
               ],
               "title": "View",
               "type": "string"
@@ -51011,7 +51035,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SourceTree"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SourceTree"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SourceUnavailableView"
+                    }
+                  ],
+                  "title": "Response Tree"
                 }
               }
             },

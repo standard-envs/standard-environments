@@ -12,6 +12,8 @@ from ge_api import deps
 from ge_api.routers import harnesses
 from ge_api.services import harness_catalog
 
+# Review finding (an API-only checkout has no web/) does not hold: API tests run from
+# the whole repo, and others read web/ files so (test_compute_usage_bill_day_web.py).
 ROWS = json.loads(
     (Path(__file__).parents[3] / "web/src/data/harness-default-views.json").read_text()
 )
