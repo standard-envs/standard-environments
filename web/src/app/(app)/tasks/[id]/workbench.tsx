@@ -605,6 +605,7 @@ export function Workbench({
                     <WorkbenchOutputsTab
                       trialId={retainedTrial}
                       devUserId={identity.userId}
+                      canReadRunFolder={controlsRun}
                       agentPhaseFolder={shouldOfferAgentPhaseFolder(true, resources.transcript)}
                     />
                   ),
@@ -815,15 +816,20 @@ function WorkbenchJudgePanel({ toolbar, onEscape, children }: {
  * The Outputs tab's own fetch, not the host's: mounted only while this tab
  * is selected (`ModuleHost` renders inactive `additionalTabs` content lazily),
  * so a trial view does not fetch artifacts by default. Reads the same
- * `/trials/{id}/artifacts` listing the trial page's `TrialOutputs` does.
+ * `/trials/{id}/artifacts` listing the trial page's `TrialOutputs` does. The
+ * run folder is read only for the reader the API serves it to (STA-876).
  */
 export function WorkbenchOutputsTab({
   trialId,
   devUserId,
+  canReadRunFolder,
   agentPhaseFolder = false,
 }: {
   trialId: string;
   devUserId: string;
+  /** The run's submitter or an admin: the API's own rule for the run folder, so
+   *  another viewer's mount never fires the read that answers 404. */
+  canReadRunFolder: boolean;
   agentPhaseFolder?: boolean;
 }) {
   const traces = useQuery({
@@ -873,10 +879,15 @@ export function WorkbenchOutputsTab({
           This run left no retained outputs.
         </p>
       )}
-      {/* 451: the whole run folder, whatever the agent was asked to retain. */}
-      <RunFolder trialId={trialId} devUserId={devUserId} defaultShown />
-      {agentPhaseFolder ? (
-        <RunFolder trialId={trialId} devUserId={devUserId} phase="agent" />
+      {/* 451: the whole run folder, whatever the agent was asked to retain, to
+          the submitter and admins only, as the four folder routes are. */}
+      {canReadRunFolder ? (
+        <>
+          <RunFolder trialId={trialId} devUserId={devUserId} defaultShown />
+          {agentPhaseFolder ? (
+            <RunFolder trialId={trialId} devUserId={devUserId} phase="agent" />
+          ) : null}
+        </>
       ) : null}
     </>
   );

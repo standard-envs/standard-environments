@@ -14,7 +14,7 @@ import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { DocsDock } from "@/components/docs/docs-dock";
-import type { GradeReport, Task, Transcript } from "@/contracts";
+import type { GradeReport, Identity, Task, Transcript } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
@@ -27,6 +27,7 @@ import type { TrialStreamEvent } from "@/data/trial-stream";
 
 
 import { DocsProvider, useDocs } from "@/lib/docs-context";
+import { IdentityProvider } from "@/lib/identity";
 import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 
 import { Workbench } from "./workbench";
@@ -219,6 +220,7 @@ async function renderActiveWorkbench(options: {
   retryState?: Record<string, unknown>;
   job?: Partial<api.PlatformJob>;
   transcript?: Partial<Transcript>;
+  identity?: Identity;
   fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   streamImpl?: typeof trialStream.streamTrial;
   withDocs?: boolean;
@@ -272,7 +274,13 @@ async function renderActiveWorkbench(options: {
   });
   installFakeEventSource();
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
+    <LiveQueryProvider client={client}>
+      {options.identity ? (
+        <IdentityProvider initialIdentity={options.identity}>{children}</IdentityProvider>
+      ) : (
+        children
+      )}
+    </LiveQueryProvider>
   );
   const workbench = <Workbench taskId={TASK_ID} initialJobId={JOB_ID} />;
   render(
@@ -833,3 +841,74 @@ it.each([
   "workbench Outputs tab offers the agent phase folder only when shouldOfferAgentPhaseFolder holds (#2281)",
   assertAgentPhaseFolderGating,
 );
+
+/** A signed-in contributor who did not launch the fixture run. */
+const TEAMMATE: Identity = {
+  userId: "dev-teammate",
+  displayName: "Dev Teammate",
+  role: "contributor",
+  canReview: false,
+};
+
+/** An admin: the second role the private run folder is served to. */
+const ADMIN: Identity = {
+  userId: "dev-admin",
+  displayName: "Dev Admin",
+  role: "admin",
+  canReview: true,
+};
+
+/** Every URL the page fetched, in order, while answering from *respond*. */
+function recordingFetch(respond: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
+  const urls: string[] = [];
+  const impl = async (input: RequestInfo | URL, init?: RequestInit) => {
+    urls.push(String(input));
+    return respond(input, init);
+  };
+  return { urls, impl };
+}
+
+/** The run-folder reads the page made: the private tree, root or one directory. */
+function runFolderReads(urls: readonly string[]): string[] {
+  return urls.filter((url) => url.includes(`/trials/${TRIAL_ID}/files`));
+}
+
+it("shows a shared run's outputs to a viewer who did not launch it, and reads no run folder", /** STA-876: the tab must not request the submitter's private tree. */ async () => {
+  const user = userEvent.setup();
+  const { urls, impl } = recordingFetch(defaultFetchImpl());
+  await renderActiveWorkbench({ identity: TEAMMATE, fetchImpl: impl });
+
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  await user.click(await screen.findByRole("button", { name: /show 2 outputs/i }));
+  expect(screen.getByRole("button", { name: "app/answer.md" })).toBeInTheDocument();
+  expect(runFolderReads(urls), "an ineligible viewer must not read the private folder").toEqual([]);
+  expect(screen.queryByRole("heading", { name: "run folder" })).toBeNull();
+});
+
+it("keeps the empty-outputs state for a viewer who did not launch the run, with no run-folder read", /** STA-876: a denied folder is not drawn as an empty one. */ async () => {
+  const { urls, impl } = recordingFetch(/** Answer the outputs listing with no outputs. */ async () =>
+    Response.json([]),
+  );
+  await renderActiveWorkbench({ identity: TEAMMATE, fetchImpl: impl });
+
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  expect(await screen.findByText("This run left no retained outputs.")).toBeVisible();
+  expect(runFolderReads(urls)).toEqual([]);
+  expect(screen.queryByText("This run left no retained files.")).toBeNull();
+});
+
+it.each([
+  ["the run's submitter", undefined],
+  ["an admin", ADMIN],
+] as const)("offers the private run folder to %s", /** STA-876: ordinary and authorized access is unchanged. */ async (_who, identity) => {
+  const user = userEvent.setup();
+  const { urls, impl } = recordingFetch(defaultFetchImpl());
+  await renderActiveWorkbench({ identity, fetchImpl: impl });
+
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  expect(await screen.findByRole("heading", { name: "run folder" })).toBeInTheDocument();
+  await waitFor(() =>
+    expect(runFolderReads(urls).filter((url) => url.includes("directory="))).toHaveLength(1),
+  );
+});

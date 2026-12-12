@@ -278,10 +278,13 @@ job and analysis reads within 100 px of the pane's scroll edge. Its trace link s
 while the analysis controls load. A linked Harbor report scrolls the analysis panel into view
 when the report renders. Each row offers GE analyze on the run's job and, where `can_analyze` allows,
 Harbor's Analyze, whose report opens under the table. The run pane's **Outputs** tab
-shows the retained outputs, the run
-folder (`RunFolder`), and, when `shouldOfferAgentPhaseFolder` (`components/run-folder.tsx`)
-holds for a regraded trial, the **agent phase folder** (`phase="agent"`) below it (#2281;
-the draft workbench `/tasks/drafts/{id}` has no Outputs tab or run folder). When the
+shows the retained outputs to any reader the trial is not redacted for, and, to the run's
+submitter or an admin only, the run folder (`RunFolder`, the same rule
+`trial_artifacts.owned_run_folder_trial` enforces on the four folder routes) and, when
+`shouldOfferAgentPhaseFolder` (`components/run-folder.tsx`) holds for a regraded trial, the
+**agent phase folder** (`phase="agent"`) below it (#2281; the draft workbench
+`/tasks/drafts/{id}` has no Outputs tab or run folder). Other viewers' Outputs tab
+loads no folder at all, so a shared run logs no denied folder read (STA-876). When the
 `phase="agent"` listing returns 404 (stored agent tree missing), `fetchTrialFiles` marks the
 listing `unavailable` and `RunFolder` shows an unavailable-in-storage alert instead of an empty
 folder.
