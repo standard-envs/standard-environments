@@ -205,6 +205,7 @@ def _process_group_exists(process: subprocess.Popen[bytes]) -> bool:
     return True
 
 
+# polling-allowed: sampling _terminate_process_group one-shot 5 s kill grace
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
     """Give the complete Harbor group a bounded graceful shutdown, then kill."""
     _signal_process_group(process, signal.SIGTERM)
