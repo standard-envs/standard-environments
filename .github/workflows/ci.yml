@@ -79,8 +79,12 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: scripts/polling_guard/parser/pnpm-lock.yaml
+      # The parser's Bun: `.bun-version`'s release through the images' checksum-checked installer.
+      - if: matrix.surface == 'tools'
+        name: Install the pinned Bun
+        run: |
+          python3 images/web/fetch_bun.py .bun-version images/web/bun-releases.json "$RUNNER_TEMP/bun"
+          echo "$RUNNER_TEMP/bun/bin" >> "$GITHUB_PATH"
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           enable-cache: true

@@ -2235,6 +2235,9 @@ def test_shared_runtime_input_keeps_the_changed_source_owner(
         ("infra/gcpbatch/README.md", []),
         (".github/workflows/build.yml", []),
         ("images/web/Dockerfile", ["contracts-policy"]),
+        ("scripts/polling_guard/parser/bun.lock", ["contracts-policy"]),
+        ("scripts/polling_guard/parser/bunfig.toml", ["contracts-policy"]),
+        (".bun-version", ["contracts-policy"]),
         ("ruff.toml", []),
     ],
 )

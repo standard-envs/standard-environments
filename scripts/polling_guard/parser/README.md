@@ -7,15 +7,19 @@ Its immutable results retain the original source, offset-preserving code and
 comments-only views, owner spans, lexical bindings, executable fragments and
 manual-review ranges. Offsets are half-open Python Unicode character positions.
 
-Put pnpm on `PATH`, with version 10.32.1 available for this package and the
+Put Bun at the repository's `.bun-version` release on `PATH`, with the
 repository's `.nvmrc` Node on `PATH` or installed through mise, then run:
 
 ```sh
 sh scripts/polling_guard/parser/setup.sh
 ```
 
-Setup checks pnpm in this package's directory and uses its frozen lock with
-lifecycle scripts disabled. The runtime does not install packages or fall back
+Setup installs from the frozen `bun.lock` with lifecycle scripts disabled, under
+`bunfig.toml`'s isolated layout and 14-day release age. It then records
+`node_modules/.bun-install-receipt.json` with `python3`: hashes of `package.json`,
+`bun.lock` and `bunfig.toml`, and each direct package's installed version, refused
+off its exact pin. The gate reinstalls when the receipt no longer matches. The
+runtime does not install packages or fall back
 to another checkout. Missing dependencies, parser failures and the Astro loader's
 incompatible strict native version check fail visibly. Dynamic or unknown Astro
 script types are reported for manual review; callers must inspect those ranges

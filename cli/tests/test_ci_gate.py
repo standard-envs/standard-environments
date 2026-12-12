@@ -154,7 +154,8 @@ def test_dispatch_vitest_links_zeros_packages_after_installing_webs():
 
 
 def test_dispatch_tools_provisions_parser_runtime_before_cli_tests():
-    """The tools matrix has the pinned runtime for the parser's own setup."""
+    """The tools matrix has the pinned Node and Bun for the parser's own setup, and
+    keeps pnpm for the roots that still use it."""
     jobs = workflow()["jobs"]
     tools = next(
         row
@@ -181,12 +182,20 @@ def test_dispatch_tools_provisions_parser_runtime_before_cli_tests():
         if action.startswith("pnpm/"):
             assert actual["with"] == reference["with"]
         else:
-            assert actual["with"]["node-version-file"] == ".nvmrc"
-            assert actual["with"]["cache"] == "pnpm"
-            assert (
-                actual["with"]["cache-dependency-path"]
-                == "scripts/polling_guard/parser/pnpm-lock.yaml"
-            )
+            # The parser has no pnpm lock left to key a pnpm cache on.
+            assert actual["with"] == {"node-version-file": ".nvmrc"}
+    bun = next(s for s in python_steps if s.get("name") == "Install the pinned Bun")
+    assert bun["if"] == "matrix.surface == 'tools'"
+    assert bun["run"].split("\n")[:2] == [
+        "python3 images/web/fetch_bun.py .bun-version images/web/bun-releases.json "
+        '"$RUNNER_TEMP/bun"',
+        'echo "$RUNNER_TEMP/bun/bin" >> "$GITHUB_PATH"',
+    ]
+    assert python_steps.index(bun) < next(
+        index
+        for index, step in enumerate(python_steps)
+        if step.get("name") == "Python tests"
+    )
 
 
 @pytest.mark.parametrize(

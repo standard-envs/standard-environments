@@ -22,6 +22,7 @@ EXACT_NODE = re.compile(r"^(?:npm:[^@]+@)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 EXACT_PACKAGE_MANAGER = re.compile(
     r"^(?:pnpm|npm)@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+sha512\.[0-9a-f]{128})?$"
 )
+EXACT_BUN = re.compile(r"\d+\.\d+\.\d+")
 # A release version, prerelease suffix included, as it appears inside a download URL.
 SEMVER = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]*[0-9A-Za-z])?")
 # Strings and heredocs are read before comments, so `//` in a URL is never a comment.
@@ -142,12 +143,21 @@ def _check_node(root: Path, errors: list[str]) -> None:
     if match is None or int(match.group(1)) != PNPM_COOLDOWN_MINUTES:
         errors.append("web/pnpm-workspace.yaml: minimumReleaseAge must be 20160")
 
+    pin_file = root / ".bun-version"
+    bun_pin = pin_file.read_text().strip() if pin_file.is_file() else None
     for path in _files(root, "package.json"):
         document = json.loads(path.read_text())
         package_manager = document.get("packageManager")
-        if not isinstance(package_manager, str) or not EXACT_PACKAGE_MANAGER.fullmatch(
-            package_manager
-        ):
+        if package_manager is None and (path.parent / "bun.lock").is_file():
+            # A Bun root takes its release from the repository's one Bun pin.
+            if not EXACT_BUN.fullmatch(bun_pin or ""):
+                errors.append(
+                    f"{path.relative_to(root)}: .bun-version is not an exact Bun "
+                    f"release: {bun_pin}"
+                )
+        elif not isinstance(
+            package_manager, str
+        ) or not EXACT_PACKAGE_MANAGER.fullmatch(package_manager):
             errors.append(
                 f"{path.relative_to(root)}: packageManager is not exactly pinned: "
                 f"{package_manager}"

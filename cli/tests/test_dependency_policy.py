@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHECKER = REPO_ROOT / "scripts" / "check_dependency_policy.py"
 PLATFORMS = ("linux-x64", "macos-arm64")
@@ -96,6 +98,37 @@ def test_exact_package_manager_can_include_a_sha512_pin(tmp_path: Path) -> None:
         )
         result = _run_policy(tmp_path)
         assert result.returncode == expected, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("pin", "lock", "passed"),
+    [
+        ("1.4.5\n", True, True),
+        ("latest\n", True, False),
+        ("1.4\n", True, False),
+        (None, True, False),
+        ("1.4.5\n", False, False),
+    ],
+)
+def test_a_bun_root_takes_the_one_exact_bun_pin(
+    tmp_path: Path, pin: str | None, lock: bool, passed: bool
+) -> None:
+    """A package beside bun.lock needs no packageManager when `.bun-version` holds an
+    exact release; without the lock, the exact packageManager rule still applies."""
+    _write_valid_repository(tmp_path)
+    tool = tmp_path / "scripts" / "tool"
+    tool.mkdir(parents=True)
+    (tool / "package.json").write_text('{"dependencies":{"eslint":"9.39.5"}}\n')
+    if lock:
+        (tool / "bun.lock").write_text("{}\n")
+    if pin is not None:
+        (tmp_path / ".bun-version").write_text(pin)
+
+    result = _run_policy(tmp_path)
+
+    assert (result.returncode == 0) is passed, result.stderr
+    if not passed:
+        assert "scripts/tool/package.json" in result.stderr
 
 
 def test_python_cooldown_cannot_have_a_broad_bypass(tmp_path: Path) -> None:

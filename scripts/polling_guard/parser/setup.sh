@@ -22,13 +22,17 @@ if [ "$actual_node" != "v$expected_node" ]; then
   fi
 fi
 cd "$package_dir"
-actual_pnpm=$(pnpm --version 2>/dev/null || true)
+expected_bun=$(cat "$repo_dir/.bun-version")
+actual_bun=$(bun --version 2>/dev/null || true)
 if [ "$actual_node" != "v$expected_node" ]; then
   echo "polling parser setup requires Node $expected_node on PATH (found ${actual_node:-none})" >&2
   exit 1
 fi
-if [ "$actual_pnpm" != "10.32.1" ]; then
-  echo "polling parser setup requires pnpm 10.32.1 for the parser package (found ${actual_pnpm:-none})" >&2
+if [ "$actual_bun" != "$expected_bun" ]; then
+  echo "polling parser setup requires Bun $expected_bun from .bun-version on PATH (found ${actual_bun:-none})" >&2
   exit 1
 fi
-exec pnpm install --frozen-lockfile --ignore-scripts
+# The receipt goes first and returns only after the install and its pin check pass.
+rm -f node_modules/.bun-install-receipt.json
+bun install --frozen-lockfile --ignore-scripts
+exec python3 "$repo_dir/scripts/polling_parser_install.py" "$package_dir"

@@ -13,7 +13,13 @@ TSC_SUFFIXES = frozenset(
 )
 
 # The files a package's node_modules is installed from.
-PACKAGE_MANIFESTS = ("package.json", "pnpm-lock.yaml", "package-lock.json")
+PACKAGE_MANIFESTS = (
+    "package.json",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "bun.lock",
+    "bunfig.toml",
+)
 
 # Each declaration file's runtime module, which a package's tests load instead.
 DECLARATION_RUNTIMES = {".d.ts": ".js", ".d.mts": ".mjs", ".d.cts": ".cjs"}

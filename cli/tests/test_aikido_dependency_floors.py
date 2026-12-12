@@ -60,11 +60,26 @@ def test_aikido_security_floor(lock: str, package: str, floor: str) -> None:
 
 
 def _node_locked_versions(lock: Path, package: str) -> list[str]:
-    """Return every version of a package in a pnpm or npm lockfile."""
+    """Return every version of a package in a pnpm, npm or Bun lockfile."""
     import json
 
     import yaml
 
+    if lock.name == "bun.lock":
+        # Bun writes trailing commas; strings are matched first so none is altered.
+        text = re.sub(
+            r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])',
+            lambda match: match.group(1) or "",
+            lock.read_text(),
+        )
+        # Each entry starts with the resolved `name@version`, whatever key or alias
+        # places it, so a nested or aliased copy is read as itself.
+        resolved = [entry[0] for entry in json.loads(text)["packages"].values()]
+        return [
+            spec.rsplit("@", 1)[1]
+            for spec in resolved
+            if spec.rsplit("@", 1)[0] == package
+        ]
     if lock.suffix == ".json":
         entries = json.loads(lock.read_text())["packages"]
         return [
@@ -76,6 +91,35 @@ def _node_locked_versions(lock: Path, package: str) -> list[str]:
     return [
         key.rsplit("@", 1)[1] for key in entries if key.rsplit("@", 1)[0] == package
     ]
+
+
+BUN_LOCK = """{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": {
+      "dependencies": {
+        "eslint": "9.39.5",
+        "spawn": "npm:cross-spawn@7.0.5",
+      },
+    },
+  },
+  "packages": {
+    "cross-spawn": ["cross-spawn@7.1.2", "", { "dependencies": { "which": "2" } }, "s"],
+    "eslint": ["eslint@9.39.5", "", { "dependencies": { "cross-spawn": "^7" } }, "s"],
+    "eslint/cross-spawn": ["cross-spawn@7.0.6", "", {}, "s"],
+    "spawn": ["cross-spawn@7.0.5", "", {}, "s"],
+  }
+}
+"""
+
+
+def test_a_bun_lock_shows_every_copy_of_a_package(tmp_path: Path) -> None:
+    """A patched copy at the top cannot hide a vulnerable nested or aliased one."""
+    lock = tmp_path / "bun.lock"
+    lock.write_text(BUN_LOCK)
+    versions = _node_locked_versions(lock, "cross-spawn")
+    assert sorted(versions) == ["7.0.5", "7.0.6", "7.1.2"]
+    assert _node_locked_versions(lock, "spawn") == []
 
 
 def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
@@ -116,7 +160,7 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
         ("ramp-up/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
         ("landing/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
         ("services/zero/package-lock.json", "cross-spawn", "7.1.2", False),
-        ("scripts/polling_guard/parser/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
+        ("scripts/polling_guard/parser/bun.lock", "cross-spawn", "7.1.2", False),
     ],
 )
 def test_node_security_floor(lock: str, package: str, floor: str, pinned: bool) -> None:

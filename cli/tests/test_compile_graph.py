@@ -194,3 +194,24 @@ def test_the_graph_holds_compiled_files_runtime_modules_and_package_manifests(
     }
     for changed in ("web/pnpm-lock.yaml", "web/src/lib/patterns.mjs"):
         assert gate.node_packages([changed]) == ["motion/"]
+
+
+@pytest.mark.parametrize("manifest", ["bun.lock", "bunfig.toml"])
+def test_a_bun_roots_lock_and_config_are_graph_manifests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest: str
+) -> None:
+    """A Bun root's lock and config decide its installed tree, so the graph holds
+    them and a change to either, or its deletion, selects the package."""
+    root = (tmp_path / "repo").resolve()
+    for name in ("web/package.json", f"web/{manifest}", "motion/package.json"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("{}\n")
+    tsc = root / "motion/node_modules/.bin/tsc"
+    tsc.parent.mkdir(parents=True)
+    tsc.symlink_to(_stub_tsc(root, [str(root / "web/src/used.ts")]))
+    _use_graph(root, monkeypatch, ["false"])
+    graph = REAL_COMPILE_GRAPH(str(root), *gate.NODE_PACKAGE_GRAPHS["motion/"])
+    assert graph is not None and f"web/{manifest}" in graph
+    assert gate.node_packages([f"web/{manifest}"]) == ["motion/"]
+    (root / "web" / manifest).unlink()
+    assert gate.node_packages([f"web/{manifest}"]) == ["motion/"]

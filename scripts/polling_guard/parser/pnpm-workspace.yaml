@@ -1,8 +1,0 @@
-minimumReleaseAge: 20160
-# pnpm recreates a stale node_modules without asking, so an install with no TTY does not abort (#2498).
-confirmModulesPurge: false
-
-# STA-260: cross-spawn 7.1.2 fixes GHSA-ghv9-86vm-4v8m (critical), GHSA-m6qr-m48x-3xhh,
-# GHSA-w3gc-668g-rf8f and 7.1.0 %~dp0 bug; Dave approved <14d exception 2026-12-02.
-minimumReleaseAgeExclude:
-  - cross-spawn@7.1.2

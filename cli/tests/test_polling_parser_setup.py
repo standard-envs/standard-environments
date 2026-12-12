@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -43,12 +45,13 @@ PROBE = json.dumps(
 SETUP = "scripts/polling_guard/parser/setup.sh"
 READER = "cli/tests/test_reads_parser.py"
 OTHER = "cli/tests/test_other.py"
-FAKE_SETUP = """#!/bin/sh
+# Installs one package, then records through the real installer, as setup.sh does.
+FAKE_SETUP = f"""#!/bin/sh
 here=$(dirname "$0")
 echo run >> "$here/installs.log"
-mkdir -p "$here/node_modules/dep" "$here/node_modules/.pnpm"
-echo '{"version": "1.0.0"}' > "$here/node_modules/dep/package.json"
-cp "$here/pnpm-lock.yaml" "$here/node_modules/.pnpm/lock.yaml"
+mkdir -p "$here/node_modules/dep"
+echo '{{"name": "dep", "version": "1.0.0"}}' > "$here/node_modules/dep/package.json"
+exec "{sys.executable}" "{ROOT}/scripts/polling_parser_install.py" "$here"
 """
 
 
@@ -64,7 +67,7 @@ def _tracked_tree(root: Path) -> None:
         "scripts/polling_guard/parser/package.json": json.dumps(
             {"dependencies": {"dep": "1.0.0"}}
         ),
-        "scripts/polling_guard/parser/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+        "scripts/polling_guard/parser/bun.lock": '{"lockfileVersion": 2}\n',
         SETUP: FAKE_SETUP,
         READER: "from scripts.polling_guard import config\n\n\ndef test_it(): ...\n",
         OTHER: "def test_it(): ...\n",
@@ -114,10 +117,12 @@ def test_gate_installs_the_parser_once_before_the_lanes(
 
 
 def _package_copy(tmp_path: Path) -> Path:
-    """The real parser package without its node_modules, beside the pinned Node file."""
+    """The real parser package without its node_modules, beside the pinned Node and
+    Bun files and the installer its setup records through."""
     package = tmp_path / "tree/scripts/polling_guard/parser"
     shutil.copytree(PACKAGE, package, ignore=shutil.ignore_patterns("node_modules"))
-    shutil.copy(ROOT / ".nvmrc", tmp_path / "tree/.nvmrc")
+    for name in (".nvmrc", ".bun-version", "scripts/polling_parser_install.py"):
+        shutil.copy(ROOT / name, tmp_path / "tree" / name)
     return package
 
 
@@ -126,14 +131,34 @@ def _declared(package: Path) -> dict[str, str]:
     return json.loads((package / "package.json").read_text())["dependencies"]
 
 
+def _lane_receipt(package: Path, versions: dict[str, str]) -> dict[str, object]:
+    """The receipt lane-ready's lane-bun-receipt.py writes for *package* (schema 1)."""
+
+    def sha(name: str) -> str | None:
+        """The SHA-256 of one input's bytes, None when it is absent."""
+        path = package / name
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+    return {
+        "schema": 1,
+        "manifest": sha("package.json"),
+        "lock": sha("bun.lock"),
+        "config": sha("bunfig.toml"),
+        "packages": {
+            name: {"name": name, "version": v} for name, v in versions.items()
+        },
+    }
+
+
 def _install_dependencies(package: Path, versions: dict[str, str]) -> None:
-    """Leave the pinned versions and pnpm's recorded lockfile, as an install does."""
+    """Leave the given versions and the receipt lane-ready records after a setup."""
     for name, version in versions.items():
         (package / "node_modules" / name).mkdir(parents=True)
         manifest = package / "node_modules" / name / "package.json"
-        manifest.write_text(json.dumps({"version": version}))
-    (package / "node_modules/.pnpm").mkdir(parents=True, exist_ok=True)
-    shutil.copy(package / "pnpm-lock.yaml", package / "node_modules/.pnpm/lock.yaml")
+        manifest.write_text(json.dumps({"name": name, "version": version}))
+    receipt = package / polling_parser_install.RECEIPT
+    receipt.parent.mkdir(exist_ok=True)
+    receipt.write_text(json.dumps(_lane_receipt(package, versions)))
 
 
 def test_an_installed_package_starts_no_install(
@@ -192,8 +217,8 @@ def test_a_lockfile_only_change_starts_one_install(
     """A lockfile that moved while the direct pins did not is set up again."""
     package = _package_copy(tmp_path)
     _install_dependencies(package, _declared(package))
-    lock = package / "pnpm-lock.yaml"
-    lock.write_text(lock.read_text() + "# an indirect dependency moved\n")
+    lock = package / "bun.lock"
+    lock.write_text(lock.read_text() + "\n")
     started: list[list[str]] = []
     monkeypatch.setattr(
         polling_parser_install.subprocess,
@@ -223,6 +248,91 @@ def test_a_damaged_manifest_starts_one_install(
     )
     assert ensure_parser_installed(package) is True
     assert started == [["sh", str(package / "setup.sh")]]
+
+
+def test_a_bunfig_change_starts_one_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A changed Bun config (its age gate or layout) is set up again."""
+    package = _package_copy(tmp_path)
+    _install_dependencies(package, _declared(package))
+    config = package / "bunfig.toml"
+    config.write_text(config.read_text() + "\n")
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        polling_parser_install.subprocess,
+        "run",
+        lambda command, **_: started.append(command),
+    )
+    assert ensure_parser_installed(package) is True
+    assert started == [["sh", str(package / "setup.sh")]]
+
+
+@pytest.mark.parametrize("receipt", [None, '{"schema', "[]", "true"])
+def test_a_missing_or_malformed_receipt_starts_one_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, receipt: str | None
+) -> None:
+    """Whole packages with no receipt, or one lane-ready would refuse (a schema that
+    is not an integer included), are set up again."""
+    package = _package_copy(tmp_path)
+    _install_dependencies(package, _declared(package))
+    saved = package / polling_parser_install.RECEIPT
+    if receipt is None:
+        saved.unlink()
+    elif receipt == "true":
+        saved.write_text(saved.read_text().replace('"schema": 1', '"schema": true'))
+    else:
+        saved.write_text(receipt)
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        polling_parser_install.subprocess,
+        "run",
+        lambda command, **_: started.append(command),
+    )
+    assert ensure_parser_installed(package) is True
+    assert started == [["sh", str(package / "setup.sh")]]
+
+
+def test_setup_records_the_receipt_lane_ready_reads(tmp_path: Path) -> None:
+    """The recorded receipt is the one lane-ready writes, and no temporary is left."""
+    package = _package_copy(tmp_path)
+    declared = _declared(package)
+    _install_dependencies(package, declared)
+    (package / polling_parser_install.RECEIPT).unlink()
+    polling_parser_install.record(package)
+    saved = json.loads((package / polling_parser_install.RECEIPT).read_text())
+    assert saved == _lane_receipt(package, declared)
+    assert not list((package / "node_modules").glob("*.tmp"))
+
+
+def test_setup_refuses_to_record_a_direct_package_off_its_pin(tmp_path: Path) -> None:
+    """A direct package the install left at another version gets no receipt."""
+    package = _package_copy(tmp_path)
+    declared = _declared(package)
+    first = next(iter(declared))
+    _install_dependencies(package, {**declared, first: "0.0.1"})
+    (package / polling_parser_install.RECEIPT).unlink()
+    with pytest.raises(ValueError, match=first):
+        polling_parser_install.record(package)
+    assert not (package / polling_parser_install.RECEIPT).exists()
+
+
+def test_the_parser_keeps_its_package_policy_on_bun() -> None:
+    """The parser installs isolated, scripts off, under the 14-day age gate with only
+    its approved exception, and takes Bun's release from .bun-version alone."""
+    manifest = json.loads((PACKAGE / "package.json").read_text())
+    assert "packageManager" not in manifest
+    assert manifest["trustedDependencies"] == []
+    assert tomllib.loads((PACKAGE / "bunfig.toml").read_text()) == {
+        "install": {
+            "linker": "isolated",
+            "minimumReleaseAge": 14 * 24 * 60 * 60,
+            "minimumReleaseAgeExcludes": ["cross-spawn@7.1.2"],
+        }
+    }
+    # A lock from `bun pm migrate` alone lacks this line, and a plain install adds it.
+    assert '"trustedDependencies": [],' in (PACKAGE / "bun.lock").read_text()
+    assert not list(PACKAGE.glob("pnpm-*.yaml"))
 
 
 def test_the_gate_waits_for_an_install_in_progress_and_does_not_repeat_it(
