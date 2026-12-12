@@ -1,0 +1,6 @@
+[
+  { "originalUnavailable": null, "adapterUnavailable": null, "view": "original" },
+  { "originalUnavailable": null, "adapterUnavailable": "No Harbor adapter is available for this harness yet", "view": "original" },
+  { "originalUnavailable": "Original implementation source is not available here.", "adapterUnavailable": null, "view": "adapter" },
+  { "originalUnavailable": "Original implementation source is not available here.", "adapterUnavailable": "No Harbor adapter is available for this harness yet", "view": "original" }
+]

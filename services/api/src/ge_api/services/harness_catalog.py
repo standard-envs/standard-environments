@@ -16,7 +16,7 @@ from ge_api.adapters.harbor_roster import discovery_degraded, native_agent_defin
 from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_api.db.tables import HarnessCatalogRow
 from ge_api.services.agent_catalog import list_agent_catalog
-from ge_api.services.harness_sources import item_location
+from ge_api.services.harness_sources import catalog_item, item_location
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.agent_catalog import AgentCatalog, AgentCatalogItem
 from ge_core.process_logging import configure_process_logging, info_line
@@ -50,6 +50,16 @@ def _unavailable(
     except LookupError as exc:
         return str(exc)
     return None
+
+
+def default_view(name: str) -> tuple[Literal["original", "adapter"], str | None]:
+    """The view a page opens on with none named, and why it has no source here: the
+    adapter only when the original has none and it has, as `defaultHarnessView` does."""
+    item = catalog_item(name)
+    original = _unavailable(item, "original")
+    if original and not _unavailable(item, "adapter"):
+        return "adapter", None
+    return "original", original
 
 
 def harness_catalog() -> HarnessCatalogRead:

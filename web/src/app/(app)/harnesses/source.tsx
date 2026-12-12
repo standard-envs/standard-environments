@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import {
+  defaultHarnessView,
+  harnessDefaultSchema,
   harnessRequest,
   harnessText,
   privateHarnessUrl,
@@ -16,6 +18,7 @@ import {
   type HarnessView,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
+import { useZeroReadStarting } from "@/lib/zero-connection";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { safeHttpsUrl, selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import { SourceIntegration } from "./source-integration";
@@ -54,8 +57,26 @@ export function HarnessSource({
     enabled: privateVersion,
   });
   const [baseline, setBaseline] = useState<string | null>(null);
+  const starting = useZeroReadStarting();
+  // A bare address opened while this reader's replica starts reads its default view beside the catalog.
+  const [opened] = useState(() => ({ name, userId: identity.userId, early: !privateVersion && !initialView && !initialRevision && !initialPath && catalog.isPending && starting }));
+  const eligible = opened.early && opened.name === name && opened.userId === identity.userId;
+  const defaultRead = useQuery({
+    queryKey: ["harness-default", identity.userId, name],
+    queryFn: /** Read the default view's tree, or why it has no source here, with request cancellation. */ ({ signal }) =>
+      harnessRequest(`/${encodeURIComponent(name)}/tree?view=default`, harnessDefaultSchema, { signal }),
+    enabled: eligible,
+    // Review finding (an early 429 or 502 makes the page's own read fail too) does not hold: that read starts
+    // once this one ends and meets the same upstream and slot it would meet on a page with no early read.
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const earlyTree = defaultRead.data && "paths" in defaultRead.data ? defaultRead.data : undefined;
   // With no view in the address, open on the adapter when only the adapter has source here.
-  const defaultView: HarnessView = harness?.originalUnavailable && !harness.adapterUnavailable ? "adapter" : "original";
+  const defaultView = defaultHarnessView(harness);
   const [chosen, setView] = useState<HarnessView | undefined>(initialView);
   const view = chosen ?? defaultView;
   const [refresh, setRefresh] = useState(false);
@@ -68,6 +89,14 @@ export function HarnessSource({
   const reason = view === "original" ? harness?.originalUnavailable : harness?.adapterUnavailable;
   const unavailable = privateVersion || external ? null : reason ?? null;
   const browsable = !external && !unavailable;
+  // The early tree counts only once the catalog itself opens this harness on that same browsable view.
+  const possible = !!harness && browsable && !refresh;
+  const confirmed = possible && earlyTree?.view === view;
+  // The first catalog answer decides for good, waiting for the early read only while it could still match.
+  const [adopted, setAdopted] = useState<boolean>();
+  if (eligible && adopted === undefined && !catalog.isPending && (!possible || !defaultRead.isFetching)) setAdopted(confirmed);
+  // The page's first tree and file reads take the adopted early ones, once each.
+  const early = useRef({ treeTaken: false, fileTaken: false });
   const tree = useQuery({
     // Keyed on browsable so a view the live catalog stops browsing leaves the tree it cached behind.
     queryKey: [
@@ -82,18 +111,38 @@ export function HarnessSource({
     // Review finding (an unqualified revision should mean original) does not hold: the page
     // writes `view` beside every `revision` (selectFile, since #946), and a harness that opens
     // on its adapter never showed an original tree, so no link pairs it with an original revision.
-    queryFn: /** Load the selected source tree with request cancellation. */ ({ signal }) =>
-      harnessRequest(
+    queryFn: /** Load the selected source tree with request cancellation; the first read takes an adopted early tree. */ ({ signal }) => {
+      const offer = adopted && !early.current.treeTaken && view === earlyTree?.view && !refresh ? earlyTree : undefined;
+      early.current.treeTaken = true;
+      if (offer) return Promise.resolve(offer);
+      return harnessRequest(
         `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(initialRevision && !refresh && view === (initialView ?? defaultView) ? { revision: initialRevision } : {}) })}`,
         harnessTreeSchema, { signal },
-      ),
-    enabled: (privateVersion || !catalog.isPending) && browsable,
+      );
+    },
+    // Source admission takes one tree read per reader at a time, so the page's own waits for the early one.
+    // Review finding (stop waiting once the early tree is ruled out) does not hold: aborting the fetch leaves
+    // the server's handler holding this reader's slot until it ends, so the page's own read would get a 429.
+    enabled: (privateVersion || !catalog.isPending) && browsable && !defaultRead.isFetching,
     retry: false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
   });
   const path = useMemo(/** Prefer the selected file, then an entrypoint, README, or first path. */ () =>
     selectSourcePath(tree.data, selected), [selected, tree.data]);
+  const earlyPath = earlyTree ? selectSourcePath(earlyTree, null) : null;
+  const earlyFile = useQuery({
+    queryKey: ["harness-default-file", identity.userId, name, earlyTree?.view, earlyTree?.revision, earlyPath],
+    queryFn: /** Read the early tree's selected file with request cancellation. */ ({ signal }) =>
+      harnessText(harnessFileUrl(name, earlyTree!.view as HarnessView, earlyTree!.revision, earlyPath!), signal),
+    // Only until the catalog decides, and not once a tab or Refresh rules the early tree out.
+    enabled: eligible && adopted === undefined && !!earlyPath && !refresh && (chosen ?? earlyTree?.view) === earlyTree?.view,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
   const file = useQuery({
     queryKey: [
       "harness-file",
@@ -103,11 +152,17 @@ export function HarnessSource({
       tree.data?.revision,
       path,
     ],
-    enabled: !!tree.data && !!path,
+    // One file read per reader at a time too, so the page's own waits for the early one.
+    // Review finding (stop waiting once the early file is ruled out) does not hold, for the tree's reason above.
+    enabled: !!tree.data && !!path && !earlyFile.isFetching,
     retry: false,
-    queryFn: /** Load the selected file with request cancellation. */ ({ signal }) => harnessText(
-      privateVersion ? privateHarnessUrl(name, "file", path!) : harnessFileUrl(name, view, tree.data!.revision, path!), signal,
-    ),
+    queryFn: /** Load the selected file with request cancellation; the first read after adoption takes the early file. */ ({ signal }) => {
+      const offer = adopted && !early.current.fileTaken ? earlyFile.data : undefined;
+      early.current.fileTaken = true;
+      return offer !== undefined && view === earlyTree?.view && tree.data?.revision === earlyTree.revision && path === earlyPath
+        ? Promise.resolve(offer)
+        : harnessText(privateVersion ? privateHarnessUrl(name, "file", path!) : harnessFileUrl(name, view, tree.data!.revision, path!), signal);
+    },
   });
   // An empty tree has no file to load, and a failed file preview replaces the code view even when cached.
   const treeReady =
