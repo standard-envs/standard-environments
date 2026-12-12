@@ -2,7 +2,7 @@ import { Boxes } from "lucide-react";
 import { notFound } from "next/navigation";
 
 import { buttonVariants } from "@/components/ui/button";
-import { safeReturnPath, signUpHref, workosEnabled } from "@/lib/auth-config";
+import { openSignUpEnabled, safeReturnPath, signUpHref, workosEnabled } from "@/lib/auth-config";
 import { cn } from "@/lib/utils";
 import { SITE_NAME, TERMS_URL } from "@/lib/site";
 
@@ -16,6 +16,7 @@ export default async function SignIn({
   const params = await searchParams;
   const returnTo = safeReturnPath(params.returnTo ?? null);
   const reauth = params.reauth === "1";
+  const openSignUp = openSignUpEnabled();
   const startHref = `/auth/start?returnTo=${encodeURIComponent(returnTo)}${reauth ? "&reauth=1" : ""}`;
   return <main className="app-atmosphere grid min-h-screen place-items-center px-4">
     <section className="w-full max-w-sm rounded-2xl border border-border bg-panel/80 p-8 shadow-[0_24px_64px_color-mix(in_oklab,var(--bg)_70%,transparent)] backdrop-blur-xl">
@@ -26,7 +27,9 @@ export default async function SignIn({
       <p className="mt-2 text-sm text-muted">
         {reauth
           ? "Confirm your identity to continue this admin action."
-          : "Sign in or create an account with Google, GitHub, or an email code."}
+          : openSignUp
+            ? "Sign in or create an account with Google, GitHub, or an email code."
+            : "Access is by invitation. Use the email your invite went to, or the Google or GitHub account with that email."}
       </p>
       <p className="mt-3 text-sm text-muted">
         By signing in you agree to the{" "}
@@ -39,8 +42,7 @@ export default async function SignIn({
       >
         Continue
       </a>
-      {/* Review note: Staging remains invite-only; WorkOS controls account creation. */}
-      {!reauth && <a
+      {!reauth && openSignUp && <a
         href={signUpHref(returnTo)}
         className={cn(buttonVariants({ variant: "default" }), "mt-3 h-10 w-full text-sm")}
       >

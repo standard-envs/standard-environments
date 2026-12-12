@@ -59,10 +59,14 @@ was also rejected. WorkOS Staging retains invitations for local development.
 
 ## Consequences
 
-The app adds a Create account link and asks AuthKit for its sign-up screen;
-WorkOS settings decide whether that screen can create an account. Reauthentication
-always uses fresh sign-in. People invitations and organization invitations remain
-separate: an organization invitation does not grant membership until accepted.
-The public landing site's copy changes in the later cutover PR, because merging
-`landing/` deploys it immediately. Real Production sign-up, provider methods,
-verified-email handling, access restrictions and Radar state need cutover evidence.
+The app reads `GE_WEB_OPEN_SIGN_UP` (defaulting to `false` until cutover). When
+`GE_WEB_OPEN_SIGN_UP=true`, `/auth/sign-in` shows a Create account link,
+`/auth/start?screen=sign-up` asks AuthKit for its sign-up screen, and People says
+anyone can sign up; otherwise sign-in and People stay invite-only and
+`/auth/start?screen=sign-up` falls back to sign-in. WorkOS `allowSignUp` remains
+the enforcement switch for account creation. Reauthentication always uses fresh
+sign-in. People invitations and organization invitations remain separate: an
+organization invitation does not grant membership until accepted. The public
+landing site's copy changes in the later cutover PR, because merging `landing/`
+deploys it immediately. Real Production sign-up, provider methods, verified-email
+handling, access restrictions and Radar state need cutover evidence.

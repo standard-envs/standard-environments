@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
-import { authConfiguration, safeReturnPath, signInHref, signUpHref, workosEnabled } from "./auth-config";
+import { authConfiguration, openSignUpEnabled, safeReturnPath, signInHref, signUpHref, workosEnabled } from "./auth-config";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -67,4 +67,18 @@ it("sends a signed-out caller to the sign-in screen with the page they wanted", 
 it("starts sign-up with a safe return path", () => {
   expect(signUpHref("/runs?group=7")).toBe("/auth/start?screen=sign-up&returnTo=%2Fruns%3Fgroup%3D7");
   expect(signUpHref("//attacker.test")).toBe("/auth/start?screen=sign-up&returnTo=%2Fbenchmarks");
+});
+
+it.each([
+  [undefined, false],
+  ["", false],
+  ["false", false],
+  ["FALSE", false],
+  ["yes", false],
+  ["1", false],
+  ["true", true],
+  [" TRUE ", true],
+] as const)("reads GE_WEB_OPEN_SIGN_UP=%j as %s", (value, expected) => {
+  vi.stubEnv("GE_WEB_OPEN_SIGN_UP", value);
+  expect(openSignUpEnabled()).toBe(expected);
 });

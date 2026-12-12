@@ -19,7 +19,8 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
-it("starts sign-up with the configured callback and requested local return path", async () => {
+it("starts sign-up when GE_WEB_OPEN_SIGN_UP is true with the configured callback and local return path", async () => {
+  vi.stubEnv("GE_WEB_OPEN_SIGN_UP", "true");
   vi.mocked(getSignUpUrl).mockResolvedValue("https://api.workos.com/user_management/authorize?screen_hint=sign-up");
   const response = await signIn(new NextRequest("https://ge.test/auth/start?screen=sign-up&returnTo=%2Ftasks%2F123"));
 
@@ -29,13 +30,25 @@ it("starts sign-up with the configured callback and requested local return path"
   expect(response.headers.get("cache-control")).toBe("no-store");
 });
 
+it("falls back to sign-in for screen=sign-up when GE_WEB_OPEN_SIGN_UP is not enabled", async () => {
+  vi.mocked(getSignInUrl).mockResolvedValue("https://api.workos.com/user_management/authorize?state=sign-in");
+  const response = await signIn(new NextRequest("https://ge.test/auth/start?screen=sign-up&returnTo=%2Ftasks%2F123"));
+
+  expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/tasks/123" });
+  expect(getSignUpUrl).not.toHaveBeenCalled();
+  expect(response.headers.get("location")).toBe("https://api.workos.com/user_management/authorize?state=sign-in");
+  expect(response.headers.get("cache-control")).toBe("no-store");
+});
+
 it("drops an external return path when starting sign-up", async () => {
+  vi.stubEnv("GE_WEB_OPEN_SIGN_UP", "true");
   vi.mocked(getSignUpUrl).mockResolvedValue("https://api.workos.com/user_management/authorize");
   await signIn(new NextRequest("https://ge.test/auth/start?screen=sign-up&returnTo=https%3A%2F%2Fattacker.invalid"));
   expect(getSignUpUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/benchmarks" });
 });
 
 it("forces fresh sign-in when reauthentication and sign-up are both requested", async () => {
+  vi.stubEnv("GE_WEB_OPEN_SIGN_UP", "true");
   vi.mocked(getSignInUrl).mockResolvedValue("https://api.workos.com/user_management/authorize?max_age=0");
   await signIn(new NextRequest("https://ge.test/auth/start?screen=sign-up&reauth=1&returnTo=%2Fsettings"));
   expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/settings", maxAge: 0 });

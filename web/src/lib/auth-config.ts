@@ -33,6 +33,11 @@ export function authConfiguration() {
   return { origin: origin.origin, upstream: upstream.origin };
 }
 
+/** Whether this deployment's WorkOS environment allows open self sign-up. */
+export function openSignUpEnabled(): boolean {
+  return process.env.GE_WEB_OPEN_SIGN_UP?.trim().toLowerCase() === "true";
+}
+
 export function safeReturnPath(value: string | null): string {
   if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\r\n]/.test(value)) return DEFAULT_APP_PATH;
   const parsed = new URL(value, "https://ge.invalid");

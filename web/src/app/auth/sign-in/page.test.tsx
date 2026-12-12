@@ -11,7 +11,18 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-it("offers sign-in and account creation with the return path", async () => {
+it("defaults to invite-only sign-in without a Create account link", async () => {
+  render(await SignIn({ searchParams: Promise.resolve({ returnTo: "/tasks/123?tab=history" }) }));
+  expect(screen.getByRole("heading", { name: "Sign in to standard environments" })).toBeInTheDocument();
+  expect(screen.getByText(/Access is by invitation/)).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Create account" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute(
+    "href", `/auth/start?returnTo=${encodeURIComponent("/tasks/123?tab=history")}`,
+  );
+});
+
+it("offers sign-in and account creation when GE_WEB_OPEN_SIGN_UP is true", async () => {
+  vi.stubEnv("GE_WEB_OPEN_SIGN_UP", "true");
   render(await SignIn({ searchParams: Promise.resolve({ returnTo: "/tasks/123?tab=history" }) }));
   expect(screen.getByRole("heading", { name: "Sign in to standard environments" })).toBeInTheDocument();
   expect(screen.getByText(/Sign in or create an account with Google, GitHub, or an email code/)).toBeInTheDocument();
@@ -37,12 +48,14 @@ it("says that signing in agrees to the terms, with the terms linked", async () =
   expect(terms).not.toHaveClass("font-semibold");
 });
 
-it("offers sign-in and account creation as plain links", async () => {
+it("offers sign-in and account creation as plain links when open sign-up is enabled", async () => {
+  vi.stubEnv("GE_WEB_OPEN_SIGN_UP", "true");
   render(await SignIn({ searchParams: Promise.resolve({}) }));
   expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["https://standardenvs.com/terms/", "/auth/start?returnTo=%2Fbenchmarks", "/auth/start?screen=sign-up&returnTo=%2Fbenchmarks"]);
 });
 
 it("drops a hostile return path before it reaches the handoff link", async () => {
+  vi.stubEnv("GE_WEB_OPEN_SIGN_UP", "true");
   render(await SignIn({ searchParams: Promise.resolve({ returnTo: "//evil.invalid/x" }) }));
   expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/auth/start?returnTo=%2Fbenchmarks");
   expect(screen.getByRole("link", { name: "Create account" })).toHaveAttribute("href", "/auth/start?screen=sign-up&returnTo=%2Fbenchmarks");
@@ -54,6 +67,7 @@ it("is not a login step in development identity mode", async () => {
 });
 
 it("explains step-up reauthentication and preserves reauth=1 on the handoff link", async () => {
+  vi.stubEnv("GE_WEB_OPEN_SIGN_UP", "true");
   render(
     await SignIn({
       searchParams: Promise.resolve({ returnTo: "/settings?section=failed-runs", reauth: "1" }),
