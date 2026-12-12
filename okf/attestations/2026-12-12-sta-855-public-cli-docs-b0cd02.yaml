@@ -26,3 +26,10 @@
   status: pass
   method: "Read the landing route paragraph against the static Astro config, Wrangler asset paths, Header prop default and the new CLI page. The rest of the deployment runbook was outside this reread."
   details: "Adds the static CLI route and its header behavior."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-855-public-cli-docs"
+  at: "2026-12-12T23:02:34.588968Z"
+  kind: reread
+  status: pass
+  method: "Read the hand-written index decision against the Public pages list and the built CLI page test. Before the index edit, that test failed on the missing reference."
+  details: "Adds one public index entry linking to the CLI reference."

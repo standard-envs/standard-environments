@@ -15,6 +15,7 @@ related:
   - "okf/runbooks/main-vm.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-565"
+  - "https://linear.app/standard-environments/issue/STA-855"
   - "https://linear.app/standard-environments/document/sta-565-plan-a-hand-written-llmstxt-that-describes-every-feature-2fc7dd94ac7d"
 ---
 
@@ -41,7 +42,8 @@ for the public pages and Harbor's documentation. Astro copies it into the build,
 does not run for it, since `run_worker_first` names no `/llms.txt`. It leaves out internal hosts,
 money, this repo's tooling, and limits or button-by-button steps. Of the tools only admins can use,
 it describes just the benchmark builder and Task QA, each saying it stays admin-only until an admin
-opens it to everyone. There is no llms-full.txt, because there are no public docs to bundle.
+opens it to everyone. The public pages list includes the CLI reference at `/docs/cli/`.
+There is no `llms-full.txt`.
 
 In-app docs rule 1 in `CLAUDE.md` keeps it current: the PR that changes a feature updates this
 file when the change alters what it says.
