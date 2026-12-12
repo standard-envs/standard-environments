@@ -144,11 +144,18 @@ def _check_node(root: Path, errors: list[str]) -> None:
         errors.append("web/pnpm-workspace.yaml: minimumReleaseAge must be 20160")
 
     pin_file = root / ".bun-version"
-    bun_pin = pin_file.read_text().strip() if pin_file.is_file() else None
+    # One line, CRLF allowed, as images/web/fetch_bun.py reads the pin.
+    pin_lines = (
+        pin_file.read_text().replace("\r\n", "\n").splitlines()
+        if pin_file.is_file()
+        else []
+    )
+    bun_pin = pin_lines[0] if len(pin_lines) == 1 else None
+    bun_roots = {lock.parent for lock in _files(root, "bun.lock")}
     for path in _files(root, "package.json"):
         document = json.loads(path.read_text())
         package_manager = document.get("packageManager")
-        if package_manager is None and (path.parent / "bun.lock").is_file():
+        if package_manager is None and path.parent in bun_roots:
             # A Bun root takes its release from the repository's one Bun pin.
             if not EXACT_BUN.fullmatch(bun_pin or ""):
                 errors.append(

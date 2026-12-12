@@ -381,7 +381,7 @@ else exit 1; fi
 
 
 def _run_bun_setup(
-    tmp_path: Path, bun_version: str, installed: str
+    tmp_path: Path, bun_version: str, installed: str, pin: str = "1.4.5\n"
 ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
     """Run a copy of setup.sh under fake Node and Bun, after a valid-looking receipt;
     its result, the install log and the receipt path."""
@@ -395,7 +395,7 @@ def _run_bun_setup(
         checkout / "scripts/polling_parser_install.py",
     )
     (checkout / ".nvmrc").write_text("24.22.1\n")
-    (checkout / ".bun-version").write_text("1.4.5\n")
+    (checkout / ".bun-version").write_bytes(pin.encode())
     (package / "package.json").write_text('{"dependencies": {"dep": "1.0.0"}}\n')
     (package / "bun.lock").write_text("{}\n")
     receipt = package / "node_modules/.bun-install-receipt.json"
@@ -427,13 +427,21 @@ def _run_bun_setup(
     return result, install_log, receipt
 
 
-@pytest.mark.parametrize("bun_version", ["1.4.5", "1.4.4", "missing"])
+@pytest.mark.parametrize(
+    ("bun_version", "pin"),
+    [
+        ("1.4.5", "1.4.5\n"),
+        ("1.4.5", "1.4.5\r\n"),
+        ("1.4.4", "1.4.5\n"),
+        ("missing", "1.4.5\n"),
+    ],
+)
 def test_setup_checks_bun_against_the_bun_version_pin(
-    tmp_path: Path, bun_version: str
+    tmp_path: Path, bun_version: str, pin: str
 ) -> None:
-    """Setup installs only with .bun-version's Bun, frozen with scripts off, then
-    records the receipt lane-ready reads."""
-    result, install_log, receipt = _run_bun_setup(tmp_path, bun_version, "1.0.0")
+    """Setup installs only with .bun-version's Bun (a CRLF line read as the Bun
+    installer reads it), frozen with scripts off, then records the receipt."""
+    result, install_log, receipt = _run_bun_setup(tmp_path, bun_version, "1.0.0", pin)
     if bun_version == "1.4.5":
         assert result.returncode == 0, result.stderr
         assert install_log.read_text().splitlines() == [

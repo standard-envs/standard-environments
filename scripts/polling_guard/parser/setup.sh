@@ -23,6 +23,7 @@ if [ "$actual_node" != "v$expected_node" ]; then
 fi
 cd "$package_dir"
 expected_bun=$(cat "$repo_dir/.bun-version")
+expected_bun=${expected_bun%"$(printf '\r')"}
 actual_bun=$(bun --version 2>/dev/null || true)
 if [ "$actual_node" != "v$expected_node" ]; then
   echo "polling parser setup requires Node $expected_node on PATH (found ${actual_node:-none})" >&2
