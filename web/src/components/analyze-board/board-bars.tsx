@@ -123,6 +123,7 @@ export function ReferenceJudgeBars({ v, draw }: { v: View; draw: (built: Built) 
   const [pickedRef, setPickedRef] = useState<string>();
   const [metric, setMetric] = useState<ReferenceMetric>("roc_auc");
   const active = entries.find((e) => e.reference === pickedRef) ?? entries[0];
+  /** Build the upright reference-judge bar chart for the measured row width. */
   const build = useCallback((fit: Fit) => referenceJudgeBars(v, active!, metric, fit), [v, active, metric]);
   if (!active) return null;
   /** Format a nullable agreement figure to two decimals, or a dash. */
