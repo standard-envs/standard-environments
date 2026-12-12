@@ -5,3 +5,10 @@
   status: pass
   method: "Read the public and private route claims against gateway main.py route allowlist, proxy and healthz, and security.tftest.hcl; checked encoded delimiter and SDK slash tests. Historical LiteLLM 1.97 OpenAPI counts were not rechecked."
   details: "Records the encoded delimiter refusal and clarifies healthz and named GET routes."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/sta-86-gateway"
+  at: "2026-12-12T13:40:16.693365Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note at the PR head against gateway main.py (_ALLOWED_EXACT, _ALLOWED_MODEL_PREFIXES, _NAMED_ROUTE, /healthz, and proxy's raw_path %2e/%5c/%3f/%23 refusal returning 404 before headers, key or token), security.tftest.hcl's public-facade, invoker and no-volume asserts, and the 1.109.0 pin in infra/litellm/pyproject.toml; the LiteLLM 1.97 OpenAPI path counts were not rechecked."
+  details: "Re-read after main.py's 2026-12-11 encoded ? and # refusal; the note already states it."
