@@ -1997,6 +1997,17 @@ async def test_canary_uses_the_same_account_for_its_secret_and_all_attempts(
     ] == [account, account, account]
 
 
+def test_blank_canary_account_does_not_use_the_shared_runner(tmp_path: Path) -> None:
+    """A blank canary entry fails account selection with a shared runner set."""
+    job_id = uuid4()
+    settings = batch_settings(canary_runner_service_accounts={job_id: ""})
+    runner = Harness(tmp_path, settings).runner
+    with pytest.raises(
+        AssertionError, match="Batch runner service account must be set"
+    ):
+        runner._runner_account(settings.canary_runner_service_accounts.get(job_id))
+
+
 async def test_canary_map_does_not_change_a_legacy_handle_or_another_job(
     tmp_path: Path,
 ) -> None:

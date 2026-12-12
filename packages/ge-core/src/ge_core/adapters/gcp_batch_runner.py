@@ -1044,9 +1044,13 @@ class GcpBatchRunner:
         return clients.tree_cas
 
     def _runner_account(self, dedicated_account: str | None) -> str:
-        """Return the job's dedicated account or the shared runner account."""
-        account = dedicated_account or self._settings.runner_service_account
-        assert account
+        """Use the shared runner only when the job has no dedicated account."""
+        account = (
+            self._settings.runner_service_account
+            if dedicated_account is None
+            else dedicated_account
+        )
+        assert account, "Batch runner service account must be set"
         return account
 
     async def _ensure_secret(
