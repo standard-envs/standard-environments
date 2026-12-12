@@ -54,6 +54,11 @@ resource "google_project_iam_custom_role" "canary_job_objects" {
   role_id     = "geBatchJobObjects"
   title       = "GE Batch job objects"
   permissions = ["storage.objects.create", "storage.objects.delete", "storage.objects.get", "storage.objects.list"]
+  # GCS requires create and delete to replace the job's phase markers and relay
+  # pointers. The bucket keeps deleted and replaced generations restorable for
+  # 90 days under its soft-delete policy.
+
+  depends_on = [google_project_service.apis["iam.googleapis.com"]]
 }
 
 resource "google_storage_managed_folder_iam_member" "canary_job_objects" {
