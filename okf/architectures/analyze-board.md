@@ -1020,8 +1020,8 @@ unit `milliseconds`, lower is better, median across tasks) hold each trial's med
 percentile first-token delay from `gateway_ttft`, as `platform-gateway.md` describes. Only a trial of a
 job with a gateway route and at least one placed streamed call to the route's model has them, so a
 run whose agent did not call its model through the gateway shows neither row. Each value is
-complete, as the board reads only complete values: a call with no `first_token_at` (a non-streamed
-call) adds no delay, and a failed call does not count. Inserting a qualifying record queues a score
+complete, as the board reads only complete values. An untimed successful call can establish or
+contradict session attribution for a timed call. Inserting a qualifying record queues a score
 refresh for its routed job in each affected task family, including after trial completion. Text and
 upright chart labels use milliseconds below 1,000 ms and seconds from 1,000 ms. A score rebuild
 covering the trial after its call records are deleted, on the owner's request or at expiry, stores

@@ -43,8 +43,11 @@ route's own model go to the trial they name, else to the one trial whose agent w
 call's start, else, where windows overlap, to the trial that holds all its session's other calls. A
 call names the route's model, or its gateway entry where the route stores one (`deployment_alias`:
 a login's alias, or a self-hosted endpoint's). Any other call is left out, never guessed. The
-registry stores each trial's p50 and p90 delay in milliseconds. A partial index on
-`(job_id, model)` serves the record lookup. The insert statement queues one drain-only score
+registry stores each trial's p50 and p90 delay in milliseconds. Untimed calls can establish
+or contradict session ownership. The reader streams those calls only for sessions with a
+measured sample in the same routed job and keeps ownership evidence without retaining untimed
+calls as samples. A partial index on `(job_id, model)` serves both uses. The insert statement
+queues one drain-only score
 refresh per matching job and task family in the same commit, including for records that arrive
 after trial completion.
 

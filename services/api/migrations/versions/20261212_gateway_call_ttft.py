@@ -11,7 +11,12 @@ depends_on = None
 _TABLE = "gateway_call_records"
 _INDEX = "ix_gateway_call_records_ttft"
 _TRIGGER = "score_refresh_gateway_call_insert"
-_CALLS = "key_kind = 'job' AND status = 'success' AND started_at IS NOT NULL"
+# A session anchor without a delay can confirm or contradict a timed call's owner.
+# Code rules 12 and 14 leave eligible evidence uncapped.
+_CALLS = (
+    "key_kind = 'job' AND status = 'success' AND started_at IS NOT NULL "
+    "AND (first_token_at >= started_at OR session <> '')"
+)
 
 _FAMILIES = f"""
  WITH routed AS MATERIALIZED (

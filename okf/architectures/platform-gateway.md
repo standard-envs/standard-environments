@@ -1836,12 +1836,15 @@ any other model are left out. `place_calls` then gives each call to the trial
 its `trial_id` names, else to the one trial of the job whose agent window holds its `started_at`, ends
 included. That window is `harbor_payload.agent_execution`, else each agent-running step's. A call in two
 windows goes to the trial that holds all its session's single-window calls, else to none, and a call in no
-window goes to none. A trial's delays are `first_token_at - started_at` in milliseconds for the calls
-that have a first token. The paired `(job_id, model)` lookup uses the partial index
-`ix_gateway_call_records_ttft` for successful job-key calls with a start time. The same migration,
-`a512af7012c9`, queues a score refresh for each affected routed job and task family when such a
-call is inserted. A record that arrives after its trial was scored can update the Analyze board
-through the standard score drain. Duplicate finalize notices insert no row and queue no refresh.
+window goes to none. The reader streams timed samples and untimed calls from their sessions in
+the same routed job. An untimed call can establish or contradict ownership. The sweep keeps one
+ownership verdict per session and only timed calls as samples. A trial's delays are
+`first_token_at - started_at` in milliseconds. The paired `(job_id, model)` lookup uses the partial
+index `ix_gateway_call_records_ttft` for successful job-key calls with a start time and either a
+first token at or after that start or a nonempty session. Migration `a512af7012c9` queues a
+score refresh for each affected routed job and task family when such a call is inserted. A record
+that arrives after its trial was scored can update Analyze through the standard score drain.
+Duplicate finalize notices insert no row and queue no refresh.
 
 **Front door.** It forwards `x-claude-code-session-id`, `x-claude-code-agent-id`,
 `x-claude-code-parent-agent-id`, `session-id`, `thread-id`, `traceparent` and `baggage`, so the

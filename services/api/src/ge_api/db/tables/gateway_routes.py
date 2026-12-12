@@ -434,7 +434,8 @@ class PluginRunGatewayRoute(Base):
 
 #: Static predicate shared by the TTFT query and its index, including on generic plans.
 TTFT_CALL_PREDICATE = (
-    "key_kind = 'job' AND status = 'success' AND started_at IS NOT NULL"
+    "key_kind = 'job' AND status = 'success' AND started_at IS NOT NULL "
+    "AND (first_token_at >= started_at OR session <> '')"
 )
 
 

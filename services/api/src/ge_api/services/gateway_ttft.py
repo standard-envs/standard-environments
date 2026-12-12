@@ -30,6 +30,13 @@ class GatewayCall:
     session: str | None = None
     trial_id: str | None = None
 
+    @property
+    def delay_ms(self) -> float | None:
+        """Return the delay when a first token arrived at or after the start."""
+        if self.first_token_at is None or self.first_token_at < self.started_at:
+            return None
+        return (self.first_token_at - self.started_at).total_seconds() * 1000
+
 
 def _instant(value: Any) -> datetime | None:
     """An ISO timestamp from Harbor's payload, read as UTC when it names no zone."""
@@ -61,54 +68,71 @@ def agent_windows(agent_execution: Any, step_results: Any) -> list[Window]:
     return [span for span in spans if span]
 
 
+class _CallPlacement:
+    """Sweep one job's ordered calls, keeping samples and compact session evidence."""
+
+    def __init__(self, windows: Mapping[UUID, Sequence[Window]]) -> None:
+        """Index named trials and order window starts ahead of calls and ends."""
+        self._named = {str(trial_id): trial_id for trial_id in windows}
+        self._edges = iter(
+            sorted(
+                (moment, side, trial_id)
+                for trial_id, spans in windows.items()
+                for start, end in spans
+                for moment, side in ((start, 0), (end, 2))
+            )
+        )
+        self._edge = next(self._edges, None)
+        self._active: Counter[UUID] = Counter()
+        self._placed: dict[UUID, list[GatewayCall]] = defaultdict(list)
+        self._owners: dict[str, UUID | None] = {}
+        self._shared: list[tuple[GatewayCall, set[UUID]]] = []
+
+    def add(self, call: GatewayCall) -> None:
+        """Place a call using its named trial or the active windows."""
+        while self._edge is not None and self._edge[:2] < (call.started_at, 1):
+            _, side, trial_id = self._edge
+            self._active[trial_id] += 1 if side == 0 else -1
+            if not self._active[trial_id]:
+                del self._active[trial_id]
+            self._edge = next(self._edges, None)
+        given = self._named.get((call.trial_id or "").lower())
+        holders = {given} if given else self._active.keys()
+        measured = call.delay_ms is not None
+        if len(holders) == 1:
+            (trial_id,) = holders
+            if measured:
+                self._placed[trial_id].append(call)
+            if (
+                call.session
+                and self._owners.setdefault(call.session, trial_id) != trial_id
+            ):
+                self._owners[call.session] = None
+        elif len(holders) > 1 and measured and call.session:
+            self._shared.append((call, set(holders)))
+
+    def finish(self) -> dict[UUID, list[GatewayCall]]:
+        """Place overlapping samples whose session confirms a single covering trial."""
+        for call, holders in self._shared:
+            owner = self._owners.get(call.session or "")
+            if owner is not None and owner in holders:
+                self._placed[owner].append(call)
+        return dict(self._placed)
+
+
 def place_calls(
     windows: Mapping[UUID, Sequence[Window]], calls: Iterable[GatewayCall]
 ) -> dict[UUID, list[GatewayCall]]:
-    """Each call in the trial it names, else the one whose agent window holds it, else
-    the one that holds its session's other calls; any other call is no trial's."""
-    named = {str(trial_id): trial_id for trial_id in windows}
-    edges = sorted(
-        (moment, side, trial_id)
-        for trial_id, spans in windows.items()
-        for start, end in spans
-        for moment, side in ((start, 0), (end, 2))
-    )
-    active: Counter[UUID] = Counter()
-    placed: dict[UUID, list[GatewayCall]] = defaultdict(list)
-    sessions: dict[str, set[UUID]] = defaultdict(set)
-    shared: list[tuple[GatewayCall, set[UUID]]] = []
-    edge = 0
-    # A sweep in time: at one instant starts come before calls and ends after them.
+    """Place a batch of measured calls using the same sweep as the streamed reader."""
+    placement = _CallPlacement(windows)
     for call in sorted(calls, key=lambda c: c.started_at):
-        while edge < len(edges) and edges[edge][:2] < (call.started_at, 1):
-            _, side, trial_id = edges[edge]
-            active[trial_id] += 1 if side == 0 else -1
-            if not active[trial_id]:
-                del active[trial_id]
-            edge += 1
-        given = named.get((call.trial_id or "").lower())
-        holders = {given} if given else set(active)
-        if len(holders) > 1:
-            shared.append((call, holders))
-        elif holders:
-            (trial_id,) = holders
-            placed[trial_id].append(call)
-            if call.session:
-                sessions[call.session].add(trial_id)
-    for call, holders in shared:
-        owners = sessions.get(call.session or "", set())
-        if len(owners) == 1 and owners <= holders:
-            placed[next(iter(owners))].append(call)
-    return dict(placed)
+        placement.add(call)
+    return placement.finish()
 
 
 def _ttft(calls: Sequence[GatewayCall]) -> tuple[float, ...]:
     """First-token delays of the calls that streamed one after they started."""
-    return tuple(
-        (call.first_token_at - call.started_at).total_seconds() * 1000
-        for call in calls
-        if call.first_token_at is not None and call.first_token_at >= call.started_at
-    )
+    return tuple(delay for call in calls if (delay := call.delay_ms) is not None)
 
 
 async def trial_ttft(
@@ -132,28 +156,26 @@ async def trial_ttft(
     if not routes:
         return {}
     job_ids, models = zip(*routes, strict=True)
-    by_job: dict[str, list[GatewayCall]] = defaultdict(list)
-    for row in await session.execute(
+    route_scope = in_arrays(
+        (GatewayCallRecord.job_id, GatewayCallRecord.model),
+        text_array(job_ids),
+        text_array(models),
+    )
+    measured = GatewayCallRecord.first_token_at >= GatewayCallRecord.started_at
+    routed = (
         sa.select(
             GatewayCallRecord.job_id,
             GatewayCallRecord.started_at,
             GatewayCallRecord.first_token_at,
             GatewayCallRecord.session,
             GatewayCallRecord.trial_id,
-        ).where(
-            in_arrays(
-                (GatewayCallRecord.job_id, GatewayCallRecord.model),
-                text_array(job_ids),
-                text_array(models),
-            ),
-            sa.text(TTFT_CALL_PREDICATE),
+            sa.func.bool_or(measured)
+            .over(partition_by=(GatewayCallRecord.job_id, GatewayCallRecord.session))
+            .label("has_sample"),
         )
-    ):
-        by_job[row.job_id].append(
-            GatewayCall(row.started_at, row.first_token_at, row.session, row.trial_id)
-        )
-    if not by_job:
-        return {}
+        .where(route_scope, sa.text(TTFT_CALL_PREDICATE))
+        .subquery()
+    )
     windows: dict[str, dict[UUID, list[Window]]] = defaultdict(dict)
     for row in await session.execute(
         sa.select(
@@ -161,13 +183,32 @@ async def trial_ttft(
             Trial.job_id,
             Trial.harbor_payload["agent_execution"].label("agent_execution"),
             Trial.harbor_payload["step_results"].label("step_results"),
-        ).where(Trial.job_id == sa.any_(uuid_array(UUID(job) for job in by_job)))
+        ).where(Trial.job_id == sa.any_(uuid_array(UUID(job) for job in set(job_ids))))
     ):
         windows[str(row.job_id)][row.trial_id] = agent_windows(
             row.agent_execution, row.step_results
         )
+    placements = {job: _CallPlacement(spans) for job, spans in windows.items()}
+    rows = await session.stream(
+        sa.select(
+            routed.c.job_id,
+            routed.c.started_at,
+            routed.c.first_token_at,
+            routed.c.session,
+            routed.c.trial_id,
+        )
+        .where(routed.c.has_sample)
+        .order_by(routed.c.job_id, routed.c.started_at)
+    )
+    async for row in rows:
+        if placement := placements.get(row.job_id):
+            placement.add(
+                GatewayCall(
+                    row.started_at, row.first_token_at, row.session, row.trial_id
+                )
+            )
     return {
         trial_id: _ttft(calls)
-        for job, job_calls in by_job.items()
-        for trial_id, calls in place_calls(windows[job], job_calls).items()
+        for placement in placements.values()
+        for trial_id, calls in placement.finish().items()
     }
