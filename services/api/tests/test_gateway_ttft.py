@@ -177,6 +177,8 @@ def test_ttft_migration_indexes_routed_pairs_and_queues_inserted_rows():
     assert "FOR EACH STATEMENT EXECUTE FUNCTION queue_score_refresh(" in sql
     assert "AFTER UPDATE ON gateway_call_records" in sql
     assert "REFERENCING OLD TABLE AS old_score_rows NEW TABLE AS new_score_rows" in sql
+    assert "FROM old_score_rows EXCEPT SELECT" in sql
+    assert "FROM new_score_rows EXCEPT SELECT" in sql
     assert (
         "object_name, job_id, model, key_kind, status, started_at, "
         "first_token_at, session, trial_id" in sql

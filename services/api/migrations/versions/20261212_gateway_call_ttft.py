@@ -10,16 +10,28 @@ depends_on = None
 
 _TABLE = "gateway_call_records"
 _INDEX = "ix_gateway_call_records_ttft"
+_WATCHED = (
+    "object_name, job_id, model, key_kind, status, started_at, "
+    "first_token_at, session, trial_id"
+)
+_UPDATED_ROWS = f"""(
+ (SELECT {_WATCHED} FROM old_score_rows EXCEPT SELECT {_WATCHED} FROM new_score_rows)
+ UNION ALL
+ (SELECT {_WATCHED} FROM new_score_rows EXCEPT SELECT {_WATCHED} FROM old_score_rows)
+) AS updated_calls"""
 # ADR-0035 applies expiry and owner deletion at the next covering rebuild.
 # These events deliver new and corrected evidence to the score drain.
 _TRIGGERS = (
-    ("score_refresh_gateway_call_insert", "INSERT", "NEW TABLE AS new_score_rows", ""),
+    (
+        "score_refresh_gateway_call_insert", "INSERT", "NEW TABLE AS new_score_rows",
+        "", "changed",
+    ),
     (
         "score_refresh_gateway_call_update",
         "UPDATE",
         "OLD TABLE AS old_score_rows NEW TABLE AS new_score_rows",
-        "object_name, job_id, model, key_kind, status, started_at, "
-        "first_token_at, session, trial_id",
+        _WATCHED,
+        _UPDATED_ROWS,
     ),
 )
 # A session anchor without a delay can confirm or contradict a timed call's owner.
@@ -32,7 +44,7 @@ _CALLS = (
 _FAMILIES = f"""
  WITH routed AS MATERIALIZED (
   SELECT DISTINCT r.job_id
-  FROM (SELECT DISTINCT job_id, model FROM changed WHERE {_CALLS}) c
+  FROM (SELECT DISTINCT job_id, model FROM {{rows}} WHERE {_CALLS}) c
   JOIN job_gateway_routes r
     ON r.job_id = CASE WHEN pg_input_is_valid(c.job_id, 'uuid')
                        THEN CAST(c.job_id AS uuid) END
@@ -74,8 +86,8 @@ def upgrade() -> None:
             postgresql_concurrently=True,
             if_not_exists=True,
         )
-    families = _FAMILIES.replace("'", "''")
-    for trigger, event, transition, watched in _TRIGGERS:
+    for trigger, event, transition, watched, rows in _TRIGGERS:
+        families = _FAMILIES.format(rows=rows).replace("'", "''")
         op.execute(f"DROP TRIGGER IF EXISTS {trigger} ON {_TABLE}")  # bounded: DDL
         op.execute(  # bounded: DDL defining a statement trigger's batch query
             f"CREATE TRIGGER {trigger} AFTER {event} ON {_TABLE} "
@@ -87,6 +99,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Remove the score triggers and index in the migration transaction."""
-    for trigger, _, _, _ in _TRIGGERS:
+    for trigger, *_ in _TRIGGERS:
         op.execute(f"DROP TRIGGER IF EXISTS {trigger} ON {_TABLE}")  # bounded: DDL
     op.drop_index(_INDEX, table_name=_TABLE, if_exists=True)
