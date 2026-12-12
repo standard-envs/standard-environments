@@ -785,7 +785,7 @@ async def _run_broken_pipe_supervisor(
             return FailureLogProxy(stream)
         return stream
 
-    monkeypatch.setattr(harbor_process.subprocess, "Popen", spawn_pipe_closing_child)
+    monkeypatch.setattr(supervisor.subprocess, "Popen", spawn_pipe_closing_child)
     monkeypatch.setattr(
         supervisor,
         "_signal_process_group",
@@ -3829,7 +3829,7 @@ pathlib.Path({str(observed_config)!r}).write_text(json.dumps(config))
             raise OSError("stub launch failed")
         return real_popen(command, **kwargs)
 
-    monkeypatch.setattr("ge_core.harbor_process.subprocess.Popen", observe_popen)
+    monkeypatch.setattr("ge_cli_core.harbor.supervisor.subprocess.Popen", observe_popen)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -3905,7 +3905,7 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
             **kwargs,
         )
 
-    monkeypatch.setattr("ge_core.harbor_process.subprocess.Popen", observe_popen)
+    monkeypatch.setattr("ge_cli_core.harbor.supervisor.subprocess.Popen", observe_popen)
     monkeypatch.setattr(
         sys,
         "argv",

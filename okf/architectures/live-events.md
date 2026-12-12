@@ -1313,11 +1313,11 @@ authorization and durable evidence rules.
     read only when the CLI exposes a persistence or completion signal.
 13. `packages/ge-cli-core/src/ge_cli_core/harbor/supervisor.py` waits for child exit in
     100 ms slices and checks process-group existence during its 5 s grace. The worker runs
-    it through `ge_core.harbor_process`, and `se`'s judge rungs run it directly. The ordering between
-    forwarded signals and child exit is a durable boundary; pidfd alone does not replace
-    full process-group cleanup. The supervisor places the config pipe link (YAML for the
-    worker, JSON for `se`) in an owner-only
-    OS temporary directory and removes that directory during cleanup. With the standard
+    it through `ge_core.harbor_process`, and `se`'s judge rungs run it directly. The
+    ordering between forwarded signals and child exit is a durable boundary; pidfd alone
+    does not replace full process-group cleanup. The supervisor places the config pipe
+    link (YAML for the worker, JSON for `se`) in an owner-only OS temporary directory
+    and removes that directory during cleanup. With the standard
     runner layout, cancellation, phase receipt and live publication watches remain clear
     of the temporary link. The config payload stays in the pipe. The control-plane
     guard's `EH` row scopes the temporary directory to the supervisor's `main`.

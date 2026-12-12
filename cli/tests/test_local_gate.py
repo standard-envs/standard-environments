@@ -637,6 +637,7 @@ def test_secure_gate_supervisor_imports_without_platform_packages(
     def fake_run(
         command: list[str], **_kwargs: object
     ) -> subprocess.CompletedProcess[str]:
+        """Record the supervisor command the gate would launch, without running it."""
         observed["command"] = command
         return subprocess.CompletedProcess(command, 0, "", "")
 
