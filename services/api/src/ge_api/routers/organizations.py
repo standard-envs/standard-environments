@@ -110,35 +110,38 @@ async def invite_to_organization(
     services: CoreServices,
     api: ApiConfig,
 ) -> OrganizationInvitationRead:
-    """Invite an email. Accounts are invite-only (ADR-0010), so only the platform owner
-    may invite one with no account, and WorkOS then emails it an invitation."""
+    """Invite any email: the 201 is the same with or without an account, a member's is
+    a 409. The platform owner's invite of one with none has WorkOS email a sign-up."""
     caller = principal.user_id
     try:
-        if not await organizations.check_invite(
-            session, caller, organization_id, body.email
-        ):
-            # Review finding (this tells an owner which emails have accounts), left as
-            # is: accounts are invite-only, so the owner is told why (ADR-0010).
-            if not principal.is_owner:
-                raise OrganizationRefused("no account uses that email yet")
+        if (
+            not await organizations.check_invite(
+                session, caller, organization_id, body.email
+            )
+            and principal.is_owner
             # Review finding (two requests at once can both send), left as is: only the
             # platform owner sends, it costs a second email or a 400 to retry, and a
             # lock would hold a database connection while WorkOS is asked.
-            if not await invitation_pending(session, body.email):
-                client = get_workos_invitations(request)
-                # The connection goes back to the pool while WorkOS is asked.
-                await session.commit()
-                await store_invitation(
-                    session,
-                    await workos_call(client.send(body.email)),
-                    identity=services.settings.identity,
-                    interval_seconds=api.identity_sync_interval_seconds,
-                )
-                # The email has gone out, so a refusal below must not undo its record.
-                # Review finding (that leaves the WorkOS invitation open), left as is:
-                # it is the platform owner's own, People can revoke it, and a retry
-                # sends no second email.
-                await session.commit()
+            and not await invitation_pending(session, body.email)
+        ):
+            client = get_workos_invitations(request)
+            # The connection goes back to the pool while WorkOS is asked.
+            await session.commit()
+            await store_invitation(
+                session,
+                await workos_call(client.send(body.email)),
+                identity=services.settings.identity,
+                interval_seconds=api.identity_sync_interval_seconds,
+            )
+            # The email has gone out, so a refusal below must not undo its record.
+            # Review finding (that leaves the WorkOS invitation open), left as is:
+            # it is the platform owner's own, People can revoke it, and a retry
+            # sends no second email.
+            await session.commit()
+        # Review finding (invitations are unbounded), left as is: no measured incident
+        # calls for a count cap, a purge would be a new recurring timer, and only a
+        # signed-in owner of a shared organization invites, the exposure every
+        # authenticated write already has.
         return await organizations.invite(
             session, caller, organization_id, body.email, body.role
         )
@@ -166,22 +169,23 @@ async def revoke_organization_invitation(
         raise _refused(exc) from exc
 
 
-@router.post(
-    "/invitations/{invitation_id}/accept",
-    responses={
-        403: {"description": "WorkOS has not verified the caller's email"},
-        404: {"description": "No such invitation to the caller's verified email"},
-        409: _REFUSALS[409],
-        503: {"description": "WorkOS is unreachable or unconfigured"},
-    },
-)
-async def accept_organization_invitation(
+_ANSWERING: dict[int | str, dict[str, Any]] = {
+    403: {"description": "WorkOS has not verified the caller's email"},
+    404: {"description": "No such invitation to the caller's verified email"},
+    503: {"description": "WorkOS is unreachable or unconfigured"},
+}
+
+
+async def _verified_email(
     invitation_id: UUID,
     session: DbSession,
     principal: SessionUser,
     workos: WorkOSProfiles,
-) -> OrganizationRead:
-    """Join with the email WorkOS says is verified now, not one stored or in a token."""
+    doing: str,
+) -> str:
+    """The email WorkOS says is verified now, not one stored or in a token.
+
+    One not sent to the caller's stored email is a 404 before WorkOS is asked."""
     try:
         await organizations.check_invitation(session, principal.user_id, invitation_id)
     except OrganizationNotFound as exc:
@@ -198,13 +202,53 @@ async def accept_organization_invitation(
         )
     if profile.verified_email is None:
         raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "verify your email before joining"
+            status.HTTP_403_FORBIDDEN, f"verify your email before {doing}"
         )
+    # Review finding (the list reads the stored email, this the WorkOS one), left as is:
+    # they differ only after a WorkOS email change mid-session, when the 404 is right
+    # (the invitation went to an address the caller no longer verifies); the next
+    # sign-in writes the new email back to the user, and the list follows it.
+    return profile.verified_email
+
+
+@router.post(
+    "/invitations/{invitation_id}/accept",
+    responses={**_ANSWERING, 409: _REFUSALS[409]},
+)
+async def accept_organization_invitation(
+    invitation_id: UUID,
+    session: DbSession,
+    principal: SessionUser,
+    workos: WorkOSProfiles,
+) -> OrganizationRead:
+    """Join the organization an invitation to the caller's verified email names."""
+    email = await _verified_email(invitation_id, session, principal, workos, "joining")
     try:
         return await organizations.accept_invitation(
-            session, principal.user_id, invitation_id, profile.verified_email
+            session, principal.user_id, invitation_id, email
         )
     except (OrganizationNotFound, OrganizationRefused) as exc:
+        raise _refused(exc) from exc
+
+
+@router.post(
+    "/invitations/{invitation_id}/decline",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=_ANSWERING,
+)
+async def decline_organization_invitation(
+    invitation_id: UUID,
+    session: DbSession,
+    principal: SessionUser,
+    workos: WorkOSProfiles,
+) -> None:
+    """Turn down an invitation to the caller's verified email; nothing is joined."""
+    email = await _verified_email(
+        invitation_id, session, principal, workos, "declining"
+    )
+    try:
+        await organizations.decline_invitation(session, invitation_id, email)
+    except OrganizationNotFound as exc:
         raise _refused(exc) from exc
 
 

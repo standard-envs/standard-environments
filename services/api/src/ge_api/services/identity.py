@@ -148,8 +148,8 @@ def invitation_open() -> sa.ColumnElement[bool]:
 
 
 async def lock_joining_account(session: AsyncSession, user_id: str) -> None:
-    """Hold the account before it joins an organization, as a first sign-in does: the
-    join stores a key on it last, so two joins taking it last could deadlock."""
+    """Hold the account before it joins an organization: the join stores a key on it
+    last, so two joins taking it last could deadlock."""
     await session.execute(
         sa.select(User.user_id)
         .where(User.user_id == user_id)
@@ -162,26 +162,15 @@ async def join_invited_organizations(
     user_id: str,
     verified_email: str,
     *,
-    invitation_id: UUID | None = None,
+    invitation_id: UUID,
 ) -> list[UUID]:
-    """Turn *invitation_id*, or else the email's only open one, into a membership.
+    """Turn *invitation_id* into a membership, when it is to *verified_email*.
 
     Deleting the row claims it, so a revoke or a second accept finds nothing."""
-    if invitation_id is None:
-        waiting = await session.scalars(
-            sa.select(OrganizationInvitation.invitation_id).where(
-                OrganizationInvitation.email == verified_email, invitation_open()
-            )
-        )
-        # A person joins only one, so with several waiting they pick which to accept.
-        ids = waiting.all()
-        if len(ids) != 1:
-            return []
-        invitation_id = ids[0]
     await lock_joining_account(session, user_id)
     # Review finding (whoever holds the email later can take its invitation), left as
-    # is: it expires after 7 days, only the platform owner can invite a new account
-    # (ADR-0010), every member sees pending invitations, and an owner can revoke them.
+    # is: it expires after 7 days, WorkOS must verify the email when Accept is clicked,
+    # every member sees pending invitations, and an owner can revoke them.
     taken = sa.delete(OrganizationInvitation).where(
         OrganizationInvitation.email == verified_email,
         OrganizationInvitation.invitation_id == invitation_id,
@@ -477,7 +466,6 @@ class DatabasePrincipalRepository:
     ) -> Principal | None:
         """Map the identity to its account, creating one on first sign-in."""
         principal = None
-        created = False
         revoked = (
             _session_revoked(provider, session_id) if session_id is not None else None
         )
@@ -558,18 +546,6 @@ class DatabasePrincipalRepository:
                     lookup_email=lookup_email,
                     session_revoked=revoked,
                 )
-                # Review finding (join at a later sign-in when this lookup fails), left
-                # as is: only a new account joins by itself; others accept.
-                if created and profile.verified_email is not None:
-                    try:
-                        async with session.begin_nested():
-                            await join_invited_organizations(
-                                session, user_id, profile.verified_email
-                            )
-                    except IntegrityError as exc:
-                        # They joined another meanwhile, so the invitation waits.
-                        if not joined_another(exc):
-                            raise
         async with self._sessions() as session, session.begin():
             return await self.locked_principal(
                 session, user_id, session_revoked=revoked

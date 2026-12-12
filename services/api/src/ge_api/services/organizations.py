@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     Identity,
@@ -184,11 +185,13 @@ async def list_organizations(
             Organization.created_at, Organization.organization_id
         )
     )
+    inviter = aliased(User, name="inviter")
     received = await session.execute(
         sa.select(
             OrganizationInvitation.invitation_id,
             OrganizationInvitation.organization_id,
             Organization.name.label("organization_name"),
+            inviter.display_name.label("invited_by_name"),
             OrganizationInvitation.role,
             OrganizationInvitation.created_at,
         )
@@ -196,6 +199,7 @@ async def list_organizations(
             Organization,
             Organization.organization_id == OrganizationInvitation.organization_id,
         )
+        .join(inviter, inviter.user_id == OrganizationInvitation.invited_by)
         .join(User, sa.and_(*_sent_to(user_id)))
         .order_by(OrganizationInvitation.created_at)
     )
@@ -399,6 +403,23 @@ async def accept_invitation(
         raise OrganizationNotFound("no such invitation")
     mine = _organizations_of(user_id).where(Organization.organization_id == joined[0])
     return OrganizationRead.model_validate((await session.execute(mine)).one())
+
+
+async def decline_invitation(
+    session: AsyncSession, invitation_id: UUID, verified_email: str
+) -> None:
+    """Delete an open invitation to the caller's verified email; nothing is joined."""
+    declined = await session.scalar(
+        sa.delete(OrganizationInvitation)
+        .where(
+            OrganizationInvitation.email == verified_email,
+            OrganizationInvitation.invitation_id == invitation_id,
+            invitation_open(),
+        )
+        .returning(OrganizationInvitation.invitation_id)
+    )
+    if declined is None:
+        raise OrganizationNotFound("no such invitation")
 
 
 async def set_member_role(

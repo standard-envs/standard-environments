@@ -459,7 +459,7 @@ class OrganizationMember(Base):
 
 
 class OrganizationInvitation(Base):
-    """One invitation to a shared organization, kept until joined, revoked or replaced.
+    """One organization invitation, kept until joined, declined, revoked or replaced.
 
     `people_invitations` cannot hold it: its sync deletes accepted rows."""
 
@@ -468,7 +468,7 @@ class OrganizationInvitation(Base):
         sa.CheckConstraint(
             "email = lower(btrim(email)) AND email <> ''", name="email_normalized"
         ),
-        #: Email first, because a sign-in looks its invitations up by email alone.
+        #: Email first, because an account's received list looks them up by email alone.
         sa.Index(
             "uq_organization_invitations_email",
             "email",

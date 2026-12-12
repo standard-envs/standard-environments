@@ -696,6 +696,7 @@
         "created_at",
         "email",
         "invitation_id",
+        "invited_by",
         "organization_id",
         "role"
       ]

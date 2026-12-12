@@ -73,7 +73,7 @@ function acmeDetail(role: "owner" | "member"): ZeroBillingDetail {
       { organizationId: ACME, userId: ME, role, createdAt: T0, user: { displayName: "Me" } },
       { organizationId: ACME, userId: "bob", role: "member", createdAt: T0 + 1, user: { displayName: "Bob" } },
     ],
-    invitations: [{ invitationId: "inv-1", organizationId: ACME, email: "carol@example.test", role: "member", createdAt: T0 }],
+    invitations: [{ invitationId: "inv-1", organizationId: ACME, email: "carol@example.test", role: "member", invitedBy: ME, createdAt: T0 }],
   };
 }
 
@@ -181,7 +181,7 @@ it("reads the list over REST when the identity has no email, since the browser c
   replica.received = [];
   const fetchMock = vi.fn().mockResolvedValue(response({
     organizations: [{ organization_id: HOME, name: "Personal", kind: "personal", role: "owner" }],
-    invitations: [{ invitation_id: "inv-9", organization_id: ACME, organization_name: "Acme", role: "member" }],
+    invitations: [{ invitation_id: "inv-9", organization_id: ACME, organization_name: "Acme", invited_by_name: "Cat", role: "member" }],
   }));
   vi.stubGlobal("fetch", fetchMock);
 
@@ -310,23 +310,24 @@ it("states a message once when the list read and a write fail with the same one"
   expect(screen.getByRole("alert").textContent).toBe("the API is down");
 });
 
-it("invites an email in a role, and keeps what was typed when the server refuses", /** A 409's detail shows and the field is not cleared. */ async () => {
-  const fetchMock = vi.fn().mockResolvedValue(response({ detail: "no account uses that email yet" }, 409));
+it("invites an email in a role, and keeps what was typed when the server refuses", /** A 422's validation message shows and the field is not cleared. */ async () => {
+  const refusal = { detail: [{ type: "email_shape", loc: ["body", "email"], msg: "needs a name, an @ and a domain" }] };
+  const fetchMock = vi.fn().mockResolvedValue(response(refusal, 422));
   vi.stubGlobal("fetch", fetchMock);
   holdAcme("owner");
   const user = userEvent.setup();
   mount();
 
   const field = screen.getByRole("textbox", { name: "Invite by email" });
-  await user.type(field, "dave@example.test");
+  await user.type(field, "dave@example");
   await user.selectOptions(screen.getByRole("combobox", { name: "Invitation role" }), "owner");
   await user.click(screen.getByRole("button", { name: "Invite" }));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("no account uses that email yet");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/^needs a name, an @ and a domain$/);
   const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
   expect(url).toBe(apiUrl(`/organizations/${ACME}/invitations`));
-  expect(JSON.parse(String(init.body))).toEqual({ email: "dave@example.test", role: "owner" });
-  expect(field).toHaveValue("dave@example.test");
+  expect(JSON.parse(String(init.body))).toEqual({ email: "dave@example", role: "owner" });
+  expect(field).toHaveValue("dave@example");
 });
 
 /** A fetch stub whose POST answers only when the returned function is called, and whose other calls answer 204. */
@@ -356,8 +357,8 @@ it("keeps a create pending when its name is edited, and shows its refusal when i
 /** Put a pending invitation from Acme to the viewer in the replica. */
 function holdReceived() {
   replica.received = [{
-    invitationId: "inv-9", organizationId: ACME, email: "me@example.test", role: "member", createdAt: T0,
-    organization: { organizationId: ACME, name: "Acme", kind: "shared", createdAt: T0 },
+    invitationId: "inv-9", organizationId: ACME, email: "me@example.test", role: "member", invitedBy: "cat", createdAt: T0,
+    organization: { organizationId: ACME, name: "Acme", kind: "shared", createdAt: T0 }, inviter: { displayName: "Cat" },
   }];
 }
 
@@ -388,8 +389,8 @@ it("keeps an invite pending when its address is edited, and shows its refusal wh
   await user.type(field, "x");
 
   expect(screen.getByRole("button", { name: "Invite" })).toBeDisabled();
-  release(response({ detail: "no account uses that email yet" }, 409));
-  expect(await screen.findByRole("alert")).toHaveTextContent("no account uses that email yet");
+  release(response({ detail: "that email is already invited" }, 409));
+  expect(await screen.findByRole("alert")).toHaveTextContent("that email is already invited");
   expect(field).toHaveValue("dave@example.testx");
 });
 
@@ -440,6 +441,22 @@ it("lists a received invitation, and shows WorkOS's refusal when accepting fails
   expect(await screen.findByRole("alert")).toHaveTextContent("WorkOS could not confirm your email");
   expect(fetchMock.mock.calls[0][0]).toBe(apiUrl("/organizations/invitations/inv-9/accept"));
   expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe("POST");
+});
+
+it("names who sent a received invitation, and declines it through its route until the replica drops it", /** Decline joins nothing; the row stays gone while the replica lags. */ async () => {
+  const fetchMock = vi.fn().mockResolvedValue(response(null, 204));
+  vi.stubGlobal("fetch", fetchMock);
+  holdReceived();
+  const user = userEvent.setup();
+  mount();
+
+  expect(screen.getByText("invited by Cat")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Decline invitation to Acme" }));
+
+  await waitFor(/** The declined invitation leaves the page. */ () =>
+    expect(screen.queryByRole("button", { name: "Accept invitation to Acme" })).toBeNull());
+  expect(fetchMock.mock.calls.map(([url, init]) => [(init as RequestInit).method, url]))
+    .toEqual([["POST", apiUrl("/organizations/invitations/inv-9/decline")]]);
 });
 
 it("keeps a created organization on screen, its form gone, while the replica still lacks it", /** A write's answer outlives a lagging replica. */ async () => {

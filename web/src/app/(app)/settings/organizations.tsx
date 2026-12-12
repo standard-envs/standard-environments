@@ -26,7 +26,7 @@ function clearIfSent(set: (update: (current: string) => string) => void, sent: s
   return () => set((current) => (current.trim() === sent ? "" : current));
 }
 
-/** The billing organizations the account belongs to: create one, accept invitations, and as an owner manage members. */
+/** The billing organizations the account belongs to: create one, accept or decline invitations, and as an owner manage members. */
 export function Organizations() {
   const { identity } = useIdentity();
   const organizations = useBillingOrganizations(identity.userId, identity.email);
@@ -39,6 +39,8 @@ export function Organizations() {
   // A person can be in only one shared organization. Review finding (hide the form when the list read fails), left as is:
   // someone in none can still create one then, and the API refuses a second with its reason.
   const mayCreate = !organizations.isLoading && !organizations.data?.organizations.some(({ kind }) => kind === "shared");
+  // One answer at a time, so Accept and Decline never race on the same invitation.
+  const answering = changes.accept.isPending || changes.decline.isPending;
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
@@ -73,13 +75,22 @@ export function Organizations() {
               <li key={invitation.invitationId} className="flex flex-wrap items-center gap-4 py-2">
                 <span className="font-medium [overflow-wrap:anywhere]">{invitation.organizationName}</span>
                 <span className="text-faint">as {invitation.role}</span>
+                <span className="text-faint [overflow-wrap:anywhere]">invited by {invitation.invitedByName ?? UNNAMED}</span>
                 <Button
                   size="sm"
-                  disabled={changes.accept.isPending}
+                  disabled={answering}
                   onClick={() => { resetChanges(changes); changes.accept.mutate(invitation.invitationId); }}
                   aria-label={`Accept invitation to ${invitation.organizationName}`}
                 >
                   Accept
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={answering}
+                  onClick={() => { resetChanges(changes); changes.decline.mutate(invitation.invitationId); }}
+                  aria-label={`Decline invitation to ${invitation.organizationName}`}
+                >
+                  Decline
                 </Button>
               </li>
             ))}

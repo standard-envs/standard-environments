@@ -56,20 +56,20 @@ it("takes the viewer's role from their own member row, never another member's", 
 it("drops a received invitation whose organization the replica has not delivered", /** The accept button needs the organization's name. */ () => {
   const org = { organizationId: "acme", name: "Acme", kind: "shared", createdAt: T0 };
   const received = [
-    { invitationId: "i1", organizationId: "acme", email: "me@example.test", role: "owner", createdAt: T0, organization: org },
-    { invitationId: "i2", organizationId: "late", email: "me@example.test", role: "member", createdAt: T0, organization: null },
+    { invitationId: "i1", organizationId: "acme", email: "me@example.test", role: "owner", invitedBy: "cat", createdAt: T0, organization: org, inviter: { displayName: "Cat" } },
+    { invitationId: "i2", organizationId: "late", email: "me@example.test", role: "member", invitedBy: "cat", createdAt: T0, organization: null },
   ];
 
   const { invitations } = billingFromZero([], received, ME);
 
-  expect(invitations).toEqual([{ invitationId: "i1", organizationId: "acme", organizationName: "Acme", role: "owner" }]);
+  expect(invitations).toEqual([{ invitationId: "i1", organizationId: "acme", organizationName: "Acme", invitedByName: "Cat", role: "owner" }]);
 });
 
 it("lists members by name only and keeps each invitation's email", /** The replica has no member emails; invitations carry theirs. */ () => {
   const detail = {
     organizationId: "acme", name: "Acme", kind: "shared", createdAt: T0,
     members: [{ ...member("acme", ME, "owner"), user: { displayName: "Me" } }, { ...member("acme", "ghost", "member"), user: null }],
-    invitations: [{ invitationId: "i1", organizationId: "acme", email: "carol@example.test", role: "member", createdAt: T0 }],
+    invitations: [{ invitationId: "i1", organizationId: "acme", email: "carol@example.test", role: "member", invitedBy: "ann", createdAt: T0 }],
   };
 
   const mapped = membersFromZero(detail);
@@ -177,7 +177,7 @@ it("lets go of an expired role change once the replica no longer lists that memb
 it("keeps an accepted invitation gone until the replica lists the organization and drops the invitation, then lets go",/** The organization and invitation lists are separate reads. */ async () => {
   const org = { organizationId: "new", name: "Newco", kind: "shared", createdAt: T0 };
   replica.usable = [];
-  replica.received = [{ invitationId: "inv-9", organizationId: "new", email: "me@example.test", role: "member", createdAt: T0, organization: org }];
+  replica.received = [{ invitationId: "inv-9", organizationId: "new", email: "me@example.test", role: "member", invitedBy: "cat", createdAt: T0, organization: org }];
   vi.mocked(acceptInvitation).mockResolvedValue({ organizationId: "new", name: "Newco", kind: "shared", role: "member" });
   const { result, rerender } = renderHook(/** The list read and the changes. */ () => ({ read: useBillingOrganizations(ME, "me@example.test"), changes: useBillingChanges(ME) }), { wrapper: provider() });
   await act(/** Accept the invitation. */ async () => { await result.current.changes.accept.mutateAsync("inv-9"); });

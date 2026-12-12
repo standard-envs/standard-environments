@@ -16,8 +16,8 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.exc import IntegrityError
 
 from ge_api.db.tables import OrganizationInvitation, User
 from ge_api.deps import require_session
@@ -356,16 +356,14 @@ async def test_a_removal_locks_board_keys_before_it_writes(
     assert transaction.writes == [("bob", None)]
 
 
-@pytest.mark.parametrize("invitation_id", [None, INVITATION])
-async def test_joining_claims_that_emails_rows(invitation_id: UUID | None) -> None:
+async def test_joining_claims_that_emails_rows() -> None:
     """A join deletes the invitation it uses and keeps a role already held."""
     session = AsyncMock()
-    session.scalars.return_value = MagicMock(all=lambda: [INVITATION])
     session.execute.return_value = MagicMock()
     session.execute.return_value.all.return_value = [(ORGANIZATION, OWNER)]
 
     joined = await join_invited_organizations(
-        session, "ann", "ann@example.com", invitation_id=invitation_id
+        session, "ann", "ann@example.com", invitation_id=INVITATION
     )
 
     lock, claim, insert = (call.args[0] for call in session.execute.await_args_list)
@@ -410,11 +408,11 @@ def _on_invitations(session: AsyncMock) -> list[Any]:
 
 _SEVEN_DAYS_AGO = "now() - make_interval(secs=>604800.0)"
 _USES: dict[str, Change] = {
-    "joining at sign-in": lambda session: join_invited_organizations(
-        session, "ann", "ann@example.com"
-    ),
     "accepting": lambda session: join_invited_organizations(
         session, "ann", "ann@example.com", invitation_id=INVITATION
+    ),
+    "declining": lambda session: organizations.decline_invitation(
+        session, INVITATION, "ann@example.com"
     ),
     "the check before accepting": lambda session: organizations.check_invitation(
         session, "ann", INVITATION
@@ -477,7 +475,6 @@ async def _first_sign_in(
     sessions.return_value.__aenter__.return_value = session
     sessions.return_value.__aexit__.return_value = False
     session.begin.return_value.__aexit__.return_value = False
-    session.begin_nested.return_value.__aexit__.return_value = False
     repository = DatabasePrincipalRepository(
         sessions, workos_users=MagicMock(get=AsyncMock(return_value=profile))
     )
@@ -502,55 +499,16 @@ async def _first_sign_in(
     return signed_in, session
 
 
-@pytest.mark.parametrize(
-    ("states", "email_verified", "joins"),
-    [
-        pytest.param([None, None, "ann"], True, True, id="new and verified"),
-        pytest.param([None, None, "ann"], False, False, id="new, unverified"),
-        pytest.param([None, "ann", "ann"], True, False, id="made by another request"),
-        pytest.param(["ann", "ann"], True, False, id="existing account"),
-    ],
-)
-async def test_only_a_verified_first_sign_in_joins(
-    states: list[str | None], email_verified: bool, joins: bool
-) -> None:
-    """Sign-in joins by the email WorkOS verified, whatever email the token holds."""
+async def test_a_first_sign_in_joins_nothing() -> None:
+    """A new account with a verified email and an invitation waiting still joins none.
+
+    They accept it in Settings, so a stranger's invitation never pulls them in."""
     join = AsyncMock()
 
-    _, session = await _first_sign_in(join, states, email_verified=email_verified)
-
-    assert [call.args for call in join.await_args_list] == (
-        [(session, "ann", "ann@example.com")] if joins else []
-    )
-
-
-def _refusal(sqlstate: str) -> IntegrityError:
-    """The error SQLAlchemy raises when PostgreSQL refuses a statement."""
-    refused = Exception("refused")
-    refused.sqlstate = sqlstate  # type: ignore[attr-defined]
-    return IntegrityError("INSERT", {}, refused)
-
-
-async def test_a_refused_join_does_not_stop_the_sign_in() -> None:
-    """They joined another organization meanwhile; a savepoint undoes only the join."""
-    refused = _refusal("23505")
-
-    signed_in, session = await _first_sign_in(
-        AsyncMock(side_effect=refused), [None, None, "ann"], email_verified=True
-    )
+    signed_in, _ = await _first_sign_in(join, [None, None, "ann"], email_verified=True)
 
     assert signed_in == "ann"
-    assert session.begin_nested.return_value.__aexit__.await_args.args[1] is refused
-
-
-async def test_another_database_refusal_stops_the_sign_in() -> None:
-    """Only a second shared organization is expected; hiding the rest hides a defect."""
-    with pytest.raises(IntegrityError):
-        await _first_sign_in(
-            AsyncMock(side_effect=_refusal("23503")),
-            [None, None, "ann"],
-            email_verified=True,
-        )
+    join.assert_not_awaited()
 
 
 def _workos_answer(session: AsyncMock, answer: object) -> AsyncMock:
@@ -569,19 +527,35 @@ def _person(role: Role = Role.CONTRIBUTOR) -> Principal:
     return Principal(user_id="ann", role=role)
 
 
+@pytest.mark.parametrize("email", ["not-an-email", "bob@", "@example.com", "a b@x.io"])
+def test_an_invitation_needs_a_name_an_at_and_a_domain(email: str) -> None:
+    """With no account check left, a mistyped address is refused before it is stored."""
+    with pytest.raises(ValidationError) as refused:
+        OrganizationInvitationCreate(email=email, role=MEMBER)
+    # The page shows this message as written, so it carries no "Value error, " prefix.
+    assert [each["msg"] for each in refused.value.errors()] == [
+        "needs a name, an @ and a domain"
+    ]
+
+    kept = OrganizationInvitationCreate(email=" Eve@Example.com ", role=MEMBER)
+    assert kept.email == "eve@example.com"
+
+
 @pytest.mark.parametrize(
-    ("role", "account", "pending", "code", "sent"),
+    ("role", "account", "pending", "sent"),
     [
-        pytest.param(Role.CONTRIBUTOR, True, False, None, 0, id="has an account"),
-        pytest.param(Role.DEV, False, False, 409, 0, id="no account"),
-        pytest.param(Role.ADMIN, False, False, None, 1, id="platform owner"),
-        pytest.param(Role.ADMIN, False, True, None, 0, id="already sent"),
+        pytest.param(Role.CONTRIBUTOR, True, False, 0, id="has an account"),
+        pytest.param(Role.DEV, False, False, 0, id="no account"),
+        pytest.param(Role.ADMIN, False, False, 1, id="platform owner"),
+        pytest.param(Role.ADMIN, False, True, 0, id="already sent"),
     ],
 )
-async def test_only_the_platform_owner_invites_an_email_with_no_account(
-    role: Role, account: bool, pending: bool, code: int | None, sent: int
+async def test_any_owner_invites_any_email_and_only_the_platform_owner_sends_workos(
+    role: Role, account: bool, pending: bool, sent: int
 ) -> None:
-    """WorkOS emails only for the platform owner, and once; others get a 409."""
+    """Every invite is stored alike, so nobody learns if an email has an account.
+
+    WorkOS emails a sign-up only for the platform owner, and once."""
     session, invited = AsyncMock(), AsyncMock()
     client = MagicMock(send=_workos_answer(session, MagicMock()))
     state = SimpleNamespace(workos_invitations=client)
@@ -594,7 +568,6 @@ async def test_only_the_platform_owner_invites_an_email_with_no_account(
         patch.object(organizations, "invite", invited),
         patch.object(routes, "invitation_pending", AsyncMock(return_value=pending)),
         patch.object(routes, "store_invitation", AsyncMock()) as stored,
-        pytest.raises(HTTPException) if code else nullcontext() as refusal,
     ):
         await routes.invite_to_organization(
             ORGANIZATION,
@@ -607,9 +580,8 @@ async def test_only_the_platform_owner_invites_an_email_with_no_account(
         )
 
     assert check.await_args.args[-1] == "eve@example.com"
-    assert (refusal.value.status_code if refusal else None) == code
     assert client.send.await_count == stored.await_count == sent
-    assert invited.await_count == (0 if code else 1)
+    invited.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -688,6 +660,79 @@ async def test_an_invitation_to_someone_else_never_reaches_workos() -> None:
 
     assert refusal.value.status_code == 404
     workos.get.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("profile", "gone", "code"),
+    [
+        pytest.param(None, False, 503, id="WorkOS down"),
+        pytest.param({"email_verified": False}, False, 403, id="unverified"),
+        pytest.param({"email_verified": True}, True, 404, id="not theirs"),
+        pytest.param({"email_verified": True}, False, None, id="declined"),
+    ],
+)
+async def test_declining_needs_an_email_workos_verifies_now(
+    profile: dict[str, bool] | None, gone: bool, code: int | None
+) -> None:
+    """Only the email WorkOS verifies at that moment can turn an invitation down."""
+    user = (
+        WorkOSUser(id="user_ann", email="Ann@Example.com", **profile)
+        if profile
+        else None
+    )
+    session = AsyncMock()
+    session.scalar.return_value = "user_ann"
+    workos = MagicMock(provider="oidc:workos", get=_workos_answer(session, user))
+    missing = organizations.OrganizationNotFound("no such invitation")
+    decline = AsyncMock(side_effect=missing if gone else None)
+
+    with (
+        patch.object(organizations, "decline_invitation", decline),
+        pytest.raises(HTTPException) if code else nullcontext() as refusal,
+    ):
+        await routes.decline_organization_invitation(
+            INVITATION, session, _person(), workos
+        )
+
+    assert (refusal.value.status_code if refusal else None) == code
+    assert [call.args[1:] for call in decline.await_args_list] == (
+        [(INVITATION, "ann@example.com")]
+        if profile and profile["email_verified"]
+        else []
+    )
+
+
+async def test_declining_deletes_only_that_open_invitation_to_the_verified_email() -> (
+    None
+):
+    """It joins nothing; a row gone, expired or to another email is a 404."""
+    session = AsyncMock()
+    session.scalar.return_value = None
+
+    with pytest.raises(organizations.OrganizationNotFound):
+        await organizations.decline_invitation(session, INVITATION, "ann@example.com")
+
+    (declined,) = (each.args[0] for each in session.scalar.await_args_list)
+    assert _sql(declined).startswith(
+        "DELETE FROM organization_invitations"
+        " WHERE organization_invitations.email = 'ann@example.com'"
+        f" AND organization_invitations.invitation_id = '{INVITATION}'"
+    )
+    session.execute.assert_not_awaited()
+
+
+async def test_a_received_invitation_names_who_sent_it() -> None:
+    """The person invited sees the sender's name beside the organization's."""
+    session = AsyncMock()
+
+    await organizations.list_organizations(session, "ann", internal=False)
+
+    received = _sql(session.execute.await_args.args[0])
+    assert "inviter.display_name AS invited_by_name" in received
+    assert (
+        "JOIN users AS inviter"
+        " ON inviter.user_id = organization_invitations.invited_by" in received
+    )
 
 
 async def test_the_list_and_accept_pick_the_same_invitations() -> None:

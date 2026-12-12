@@ -103,9 +103,18 @@ and a person has to know which without choosing it at every launch.
 4. **Earlier work keeps its organization.** Nothing already filed moves when its owner joins
    or leaves. A retry or rerun stays with its source's organization while its submitter may
    still use it, so a rerun of a run from before joining stays personal.
-5. **A first sign-in joins only when one invitation waits.** With several it joins none, and
-   the person accepts one in Settings → Organizations. An invitation waits 7 days and then
-   expires (STA-64); an owner can send another.
+5. **Nobody joins until they click Accept.** A first sign-in joins nothing. A signed-in person
+   sees the invitations sent to their email in Settings → Organizations, with the
+   organization's name and who sent each, and clicks Accept or Decline. Both need an email
+   WorkOS has verified. Any owner may invite any email. The 201 is the same whether or not the
+   email has an account, and an email a member holds is a 409 "already a member". An
+   invitation waits 7 days and then expires (STA-64), is used once, and only the invited
+   email can take it; an owner can invite that email again once it has expired, been
+   declined or been withdrawn. Until 2026-12-12
+   ([STA-830](https://linear.app/standard-environments/issue/STA-830), decision D1 on
+   [STA-65](https://linear.app/standard-environments/issue/STA-65)), a first sign-in joined
+   the one invitation waiting for its email, and inviting an email with no account answered
+   409 unless the platform owner sent it.
 6. **A task or benchmark belongs to the organization it was made in.** The database fills its
    `organization_id` when the row is added, by the rule launches use. Joining, leaving and
    editing never change it. A new version keeps its task's organization, and a fork gets its
@@ -126,6 +135,9 @@ and a person has to know which without choosing it at every launch.
   another organization, and an invitation to someone about to leave could not be sent.
 - **Check for a second organization in the API alone.** Two requests at once could both pass
   the check before either committed.
+- **Keep joining at first sign-in.** Once anyone can sign up, a stranger could make an
+  organization, invite someone's email, and have that person filed into it, unseen, at their
+  first sign-in. Their launches would stay there after they left.
 
 ## Consequences
 
@@ -134,6 +146,13 @@ and a person has to know which without choosing it at every launch.
   nobody can join it again.
 - Someone already in two when the trigger was added would stay in both, and file under the one
   they joined first. On 2026-12-07 production had no shared organizations.
+- **A shared organization can be left with no owner who can sign in.** The API refuses a
+  change that leaves no such owner, but WorkOS can still delete the last owner's account.
+  Then members can still leave, and nobody can invite, change a role or remove anyone. Nothing
+  fixes this yet; a platform-owner "make owner" action waits for a suspend button, if suspend
+  is ever wanted (decision D2 on STA-65, 2026-12-12).
+- **A retry a former member paid for stays visible** to the organization of its group, as
+  decision 1 says. This was confirmed on 2026-12-12 (decision D3 on STA-65).
 - `account_profile_rows.last_launch_organization_id` went unused. Revision `d3e0b6d02a41`
   (STA-748) drops it while the deployed model still maps it, safe because no deployed query
   selects or writes it, and migrations run before the deploy.

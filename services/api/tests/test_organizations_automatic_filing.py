@@ -15,13 +15,11 @@ from sqlalchemy.exc import IntegrityError
 
 from ge_api.routers import organizations as routes
 from ge_api.schemas import OrganizationCreate
-from ge_api.services.identity import join_invited_organizations
 from ge_api.services.workos_users import WorkOSUser
 from ge_core.ports.identity import OrganizationRole, Principal, Role
 
 ORGANIZATION = UUID(int=1)
 INVITATION = UUID(int=2)
-OTHER_INVITATION = UUID(int=3)
 ANN = Principal(user_id="ann", role=Role.CONTRIBUTOR)
 VERSIONS = Path(__file__).resolve().parents[1] / "migrations/versions"
 
@@ -31,25 +29,6 @@ def _refusal(sqlstate: str) -> IntegrityError:
     refused = Exception("refused")
     refused.sqlstate = sqlstate  # type: ignore[attr-defined]
     return IntegrityError("INSERT", {}, refused)
-
-
-@pytest.mark.parametrize(
-    "waiting",
-    [
-        pytest.param([INVITATION, OTHER_INVITATION], id="two"),
-        pytest.param([], id="none"),
-    ],
-)
-async def test_a_first_sign_in_that_cannot_pick_joins_nothing(
-    waiting: list[UUID],
-) -> None:
-    """Several invitations all stay pending, so the person picks which to accept."""
-    session = AsyncMock()
-    session.scalars.return_value = MagicMock(all=lambda: waiting)
-
-    assert await join_invited_organizations(session, "ann", "ann@example.com") == []
-
-    session.execute.assert_not_awaited()
 
 
 async def _create(session: Any) -> object:

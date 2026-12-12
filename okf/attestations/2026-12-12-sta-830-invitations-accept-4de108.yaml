@@ -1,0 +1,189 @@
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T02:02:47.429276Z"
+  kind: reread
+  status: pass
+  method: "Read the Members and invitations route table and refusals, the last-owner, locks, pending-invitation, expiry, joining and invite paragraphs, Live reads and Settings > Organizations against routers/organizations.py, services/organizations.py, services/identity.py, services/zero/src/schema.ts and queries.ts, and organizations.tsx and organizations-hooks.ts. The rest of the note was not re-read."
+  details: "No join at first sign-in; Decline route; any owner invites any email with one 201; received names the sender; the stored-email gap for STA-832."
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T02:02:48.632462Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR; checked decision 5 against identity.resolve (no join), the accept and decline routes and the invite route in routers/organizations.py, and the D2 entry against workos_webhook user.deleted and can_sign_in."
+  details: "Decision 5 rewritten for STA-65 D1; D2 gap and D3 confirmation added under Consequences; first-sign-in join added to Alternatives."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T02:02:49.965504Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraph each change edits, against the invite, accept and decline routes, publication.json and services/zero/src/schema.ts. The rest of each note was not re-read."
+  details: "Any owner invites any email; invited_by published for received; accept and decline both read email_verified."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T02:02:49.965504Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraph each change edits, against the invite, accept and decline routes, publication.json and services/zero/src/schema.ts. The rest of each note was not re-read."
+  details: "Any owner invites any email; invited_by published for received; accept and decline both read email_verified."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T02:02:49.965504Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraph each change edits, against the invite, accept and decline routes, publication.json and services/zero/src/schema.ts. The rest of each note was not re-read."
+  details: "Any owner invites any email; invited_by published for received; accept and decline both read email_verified."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T11:56:04.800835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for invitation, ReceivedInvitation, invited_by, decline, received and billingOrganizations. The only hits are review-finding comments about dated notes and two unrelated uses of received (a digest a round received, a completion received first); none describes organization invitations, ReceivedInvitationRead or the received query. The rest of each note was not re-read."
+  details: "STA-830 adds invited_by_name to ReceivedInvitationRead and publishes organization_invitations.invited_by; nothing these notes describe changes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T11:56:04.800835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for invitation, ReceivedInvitation, invited_by, decline, received and billingOrganizations. The only hits are review-finding comments about dated notes and two unrelated uses of received (a digest a round received, a completion received first); none describes organization invitations, ReceivedInvitationRead or the received query. The rest of each note was not re-read."
+  details: "STA-830 adds invited_by_name to ReceivedInvitationRead and publishes organization_invitations.invited_by; nothing these notes describe changes."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T11:56:04.800835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for invitation, ReceivedInvitation, invited_by, decline, received and billingOrganizations. The only hits are review-finding comments about dated notes and two unrelated uses of received (a digest a round received, a completion received first); none describes organization invitations, ReceivedInvitationRead or the received query. The rest of each note was not re-read."
+  details: "STA-830 adds invited_by_name to ReceivedInvitationRead and publishes organization_invitations.invited_by; nothing these notes describe changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T11:56:04.800835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for invitation, ReceivedInvitation, invited_by, decline, received and billingOrganizations. The only hits are review-finding comments about dated notes and two unrelated uses of received (a digest a round received, a completion received first); none describes organization invitations, ReceivedInvitationRead or the received query. The rest of each note was not re-read."
+  details: "STA-830 adds invited_by_name to ReceivedInvitationRead and publishes organization_invitations.invited_by; nothing these notes describe changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T11:56:04.800835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for invitation, ReceivedInvitation, invited_by, decline, received and billingOrganizations. The only hits are review-finding comments about dated notes and two unrelated uses of received (a digest a round received, a completion received first); none describes organization invitations, ReceivedInvitationRead or the received query. The rest of each note was not re-read."
+  details: "STA-830 adds invited_by_name to ReceivedInvitationRead and publishes organization_invitations.invited_by; nothing these notes describe changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T11:56:04.800835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for invitation, ReceivedInvitation, invited_by, decline, received and billingOrganizations. The only hits are review-finding comments about dated notes and two unrelated uses of received (a digest a round received, a completion received first); none describes organization invitations, ReceivedInvitationRead or the received query. The rest of each note was not re-read."
+  details: "STA-830 adds invited_by_name to ReceivedInvitationRead and publishes organization_invitations.invited_by; nothing these notes describe changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T11:56:04.800835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for invitation, ReceivedInvitation, invited_by, decline, received and billingOrganizations. The only hits are review-finding comments about dated notes and two unrelated uses of received (a digest a round received, a completion received first); none describes organization invitations, ReceivedInvitationRead or the received query. The rest of each note was not re-read."
+  details: "STA-830 adds invited_by_name to ReceivedInvitationRead and publishes organization_invitations.invited_by; nothing these notes describe changes."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T11:56:11.775459Z"
+  kind: reread
+  status: pass
+  method: "Read the new 422 paragraph after the 409 list against OrganizationInvitationCreate and _email_shaped in schemas.py and EMAIL_SHAPE in services/blog_reviews.py, and against a live 422 from the worktree API. The rest of the note was not re-read for this record."
+  details: "A malformed invitation email is a 422; before STA-830 the no-account 409 also refused one."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T11:58:55.849435Z"
+  kind: reread
+  status: pass
+  method: "Rebase onto STA-838: read the merged email paragraph (STA-838's verified-email text plus this branch's accept-or-decline phrases) against _verified_email in routers/organizations.py, which asks WorkOS for verified_email at click time. The rest of the note was not re-read for this record."
+  details: "Accepting and declining both read the WorkOS-verified email and write no profile field."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:04:22.204421Z"
+  kind: reread
+  status: pass
+  method: "Read the Organization invitations bullet against routers/organizations.py (invite, accept, decline, _verified_email), services/identity.py (no join in resolve), STA-838's verified-only write, ADR-0010's sign-up-off rule and the Zero received query's inviter relation to scrubOwners. The rest of the note was not re-read for this record."
+  details: "Any owner invites any email with one 201; joining only on Accept; Decline; the platform-owner limit restated; invited_by and the sender's scrubOwners row published."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:05:00.656855Z"
+  kind: reread
+  status: pass
+  method: "Read the organizations paragraph against the regenerated web/rest-inventory.json: 9 rows tagged organizations, 2 page-read and 7 write, the decline row calling src/data/organizations-client.ts. The rest of the note was not re-read for this record."
+  details: "STA-830 adds the decline write; no mark is needed, as accept has none."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:09:11.971044Z"
+  kind: reread
+  status: pass
+  method: "Rebase onto STA-838: read the rewritten received-list paragraph against git show 8bf2905e0d for services/identity.py (apply_workos_profile and the refresh compare write profile.verified_email) and oidc_identity.py (_email_claim needs email_verified true), list_organizations matching users.email, and _verified_email in routers/organizations.py. The rest of the note was not re-read for this record."
+  details: "The STA-832 gap line now says STA-838 stores only verified emails on new writes, and older rows refresh on the next verified token."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:21:04.907981Z"
+  kind: reread
+  status: pass
+  method: "Third local review: read the edited sentence against invite_to_organization and check_invite in services/organizations.py, which refuses a member's email with 409 'that person is already a member'. The rest of the note was not re-read for this record."
+  details: "The no-account-reveal claim now excepts an email a member already holds."
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:21:06.030773Z"
+  kind: reread
+  status: pass
+  method: "Third local review: read the edited sentence against invite_to_organization and check_invite in services/organizations.py, which refuses a member's email with 409 'that person is already a member'. The rest of the note was not re-read for this record."
+  details: "The no-account-reveal claim now excepts an email a member already holds."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:21:07.146036Z"
+  kind: reread
+  status: pass
+  method: "Third local review: read the edited sentence against invite_to_organization and check_invite in services/organizations.py, which refuses a member's email with 409 'that person is already a member'. The rest of the note was not re-read for this record."
+  details: "The no-account-reveal claim now excepts an email a member already holds."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:21:08.263450Z"
+  kind: reread
+  status: pass
+  method: "Third local review: read the edited sentence against invite_to_organization and check_invite in services/organizations.py, which refuses a member's email with 409 'that person is already a member'. The rest of the note was not re-read for this record."
+  details: "The no-account-reveal claim now excepts an email a member already holds."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:21:09.422057Z"
+  kind: reread
+  status: pass
+  method: "Third local review: read the merged email paragraph's accept-or-decline sentence for its verb only. The rest of the note was not re-read for this record."
+  details: "Grammar: 'write no profile field' after the plural subject."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:31:09.711730Z"
+  kind: reread
+  status: pass
+  method: "Redesign claim table (plans/agent1-STA-830-redesign.md): read each edited invitation sentence against routers/organizations.py invite_to_organization and _verified_email, services/organizations.py check_invite, invite, _sent_to, and origin/main's router lines 122-123. Other paragraphs not re-read for this record."
+  details: "Invite answers: the 201 is the same with or without an account; a member's email is a 409; the platform owner's WorkOS answers named where stated."
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:31:10.868023Z"
+  kind: reread
+  status: pass
+  method: "Redesign claim table (plans/agent1-STA-830-redesign.md): read each edited invitation sentence against routers/organizations.py invite_to_organization and _verified_email, services/organizations.py check_invite, invite, _sent_to, and origin/main's router lines 122-123. Other paragraphs not re-read for this record."
+  details: "Invite answers: the 201 is the same with or without an account; a member's email is a 409; the platform owner's WorkOS answers named where stated."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:31:11.973245Z"
+  kind: reread
+  status: pass
+  method: "Redesign claim table (plans/agent1-STA-830-redesign.md): read each edited invitation sentence against routers/organizations.py invite_to_organization and _verified_email, services/organizations.py check_invite, invite, _sent_to, and origin/main's router lines 122-123. Other paragraphs not re-read for this record."
+  details: "Invite answers: the 201 is the same with or without an account; a member's email is a 409; the platform owner's WorkOS answers named where stated."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:31:13.116115Z"
+  kind: reread
+  status: pass
+  method: "Redesign claim table: read the organization-invitations bullet against invite_to_organization, check_invite, origin/main's threat-model bullet (browser session only predates STA-830), and services/zero/src/schema.ts lines 7-11 for scrubOwners. Other bullets not re-read."
+  details: "Attribution fixed, platform owner's WorkOS answers named, scrubOwners columns listed in full."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:32:20.141755Z"
+  kind: reread
+  status: pass
+  method: "Per the redesign ruling: read the member-409 sentence against check_invite's refusal (services/organizations.py:311) and OrganizationMemberRead (schemas.py:1201, members by name and never by email). Other bullets not re-read."
+  details: "The 409 names no member: it says one of the owner's own members uses the email."

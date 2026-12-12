@@ -922,9 +922,9 @@ export const queries = defineQueries({
         invitations.where('createdAt', '>', Date.now() - ORGANIZATION_INVITATION_MS).orderBy('createdAt', 'asc').orderBy('invitationId', 'asc'))
       .one()),
     // Open invitations to the viewer's own email; a viewer with none matches no row, as no invitation's email is empty.
-    received: defineQuery(viewerArgs, /** The viewer's invitations, oldest first, each with its organization. */ ({ctx}) =>
+    received: defineQuery(viewerArgs, /** The viewer's invitations, oldest first, each with its organization and sender's name. */ ({ctx}) =>
       zql.billingOrganizationInvitations.where('email', ctx.email ?? '')
-        .where('createdAt', '>', Date.now() - ORGANIZATION_INVITATION_MS).related('organization')
+        .where('createdAt', '>', Date.now() - ORGANIZATION_INVITATION_MS).related('organization').related('inviter')
         .orderBy('createdAt', 'asc').orderBy('invitationId', 'asc')),
   },
   people: {
