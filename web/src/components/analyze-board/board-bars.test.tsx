@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
-import { CoverBars, PassBars, TaskBars } from "./board-bars";
+import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
 import type { Built, View } from "./chart-primitives";
 import stored from "./fixtures/stored-board.json";
 
@@ -97,4 +97,43 @@ it("opens pass@k on the largest k every reran run group stores, and redraws on t
   expect(bars()).toEqual([["c0", 0.3], ["c1", 0.25]]);
   fireEvent.click(screen.getByRole("button", { name: "3" }));
   expect(bars()).toEqual([["c0", 0.2]]);
+});
+
+it("lets the viewer pick a named reference judge and switch between ROC-AUC, Precision and Recall", () => {
+  const judging = {
+    judges: [{ judge: "codex gpt-6-luna", grades: 5, runs: 5 }, { judge: "claude-code claude-haiku-5-5", grades: 5, runs: 5 }],
+    pairs: [],
+    retest: [],
+    fleiss: null,
+    groups: [],
+    reference_agreement: [
+      {
+        reference: "claude-code claude-haiku-5-5",
+        threshold: 0.5,
+        candidates: [{ judge: "codex gpt-6-luna", runs: 5, reference_positive: 3, reference_negative: 2, roc_auc: 0.5, precision: 0.67, recall: 0.67 }],
+      },
+      {
+        reference: "codex gpt-6-luna",
+        threshold: 0.5,
+        candidates: [{ judge: "claude-code claude-haiku-5-5", runs: 5, reference_positive: 3, reference_negative: 2, roc_auc: 0.75, precision: null, recall: 0.0 }],
+      },
+    ],
+  };
+  render(<ReferenceJudgeBars v={patched({ stats: { ...stored.stats, judging } })} draw={draw} />);
+  const select = screen.getByRole("combobox", { name: "Reference judge" }) as HTMLSelectElement;
+  expect([...select.options].map((o) => o.value)).toEqual(["claude-code claude-haiku-5-5", "codex gpt-6-luna"]);
+  /** Return the drawn upright bars as [candidateName, value] pairs. */
+  const firstBar = () => ((drawn.at(-1)!.opt.series as { data: { name: string; value: number }[] }[])[0].data.map((d) => [d.name, d.value]));
+  expect(firstBar()).toEqual([["codex gpt-6-luna", 0.5]]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Precision" }));
+  expect(firstBar()).toEqual([["codex gpt-6-luna", 0.67]]);
+
+  fireEvent.change(select, { target: { value: "codex gpt-6-luna" } });
+  expect(drawn.at(-1)!.empty).toContain("Precision is unavailable");
+  fireEvent.click(screen.getByRole("button", { name: "ROC-AUC" }));
+  expect(firstBar()).toEqual([["claude-code claude-haiku-5-5", 0.75]]);
+  expect(screen.getByText("Ref ≥ 0.50")).toBeTruthy();
+  expect(screen.getByText("Ref < 0.50")).toBeTruthy();
+  expect(screen.getByText("–")).toBeTruthy();
 });

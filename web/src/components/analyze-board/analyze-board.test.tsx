@@ -1013,3 +1013,37 @@ it("keeps a Sector section, nav link, and analyze-sectors docs target inside Sho
   fireEvent.click(navLink);
   expect(details?.open).toBe(true);
 });
+
+it("renders Agreement with a reference judge in Grader agreement when comparable pairs exist, and lists it under Not measurable yet otherwise", async () => {
+  const judging = {
+    judges: [{ judge: "codex gpt-6-luna", grades: 5, runs: 5 }, { judge: "claude-code claude-haiku-5-5", grades: 5, runs: 5 }],
+    pairs: [],
+    retest: [],
+    fleiss: null,
+    groups: [],
+    reference_agreement: [
+      {
+        reference: "codex gpt-6-luna",
+        threshold: 0.5,
+        candidates: [{ judge: "claude-code claude-haiku-5-5", runs: 5, reference_positive: 3, reference_negative: 2, roc_auc: 0.75, precision: 0.67, recall: 0.67 }],
+      },
+    ],
+  };
+  serve({ board: { ...stored, stats: { ...stored.stats, judging } } });
+  mount([]);
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
+  const section = screen.getByRole("region", { name: "Grader agreement" });
+  const heading = within(section).getByRole("heading", { level: 3, name: /^Agreement with a reference judge/ });
+  expect(heading.firstChild?.textContent).toBe("Agreement with a reference judge");
+  const missingCard = within(section).getByRole("heading", { level: 3, name: /^Not measurable yet/ }).closest("article")!;
+  expect(within(missingCard).queryByText(/Agreement with a reference judge/)).toBeNull();
+
+  cleanup();
+  serve({ board: { ...stored, stats: { ...stored.stats, judging: { ...judging, reference_agreement: [] } } } });
+  mount([]);
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
+  const emptySection = screen.getByRole("region", { name: "Grader agreement" });
+  expect(within(emptySection).queryByRole("heading", { level: 3, name: /Agreement with a reference judge/ })).toBeNull();
+  const emptyMissing = within(emptySection).getByRole("heading", { level: 3, name: /^Not measurable yet/ }).closest("article")!;
+  expect(within(emptyMissing).getByText(/Agreement with a reference judge/)).toBeTruthy();
+});

@@ -1,9 +1,10 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
-import type { BoardJudge } from "@/data/analyze-board";
+import type { BoardJudge, ReferenceAgreement } from "@/data/analyze-board";
+import { displayModelName } from "@/lib/self-hosted";
 import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy } from "./board-model";
 import { alpha, PALETTE } from "./board-theme";
 import {
-  base, empty, esc, hot, tooltip, uprightBarOption,
+  base, empty, esc, fitted, hot, tooltip, uprightBarOption, uprightLabels,
   type Built, type Fit, type KeyItem, type Option, type Params, type View,
 } from "./chart-primitives";
 
@@ -635,4 +636,74 @@ export function judgeCases(v: View, judge: BoardJudge, name: string): Built {
     tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `${esc(pair.a)} ${fmt("fraction", x)} · ${esc(pair.b)} ${fmt("fraction", y)}` + tipNote(v, "judge_cases"); } }),
     series: [{ type: "scatter", symbolSize: 7, itemStyle: { color: alpha("#3fa7d6", 0.6) }, data: points },
       { type: "line", silent: true, symbol: "none", lineStyle: { color: v.T.muted, type: [4, 4], width: 1 }, data: [[0, 0], [1, 1]] }] } };
+}
+
+/** Which agreement metric against a reference judge the upright bar chart draws. */
+export type ReferenceMetric = "roc_auc" | "precision" | "recall";
+
+const REFERENCE_METRIC_LABEL: Record<ReferenceMetric, string> = {
+  roc_auc: "ROC-AUC",
+  precision: "Precision",
+  recall: "Recall",
+};
+
+/** Upright 0-to-1 bars ranking candidate judges by *metric* against one named *reference* judge. */
+export function referenceJudgeBars(v: View, entry: ReferenceAgreement, metric: ReferenceMetric, fit: Fit): Built {
+  const rows = [...entry.candidates].filter((c) => !bad(c[metric])).sort((a, b) => b[metric]! - a[metric]!);
+  const refName = displayModelName(entry.reference);
+  const label = REFERENCE_METRIC_LABEL[metric];
+  if (!rows.length) return empty(v, `${label} is unavailable for ${refName} at ${entry.threshold.toFixed(2)}`);
+  const names = rows.map((r) => displayModelName(r.judge));
+  const layout = fit(rows.length, names.map((n) => n.length));
+  const colorIndex = new Map(entry.candidates.map((c, i) => [c.judge, i]));
+  /** Format a nullable agreement figure to two decimals, or a dash. */
+  const f = (x: number | null) => (bad(x) ? "–" : fmt("fraction", x));
+  /** Tooltip HTML for one candidate judge bar against the named reference judge. */
+  const tipFor = (idx: number) => {
+    const r = rows[idx];
+    const lines: [string, string][] = [
+      ["Reference judge", refName],
+      ["Threshold", entry.threshold.toFixed(2)],
+      ["Pairs", String(r.runs)],
+      [`Reference ≥ ${entry.threshold.toFixed(2)}`, String(r.reference_positive)],
+      [`Reference < ${entry.threshold.toFixed(2)}`, String(r.reference_negative)],
+      ["ROC-AUC", f(r.roc_auc)],
+      ["Precision", f(r.precision)],
+      ["Recall", f(r.recall)],
+    ];
+    return `<div style="font-weight:600;margin-bottom:4px">${esc(names[idx])}</div>`
+      + lines.map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("")
+      + tipNote(v, "judge_reference_agreement");
+  };
+  const h = Math.max(320, Math.ceil(26 + 180 + Math.max(...names.map((n) => n.length)) * 6.5));
+  return {
+    h, w: layout.chart, fit: layout,
+    opt: {
+      ...base(v),
+      grid: { left: 8 + layout.lean, right: 8, top: 26, bottom: 0, outerBoundsMode: "auto" },
+      xAxis: {
+        type: "category", data: names, axisTick: { show: false },
+        axisLine: { onZero: false, lineStyle: { color: v.T.rule } },
+        axisLabel: { interval: 0, rotate: 70, margin: 10, color: v.T.ink, fontSize: 11.5, overflow: "none" },
+      },
+      yAxis: {
+        type: "value", min: 0, max: 1, interval: 0.25,
+        axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false },
+        splitLine: { lineStyle: { color: v.T.rule, type: "dotted" } },
+      },
+      tooltip: tooltip(v, { formatter: (p: Params) => tipFor(p.dataIndex) }),
+      series: [{
+        type: "bar", barWidth: layout.bar,
+        emphasis: { itemStyle: { borderColor: v.T.ink, borderWidth: 1.5 } },
+        data: rows.map((r, i) => ({
+          value: r[metric]!, name: names[i],
+          itemStyle: { color: PALETTE[(colorIndex.get(r.judge) ?? 0) % PALETTE.length], borderRadius: [3, 3, 0, 0] },
+        })),
+        label: {
+          show: true, position: "top", distance: 4, color: v.T.ink, fontFamily: v.T.mono, fontSize: 12, fontWeight: 600,
+          formatter: (p: Params) => fitted(uprightLabels("fraction", p.value as number), layout.slot, v.T.mono),
+        },
+      }],
+    },
+  };
 }

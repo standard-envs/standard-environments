@@ -6,7 +6,7 @@ import {
   pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality,
 } from "./board-charts";
 import type { Built, Fit, View } from "./chart-primitives";
-import { CoverBars, PassBars, TaskBars } from "./board-bars";
+import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
 import { bad, failedBy, fewN, fmt, INFO, meta, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
@@ -209,6 +209,9 @@ export const CARDS: Card[] = [
     table: (v, _c, j) => <JudgeStats m={v.m} judge={j!} /> },
   { sector: "judge", id: "j-cases", info: "judge_cases", title: "Case by case", list: pairs, show: (_v, j) => !!j?.pairs.length,
     build: (v, c, j) => judgeCases(v, j!, c.metric) },
+  { sector: "judge", id: "j-reference-agreement", wide: true, info: "judge_reference_agreement", title: "Agreement with a reference judge",
+    show: (v) => !!v.m.d.stats.judging?.reference_agreement?.length,
+    chart: (v, _c, _j, draw) => <ReferenceJudgeBars v={v} draw={draw} /> },
   { sector: "judge", id: "j-judges", wide: true, info: "judges_compared", title: "Judges compared", show: (v) => !!v.m.d.stats.judging?.judges.length,
     table: (v) => <JudgesCompared v={v} /> },
   { sector: "judge", id: "j-missing", wide: true, info: "judge_missing", title: "Not measurable yet",
@@ -300,6 +303,7 @@ function JudgeStats({ m, judge }: { m: Model; judge: BoardJudge }) {
 function Missing({ v }: { v: View }) {
   const r = v.m.d.stats.regrades, j = v.m.d.stats.judging;
   return <ul className="space-y-1.5 text-sm">
+    {!j?.reference_agreement?.length ? <li>Agreement with a reference judge <span className="text-muted">· needs two named judges with comparable scored grades on the same run.</span></li> : null}
     {!j?.retest.length ? <li>Judge test-retest <span className="text-muted">· needs a judge to grade a run more than once; {r.regraded} of {r.graded} counted runs here have two or more grades, none twice by one judge.</span></li> : null}
     {!j?.fleiss ? <li>Fleiss&apos; κ <span className="text-muted">· needs three or more judges on one run.</span></li> : null}
     <li>Prediction-powered inference <span className="text-muted">· corrects a judge&apos;s mean with gold labels on a subset of its trials.</span></li>
