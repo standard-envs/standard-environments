@@ -400,6 +400,56 @@ def test_read_reward_raises_when_absent(tmp_path: Path):
         _harbor.read_reward(tmp_path)
 
 
+def _write_trial(root: Path, **verifier_files: str) -> None:
+    """Write one Harbor trial under *root* with the given verifier files."""
+    verifier = root / "trial" / "verifier"
+    verifier.mkdir(parents=True)
+    (root / "trial" / "result.json").write_text(json.dumps({"trial_name": "t"}))
+    for name, text in verifier_files.items():
+        (verifier / name.replace("_", ".")).write_text(text)
+
+
+def test_read_reward_reads_harbors_reward_txt(tmp_path: Path):
+    """A stock Harbor verifier writes one number to reward.txt, scored as `reward`."""
+    _write_trial(tmp_path, reward_txt="1\n")
+    assert _harbor.read_reward(tmp_path) == {"reward": 1.0}
+
+
+def test_read_reward_prefers_reward_json_over_reward_txt(tmp_path: Path):
+    """Harbor reads reward.json first, so a stray reward.txt never overrides it."""
+    _write_trial(tmp_path, reward_json=json.dumps({"reward": 0.25}), reward_txt="1")
+    assert _harbor.read_reward(tmp_path) == {"reward": 0.25}
+
+
+@pytest.mark.parametrize("text", ["", "pass", "nan", "inf"])
+def test_read_reward_rejects_an_unparseable_reward_txt(tmp_path: Path, text: str):
+    """An empty, non-numeric or non-finite reward.txt is untrustworthy, not missing."""
+    _write_trial(tmp_path, reward_txt=text)
+    with pytest.raises(_harbor.InvalidRewardFile):
+        _harbor.read_reward(tmp_path)
+
+
+def test_run_reads_a_reward_txt_trial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """`se run` scores a trial whose verifier wrote only reward.txt."""
+
+    def fake(*args: str, **_kwargs):
+        """Write the files Harbor leaves for a reward.txt verifier."""
+        _write_trial(Path(args[args.index("--jobs-dir") + 1]) / "job", reward_txt="1\n")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(_harbor, "harbor", fake)
+    jobs = tmp_path / "runs"
+
+    result = runner.invoke(
+        app, ["run", "--task", str(tmp_path), "--jobs-dir", str(jobs)]
+    )
+
+    assert result.exit_code == 0
+    assert json.loads((jobs / "ge-summary.json").read_text())["rewards"] == {
+        "reward": 1.0
+    }
+
+
 def test_read_reward_rejects_a_mixed_numeric_and_invalid_map(tmp_path: Path):
     (tmp_path / "reward.json").write_text(
         json.dumps({"reward": 1.0, "note": "not a score"})

@@ -48,6 +48,8 @@ from ge_cli_core.models.job_env import (
 
 HARBOR = "harbor"
 REWARDKIT = "ge-rewardkit"
+# Harbor's precedence: reward.json first, else its one-number reward.txt.
+REWARD_FILES = ("reward.json", "reward.txt")
 
 
 class ToolMissing(typer.Exit):
@@ -301,14 +303,24 @@ def rewardkit(*args: str, cwd: Path | None = None) -> int:
     return subprocess.run([exe, *args], cwd=cwd, text=True).returncode
 
 
-def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, float]:
-    """Find and parse the reward.json a trial produced under *job_dir*.
+def _find_reward_file(trial: Path) -> Path | None:
+    """Pick *trial*'s reward file as Harbor does: reward.json, else reward.txt."""
+    verifier = trial / "verifier"
+    for name in REWARD_FILES:
+        if entry_present(verifier / name):
+            return verifier / name
+    if verifier.is_symlink():
+        return verifier / REWARD_FILES[0]
+    for name in REWARD_FILES:
+        found = _newest_first(trial.rglob(name))
+        if found:
+            return found[0]
+    return None
 
-    Harbor's job layout nests trials by name, and the exact depth has changed
-    between versions, so this globs inside the already-resolved latest trial
-    rather than hard-coding a path. It never borrows a reward from an older
-    successful trial when the latest trial produced only an error sidecar.
-    """
+
+def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, float]:
+    """Read the newest trial's reward from reward.json, else Harbor's one-number
+    reward.txt, never borrowing from an older trial when the latest has none."""
     try:
         base = resolve_chosen_root(job_dir)
     except ConfinedReadRefusedError as exc:
@@ -323,19 +335,14 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     else:
         trial = resolve_trial_dir(base)
     read_root = base if trial.is_relative_to(base) else trial
-    direct = trial / "verifier" / "reward.json"
-    candidates = (
-        [direct]
-        if entry_present(direct) or (trial / "verifier").is_symlink()
-        else _newest_first(trial.rglob("reward.json"))
-    )
-    if not candidates:
-        raise FileNotFoundError(f"no reward.json found under {job_dir}")
+    path = _find_reward_file(trial)
+    if path is None:
+        raise FileNotFoundError(f"no reward.json or reward.txt found under {job_dir}")
 
-    path = candidates[0]
     try:
-        data = json.loads(read_confined_text(path, root=read_root, encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        text = read_confined_text(path, root=read_root, encoding="utf-8")
+        data = {"reward": float(text)} if path.suffix == ".txt" else json.loads(text)
+    except (OSError, ValueError) as exc:
         raise InvalidRewardFile(f"cannot read {path.name}: {exc}") from exc
     if not isinstance(data, dict):
         raise InvalidRewardFile(f"{path.name} must contain a JSON object")
@@ -424,7 +431,7 @@ def resolve_trial_dir(job_dir: Path) -> Path:
     # In that compatibility case only, anchor to the newest verifier artifact.
     artifacts = _newest_first(
         [
-            *base.rglob("reward.json"),
+            *(path for name in REWARD_FILES for path in base.rglob(name)),
             *base.rglob("reward-errors.json"),
         ]
     )

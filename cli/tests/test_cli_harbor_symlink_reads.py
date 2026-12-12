@@ -87,6 +87,21 @@ def test_cli_read_reward_refuses_symlinks_dangling_links_and_fifos(
     _with_alarm(2, "read_reward hung on FIFO", _read_fifo)
 
 
+def test_cli_read_reward_refuses_a_symlinked_reward_txt(tmp_path: Path) -> None:
+    """CLI read_reward raises InvalidRewardFile on a linked reward.txt."""
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("1\n", encoding="utf-8")
+    job = tmp_path / "job"
+    (job / "t" / "verifier").mkdir(parents=True)
+    (job / "t" / "result.json").write_text('{"trial_name": "t"}', encoding="utf-8")
+    (job / "t" / "verifier" / "reward.txt").symlink_to(outside)
+    with pytest.raises(InvalidRewardFile):
+        read_reward(job)
+
+
 def test_cli_resolve_trial_dirs_and_trial_exception_ignore_symlinked_result(
     tmp_path: Path,
 ) -> None:

@@ -298,15 +298,8 @@ def run_rung(
     effort: str | None = None,
     judge_env_file: Path | None = None,
 ) -> RungResult:
-    """Run one trial with *rung*'s agent in a throwaway jobs dir and read it back.
-
-    A rung that throws, omits ``reward.json``, produces an untrustworthy reward
-    map, or has no unambiguous aggregate produced no trustworthy complete
-    reward. It is void rather than scored zero (SPEC 5.3a, R9). The last case
-    is an authoring defect rather than a harness one, and ``main_score`` raising
-    is how it announces itself; folding it into "the task scored badly" is
-    exactly the guess ``NoMainScore`` exists to refuse.
-    """
+    """Run one trial at *rung* in a throwaway jobs dir and read it back; a throw, a
+    missing reward file or an untrustworthy or ambiguous reward is void, not zero."""
     with tempfile.TemporaryDirectory(prefix=f"ge-gate-{rung.value}-") as tmp:
         jobs_dir = Path(tmp)
         result = _harbor.secure_gate_run(

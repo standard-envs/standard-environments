@@ -1436,7 +1436,7 @@ def run(
         else:
             typer.secho(
                 "error: run is void -- no trustworthy complete reward was produced "
-                "(reward.json is missing).",
+                "(no reward.json or reward.txt was written).",
                 fg=typer.colors.RED,
                 err=True,
             )
