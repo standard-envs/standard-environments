@@ -50,6 +50,7 @@ HARBOR = "harbor"
 REWARDKIT = "ge-rewardkit"
 # Harbor's precedence: reward.json first, else its one-number reward.txt.
 REWARD_FILES = ("reward.json", "reward.txt")
+REWARD_FILES_TEXT = " or ".join(REWARD_FILES)
 
 
 class ToolMissing(typer.Exit):
@@ -338,7 +339,7 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     read_root = base if trial.is_relative_to(base) else trial
     path = _find_reward_file(trial)
     if path is None:
-        raise FileNotFoundError(f"no reward.json or reward.txt found under {job_dir}")
+        raise FileNotFoundError(f"no {REWARD_FILES_TEXT} found under {job_dir}")
 
     try:
         text = read_confined_text(path, root=read_root, encoding="utf-8")
@@ -351,10 +352,12 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     rewards: dict[str, float] = {}
     for name, value in data.items():
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise InvalidRewardFile(f"reward {name!r} is not a finite number")
+            raise InvalidRewardFile(
+                f"{path.name}: reward {name!r} is not a finite number"
+            )
         number = float(value)
         if not math.isfinite(number):
-            raise InvalidRewardFile(f"reward {name!r} is not finite")
+            raise InvalidRewardFile(f"{path.name}: reward {name!r} is not finite")
         rewards[str(name)] = number
     if not rewards:
         raise EmptyRewardFile(f"{path.name} contains no rewards")

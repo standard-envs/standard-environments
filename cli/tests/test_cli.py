@@ -456,15 +456,66 @@ def test_read_reward_prefers_reward_json_beside_a_newer_reward_txt(tmp_path: Pat
 def test_read_reward_rejects_an_unparseable_reward_txt(tmp_path: Path, text: str):
     """An empty, non-numeric or non-finite reward.txt is untrustworthy, not missing."""
     _write_trial(tmp_path, reward_txt=text)
-    with pytest.raises(_harbor.InvalidRewardFile):
+    with pytest.raises(_harbor.InvalidRewardFile, match=r"reward\.txt"):
         _harbor.read_reward(tmp_path)
+
+
+def test_read_reward_numeric_errors_name_their_file(tmp_path: Path):
+    """Numeric InvalidRewardFile messages start with the offending file's name."""
+    _write_trial(tmp_path, reward_json=json.dumps({"reward": "bad"}))
+    with pytest.raises(_harbor.InvalidRewardFile, match=r"^reward\.json:"):
+        _harbor.read_reward(tmp_path)
+
+    nan_root = tmp_path / "nan"
+    _write_trial(nan_root, reward_txt="nan\n")
+    with pytest.raises(_harbor.InvalidRewardFile, match=r"^reward\.txt:"):
+        _harbor.read_reward(nan_root)
+
+
+def test_missing_reward_messages_derive_from_reward_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Missing-reward messages derive from REWARD_FILES via REWARD_FILES_TEXT."""
+
+    def fake(*args: str, **_kwargs):
+        """Run a trial that leaves no reward file behind."""
+        trial = Path(args[args.index("--jobs-dir") + 1]) / "job" / "trial"
+        (trial / "verifier").mkdir(parents=True)
+        (trial / "result.json").write_text(json.dumps({"trial_name": "t"}))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(_harbor, "harbor", fake)
+    assert " or ".join(_harbor.REWARD_FILES) == _harbor.REWARD_FILES_TEXT
+
+    with pytest.raises(FileNotFoundError) as exc_info:
+        _harbor.read_reward(tmp_path)
+    for name in _harbor.REWARD_FILES:
+        assert name in str(exc_info.value)
+
+    result = runner.invoke(
+        app, ["run", "--task", str(tmp_path), "--jobs-dir", str(tmp_path / "runs")]
+    )
+    assert result.exit_code == 1
+    for name in _harbor.REWARD_FILES:
+        assert name in result.output
+
+    custom_text = " or ".join((*_harbor.REWARD_FILES, "reward.custom"))
+    monkeypatch.setattr(_harbor, "REWARD_FILES_TEXT", custom_text)
+    with pytest.raises(FileNotFoundError, match=r"reward\.custom"):
+        _harbor.read_reward(tmp_path)
+    custom_result = runner.invoke(
+        app,
+        ["run", "--task", str(tmp_path), "--jobs-dir", str(tmp_path / "runs-custom")],
+    )
+    assert custom_result.exit_code == 1
+    assert "reward.custom" in custom_result.output
 
 
 @pytest.mark.parametrize("text", ["pass", "nan"])
 def test_run_voids_a_bad_reward_txt_without_blaming_reward_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
 ):
-    """The void line names no reward.json when only a bad reward.txt was written."""
+    """The void line names reward.txt, never reward.json, when reward.txt is bad."""
 
     def fake(*args: str, **_kwargs):
         """Write a trial whose verifier left only a bad reward.txt."""
@@ -479,6 +530,7 @@ def test_run_voids_a_bad_reward_txt_without_blaming_reward_json(
 
     assert result.exit_code == 1
     assert "reward file is untrustworthy" in result.output
+    assert "reward.txt" in result.output
     assert "reward.json" not in result.output
 
 
