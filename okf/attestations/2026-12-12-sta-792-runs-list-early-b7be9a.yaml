@@ -1,0 +1,25 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-792-runs-list-early"
+  at: "2026-12-12T01:52:05.463087Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for BenchmarkRuns, runs.list, view=runs, Runs tab, Runs view, custom-benchmark-detail, detail read and accessFailure with rg: 0 matches in all three. The rest of each note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-792-runs-list-early"
+  at: "2026-12-12T01:52:05.463087Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for BenchmarkRuns, runs.list, view=runs, Runs tab, Runs view, custom-benchmark-detail, detail read and accessFailure with rg: 0 matches in all three. The rest of each note was not read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-792-runs-list-early"
+  at: "2026-12-12T01:52:05.463087Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for BenchmarkRuns, runs.list, view=runs, Runs tab, Runs view, custom-benchmark-detail, detail read and accessFailure with rg: 0 matches in all three. The rest of each note was not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-792-runs-list-early"
+  at: "2026-12-12T01:52:10.395319Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Runs tab paragraph (lines 1604-1630) and the sentence I added against custom-benchmark-detail.tsx: BenchmarkRuns now mounts after the data ternary as view === runs and not refused, keyed by group as before, refused viewers still get the error via accessFailure; checked against the three new tests in custom-benchmark-detail.test.tsx. The other sections of this 1,600-line note were not re-read."
+  details: "STA-792: Runs view mounts with the view, beside the benchmark detail read and not after it; a refused viewer still sees only the error."

@@ -1360,6 +1360,39 @@ it("reads no members when it opens on the Runs view", async () => {
   expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
 });
 
+it("starts the Runs view before the benchmark detail answers", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockReturnValue(new Promise(() => undefined));
+
+  renderDetail("runs");
+
+  expect(await screen.findByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
+  expect(screen.getByText("loading…")).toBeInTheDocument();
+});
+
+it("keeps the same Runs view mounted when the benchmark detail answers", async () => {
+  serve([member(1)]);
+  let answer!: (value: customBenchmarksApi.CustomBenchmark) => void;
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+  renderDetail("runs");
+  const runs = await screen.findByText(`runs for custom ${BENCHMARK_ID}`);
+  await act(async () => { answer(customBenchmark({ taskCount: 1 })); });
+
+  expect(await screen.findByRole("tab", { name: "Runs" })).toBeInTheDocument();
+  expect(screen.getByText(`runs for custom ${BENCHMARK_ID}`)).toBe(runs);
+});
+
+it("shows no Runs view when the benchmark detail is refused", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Benchmark not found", 404));
+
+  renderDetail("runs");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Benchmark not found");
+  expect(screen.queryByText(/^runs for /)).not.toBeInTheDocument();
+});
+
 it("opens Tasks for a caller Task QA's launch switch keeps out, following a Task QA link", async () => {
   qaAccess.shown = false;
   serve([member(1)]);

@@ -1622,7 +1622,10 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   while the order is unsaved or the selection empty, so its settings survive. A
   subset holds at most `MAX_SUBSET_TASKS` (500), the API's cap. The Runs view
   reads no members until Task QA opens, and a same-page `?view=runs&group=` link switches to Runs in
-  place (`useUrlView`), remounting only `BenchmarkRuns`, which is keyed by group.
+  place (`useUrlView`), remounting only `BenchmarkRuns`, which is keyed by group. Since 2026-12-11
+  (STA-792) `BenchmarkRuns` mounts with the view, so a `?view=runs` load starts `runs.list` without
+  waiting for the benchmark detail read. A viewer the detail read refuses (`accessFailure`) still
+  gets the error and no Runs view.
   Since 2026-11-11 each view tab on this page and the catalog benchmark page is a link to its
   `?view=` (`components/view-tab.tsx`). Each page's views are listed once, in `lib/benchmark-views.ts`,
   which the server route and the client both read. A plain click switches in place and only rewrites the URL,
