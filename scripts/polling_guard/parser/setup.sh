@@ -33,7 +33,7 @@ if [ "$actual_bun" != "$expected_bun" ]; then
   echo "polling parser setup requires Bun $expected_bun from .bun-version on PATH (found ${actual_bun:-none})" >&2
   exit 1
 fi
-# Bun's frozen install keeps a changed package file in place, so a damaged tree is relinked.
+# Bun's plain frozen install left a replaced manifest in place, so a damaged tree gets --force.
 force=
 if python3 "$repo_dir/scripts/polling_parser_install.py" --damaged "$package_dir"; then
   force=--force

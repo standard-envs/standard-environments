@@ -59,7 +59,7 @@ def _state(package: Path) -> dict[str, object]:
 
 def _damaged(package: Path) -> bool:
     """Whether node_modules exists but a direct package in it is missing, unreadable
-    or off its pin; Bun's frozen install leaves a changed file in place."""
+    or off its pin; Bun's plain frozen install left a replaced manifest in place."""
     if not (package / "node_modules").is_dir():
         return False
     try:

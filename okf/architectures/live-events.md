@@ -1118,7 +1118,7 @@ mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup
 Setup checks Bun against the root `.bun-version`, clears the receipt, installs the frozen
 `bun.lock` with scripts off under `bunfig.toml` (isolated layout, 14-day release age), adding
 `--force` when `node_modules` exists but a direct package is missing or off its pin, because
-Bun's frozen install keeps a changed package file in place, and
+Bun's plain frozen install left a replaced manifest in place, and
 records the receipt through `python3 scripts/polling_parser_install.py` only after the install
 and its pin check pass, in the format the lane readiness check of rex-agent-teams PR 24 reads.
 

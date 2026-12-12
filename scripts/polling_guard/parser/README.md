@@ -20,10 +20,11 @@ Setup installs from the frozen `bun.lock` with lifecycle scripts disabled, under
 `bun.lock` and `bunfig.toml`, and each direct package's installed version, refused
 off its exact pin. The gate reinstalls when the receipt no longer matches. When
 `node_modules` exists but a direct package is missing or off its pin, setup adds
-`--force`, since Bun's frozen install keeps a changed package file in place. Neither
-check sees a damaged file under an intact manifest, or a damaged copy in Bun's cache,
-which installs hardlink; remove `node_modules`, run `bun pm cache rm`, then setup. The
-runtime does not install packages or fall back
+`--force`: Bun's plain frozen install left a replaced manifest in place, and the forced
+one restored it from an intact cache. Setup checks direct package manifests, not
+individual payload files. After an in-place edit that also changed Bun's hardlinked
+cache copy, forced installs left the damaged version installed, so setup withholds the
+receipt. The runtime does not install packages or fall back
 to another checkout. Missing dependencies, parser failures and the Astro loader's
 incompatible strict native version check fail visibly. Dynamic or unknown Astro
 script types are reported for manual review; callers must inspect those ranges
