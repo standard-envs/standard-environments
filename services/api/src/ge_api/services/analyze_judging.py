@@ -32,11 +32,12 @@ from ge_api.schemas import JudgeSelectorsRead
 from ge_api.services.analyze_cells import config_keys
 from ge_api.services.evaluation_config import TASK_DEFAULT, judge_model_unnamed
 from ge_api.services.jobs import judge_selectors_for_jobs
-from ge_api.services.reward_rules import reward_keys
+from ge_api.services.reward_rules import reward_rows
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.visibility import trial_visible_to
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal
+from ge_core.reward_map import RewardMapRow
 
 #: The label of a grade whose job named no judge: a deterministic grader.
 NO_JUDGE = "no judge"
@@ -57,7 +58,7 @@ class ComparableGrade:
     task_id: UUID | None
     task_digest: str | None
     task_version: int | None
-    scoring_contract: str | None
+    scoring_contract: RewardMapRow | None
     retry_of_trial_id: UUID | None
     source_agent_job_id: UUID | None
     retained_output_ref: str | None
@@ -119,11 +120,26 @@ def fleiss_kappa(verdicts: Sequence[Sequence[bool]]) -> float | None:
     return (observed - expected) / (1 - expected)
 
 
-type _ComparableKey = tuple[UUID, UUID, UUID | None, str | None, int | None, str | None]
+type _ComparableKey = tuple[UUID, UUID, UUID, str, int, RewardMapRow]
+
+
+def _evidence_parts(grade: ComparableGrade) -> tuple[str | None, str | None] | None:
+    """Split retained evidence into `(tree_ref, local_digest)`, or None on conflict."""
+    tree_ref = (grade.retained_output_ref or "").strip() or None
+    local_digest: str | None = None
+    if digest := (grade.source_evidence_digest or "").strip() or None:
+        if digest.startswith("cas:"):
+            if tree_ref is not None and tree_ref != digest:
+                return None
+            tree_ref = digest
+        else:
+            local_digest = digest
+    return tree_ref, local_digest
 
 
 def _comparable_key(grade: ComparableGrade) -> _ComparableKey | None:
     """The comparable run identity for *grade*, or None when unusable or unproven."""
+    task_digest = (grade.task_digest or "").strip() or None
     if (
         grade.status != RewardStatus.SCORED.value
         or grade.reward is None
@@ -131,7 +147,10 @@ def _comparable_key(grade: ComparableGrade) -> _ComparableKey | None:
         or not grade.judge
         or not grade.judge.strip()
         or grade.judge == NO_JUDGE
-        or (grade.task_id is None and grade.task_digest is None)
+        or grade.task_id is None
+        or task_digest is None
+        or grade.task_version is None
+        or grade.scoring_contract is None
     ):
         return None
     if grade.grade_trial_id == grade.run_trial_id:
@@ -140,19 +159,13 @@ def _comparable_key(grade: ComparableGrade) -> _ComparableKey | None:
         if grade.retry_of_trial_id is None or grade.source_agent_job_id is None:
             return None
         source_job = grade.source_agent_job_id
-    if (
-        grade.retained_output_ref
-        and grade.source_evidence_digest
-        and grade.retained_output_ref.startswith("cas:")
-        and grade.source_evidence_digest.startswith("cas:")
-        and grade.retained_output_ref != grade.source_evidence_digest
-    ):
+    if _evidence_parts(grade) is None:
         return None
     return (
         grade.run_trial_id,
         source_job,
         grade.task_id,
-        grade.task_digest,
+        task_digest,
         grade.task_version,
         grade.scoring_contract,
     )
@@ -209,17 +222,14 @@ def reference_agreement(
                 if ref not in group or cand not in group:
                     continue
                 ref_rows, cand_rows = group[ref], group[cand]
-                refs = {
-                    row.retained_output_ref
-                    for row in (*ref_rows, *cand_rows)
-                    if row.retained_output_ref
+                parts = [_evidence_parts(row) for row in (*ref_rows, *cand_rows)]
+                if any(part is None for part in parts):
+                    continue
+                tree_refs = {part[0] for part in parts if part and part[0] is not None}
+                local_digests = {
+                    part[1] for part in parts if part and part[1] is not None
                 }
-                digests = {
-                    row.source_evidence_digest
-                    for row in (*ref_rows, *cand_rows)
-                    if row.source_evidence_digest
-                }
-                if len(refs) > 1 or len(digests) > 1:
+                if len(tree_refs) > 1 or len(local_digests) > 1:
                     continue
                 ref_mean = sum(
                     r.reward for r in ref_rows if r.reward is not None
@@ -426,12 +436,14 @@ async def board_judging(
     if missing_roots:
         root_sources |= await _legacy_root_source_jobs(session, missing_roots)
     contracts = (
-        await reward_keys(
+        await reward_rows(
             session,
             {
                 r.task_id
                 for r in rows
-                if r.run_trial_id in multi_judge_runs and r.task_id is not None
+                if r.run_trial_id in multi_judge_runs
+                and r.task_id is not None
+                and r.task_version is not None
             },
         )
         if multi_judge_runs
@@ -446,9 +458,13 @@ async def board_judging(
             reward=r.reward,
             status=r.status,
             task_id=r.task_id,
-            task_digest=r.task_digest or r.task_row_digest,
+            task_digest=(r.task_digest or r.task_row_digest or "").strip() or None,
             task_version=r.task_version,
-            scoring_contract=contracts.get(r.task_id) if r.task_id else None,
+            scoring_contract=(
+                contracts.get(r.task_id)
+                if r.task_id is not None and r.task_version is not None
+                else None
+            ),
             retry_of_trial_id=r.retry_of_trial_id,
             source_agent_job_id=(
                 r.source_agent_job_id

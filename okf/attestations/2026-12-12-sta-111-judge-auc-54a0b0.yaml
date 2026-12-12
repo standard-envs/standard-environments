@@ -24,3 +24,17 @@
   status: pass
   method: "Read ADR-0034 lines 1-197 in full, specifically 'Judge metrics: option B' (lines 77-122) and 'Delivery and access' (lines 164-174), and verified our per-viewer analyze_judging.board_judging implementation and Agreement with a reference judge UI card satisfy every contract requirement (SciPy Mann-Whitney U with half-credit ties, PASS_LINE=0.5, comparable run pairing, exclusions, per-viewer authorization)."
   details: "Implemented ADR-0034 option B judge agreement metrics in analyze_judging.py and Analyze board UI."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-111-judge-auc"
+  at: "2026-12-12T05:02:30.735656Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited reference_agreement passage in okf/architectures/analyze-board.md against redesigned services/api/src/ge_api/services/analyze_judging.py (non-nullable _ComparableKey with RewardMapRow from reward_rows and two-namespace lane-normalized _evidence_parts) and services/api/tests/test_analyze_judging.py. Unchanged sections not re-read."
+  details: "Updated reference_agreement documentation for the strict RewardMapRow contract key and two-namespace lane-normalized evidence check."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "agent9/sta-111-judge-auc"
+  at: "2026-12-12T05:02:33.514154Z"
+  kind: reread
+  status: pass
+  method: "Re-read ADR-0034 lines 77-122 against the redesigned analyze_judging.py (_ComparableKey requiring task_id, task_digest, task_version, RewardMapRow; _evidence_parts normalizing local sha256 subtree vs remote cas tree refs)."
+  details: "Verified redesigned analyze_judging.py satisfies ADR-0034 option B across lanes and excludes unproven digest-only rows."

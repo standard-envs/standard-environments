@@ -1316,10 +1316,16 @@ The board build adds three sections to the document, and the status read adds on
     recall at `PASS_LINE` (0.5 inclusive) for each named candidate judge against each named
     reference judge on comparable scored runs. `board_judging` joins an aliased `Task`
     (`grade_task = aliased(Task)` so `trial_visible_to` subqueries never auto-correlate) and
-    matches `(run_trial_id, source_agent_job_id, task_id, task_digest, task_version,
-    scoring_contract)` with `retained_output_ref` and `source_evidence_digest` consistency
-    (resolving legacy NULL `source_agent_job_id` rows via a conditional PK lookup when needed,
-    and calling `reward_keys` only on multi-judge runs). Repeated usable grades of one judge on
+    matches non-nullable `(run_trial_id, source_agent_job_id, task_id, task_digest,
+    task_version, scoring_contract)` where `scoring_contract` is the task's resolved
+    `RewardMapRow` from `reward_rows` (excluding digest-only `task_id=None` or unresolved
+    rows, and calling `reward_rows` only on multi-judge runs). Retained-evidence consistency
+    is checked in two lane-normalized namespaces (`_evidence_parts`): tree-level CAS/retained
+    references (`retained_output_ref` and `cas:` `source_evidence_digest`) must agree, and
+    local trial-subtree digests (non-`cas:` `source_evidence_digest`) must agree, so
+    cross-lane local/remote regrades of the same retained output pair cleanly while
+    same-namespace conflicts are rejected. Legacy NULL `source_agent_job_id` rows resolve via
+    a conditional PK lookup when needed. Repeated usable grades of one judge on
     one run average into one observation. `no judge`, unnamed CLI judges (`judge_model_unnamed`),
     self-pairs, missing/errored/non-finite rewards and mismatched revisions or contracts are
     excluded; zero denominators and single-class references yield `None`. The Grader agreement

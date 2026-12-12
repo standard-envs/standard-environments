@@ -21,6 +21,7 @@ from ge_api.services.analyze_judging import (
     summarize,
 )
 from ge_core.ports.identity import Principal
+from ge_core.reward_map import DEFAULT_ROW, RewardMapRow
 
 HAIKU, LUNA, OPUS = "claude-code claude-haiku-5-5", "codex gpt-6-luna", "claude-code o"
 
@@ -113,7 +114,7 @@ def _grade(
     task_id=None,
     task_digest: str | None = "sha256:" + "a" * 64,
     task_version: int | None = 1,
-    scoring_contract: str | None = None,
+    scoring_contract: RewardMapRow | None = DEFAULT_ROW,
     is_regrade: bool = False,
     retry_of_trial_id=None,
 ) -> ComparableGrade:
@@ -285,7 +286,7 @@ def test_reference_agreement_rejects_mismatched_lineage_version_and_contract():
             0.9,
             source_agent_job_id=src1,
             task_id=t1,
-            scoring_contract="hil-bench/hil-bench",
+            scoring_contract=RewardMapRow(score="f1"),
             is_regrade=True,
         ),
         # Different source agent job
@@ -321,7 +322,7 @@ def test_reference_agreement_rejects_mismatched_lineage_version_and_contract():
             task_id=t1,
             task_digest="sha256:" + "a" * 64,
             task_version=1,
-            scoring_contract=None,
+            scoring_contract=DEFAULT_ROW,
             retry_of_trial_id=None,
             source_agent_job_id=src1,
             retained_output_ref="cas:sha256:aaa:job",
@@ -377,6 +378,177 @@ def test_reference_agreement_rejects_mismatched_lineage_version_and_contract():
     )
     by_ref = {e["reference"]: e for e in reference_agreement([base, legacy])}
     assert by_ref[LUNA]["candidates"][0]["runs"] == 1
+
+
+def test_reference_agreement_pairs_cross_lane_regrades_and_rejects_conflicts():
+    """Cross-lane local/remote regrades pair; same-namespace conflicts are rejected."""
+    t1 = uuid4()
+    r_remote, src_remote = uuid4(), uuid4()
+    r_local, src_local = uuid4(), uuid4()
+    # Remote source regraded on remote (cas:) and on local docker (sha256: subtree).
+    remote_regrade = _grade(
+        r_remote,
+        LUNA,
+        0.9,
+        source_agent_job_id=src_remote,
+        task_id=t1,
+        retained_output_ref="cas:sha256:tree1:job",
+        source_evidence_digest="cas:sha256:tree1:job",
+        is_regrade=True,
+    )
+    local_regrade = _grade(
+        r_remote,
+        HAIKU,
+        0.8,
+        source_agent_job_id=src_remote,
+        task_id=t1,
+        retained_output_ref="cas:sha256:tree1:job",
+        source_evidence_digest="sha256:subtree1",
+        is_regrade=True,
+    )
+    # Local source (retained_output_ref=None) regraded on docker and on gcpbatch.
+    local_src_docker = _grade(
+        r_local,
+        LUNA,
+        0.2,
+        source_agent_job_id=src_local,
+        task_id=t1,
+        retained_output_ref=None,
+        source_evidence_digest="sha256:subtree2",
+        is_regrade=True,
+    )
+    local_src_batch = _grade(
+        r_local,
+        HAIKU,
+        0.1,
+        source_agent_job_id=src_local,
+        task_id=t1,
+        retained_output_ref=None,
+        source_evidence_digest="cas:sha256:shipped2:job",
+        is_regrade=True,
+    )
+    out = reference_agreement(
+        [remote_regrade, local_regrade, local_src_docker, local_src_batch]
+    )
+    by_ref = {e["reference"]: e for e in out}
+    [cand] = by_ref[LUNA]["candidates"]
+    assert cand == {
+        "judge": HAIKU,
+        "runs": 2,
+        "reference_positive": 1,
+        "reference_negative": 1,
+        "roc_auc": pytest.approx(1.0),
+        "precision": pytest.approx(1.0),
+        "recall": pytest.approx(1.0),
+    }
+
+    # Two remote regrades with conflicting CAS trees still do not pair.
+    bad_cas = _grade(
+        r_remote,
+        HAIKU,
+        0.8,
+        source_agent_job_id=src_remote,
+        task_id=t1,
+        retained_output_ref=None,
+        source_evidence_digest="cas:sha256:other:job",
+        is_regrade=True,
+    )
+    assert reference_agreement([remote_regrade, bad_cas]) == []
+
+
+def test_reference_agreement_excludes_digest_only_and_unproven_contract_rows():
+    """Rows missing task_id, task_digest, task_version, or contract never pair."""
+    r, src = uuid4(), uuid4()
+    t1 = uuid4()
+    digest = "sha256:" + "d" * 64
+    cases = [
+        # Unindexed local / deleted task: task_id is None, only task_digest set.
+        (
+            _grade(
+                r,
+                LUNA,
+                0.9,
+                source_agent_job_id=src,
+                task_id=None,
+                task_digest=digest,
+                task_version=None,
+                scoring_contract=None,
+            ),
+            _grade(
+                r,
+                HAIKU,
+                0.8,
+                source_agent_job_id=src,
+                task_id=None,
+                task_digest=digest,
+                task_version=None,
+                scoring_contract=None,
+                is_regrade=True,
+            ),
+        ),
+        # Missing task_version.
+        (
+            _grade(
+                r,
+                LUNA,
+                0.9,
+                source_agent_job_id=src,
+                task_id=t1,
+                task_version=None,
+            ),
+            _grade(
+                r,
+                HAIKU,
+                0.8,
+                source_agent_job_id=src,
+                task_id=t1,
+                task_version=None,
+                is_regrade=True,
+            ),
+        ),
+        # Unproven scoring_contract (None).
+        (
+            _grade(
+                r,
+                LUNA,
+                0.9,
+                source_agent_job_id=src,
+                task_id=t1,
+                scoring_contract=None,
+            ),
+            _grade(
+                r,
+                HAIKU,
+                0.8,
+                source_agent_job_id=src,
+                task_id=t1,
+                scoring_contract=None,
+                is_regrade=True,
+            ),
+        ),
+        # Blank task_digest.
+        (
+            _grade(
+                r,
+                LUNA,
+                0.9,
+                source_agent_job_id=src,
+                task_id=t1,
+                task_digest="   ",
+            ),
+            _grade(
+                r,
+                HAIKU,
+                0.8,
+                source_agent_job_id=src,
+                task_id=t1,
+                task_digest="   ",
+                is_regrade=True,
+            ),
+        ),
+    ]
+    for left, right in cases:
+        assert reference_agreement([left, right]) == []
 
 
 def test_reference_agreement_excludes_errored_missing_non_finite_and_no_judge():
@@ -483,9 +655,9 @@ async def test_board_judging_compiles_for_both_roles_and_resolves_legacy_lineage
 ):
     """`board_judging` compiles cleanly with aliased Task and pairs legacy regrades."""
     board_id, task_id = uuid4(), uuid4()
-    run1, run2 = uuid4(), uuid4()
-    src1, src2 = uuid4(), uuid4()
-    j1, j2, j3, j4 = uuid4(), uuid4(), uuid4(), uuid4()
+    run1, run2, run_unindexed = uuid4(), uuid4(), uuid4()
+    src1, src2, src_unindexed = uuid4(), uuid4(), uuid4()
+    j1, j2, j3, j4, j5, j6 = uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
     t_re1, t_re2 = uuid4(), uuid4()
     digest = "sha256:" + "c" * 64
     grade_rows = [
@@ -520,7 +692,7 @@ async def test_board_judging_compiles_for_both_roles_and_resolves_legacy_lineage
             retained_output_ref="cas:sha256:1:job",
             source_evidence_digest="cas:sha256:1:job",
         ),
-        # run2: two regrades without the root row in `rows`; j4 is legacy (NULL source)
+        # run2: cross-lane remote (cas:) + legacy local (sha256:) without root row
         SimpleNamespace(
             run_trial_id=run2,
             grade_trial_id=t_re2,
@@ -549,7 +721,38 @@ async def test_board_judging_compiles_for_both_roles_and_resolves_legacy_lineage
             retry_of_trial_id=run2,
             source_agent_job_id=None,
             retained_output_ref="cas:sha256:2:job",
-            source_evidence_digest="cas:sha256:2:job",
+            source_evidence_digest="sha256:local-subtree-2",
+        ),
+        # run_unindexed: task_id is None (digest-only); must not enter agreement pairs
+        SimpleNamespace(
+            run_trial_id=run_unindexed,
+            grade_trial_id=run_unindexed,
+            grading_job_id=j5,
+            reward=0.9,
+            status="scored",
+            task_id=None,
+            task_digest=digest,
+            task_version=None,
+            task_row_digest=None,
+            retry_of_trial_id=None,
+            source_agent_job_id=src_unindexed,
+            retained_output_ref=None,
+            source_evidence_digest=None,
+        ),
+        SimpleNamespace(
+            run_trial_id=run_unindexed,
+            grade_trial_id=uuid4(),
+            grading_job_id=j6,
+            reward=0.1,
+            status="scored",
+            task_id=None,
+            task_digest=digest,
+            task_version=None,
+            task_row_digest=None,
+            retry_of_trial_id=run_unindexed,
+            source_agent_job_id=src_unindexed,
+            retained_output_ref=None,
+            source_evidence_digest="sha256:local-unindexed",
         ),
     ]
     executed = []
@@ -577,12 +780,14 @@ async def test_board_judging_compiles_for_both_roles_and_resolves_legacy_lineage
                 j2: JudgeSelectorsRead(backend="claude-code", model="claude-haiku-5-5"),
                 j3: JudgeSelectorsRead(backend="codex", model="gpt-6-luna"),
                 j4: JudgeSelectorsRead(backend="claude-code", model="claude-haiku-5-5"),
+                j5: JudgeSelectorsRead(backend="codex", model="gpt-6-luna"),
+                j6: JudgeSelectorsRead(backend="claude-code", model="claude-haiku-5-5"),
             }
         ),
     )
     monkeypatch.setattr(
-        "ge_api.services.analyze_judging.reward_keys",
-        AsyncMock(return_value={task_id: None}),
+        "ge_api.services.analyze_judging.reward_rows",
+        AsyncMock(return_value={task_id: DEFAULT_ROW}),
     )
     out = await board_judging(
         session, Principal(user_id="u1", role=role), board_id, [run1, run2]
