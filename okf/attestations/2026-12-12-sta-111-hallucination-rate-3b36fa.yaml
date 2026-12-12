@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Named only because live-events.md changed. Searched in-app-docs.md for subject, live event, notify, listen, benchmark_analyses and analyze: it uses live-events.md only for the docs and docs_drafts subjects (lines 68-79); this PR changes only live-events.md's benchmark_analyses row. The rest of the note was not read."
   details: "No change needed: in-app-docs.md names no subject this PR changes."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "agent1/sta-111-hallucination-rate"
+  at: "2026-12-12T05:34:46.567027Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR (lines 1-197) against this PR's code. Option B: analyze_judging.board_judging is still the authorized judging read; this PR only moved its run-group lookup into run_configs with an optional filter, same rows when unfiltered. H1: analysis_findings._invented_claim keeps per results line the assessment, schema and evidence locators, with the validated trial id and the analysis id (whose analyses row holds manifest digest, model and producer); a line without a schema stays unknown, nothing is backfilled. analyze_invented_claims takes each scored run's newest assessment from READY reports passing analysis_facts.readable and may_read_analysis_metrics, ties by report id, a null newest giving no label, rate true/(true+false) with denominator and unknown count shown. Publish and removal wake it via benchmark_analyses; no existing access event reaches the board (ruled at Stop 2: applied on the next read, as regrades and judging)."
+  details: "No text change: the decision stands as written; the code now implements H1."
