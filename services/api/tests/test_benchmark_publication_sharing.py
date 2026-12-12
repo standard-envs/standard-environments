@@ -413,6 +413,7 @@ async def test_share_candidates_honor_account_and_benchmark_filters(
                 scoped = condition.compile(dialect=postgresql.dialect())
                 if "organization_members" not in str(scoped):
                     continue
+                assert condition.operator is sa.sql.operators.in_op
                 bound = scoped.params
                 viewer = [v for k, v in bound.items() if k.startswith("user_id")]
                 wanted = {
