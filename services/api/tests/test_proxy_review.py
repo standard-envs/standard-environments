@@ -189,3 +189,35 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
         assert sent[0].url.params.get_list("tag") == ["a", "b"]
         assert sent[0].headers["x-api-key"] == "client"
         assert sent[-1] == "closed"
+
+
+async def test_backfill_includes_gateway_agent_credential_without_a_job_binding():
+    """Only the agent route holds a proxy's ID. The job binding holds the judge."""
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+
+    job_id = uuid4()
+    session = AsyncMock()
+    session.scalars.return_value = [SimpleNamespace(job_id=job_id, trial_id=uuid4())]
+
+    class Captured(Exception):
+        """Stop at the query that owns the credential evidence."""
+
+    async def capture(query):
+        """Check the query rather than giving the reader a synthetic proxy flag."""
+        sql = str(
+            query.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        if "job_credentials" in sql:
+            assert "job_gateway_routes.credential_id" in sql
+            assert "user_credentials.kind = 'api_proxy'" in sql
+            assert "'agent'" in sql and str(job_id) in sql
+            raise Captured
+        return MagicMock()
+
+    session.execute.side_effect = capture
+    with pytest.raises(Captured):
+        await backfill_evaluation_configs(session, dry_run=True)

@@ -10,12 +10,10 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
-    JobCredential,
     JobEnv,
     JobGatewayRoute,
     JobSubmission,
     Trial,
-    UserCredential,
 )
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
@@ -28,6 +26,7 @@ from ge_api.services.evaluation_config import (
     predates_gcp_role_isolation,
 )
 from ge_api.services.evaluation_config_lineage import (
+    EVALUATION_CREDENTIALS,
     FROZEN_COMPACTION,
     FrozenCompaction,
     ModelParameters,
@@ -222,24 +221,12 @@ async def backfill_evaluation_configs(
                 judge_model_quantization,
             )
             gateway_models_by_job[route_job_id] = (model, judge_model)
-        judge_rows = await session.execute(
-            sa.select(
-                JobCredential.job_id,
-                JobCredential.role,
-                JobCredential.credential_id,
-                UserCredential.kind,
-                UserCredential.provider,
-            )
-            .join(
-                UserCredential,
-                UserCredential.credential_id == JobCredential.credential_id,
-            )
-            .where(
-                JobCredential.job_id.in_(job_ids | source_job_ids),
-                JobCredential.role.in_((CredentialRole.AGENT, CredentialRole.JUDGE)),
+        credential_rows = await session.execute(
+            sa.select(EVALUATION_CREDENTIALS).where(
+                EVALUATION_CREDENTIALS.c.job_id.in_(job_ids | source_job_ids)
             )
         )
-        for source_job_id, role, credential_id, kind, provider in judge_rows:
+        for source_job_id, role, credential_id, kind, provider in credential_rows:
             if kind is CredentialKind.API_PROXY:
                 proxy_roles.add((source_job_id, role))
             if role == CredentialRole.AGENT:

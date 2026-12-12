@@ -68,7 +68,6 @@ from ge_api.db.tables import (
     CostAttribution,
     DraftQualityCheckRun,
     Job,
-    JobCredential,
     JobEnv,
     JobGatewayRoute,
     JobModelRoute,
@@ -78,7 +77,6 @@ from ge_api.db.tables import (
     Trial,
     TrialCriterionResult,
     TrialReward,
-    UserCredential,
 )
 from ge_api.services.bundles import harbor_content_digest_from_entries
 from ge_api.services.effective_effort import record_default_efforts
@@ -94,6 +92,7 @@ from ge_api.services.evaluation_config import (
     predates_gcp_role_isolation,
 )
 from ge_api.services.evaluation_config_lineage import (
+    EVALUATION_CREDENTIALS,
     FrozenCompaction,
     ModelParameters,
     route_frozen_compaction,
@@ -1620,19 +1619,11 @@ async def ingest_job_result(
     credential_rows = (
         await session.execute(
             sa.select(
-                JobCredential.role,
-                JobCredential.credential_id,
-                UserCredential.kind,
-                UserCredential.provider,
-            )
-            .join(
-                JobCredential,
-                JobCredential.credential_id == UserCredential.credential_id,
-            )
-            .where(
-                JobCredential.job_id == job_id,
-                JobCredential.role.in_((CredentialRole.AGENT, CredentialRole.JUDGE)),
-            )
+                EVALUATION_CREDENTIALS.c.role,
+                EVALUATION_CREDENTIALS.c.credential_id,
+                EVALUATION_CREDENTIALS.c.kind,
+                EVALUATION_CREDENTIALS.c.provider,
+            ).where(EVALUATION_CREDENTIALS.c.job_id == job_id)
         )
     ).all()
     agent_credential = next(
@@ -1648,17 +1639,13 @@ async def ingest_job_result(
             (
                 await session.execute(
                     sa.select(
-                        JobCredential.credential_id,
-                        UserCredential.provider,
-                        UserCredential.kind,
-                    )
-                    .join(
-                        UserCredential,
-                        UserCredential.credential_id == JobCredential.credential_id,
-                    )
-                    .where(
-                        JobCredential.job_id == locked_job.source_agent_job_id,
-                        JobCredential.role == CredentialRole.AGENT,
+                        EVALUATION_CREDENTIALS.c.credential_id,
+                        EVALUATION_CREDENTIALS.c.provider,
+                        EVALUATION_CREDENTIALS.c.kind,
+                    ).where(
+                        EVALUATION_CREDENTIALS.c.job_id
+                        == locked_job.source_agent_job_id,
+                        EVALUATION_CREDENTIALS.c.role == CredentialRole.AGENT,
                     )
                 )
             )
@@ -2618,21 +2605,11 @@ async def ingest_trial_result(
         credential_rows = (
             await session.execute(
                 sa.select(
-                    JobCredential.role,
-                    JobCredential.credential_id,
-                    UserCredential.kind,
-                    UserCredential.provider,
-                )
-                .join(
-                    JobCredential,
-                    JobCredential.credential_id == UserCredential.credential_id,
-                )
-                .where(
-                    JobCredential.job_id == job_id,
-                    JobCredential.role.in_(
-                        (CredentialRole.AGENT, CredentialRole.JUDGE)
-                    ),
-                )
+                    EVALUATION_CREDENTIALS.c.role,
+                    EVALUATION_CREDENTIALS.c.credential_id,
+                    EVALUATION_CREDENTIALS.c.kind,
+                    EVALUATION_CREDENTIALS.c.provider,
+                ).where(EVALUATION_CREDENTIALS.c.job_id == job_id)
             )
         ).all()
         loaded_agent_credential = next(
@@ -2648,17 +2625,12 @@ async def ingest_trial_result(
                 (
                     await session.execute(
                         sa.select(
-                            JobCredential.credential_id,
-                            UserCredential.provider,
-                            UserCredential.kind,
-                        )
-                        .join(
-                            UserCredential,
-                            UserCredential.credential_id == JobCredential.credential_id,
-                        )
-                        .where(
-                            JobCredential.job_id == source_agent_job_id,
-                            JobCredential.role == CredentialRole.AGENT,
+                            EVALUATION_CREDENTIALS.c.credential_id,
+                            EVALUATION_CREDENTIALS.c.provider,
+                            EVALUATION_CREDENTIALS.c.kind,
+                        ).where(
+                            EVALUATION_CREDENTIALS.c.job_id == source_agent_job_id,
+                            EVALUATION_CREDENTIALS.c.role == CredentialRole.AGENT,
                         )
                     )
                 )
