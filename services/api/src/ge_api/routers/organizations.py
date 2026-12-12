@@ -204,6 +204,10 @@ async def _verified_email(
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, f"verify your email before {doing}"
         )
+    # Review finding (the list reads the stored email, this the WorkOS one), left as is:
+    # they differ only after a WorkOS email change mid-session, when the 404 is right
+    # (the invitation went to an address the caller no longer verifies); the next
+    # sign-in writes the new email back to the user, and the list follows it.
     return profile.verified_email
 
 
