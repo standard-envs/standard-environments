@@ -324,6 +324,30 @@ def test_plugin_run_build_preinstalls_python_version_pin() -> None:
     assert install_idx < chmod_idx < find_idx
 
 
+def test_plugin_run_build_provisions_pinned_bun() -> None:
+    """Require the plugin image to install `.bun-version` onto `SANDBOX_PATH`."""
+    from ge_core.plugin_exec import SANDBOX_PATH
+
+    pin = (ROOT / ".bun-version").read_text().strip()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", pin), pin
+    assert "/usr/local/bin" in SANDBOX_PATH.split(":")
+    dockerfile = (ROOT / "images/plugin-run/Dockerfile").read_text()
+    assert "FROM ${BASE} AS bun" in dockerfile
+    stage = dockerfile.split("FROM ${BASE} AS bun", 1)[1].split("\nFROM ${BASE}", 1)[0]
+    assert "ARG TARGETARCH" in stage
+    assert (
+        "COPY .bun-version images/web/fetch_bun.py images/web/bun-releases.json /build/"
+        in stage
+    )
+    assert (
+        "RUN python3 /build/fetch_bun.py /build/.bun-version "
+        "/build/bun-releases.json /opt/bun" in stage
+    )
+    copy_idx = dockerfile.index("COPY --from=bun /opt/bun /usr/local")
+    assert copy_idx < dockerfile.index("bun --version")
+    assert copy_idx < dockerfile.index("bunx --version")
+
+
 @pytest.mark.parametrize(
     ("contents", "status"),
     [

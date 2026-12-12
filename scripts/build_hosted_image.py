@@ -3,8 +3,8 @@
 One row per image in `IMAGES`. `control-plane` stages the API, worker and
 orchestrator wheels plus their locked requirements (harbor from its pinned
 fork, as the batch runner does); `web` stages the Next app from `git archive`;
-`plugin-run` stages the pinned Node installer and builds on the same version's
-control-plane image;
+`plugin-run` stages the pinned Node and Bun installers and builds on the same
+version's control-plane image;
 `zero` stages the Zero replica service (the Zero VM pulls it).
 Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 
@@ -248,16 +248,19 @@ def _plugin_pnpm_manifest() -> bytes:
 
 
 def _stage_plugin_run(context: Path) -> None:
-    """Stage the shared Node, pnpm and Python pins and the gate's Postgres starter."""
+    """Stage Node, Bun, pnpm and Python pins and the gate's Postgres starter."""
     _archive(context, *_PLUGIN_INPUTS)
     (context / "pnpm-package.json").write_bytes(_plugin_pnpm_manifest())
 
 
 _PLUGIN_INPUTS = (
     ".nvmrc",
+    ".bun-version",
     ".python-version",
     "images/web/fetch_node.py",
     "images/web/node-releases.json",
+    "images/web/fetch_bun.py",
+    "images/web/bun-releases.json",
     "images/plugin-run/start-test-postgres.sh",
 )
 

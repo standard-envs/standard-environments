@@ -26,6 +26,7 @@ DEPLOYABLE = (
     "pyproject.toml",
     ".python-version",
     ".nvmrc",
+    ".bun-version",
     "scripts/build_hosted_image.py",
     "scripts/zero_runtime_inputs.py",
     "scripts/hosted_image_apt.sh",
