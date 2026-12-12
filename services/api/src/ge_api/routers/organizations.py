@@ -138,6 +138,10 @@ async def invite_to_organization(
             # it is the platform owner's own, People can revoke it, and a retry
             # sends no second email.
             await session.commit()
+        # Review finding (invitations are unbounded), left as is: no measured incident
+        # calls for a count cap, a purge would be a new recurring timer, and only a
+        # signed-in owner of a shared organization invites, the exposure every
+        # authenticated write already has.
         return await organizations.invite(
             session, caller, organization_id, body.email, body.role
         )
