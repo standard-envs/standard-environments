@@ -1,10 +1,12 @@
 """Pin the defaults and profile gate for a newly signed-in account."""
 
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
+from starlette.requests import Request
 
 from ge_api import deps
 from ge_api.services import identity
@@ -59,10 +61,10 @@ def test_nameless_contributor_can_read_but_cannot_write(monkeypatch):
         user_id="new-account", role=Role.CONTRIBUTOR, profile_complete=False
     )
     request = SimpleNamespace(method="GET", url=SimpleNamespace(path="/runs"))
-    deps.require_complete_profile(request, principal)
+    deps.require_complete_profile(cast(Request, request), principal)
     request.method = "POST"
     with pytest.raises(HTTPException) as denied:
-        deps.require_complete_profile(request, principal)
+        deps.require_complete_profile(cast(Request, request), principal)
     assert denied.value.status_code == 403
 
 
@@ -91,7 +93,7 @@ def test_contributor_cannot_read_strangers_private_task(monkeypatch):
     predicate = visitors.replacement_traverse(
         task_access.visible_to(viewer),
         {},
-        lambda node: sa.false() if isinstance(node, Exists) else None,
+        cast(Any, lambda node: sa.false() if isinstance(node, Exists) else None),
     )
     readable = MockRowEvaluator().process(predicate)
     row = SimpleNamespace(

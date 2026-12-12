@@ -39,6 +39,7 @@ export default async function SignIn({
       >
         Continue
       </a>
+      {/* Review note: Staging remains invite-only; WorkOS controls account creation. */}
       {!reauth && <a
         href={signUpHref(returnTo)}
         className={cn(buttonVariants({ variant: "default" }), "mt-3 h-10 w-full text-sm")}

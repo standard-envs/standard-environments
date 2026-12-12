@@ -250,7 +250,9 @@ and preserves saved names (see Profiles and names below). Every app page needs a
 no longer browse benchmarks): a missing session redirects to GE's sign-in page
 (`/auth/sign-in`), which offers Continue and Create account through `/auth/start`,
 the route handler that starts PKCE. The account-creation link requests WorkOS's
-sign-up screen; WorkOS settings still decide whether it accepts new accounts.
+sign-up screen; local Staging shows the link but still admits invited people only.
+The release plan couples this change to STA-836 in the Production cutover window,
+once Production allows sign-up and the STA-830 and STA-838 prerequisites are met.
 When an admin destructive route returns `403`
 `reauthentication_required` (STA-100), the web client sends the browser to
 `/auth/sign-in?returnTo=...&reauth=1`, which forwards `reauth=1` to `/auth/start` so
