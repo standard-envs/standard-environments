@@ -1,7 +1,10 @@
 """Published CLI packages keep their metadata self-contained."""
 
+import importlib.util
 import re
+import sys
 import tomllib
+import types
 from pathlib import Path
 
 import pytest
@@ -9,6 +12,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGES = (ROOT / "cli", ROOT / "packages/ge-cli-core")
 EXACT_REQUIREMENT = re.compile(r"[A-Za-z0-9_.-]+==[A-Za-z0-9_.+-]+")
+HOOK_MODULES = (
+    "hatchling",
+    "hatchling.builders",
+    "hatchling.builders.hooks",
+    "hatchling.builders.hooks.plugin",
+    "hatchling.builders.hooks.plugin.interface",
+)
 
 
 def _project(directory: Path) -> dict:
@@ -44,4 +54,87 @@ def test_published_package_files(directory: Path) -> None:
         "src",
         "README.md",
         "LICENSE",
+        "hatch_build.py",
     ]
+
+
+def _load_sdist_hook(directory: Path, monkeypatch: pytest.MonkeyPatch) -> type:
+    """Load the package build hook against a stub Hatchling interface."""
+    for name in HOOK_MODULES:
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+
+    class BuildHookInterface:
+        """Minimal stand-in for Hatchling's build hook base class."""
+
+        def __init__(
+            self,
+            root: str,
+            config: dict,
+            build_config: object,
+            metadata: object,
+            directory: str,
+            target_name: str,
+            app: object = None,
+        ) -> None:
+            """Store the build root and target name, matching Hatchling."""
+            self.root = root
+            self.target_name = target_name
+
+    monkeypatch.setattr(
+        sys.modules[HOOK_MODULES[-1]],
+        "BuildHookInterface",
+        BuildHookInterface,
+        raising=False,
+    )
+    module_name = f"sdist_hook_{directory.name.replace('-', '_')}"
+    spec = importlib.util.spec_from_file_location(
+        module_name, directory / "hatch_build.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.CustomBuildHook
+
+
+@pytest.mark.parametrize("directory", PACKAGES, ids=("ge-cli", "ge-cli-core"))
+def test_sdist_hook_is_registered(directory: Path) -> None:
+    """Each published package registers its sdist custom build hook."""
+    sdist = _project(directory)["tool"]["hatch"]["build"]["targets"]["sdist"]
+    assert sdist["hooks"]["custom"] == {"path": "hatch_build.py"}
+    assert (directory / "hatch_build.py").is_file()
+
+
+@pytest.mark.parametrize("directory", PACKAGES, ids=("ge-cli", "ge-cli-core"))
+def test_sdist_hook_excludes_gitignore(
+    directory: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sdist hook drops .gitignore entries and leaves package metadata intact."""
+    hook_cls = _load_sdist_hook(directory, monkeypatch)
+    build_data: dict[str, dict[str, str]] = {
+        "force_include": {
+            str(ROOT / ".gitignore"): ".gitignore",
+            str(directory / ".gitignore"): ".gitignore",
+            str(directory / "pyproject.toml"): "pyproject.toml",
+            str(directory / "README.md"): "README.md",
+            str(directory / "LICENSE"): "LICENSE",
+            str(directory / "hatch_build.py"): "hatch_build.py",
+        }
+    }
+
+    hook_cls(str(directory), {}, None, None, str(directory), "sdist").initialize(
+        "standard", build_data
+    )
+
+    assert ".gitignore" not in build_data["force_include"].values()
+    assert set(build_data["force_include"].values()) == {
+        "pyproject.toml",
+        "README.md",
+        "LICENSE",
+        "hatch_build.py",
+    }
+
+    wheel_data = {"force_include": {str(ROOT / ".gitignore"): ".gitignore"}}
+    hook_cls(str(directory), {}, None, None, str(directory), "wheel").initialize(
+        "standard", wheel_data
+    )
+    assert wheel_data["force_include"] == {str(ROOT / ".gitignore"): ".gitignore"}

@@ -25,7 +25,9 @@ sources:
   - "packages/ge-cli-core/src/ge_cli_core/harbor/pin.py"
   - "services/api/src/ge_api/services/bundles.py"
   - "cli/pyproject.toml"
+  - "cli/hatch_build.py"
   - "packages/ge-cli-core/pyproject.toml"
+  - "packages/ge-cli-core/hatch_build.py"
   - "packages/ge-core/src/ge_core/harbor/source_identity.py"
   - "packages/ge-cli-core/src/ge_cli_core/scrubber.py"
   - "packages/ge-cli-core/src/ge_cli_core/secret_scan.py"
@@ -199,8 +201,12 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     fork commit, which a checkout still checks, can tell them apart.
   - `se task init` without Harbor in its own Python environment says to install that release.
 - **Distribution preparation (STA-789).** Both packages declare Apache-2.0 using an SPDX
-  expression, include the license and readme in their source distributions, and omit tests and
-  examples. `ge-cli` pins the matching `ge-cli-core` release and its third-party dependencies.
+  expression, include the license, readme, and `hatch_build.py` in their source distributions,
+  and omit tests and examples. Because Hatchling 1.33.0's `SdistBuilder` unconditionally
+  force-includes `.gitignore` located up to `.git`, each package registers a custom sdist hook
+  (`hatch_build.py`) to drop `.gitignore` entries from `build_data["force_include"]` while
+  keeping the unpacked sdist rebuildable. `ge-cli` pins the matching `ge-cli-core` release and
+  its third-party dependencies.
   This implements the D3 recommendation while the licence decision remains open. D4 recommends
   retaining source comments; D5 recommends the metadata invariant test. The D2 recommendation
   is an optional Harbor extra once the upstream release is old enough. There is no extra yet:
