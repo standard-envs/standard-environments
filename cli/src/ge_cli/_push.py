@@ -16,7 +16,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import httpx
 
@@ -160,17 +160,19 @@ def load_login() -> Login:
     path = login_path()
     try:
         raw = json.loads(path.read_text())
-        return _on_the_hosted_site(Login(url=raw["url"], key=raw["key"]))
+        return moved_to_the_hosted_site(Login(url=raw["url"], key=raw["key"]))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise PushRefused(f"no login at {path}; run `{COMMAND} auth` first") from exc
 
 
-def _on_the_hosted_site(login: Login) -> Login:
+def moved_to_the_hosted_site(login: Login) -> Login:
     """A login saved on the site the app left, moved to where it answers now."""
-    if login.url != LEGACY_SITE and not login.url.startswith(f"{LEGACY_SITE}/"):
+    parts = urlsplit(login.url)
+    if (parts.hostname or "").lower() != (urlsplit(LEGACY_SITE).hostname or ""):
         return login
-    site = DEFAULT_API_URL.removesuffix(BRIDGE_PATH)
-    return Login(url=site + login.url.removeprefix(LEGACY_SITE), key=login.key)
+    site = urlsplit(DEFAULT_API_URL.removesuffix(BRIDGE_PATH))
+    moved = site._replace(path=parts.path, query=parts.query, fragment=parts.fragment)
+    return Login(url=urlunsplit(moved), key=login.key)
 
 
 def whoami(login: Login, client: httpx.Client) -> str:

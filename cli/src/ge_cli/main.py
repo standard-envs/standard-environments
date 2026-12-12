@@ -616,7 +616,7 @@ def auth(
         if key_stdin
         else typer.prompt("API key", hide_input=True).strip()
     )
-    login = _push.Login(url=url.rstrip("/"), key=key)
+    login = _push.moved_to_the_hosted_site(_push.Login(url=url.rstrip("/"), key=key))
     try:
         _push.check_url(login.url)
         with _push.client() as http:

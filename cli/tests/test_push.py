@@ -180,6 +180,41 @@ def test_a_saved_login_on_the_old_host_follows_the_move(tmp_path, monkeypatch):
     assert [request.url.host for request in seen] == ["app.standardenvs.com"]
 
 
+def test_a_saved_login_in_another_form_still_follows(tmp_path, monkeypatch):
+    """Casing, a port and plain http on the old host all move too."""
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    legacy = _push.Login(url="http://DEV.Standardenvs.com:8443/api/ge", key=KEY)
+    _push.save_login(legacy)
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"items": [], "total": 0}),
+    )
+    result = runner.invoke(app, ["task", "ls"])
+    assert result.exit_code == 0, result.output
+    assert [request.url.host for request in seen] == ["app.standardenvs.com"]
+
+
+def test_auth_on_the_old_host_saves_the_new_one(tmp_path, monkeypatch):
+    """Signing in at the old host stores the host that answers, not the 302."""
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"user_id": "dev-contributor"}),
+        user=None,
+    )
+    result = runner.invoke(
+        app,
+        ["auth", "--url", "https://dev.standardenvs.com/api/ge", "--key-stdin"],
+        input=KEY,
+    )
+    assert result.exit_code == 0, result.output
+    assert [request.url.host for request in seen] == ["app.standardenvs.com"]
+    assert json.loads(_push.config_path().read_text()) == {
+        "url": "https://app.standardenvs.com/api/ge",
+        "key": KEY,
+    }
+
+
 def test_auth_refused_key_is_not_saved(tmp_path, monkeypatch):
     """A key the platform refuses leaves no login behind."""
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
