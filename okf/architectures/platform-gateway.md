@@ -367,8 +367,8 @@ the row `FOR UPDATE`, so a sweep deleting the entry finishes first. When a cache
 entry held is no longer admitted, the entry is deleted and written again, because a
 gateway update keeps a field the new registration omits. Each run
 then mints one virtual key (`LiteLlmRouteLifecycle.prepare`) with no LiteLLM `max_budget`:
-the per-run spend limit that capped it was removed on 2026-11-06. The key's `models` list is
-the canonical model and its `aliases` map sends that name to the login's entry. Harbor gets only the virtual key, the gateway URL and the canonical model. When
+the per-run spend limit that capped it was removed on 2026-11-06. For an own-key run, the key's `aliases` map sends the canonical model to the login's entry.
+Its `models` list contains only that entry. Harbor gets only the virtual key, the gateway URL and the canonical model. When
 neither a gateway judge (`_judge_on_agent_gateway`) nor `judge_gateway_runtime` is
 configured, `LocalHarborRunner._credential_channels` keeps `spec.gateway_runtime` out
 of `verifier_env` so no-judge and non-gateway-judge verifiers never receive the
@@ -434,10 +434,13 @@ errors. A release with no saved token and `revoke_se_key` go through the same ca
 after an empty lookup outlives the revoke, as one minted after the old lone delete did, so its
 caller must ask again; `stop_se_key` does.
 
-Measured on LiteLLM 1.97.0 with a local proxy on 2026-10-05: such a key reaches only its
-own login's entry; a request for any entry by its alias gets 403; a provider that refuses
-the login's key, or a deleted entry, ends in an error and never in another key; and an
-owner-key entry that carries the same canonical name still answers owner-key runs only. The
+On 2026-12-12, local LiteLLM 1.109.0 checked the name after resolving the alias.
+Listing only the canonical name returned 403 for the selected model. Listing only
+the login entry let that request reach its upstream and denied another model.
+
+In the local 1.97.0 check on 2026-10-05, the old canonical-name grant reached only its
+own login's entry. A request by entry alias got 403. A refused login key or a missing
+entry ended in an error. An owner entry with the same name served only owner runs. The
 deleted-entry result differs on 1.100.4 for names an operator route matches (below).
 Letting logins share one `model_name` was measured too and rejected: a key granted the
 bare name is spread across every login's entry.
@@ -1854,7 +1857,7 @@ switch is the one way. A provider key, an SE key, and any `api_key`, `api_base` 
 
 Multi-agent `team-agent` trials route every agent model call through the hub container's `multi_agent_harness.proxy.server`, which forwards to GE's LiteLLM runtime gateway using the job's virtual key:
 
-- **Short-model alias (`GatewayRouteRequest.aliases`, `LiteLlmProxyClient.mint_virtual_key`, `JobService._gateway_runtime`):** Upstream `multi-agent-harness` passes `model.split("/")[-1]` (`roster.py:42`) on the wire. For team jobs, the worker adds `{short_model: admitted_model}` to `GatewayRouteRequest.aliases`, `LiteLlmRouteLifecycle.prepare()` merges those aliases with any own-key `deployment_alias`, and `mint_virtual_key()` allows `(request.model, *request.aliases.keys())` on `/key/generate`. Both `GatewayRouteRequest.__post_init__` and `mint_scoped_key` reject reserved LiteLLM wildcard names (`RESERVED_LITELLM_MODEL_ALIASES`: `all-proxy-models`, `all-team-models`, `no-default-models`, `*`) so a self-hosted model ID can never mint an all-model key.
+- **Short-model alias (`GatewayRouteRequest.aliases`, `LiteLlmProxyClient.mint_virtual_key`, `JobService._gateway_runtime`):** Upstream `multi-agent-harness` passes `model.split("/")[-1]` (`roster.py:42`) on the wire. For team jobs, the worker adds `{short_model: admitted_model}` to `GatewayRouteRequest.aliases`, `LiteLlmRouteLifecycle.prepare()` merges those aliases with any own-key `deployment_alias`, and `mint_virtual_key()` allows only the resolved model on `/key/generate`. The short and full names both resolve to that model. Both `GatewayRouteRequest.__post_init__` and `mint_scoped_key` reject reserved LiteLLM wildcard names (`RESERVED_LITELLM_MODEL_ALIASES`: `all-proxy-models`, `all-team-models`, `no-default-models`, `*`) so a self-hosted model ID can never mint an all-model key.
 - **Budgets and pricing overlay (`GatewayRuntime`, `JobService._gateway_runtime`):** `GatewayRuntime` carries optional `budget_usd`, `agent_budget_usd`, and `model_pricing` (JSON-serialized across `SecretPayload.gateway_runtime` with finite numeric validation). The worker sets `budget_usd` and `agent_budget_usd` only when explicitly specified in `environment.kwargs` (omitting `budget_usd` leaves upstream `TeamEnvironment`'s `$5` default rather than capping at `job.estimated_usd`), and resolves `model_pricing` from the route's stored per-token rates, `0.0/0.0` for `:free` and self-hosted routes, or the provider catalog (`self._model_catalogs.catalog(provider.id)`) for paid platform-funded routes so the hub proxy writes `proxy-usage.jsonl` and enforces `PROXY_BUDGET_USD` / `PROXY_AGENT_BUDGET_USD` with 429 `x-should-retry: false`.
 - **Hub-only key isolation (`LocalHarborRunner._credential_channels`, `LocalHarborRunner._render_config`, `GeTeamEnvironment`):** For team jobs, `LocalHarborRunner` writes `GatewayRuntime` to `job_dir/secrets/team-gateway.json` (`0600`, `O_CREAT|O_EXCL|O_NOFOLLOW`, retained across multi-trial runs and wiped by `discard_secrets`), passes only `ge_gateway_file` in `environment.kwargs`, omits `GatewayRuntime.key` from `agent_env`, non-gateway `verifier_env`, `_child_env`, and `job.yaml`, resolves setup hosts via `team_inner_harness(agent)`, and omits `hosts.inference` from `agent["extra_allowed_hosts"]` so agents cannot dial GE's gateway directly. `GeTeamEnvironment` reads `ge_gateway_file` via `O_NOFOLLOW`, injects the upstream via a coroutine-scoped `ContextVar` around `multi_agent_harness.harbor.upstream.resolve` (zero `os.environ` writes), and locks `/run/multi-agent-harness/*` (`proxy.env`) to `0600 root:root` on the hub while agents receive only per-agent opaque tokens (`multi-agent-harness-...`).
 - **Inner-harness surface parity:** Gateway channel planning (`_gateway_delivery`, `_gateway_harnesses`) supports both `codex` (OpenAI surface) and `claude-code` (Anthropic surface). `antigravity` is intentionally unsupported on the team gateway path because upstream `multi-agent-harness`'s `antigravity` adapter speaks Gemini `/v1beta/models`, whereas GE's platform gateway exposes OpenAI and Anthropic surfaces only (`provider_support.py:1198-1200, 1226-1228`).

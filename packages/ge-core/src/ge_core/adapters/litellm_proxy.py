@@ -393,7 +393,8 @@ class LiteLlmProxyClient:
             metadata["trial_id"] = str(request.trial_id)
         return await self.mint_scoped_key(
             alias=alias,
-            models=(request.model, *request.aliases.keys()),
+            # LiteLLM 1.109 checks the resolved deployment after applying key aliases.
+            models=(request.aliases.get(request.model, request.model),),
             max_budget_usd=None,
             duration=request.duration,
             metadata=metadata,
@@ -414,7 +415,7 @@ class LiteLlmProxyClient:
     ) -> VirtualKeyGrant:
         """Create a key limited to `models`, its text `key` or else LiteLLM's choice.
         A `blocked` key refuses every call until `unblock_virtual_key`."""
-        for model_name in models:
+        for model_name in (*models, *(aliases or {})):
             if model_name.strip().lower() in RESERVED_LITELLM_MODEL_ALIASES:
                 raise ValueError(
                     f"scoped virtual key cannot allow reserved model {model_name!r}"
