@@ -61,8 +61,10 @@ class _Books:
         if "FROM compute_usage_attempts" in sql:
             return self.attempt
         if "FROM organizations" in sql:
-            ids = [value for value in bound.values() if value in self.charges_from]
-            return self.charges_from[ids[0]] if ids else None
+            # A primary-key read: the key column bare, the attempt's id bound as a UUID.
+            assert "WHERE organizations.organization_id = " in sql, sql
+            ids = [str(value) for value in bound.values() if isinstance(value, UUID)]
+            return self.charges_from.get(ids[0]) if ids else None
         raise AssertionError(sql)
 
     async def scalars(self, stmt: Any, params: Any = None, **_: Any) -> _Rows:

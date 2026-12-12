@@ -266,10 +266,10 @@ async def _record_charge(
     )
     if not cents or attempt.organization_id is None:
         return
-    # An attempt keeps its organization's id as text.
+    # The attempt keeps the id as text; bound back as a UUID it reads the primary key.
     charges_from = await session.scalar(
         sa.select(Organization.charges_from).where(
-            sa.cast(Organization.organization_id, sa.Text) == attempt.organization_id
+            Organization.organization_id == UUID(attempt.organization_id)
         )
     )
     if charges_from is None or attempt.started_at < charges_from:
