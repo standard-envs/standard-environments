@@ -3573,6 +3573,9 @@ The import records that store's scope beside its private snapshot digest; the co
   boundary batch, `meta.json`, `restart.json`; `live_relay.relay_notice`) and announces them to
   open trial streams. `LiveRelayReader` stays the reader, and nothing writes or deletes
   through the notification.
+  An enrolled GCP Batch canary writes through its own service account and
+  managed-folder grant at `jobs/<job_id>/`. Retiring that grant preserves the
+  files in place. See [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).
   `job_submissions.artifact_ref` and every GCP Batch handle point there. It is the only
   cloud copy of that run data. The operator's nightly backup mirrors it
   (`okf/runbooks/nightly-database-dumps.md`). The app's admin-confirmed per-run purge

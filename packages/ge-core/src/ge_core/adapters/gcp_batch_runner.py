@@ -1043,9 +1043,22 @@ class GcpBatchRunner:
             )
         return clients.tree_cas
 
+    def _runner_account(self, dedicated_account: str | None) -> str:
+        """Return the job's dedicated account or the shared runner account."""
+        account = dedicated_account or self._settings.runner_service_account
+        assert account
+        return account
+
     async def _ensure_secret(
-        self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
+        self,
+        secret_id: str,
+        payload: bytes,
+        *,
+        runner_service_account: str | None,
+        labels: dict[str, str],
     ) -> str:
+        """Bind the job secret to the same identity that Batch launches."""
+        accessor = self._runner_account(runner_service_account)
         return await self._provider_action(
             "secrets.ensure",
             lambda clients: clients.secrets.ensure_secret(
@@ -1312,6 +1325,7 @@ class GcpBatchRunner:
         machine_type: str,
         boot_image: str,
         provisioning_model: str,
+        runner_service_account: str | None = None,
         attempt: int = 0,
         region: str | None = None,
         subnetwork: str | None = None,
@@ -1329,7 +1343,6 @@ class GcpBatchRunner:
         s = self._settings
         assert s.project and s.region and s.bucket and s.runner_image
         runner_image = runner_image or s.runner_image
-        assert s.runner_service_account
         region = region or s.region
         args = [
             "--phase",
@@ -1366,7 +1379,7 @@ class GcpBatchRunner:
             boot_image=boot_image,
             boot_disk_gb=boot_disk_gb or s.boot_disk_gb,
             provisioning_model=provisioning_model,
-            service_account=s.runner_service_account,
+            service_account=self._runner_account(runner_service_account),
             machine_type=machine_type,
             max_run_seconds=max_run_seconds or s.max_run_seconds,
             labels=labels,
@@ -2499,6 +2512,7 @@ class GcpBatchRunner:
             code_env=code_env,
             limits_env=_limits_env(typed),
             secret_version=await self._secret_version(typed),
+            runner_service_account=typed.runner_service_account,
             machine_type=machine_type,
             boot_image=self._boot_image_of(typed),
             provisioning_model=self._provisioning_of(typed),
@@ -2785,6 +2799,7 @@ class GcpBatchRunner:
         if existing is not None:
             return self._run_handle(existing, RunStatus.RUNNING)
 
+        runner_service_account = s.canary_runner_service_accounts.get(spec.job_id)
         # A stale toolchain is refused before any manifest is written or Batch
         # job created; `_create` repeats the check for every later phase.
         await self._runner_image()
@@ -2792,7 +2807,11 @@ class GcpBatchRunner:
         regrade = _foreign_regrade_reference(spec.harbor_job_config)
         if regrade is not None:
             return await self._submit_grading_only(
-                spec, regrade, kwargs=kwargs, candidate_index=candidate_index
+                spec,
+                regrade,
+                kwargs=kwargs,
+                candidate_index=candidate_index,
+                runner_service_account=runner_service_account,
             )
 
         digests = self._task_digests(spec.harbor_job_config)
@@ -2843,11 +2862,10 @@ class GcpBatchRunner:
             task_secrets=spec.task_secrets,
         )
         secret_id = secret_id_for(spec.job_id)
-        assert s.runner_service_account
         await self._ensure_secret(
             secret_id,
             payload.model_dump_json().encode(),
-            accessor=s.runner_service_account,
+            runner_service_account=runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
         # Deciding (KTD5): no Compute or Batch call yet; `status()` places it.
@@ -2871,6 +2889,7 @@ class GcpBatchRunner:
             run_seconds=shape.run_seconds,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
+            runner_service_account=runner_service_account,
             agent=PhaseRecord(
                 machine_type=shape.gpu_shapes.get("agent", [shape.machine_type])[0],
                 candidate_index=candidate_index,
@@ -2888,6 +2907,7 @@ class GcpBatchRunner:
         *,
         kwargs: dict[str, Any],
         candidate_index: int,
+        runner_service_account: str | None,
     ) -> RunHandle:
         """182: regrade a foreign job's retained agent output; no agent runs.
 
@@ -2954,6 +2974,7 @@ class GcpBatchRunner:
             gpu_shapes=shape.gpu_shapes,
             phase=BatchPhase.GRADER,
             secret_id=secret_id,
+            runner_service_account=runner_service_account,
             # A synthetic completed agent record: this job never runs one,
             # but its retained output is the very digest being regraded.
             agent=PhaseRecord(output_digest=regrade.source_output_digest),
@@ -2983,11 +3004,10 @@ class GcpBatchRunner:
             judge_gateway_runtime=spec.judge_gateway_runtime,
             task_secrets=spec.task_secrets,
         )
-        assert s.runner_service_account
         await self._ensure_secret(
             secret_id,
             payload.model_dump_json().encode(),
-            accessor=s.runner_service_account,
+            runner_service_account=typed.runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
         await self._write_handle(typed)

@@ -73,6 +73,10 @@ host's queue, because only that host's disk holds the run tree.
 | Use credentials that are keyless and never on the worker's disk | the worker impersonates the Batch worker account (`gcp_batch/credentials.py`); a phase's role credentials travel as a `SecretPayload` in Secret Manager |
 | Clean up what it started | `GcpBatchRunner.reconcile`, run by the worker's `remote-lane-reconcile` sweep, finds provider jobs with no live row |
 
+For a GCP Batch job identity canary, the VM's keyless account is saved in the
+job handle and has object access scoped to that job's managed folder. The VM
+still ships its files directly. See [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).
+
 On the Batch VM, agent and grader phases subscribe to local receipt and runtime
 changes before launching their owned supervisor. Its exit, Stop, and token renewal
 failure also wake the phase; token retirement is attempted first, and unlink
