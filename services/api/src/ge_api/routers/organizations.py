@@ -110,8 +110,8 @@ async def invite_to_organization(
     services: CoreServices,
     api: ApiConfig,
 ) -> OrganizationInvitationRead:
-    """Invite any email; unless a member holds it, the answer never says if an account
-    does. The platform owner's invite of one with none has WorkOS email a sign-up."""
+    """Invite any email: the 201 is the same with or without an account, a member's is
+    a 409. The platform owner's invite of one with none has WorkOS email a sign-up."""
     caller = principal.user_id
     try:
         if (

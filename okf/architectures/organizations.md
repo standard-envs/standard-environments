@@ -349,7 +349,7 @@ A 409 with the reason refuses:
 
 An invitation to an address with no name, @ or domain is a 422 (`OrganizationInvitationCreate`,
 by `EMAIL_SHAPE`, the rule a blog reviewer's address meets). Before STA-830 the 409 for an
-email with no account also refused such an address.
+email with no account also refused such an address from every owner but the platform owner.
 
 **The last owner.** Each change to an organization first locks its `organizations`
 row (`FOR NO KEY UPDATE`), then reads the caller's role and the owners. When two
@@ -423,13 +423,16 @@ verified email on new writes (STA-838). A row written before that keeps its emai
 next verified token or WorkOS refresh, so the verified-email check on Accept and Decline is
 what joins or deletes.
 
-**Any owner may invite any email.** The answer is the same 201 whether or not the email
-has an account, so an invitation never reveals one. The one exception is an email a member
-already holds, which is a 409 "that person is already a member". Accounts stay invite-only
+**Any owner may invite any email.** The 201 is the same whether or not the email has an
+account, so a successful invitation never reveals one. An email a member already holds is
+a 409 "that person is already a member". The platform owner's invite of an email with no
+account asks WorkOS, so its 400 or 503 comes only for such an email; the platform owner
+sees every account in People anyway. Accounts stay invite-only
 ([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)): when the platform owner invites an
 email with no account, to an organization they own, the route also sends the WorkOS
 invitation People sends, unless one is still open. Any other owner's invitation to such an
-email is stored with no email sent, and waits there until that person has an account.
+email is stored with no email sent. Once an account holds that email, its owner sees the
+invitation, until it is accepted, declined or withdrawn, or expires after 7 days.
 Withdrawing the organization's invitation does not revoke that one; People does.
 
 ## Live reads (step 3, STA-65)

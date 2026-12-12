@@ -106,9 +106,11 @@ and a person has to know which without choosing it at every launch.
 5. **Nobody joins until they click Accept.** A first sign-in joins nothing. A signed-in person
    sees the invitations sent to their email in Settings → Organizations, with the
    organization's name and who sent each, and clicks Accept or Decline. Both need an email
-   WorkOS has verified. Any owner may invite any email, and the answer never says whether the
-   email has an account, unless a member already holds it (409 "already a member"). An invitation waits 7 days and then expires (STA-64), is used once,
-   and only the invited email can take it; an owner can send another. Until 2026-12-12
+   WorkOS has verified. Any owner may invite any email. The 201 is the same whether or not the
+   email has an account, and an email a member holds is a 409 "already a member". An
+   invitation waits 7 days and then expires (STA-64), is used once, and only the invited
+   email can take it; an owner can invite that email again once it has expired, been
+   declined or been withdrawn. Until 2026-12-12
    ([STA-830](https://linear.app/standard-environments/issue/STA-830), decision D1 on
    [STA-65](https://linear.app/standard-environments/issue/STA-65)), a first sign-in joined
    the one invitation waiting for its email, and inviting an email with no account answered

@@ -52670,7 +52670,7 @@
     },
     "/organizations/{organization_id}/invitations": {
       "post": {
-        "description": "Invite any email; unless a member holds it, the answer never says if an account\ndoes. The platform owner's invite of one with none has WorkOS email a sign-up.",
+        "description": "Invite any email: the 201 is the same with or without an account, a member's is\na 409. The platform owner's invite of one with none has WorkOS email a sign-up.",
         "operationId": "inviteToOrganization",
         "parameters": [
           {
