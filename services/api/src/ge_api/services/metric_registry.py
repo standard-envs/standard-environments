@@ -4,7 +4,6 @@ trial's stored facts produce its value, so a new metric is a row and not a reade
 from __future__ import annotations
 
 import math
-import statistics
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -12,6 +11,7 @@ from datetime import datetime
 from functools import cached_property
 from typing import Any, Literal, NamedTuple
 
+from ge_api.services.gateway_ttft import TTFT_PERCENTILES, Ttft
 from ge_api.services.trace_tool_metrics import (
     CODE_MODE_MCP,
     TOOL_CLASS_NAMES,
@@ -33,6 +33,7 @@ REWARD_PREFIX = "reward:"
 AGENT_FAILURE = "agent_failure"
 RETRIED_PREFIX = "retried:"
 RETRIED_ATTEMPTS = "retried_attempts"
+TTFT_METRIC_KEYS = tuple(f"ttft_p{p}_ms" for p in TTFT_PERCENTILES)
 #: The usage measures a board sums per round, and the retried spend stores per key.
 USAGE_KEYS = (
     "cost_usd",
@@ -78,9 +79,8 @@ class TrialMetricInput:
     rewards: Sequence[RewardInput] = ()
     #: The current `trial_metric_projections.document`; None when there is none.
     trace: Mapping[str, Any] | None = None
-    #: First-token delays of the trial's successful streamed gateway calls to its own
-    #: model (`gateway_ttft`).
-    ttft_ms: Sequence[float] = ()
+    #: First-token p50 and p90 for the trial's successful calls to its routed model.
+    ttft_ms: Ttft | None = None
 
     @cached_property
     def tool_counts(self) -> Counter[str]:
@@ -234,19 +234,12 @@ def _gateway(field_name: str) -> Callable[[TrialMetricInput], Measured | None]:
     return extract
 
 
-def _ttft(quantile: int) -> Callable[[TrialMetricInput], Measured | None]:
-    """An extractor for one percentile of the trial's first-token delays."""
+def _ttft(index: int) -> Callable[[TrialMetricInput], Measured | None]:
+    """An extractor for one of the trial's projected first-token percentiles."""
 
     def extract(source: TrialMetricInput) -> Measured | None:
         """None for a trial with no streamed call to its model, which has no delay."""
-        delays = list(source.ttft_ms)
-        if not delays:
-            return None
-        return Measured(
-            statistics.quantiles(delays, n=100, method="inclusive")[quantile - 1]
-            if len(delays) > 1
-            else delays[0]
-        )
+        return Measured(source.ttft_ms[index]) if source.ttft_ms is not None else None
 
     return extract
 
@@ -634,7 +627,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
     ),
     *(
         _row(
-            f"ttft_p{quantile}_ms",
+            key,
             f"Time to first token, p{quantile}",
             "milliseconds",
             "lower",
@@ -643,10 +636,12 @@ STORED_METRICS: tuple[MetricRow, ...] = (
             "gateway calls to its own model, of the time from a call's start to its "
             "first token; only runs whose agent called the model through the gateway "
             "record it.",
-            _ttft(quantile),
+            _ttft(index),
             "median",
         )
-        for quantile in (50, 90)
+        for index, (quantile, key) in enumerate(
+            zip(TTFT_PERCENTILES, TTFT_METRIC_KEYS, strict=True)
+        )
     ),
     _row(
         "setup_seconds",

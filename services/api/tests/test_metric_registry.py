@@ -390,22 +390,21 @@ def test_gateway_counts_need_a_single_trial_job_when_job_scoped():
     assert scoped == {"gateway_requests": (4.0, True)}
 
 
-def test_ttft_rows_are_the_median_and_p90_of_the_placed_delays():
-    """The p50 and p90 interpolate between the trial's sorted first-token delays, and
-    are complete: the board shows only complete values."""
-    delays = (1000.0, 100.0, 400.0, 300.0, 200.0)
-    every = _values(ttft_ms=delays)
-    assert every == {"ttft_p50_ms": (300.0, True), "ttft_p90_ms": (760.0, True)}
+def test_projected_ttft_rows_are_complete():
+    """The registry keeps SQL's p50 and p90 in their own complete metric rows."""
+    assert _values(ttft_ms=(300.0, 760.0)) == {
+        "ttft_p50_ms": (300.0, True),
+        "ttft_p90_ms": (760.0, True),
+    }
 
 
-def test_one_delay_is_both_ttft_rows_and_none_stores_no_row():
-    """A single streamed call is its own median and p90; a trial with no streamed
-    call to its model stores no TTFT."""
-    assert _values(ttft_ms=(554.0,)) == {
+def test_ttft_accepts_equal_percentiles_and_omits_unmeasured_trials():
+    """A single sample gives equal percentiles. An absent aggregate gives no rows."""
+    assert _values(ttft_ms=(554.0, 554.0)) == {
         "ttft_p50_ms": (554.0, True),
         "ttft_p90_ms": (554.0, True),
     }
-    assert _values(ttft_ms=()) == {}
+    assert _values(ttft_ms=None) == {}
 
 
 def _recall_rewards(recall: float, findings: float) -> tuple[RewardInput, ...]:

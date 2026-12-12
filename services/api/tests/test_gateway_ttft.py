@@ -4,7 +4,6 @@ each call goes to the one trial whose agent window holds it (ADR-0035)."""
 from __future__ import annotations
 
 import io
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from runpy import run_path
@@ -21,12 +20,7 @@ from session_reads_support import Rows
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import GatewayCallRecord
-from ge_api.services.gateway_ttft import (
-    GatewayCall,
-    agent_windows,
-    place_calls,
-    trial_ttft,
-)
+from ge_api.services.gateway_ttft import agent_windows, trial_ttft
 from ge_cli_core.models.model_shapes import login_deployment_alias
 
 T1 = UUID("00000000-0000-0000-0000-0000000000a1")
@@ -40,70 +34,9 @@ def _at(seconds: float) -> datetime:
     return BASE + timedelta(seconds=seconds)
 
 
-def _call(seconds: float, ttft_ms: float | None = 500, **fields: str) -> GatewayCall:
-    """A call started at *seconds*, its first token *ttft_ms* later, or none."""
-    first = None if ttft_ms is None else _at(seconds) + timedelta(milliseconds=ttft_ms)
-    return GatewayCall(_at(seconds), first, **fields)
-
-
 def _phase(start: float, end: float) -> dict[str, str]:
     """A Harbor `TimingInfo` from *start* to *end* seconds, as the payload stores it."""
     return {"started_at": _at(start).isoformat(), "finished_at": _at(end).isoformat()}
-
-
-def test_a_call_goes_to_the_trial_whose_window_holds_it_ends_included():
-    """Calls at a window's first and last instant are its trial's; a call in no
-    window, such as a verifier's after the agent, is no trial's."""
-    windows = {T1: [(_at(0), _at(10))], T2: [(_at(20), _at(30))]}
-    calls = [_call(0), _call(10), _call(25), _call(15), _call(40)]
-    placed = place_calls(windows, calls)
-    assert placed == {T1: [calls[0], calls[1]], T2: [calls[2]]}
-
-
-def test_a_call_in_overlapping_windows_follows_its_sessions_other_calls():
-    """Where two trials run at once, a call goes to the trial its session's calls
-    outside the overlap sit in, and stays unplaced without such a session."""
-    windows = {T1: [(_at(0), _at(20))], T2: [(_at(10), _at(30))]}
-    own = _call(5, session="s1")
-    shared = _call(15, session="s1")
-    nobody = _call(16)
-    other = _call(25, session="s2")
-    placed = place_calls(windows, [own, shared, nobody, other])
-    assert placed == {T1: [own, shared], T2: [other]}
-
-
-def test_a_session_seen_in_two_trials_places_no_shared_call():
-    """A session whose clear calls sit in both trials decides nothing."""
-    windows = {T1: [(_at(0), _at(20))], T2: [(_at(10), _at(30))]}
-    calls = [_call(5, session="s"), _call(15, session="s"), _call(25, session="s")]
-    placed = place_calls(windows, calls)
-    assert placed == {T1: [calls[0]], T2: [calls[2]]}
-
-
-def test_an_untimed_anchor_places_a_sample_without_becoming_one():
-    """An anchor outside the overlap establishes ownership and takes no sample slot."""
-    windows = {T1: [(_at(0), _at(20))], T2: [(_at(10), _at(30))]}
-    anchor = _call(5, None, session="s")
-    sample = _call(15, session="s")
-    unrelated = _call(7, None, session="other")
-    assert place_calls(windows, [sample, unrelated, anchor]) == {T1: [sample]}
-
-
-def test_an_untimed_conflict_prevents_assignment_of_an_overlapping_sample():
-    """A second trial's anchor can invalidate ownership even without a first token."""
-    windows = {T1: [(_at(0), _at(20))], T2: [(_at(10), _at(30))]}
-    own = _call(5, session="s")
-    shared = _call(15, session="s")
-    anchor = _call(25, None, session="s")
-    assert place_calls(windows, [own, shared, anchor]) == {T1: [own]}
-
-
-def test_a_call_that_names_a_trial_goes_to_it():
-    """A call carrying a trial id of the job is that trial's, even where another
-    trial's window also holds it."""
-    windows = {T1: [(_at(0), _at(20))], T2: [(_at(10), _at(30))]}
-    named = _call(15, trial_id=str(T2).upper())
-    assert place_calls(windows, [named]) == {T2: [named]}
 
 
 def test_agent_windows_read_the_phase_else_each_agent_step():
@@ -123,52 +56,42 @@ def test_agent_windows_read_the_phase_else_each_agent_step():
     assert agent_windows("nope", "nope") == []
 
 
-async def _stream(rows: list[SimpleNamespace]) -> AsyncIterator[SimpleNamespace]:
-    """Yield records as a server-side cursor would."""
-    for row in rows:
-        yield row
-
-
-def _reader(route: SimpleNamespace, calls: list[tuple[float, datetime | None]]) -> Any:
-    """Supply the routed calls with one session and one trial window."""
-    rows = [
-        SimpleNamespace(
-            job_id=str(JOB),
-            started_at=_at(seconds),
-            first_token_at=first,
-            session="session",
-            trial_id=None,
-        )
-        for seconds, first in calls
-    ]
-    window = SimpleNamespace(
-        trial_id=T1, job_id=JOB, agent_execution=_phase(0, 10), step_results=None
-    )
+def _trial(
+    trial_id: UUID = T1, job_id: UUID = JOB, *, execution: dict[str, str] | None = None
+) -> SimpleNamespace:
+    """The selected trial metadata for the normalized SQL window input."""
     return SimpleNamespace(
-        execute=AsyncMock(side_effect=[Rows([route]), Rows([window])]),
-        stream=AsyncMock(return_value=_stream(rows)),
+        trial_id=trial_id, job_id=job_id, agent_execution=execution, step_results=None
     )
 
 
-async def test_a_matching_call_with_no_first_token_adds_no_delay():
-    """The selected job calls still need a first token to contribute a delay."""
+async def test_trial_timing_and_explicit_only_trials_reach_the_aggregate():
+    """SQL receives inclusive bounds and trial identity even without a time window."""
     route = SimpleNamespace(job_id=JOB, model="agent-model", deployment_alias=None)
-    session = _reader(
-        route,
-        [
-            (1, _at(1.25)),
-            (2, None),
-        ],
+    result = SimpleNamespace(trial_id=T1, percentiles=[250.0, 475.0])
+    session: Any = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[
+                Rows([route]),
+                Rows([_trial(execution=_phase(0, 10)), _trial(T2)]),
+                Rows([result]),
+            ]
+        )
     )
-    assert await trial_ttft(session, {JOB}) == {T1: (250.0,)}
-    calls_read = session.stream.await_args.args[0]
-    assert (str(JOB),) in array_binds(calls_read)
-    assert ("agent-model",) in array_binds(calls_read)
+    assert await trial_ttft(session, {JOB}) == {T1: (250.0, 475.0)}
+    params = session.execute.await_args.args[1]
+    assert params == {
+        "job_ids": [str(JOB)],
+        "models": ["agent-model"],
+        "span_jobs": [str(JOB), str(JOB)],
+        "span_trials": [str(T1), str(T2)],
+        "starts": [_at(0), None],
+        "ends": [_at(10), None],
+    }
 
 
 async def test_a_call_under_the_routes_gateway_entry_counts():
-    """A login or self-hosted route's calls name its gateway entry, which need not
-    derive from the route's model: 33 calls of 2 benchmark jobs did (2026-12-11)."""
+    """Both a login and a self-hosted entry retain their paired model match."""
     login = UUID("817dec7b-266a-4235-b146-8ca159b42464")
     entries = [
         ("cheaperinference/m1", login_deployment_alias(login, "openai/m1")),
@@ -176,14 +99,20 @@ async def test_a_call_under_the_routes_gateway_entry_counts():
     ]
     for model, entry in entries:
         route = SimpleNamespace(job_id=JOB, model=model, deployment_alias=entry)
-        session = _reader(route, [(1, _at(1.5))])
-        assert await trial_ttft(session, {JOB}) == {T1: (500.0,)}
-        calls_read = session.stream.await_args.args[0]
-        assert set(
-            next(values for values in array_binds(calls_read) if entry in values)
-        ) == {
-            model,
-            entry,
+        session: Any = SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    Rows([route]),
+                    Rows([_trial(execution=_phase(0, 10))]),
+                    Rows([]),
+                ]
+            )
+        )
+        assert await trial_ttft(session, {JOB}) == {}
+        params = session.execute.await_args.args[1]
+        assert set(zip(params["job_ids"], params["models"], strict=True)) == {
+            (str(JOB), model),
+            (str(JOB), entry),
         }
 
 
@@ -203,29 +132,25 @@ async def test_call_read_binds_exact_job_model_pairs_for_a_generic_plan():
         SimpleNamespace(job_id=other, model="other", deployment_alias=None),
     ]
     session: Any = SimpleNamespace(
-        execute=AsyncMock(side_effect=[Rows(routes), Rows([])]),
-        stream=AsyncMock(return_value=_stream([])),
+        execute=AsyncMock(
+            side_effect=[Rows(routes), Rows([_trial(), _trial(T2, other)]), Rows([])]
+        )
     )
     assert await trial_ttft(session, {JOB, other}) == {}
-    statement = session.stream.await_args.args[0].compile(
-        dialect=postgresql.dialect(), compile_kwargs={"render_postcompile": True}
-    )
-    assert len(statement.params) == 2
-    job_ids, models = statement.params.values()
-    assert set(zip(job_ids, models, strict=True)) == {
+    statement, params = session.execute.await_args.args
+    assert set(zip(params["job_ids"], params["models"], strict=True)) == {
         (str(JOB), "primary"),
         (str(JOB), "entry"),
         (str(other), "other"),
     }
-    assert str(statement).count("unnest(") == 2
-    assert (
-        "PARTITION BY gateway_call_records.job_id, gateway_call_records.session"
-        in str(statement)
-    )
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "(job_id, model) IN (SELECT unnest(" in sql
+    assert "PARTITION BY job_id, session" in sql
+    assert "percentile_cont(" in sql
 
 
 def test_ttft_migration_indexes_routed_pairs_and_queues_inserted_rows():
-    """The partial index is concurrent and the insert uses the shared score queue."""
+    """The concurrent index and both statement triggers use the shared score queue."""
     indexes = {
         str(idx.name): idx
         for idx in cast(sa.Table, GatewayCallRecord.__table__).indexes
@@ -250,3 +175,10 @@ def test_ttft_migration_indexes_routed_pairs_and_queues_inserted_rows():
     assert "AFTER INSERT ON gateway_call_records" in sql
     assert "REFERENCING NEW TABLE AS new_score_rows" in sql
     assert "FOR EACH STATEMENT EXECUTE FUNCTION queue_score_refresh(" in sql
+    assert "AFTER UPDATE ON gateway_call_records" in sql
+    assert "REFERENCING OLD TABLE AS old_score_rows NEW TABLE AS new_score_rows" in sql
+    assert (
+        "object_name, job_id, model, key_kind, status, started_at, "
+        "first_token_at, session, trial_id" in sql
+    )
+    assert "AFTER DELETE ON gateway_call_records" not in sql

@@ -44,12 +44,12 @@ call's start, else, where windows overlap, to the trial that holds all its sessi
 call names the route's model, or its gateway entry where the route stores one (`deployment_alias`:
 a login's alias, or a self-hosted endpoint's). Any other call is left out, never guessed. The
 registry stores each trial's p50 and p90 delay in milliseconds. Untimed calls can establish
-or contradict session ownership. The reader streams those calls only for sessions with a
-measured sample in the same routed job and keeps ownership evidence without retaining untimed
-calls as samples. A partial index on `(job_id, model)` serves both uses. The insert statement
-queues one drain-only score
-refresh per matching job and task family in the same commit, including for records that arrive
-after trial completion.
+or contradict session ownership. PostgreSQL assigns calls within the paired `(job_id, model)`
+partial index scope and computes both exact continuous percentiles. The worker receives one
+result per measured trial. Inserting an eligible record or correcting its attribution or timing
+queues the job and task family for the existing score drain. The new projector's startup pass
+marks trials with retained samples and missing TTFT metrics, so a job that ran before deployment
+can be projected too.
 
 ## Alternatives considered
 

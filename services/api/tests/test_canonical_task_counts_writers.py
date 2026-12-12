@@ -196,6 +196,9 @@ async def test_startup_reconciliation_runs_refresh_all_canonical_task_counts(
         score_projection, "queue_lineage_retained", AsyncMock(return_value=0)
     )
     monkeypatch.setattr(
+        score_projection, "queue_missing_ttft", AsyncMock(return_value=0)
+    )
+    monkeypatch.setattr(
         score_projection, "_project_families", AsyncMock(return_value=0)
     )
     monkeypatch.setattr(

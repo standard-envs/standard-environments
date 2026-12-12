@@ -4,9 +4,10 @@ from its loaded trials, rewards and jobs, writing nothing."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
 import pytest
@@ -67,7 +68,7 @@ def _extract(source: Any) -> dict[str, Any]:
         "harbor_payload": source.harbor_payload,
         "job_trial_count": source.job_trial_count,
         "rewards": [(r.dimension, r.value, r.status) for r in source.rewards],
-        "ttft_ms": tuple(source.ttft_ms),
+        "ttft_ms": source.ttft_ms,
     }
     return {
         "inputs": SimpleNamespace(value=seen, complete=True),
@@ -79,7 +80,7 @@ def _metering(
     monkeypatch: pytest.MonkeyPatch,
     counts: list[Any],
     cached: Sequence[Any] = (),
-    ttft: dict[UUID, tuple[float, ...]] | None = None,
+    ttft: dict[UUID, tuple[float, float]] | None = None,
 ) -> Any:
     """A session answering the job-count read with *counts* and streaming the *cached*
     projections; the registry, trace helpers and TTFT reader are stood in for."""
@@ -134,7 +135,7 @@ async def test_a_trial_without_a_cached_trace_is_measured_from_its_own_facts(
                 (PREFERRED_REWARD_DIMENSION, 1.0, SCORED),
                 ("side", None, ERRORED),
             ],
-            "ttft_ms": (),
+            "ttft_ms": None,
         },
         "complete": True,
     }
@@ -145,8 +146,8 @@ async def test_a_trials_placed_gateway_calls_reach_the_registry(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """The TTFT reader is asked for the trials' jobs, and each trial gets only its own
-    placed delays; a trial with none gets none."""
-    placed: dict[UUID, tuple[float, ...]] = {A: (410.0, 980.0)}
+    projected percentiles; a trial with none gets none."""
+    placed: dict[UUID, tuple[float, float]] = {A: (410.0, 980.0)}
     session = _metering(monkeypatch, [], ttft=placed)
     trials = [_trial(A, job_id=C), _trial(B, job_id=D)]
     values = await score_projection._metric_values(session, trials, {A: [], B: []})
@@ -155,7 +156,65 @@ async def test_a_trials_placed_gateway_calls_reach_the_registry(
     mine = values[(A, "inputs")]["value"]
     assert mine["ttft_ms"] == (410.0, 980.0)
     other = values[(B, "inputs")]["value"]
-    assert other["ttft_ms"] == ()
+    assert other["ttft_ms"] is None
+
+
+async def test_ttft_percentiles_are_stored_without_projecting_them_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The registry preserves the database's percentile values for a trial."""
+    monkeypatch.setattr(
+        score_projection, "trial_ttft", AsyncMock(return_value={A: (410.0, 980.0)})
+    )
+
+    async def no_traces(_statement: Any) -> AsyncIterator[object]:
+        """Return an empty stream of trace projections."""
+        for row in ():
+            yield row
+
+    session: Any = SimpleNamespace(
+        execute=AsyncMock(return_value=Rows([])),
+        stream_scalars=AsyncMock(side_effect=no_traces),
+    )
+    values = await score_projection._metric_values(
+        session, [_trial(A), _trial(B)], {A: [], B: []}
+    )
+    assert values[(A, "ttft_p50_ms")]["value"] == 410.0
+    assert values[(A, "ttft_p90_ms")]["value"] == 980.0
+    assert (B, "ttft_p50_ms") not in values and (B, "ttft_p90_ms") not in values
+
+
+async def test_missing_ttft_marks_one_scope_for_placed_trials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two placed trials of the same job coalesce, and unplaced evidence stays quiet."""
+    candidates = Rows(
+        [
+            SimpleNamespace(trial_id=A, job_id=C, task_org="org", task_name="one"),
+            SimpleNamespace(trial_id=B, job_id=C, task_org="org", task_name="one"),
+            SimpleNamespace(trial_id=D, job_id=D, task_org="org", task_name="two"),
+        ]
+    )
+    reader = AsyncMock(return_value={A: (250.0, 475.0), B: (500.0, 500.0)})
+    monkeypatch.setattr(score_projection, "trial_ttft", reader)
+    session = Mock(execute=AsyncMock(return_value=candidates))
+
+    @asynccontextmanager
+    async def transaction() -> AsyncIterator[None]:
+        """Run the startup read and enqueue in the stub's transaction."""
+        yield
+
+    @asynccontextmanager
+    async def sessions() -> AsyncIterator[Any]:
+        """Supply the startup pass with its test session."""
+        yield session
+
+    session.begin.side_effect = transaction
+    assert await score_projection.queue_missing_ttft(sessions) == 1
+    reader.assert_awaited_once_with(session, {C, D})
+    [row] = session.add_all.call_args.args[0]
+    assert (row.task_org, row.task_name, row.job_id) == ("org", "one", C)
+    assert row.queued_by_insert and row.drain_only
 
 
 async def test_a_job_with_no_count_row_counts_one_trial(

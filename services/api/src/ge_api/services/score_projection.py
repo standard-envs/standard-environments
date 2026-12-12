@@ -22,6 +22,8 @@ from sqlalchemy.util import await_only
 from ge_api.db.background import retry_beside
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
+    GatewayCallRecord,
+    JobGatewayRoute,
     JobOutcome,
     JobSubmission,
     RunGroupAttemptExecution,
@@ -34,6 +36,7 @@ from ge_api.db.tables import (
     TrialOutcome,
     TrialReward,
 )
+from ge_api.db.tables.gateway_routes import TTFT_CALL_PREDICATE
 from ge_api.services.agent_receipts import agent_spent_sql
 from ge_api.services.board_inputs import (
     backfill_stored_inputs,
@@ -51,6 +54,7 @@ from ge_api.services.lock_order import (
     reach,
 )
 from ge_api.services.metric_registry import (
+    TTFT_METRIC_KEYS,
     RewardInput,
     TrialMetricInput,
     extract_metrics,
@@ -491,7 +495,7 @@ async def _metric_values(
                 for r in rewards[trial.trial_id]
             ],
             trace=trace,
-            ttft_ms=ttft.get(trial.trial_id, ()),
+            ttft_ms=ttft.get(trial.trial_id),
         )
         for key, measured in extract_metrics(source).items():
             values[(trial.trial_id, key)] = {
@@ -1883,6 +1887,61 @@ async def queue_lineage_retained(sessions: async_sessionmaker[AsyncSession]) -> 
     return await _queue_families(sessions, _lineage_retained_stale())
 
 
+async def queue_missing_ttft(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Mark families whose projected trials have unrecorded first-token values."""
+    measured = sa.exists(
+        sa.select(1).where(
+            GatewayCallRecord.job_id == sa.cast(JobGatewayRoute.job_id, sa.Text),
+            GatewayCallRecord.model.in_(
+                (JobGatewayRoute.model, JobGatewayRoute.deployment_alias)
+            ),
+            sa.text(TTFT_CALL_PREDICATE),
+            GatewayCallRecord.first_token_at >= GatewayCallRecord.started_at,
+        )
+    )
+    metric_count = (
+        sa.select(sa.func.count())
+        .select_from(TrialMetricValue)
+        .where(
+            TrialMetricValue.trial_id == TrialOutcome.trial_id,
+            TrialMetricValue.metric_key.in_(TTFT_METRIC_KEYS),
+        )
+        .scalar_subquery()
+    )
+    async with sessions() as session, session.begin():
+        candidates = (
+            await session.execute(
+                sa.select(
+                    TrialOutcome.trial_id,
+                    TrialOutcome.job_id,
+                    TrialOutcome.task_org,
+                    TrialOutcome.task_name,
+                )
+                .join(JobGatewayRoute, JobGatewayRoute.job_id == TrialOutcome.job_id)
+                .where(measured, metric_count < len(TTFT_METRIC_KEYS))
+            )
+        ).all()
+        if not candidates:
+            return 0
+        placed = await trial_ttft(session, {r.job_id for r in candidates})
+        scopes = {
+            (r.task_org, r.task_name, r.job_id)
+            for r in candidates
+            if r.trial_id in placed
+        }
+        session.add_all(
+            ScoreRefreshQueue(
+                task_org=org,
+                task_name=name,
+                job_id=job,
+                queued_by_insert=True,
+                drain_only=True,
+            )
+            for org, name, job in sorted(scopes)
+        )
+        return len(scopes)
+
+
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     """`_project_queued`, raising a failure after arming one retry of it: no read marks
     what its later backfills mark, so a step failing before them must not skip them."""
@@ -1894,8 +1953,7 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 
 
 async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Queue the start-up families (sentinels, receipts, refusal labels, retained usage)
-    then project every queue row, backfill pages; returns families done."""
+    """Queue start-up backfills, project the queue and rebuild pages missing fields."""
     # The stored inputs outcomes projected before them lack come from the stored rows,
     # a few hundred at a time, without a re-projection. First: each step below commits
     # queue rows its commit projects, which may start a rebuild or follow reading them.
@@ -1913,6 +1971,8 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     with startup_pass(_drain_line, "queue_lineage_retained"):
         retained = await queue_lineage_retained(sessions)
     logger.info("queued lineage retained families families=%d", retained)
+    with startup_pass(_drain_line, "queue_missing_ttft"):
+        await queue_missing_ttft(sessions)
     with startup_pass(_drain_line, "_project_families"):
         done = await _project_families(sessions, retry_failed=True)
     # Every dataset with tasks is marked once for the round registry: a change an older

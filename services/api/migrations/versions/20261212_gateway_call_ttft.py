@@ -1,4 +1,4 @@
-"""Index routed calls for TTFT and queue a score refresh when they arrive (STA-121)."""
+"""Index routed calls and queue TTFT refreshes on inserts and backfills (STA-121)."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -10,7 +10,18 @@ depends_on = None
 
 _TABLE = "gateway_call_records"
 _INDEX = "ix_gateway_call_records_ttft"
-_TRIGGER = "score_refresh_gateway_call_insert"
+# ADR-0035 applies expiry and owner deletion at the next covering rebuild.
+# These events deliver new and corrected evidence to the score drain.
+_TRIGGERS = (
+    ("score_refresh_gateway_call_insert", "INSERT", "NEW TABLE AS new_score_rows", ""),
+    (
+        "score_refresh_gateway_call_update",
+        "UPDATE",
+        "OLD TABLE AS old_score_rows NEW TABLE AS new_score_rows",
+        "object_name, job_id, model, key_kind, status, started_at, "
+        "first_token_at, session, trial_id",
+    ),
+)
 # A session anchor without a delay can confirm or contradict a timed call's owner.
 # Code rules 12 and 14 leave eligible evidence uncapped.
 _CALLS = (
@@ -39,7 +50,7 @@ _FAMILIES = f"""
 
 
 def upgrade() -> None:
-    """Build the partial index concurrently and queue actual inserts for the drain."""
+    """Build the partial index concurrently and queue new or changed TTFT evidence."""
     with op.get_context().autocommit_block():
         if not op.get_context().as_sql:
             valid = (
@@ -63,16 +74,19 @@ def upgrade() -> None:
             postgresql_concurrently=True,
             if_not_exists=True,
         )
-    op.execute(f"DROP TRIGGER IF EXISTS {_TRIGGER} ON {_TABLE}")  # bounded: DDL
     families = _FAMILIES.replace("'", "''")
-    op.execute(  # bounded: DDL, defines the shared trigger's batch query
-        f"CREATE TRIGGER {_TRIGGER} AFTER INSERT ON {_TABLE} "
-        "REFERENCING NEW TABLE AS new_score_rows FOR EACH STATEMENT "
-        f"EXECUTE FUNCTION queue_score_refresh('{families}', '', 'true', 'true')"
-    )
+    for trigger, event, transition, watched in _TRIGGERS:
+        op.execute(f"DROP TRIGGER IF EXISTS {trigger} ON {_TABLE}")  # bounded: DDL
+        op.execute(  # bounded: DDL defining a statement trigger's batch query
+            f"CREATE TRIGGER {trigger} AFTER {event} ON {_TABLE} "
+            f"REFERENCING {transition} FOR EACH STATEMENT "
+            f"EXECUTE FUNCTION queue_score_refresh('{families}', "
+            f"'{watched}', 'true', 'true')"
+        )
 
 
 def downgrade() -> None:
-    """Remove the score trigger and index in the migration transaction."""
-    op.execute(f"DROP TRIGGER IF EXISTS {_TRIGGER} ON {_TABLE}")  # bounded: DDL
+    """Remove the score triggers and index in the migration transaction."""
+    for trigger, _, _, _ in _TRIGGERS:
+        op.execute(f"DROP TRIGGER IF EXISTS {trigger} ON {_TABLE}")  # bounded: DDL
     op.drop_index(_INDEX, table_name=_TABLE, if_exists=True)

@@ -1832,19 +1832,23 @@ first, so a job with no gateway route reads no call record. For a routed job it 
 `deployment_alias` for an own-key login's call and for a self-hosted endpoint's call. On 2026-12-11, 33
 of the 84 calls of the 3 routed benchmark jobs were stored under their route's `deployment_alias`, and
 2 failed and 5 client-disconnected job-key calls had a `first_token_at`. Judge-route calls and calls to
-any other model are left out. `place_calls` then gives each call to the trial
-its `trial_id` names, else to the one trial of the job whose agent window holds its `started_at`, ends
-included. That window is `harbor_payload.agent_execution`, else each agent-running step's. A call in two
-windows goes to the trial that holds all its session's single-window calls, else to none, and a call in no
-window goes to none. The reader streams timed samples and untimed calls from their sessions in
-the same routed job. An untimed call can establish or contradict ownership. The sweep keeps one
-ownership verdict per session and only timed calls as samples. A trial's delays are
-`first_token_at - started_at` in milliseconds. The paired `(job_id, model)` lookup uses the partial
-index `ix_gateway_call_records_ttft` for successful job-key calls with a start time and either a
-first token at or after that start or a nonempty session. Migration `a512af7012c9` queues a
-score refresh for each affected routed job and task family when such a call is inserted. A record
-that arrives after its trial was scored can update Analyze through the standard score drain.
-Duplicate finalize notices insert no row and queue no refresh.
+any other model are left out. LiteLLM resolves a team's short model name to the routed model
+or its deployment alias before it supplies `model_group` to the record callback.
+
+PostgreSQL assigns a call to its named trial in the routed job, else to the one trial whose
+agent window holds its start, ends included. The window is `harbor_payload.agent_execution`
+or each agent-running step's window. In overlapping windows an unnamed call follows its session's
+unambiguous calls when they all belong to one active trial. Untimed calls can establish or
+contradict that ownership. The reader passes normalized windows and receives the exact p50 and
+p90 of each trial's nonnegative delays in milliseconds, one result per measured trial.
+
+The paired `(job_id, model)` lookup uses `ix_gateway_call_records_ttft` for successful job-key
+calls with a start time and either a first token at or after that start or a nonempty session.
+Migration `a512af7012c9` queues score refreshes for relevant INSERT and UPDATE statements. A
+backfill can change first-token time, trial or route scope, while an object creation timestamp
+edit leaves TTFT as it was. A duplicate finalize notice inserts no row and queues no refresh.
+The score projector's start pass queues retained, attributable samples whose trial metrics
+are absent, including samples collected before the upgrade.
 
 **Front door.** It forwards `x-claude-code-session-id`, `x-claude-code-agent-id`,
 `x-claude-code-parent-agent-id`, `session-id`, `thread-id`, `traceparent` and `baggage`, so the

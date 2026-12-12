@@ -1054,6 +1054,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
             "queue_unstarted_receipts",
             "queue_refusal_labels",
             "queue_lineage_retained",
+            "queue_missing_ttft",
             "_project_families",
         ),
         completed_rounds: ("mark_every_round_registry",),
@@ -1097,6 +1098,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
     others = {name for names in steps.values() for name in names} - {
         "backfill_task_totals"
     }
+    assert order.index("queue_missing_ttft") < order.index("_project_families")
     assert order.index("backfill_task_totals") > max(map(order.index, others))
     lines = [
         record.getMessage()
