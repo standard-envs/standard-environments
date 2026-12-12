@@ -936,3 +936,72 @@ async def test_egress_disconnect_before_first_chunk_closes_upstream(monkeypatch)
         await response(scope, receive, AsyncMock(side_effect=RuntimeError("gone")))
     assert reply.is_closed and client.is_closed
     assert reply.request.url.params.get_list("tag") == ["a", "b"]
+
+
+async def test_private_relays_share_only_their_network_pool(monkeypatch):
+    """Overlapping calls share capacity, but never cookies or stream lifetimes."""
+    from unittest.mock import AsyncMock
+
+    from pydantic import SecretStr
+    from starlette.requests import Request
+
+    from ge_core.adapters.litellm_proxy import proxy_egress_base
+
+    module = _callbacks()
+    monkeypatch.setenv("GE_GATEWAY_API_TOKEN", "hook")
+    monkeypatch.setenv("GE_GATEWAY_API_URL", "https://ge.example/api")
+    clients = []
+    requests = []
+
+    def serve(request):
+        """Keep the stream pending and check for replayed gateway cookies."""
+        requests.append(request)
+        return httpx.Response(
+            200,
+            headers={"set-cookie": "trace=private; Path=/"},
+            stream=httpx.ByteStream(b"ok"),
+        )
+
+    def client():
+        """Observe active connection pools without opening a socket."""
+        clients.append(httpx.AsyncClient(transport=httpx.MockTransport(serve)))
+        return clients[-1]
+
+    monkeypatch.setattr(module, "_egress_client", client)
+    scope = {
+        "type": "http",
+        "asgi": {"spec_version": "2.4"},
+        "headers": [(b"authorization", b"Bearer key")],
+        "query_string": b"",
+    }
+
+    async def call(credential, network):
+        """Leave the response open until ASGI consumes or disconnects it."""
+        base = proxy_egress_base(
+            "https://peer.example.ts.net",
+            f"tailnet:{credential}:{network}",
+            SecretStr("key"),
+            "hook",
+        )
+        sig, target = base.split("/")[-2:]
+        receive = AsyncMock(return_value={"type": "http.request", "body": b"{}"})
+        return await module._proxy_egress(
+            Request(scope, receive), sig, target, "responses"
+        )
+
+    first = await call("one", "a")
+    second = await call("two", "a")
+    other = await call("three", "b")
+    assert len(clients) == 2
+    assert all("cookie" not in req.headers for req in requests)
+    with pytest.raises(RuntimeError, match="gone"):
+        await first(scope, AsyncMock(), AsyncMock(side_effect=RuntimeError("gone")))
+    assert not clients[0].is_closed
+    await other(scope, AsyncMock(), AsyncMock())
+    assert clients[1].is_closed and not clients[0].is_closed
+    await second(scope, AsyncMock(), AsyncMock())
+    assert clients[0].is_closed
+    again = await call("one", "a")
+    assert len(clients) == 3
+    await again(scope, AsyncMock(), AsyncMock())
+    assert clients[-1].is_closed

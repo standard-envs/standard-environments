@@ -129,12 +129,16 @@ def test_only_deepseek_entries_drop_the_response_format() -> None:
         assert _drop_params(_route(provider, model)) is None
 
 
-async def test_clearing_a_rate_invalidates_the_held_alias_before_delete():
+@pytest.mark.parametrize("connection_bound", [True, False])
+async def test_clearing_a_rate_invalidates_the_held_alias_before_delete(
+    monkeypatch, connection_bound
+):
     """A failed gateway rewrite cannot leave a committed record of the deleted alias."""
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
 
     from pydantic import SecretStr
+    from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
     from ge_api.services import gateway_login_models as entries
 
@@ -152,8 +156,9 @@ async def test_clearing_a_rate_invalidates_the_held_alias_before_delete():
     lifecycle = AsyncMock()
     lifecycle.register_login_model.side_effect = RuntimeError("gateway failure")
     independent = MagicMock()
-    session.bind = MagicMock()
-    session.bind.engine.begin.return_value = independent
+    engine = create_async_engine("postgresql+asyncpg://")
+    session.bind = engine.connect() if connection_bound else engine
+    monkeypatch.setattr(AsyncEngine, "begin", lambda self: independent)
     client = independent.__aenter__.return_value
     order = []
 

@@ -162,7 +162,10 @@ HTTPS with the original hostname. Claude uses Messages and the other providers u
 the OpenAI-compatible endpoint. Each task or role receives its own GE key.
 For Tailscale, the worker signs the credential and network IDs in place of the IP.
 LiteLLM sends the signature and operation to `GE_GATEWAY_API_URL` at
-`/internal/gateway/tailnet`. The web relay streams only the required headers
+`/internal/gateway/tailnet`. Overlapping calls on one signed network share
+one HTTPX connection pool per gateway process. Calls wait for a free connection
+before reaching the web relay. The gateway strips cookies from each request
+and closes the pool when the last call ends. The web relay streams only the required headers
 and body. The API checks the hook token, re-derives the signature from the active
 credential and fetches the owner's linked key. Only this process has both keys.
 `ge-tailnet` joins an ephemeral userspace node with in-memory state, selects
@@ -1292,7 +1295,10 @@ On the gateway, `fill_end_marker` removes configured points for client-marked ch
 and `/v1/messages` calls before LiteLLM 1.109.0 can apply them. A harness that marks
 its own keeps its points, with an end marker added in the case below.
 `gateway_login_models.cache_markers` records whether an entry holds markers, so an
-entry written before this change is rewritten on its login's next run. After a merge,
+entry written before this change is rewritten on its login's next run. When
+a rewrite clears a price or marker, the service commits the invalidation
+through the async engine before removing the old entry. This also applies to
+sessions bound to an individual connection. After a merge,
 the CheaperInference catalog sync puts the rule's markers on existing database rows.
 The static OpenRouter wildcard is unchanged.
 

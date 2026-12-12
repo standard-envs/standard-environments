@@ -27,7 +27,7 @@ from ge_core.models.sampling import SAMPLING_FIELDS
 
 # Proxy agents bind the credential to their gateway route. Judges and direct
 # agents bind it to the job. Use the same evidence on ingestion and backfill.
-EVALUATION_CREDENTIALS = sa.union_all(
+EVALUATION_CREDENTIALS = sa.union(
     sa.select(
         JobCredential.job_id,
         JobCredential.role,

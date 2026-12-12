@@ -10,7 +10,8 @@ import logging
 import os
 import re
 import sys
-from contextlib import AsyncExitStack
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -345,6 +346,32 @@ def _egress_client() -> httpx.AsyncClient:
     )
 
 
+# On 2026-12-12, 101 stalled private calls opened 101 connections despite
+# HTTPX's 100-connection pool. Share the pool before entering the web relay.
+_tailnet_clients: dict[str, tuple[httpx.AsyncClient, int]] = {}
+
+
+@asynccontextmanager
+async def _proxy_client(network: str | None) -> AsyncIterator[httpx.AsyncClient]:
+    """Share HTTPX capacity only while calls overlap on the same signed network."""
+    if network is None:
+        async with _egress_client() as client:
+            yield client
+        return
+
+    client, users = _tailnet_clients.get(network) or (_egress_client(), 0)
+    _tailnet_clients[network] = client, users + 1
+    try:
+        yield client
+    finally:
+        _, users = _tailnet_clients[network]
+        if users == 1:
+            del _tailnet_clients[network]
+            await client.aclose()
+        else:
+            _tailnet_clients[network] = client, users - 1
+
+
 def _proxy_target(signature: str, target: str, key: str) -> tuple[httpx.URL, str]:
     """Only the worker can authorize an HTTPS origin, address and key together."""
     token = os.environ.get("GE_GATEWAY_API_TOKEN")
@@ -397,7 +424,9 @@ async def _proxy_egress(
         }
     }
     extensions = {}
+    network = None
     if ip.startswith("tailnet:"):
+        _, credential, network = ip.split(":")
         api = os.environ.get("GE_GATEWAY_API_URL", "").rstrip("/")
         if not api:
             raise HTTPException(503)
@@ -405,7 +434,7 @@ async def _proxy_egress(
         headers.update(
             {
                 "x-ge-gateway-token": os.environ["GE_GATEWAY_API_TOKEN"],
-                "x-ge-credential": ip.split(":")[1],
+                "x-ge-credential": credential,
                 "x-ge-signature": signature,
                 "x-ge-operation": path,
             }
@@ -419,9 +448,8 @@ async def _proxy_egress(
         url = origin.copy_with(host=ip, path=f"{origin.path.rstrip('/')}/v1/{path}")
         extensions["sni_hostname"] = origin.raw_host.decode()
     stack = AsyncExitStack()
-    client = _egress_client()
-    stack.push_async_callback(client.aclose)
     try:
+        client = await stack.enter_async_context(_proxy_client(network))
         outbound = client.build_request(
             "POST",
             url,
@@ -430,6 +458,7 @@ async def _proxy_egress(
             content=request.stream(),
             extensions=extensions,
         )
+        outbound.headers.pop("cookie", None)
         reply = await client.send(outbound, stream=True)
         stack.push_async_callback(reply.aclose)
         if reply.is_redirect:

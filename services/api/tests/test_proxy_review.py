@@ -213,6 +213,8 @@ async def test_backfill_includes_gateway_agent_credential_without_a_job_binding(
         )
         if "job_credentials" in sql:
             assert "job_gateway_routes.credential_id" in sql
+            # One credential on both bindings must yield one row for a regrade.
+            assert " UNION " in sql and "UNION ALL" not in sql
             assert "user_credentials.kind = 'api_proxy'" in sql
             assert "'agent'" in sql and str(job_id) in sql
             raise Captured

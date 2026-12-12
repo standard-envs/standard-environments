@@ -9,7 +9,7 @@ from decimal import Decimal
 
 import sqlalchemy as sa
 from pydantic import SecretStr
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from ge_api.db.base import text_array
 from ge_api.db.tables import (
@@ -157,8 +157,10 @@ async def ensure_login_model(
         or (row.cache_markers and not wanted["cache_markers"])
     )
     if reset and row is not None and row.removed_at is None:
-        assert session.bind is not None
-        async with session.bind.engine.begin() as connection:
+        bind = session.bind
+        assert bind is not None
+        engine = bind.engine if isinstance(bind, AsyncConnection) else bind
+        async with engine.begin() as connection:
             await connection.execute(
                 sa.update(GatewayLoginModel)
                 .where(GatewayLoginModel.deployment_alias == alias)

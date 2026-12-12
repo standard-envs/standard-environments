@@ -540,7 +540,9 @@ A proxy can report a vendor's model name without proving its identity. Ingestion
 and configuration backfill therefore group these scores under `api-proxy`
 with a model name beginning `proxy-agent/`, `proxy-judge/` or
 `proxy-agent+judge/`. Regrades take the agent's credential kind from the
-source job and the judge's from the grading job. Vendor rounds stay separate.
+source job and the judge's from the grading job. A credential recorded on
+both the job and its gateway route counts once for the same role. Distinct
+credential IDs stay distinct. Vendor rounds stay separate.
 
 The public OpenRouter list a launch or an agent retry checks a native model against is its
 stored row, read once per request before the first write, and fetched again only when it
