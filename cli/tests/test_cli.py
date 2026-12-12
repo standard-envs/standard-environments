@@ -421,6 +421,37 @@ def test_read_reward_prefers_reward_json_over_reward_txt(tmp_path: Path):
     assert _harbor.read_reward(tmp_path) == {"reward": 0.25}
 
 
+def _write_step_rewards(trial: Path, *steps: tuple[str, str, str, int]) -> None:
+    """Write `(step, file name, text, mtime)` reward files under a multi-step trial."""
+    trial.mkdir(parents=True, exist_ok=True)
+    (trial / "result.json").write_text(json.dumps({"trial_name": "t"}))
+    for step, name, text, stamp in steps:
+        verifier = trial / "steps" / step / "verifier"
+        verifier.mkdir(parents=True, exist_ok=True)
+        (verifier / name).write_text(text)
+        os.utime(verifier / name, (stamp, stamp))
+
+
+def test_read_reward_takes_the_newest_reward_file_of_either_kind(tmp_path: Path):
+    """A later step's reward.txt beats an earlier step's reward.json."""
+    _write_step_rewards(
+        tmp_path / "trial",
+        ("1", "reward.json", json.dumps({"reward": 0.25}), 100),
+        ("2", "reward.txt", "1\n", 200),
+    )
+    assert _harbor.read_reward(tmp_path) == {"reward": 1.0}
+
+
+def test_read_reward_prefers_reward_json_beside_a_newer_reward_txt(tmp_path: Path):
+    """Inside one step folder reward.json still wins, as it does for Harbor."""
+    _write_step_rewards(
+        tmp_path / "trial",
+        ("1", "reward.json", json.dumps({"reward": 0.25}), 100),
+        ("1", "reward.txt", "1\n", 200),
+    )
+    assert _harbor.read_reward(tmp_path) == {"reward": 0.25}
+
+
 @pytest.mark.parametrize("text", ["", "pass", "nan", "inf"])
 def test_read_reward_rejects_an_unparseable_reward_txt(tmp_path: Path, text: str):
     """An empty, non-numeric or non-finite reward.txt is untrustworthy, not missing."""

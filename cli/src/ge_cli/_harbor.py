@@ -304,18 +304,19 @@ def rewardkit(*args: str, cwd: Path | None = None) -> int:
 
 
 def _find_reward_file(trial: Path) -> Path | None:
-    """Pick *trial*'s reward file as Harbor does: reward.json, else reward.txt."""
+    """Pick *trial*'s newest reward file; in one folder reward.json beats reward.txt,
+    as it does for Harbor."""
     verifier = trial / "verifier"
     for name in REWARD_FILES:
         if entry_present(verifier / name):
             return verifier / name
     if verifier.is_symlink():
         return verifier / REWARD_FILES[0]
-    for name in REWARD_FILES:
-        found = _newest_first(trial.rglob(name))
-        if found:
-            return found[0]
-    return None
+    found = _newest_first(path for name in REWARD_FILES for path in trial.rglob(name))
+    if not found:
+        return None
+    beside = found[0].with_name(REWARD_FILES[0])
+    return beside if entry_present(beside) else found[0]
 
 
 def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, float]:
