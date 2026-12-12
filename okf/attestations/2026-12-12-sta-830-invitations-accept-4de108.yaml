@@ -96,13 +96,6 @@
   status: pass
   method: "Rebase onto STA-838: read the merged email paragraph (STA-838's verified-email text plus this branch's accept-or-decline phrases) against _verified_email in routers/organizations.py, which asks WorkOS for verified_email at click time. The rest of the note was not re-read for this record."
   details: "Accepting and declining both read the WorkOS-verified email and write no profile field."
-- note: "okf/architectures/organizations.md"
-  by: "claude/sta-830-invitations-accept"
-  at: "2026-12-12T11:58:56.947041Z"
-  kind: reread
-  status: pass
-  method: "Rebase onto STA-838: read the rewritten received-list paragraph against list_organizations (matched on users.email), STA-838's verified-only write in services/identity.py and _verified_email in routers/organizations.py. The rest of the note was not re-read for this record."
-  details: "The STA-832 gap line now says STA-838 stores only verified emails on new writes, and older rows refresh on the next verified token."
 - note: "okf/architectures/security-threat-model.md"
   by: "claude/sta-830-invitations-accept"
   at: "2026-12-12T12:04:22.204421Z"
@@ -117,3 +110,10 @@
   status: pass
   method: "Read the organizations paragraph against the regenerated web/rest-inventory.json: 9 rows tagged organizations, 2 page-read and 7 write, the decline row calling src/data/organizations-client.ts. The rest of the note was not re-read for this record."
   details: "STA-830 adds the decline write; no mark is needed, as accept has none."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:09:11.971044Z"
+  kind: reread
+  status: pass
+  method: "Rebase onto STA-838: read the rewritten received-list paragraph against git show 8bf2905e0d for services/identity.py (apply_workos_profile and the refresh compare write profile.verified_email) and oidc_identity.py (_email_claim needs email_verified true), list_organizations matching users.email, and _verified_email in routers/organizations.py. The rest of the note was not re-read for this record."
+  details: "The STA-832 gap line now says STA-838 stores only verified emails on new writes, and older rows refresh on the next verified token."
