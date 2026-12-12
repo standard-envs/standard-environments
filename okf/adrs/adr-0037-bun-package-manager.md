@@ -64,8 +64,8 @@ release-age exceptions, and `services/zero/` installs with npm. pnpm also chose 
 4. web and landing together, with the Makefile, the CI web steps, the images and the gate; the
    choice for Zero is pending (below). pnpm stays installed until the last pnpm root moves.
 
-In parallel, the lane image's readiness check for Bun tools (`rex-agent-teams` PR 24) has to ship
-before anything relies on a fresh lane having a Bun root ready.
+In parallel, the lane image's readiness check for Bun tools (`rex-agent-teams` PR 24) merged on
+2026-12-12; a fresh lane readies a Bun root once its lane image carries that check.
 
 Rollback is per phase: reverting a phase's PR restores its roots' pnpm locks, settings and
 setup, while the other phases stay as they are.
