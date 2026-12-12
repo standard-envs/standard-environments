@@ -56,6 +56,7 @@ export const credentialVaultManifest = defineModule({
     "credentials.revoke",
     "credentials.setDefault",
     "credentials.update",
+    "credentials.tailnets",
     "credentials.checkUsage",
     "credentials.refreshModels",
     "credentials.refreshCatalog",

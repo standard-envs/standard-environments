@@ -34,6 +34,8 @@ import type {
   CliListing,
   Credential,
   CredentialDraft,
+  SavedTailnet,
+  TailnetChange,
   CredentialKind,
   CredentialPatch,
   CredentialOption,
@@ -1921,11 +1923,11 @@ function refuseShortSecret(secret: string): void {
 }
 
 const tailnetSchema = z.object({ tailnet_id: z.string(), label: z.string() });
-export type SavedTailnet = z.infer<typeof tailnetSchema>;
+
 
 /** Read names on demand. Only a write carries an auth key. */
 export async function savedTailnets(
-  change?: { id?: string; label: string; secret: string } | { remove: string },
+  change?: TailnetChange,
 ): Promise<readonly SavedTailnet[]> {
   const url = API_BASE_URL + "/settings/tailnets";
   if (change) {

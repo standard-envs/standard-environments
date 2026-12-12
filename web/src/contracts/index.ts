@@ -219,6 +219,16 @@ export interface CredentialUsage {
   readonly checkedAt: string;
 }
 
+/** The owner can share a network among their own provider logins. */
+export interface SavedTailnet {
+  readonly tailnet_id: string;
+  readonly label: string;
+}
+
+export type TailnetChange =
+  | { id?: string; label: string; secret: string }
+  | { remove: string };
+
 /** What the add form sends. `secret` exists here and in no read model. */
 export interface CredentialDraft {
   readonly provider: CredentialProvider;

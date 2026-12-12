@@ -32,7 +32,6 @@
  */
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { savedTailnets, type SavedTailnet } from "@/data/client";
 
 import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
@@ -45,6 +44,8 @@ import {
   type CliListing,
   type Credential,
   type CredentialDraft,
+  type SavedTailnet,
+  type TailnetChange,
   type CredentialKind,
   type CredentialPatch,
   type CredentialProvider,
@@ -80,6 +81,7 @@ type Props = ModuleProps<
   | "credentials.revoke"
   | "credentials.setDefault"
   | "credentials.update"
+  | "credentials.tailnets"
   | "credentials.checkUsage"
   | "credentials.refreshModels"
   | "credentials.refreshCatalog"
@@ -203,7 +205,7 @@ export default function CredentialVault({
 
   return (
     <div>
-      <TailnetContext.Provider value={{ networks, setNetworks, open: () => setManaging(true) }}>
+      <TailnetContext.Provider value={{ savedTailnets: actions["credentials.tailnets"], networks, setNetworks, open: () => setManaging(true) }}>
       <header data-docs-target="settings-credentials-add" tabIndex={-1} className="flex items-center gap-2.5 border-b border-border-soft px-3 py-3">
         <span className="section-label">Stored credentials</span>
         <Chip>{live.length}</Chip>
@@ -729,6 +731,7 @@ const SHORT_SECRET =
   "logs and verifier output, corrupting them.";
 
 const TailnetContext = createContext<{
+  savedTailnets: (change?: TailnetChange) => Promise<readonly SavedTailnet[]>;
   networks: readonly SavedTailnet[];
   setNetworks: (keys: readonly SavedTailnet[]) => void;
   open: () => void;
@@ -736,7 +739,7 @@ const TailnetContext = createContext<{
 
 /** Read the owner's names only when a network control opens. */
 function useTailnets() {
-  const { networks, setNetworks, open } = useContext(TailnetContext)!;
+  const { networks, setNetworks, open, savedTailnets } = useContext(TailnetContext)!;
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
@@ -745,19 +748,19 @@ function useTailnets() {
       () => { if (active) setError("Could not load Tailscale keys."); },
     );
     return () => { active = false; };
-  }, [setNetworks]);
-  return { networks, setNetworks, open, error, setError };
+  }, [savedTailnets, setNetworks]);
+  return { networks, setNetworks, open, error, setError, savedTailnets };
 }
 
 /** Manage a reusable key separately from each provider's proxy login. */
 function TailnetManager({ close }: { close: () => void }) {
-  const { networks, setNetworks, error, setError } = useTailnets();
+  const { networks, setNetworks, error, setError, savedTailnets } = useTailnets();
   const [id, setId] = useState("");
   const [label, setLabel] = useState("");
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [remove, setRemove] = useState("");
-  async function change(value: NonNullable<Parameters<typeof savedTailnets>[0]>) {
+  async function change(value: TailnetChange) {
     setBusy(true);
     setError("");
     try {

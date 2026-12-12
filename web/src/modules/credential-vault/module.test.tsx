@@ -115,6 +115,7 @@ function VaultHarness({
       | "credentials.revoke"
       | "credentials.setDefault"
       | "credentials.update"
+      | "credentials.tailnets"
       | "credentials.checkUsage"
       | "credentials.refreshModels"
       | "credentials.refreshCatalog"
@@ -176,6 +177,7 @@ function renderVault(
         "credentials.revoke": revoke,
         "credentials.setDefault": setDefault,
         "credentials.update": update,
+        "credentials.tailnets": actions["credentials.tailnets"] ?? vi.fn(async () => []),
         "credentials.checkUsage": checkUsage,
         "credentials.refreshModels": refreshModels,
         "credentials.refreshCatalog": refreshCatalog,
@@ -203,6 +205,7 @@ function describeRefreshModels(): void {
       "credentials.revoke": vi.fn().mockResolvedValue(undefined),
       "credentials.setDefault": vi.fn().mockResolvedValue(undefined),
       "credentials.update": vi.fn().mockResolvedValue(undefined),
+      "credentials.tailnets": vi.fn().mockResolvedValue([]),
       "credentials.checkUsage": vi.fn().mockResolvedValue([]),
       "credentials.refreshModels": refreshModels,
       "credentials.refreshCatalog": vi.fn().mockResolvedValue([]),
@@ -433,6 +436,7 @@ describe("what the vault shows", () => {
       "credentials.revoke": vi.fn(async () => {}),
       "credentials.setDefault": vi.fn(async () => {}),
       "credentials.update": vi.fn(async () => {}),
+      "credentials.tailnets": vi.fn(async () => []),
       "credentials.checkUsage": checkUsage,
       "credentials.refreshModels": vi.fn(async () => []),
       "credentials.refreshCatalog": vi.fn(async () => []),
@@ -544,6 +548,7 @@ describe("what the vault shows", () => {
           "credentials.revoke": vi.fn(async () => {}),
           "credentials.setDefault": vi.fn(async () => {}),
           "credentials.update": vi.fn(async () => {}),
+          "credentials.tailnets": vi.fn(async () => []),
           "credentials.checkUsage": checkUsage,
           "credentials.refreshModels": vi.fn(async () => []),
           "credentials.refreshCatalog": vi.fn(async () => []),
@@ -893,25 +898,20 @@ describe("adding a credential", () => {
   it("links a saved Tailscale key by id without copying its auth key to the proxy", async () => {
     const user = userEvent.setup();
     const add = vi.fn(async () => {});
-    const fetcher = vi.fn(async () => Response.json([{ label: "My network", tailnet_id: "network-id" }]));
-    vi.stubGlobal("fetch", fetcher);
-    try {
-      renderVault([], {}, { "credentials.add": add }, [
-        { provider: "openai", label: "OpenAI", kinds: ["api_key", "api_proxy"], delivery: "multiple" },
-      ]);
-      await user.click(screen.getByRole("button", { name: /Add credential/ }));
-      await user.selectOptions(screen.getByLabelText("kind"), "api_proxy");
-      await user.selectOptions(screen.getByLabelText("Proxy network"), await screen.findByRole("option", { name: /My network/ }));
-      await user.type(screen.getByLabelText("Proxy URL"), "https://cli.mine.ts.net");
-      await user.type(screen.getByLabelText("Proxy API key"), "proxy-client-key");
-      await user.click(screen.getByRole("button", { name: /Store credential/ }));
-      expect(add).toHaveBeenCalledWith({
-        provider: "openai", kind: "api_proxy", proxyUrl: "https://cli.mine.ts.net",
-        tailnetId: "network-id", secret: "proxy-client-key",
-      });
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const networks = vi.fn(async () => [{ label: "My network", tailnet_id: "network-id" }]);
+    renderVault([], {}, { "credentials.add": add, "credentials.tailnets": networks }, [
+      { provider: "openai", label: "OpenAI", kinds: ["api_key", "api_proxy"], delivery: "multiple" },
+    ]);
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+    await user.selectOptions(screen.getByLabelText("kind"), "api_proxy");
+    await user.selectOptions(screen.getByLabelText("Proxy network"), await screen.findByRole("option", { name: /My network/ }));
+    await user.type(screen.getByLabelText("Proxy URL"), "https://cli.mine.ts.net");
+    await user.type(screen.getByLabelText("Proxy API key"), "proxy-client-key");
+    await user.click(screen.getByRole("button", { name: /Store credential/ }));
+    expect(add).toHaveBeenCalledWith({
+      provider: "openai", kind: "api_proxy", proxyUrl: "https://cli.mine.ts.net",
+      tailnetId: "network-id", secret: "proxy-client-key",
+    });
   });
 
   it("refuses a name that could not be part of a gateway URL", async () => {
@@ -1340,6 +1340,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.revoke": vi.fn(async () => {}),
         "credentials.setDefault": vi.fn(async () => {}),
         "credentials.update": vi.fn(async () => {}),
+        "credentials.tailnets": vi.fn(async () => []),
         "credentials.checkUsage": vi.fn(async () => []),
         "credentials.refreshModels": vi.fn(async () => []),
         "credentials.refreshCatalog": vi.fn(async () => []),
@@ -1399,6 +1400,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.revoke": vi.fn(async () => {}),
         "credentials.setDefault": vi.fn(async () => {}),
         "credentials.update": vi.fn(async () => {}),
+        "credentials.tailnets": vi.fn(async () => []),
         "credentials.checkUsage": vi.fn(async () => []),
         "credentials.refreshModels": vi.fn(async () => []),
         "credentials.refreshCatalog": vi.fn(async () => []),
