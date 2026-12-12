@@ -5,6 +5,7 @@ import * as api from "@/data/runs-client";
 import { useActiveRuns, useRuns } from "@/data/runs-hooks";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 import { fallbacks, visitFresh } from "@/test/beacons";
+import { resetVisibility, showDocument } from "@/test/visibility";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { ZeroReadProvider, useZeroBoardParts, useZeroCommunityBenchmarks, useZeroRepoImports, useZeroReplica, useZeroRows, useZeroRunList, useZeroRunsByFamily, useZeroTrialDisplay } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
@@ -14,7 +15,7 @@ vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-r
 vi.mock("../../../services/zero/src/queries", async () => (await import("./zero-reads.test-support")).queriesModule);
 vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")).zeroModule);
 
-afterEach(resetSync);
+afterEach(() => { resetSync(); resetVisibility(); });
 // Review finding (inline `it`, `act` and effect callbacks carry no docstring), shown invalid: each is an argument read in place, as in
 // every `it` of `zero-reads.test.tsx` and `zero-leaderboard-page.test.tsx`; each named helper and component here has one (Code rule 1).
 
@@ -61,6 +62,7 @@ const DEADLINE_CASES = {
   "21": "rows shown before the deadline: nothing is reported",
   "22": "a read that reported slow and then loses its connection: it also reports not-answering, once, and REST keeps answering",
   "23": "REST at the deadline, then a reconnect with or without a failed connect: REST stays on screen, with no wait in between",
+  "24": "a hidden tab whose replica has not connected: REST at once, reported as hidden and never slow; shown and connected, the replica's rows replace REST's",
 } as const;
 /** The table rows that have a test, filled as the tests below register. */
 const covered = new Set<string>();
@@ -689,6 +691,33 @@ deadlineCaseEach("23", async ({ useRead }) => {
     act(() => connectTo("connected"));
     await elapse(MARGIN_MS);
     expect(screen.getByTestId("read")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCaseEach("24", async ({ useRead, rows, shows, reported }) => {
+  visitFresh("/deadline-hidden");
+  slowReplica();
+  // Zero 1.12 starts no connection in a hidden tab, so its client stays `connecting` until the tab is shown.
+  sync.connection = "connecting";
+  showDocument("hidden");
+  try {
+    /** Show what one read returns. */
+    function Probe() { return <span data-testid="read">{shownRead(useRead())}</span>; }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
+    await waitFor(() => expect(sync.options).toHaveLength(1));
+    await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
+    expect(fallbacks()).toEqual([`${reported}: hidden`]);
+    showDocument("visible");
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
+    act(() => connectTo("connected"));
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    act(() => sync.listeners[0](rows, "complete"));
+    expect(screen.getByTestId("read")).toHaveTextContent(shows);
+    expect(fallbacks()).toEqual([`${reported}: hidden`]);
   } finally {
     vi.useRealTimers();
   }

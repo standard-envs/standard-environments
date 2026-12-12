@@ -13,7 +13,7 @@ import { afterCurrentQueryReads } from "@/lib/live-events";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { markFirstRows, useReportFallback, type FallbackReason } from "@/lib/page-reads";
 import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
-import { useRestHold, useZeroNoClientReason, useZeroSlow, useZeroWait } from "@/lib/zero-connection";
+import { useRestHold, useZeroConnectionWait, useZeroNoClientReason, useZeroSlow } from "@/lib/zero-connection";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
@@ -138,7 +138,7 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
 /** Render only the current viewer's stored page; a cold, revoked or unconnected replica requires fresh REST. */
 function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const zero = useZeroReadClient();
-  const wait = useZeroWait(zero);
+  const { wait, hidden } = useZeroConnectionWait(zero);
   const noClient = useZeroNoClientReason();
   const { identity } = useIdentity();
   const key = pageScope(input, identity.userId) ?? "";
@@ -206,7 +206,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   // Zero's own answer for this key (a row, no row, or a removal) ends REST's hold (`useRestHold`, STA-313).
   const zeroAnswered = !!row || fallbackKey === key || freshAfter > 0;
   const { held, record } = useRestHold(key, enabled && wait && !zeroAnswered);
-  // REST waits while a replica will answer (`useZeroWait`), up to the deadline, and answers once Zero says there is no row.
+  // REST waits while a replica will answer (`useZeroConnectionWait`), up to the deadline, and answers once Zero says there is no row.
   const waiting = enabled && !!process.env.NEXT_PUBLIC_GE_ZERO_URL && wait && fallbackKey !== key && freshAfter <= 0 && !held;
   // Review finding (a replaced client's silent replica waits for ever) stands as decided: `freshAfter` above zero is a
   // revocation's owed fresh read, which the deadline never overrides, and a row already shown needs no REST.
@@ -216,7 +216,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   let reason: FallbackReason | undefined;
   if (!enabled || !args || row || !fallbackReady) reason = undefined;
   else if (!process.env.NEXT_PUBLIC_GE_ZERO_URL) reason = "no-url";
-  else if (!wait) reason = zero ? "not-answering" : noClient;
+  else if (!wait) reason = hidden ? "hidden" : zero ? "not-answering" : noClient;
   else if (held) reason = held;
   else reason = freshAfter > 0 ? "withdrawn" : slow?.reason ?? "no-row";
   // Review (pre-push: a `no-url` hold is dead state) stands as decided: a build without the URL never waits, so that hold never shows,

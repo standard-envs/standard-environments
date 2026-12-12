@@ -1,5 +1,5 @@
 import { QueryClientContext } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 
 import { markConnected, useReportFallback, type FallbackReason } from "./page-reads";
 
@@ -126,12 +126,27 @@ export function useZeroConnection(zero: ConnectionSource | undefined): { connect
   return seen?.zero === zero ? seen : { connected: false, answering: zeroWillAnswer(zero.connection.state.current) && !failedClients.has(zero), epoch: 0 };
 }
 
-/** The client's connection and whether a read waits for it, from one subscription: with no
- *  client a read waits while the provider starts one; with one, while it will answer. */
-export function useZeroConnectionWait(zero: ConnectionSource | undefined): { connected: boolean; answering: boolean; epoch: number; wait: boolean } {
+/** Call *onChange* at each `visibilitychange`, the event Zero waits on before it connects; returns its removal. */
+function subscribeVisibility(onChange: () => void): () => void {
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+}
+
+/** Whether this document is hidden now; the server renders no tab, so it says shown. */
+function useDocumentHidden(): boolean {
+  return useSyncExternalStore(subscribeVisibility, () => document.visibilityState === "hidden", () => false);
+}
+
+/** The client's connection and whether a read waits for it, from one subscription: with no client a read waits while the provider
+ *  starts one; with one, while it will answer. `hidden` says a read would wait but its tab is hidden, so REST answers until it is shown. */
+export function useZeroConnectionWait(zero: ConnectionSource | undefined): { connected: boolean; answering: boolean; epoch: number; wait: boolean; hidden: boolean } {
   const starting = useZeroReadStarting();
   const connection = useZeroConnection(zero);
-  return { ...connection, wait: zero ? connection.answering : starting };
+  const documentHidden = useDocumentHidden();
+  const would = zero ? connection.answering : starting;
+  // Zero 1.12 starts no connection while the document is hidden; a client already connected keeps its replica there (`HIDDEN_TAB_DISCONNECT_MS`).
+  const hidden = would && documentHidden && zero?.connection.state.current.name !== "connected";
+  return { ...connection, hidden, wait: would && !hidden };
 }
 
 /** Whether a read waits for the replica instead of reading REST: the one rule every Zero read uses. */

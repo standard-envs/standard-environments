@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { markContent, startNavigation, type FallbackReason } from "./page-reads";
 import registry from "./page-reads.json";
 import { fallbacks, loads } from "@/test/beacons";
+import { resetVisibility, showDocument } from "@/test/visibility";
 import type { Schema } from "../../../services/zero/src/schema";
 import type { DeadlineReason, LeaderboardReason } from "./zero-fallback.test-support";
 import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroJobs, useZeroReadClient, useZeroRunGroupList, useZeroTrialDisplay } from "./zero-reads";
@@ -62,6 +63,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  resetVisibility();
   sync.constructFails = false; sync.options.length = 0; sync.listeners.length = 0; sync.connection = "connected";
 });
 
@@ -88,6 +90,11 @@ const CASES: Record<Exclude<FallbackReason, LeaderboardReason | DeadlineReason>,
     render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
     await waitFor(() => expect(sync.options).toHaveLength(1));
     act(() => screen.getByRole("button").click());
+  },
+  hidden: async () => {
+    sync.connection = "connecting";
+    showDocument("hidden");
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   },
   "not-answering": async () => {
     render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
