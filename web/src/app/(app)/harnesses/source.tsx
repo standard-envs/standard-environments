@@ -88,10 +88,13 @@ export function HarnessSource({
   const unavailable = privateVersion || external ? null : reason ?? null;
   const browsable = !external && !unavailable;
   // The early tree counts only once the catalog itself opens this harness on that same browsable view.
-  const confirmed = !!harness && earlyTree?.view === view && browsable && !refresh;
-  // The page's first tree read decides once whether it takes the early tree; its first file read takes that tree's file.
-  const early = useRef({ decided: false, fileTaken: false });
+  const possible = !!harness && browsable && !refresh;
+  const confirmed = possible && earlyTree?.view === view;
+  // The first catalog answer decides for good, waiting for the early read only while it could still match.
   const [adopted, setAdopted] = useState<boolean>();
+  if (eligible && adopted === undefined && !catalog.isPending && (!possible || !defaultRead.isFetching)) setAdopted(confirmed);
+  // The page's first tree and file reads take the adopted early ones, once each.
+  const early = useRef({ treeTaken: false, fileTaken: false });
   const tree = useQuery({
     // Keyed on browsable so a view the live catalog stops browsing leaves the tree it cached behind.
     queryKey: [
@@ -106,12 +109,10 @@ export function HarnessSource({
     // Review finding (an unqualified revision should mean original) does not hold: the page
     // writes `view` beside every `revision` (selectFile, since #946), and a harness that opens
     // on its adapter never showed an original tree, so no link pairs it with an original revision.
-    queryFn: /** Load the selected source tree with request cancellation; the first read takes a confirmed early tree. */ ({ signal }) => {
-      if (eligible && !early.current.decided) {
-        early.current.decided = true;
-        setAdopted(confirmed);
-        if (confirmed) return Promise.resolve(earlyTree!);
-      }
+    queryFn: /** Load the selected source tree with request cancellation; the first read takes an adopted early tree. */ ({ signal }) => {
+      const offer = adopted && !early.current.treeTaken && view === earlyTree?.view && !refresh ? earlyTree : undefined;
+      early.current.treeTaken = true;
+      if (offer) return Promise.resolve(offer);
       return harnessRequest(
         `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(initialRevision && !refresh && view === (initialView ?? defaultView) ? { revision: initialRevision } : {}) })}`,
         harnessTreeSchema, { signal },
@@ -130,8 +131,8 @@ export function HarnessSource({
     queryKey: ["harness-default-file", identity.userId, name, earlyTree?.view, earlyTree?.revision, earlyPath],
     queryFn: /** Read the early tree's selected file with request cancellation. */ ({ signal }) =>
       harnessText(harnessFileUrl(name, earlyTree!.view as HarnessView, earlyTree!.revision, earlyPath!), signal),
-    // Only until the page's first tree read decides, and not once the catalog, a tab or Refresh rules the early tree out.
-    enabled: eligible && adopted === undefined && !!earlyPath && (catalog.isPending ? !refresh && (chosen ?? earlyTree?.view) === earlyTree?.view : confirmed),
+    // Only until the catalog decides, and not once a tab or Refresh rules the early tree out.
+    enabled: eligible && adopted === undefined && !!earlyPath && !refresh && (chosen ?? earlyTree?.view) === earlyTree?.view,
     retry: false,
     staleTime: Infinity,
     gcTime: 0,

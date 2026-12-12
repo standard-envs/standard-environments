@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { loads, visitFresh } from "@/test/beacons";
+import { loads, loadsSent, visitFresh } from "@/test/beacons";
+import { appears } from "@/test/events";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 import { holdRequests } from "@/test/held-requests";
@@ -549,7 +550,8 @@ it("reads a bare address's default view at mount while the replica starts, and s
   const server = holdRequests();
   visitFresh("/harnesses/test");
   const page = openSource();
-  await waitFor(/** The default read leaves at mount. */ () => expect(server.urls).toHaveLength(1));
+  await server.sent(1); // The default read leaves at mount.
+  expect(server.urls).toHaveLength(1);
   expect(server.urls[0]).toMatch(/\/harnesses\/test\/tree\?view=default$/);
   await server.answer("/tree", Response.json(ADAPTER_TREE));
   await server.answer("/file?view=adapter&revision=sha256%3Aabc&path=adapter.py", new Response('print("adapter")\n'));
@@ -559,23 +561,26 @@ it("reads a bare address's default view at mount while the replica starts, and s
   expect(screen.getByRole("button", { name: "Original source" })).toHaveAttribute("aria-pressed", "true");
   expect(loads()).toEqual([]);
   page.answerCatalog({ originalUnavailable: NO_ORIGINAL });
-  await waitFor(/** The confirmed adapter source renders. */ () => expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")'));
+  await appears(/** The confirmed adapter source renders. */ () => page.container.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
+  expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")');
   expect(screen.getByRole("button", { name: "Harbor adapter" })).toHaveAttribute("aria-pressed", "true");
   expect(server.urls).toHaveLength(2);
-  await waitFor(/** One page_load once the confirmed file shows. */ () => expect(loads()).toHaveLength(1));
+  await loadsSent(1); // One page_load once the confirmed file shows.
+  expect(loads()).toHaveLength(1);
 });
 
 it("makes no second request when the catalog agrees while the default read is in flight", /** In-flight agreement adopts the early answer. */ async () => {
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();
-  await waitFor(/** The default read leaves at mount. */ () => expect(server.urls).toHaveLength(1));
+  await server.sent(1); // The default read leaves at mount.
+  expect(server.urls).toHaveLength(1);
   page.answerCatalog();
   await act(/** Let the page react to the catalog. */ async () => undefined);
   expect(server.urls).toHaveLength(1);
   await server.answer("/tree", Response.json(githubTree("original")));
   await server.answer("/file?view=original", new Response("print(42)\n"));
-  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
   expect(server.urls).toHaveLength(2);
 });
 
@@ -592,23 +597,25 @@ it("never shows a default the catalog contradicts, and reads the catalog's view 
   page.answerCatalog();
   await server.answer("/tree?view=original", Response.json(githubTree("original")));
   await server.answer("/file?view=original", new Response("print(42)\n"));
-  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
   observer.disconnect();
   for (const text of ['print("adapter")', "Installed Harbor source", "Download adapter source"]) expect(shown.some((body) => body.includes(text))).toBe(false);
   expect([server.trees().length, server.files().length]).toEqual([2, 2]);
-  await waitFor(/** One page_load, for the catalog's view. */ () => expect(loads()).toHaveLength(1));
+  await loadsSent(1); // One page_load, for the catalog's view.
+  expect(loads()).toHaveLength(1);
 });
 
 it("skips the default's file once the catalog has ruled the default out", /** No obsolete file work after a contradiction. */ async () => {
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();
-  await waitFor(/** The default read leaves at mount. */ () => expect(server.urls).toHaveLength(1));
+  await server.sent(1); // The default read leaves at mount.
+  expect(server.urls).toHaveLength(1);
   page.answerCatalog();
   await server.answer("/tree", Response.json(ADAPTER_TREE));
   await server.answer("/tree?view=original", Response.json(githubTree("original")));
   await server.answer("/file?view=original", new Response("print(42)\n"));
-  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
   expect(server.files()).toHaveLength(1);
 });
 
@@ -616,7 +623,8 @@ it("skips the default's file once the reader has picked the other view", /** A t
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();
-  await waitFor(/** The default read leaves at mount. */ () => expect(server.urls).toHaveLength(1));
+  await server.sent(1); // The default read leaves at mount.
+  expect(server.urls).toHaveLength(1);
   await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   await server.answer("/tree", Response.json(githubTree("original")));
   await act(/** Let the page react to the answer. */ async () => undefined);
@@ -624,7 +632,8 @@ it("skips the default's file once the reader has picked the other view", /** A t
   page.answerCatalog();
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));
   await server.answer("/file?view=adapter", new Response('print("adapter")\n'));
-  await waitFor(/** The chosen adapter renders. */ () => expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")'));
+  await appears(/** The chosen adapter renders. */ () => page.container.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
+  expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")');
   expect([server.trees().length, server.files().length]).toEqual([2, 1]);
 });
 
@@ -632,10 +641,11 @@ it("skips the default's file once the catalog says its view can't be browsed", /
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();
-  await waitFor(/** The default read leaves at mount. */ () => expect(server.urls).toHaveLength(1));
+  await server.sent(1); // The default read leaves at mount.
+  expect(server.urls).toHaveLength(1);
   page.answerCatalog({ originalUnavailable: NO_ORIGINAL, adapterUnavailable: NO_ADAPTER });
   await server.answer("/tree", Response.json(githubTree("original")));
-  expect(await screen.findByText(NO_ORIGINAL)).toHaveClass("text-muted");
+  expect(await appears(() => screen.queryByText(NO_ORIGINAL))).toHaveClass("text-muted");
   await act(/** Let the page react to the answer. */ async () => undefined);
   expect(server.urls).toHaveLength(1);
 });
@@ -644,13 +654,14 @@ it("reads a Refresh pressed before the catalog from the API, not from the defaul
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();
-  await waitFor(/** The default read leaves at mount. */ () => expect(server.urls).toHaveLength(1));
+  await server.sent(1); // The default read leaves at mount.
+  expect(server.urls).toHaveLength(1);
   await userEvent.click(screen.getByRole("button", { name: "Refresh upstream" }));
   await server.answer("/tree?view=default", Response.json(githubTree("original")));
   page.answerCatalog();
   await server.answer("refresh=true", Response.json(githubTree("original", "c".repeat(40))));
   await server.answer(`revision=${"c".repeat(40)}`, new Response("print(43)\n"));
-  expect(await screen.findByText("cccccccccccc", { exact: false })).toBeVisible();
+  expect(await appears(() => screen.queryByText("cccccccccccc", { exact: false }))).toBeVisible();
   expect([server.trees().length, server.files().length]).toEqual([2, 1]);
 });
 
@@ -658,16 +669,18 @@ it("reads a dropped default's view from the API when the reader opens it later",
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();
-  await waitFor(/** The default read leaves at mount. */ () => expect(server.urls).toHaveLength(1));
+  await server.sent(1); // The default read leaves at mount.
+  expect(server.urls).toHaveLength(1);
   page.answerCatalog();
   await server.answer("/tree?view=default", Response.json(ADAPTER_TREE));
   await server.answer("/tree?view=original", Response.json(githubTree("original")));
   await server.answer("/file?view=original", new Response("print(42)\n"));
-  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   await server.answer("/tree?view=adapter", Response.json({ ...ADAPTER_TREE, revision: "sha256:def" }));
   await server.answer("/file?view=adapter&revision=sha256%3Adef", new Response('print("adapter")\n'));
-  await waitFor(/** The adapter read from the API renders. */ () => expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")'));
+  await appears(/** The adapter read from the API renders. */ () => page.container.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
+  expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")');
   expect([server.trees().length, server.files().length]).toEqual([3, 2]);
 });
 
@@ -678,7 +691,7 @@ it("reads the adopted view's tree from the API once its cached copy is gone", /*
   await server.answer("/tree", Response.json(githubTree("original")));
   await server.answer("/file", new Response("print(42)\n"));
   page.answerCatalog();
-  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));
   await server.answer("/file?view=adapter", new Response('print("adapter")\n'));
@@ -699,11 +712,44 @@ it.each([
   await server.answer("/tree", Response.json(githubTree("original")));
   await server.answer("/file", new Response("print(42)\n"));
   page.answerCatalog(row);
-  expect(await screen.findByText(notice)).toHaveClass("text-muted");
-  await waitFor(/** The settled notice is the page's content. */ () => expect(loads()).toHaveLength(1));
+  expect(await appears(() => screen.queryByText(notice))).toHaveClass("text-muted");
+  await loadsSent(1); // The settled notice is the page's content.
+  expect(loads()).toHaveLength(1);
   expect(page.container.querySelector("code.harness-code")).toBeNull();
   expect(screen.queryByRole("link", { name: "Download harness source" })).not.toBeInTheDocument();
   expect(server.urls).toHaveLength(2);
+});
+
+it.each([
+  ["has a reason", "before that answer", { originalUnavailable: NO_ORIGINAL, adapterUnavailable: NO_ADAPTER }],
+  ["has a reason", "after that answer", { originalUnavailable: NO_ORIGINAL, adapterUnavailable: NO_ADAPTER }],
+  ["has a reason", "after the view opened", { originalUnavailable: NO_ORIGINAL, adapterUnavailable: NO_ADAPTER }],
+  ["is hosted outside GitHub", "before that answer", { upstreamUrl: EXTERNAL, adapterUnavailable: NO_ADAPTER }],
+  ["is hosted outside GitHub", "after that answer", { upstreamUrl: EXTERNAL, adapterUnavailable: NO_ADAPTER }],
+  ["is hosted outside GitHub", "after the view opened", { upstreamUrl: EXTERNAL, adapterUnavailable: NO_ADAPTER }],
+] as const)("reads the current tree when the live catalog opens a view it first said %s, with the default answered %s", /** The first catalog answer that rules the default out discards it for good. */ async (_case, early, row) => {
+  catalog.isPending = true;
+  const server = holdRequests();
+  const shown: string[] = [];
+  const observer = new MutationObserver(/** Record what the page showed at each change. */ () => shown.push(document.body.textContent ?? ""));
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  const page = openSource();
+  if (early === "before that answer") {
+    await server.answer("/tree?view=default", Response.json(githubTree("original")));
+    await server.answer("/file", new Response("print(41)\n"));
+  }
+  page.answerCatalog(row);
+  if (early === "after that answer") await server.answer("/tree?view=default", Response.json(githubTree("original")));
+  await act(/** Let the page react to the catalog. */ async () => undefined);
+  page.answerCatalog({ upstreamUrl: "javascript:alert(1)", originalUnavailable: null });
+  if (early === "after the view opened") await server.answer("/tree?view=default", Response.json(githubTree("original")));
+  await server.answer("/tree?view=original", Response.json(githubTree("original", "b".repeat(40))));
+  await server.answer(`revision=${"b".repeat(40)}`, new Response("print(42)\n"));
+  expect(await appears(() => screen.queryByText("bbbbbbbbbbbb", { exact: false }))).toBeVisible();
+  observer.disconnect();
+  for (const text of ["aaaaaaaaaaaa", "print(41)"]) expect(shown.some((body) => body.includes(text))).toBe(false);
+  expect(screen.getByRole("link", { name: "Download harness source" })).toHaveAttribute("href", expect.stringContaining("b".repeat(40)));
+  expect([server.trees().length, server.files().length]).toEqual([2, early === "before that answer" ? 2 : 1]);
 });
 
 it.each(["failed", "no row"] as const)("drops the default when the catalog answers %s, reading the page's own tree as before", /** Only a row for this harness confirms. */ async (answer) => {
@@ -715,7 +761,7 @@ it.each(["failed", "no row"] as const)("drops the default when the catalog answe
   page.answerCatalog({ answer });
   await server.answer("/tree?view=original", Response.json(githubTree("original", "b".repeat(40))));
   await server.answer(`revision=${"b".repeat(40)}`, new Response("print(42)\n"));
-  expect(await screen.findByText("bbbbbbbbbbbb", { exact: false })).toBeVisible();
+  expect(await appears(() => screen.queryByText("bbbbbbbbbbbb", { exact: false }))).toBeVisible();
   expect(document.body.textContent).not.toContain("print(41)");
   expect([server.trees().length, server.files().length]).toEqual([2, 2]);
 });
@@ -730,8 +776,9 @@ it("shows nothing from a default with no source here, and reads nothing more", /
   await act(/** Let the page react to the answer. */ async () => undefined);
   expect(screen.queryByText(reason)).not.toBeInTheDocument();
   page.answerCatalog({ upstreamUrl: EXTERNAL, originalUnavailable: reason, adapterUnavailable: NO_ADAPTER });
-  expect(await screen.findByText(/Use Upstream to browse/)).toHaveClass("text-muted");
-  await waitFor(/** The external notice is the page's content. */ () => expect(loads()).toHaveLength(1));
+  expect(await appears(() => screen.queryByText(/Use Upstream to browse/))).toHaveClass("text-muted");
+  await loadsSent(1); // The external notice is the page's content.
+  expect(loads()).toHaveLength(1);
   expect(screen.queryByText(reason)).not.toBeInTheDocument();
   expect(server.urls).toHaveLength(1);
 });
@@ -745,7 +792,7 @@ it.each([500, 422])("hides a default read that failed with %i and reads the cata
   page.answerCatalog();
   await server.answer("/tree?view=original", Response.json(githubTree("original")));
   await server.answer("/file?view=original", new Response("print(42)\n"));
-  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect([server.trees().length, server.files().length]).toEqual([2, 1]);
 });
@@ -759,7 +806,7 @@ it("reads the file again when the default's file read failed, and shows that ans
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   page.answerCatalog();
   await server.answer("/file", Response.json({ detail: "File is binary; download its archive" }, { status: 422 }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("File is binary");
+  expect(await appears(() => screen.queryByRole("alert"))).toHaveTextContent("File is binary");
   expect([server.trees().length, server.files().length]).toEqual([1, 2]);
 });
 
@@ -767,14 +814,16 @@ it("holds the picked view's tree until the default tree settles, then reads it",
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();
-  await waitFor(/** The default read leaves at mount. */ () => expect(server.urls).toHaveLength(1));
+  await server.sent(1); // The default read leaves at mount.
+  expect(server.urls).toHaveLength(1);
   page.answerCatalog();
   await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   expect(server.trees()).toHaveLength(1);
   await server.answer("/tree", Response.json(githubTree("original")));
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));
   await server.answer("/file?view=adapter", new Response('print("adapter")\n'));
-  await waitFor(/** The picked adapter renders. */ () => expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")'));
+  await appears(/** The picked adapter renders. */ () => page.container.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
+  expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")');
   expect([server.trees().length, server.files().length]).toEqual([2, 1]);
 });
 
@@ -783,16 +832,18 @@ it("starts the picked view's tree without waiting for the default's file, and it
   const server = holdRequests();
   const page = openSource();
   await server.answer("/tree", Response.json(githubTree("original")));
-  await waitFor(/** The default's file is on its way. */ () => expect(server.files()).toHaveLength(1));
+  await server.sent(2); // The default's file is on its way.
+  expect(server.files()).toHaveLength(1);
   await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   page.answerCatalog();
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));
-  expect(await screen.findByText("Installed Harbor source", { exact: false })).toBeVisible();
+  expect(await appears(() => screen.queryByText("Installed Harbor source", { exact: false }))).toBeVisible();
   await act(/** Let the page react to the tree. */ async () => undefined);
   expect(server.files()).toHaveLength(1);
   await server.answer("/file?view=original", new Response("print(42)\n"));
   await server.answer("/file?view=adapter", new Response('print("adapter")\n'));
-  await waitFor(/** The picked adapter renders. */ () => expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")'));
+  await appears(/** The picked adapter renders. */ () => page.container.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
+  expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")');
   expect(document.body.textContent).not.toContain("print(42)");
 });
 
@@ -813,7 +864,7 @@ it.each([
   }
   await server.answer("/tree?view=original", Response.json(githubTree("original", "b".repeat(40))));
   await server.answer("/file", new Response("print(42)\n"));
-  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
   expect(server.urls.some((url) => url.includes("view=default"))).toBe(false);
   expect([server.trees().length, server.files().length]).toEqual([1, 1]);
 });
@@ -824,7 +875,7 @@ it("reads no default for an explicit view the catalog can't browse", /** An unbr
   const page = openSource({ initialView: "adapter" });
   await act(/** Let the page mount its reads. */ async () => undefined);
   page.answerCatalog({ originalUnavailable: NO_ORIGINAL, adapterUnavailable: NO_ADAPTER });
-  expect(await screen.findByText(NO_ADAPTER)).toHaveClass("text-muted");
+  expect(await appears(() => screen.queryByText(NO_ADAPTER))).toHaveClass("text-muted");
   expect(server.urls).toEqual([]);
 });
 
@@ -840,7 +891,8 @@ it("cancels the default read when the page closes", /** Leaving aborts the early
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();
-  await waitFor(/** The default read leaves at mount. */ () => expect(server.held).toHaveLength(1));
+  await server.sent(1); // The default read leaves at mount.
+  expect(server.held).toHaveLength(1);
   page.unmount();
   expect(server.held[0]!.signal?.aborted).toBe(true);
 });
@@ -852,13 +904,13 @@ it("keeps Refresh, refetch and view switches on the page's own reads after adopt
   await server.answer("/tree", Response.json(githubTree("original")));
   await server.answer("/file", new Response("print(42)\n"));
   page.answerCatalog();
-  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));
   await server.answer("/file?view=adapter", new Response('print("adapter")\n'));
   await userEvent.click(screen.getByRole("button", { name: "Original source" }));
   await server.answer("/file?view=original", new Response("print(42)\n"));
-  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
   // Back on the original, its cached tree shows and its file is read again from the API, as before; the early file is not served twice.
   expect([server.trees().length, server.files().length]).toEqual([2, 3]);
   await userEvent.click(screen.getByRole("button", { name: "Refresh upstream" }));
@@ -878,7 +930,7 @@ it("keeps the adopted tree to its own reader", /** Another reader on the same cl
   await server.answer("/tree", Response.json(githubTree("original")));
   await server.answer("/file", new Response("print(42)\n"));
   first.answerCatalog();
-  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
   first.unmount();
   viewer.userId = "other";
   openSource({}, false, client);
@@ -903,7 +955,8 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     await server.answer("/tree", Response.json(ADAPTER_TREE));
     await server.answer("/file", new Response('print("adapter")\n'));
     page.answerCatalog({ originalUnavailable: NO_ORIGINAL });
-    await waitFor(/** The confirmed adapter source renders. */ () => expect(document.querySelector("code.harness-code")).toHaveTextContent('print("adapter")'));
+    await appears(/** The confirmed adapter source renders. */ () => document.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
+  expect(document.querySelector("code.harness-code")).toHaveTextContent('print("adapter")');
   },
   "catalog pending": async () => {
     catalog.isPending = true;

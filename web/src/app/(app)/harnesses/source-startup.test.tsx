@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useZeroReadStarting } from "@/lib/zero-connection";
 import { ZeroReadProvider } from "@/lib/zero-reads";
+import { appears } from "@/test/events";
 import { holdRequests } from "@/test/held-requests";
 import { HarnessSource } from "./source";
 
@@ -52,13 +53,15 @@ async function finishLoad(server: ReturnType<typeof holdRequests>, container: HT
   await server.answer("/file?view=adapter", new Response('print("adapter")\n'));
   expect(container.querySelector("code.harness-code")).toBeNull();
   await server.answer("/sync/token", Response.json({ token: "sync-jwt" }));
-  await waitFor(/** The catalog arrives through the replica and confirms the adapter. */ () => expect(container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")'));
+  await appears(/** The catalog arrives through the replica and confirms the adapter. */ () => container.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
+  expect(container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")');
 }
 
 it("reads a bare address's default while the provider starts its replica, and adopts it from the replica's catalog", /** A hard load with the real provider. */ async () => {
   const server = holdRequests();
   const { container } = openApp(<HarnessSource name="claude-code" />);
-  await waitFor(/** The default read and the token mint both leave at mount. */ () => expect(server.urls).toHaveLength(2));
+  await server.sent(2); // The default read and the token mint both leave at mount.
+  expect(server.urls).toHaveLength(2);
   expect(screen.getByText("starting")).toBeVisible();
   await finishLoad(server, container);
   expect(screen.getByText("started")).toBeVisible();
@@ -69,9 +72,11 @@ it("reads a bare address's default while the provider starts its replica, and ad
 it("reads the default for a bare page opened before the replica has started", /** A click during startup is eligible too. */ async () => {
   const server = holdRequests();
   const app = openApp(null);
-  await waitFor(/** The token mint leaves at mount. */ () => expect(server.urls).toHaveLength(1));
+  await server.sent(1); // The token mint leaves at mount.
+  expect(server.urls).toHaveLength(1);
   app.navigate(<HarnessSource name="claude-code" />);
-  await waitFor(/** The page's default read leaves before the replica starts. */ () => expect(server.trees()).toHaveLength(1));
+  await server.sent(2); // The page's default read leaves before the replica starts.
+  expect(server.trees()).toHaveLength(1);
   expect(server.trees()[0]).toMatch(/view=default$/);
   await finishLoad(server, app.container);
   expect([server.trees().length, server.files().length]).toEqual([1, 1]);
@@ -81,11 +86,12 @@ it("reads a bare page opened on a started replica as before, with no default rea
   const server = holdRequests();
   const app = openApp(null);
   await server.answer("/sync/token", Response.json({ token: "sync-jwt" }));
-  expect(await screen.findByText("started")).toBeVisible();
+  expect(await appears(() => screen.queryByText("started"))).toBeVisible();
   app.navigate(<HarnessSource name="claude-code" />);
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));
   await server.answer("/file?view=adapter", new Response('print("adapter")\n'));
-  await waitFor(/** The adapter source renders. */ () => expect(app.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")'));
+  await appears(/** The adapter source renders. */ () => app.container.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
+  expect(app.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")');
   expect(server.urls.some((url) => url.includes("view=default"))).toBe(false);
   expect([server.trees().length, server.files().length]).toEqual([1, 1]);
 });

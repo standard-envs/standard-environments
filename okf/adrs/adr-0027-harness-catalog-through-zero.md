@@ -100,8 +100,9 @@ old container is not a requested rollback.
    Refresh has ruled it out, the page also reads the selected file of that tree. It shows nothing from
    either until the catalog has a row for this harness that opens the same view as browsable; the page's
    first tree read then takes the early tree once, and its first file read the early file, instead of
-   asking again. A catalog that names another view, an unbrowsable one, no row or an error drops them, and
-   the page reads as above. `page_load` still waits for the catalog.
+   asking again. The first catalog answer decides for good: one that names another view, an unbrowsable
+   one, no row or an error drops them, a later live change never brings them back, and the page reads as
+   above. `page_load` still waits for the catalog.
 
 ## Alternatives considered
 
@@ -115,10 +116,11 @@ old container is not a requested rollback.
   that does not exist and leave the 14 adapter-less views on a warning 404.
 - **REST with a longer browser cache.** Still a REST read where a stored row and its event exist.
 - **Only the catalog sooner, for the default view.** Registering the catalog query before the replica
-  connects, within the default header budget, gained nothing measurable. Sending it in the connection
-  upgrade with a larger header budget delivered the catalog about 260 ms sooner in a local fixture, and is
-  not verified through the production ingress. It shortens the wait for the catalog; the early default
-  read overlaps the separate wait for the tree and file with it, so neither replaces the other.
+  connects, within the default header budget, improved complete content by a paired median of 25 ms cold
+  and -0.5 ms warm, missing the 100 ms target. Sending it in the connection upgrade with a larger header
+  budget delivered the catalog about 260 ms sooner in a local fixture, and is not verified through the
+  production ingress. It shortens the wait for the catalog; the early default read overlaps the separate
+  wait for the tree and file with it, so neither replaces the other.
 - **A catalog snapshot in the server render, so the page knows the view at once.** A second catalog read
   path that Zero would deliver again, and the browser replica cannot be seeded from it.
 
