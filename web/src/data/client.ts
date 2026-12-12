@@ -1932,8 +1932,8 @@ export async function savedTailnets(
   const url = API_BASE_URL + "/settings/tailnets";
   if (change) {
     const result = "remove" in change
-      ? await fetch(url + "/" + encodeURIComponent(change.remove), { method: "DELETE" })
-      : await fetch(change.id ? url + "/" + encodeURIComponent(change.id) : url, {
+      ? await fetch(`${API_BASE_URL}/settings/tailnets/${encodeURIComponent(change.remove)}`, { method: "DELETE" })
+      : await fetch(change.id ? `${API_BASE_URL}/settings/tailnets/${encodeURIComponent(change.id)}` : url, {
           method: change.id ? "PUT" : "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ label: change.label, secret: change.secret }),
