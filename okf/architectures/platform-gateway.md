@@ -58,6 +58,9 @@ sources:
   - resource: "services/api/migrations/versions/20261119_gateway_call_record_trace_fields.py"
   - resource: "services/api/migrations/versions/20261119_se_key_access_minted_at.py"
   - resource: "services/api/migrations/versions/20261211_gateway_call_records_live.py"
+  - resource: "services/api/migrations/versions/20261212_gateway_call_ttft.py"
+  - resource: "services/api/src/ge_api/db/tables/gateway_routes.py"
+  - resource: "services/api/src/ge_api/services/gateway_ttft.py"
   - resource: "services/api/src/ge_api/services/gateway_calls.py"
   - resource: "services/api/src/ge_api/routers/gateway_calls.py"
 verified:
@@ -1820,6 +1823,32 @@ transcoding) and a downloaded copy is read as JSON, not with `gzip.open`. The fi
 PR 1745's release on 2026-11-11. An earlier call is only in LiteLLM's `LiteLLM_SpendLogs`, which keeps
 usage and no bodies and stores `startTime` as UTC with no zone. On 2026-11-11 each of the 15 calls the
 spend log held since the release had a record.
+
+**Time to first token on the board (STA-121, ADR-0035).** The score drain's `_metric_values` asks
+`services/gateway_ttft.trial_ttft` for the family's jobs. It reads `job_gateway_routes` by `job_id`
+first, so a job with no gateway route reads no call record. For a routed job it reads the `key_kind =
+'job'` records with `status = 'success'` whose `job_id` is the job's and whose `model` is the route's
+`model` or its `deployment_alias`. `served_model` keeps LiteLLM's `model_group`, which is that
+`deployment_alias` for an own-key login's call and for a self-hosted endpoint's call. On 2026-12-11, 33
+of the 84 calls of the 3 routed benchmark jobs were stored under their route's `deployment_alias`, and
+2 failed and 5 client-disconnected job-key calls had a `first_token_at`. Judge-route calls and calls to
+any other model are left out. LiteLLM resolves a team's short model name to the routed model
+or its deployment alias before it supplies `model_group` to the record callback.
+
+PostgreSQL assigns a call to its named trial in the routed job, else to the one trial whose
+agent window holds its start, ends included. The window is `harbor_payload.agent_execution`
+or each agent-running step's window. In overlapping windows an unnamed call follows its session's
+unambiguous calls when they all belong to one active trial. Untimed calls can establish or
+contradict that ownership. The reader passes normalized windows and receives the exact p50 and
+p90 of each trial's nonnegative delays in milliseconds, one result per measured trial.
+
+The paired `(job_id, model)` lookup uses `ix_gateway_call_records_ttft` for successful job-key
+calls with a start time and either a first token at or after that start or a nonempty session.
+Migration `a512af7012c9` queues score refreshes for relevant INSERT and UPDATE statements. A
+backfill can change first-token time, trial or route scope, while an object creation timestamp
+edit leaves TTFT as it was. A duplicate finalize notice inserts no row and queues no refresh.
+The score projector's start pass queues retained, attributable samples whose trial metrics
+are absent, including samples collected before the upgrade.
 
 **Front door.** It forwards `x-claude-code-session-id`, `x-claude-code-agent-id`,
 `x-claude-code-parent-agent-id`, `session-id`, `thread-id`, `traceparent` and `baggage`, so the

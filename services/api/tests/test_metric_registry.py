@@ -390,6 +390,23 @@ def test_gateway_counts_need_a_single_trial_job_when_job_scoped():
     assert scoped == {"gateway_requests": (4.0, True)}
 
 
+def test_projected_ttft_rows_are_complete():
+    """The registry keeps SQL's p50 and p90 in their own complete metric rows."""
+    assert _values(ttft_ms=(300.0, 760.0)) == {
+        "ttft_p50_ms": (300.0, True),
+        "ttft_p90_ms": (760.0, True),
+    }
+
+
+def test_ttft_accepts_equal_percentiles_and_omits_unmeasured_trials():
+    """A single sample gives equal percentiles. An absent aggregate gives no rows."""
+    assert _values(ttft_ms=(554.0, 554.0)) == {
+        "ttft_p50_ms": (554.0, True),
+        "ttft_p90_ms": (554.0, True),
+    }
+    assert _values(ttft_ms=None) == {}
+
+
 def _recall_rewards(recall: float, findings: float) -> tuple[RewardInput, ...]:
     """The scored `recall` and `findings` reward dimensions of a code review."""
     return (

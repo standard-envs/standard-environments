@@ -11,6 +11,7 @@ from datetime import datetime
 from functools import cached_property
 from typing import Any, Literal, NamedTuple
 
+from ge_api.services.gateway_ttft import TTFT_PERCENTILES, Ttft
 from ge_api.services.trace_tool_metrics import (
     CODE_MODE_MCP,
     TOOL_CLASS_NAMES,
@@ -32,6 +33,7 @@ REWARD_PREFIX = "reward:"
 AGENT_FAILURE = "agent_failure"
 RETRIED_PREFIX = "retried:"
 RETRIED_ATTEMPTS = "retried_attempts"
+TTFT_METRIC_KEYS = tuple(f"ttft_p{p}_ms" for p in TTFT_PERCENTILES)
 #: The usage measures a board sums per round, and the retried spend stores per key.
 USAGE_KEYS = (
     "cost_usd",
@@ -77,6 +79,8 @@ class TrialMetricInput:
     rewards: Sequence[RewardInput] = ()
     #: The current `trial_metric_projections.document`; None when there is none.
     trace: Mapping[str, Any] | None = None
+    #: First-token p50 and p90 for the trial's successful calls to its routed model.
+    ttft_ms: Ttft | None = None
 
     @cached_property
     def tool_counts(self) -> Counter[str]:
@@ -226,6 +230,16 @@ def _gateway(field_name: str) -> Callable[[TrialMetricInput], Measured | None]:
             return None
         number = _number(usage.get(field_name))
         return None if number is None else Measured(number)
+
+    return extract
+
+
+def _ttft(index: int) -> Callable[[TrialMetricInput], Measured | None]:
+    """An extractor for one of the trial's projected first-token percentiles."""
+
+    def extract(source: TrialMetricInput) -> Measured | None:
+        """None for a trial with no streamed call to its model, which has no delay."""
+        return Measured(source.ttft_ms[index]) if source.ttft_ms is not None else None
 
     return extract
 
@@ -610,6 +624,24 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "Output tokens divided by agent time. Agent time includes tool runs, so this "
         "is the agent's output rate, not the model's raw generation speed.",
         _output_speed,
+    ),
+    *(
+        _row(
+            key,
+            f"Time to first token, p{quantile}",
+            "milliseconds",
+            "lower",
+            _EFFICIENCY,
+            f"The {quantile}th percentile, over the trial's successful streamed "
+            "gateway calls to its own model, of the time from a call's start to its "
+            "first token; only runs whose agent called the model through the gateway "
+            "record it.",
+            _ttft(index),
+            "median",
+        )
+        for index, (quantile, key) in enumerate(
+            zip(TTFT_PERCENTILES, TTFT_METRIC_KEYS, strict=True)
+        )
     ),
     _row(
         "setup_seconds",

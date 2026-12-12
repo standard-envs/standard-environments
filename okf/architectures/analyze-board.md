@@ -1015,6 +1015,18 @@ Each configuration also lists `trial_ids`, every trial the board counts for that
 group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
 Gap intervals and the smallest detectable gap use the paired t distribution.
+Since STA-121 (ADR-0035) the registry's `ttft_p50_ms` and `ttft_p90_ms` rows (Efficiency and cost,
+unit `milliseconds`, lower is better, median across tasks) hold each trial's median and 90th
+percentile first-token delay from `gateway_ttft`, as `platform-gateway.md` describes. Only a trial of a
+job with a gateway route and at least one placed streamed call to the route's model has them, so a
+run whose agent did not call its model through the gateway shows neither row. Each value is
+complete, as the board reads only complete values. PostgreSQL assigns timed calls using the
+trial and session rules, then returns both exact percentiles per trial. A qualifying insert or
+backfill update queues a refresh for the routed job in each affected family. The projector
+startup pass also marks previously projected trials with retained samples and missing TTFT. Text and
+upright chart labels use milliseconds below 1,000 ms and seconds from 1,000 ms. A score rebuild
+covering the trial after its call records are deleted, on the owner's request or at expiry, stores
+no TTFT for it. That hides both rows for the trial on every lane.
 A grader's reward dimension (`reward:<dimension>`, `metric_registry.REWARD_PREFIX`) is stored
 only when some run group has it on two or more tasks, or on every task the board covers. A key
 graded on a single case, such as each of APEX's `reward:ver_*` rubric items, compares no run
@@ -2455,7 +2467,8 @@ measure (recall can be weighted). The single-measure chip remains visible, All/L
 chooses the groups, bar hover gives task and trial counts, and (i) gives group coverage.
 No other picker offers a grader's reward dimensions, and the board stores no `judge:`
 criterion or Rubric row. Failure signals offers the failure rate and the registry's
-Reliability rows, Time and speed's By task offers the registry's timed Efficiency rows, Behaviour's
+Reliability rows, Time and speed's By task offers the registry's timed Efficiency rows (units `seconds`,
+`milliseconds` and `tokens_per_second`, `TIMED` in `board-cards.tsx`), Behaviour's
 cards offer its Behaviour rows, and Per round and Retries per round offer the round usage.
 The page's code names no grader criterion or benchmark. Apart from the three native reward
 dimensions above, the measures it names itself (reward, cost, time, pass@k and the like)
