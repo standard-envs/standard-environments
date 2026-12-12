@@ -96,6 +96,8 @@ def test_report_retains_all_executions_and_artifact_provenance(api, out):
     report = json.loads((out / "metrics.json").read_text())
     assert len(report["executions"]) == len(index["executions"])
     assert report["scope"] == "benchmark executions; excludes analyst usage"
+    assert report["invented_claim_schema"] == 1
+    assert report["producer"] == "run-analysis@0.24.0"
     assert all(len(e["sources"]) == 4 for e in report["executions"])
     assert all(e["sources"][-1]["path"].endswith("verifier/reward-details.json") for e in report["executions"])
 

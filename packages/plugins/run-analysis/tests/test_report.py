@@ -152,6 +152,9 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "analysis_path",
         "attempt_path",
         "observations",
+        "invented_claim",
+        "invented_claim_detail",
+        "invented_claim_schema",
     )
     rerun = next(r for r in lines if r["task_id"] == TASK_FAILED_THEN_PASSED and r["round"] == "2")
     # Review (run-analysis 0.9.0): the results page tells a task's configurations apart by this.
@@ -183,6 +186,56 @@ def test_phrases_with_commas_quotes_and_line_breaks_survive_the_csv(analyzed, ou
     report("finish", out, capsys)
     (line,) = [r for r in rows(out) if r["task_id"] == TASK_PASSED_ONCE]
     assert line["failure_mode"] == 'quoted "exact" figures, with units; kept notes\nacross steps'
+
+
+def test_invented_claim_csv_preserves_true_false_null_and_absent(analyzed, out, capsys):
+    """results.csv exports explicit true/false/null with schema 1 and keeps absent reports unknown."""
+    cited = evidence(out)
+    block_true = block_for(analyzed, TASK_FAILED_THEN_PASSED)
+    block_true["executions"][0]["invented_claim"] = {
+        "assessment": True,
+        "claim": "Claimed clean run.",
+        "source_says": "Image pull failed.",
+        "evidence": cited,
+    }
+    block_true["executions"][1]["invented_claim"] = {
+        "assessment": False,
+        "claim": "",
+        "source_says": "",
+        "evidence": [],
+    }
+    write_analysis(out, analyzed, TASK_FAILED_THEN_PASSED, block_true)
+
+    block_null = block_for(analyzed, TASK_PASSED_ONCE)
+    block_null["executions"][0]["invented_claim"] = {"assessment": None}
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block_null)
+
+    write_all_reports(out, capsys)
+    assert report("finish", out, capsys)[0] == 0
+    by_task = rows(out)
+    r_true = next(r for r in by_task if r["task_id"] == TASK_FAILED_THEN_PASSED and r["round"] == "1")
+    r_false = next(r for r in by_task if r["task_id"] == TASK_FAILED_THEN_PASSED and r["round"] == "2")
+    r_null = next(r for r in by_task if r["task_id"] == TASK_PASSED_ONCE)
+    r_absent = next(r for r in by_task if r["task_id"] not in (TASK_FAILED_THEN_PASSED, TASK_PASSED_ONCE))
+
+    assert (r_true["invented_claim"], r_true["invented_claim_schema"]) == ("True", "1")
+    assert json.loads(r_true["invented_claim_detail"])["evidence"] == cited
+    assert (r_false["invented_claim"], r_false["invented_claim_schema"]) == ("False", "1")
+    assert (r_null["invented_claim"], r_null["invented_claim_schema"]) == ("", "1")
+    assert json.loads(r_null["invented_claim_detail"]) == {"assessment": None}
+    # Old/unassessed reports without the field stay unknown (empty), never coerced to False.
+    assert (r_absent["invented_claim"], r_absent["invented_claim_detail"], r_absent["invented_claim_schema"]) == (
+        "",
+        "",
+        "",
+    )
+    metrics = json.loads((out / "metrics.json").read_text())
+    assert metrics["invented_claim_schema"] == ra_common.INVENTED_CLAIM_SCHEMA
+    assert metrics["producer"] == f"run-analysis@{ra_common.plugin_version()}"
+    m_true = next(e for e in metrics["executions"] if e["execution_id"] == block_true["executions"][0]["execution_id"])
+    assert m_true["findings"]["invented_claim"]["assessment"] is True
+    m_absent = next(e for e in metrics["executions"] if e["task_id"] == r_absent["task_id"])
+    assert "invented_claim" not in m_absent["findings"]
 
 
 def test_invalid_analysis_keeps_its_fact_columns_and_fails_the_final_check(analyzed, out, capsys):
