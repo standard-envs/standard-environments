@@ -10,6 +10,14 @@ USER 0:0
 COPY .nvmrc images/web/fetch_node.py images/web/node-releases.json /build/
 RUN python3 /build/fetch_node.py /build/.nvmrc /build/node-releases.json /opt/node
 
+# Bun is .bun-version's release from GitHub, refused unless its pinned SHA256 matches
+# (the web image's Node installer pattern): a Batch-lane role runs the repo's pre-push gate.
+FROM ${BASE} AS bun
+ARG TARGETARCH
+USER 0:0
+COPY .bun-version images/web/fetch_bun.py images/web/bun-releases.json /build/
+RUN python3 /build/fetch_bun.py /build/.bun-version /build/bun-releases.json /opt/bun
+
 FROM ${BASE}
 
 ARG GE_CONTENT_VERSION
@@ -32,8 +40,7 @@ RUN set -eux; \
     rm -f /opt/mcp.tar.gz; \
     git --version
 # On the Batch lane (`lane = "gcpbatch"`) a role runs in its own container on the VM's
-# dockerd, and the session works as a person does: `gh`, Postgres, Node and pnpm for the
-# repo's pre-push gate. Pins match the batch runner (Docker) and `web/package.json` (pnpm).
+# dockerd, with `gh`, Postgres, Node, pnpm and Bun for the repo's pre-push gate.
 ARG DOCKER_CLI_VERSION=29.7.2
 ARG DOCKER_CLI_SHA256=803d433f226db4776e1768fd319fc6c6e4935a456acf84fcc0080818b854bc8f
 ARG GH_VERSION=2.103.3
@@ -43,6 +50,7 @@ ARG GH_SHA256=4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
 ARG MISE_VERSION=2026.3.9
 ARG MISE_SHA256=941d8f0ddb25755b471b8245e847efcaf3d985d78ec24f2858a4316691a0b2bf
 COPY --from=node /opt/node /usr/local
+COPY --from=bun /opt/bun /usr/local
 # The verifier image's uv pin: the gate runs its suites through `uv run`.
 COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
 ENV COREPACK_HOME=/opt/corepack
@@ -80,7 +88,7 @@ RUN --mount=type=bind,source=pnpm-package.json,target=/opt/pnpm-package.json \
     uv python install --no-bin --no-cache "$python_version"; \
     chmod -R a+rX "$UV_PYTHON_INSTALL_DIR"; \
     UV_OFFLINE=1 uv python find --no-project --managed-python "$python_version"; \
-    node --version; pnpm --version; gh --version; docker --version; uv --version; mise --version; \
+    node --version; pnpm --version; bun --version; bunx --version; gh --version; docker --version; uv --version; mise --version; \
     ls /usr/lib/postgresql
 COPY images/plugin-run/start-test-postgres.sh /usr/local/bin/start-test-postgres
 # Every Claude Code plugin a plugin role pins (`[[roles.claude_plugins]]`), at its commit.

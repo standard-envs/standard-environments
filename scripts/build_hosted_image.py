@@ -248,16 +248,19 @@ def _plugin_pnpm_manifest() -> bytes:
 
 
 def _stage_plugin_run(context: Path) -> None:
-    """Stage the shared Node, pnpm and Python pins and the gate's Postgres starter."""
+    """Stage Node, Bun, pnpm and Python pins and the gate's Postgres starter."""
     _archive(context, *_PLUGIN_INPUTS)
     (context / "pnpm-package.json").write_bytes(_plugin_pnpm_manifest())
 
 
 _PLUGIN_INPUTS = (
     ".nvmrc",
+    ".bun-version",
     ".python-version",
     "images/web/fetch_node.py",
     "images/web/node-releases.json",
+    "images/web/fetch_bun.py",
+    "images/web/bun-releases.json",
     "images/plugin-run/start-test-postgres.sh",
 )
 

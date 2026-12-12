@@ -1,0 +1,70 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "agent9/sta-846-bun-provision"
+  at: "2026-12-12T07:09:50.864882Z"
+  kind: reread
+  status: pass
+  method: "Re-read alert-triage.md:185-200 and main-vm.md:550-575,630-650 after editing against final images/plugin-run/Dockerfile:1-102, images/web/fetch_bun.py:1-119, images/web/bun-releases.json:1-8, scripts/build_hosted_image.py:245-268, and scripts/deploy_decide.py:18-45; the rest of both notes was not re-read"
+  details: "STA-846: documented shared .bun-version pin, images/web/fetch_bun.py, images/web/bun-releases.json, plugin-run AS bun stage, _PLUGIN_INPUTS, DEPLOYABLE, and pinned-cli-fetch/1.0 User-Agent"
+- note: "okf/runbooks/main-vm.md"
+  by: "agent9/sta-846-bun-provision"
+  at: "2026-12-12T07:09:50.864882Z"
+  kind: reread
+  status: pass
+  method: "Re-read alert-triage.md:185-200 and main-vm.md:550-575,630-650 after editing against final images/plugin-run/Dockerfile:1-102, images/web/fetch_bun.py:1-119, images/web/bun-releases.json:1-8, scripts/build_hosted_image.py:245-268, and scripts/deploy_decide.py:18-45; the rest of both notes was not re-read"
+  details: "STA-846: documented shared .bun-version pin, images/web/fetch_bun.py, images/web/bun-releases.json, plugin-run AS bun stage, _PLUGIN_INPUTS, DEPLOYABLE, and pinned-cli-fetch/1.0 User-Agent"
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "agent9/sta-846-bun-provision"
+  at: "2026-12-12T07:09:53.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with grep -inE 'bun|plugin-run|fetch_bun'; none cover plugin-run Bun provisioning (aikido-2026-10-25.md:62 only notes vendor CLIs compiled with Bun 1.4.4). Note bodies were not re-read."
+  details: "STA-846: added test_plugin_run_build_provisions_pinned_bun to cli/tests/test_aikido_dependency_floors.py; existing Aikido floor and pnpm/Python assertions unchanged"
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "agent9/sta-846-bun-provision"
+  at: "2026-12-12T07:09:53.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with grep -inE 'bun|plugin-run|fetch_bun'; none cover plugin-run Bun provisioning (aikido-2026-10-25.md:62 only notes vendor CLIs compiled with Bun 1.4.4). Note bodies were not re-read."
+  details: "STA-846: added test_plugin_run_build_provisions_pinned_bun to cli/tests/test_aikido_dependency_floors.py; existing Aikido floor and pnpm/Python assertions unchanged"
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "agent9/sta-846-bun-provision"
+  at: "2026-12-12T07:09:53.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with grep -inE 'bun|plugin-run|fetch_bun'; none cover plugin-run Bun provisioning (aikido-2026-10-25.md:62 only notes vendor CLIs compiled with Bun 1.4.4). Note bodies were not re-read."
+  details: "STA-846: added test_plugin_run_build_provisions_pinned_bun to cli/tests/test_aikido_dependency_floors.py; existing Aikido floor and pnpm/Python assertions unchanged"
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "agent9/sta-846-bun-provision"
+  at: "2026-12-12T07:09:53.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with grep -inE 'bun|plugin-run|fetch_bun'; none cover plugin-run Bun provisioning (aikido-2026-10-25.md:62 only notes vendor CLIs compiled with Bun 1.4.4). Note bodies were not re-read."
+  details: "STA-846: added test_plugin_run_build_provisions_pinned_bun to cli/tests/test_aikido_dependency_floors.py; existing Aikido floor and pnpm/Python assertions unchanged"
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "agent9/sta-846-bun-provision"
+  at: "2026-12-12T07:09:53.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with grep -inE 'bun|plugin-run|fetch_bun'; none cover plugin-run Bun provisioning (aikido-2026-10-25.md:62 only notes vendor CLIs compiled with Bun 1.4.4). Note bodies were not re-read."
+  details: "STA-846: added test_plugin_run_build_provisions_pinned_bun to cli/tests/test_aikido_dependency_floors.py; existing Aikido floor and pnpm/Python assertions unchanged"
+- note: "okf/research/fastapi-ghsa-f56c-2026-12-05.md"
+  by: "agent9/sta-846-bun-provision"
+  at: "2026-12-12T07:09:53.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with grep -inE 'bun|plugin-run|fetch_bun'; none cover plugin-run Bun provisioning (aikido-2026-10-25.md:62 only notes vendor CLIs compiled with Bun 1.4.4). Note bodies were not re-read."
+  details: "STA-846: added test_plugin_run_build_provisions_pinned_bun to cli/tests/test_aikido_dependency_floors.py; existing Aikido floor and pnpm/Python assertions unchanged"
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "agent9/sta-846-bun-provision"
+  at: "2026-12-12T07:09:53.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with grep -inE 'bun|plugin-run|fetch_bun'; none cover plugin-run Bun provisioning (aikido-2026-10-25.md:62 only notes vendor CLIs compiled with Bun 1.4.4). Note bodies were not re-read."
+  details: "STA-846: added test_plugin_run_build_provisions_pinned_bun to cli/tests/test_aikido_dependency_floors.py; existing Aikido floor and pnpm/Python assertions unchanged"
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agent9/sta-846-bun-provision"
+  at: "2026-12-12T07:09:53.604712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with grep -inE 'bun|plugin-run|fetch_bun'; none cover plugin-run Bun provisioning (aikido-2026-10-25.md:62 only notes vendor CLIs compiled with Bun 1.4.4). Note bodies were not re-read."
+  details: "STA-846: added test_plugin_run_build_provisions_pinned_bun to cli/tests/test_aikido_dependency_floors.py; existing Aikido floor and pnpm/Python assertions unchanged"

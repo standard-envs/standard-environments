@@ -556,9 +556,13 @@ including the baked CLIs, runner contract and Python requirements. Pip verifies 
 artifact hashes exported from `uv.lock`. Build fetches Git history on Beast so it
 can check the recorded runner source is an ancestor and the contract matches.
 Plugin-run uses the control-plane digest from the same Build job. Its pnpm
-installer verifies the tarball against the SHA-512 pin in `web/package.json`, and
+installer verifies the tarball against the SHA-512 pin in `web/package.json`,
+`images/web/fetch_bun.py` installs `.bun-version` into `/usr/local/bin/{bun,bunx}`
+after verifying its SHA-256 against `images/web/bun-releases.json`, and
 `uv` pre-installs `.python-version` into `/opt/uv-python`.
-The plugin-run content key hashes that locator from the web manifest and `.python-version`.
+The plugin-run content key hashes that locator from the web manifest,
+`.python-version`, `.bun-version` (also in `scripts/deploy_decide.py` `DEPLOYABLE`),
+and the staged Node and Bun installer files.
 
 The Debian images resolve packages on their pinned amd64 bases and check the
 same plan before installing. An unresolved fingerprint builds under the release
@@ -635,7 +639,8 @@ reused until a CLI releases; nothing triggers a build, so a release is baked at 
 next image build ([ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)). Every
 artifact download sends the client name `pinned-cli-fetch/1.0` (`pinned_clis.USER_AGENT`),
 because `downloads.cursor.com` answers HTTP 403 to Python's default client name (measured
-2026-11-17). The verifier image's `install_judge_clis.py`, `images/web/fetch_node.py`, and
+2026-11-17). The verifier image's `install_judge_clis.py`, `images/web/fetch_node.py`,
+`images/web/fetch_bun.py`, and
 the generated `install_agy.py` (`packages/plugins/code-review/generator/generate.py`)
 send the same name, and `test_pinned_clis.py`, `test_build_hosted_image_script.py` and
 `test_generator.py` keep them equal. The

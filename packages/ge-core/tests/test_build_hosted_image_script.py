@@ -136,6 +136,62 @@ def test_plugin_run_stages_and_hashes_python_version_pin(
     assert (context / ".python-version").read_text().strip() == "3.99.1"
 
 
+def test_plugin_run_stages_and_hashes_bun_pin_and_assets(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Changing `.bun-version`, `bun-releases.json` or `fetch_bun.py` moves the key."""
+    mod = _load()
+    original = mod.REPO_ROOT
+    image = mod.IMAGES["plugin-run"]
+    bun_inputs = (
+        ".bun-version",
+        "images/web/fetch_bun.py",
+        "images/web/bun-releases.json",
+    )
+    for path in bun_inputs:
+        assert path in image.inputs, path
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for name in (*image.inputs, str(image.dockerfile.relative_to(original))):
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((original / name).read_bytes())
+    image = replace(image, dockerfile=repo / image.dockerfile.relative_to(original))
+    monkeypatch.setattr(mod, "REPO_ROOT", repo)
+
+    pin = "pnpm@10.32.1+sha512." + "a" * 128
+    manifest = {"packageManager": pin, "dependencies": {"react": "19.2.0"}}
+    _commit(repo, "web/package.json", json.dumps(manifest))
+    first = mod.content_version(image, {})
+    manifest["dependencies"]["react"] = "19.3.0"
+    _commit(repo, "web/package.json", json.dumps(manifest))
+    assert mod.content_version(image, {}) == first
+
+    _commit(repo, ".bun-version", "9.9.9\n")
+    second = mod.content_version(image, {})
+    assert second != first
+
+    _commit(repo, "images/web/bun-releases.json", json.dumps({"9.9.9": {}}) + "\n")
+    third = mod.content_version(image, {})
+    assert third not in (first, second)
+
+    _commit(
+        repo,
+        "images/web/fetch_bun.py",
+        (repo / "images/web/fetch_bun.py").read_text() + "\n",
+    )
+    fourth = mod.content_version(image, {})
+    assert fourth not in (first, second, third)
+
+    context = tmp_path / "context"
+    context.mkdir()
+    image.stage(context)
+    assert (context / ".bun-version").read_text().strip() == "9.9.9"
+    assert (context / "images/web/fetch_bun.py").is_file()
+    assert (context / "images/web/bun-releases.json").is_file()
+
+
 def test_a_dirty_checkout_is_refused_without_the_flag(monkeypatch) -> None:
     mod = _load()
 
@@ -880,6 +936,214 @@ def test_fetch_node_sends_the_pinned_client_name(tmp_path: Path, monkeypatch) ->
     assert isinstance(request, urllib.request.Request)
     assert request.get_header("User-agent") == pinned_clis.USER_AGENT
     assert (tmp_path / "out" / "bin" / "node").is_file()
+
+
+def _load_fetch_bun():
+    """Import images/web/fetch_bun.py, which is not on the package path."""
+    spec = importlib.util.spec_from_file_location(
+        "fetch_bun", WEB_IMAGE / "fetch_bun.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_bun_pin_names_the_release_with_every_linux_checksum() -> None:
+    """.bun-version sets the Bun release; bun-releases.json holds four Linux hashes."""
+    version = (REPO / ".bun-version").read_text().strip()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version), version
+    releases = json.loads((WEB_IMAGE / "bun-releases.json").read_text())
+    assert set(releases[version]) == {
+        "x64-baseline",
+        "aarch64",
+        "x64-musl-baseline",
+        "aarch64-musl",
+    }
+    for digest in releases[version].values():
+        assert len(digest) == 64 and int(digest, 16) >= 0
+
+
+def _bun_zip(
+    tmp_path: Path,
+    version: str,
+    arch: str = "x64-baseline",
+    *,
+    include_bin: bool = True,
+) -> Path:
+    """Build a release-shaped Bun zip holding `bun-linux-<arch>/bun`."""
+    import zipfile
+
+    dist = tmp_path / "dist" / f"bun-v{version}"
+    dist.mkdir(parents=True, exist_ok=True)
+    archive_path = dist / f"bun-linux-{arch}.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        if include_bin:
+            archive.writestr(f"bun-linux-{arch}/bun", "#!/bin/sh\necho bun-fixture\n")
+        else:
+            archive.writestr(f"bun-linux-{arch}/README.txt", "no binary here\n")
+    return archive_path
+
+
+def test_fetch_bun_installs_a_zip_whose_checksum_matches(tmp_path: Path) -> None:
+    """Install 0755 bin/bun and relative bin/bunx symlink on matching SHA-256."""
+    fetch = _load_fetch_bun()
+    archive = _bun_zip(tmp_path, "9.9.9", "x64-baseline")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    target = tmp_path / "out"
+    fetch.install(
+        "9.9.9", digest, "x64-baseline", target, dist=(tmp_path / "dist").as_uri()
+    )
+    bun = target / "bin" / "bun"
+    bunx = target / "bin" / "bunx"
+    assert bun.is_file()
+    assert (bun.stat().st_mode & 0o777) == 0o755
+    assert bunx.is_symlink() and os.readlink(bunx) == "bun"
+    assert not (tmp_path / "bun-linux-x64-baseline.zip").exists()
+
+
+def test_fetch_bun_refuses_a_zip_whose_checksum_differs(tmp_path: Path) -> None:
+    """A tampered or wrong Bun download never reaches the target directory."""
+    fetch = _load_fetch_bun()
+    _bun_zip(tmp_path, "9.9.9", "x64-baseline")
+    target = tmp_path / "out"
+    with pytest.raises(SystemExit, match="sha256"):
+        fetch.install(
+            "9.9.9",
+            "0" * 64,
+            "x64-baseline",
+            target,
+            dist=(tmp_path / "dist").as_uri(),
+        )
+    assert not target.exists()
+    assert not (tmp_path / "bun-linux-x64-baseline.zip").exists()
+
+
+def test_fetch_bun_refuses_zip_missing_binary_without_leaving_target(
+    tmp_path: Path,
+) -> None:
+    """A zip lacking `bun-linux-<arch>/bun` fails cleanly without partial output."""
+    fetch = _load_fetch_bun()
+    archive = _bun_zip(tmp_path, "9.9.9", "x64-baseline", include_bin=False)
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    target = tmp_path / "out"
+    with pytest.raises(SystemExit, match="missing"):
+        fetch.install(
+            "9.9.9", digest, "x64-baseline", target, dist=(tmp_path / "dist").as_uri()
+        )
+    assert not target.exists()
+    assert not (tmp_path / "bun-linux-x64-baseline.zip").exists()
+
+
+@pytest.mark.parametrize(
+    ("targetarch", "libc", "expected_arch", "expected_sha"),
+    [
+        ("amd64", None, "x64-baseline", "a" * 64),
+        ("arm64", None, "aarch64", "b" * 64),
+        ("amd64", "musl", "x64-musl-baseline", "c" * 64),
+        ("arm64", "musl", "aarch64-musl", "d" * 64),
+    ],
+)
+def test_fetch_bun_selects_arch_and_musl_from_env(
+    tmp_path: Path,
+    monkeypatch,
+    targetarch: str,
+    libc: str | None,
+    expected_arch: str,
+    expected_sha: str,
+) -> None:
+    """TARGETARCH and BUN_LIBC select the matching glibc or musl Linux release key."""
+    fetch = _load_fetch_bun()
+    (tmp_path / ".bun-version").write_text("9.9.9\n")
+    releases = {
+        "9.9.9": {
+            "x64-baseline": "a" * 64,
+            "aarch64": "b" * 64,
+            "x64-musl-baseline": "c" * 64,
+            "aarch64-musl": "d" * 64,
+        }
+    }
+    (tmp_path / "bun-releases.json").write_text(json.dumps(releases))
+    calls: list[tuple] = []
+
+    def record_install(*args: object, **kwargs: object) -> None:
+        """Record the arguments main passes to install."""
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr(fetch, "install", record_install)
+    monkeypatch.setenv("TARGETARCH", targetarch)
+    if libc is None:
+        monkeypatch.delenv("BUN_LIBC", raising=False)
+    else:
+        monkeypatch.setenv("BUN_LIBC", libc)
+    target = tmp_path / "out"
+    fetch.main(
+        [
+            str(tmp_path / ".bun-version"),
+            str(tmp_path / "bun-releases.json"),
+            str(target),
+        ]
+    )
+    assert calls == [(("9.9.9", expected_sha, expected_arch, target), {})]
+
+
+@pytest.mark.parametrize(
+    "contents", ["", "1.4\n", "1.4.5-canary.1\n", "1.4.5\n1.4.6\n"]
+)
+def test_fetch_bun_rejects_malformed_version_pin(tmp_path: Path, contents: str) -> None:
+    """Malformed `.bun-version` files fail loudly before any download."""
+    fetch = _load_fetch_bun()
+    pin = tmp_path / ".bun-version"
+    pin.write_text(contents)
+    releases = tmp_path / "bun-releases.json"
+    releases.write_text("{}\n")
+    with pytest.raises(SystemExit, match="invalid .bun-version"):
+        fetch.main([str(pin), str(releases), str(tmp_path / "out")])
+
+
+@pytest.mark.parametrize(
+    ("targetarch", "libc"),
+    [("s390x", "glibc"), ("amd64", "uclibc")],
+)
+def test_fetch_bun_rejects_unsupported_libc_or_arch(
+    tmp_path: Path, monkeypatch, targetarch: str, libc: str
+) -> None:
+    """Unsupported TARGETARCH or BUN_LIBC fails loudly before reading checksums."""
+    fetch = _load_fetch_bun()
+    pin = tmp_path / ".bun-version"
+    pin.write_text("9.9.9\n")
+    releases = tmp_path / "bun-releases.json"
+    releases.write_text("{}\n")
+    monkeypatch.setenv("TARGETARCH", targetarch)
+    monkeypatch.setenv("BUN_LIBC", libc)
+    with pytest.raises(SystemExit, match="unsupported Bun target"):
+        fetch.main([str(pin), str(releases), str(tmp_path / "out")])
+
+
+def test_fetch_bun_sends_the_pinned_client_name(tmp_path: Path, monkeypatch) -> None:
+    """GitHub release fetches send the pinned_clis client name, never Python-urllib."""
+    import urllib.request
+
+    from ge_core import pinned_clis
+
+    fetch = _load_fetch_bun()
+    archive = _bun_zip(tmp_path, "9.9.9", "x64-baseline")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    sent: list[object] = []
+
+    def urlopen(request: object) -> object:
+        """Record the request and stream the canned zip."""
+        sent.append(request)
+        return archive.open("rb")
+
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", urlopen)
+    fetch.install("9.9.9", digest, "x64-baseline", tmp_path / "out")
+
+    (request,) = sent
+    assert fetch.USER_AGENT == pinned_clis.USER_AGENT
+    assert isinstance(request, urllib.request.Request)
+    assert request.get_header("User-agent") == pinned_clis.USER_AGENT
+    assert (tmp_path / "out" / "bin" / "bun").is_file()
 
 
 def _local_store(

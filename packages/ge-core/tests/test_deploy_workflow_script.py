@@ -595,6 +595,12 @@ def test_every_file_a_released_image_archives_is_deployable() -> None:
     assert uncovered == []
 
 
+def test_bun_version_is_deployable() -> None:
+    """A `.bun-version`-only change must trigger Build and Deploy."""
+    mod = _load()
+    assert mod.deployable([".bun-version"]) == [".bun-version"]
+
+
 def _staged(path: str, staged: list[str]) -> bool:
     """Whether a repo path (an import may omit its extension) lies in a staged path."""
     return any(
