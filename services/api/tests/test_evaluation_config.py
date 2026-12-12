@@ -1665,7 +1665,7 @@ def _frozen(harness: str) -> dict:
 def _claude_run(
     own_env: dict[str, str], parameters: dict | None, frozen: dict | None = None
 ):
-    """`_named_run` with the agent's own env as `harbor_process._inject_channels`
+    """`_named_run` with the agent's own env as `supervisor._inject_channels`
     writes it beside the channel's, from `LocalRunner._credential_channels`."""
     trial = _self_hosted_trial(
         "claude-code",

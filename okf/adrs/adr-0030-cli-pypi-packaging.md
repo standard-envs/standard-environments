@@ -36,6 +36,9 @@ sources:
   - "packages/ge-cli-core/src/ge_cli_core/models/credential.py"
   - "packages/ge-cli-core/src/ge_cli_core/gateway_protocol.py"
   - "packages/ge-core/src/ge_core/harbor/langgraph_project.py"
+  - "packages/ge-cli-core/src/ge_cli_core/harbor/supervisor.py"
+  - "packages/ge-core/src/ge_core/harbor_process.py"
+  - "cli/src/ge_cli/_harbor.py"
   - ".github/workflows/pypi-publish.yml"
   - "images/batch-runner/build-backends/hatchling.txt"
 related:
@@ -52,6 +55,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-784"
   - "https://linear.app/standard-environments/issue/STA-785"
   - "https://linear.app/standard-environments/issue/STA-802"
+  - "https://linear.app/standard-environments/issue/STA-804"
   - "https://linear.app/standard-environments/issue/STA-789"
   - "https://linear.app/standard-environments/issue/STA-790"
 ---
@@ -200,6 +204,21 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     always fails its Harbor check. The fork prints upstream's version, so only the declared
     fork commit, which a checkout still checks, can tell them apart.
   - `se task init` without Harbor in its own Python environment says to install that release.
+- **`ge-cli-core`, gate supervisor (STA-804).** The credential-pipe supervisor moved to
+  `ge_cli_core.harbor.supervisor`, because `ge_core.harbor_process` imported PyYAML and
+  four `ge_core` modules (one lazily) that a standalone install lacks.
+  - The moved part parses the argv, injects the role channels, serves the config pipe link,
+    forwards signals, kills the process group and writes the exit receipt. It imports the
+    stdlib and `ge_cli_core` only.
+  - Its `main(platform)` takes the worker's hooks as a `Platform`. `ge_core.harbor_process`
+    passes its `_Worker`, which adds the YAML job files, the durable launch record and the
+    Harbor-checks tail. The worker still launches `python -m ge_core.harbor_process`, with the
+    same flags and files.
+  - With no platform the job is JSON in and out. Harbor picks its config parser by the file
+    suffix, so `se` names its link `.runtime-job.json`. `ge-cli-core` gains no dependency.
+  - Copying a trimmed supervisor into `ge-cli-core` was not chosen, because that would keep
+    two copies of the signal and kill loop. Exiting with a message when `ge-core` is absent
+    was not chosen either, because standalone `--judge` would still not work.
 - **Distribution preparation (STA-789).** Both packages declare Apache-2.0 using an SPDX
   expression, include the license, readme, and `hatch_build.py` in their source distributions,
   and omit tests and examples. Because Hatchling 1.33.0's `SdistBuilder` unconditionally
@@ -266,8 +285,7 @@ The STA-769 research plans these as later PRs. Each waits on a decision still op
 - `se trace` is listed on every install. Its commands load `_gateway_trace` only when run.
 - Every custom agent's source hash moved once more with STA-802, because `harbor/pin.py` is in
   every closure and gained `PinNotDeclared`. The closure's paths and its other files did not change.
-- Where `ge-core` is not installed, `se` cannot run a gate rung that carries judge credentials.
-  When a `--judge` selector or `--judge-env-file` gives the verifier channel anything,
-  `se task validate` and `se push --trust` launch `python -m ge_core.harbor_process`, which then
-  fails with `No module named ge_core`. It is left out of STA-802 and followed up in
-  [STA-804](https://linear.app/standard-environments/issue/STA-804).
+- A `--judge` selector or `--judge-env-file` on `se task validate` and `se push --trust` now
+  works without `ge-core`, as it did in a monorepo checkout. Those flags launch
+  `python -m ge_cli_core.harbor.supervisor` (STA-804). Before, they launched
+  `ge_core.harbor_process` and failed with `No module named ge_core`.

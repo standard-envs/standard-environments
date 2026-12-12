@@ -59,6 +59,7 @@ from ge_cli_core.credential_channel import (
     SERVICE_CHANNEL_PATH_ENV,
     RoleCredentialChannel,
 )
+from ge_cli_core.harbor.supervisor import hold_forwarded_signals
 from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_NAMES, api_judge_model_fill
 from ge_cli_core.models.model_providers import litellm_byok_provider_for_model
 from ge_cli_core.models.model_shapes import (
@@ -121,7 +122,6 @@ from ge_core.harbor.team_environment import (
     team_inner_harness,
 )
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
-from ge_core.harbor_process import hold_forwarded_signals
 from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
     abandon_launch_intent,
