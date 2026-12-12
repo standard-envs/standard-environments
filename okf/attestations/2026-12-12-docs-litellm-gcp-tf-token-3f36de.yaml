@@ -1,0 +1,7 @@
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/docs-litellm-gcp-tf-token"
+  at: "2026-12-12T13:42:12.318220Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1 (Deploy or update) against .github/workflows/deploy.yml's gateway job, which exports GOOGLE_OAUTH_ACCESS_TOKEN from gcloud auth print-access-token before its plan, drift and apply steps, and against the 2026-12-12 beast run where ADC (impersonated ge-dev-runtime) got a 403 on the tfstate bucket and the gcloud user token planned and applied; other sections were not re-read."
+  details: "Section 1 and infra/litellm/gcp/README.md now export GOOGLE_OAUTH_ACCESS_TOKEN from the gcloud login before init, plan and apply."

@@ -34,10 +34,15 @@ and budget inside LiteLLM.
 ```bash
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"
 export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
+GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"; export GOOGLE_OAUTH_ACCESS_TOKEN  # never print it
 cd infra/litellm/gcp
 terraform init -backend-config=bucket=<project>-tfstate
 terraform apply
 ```
+
+Terraform reads the token as Deploy's gateway job does (`deploy.yml`); without it,
+it uses the machine's application-default login, which can be an impersonated service
+account that cannot read the state bucket (`okf/runbooks/platform-gateway-cloud-run.md`, section 1).
 
 For the live cutover, first apply with
 `TF_VAR_legacy_public_management_enabled=true`, update the API and workers to
