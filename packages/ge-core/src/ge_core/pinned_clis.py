@@ -286,8 +286,8 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         or not all(isinstance(word, str) and word for word in command)
     ):
         raise ValueError(f"{cli}: run.command must be a list of words")
-    key = raw.get("api_key_env")
-    for field_name in ("api_key_env", "signin_env"):
+    key = raw.get("api_key_env") or raw.get("proxy_key_env")
+    for field_name in ("api_key_env", "proxy_key_env", "signin_env"):
         value = raw.get(field_name)
         if value is not None and re.fullmatch(r"[A-Z_][A-Z0-9_]*", str(value)) is None:
             raise ValueError(f"{cli}: run.{field_name} must be an environment name")
@@ -299,10 +299,6 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         if not glob or parts.is_absolute() or ".." in parts.parts:
             raise ValueError(f"{cli}: run.traces must stay inside HOME")
     agent = raw.get("harbor_agent")
-    if raw.get("proxy_only") and agent:
-        from ge_core.harbor.provider_support import gateway_channel_for
-
-        key = gateway_channel_for(str(agent)).api_key_env
     for field_name in ("harbor_source", "harbor_filename", "harbor_stream"):
         if (value := raw.get(field_name)) is not None and (
             not isinstance(value, str)
@@ -331,7 +327,7 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         argv=argv,
         effort=tuple(str(part) for part in raw.get("effort") or ()),
         api_key_env=None if key is None else str(key),
-        proxy_only=bool(raw.get("proxy_only")),
+        proxy_only=bool(raw.get("proxy_key_env")),
         signin_env=str(raw["signin_env"]) if raw.get("signin_env") else None,
         traces=traces,
         harbor_agent=None if agent is None else str(agent),
