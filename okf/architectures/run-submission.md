@@ -534,9 +534,15 @@ These persisted contracts are consumed by launch and retry paths.
 For an identical active user-funded (CheaperInference or DeepSeek, 460) submission, admission reconstructs
 the gateway intent from that retained route before any provider catalog request.
 The normal locked comparison still checks fanout, environment, credentials,
-budget, and gateway identity before returning the active job. A new job instead
-requires a fresh credential-scoped catalog whose model price was observed less
-than 24 hours ago and no more than five minutes in the future.
+budget, and gateway identity before returning the active job. A new job checks the selected login's model list. An API proxy uses its
+own saved listing. Missing or stale model rates never block a BYOK launch.
+A proxy can report a vendor's model name without proving its identity. Ingestion
+and configuration backfill therefore group these scores under `api-proxy`
+with a model name beginning `proxy-agent/`, `proxy-judge/` or
+`proxy-agent+judge/`. Regrades take the agent's credential kind from the
+source job and the judge's from the grading job. A credential recorded on
+both the job and its gateway route counts once for the same role. Distinct
+credential IDs stay distinct. Vendor rounds stay separate.
 
 The public OpenRouter list a launch or an agent retry checks a native model against is its
 stored row, read once per request before the first write, and fetched again only when it
@@ -3807,7 +3813,7 @@ CheaperInference credential UUID. The browser preserves the funding route,
 funding routes, credentials, providers, or canonical models within one physical
 job.
 
-BYOK admission requires a fresh credential-scoped catalog price and retained
+BYOK admission requires a model available to the selected credential and retained
 LiteLLM proof for every selected harness. It persists the canonical model and the
 name of the login's gateway entry (shared by that login's jobs on the model, see the
 own-key paragraph above) but never the upstream key. Input, output, available cache prices and the per-request fee are frozen with
@@ -3816,17 +3822,8 @@ Immediately before launch the worker makes sure the login's entry holds the admi
 key and price (`ensure_login_model`) and mints the virtual key. Harbor sees neither the
 provider key nor a provider-specific environment variable, and the job names the
 canonical model throughout, so ingest replaces no alias.
-If a queued job reaches activation after its retained price timestamp expires,
-the worker refuses it before resolving the provider key or registering the route.
-An unminted pre-deploy route with an unknown request fee is also refused before
-minting unless an eligible held pledge is safely repriced; its error asks for a
-resubmission. A zero fee records an admitted fee-free quote, distinct from the
-unknown `NULL` on a pre-deploy route. A matching standalone resubmission can
-save a fresh, matching quote on an unminted route; an already-minted route
-reuses its stored quote instead of comparing its old fee to today's price.
-The replay conditionally writes the existing job row before changing its route;
-the worker's existing job-row lock orders this against launch, and it rereads
-the unknown fee before writing the refusal.
+Queued jobs retain their route when the quote expires or a fee is unknown.
+The worker verifies the original credential reference before minting a key.
 
 The server switch `GE_CHEAPERINFERENCE_BYOK_ENABLED` defaults false. Disabled
 servers omit the BYOK route and refuse new credential custody, admission, and
@@ -3841,8 +3838,7 @@ the target (`litellm_byok_provider_for_model`), requires the credential to be
 that row's provider, lists the row's catalog on the credential, and freezes the
 listed model's price. DeepSeek's `/models` carries no prices, so its catalog
 prices a listed model from the row's `static_prices` (peak USD per million,
-2026-09-22); a model the row does not price is refused with
-"DeepSeek model requires a fresh credential-scoped price". A DeepSeek route
+2026-09-22). Models without a matching rate remain available. A DeepSeek route
 records `upstream_model = deepseek/<model>`, the row's per-token prices and
 `catalog_endpoint = https://api.deepseek.com/models`. Refusal messages and the
 retry refusal name the route's own provider.
@@ -3864,24 +3860,9 @@ For a held own-key campaign job, submission stores estimate inputs in
 trial count. A join replay returns its existing group, including a legacy pledge
 without that field, without comparing child job configs. Only a quote fresh
 at submission and expired by campaign fire is eligible, while the route remains
-unminted and unreleased. Before minting, the worker refreshes on the original
-account, adds the token bound plus one fresh request fee per stored trial, and checks the estimate
-and account ceiling; model calls inside a trial sit outside that bound. Accepted prices, that fee and the
-revised `estimated_usd` are stored together. Initial group submissions,
-comparisons, operator group retries and held-pledge launches all use
-`math.fsum` for account-ceiling estimates. Operator retries total each
-submitter's estimates separately. Reordering estimates preserves the ceiling
-decision. Each job in a multi-task pledge keeps its admitted estimate as the
-upper bound. A rebuilt own-key estimate equal at one hundred-millionth of a dollar
-keeps that admitted number, so a fee-free resubmit does not 409.
-A finite estimate the decimal context cannot quantize compares as itself, so
-that replay does not 500.
-An ordinary submission compares its estimate exactly, except that an estimate difference does not block the replay when both sides already have a model route. A legacy pledge can refresh
-when every price component is no higher than stored, and a fresh request fee
-refuses it because the stored route has none, with its existing estimate
-as the upper bound for the same account-ceiling check. Other price, ceiling or
-original-key refusals return the task to the board. See
-[platform gateway](platform-gateway.md) for the detailed checks.
+unminted and unreleased. The worker can update a matching route's prices and
+estimate together. If the refresh fails, launch keeps the original estimate.
+See [platform gateway](platform-gateway.md) for the detailed checks.
 
 **Judges on a saved key (2026-11-09).** Any saved API key judges with no CLI, through the
 gateway. The picker's API-key rows send `REWARDKIT_JUDGE=openai/byok/<provider>/<model>` and
@@ -3889,7 +3870,7 @@ the row's credential as the JUDGE binding; a picked key on OpenRouter or Cheaper
 that route too, and CheaperInference with no key keeps the owner's platform route. `POST
 /jobs` refuses such a judge when own-key routing is off, with no key, or with another provider's
 key; a regrade refuses it when no gateway is configured. The worker freezes and activates its
-route at launch, so a model the key cannot list or price fails the launch before the agent
+route at launch, so a model the key cannot list fails the launch before the agent
 runs, as "gateway route unusable". A group copies its first job's selectors into `run_group_env`,
 so that table and `job_env` hold the same CHECK. See Own-key judges in [platform gateway](platform-gateway.md).
 
@@ -3926,7 +3907,7 @@ own-key OpenRouter launch answered 500; none had ever launched. A gateway-only k
 DeepSeek) is judged by its own row whatever the target, so another provider's model is
 refused with "this <key provider> key cannot be combined with the <model provider> model
 <model>", and an unprefixed one as "<provider> model route is invalid", on every lane. Anthropic and OpenAI list no prices, so a listed model takes
-OpenRouter's price for the same model; one with no unique match is refused as unpriced.
+OpenRouter's price for the same model when the match is unique.
 A key whose own listing fails is refused as "<provider> could not list models for this key
 (<reason>)", before any price check, on every lane (live check 2026-10-22: an Anthropic key
 not scoped to a workspace answers HTTP 400 and reads `provider_unavailable`).

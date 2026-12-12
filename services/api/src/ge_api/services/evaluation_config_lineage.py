@@ -11,11 +11,43 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
-from ge_api.db.tables import EndpointModel, JobGatewayRoute, JobSubmission, Trial
+from ge_api.db.tables import (
+    EndpointModel,
+    JobCredential,
+    JobGatewayRoute,
+    JobSubmission,
+    Trial,
+    UserCredential,
+)
 from ge_cli_core.models.model_shapes import self_hosted_canonical_model
 from ge_core.harbor.compaction import compaction_values
+from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.sampling import SAMPLING_FIELDS
+
+# Proxy agents bind the credential to their gateway route. Judges and direct
+# agents bind it to the job. Use the same evidence on ingestion and backfill.
+EVALUATION_CREDENTIALS = sa.union(
+    sa.select(
+        JobCredential.job_id,
+        JobCredential.role,
+        JobCredential.credential_id,
+        UserCredential.kind,
+        UserCredential.provider,
+    )
+    .join(UserCredential, UserCredential.credential_id == JobCredential.credential_id)
+    .where(JobCredential.role.in_((CredentialRole.AGENT, CredentialRole.JUDGE))),
+    sa.select(
+        JobGatewayRoute.job_id,
+        sa.literal(CredentialRole.AGENT, type_=JobCredential.role.type).label("role"),
+        JobGatewayRoute.credential_id,
+        UserCredential.kind,
+        UserCredential.provider,
+    )
+    .join(UserCredential, UserCredential.credential_id == JobGatewayRoute.credential_id)
+    .where(UserCredential.kind == CredentialKind.API_PROXY),
+).subquery("evaluation_credentials")
+
 
 #: What a route froze for its model: the context window, the token count its agents
 #: were told to compact at, each set sampling field and the round's load settings.

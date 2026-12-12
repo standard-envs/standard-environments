@@ -303,12 +303,18 @@ def test_agent_env_carries_the_cache_models_flag_for_a_write_priced_target(
     assert PROMPT_CACHE_MODELS_ENV not in runner._child_env(spec)
 
 
+@pytest.mark.parametrize("priced", [True, False])
 def test_agent_env_has_no_cache_flag_when_no_target_needs_markers(
     tmp_path: Path,
+    priced: bool,
 ) -> None:
     """A route whose prices need no markers leaves the agent env unchanged."""
     observed = datetime.now(UTC)
     route = _cache_route(observed, (("openai/gpt-4.1", None),))
+    if not priced:
+        from dataclasses import replace
+
+        route = replace(route, targets=(replace(route.targets[0], price=None),))
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     spec = _cache_spec(route)
 

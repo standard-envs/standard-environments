@@ -2909,6 +2909,7 @@ export function useVault(
         await api.updateCredential(credentialId, patch);
         await invalidatePrivateMetadata();
       },
+      "credentials.tailnets": (change) => api.savedTailnets(change),
       // Re-read the list and the stored answers: the server drops an answer whose secret
       // changed mid-check, and a rotated sign-in's health follows its new token.
       "credentials.checkUsage": async () => {

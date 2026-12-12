@@ -127,3 +127,57 @@ def test_only_deepseek_entries_drop_the_response_format() -> None:
         (CredentialProvider.CHEAPERINFERENCE, "cheaperinference/gpt-4.1-nano"),
     ):
         assert _drop_params(_route(provider, model)) is None
+
+
+@pytest.mark.parametrize("connection_bound", [True, False])
+async def test_clearing_a_rate_invalidates_the_held_alias_before_delete(
+    monkeypatch, connection_bound
+):
+    """A failed gateway rewrite cannot leave a committed record of the deleted alias."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from pydantic import SecretStr
+    from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+    from ge_api.services import gateway_login_models as entries
+
+    route = _route(CredentialProvider.OPENAI, "openai/gpt-5")
+    route.credential_id = uuid4()
+    route.credential_secret_ref = "ref"
+    route.deployment_alias = "login"
+    route.upstream_model = route.model
+    wanted = entries._wanted(route, api_base="https://api.test", secret_ref="ref")
+    row = SimpleNamespace(**wanted, removed_at=None)
+    row.input_cost_per_token = 0.1
+    row.output_cost_per_token = 0.2
+    session = AsyncMock()
+    session.get.return_value = row
+    lifecycle = AsyncMock()
+    lifecycle.register_login_model.side_effect = RuntimeError("gateway failure")
+    independent = MagicMock()
+    engine = create_async_engine("postgresql+asyncpg://")
+    session.bind = engine.connect() if connection_bound else engine
+    monkeypatch.setattr(AsyncEngine, "begin", lambda self: independent)
+    client = independent.__aenter__.return_value
+    order = []
+
+    async def invalidate(statement):
+        """Check the committed invalidation affects only the retiring entry."""
+        assert "removed_at" in str(statement)
+        assert "login" in statement.compile().params.values()
+        order.append("invalidate")
+
+    client.execute.side_effect = invalidate
+    lifecycle.forget_login_model.side_effect = lambda alias: order.append("delete")
+    with pytest.raises(RuntimeError, match="gateway failure"):
+        await entries.ensure_login_model(
+            session,
+            lifecycle,
+            route=route,
+            api_base="https://api.test",
+            api_key=SecretStr("key"),
+        )
+    assert order == ["invalidate", "delete"]
+    independent.__aexit__.assert_awaited_once_with(None, None, None)
+    session.commit.assert_not_awaited()

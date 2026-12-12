@@ -18,7 +18,10 @@ from sqlalchemy.orm import Session
 from test_plugin_run_activities import FakeGateway, _route_row
 
 from ge_api.db.tables import UserCredential
+from ge_api.services.api_proxy import SystemResolver
+from ge_api.services.credentials import CredentialForbidden
 from ge_api.services.gateway_cleanup import DISCARD_KEY
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.gateway_cleanup import (
     VAULT,
     CleanupRequest,
@@ -256,7 +259,11 @@ async def test_a_route_moved_to_a_new_gateway_gives_up_its_old_key(
 ) -> None:
     """The commit that records the new key hands the old one over."""
     credential = UserCredential(
-        credential_id=uuid4(), user_id="owner", secret_ref="file:login"
+        credential_id=uuid4(),
+        user_id="owner",
+        secret_ref="file:login",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
     )
     route = _route_row(uuid4(), credential, GATEWAY)
     if moved:
@@ -274,3 +281,45 @@ async def test_a_route_moved_to_a_new_gateway_gives_up_its_old_key(
 
     given_up = session.sync_session.info.get(DISCARD_KEY, [])
     assert given_up == (["file:before"] if moved else [])
+
+
+async def test_proxy_gateway_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gateway registers the vault key. The runtime receives a one-model key."""
+    gateway = FakeGateway()
+    credential = UserCredential(
+        credential_id=uuid4(),
+        user_id="owner",
+        secret_ref="file:proxy",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_PROXY,
+        proxy_url="https://proxy.example/cli",
+        proxy_models=["gpt-6-luna"],
+    )
+    route = _route_row(uuid4(), credential, gateway)
+    route.catalog_endpoint = "https://proxy.example/cli/v1/models"
+    route.input_cost_per_token = route.output_cost_per_token = None
+    session = AsyncMock(spec=AsyncSession)
+    session.get.side_effect = [credential, None]
+    session.scalar.return_value = credential
+    monkeypatch.setattr(SystemResolver, "resolve", AsyncMock(return_value=("1.1.1.1",)))
+    store = AsyncMock()
+    store.get.return_value = "vault-key"
+    monkeypatch.setattr(
+        "ge_core.config.get_settings",
+        lambda: SimpleNamespace(meter=SimpleNamespace(gateway_hook_token="test-token")),
+    )
+    deps: Any = SimpleNamespace(
+        gateway=gateway, byok_enabled=True, store=store, catalogs=None
+    )
+    runtime = await plugin_runs.activate_gateway(deps, session, route, payer="owner")
+    assert gateway.registered[0].api_key.get_secret_value() == "vault-key"
+    assert gateway.registered[0].api_base.startswith("http://127.0.0.1:4000/ge-cli/")
+    assert gateway.registered[0].api_base.endswith("/v1")
+    assert gateway.prepared[0].model == "gpt-6-luna"
+    assert gateway.prepared[0].deployment_alias == route.deployment_alias
+    assert runtime.key == "sk-run-key"
+    assert runtime.base_url == "https://gateway.example"
+    session.get.side_effect = [credential]
+    with pytest.raises(CredentialForbidden):
+        await plugin_runs.activate_gateway(deps, session, route, payer="different-user")
+    store.get.assert_awaited_once_with("file:proxy")

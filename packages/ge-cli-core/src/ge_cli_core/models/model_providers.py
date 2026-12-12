@@ -62,6 +62,7 @@ class _CatalogModelEfforts(Protocol):
 
 __all__ = [
     "MODEL_PROVIDERS",
+    "PROXY_PROVIDERS",
     "CODEX_MODEL_EFFORTS",
     "AccessMode",
     "CatalogSource",
@@ -85,6 +86,16 @@ __all__ = [
 #: Canonical order for controls; the frozenset below is the admission vocabulary.
 CODEX_EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max", "ultra")
 CODEX_MODEL_EFFORTS = frozenset(CODEX_EFFORT_ORDER)
+
+
+# Provider, catalog row and model families returned by a shared CLI proxy.
+PROXY_PROVIDERS = {
+    CredentialProvider.OPENAI: ("openai", ("gpt-", "o1", "o3", "o4", "codex-")),
+    CredentialProvider.ANTHROPIC: ("anthropic", ("claude-",)),
+    CredentialProvider.ANTIGRAVITY: ("agy", ("gemini-",)),
+    CredentialProvider.XAI: ("grok", ("grok-",)),
+    CredentialProvider.DEEPSEEK: ("deepseek", ("deepseek-",)),
+}
 
 
 class AccessMode(StrEnum):
@@ -413,6 +424,16 @@ class ModelProvider:
         if not _is_own_key_row(self):
             return None
         return f"{OWN_KEY_JUDGE_WRAPPER}/{self.harbor_model_prefix}"
+
+    def judge_kinds(self, *, own_key: bool) -> tuple[CredentialKind, ...]:
+        """A proxy judge requires a provider-supported scoped gateway route."""
+        if (
+            own_key
+            and self.own_key_judge_prefix
+            and self.credential_provider in PROXY_PROVIDERS
+        ):
+            return (*self.credential_kinds, CredentialKind.API_PROXY)
+        return tuple(self.credential_kinds)
 
     def admits_model(self, value: str) -> bool:
         if self.admits is not None:
@@ -879,6 +900,9 @@ def serves_judge(
     """Whether a row serving the judge surface, or with `task_default` (the job
     names no judge selector) the task-judge surface, takes this credential kind."""
     rows = providers if providers is not None else MODEL_PROVIDERS.values()
+    if kind is CredentialKind.API_PROXY and provider in PROXY_PROVIDERS:
+        row = litellm_byok_provider(provider, rows)
+        return bool(row and kind in row.judge_kinds(own_key=True))
     surfaces = {ModelSurface.JUDGE}
     if task_default:
         surfaces.add(ModelSurface.TASK_JUDGE)

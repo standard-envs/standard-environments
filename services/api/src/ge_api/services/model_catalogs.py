@@ -15,6 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import UserCliModels, UserCredential
+from ge_api.services.api_proxy import proxy_catalog
 from ge_api.services.credentials import (
     credential_health,
     list_credentials,
@@ -33,6 +34,7 @@ from ge_api.services.user_cli_models import (
     request_covers,
     unusable_sign_ins,
 )
+from ge_cli_core.models.credential import CredentialKind
 from ge_cli_core.models.model_providers import (
     AccessMode,
     CatalogSource,
@@ -628,6 +630,11 @@ async def credential_models_catalog(
 ) -> ModelCatalog:
     """One credential's own priced account catalog (424), read from its group's stored
     list where its source has one, independent of the roster's `choices` embedding."""
+    if (
+        credential.kind is CredentialKind.API_PROXY
+        and credential_health(credential) in RUNNABLE_HEALTH
+    ):
+        return proxy_catalog(credential)
     provider = provider_for_credential(service, credential)
     # An unusable credential is refused before its key goes anywhere.
     reason = (

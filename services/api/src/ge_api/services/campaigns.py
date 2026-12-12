@@ -274,6 +274,7 @@ async def _refuse_unsupported(
     )
     if credential.provider is CredentialProvider.SELF_HOSTED or credential.kind not in (
         CredentialKind.API_KEY,
+        CredentialKind.API_PROXY,
         CredentialKind.OAUTH_SUBSCRIPTION,
     ):
         raise CampaignRefused("a campaign runs on an API key or a sign-in")

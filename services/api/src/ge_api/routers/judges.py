@@ -24,6 +24,7 @@ from ge_api.deps import (
     ModelCatalogs,
     reprobe_after_response,
 )
+from ge_api.services.api_proxy import gateway_provider, proxy_catalog
 from ge_api.services.credentials import credential_health, list_credentials
 from ge_api.services.endpoints import endpoint_catalog
 from ge_api.services.model_catalogs import (
@@ -34,6 +35,7 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import stored_gateway_models
+from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.models.model_providers import (
     AccessMode,
     CatalogSource,
@@ -99,7 +101,7 @@ def _holds_runnable_key(
     """Whether the caller has a usable API key of this row's provider of their own."""
     return any(
         credential.provider is provider.credential_provider
-        and credential.kind is CredentialKind.API_KEY
+        and credential.kind in GATEWAY_KINDS
         and credential_health(credential) in RUNNABLE_HEALTH
         for credential in credentials
     )
@@ -246,6 +248,12 @@ async def judge_model_catalogs(
     if selected is not None and credential_health(selected) in RUNNABLE_HEALTH:
         for provider in catalogs.providers_for(ModelSurface.JUDGE):
             # A platform row with the caller's own key picked lists that key's models.
+            if (
+                selected.kind is CredentialKind.API_PROXY
+                and gateway_provider(selected) is provider
+            ):
+                served[provider.id] = proxy_catalog(selected)
+                continue
             if provider.credential_provider is selected.provider and (
                 (
                     selected.kind in provider.catalog_credential_kinds
@@ -297,7 +305,7 @@ async def judge_model_catalogs(
                     if own_key_routing and provider.serves(ModelSurface.JUDGE)
                     else None
                 ),
-                credential_kinds=list(provider.credential_kinds),
+                credential_kinds=list(provider.judge_kinds(own_key=own_key_routing)),
                 effort_selector=provider.judge_effort_env,
                 effort_values=sorted(provider.judge_unlisted_levels),
                 default_effort=(

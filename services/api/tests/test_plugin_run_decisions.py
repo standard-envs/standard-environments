@@ -320,7 +320,7 @@ def test_an_own_key_pick_uses_the_catalogs_name_and_keeps_another(monkeypatch) -
     assert picked_model("model", "picked", sign_in) == plugin_runs.PickedModel(
         "model", "picked", "picked"
     )
-    monkeypatch.setattr(plugin_runs, "litellm_byok_provider", lambda name: None)
+    monkeypatch.setattr(plugin_runs, "gateway_provider", lambda credential: None)
     assert picked_model("model", None, api_key) == plugin_runs.PickedModel(
         "model", "model", None
     )
@@ -329,7 +329,7 @@ def test_an_own_key_pick_uses_the_catalogs_name_and_keeps_another(monkeypatch) -
     )
 
     own_key = SimpleNamespace(harbor_model_prefix="bridge")
-    monkeypatch.setattr(plugin_runs, "litellm_byok_provider", lambda name: own_key)
+    monkeypatch.setattr(plugin_runs, "gateway_provider", lambda credential: own_key)
     monkeypatch.setattr(
         plugin_runs, "own_key_model", lambda row, name: f"bridge/{name}-v2"
     )
@@ -765,3 +765,16 @@ async def test_every_role_gets_an_own_pick_row_even_when_unset() -> None:
         ("lead", "claude", "m", "credential", {"reasoning_effort": "high"}, "m-v2"),
         ("judge", None, None, None, {}, None),
     ]
+
+
+async def test_external_pick_refuses_a_proxy_before_saving(monkeypatch) -> None:
+    """An external runner has no scoped gateway key for a proxy."""
+    credential = SimpleNamespace(kind=CredentialKind.API_PROXY, provider="anthropic")
+    monkeypatch.setattr(
+        plugin_runs, "read_credential", AsyncMock(return_value=credential)
+    )
+    monkeypatch.setattr(plugin_runs, "published_skill_files", lambda found: ())
+    with pytest.raises(PluginRunRefused, match="run-scoped"):
+        await plugin_runs._checked_picks(
+            AsyncMock(), ADMIN, _plugin(external=True), _pick(agent="claude-code"), None
+        )

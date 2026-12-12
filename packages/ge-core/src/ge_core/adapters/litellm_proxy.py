@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import hmac
 import json
 import logging
 import re
@@ -166,15 +168,30 @@ class ModelRegistration(BaseModel):
         }
 
 
+def proxy_egress_base(url: str, address: str, key: SecretStr, token: str) -> str:
+    """Bind LiteLLM's local forwarder to this login, HTTPS origin and checked IP."""
+    target = (
+        base64.urlsafe_b64encode(json.dumps([url, address]).encode())
+        .decode()
+        .rstrip("=")
+    )
+    signed = f"ge-cli/{target}/{key.get_secret_value()}".encode()
+    signature = hmac.digest(token.encode(), signed, "sha256").hex()
+    return f"http://127.0.0.1:4000/ge-cli/{signature}/{target}"
+
+
+BYOK_MODEL_NAME_LENGTH = 500
+
+
 class ByokModelRegistration(BaseModel):
     """One own-key gateway entry and the cache points its requests send."""
 
     alias: str = Field(min_length=1, max_length=120)
-    upstream_model: str = Field(min_length=1, max_length=500)
+    upstream_model: str = Field(min_length=1, max_length=BYOK_MODEL_NAME_LENGTH)
     api_base: str = Field(min_length=1, max_length=2048)
     api_key: SecretStr
-    input_cost_per_token: float = Field(ge=0, allow_inf_nan=False)
-    output_cost_per_token: float = Field(ge=0, allow_inf_nan=False)
+    input_cost_per_token: float | None = Field(ge=0, allow_inf_nan=False)
+    output_cost_per_token: float | None = Field(ge=0, allow_inf_nan=False)
     cache_read_input_token_cost: float | None = Field(
         default=None, ge=0, allow_inf_nan=False
     )
@@ -199,9 +216,11 @@ class ByokModelRegistration(BaseModel):
             "api_base": self.api_base,
             "api_key": self.api_key.get_secret_value(),
             "drop_params": True,
-            "input_cost_per_token": self.input_cost_per_token,
-            "output_cost_per_token": self.output_cost_per_token,
         }
+        if self.input_cost_per_token is not None:
+            params["input_cost_per_token"] = self.input_cost_per_token
+        if self.output_cost_per_token is not None:
+            params["output_cost_per_token"] = self.output_cost_per_token
         if self.cache_read_input_token_cost is not None:
             params["cache_read_input_token_cost"] = self.cache_read_input_token_cost
         if self.cache_creation_input_token_cost is not None:
@@ -377,7 +396,8 @@ class LiteLlmProxyClient:
             metadata["trial_id"] = str(request.trial_id)
         return await self.mint_scoped_key(
             alias=alias,
-            models=(request.model, *request.aliases.keys()),
+            # LiteLLM 1.109 checks the resolved deployment after applying key aliases.
+            models=(request.aliases.get(request.model, request.model),),
             max_budget_usd=None,
             duration=request.duration,
             metadata=metadata,
@@ -398,7 +418,7 @@ class LiteLlmProxyClient:
     ) -> VirtualKeyGrant:
         """Create a key limited to `models`, its text `key` or else LiteLLM's choice.
         A `blocked` key refuses every call until `unblock_virtual_key`."""
-        for model_name in models:
+        for model_name in (*models, *(aliases or {})):
             if model_name.strip().lower() in RESERVED_LITELLM_MODEL_ALIASES:
                 raise ValueError(
                     f"scoped virtual key cannot allow reserved model {model_name!r}"

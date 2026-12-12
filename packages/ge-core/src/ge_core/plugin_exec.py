@@ -1437,6 +1437,10 @@ def plugin_home(
 def gateway_channel(run: PluginRun) -> GatewayChannel | None:
     """The gateway channel whose key variable is the one this CLI reads its API key
     from; None for a CLI the gateway cannot reach."""
+    if run.proxy_only and run.harbor_agent:
+        from ge_core.harbor.provider_support import gateway_channel_for
+
+        return gateway_channel_for(run.harbor_agent)
     return next(
         (
             channel
@@ -1546,7 +1550,9 @@ def graph_project(skill_dir: Path, run: PluginRun) -> Path:
     return held[0].parent if held else skill_dir
 
 
-def gateway_file_texts(run: PluginRun, *, base_url: str | None) -> dict[str, str]:
+def gateway_file_texts(
+    run: PluginRun, *, base_url: str | None, model: str = ""
+) -> dict[str, str]:
     """The files a gateway-routed run's CLI reads beside its env, by path in its HOME;
     none for a run with no gateway address. They hold the address, never a key."""
     channel = gateway_channel(run)
@@ -1554,15 +1560,21 @@ def gateway_file_texts(run: PluginRun, *, base_url: str | None) -> dict[str, str
         return {}
     endpoint = channel.endpoint(base_url)
     return {
-        relative: text.replace("{base_url}", endpoint)
+        relative: text.replace("{base_url}", endpoint).replace(
+            "{model}", json.dumps(model, ensure_ascii=False)[1:-1]
+        )
         for relative, text in run.gateway_files.items()
     }
 
 
-def write_gateway_files(home: Path, run: PluginRun, *, base_url: str | None) -> None:
+def write_gateway_files(
+    home: Path, run: PluginRun, *, base_url: str | None, model: str = ""
+) -> None:
     """Write `gateway_file_texts` into the run's HOME, each file private to it."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    for relative, text in gateway_file_texts(run, base_url=base_url).items():
+    for relative, text in gateway_file_texts(
+        run, base_url=base_url, model=model
+    ).items():
         path = home / relative
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as output:
@@ -1831,7 +1843,7 @@ async def _run_role(
             model=route.model,
         )
     )
-    write_gateway_files(home, run, base_url=route.gateway_base_url)
+    write_gateway_files(home, run, base_url=route.gateway_base_url, model=route.model)
     for one in served:
         env.update(subagent_env(one, home))
     # A runner row runs its image's interpreter over the include folder holding its

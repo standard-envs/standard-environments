@@ -37,6 +37,8 @@ import type {
   Credential,
   CredentialOption,
   CredentialDraft,
+  SavedTailnet,
+  TailnetChange,
   CredentialPatch,
   CredentialUsage,
   CriteriaSet,
@@ -149,6 +151,7 @@ export interface ActionMap {
   "credentials.setDefault": (credentialId: string) => Promise<void>;
   "credentials.update": (credentialId: string, patch: CredentialPatch) => Promise<void>;
   /** One click. `void` is a host that no-oped the write. */
+  "credentials.tailnets": (change?: TailnetChange) => Promise<readonly SavedTailnet[] | void>;
   "credentials.checkUsage": () => Promise<readonly CredentialUsage[] | void>;
   /** Queues a fresh listing for this sign-in. `void` is a host that no-oped the write. */
   "credentials.refreshModels": (credentialId: string) => Promise<readonly CliListing[] | void>;
@@ -241,6 +244,7 @@ export const ACTION_CAPABILITY: Readonly<
   "credentials.revoke": null,
   "credentials.setDefault": null,
   "credentials.update": null,
+  "credentials.tailnets": null,
   "credentials.checkUsage": null,
   "credentials.refreshModels": null,
   // The catalog clear is platform-wide and the server requires Admin.

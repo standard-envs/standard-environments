@@ -61,6 +61,7 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
+from ge_api.db.tables.credentials import UserTailnet
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import live_chats, mark_access_looks, runs_spending
 from ge_api.services.gateway_cleanup import (
@@ -69,6 +70,7 @@ from ge_api.services.gateway_cleanup import (
     start_gateway_cleanup,
 )
 from ge_api.services.last_used import stamp_last_used
+from ge_api.services.tailnets import check_tailnet
 from ge_api.services.user_cli_models import (
     UNVERSIONED,
     ListingGroup,
@@ -79,6 +81,7 @@ from ge_api.services.user_cli_models import (
     request_sign_in_listings,
 )
 from ge_cli_core.models.model_providers import (
+    PROXY_PROVIDERS,
     gateway_only_credential_providers,
     litellm_byok_provider,
     own_key_gateway_providers,
@@ -327,10 +330,12 @@ SPENDLESS_AGENTS = credentialless_harnesses()
 CREDENTIAL_KIND_LABELS = {
     CredentialKind.OAUTH_SUBSCRIPTION: "subscription",
     CredentialKind.API_KEY: "API key",
+    CredentialKind.API_PROXY: "API proxy",
 }
 
 #: Every durable column that may hold a secret ref; GC keeps what these name.
 _SECRET_REFERENCE_COLUMNS = (
+    UserTailnet.secret_ref,
     UserCredential.secret_ref,
     JobGatewayRoute.secret_ref,
     JobGatewayRoute.judge_secret_ref,
@@ -351,6 +356,7 @@ _SECRET_OWNER_WRITTEN = {
 }
 #: Set when a row's material was destroyed on purpose; its reference stays behind.
 _SECRET_OWNER_RETIRED = {
+    UserTailnet.__tablename__: UserTailnet.revoked_at,
     UserCredential.__tablename__: UserCredential.revoked_at,
     JobGatewayRoute.__tablename__: JobGatewayRoute.released_at,
     PluginRunGatewayRoute.__tablename__: PluginRunGatewayRoute.released_at,
@@ -1620,6 +1626,8 @@ def _reject_inadmissible_secret(
             f"{provider_display_name(provider)} admin keys have no usage reader yet"
         )
 
+    if kind is CredentialKind.API_PROXY:
+        return
     if provider is CredentialProvider.ANTIGRAVITY:
         reject_wrong_antigravity_token(secret)
     if provider is CredentialProvider.XAI:
@@ -1681,6 +1689,13 @@ async def _store_or_request_listings(
 ) -> None:
     """Store a gateway key's validated catalog as its group's list (its own, on a
     per-key row), or queue its groups for the main VM's sweep."""
+    if credential.kind is CredentialKind.API_PROXY:
+        if listed is None:
+            raise CredentialShapeRejected("Missing API proxy model listing")
+        credential.proxy_url = listed.endpoint.removesuffix("/v1/models")
+        credential.proxy_models = [model.provider_model_id for model in listed.models]
+        credential.proxy_listed_at = listed.observed_at
+        return
     if listed is None:
         await request_sign_in_listings(
             session,
@@ -1724,6 +1739,8 @@ async def register_credential(
     admin_credential_id: UUID | None = None,
     stated: StatedBalance | None = None,
     listed: ModelCatalog | None = None,
+    tailnet_id: UUID | None = None,
+    tailnet_ref: str | None = None,
 ) -> UserCredential:
     """Store a credential and return its metadata row.
 
@@ -1774,6 +1791,8 @@ async def register_credential(
 
     # No per-user limit, by the owner's decision (PR 1679): a user holds as many
     # credentials as the work needs, and no incident or measurement called for a cap.
+    if tailnet_id:
+        await check_tailnet(session, user_id, tailnet_id, tailnet_ref)
     ref = await store.put(secret)
     # Review finding shown invalid: a file's own expiry wins over a stated one, as on
     # replacement and refresh (`_row_expiry`), so the row reads the date its token
@@ -1787,6 +1806,7 @@ async def register_credential(
         label=label,
         secret_ref=ref,
         fingerprint=printed,
+        tailnet_id=tailnet_id,
         hint=hint(secret),
         expires_at=expires_at,
         admin_credential_id=admin_credential_id,
@@ -1860,6 +1880,7 @@ async def _read_credential_for_update(
         sa.select(UserCredential)
         .where(UserCredential.credential_id == credential_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if credential is None:
         raise CredentialNotFound(str(credential_id))
@@ -1903,6 +1924,8 @@ async def replace_credential_secret(
     secret: str,
     salt: str,
     listed: ModelCatalog | None = None,
+    tailnet_id: UUID | None = None,
+    tailnet_ref: str | None = None,
 ) -> tuple[UserCredential, str | None]:
     """Swap this credential's material in place behind registration's checks.
 
@@ -1940,7 +1963,14 @@ async def replace_credential_secret(
     # Still a no-op after a platform refresh moved the blob: the original upload's
     # refresh token was rotated away (oauth_refresh.py), so writing it back would
     # swap a live login for a spent one.
-    if printed == credential.fingerprint:
+    if printed == credential.fingerprint and not (
+        credential.kind is CredentialKind.API_PROXY
+        and listed
+        and (
+            listed.endpoint != f"{credential.proxy_url}/v1/models"
+            or credential.tailnet_id != tailnet_id
+        )
+    ):
         return credential, None
 
     # A different login may be refused or see other models, so its groups are listed
@@ -1957,6 +1987,9 @@ async def replace_credential_secret(
         credential=credential,
         listed=listed,
     )
+    if tailnet_id:
+        await check_tailnet(session, user_id, tailnet_id, tailnet_ref)
+    credential.tailnet_id = tailnet_id
     replaced = credential.secret_ref
     ref = await store.put(secret)
     credential.secret_ref = ref
@@ -2604,8 +2637,16 @@ async def resolve_gateway_api_key(
     moment = now or datetime.now(UTC)
     health = credential_health(credential, now=moment)
     if (
-        credential.provider not in own_key_gateway_providers()
-        or credential.kind is not CredentialKind.API_KEY
+        not (
+            (
+                credential.kind is CredentialKind.API_KEY
+                and credential.provider in own_key_gateway_providers()
+            )
+            or (
+                credential.kind is CredentialKind.API_PROXY
+                and credential.provider in PROXY_PROVIDERS
+            )
+        )
         or health not in RUNNABLE_HEALTH
     ):
         raise CredentialUnusable("gateway credential is not runnable")

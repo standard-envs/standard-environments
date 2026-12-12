@@ -71,6 +71,142 @@
     "model": "openai/model-x-1",
     "uploads": {}
   },
+  "antigravity-cli | gateway": {
+    "env_names": [
+      "AGY_LLM_GATEWAY_API_KEY",
+      "AGY_LLM_GATEWAY_URL",
+      "AGY_LLM_GATEWAY_WIRE_PROTOCOL"
+    ],
+    "exec": [
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; mkdir -p ~/.gemini/antigravity-cli && printf %s '{\n  \"permissions\": {\n    \"deny\": [\n      \"read_url(*)\"\n    ]\n  },\n  \"modelProvider\": \"gateway\",\n  \"allowNonWorkspaceAccess\": true,\n  \"experimental\": {\n    \"skills\": true\n  }\n}' > ~/.gemini/antigravity-cli/settings.json && mkdir -p ~/.gemini/config && printf %s '{\n  \"mcpServers\": {}\n}' > ~/.gemini/config/mcp_config.json",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; $HOME/.local/bin/agy models </dev/null",
+        "env": {
+          "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+          "AGY_LLM_GATEWAY_API_KEY": "KEY-SENTINEL",
+          "AGY_LLM_GATEWAY_MODELS": "ge-alias-1",
+          "AGY_LLM_GATEWAY_TIER_FLASH": "ge-alias-1",
+          "AGY_LLM_GATEWAY_TIER_FLASH_LITE": "ge-alias-1",
+          "AGY_LLM_GATEWAY_TIER_PRO": "ge-alias-1",
+          "AGY_LLM_GATEWAY_URL": "https://gateway.example/v1",
+          "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai",
+          "GEMINI_CLI_TRUST_WORKSPACE": "true"
+        }
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; mkdir -p ~/.gemini/antigravity-cli && printf %s '{\n  \"permissions\": {\n    \"deny\": [\n      \"read_url(*)\"\n    ]\n  },\n  \"customModelsConfig\": {\n    \"customModels\": {\n      \"ge-alias-1\": {\n        \"modelName\": \"ge-alias-1\"\n      }\n    }\n  },\n  \"modelProvider\": \"gateway\",\n  \"allowNonWorkspaceAccess\": true,\n  \"experimental\": {\n    \"skills\": true\n  }\n}' > ~/.gemini/antigravity-cli/settings.json",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; h=\"$HOME/.gemini/config/hooks.json\" && if [ -f \"$h\" ] && [ \"$(cat \"$h\")\" = \"$(printf %s '{\n  \"benchmark-no-web\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"search_web|web_search|google_search|read_url_content|browser_subagent|open_browser_url|read_browser_page|execute_browser_javascript|capture_browser_.*|list_browser_pages|click_browser_pixel|browser_.*\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"cat >/dev/null; echo '\"'\"'{\\\"decision\\\": \\\"deny\\\", \\\"reason\\\": \\\"web tools disabled for benchmark trials\\\"}'\"'\"'\"\n          }\n        ]\n      }\n    ]\n  }\n}')\" ]; then :; else mkdir -p \"$(dirname \"$h\")\" && rm -f \"$h\" && printf %s '{\n  \"benchmark-no-web\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"search_web|web_search|google_search|read_url_content|browser_subagent|open_browser_url|read_browser_page|execute_browser_javascript|capture_browser_.*|list_browser_pages|click_browser_pixel|browser_.*\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"cat >/dev/null; echo '\"'\"'{\\\"decision\\\": \\\"deny\\\", \\\"reason\\\": \\\"web tools disabled for benchmark trials\\\"}'\"'\"'\"\n          }\n        ]\n      }\n    ]\n  }\n}' > \"$h\" && chmod 444 \"$h\"; fi",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; printf %s \"$HOME\"",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; bash -c 'h=\"$1/.gemini/config/hooks.json\" && [ -s \"$h\" ] && if command -v python3 >/dev/null 2>&1; then python3 -c '\"'\"'import json,sys; d=json.load(open(sys.argv[1])); assert d[\"benchmark-no-web\"][\"PreToolUse\"][0][\"hooks\"]'\"'\"' \"$h\"; else grep -q PreToolUse \"$h\"; fi && chown root:root \"$h\" \"$(dirname \"$h\")\" && chmod 444 \"$h\" && chmod 755 \"$(dirname \"$h\")\"' _ /root",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; touch /tmp/.antigravity-run-start",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; $HOME/.local/bin/agy --dangerously-skip-permissions --print-timeout 24h --output-format stream-json --add-dir \"$PWD\" --model ge-alias-1 --prompt=PROBE-INSTRUCTION 2>/logs/agent/antigravity-cli.err </dev/null | tee /logs/agent/antigravity-stream.jsonl; rc=$?; if [ $rc -ne 0 ]; then tail -c 262144 /logs/agent/antigravity-cli.err >&2; fi; exit $rc",
+        "env": {
+          "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+          "AGY_LLM_GATEWAY_API_KEY": "KEY-SENTINEL",
+          "AGY_LLM_GATEWAY_MODELS": "ge-alias-1",
+          "AGY_LLM_GATEWAY_TIER_FLASH": "ge-alias-1",
+          "AGY_LLM_GATEWAY_TIER_FLASH_LITE": "ge-alias-1",
+          "AGY_LLM_GATEWAY_TIER_PRO": "ge-alias-1",
+          "AGY_LLM_GATEWAY_URL": "https://gateway.example/v1",
+          "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai",
+          "GEMINI_CLI_TRUST_WORKSPACE": "true"
+        }
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; src=$(find \"$HOME/.gemini/antigravity-cli/brain\" -type f -name 'transcript_full.jsonl' -newer /tmp/.antigravity-run-start -printf '%T@\\t%p\\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n \"$src\" ]; then cp -- \"$src\" /logs/agent/antigravity-cli.trajectory.jsonl; else src=$(find \"$HOME/.agy/antigravity-cli/tmp\" -type f \\( -name 'session-*.jsonl' -o -name 'session-*.json' \\) -newer /tmp/.antigravity-run-start -printf '%T@\\t%p\\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n \"$src\" ]; then cp -- \"$src\" \"/logs/agent/antigravity-cli.trajectory.${src##*.}\"; fi; fi; db=$(find \"$HOME/.gemini/antigravity-cli/conversations\" -type f -name '*.db' -newer /tmp/.antigravity-run-start -printf '%T@\\t%p\\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n \"$db\" ]; then cp -- \"$db\" /logs/agent/antigravity-conversation.db; for ext in -wal -shm; do [ -f \"${db}${ext}\" ] && cp -- \"${db}${ext}\" \"/logs/agent/antigravity-conversation.db${ext}\"; done; fi; true",
+        "env": {}
+      }
+    ],
+    "kwargs": {},
+    "model": "openai/ge-alias-1",
+    "uploads": {}
+  },
+  "antigravity-cli | gateway | routed": {
+    "env_names": [
+      "AGY_LLM_GATEWAY_API_KEY",
+      "AGY_LLM_GATEWAY_URL",
+      "AGY_LLM_GATEWAY_WIRE_PROTOCOL"
+    ],
+    "exec": [
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; mkdir -p ~/.gemini/antigravity-cli && printf %s '{\n  \"permissions\": {\n    \"deny\": [\n      \"read_url(*)\"\n    ]\n  },\n  \"modelProvider\": \"gateway\",\n  \"allowNonWorkspaceAccess\": true,\n  \"experimental\": {\n    \"skills\": true\n  }\n}' > ~/.gemini/antigravity-cli/settings.json && mkdir -p ~/.gemini/config && printf %s '{\n  \"mcpServers\": {}\n}' > ~/.gemini/config/mcp_config.json",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; $HOME/.local/bin/agy models </dev/null",
+        "env": {
+          "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+          "AGY_LLM_GATEWAY_API_KEY": "KEY-SENTINEL",
+          "AGY_LLM_GATEWAY_MODELS": "openrouter/vendor/model-x-1",
+          "AGY_LLM_GATEWAY_TIER_FLASH": "openrouter/vendor/model-x-1",
+          "AGY_LLM_GATEWAY_TIER_FLASH_LITE": "openrouter/vendor/model-x-1",
+          "AGY_LLM_GATEWAY_TIER_PRO": "openrouter/vendor/model-x-1",
+          "AGY_LLM_GATEWAY_URL": "https://gateway.example/v1",
+          "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai",
+          "GEMINI_CLI_TRUST_WORKSPACE": "true"
+        }
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; mkdir -p ~/.gemini/antigravity-cli && printf %s '{\n  \"permissions\": {\n    \"deny\": [\n      \"read_url(*)\"\n    ]\n  },\n  \"customModelsConfig\": {\n    \"customModels\": {\n      \"openrouter/vendor/model-x-1\": {\n        \"modelName\": \"openrouter/vendor/model-x-1\"\n      }\n    }\n  },\n  \"modelProvider\": \"gateway\",\n  \"allowNonWorkspaceAccess\": true,\n  \"experimental\": {\n    \"skills\": true\n  }\n}' > ~/.gemini/antigravity-cli/settings.json",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; h=\"$HOME/.gemini/config/hooks.json\" && if [ -f \"$h\" ] && [ \"$(cat \"$h\")\" = \"$(printf %s '{\n  \"benchmark-no-web\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"search_web|web_search|google_search|read_url_content|browser_subagent|open_browser_url|read_browser_page|execute_browser_javascript|capture_browser_.*|list_browser_pages|click_browser_pixel|browser_.*\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"cat >/dev/null; echo '\"'\"'{\\\"decision\\\": \\\"deny\\\", \\\"reason\\\": \\\"web tools disabled for benchmark trials\\\"}'\"'\"'\"\n          }\n        ]\n      }\n    ]\n  }\n}')\" ]; then :; else mkdir -p \"$(dirname \"$h\")\" && rm -f \"$h\" && printf %s '{\n  \"benchmark-no-web\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"search_web|web_search|google_search|read_url_content|browser_subagent|open_browser_url|read_browser_page|execute_browser_javascript|capture_browser_.*|list_browser_pages|click_browser_pixel|browser_.*\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"cat >/dev/null; echo '\"'\"'{\\\"decision\\\": \\\"deny\\\", \\\"reason\\\": \\\"web tools disabled for benchmark trials\\\"}'\"'\"'\"\n          }\n        ]\n      }\n    ]\n  }\n}' > \"$h\" && chmod 444 \"$h\"; fi",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; printf %s \"$HOME\"",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; bash -c 'h=\"$1/.gemini/config/hooks.json\" && [ -s \"$h\" ] && if command -v python3 >/dev/null 2>&1; then python3 -c '\"'\"'import json,sys; d=json.load(open(sys.argv[1])); assert d[\"benchmark-no-web\"][\"PreToolUse\"][0][\"hooks\"]'\"'\"' \"$h\"; else grep -q PreToolUse \"$h\"; fi && chown root:root \"$h\" \"$(dirname \"$h\")\" && chmod 444 \"$h\" && chmod 755 \"$(dirname \"$h\")\"' _ /root",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; touch /tmp/.antigravity-run-start",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; $HOME/.local/bin/agy --dangerously-skip-permissions --print-timeout 24h --output-format stream-json --add-dir \"$PWD\" --model openrouter/vendor/model-x-1 --prompt=PROBE-INSTRUCTION 2>/logs/agent/antigravity-cli.err </dev/null | tee /logs/agent/antigravity-stream.jsonl; rc=$?; if [ $rc -ne 0 ]; then tail -c 262144 /logs/agent/antigravity-cli.err >&2; fi; exit $rc",
+        "env": {
+          "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+          "AGY_LLM_GATEWAY_API_KEY": "KEY-SENTINEL",
+          "AGY_LLM_GATEWAY_MODELS": "openrouter/vendor/model-x-1",
+          "AGY_LLM_GATEWAY_TIER_FLASH": "openrouter/vendor/model-x-1",
+          "AGY_LLM_GATEWAY_TIER_FLASH_LITE": "openrouter/vendor/model-x-1",
+          "AGY_LLM_GATEWAY_TIER_PRO": "openrouter/vendor/model-x-1",
+          "AGY_LLM_GATEWAY_URL": "https://gateway.example/v1",
+          "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai",
+          "GEMINI_CLI_TRUST_WORKSPACE": "true"
+        }
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; src=$(find \"$HOME/.gemini/antigravity-cli/brain\" -type f -name 'transcript_full.jsonl' -newer /tmp/.antigravity-run-start -printf '%T@\\t%p\\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n \"$src\" ]; then cp -- \"$src\" /logs/agent/antigravity-cli.trajectory.jsonl; else src=$(find \"$HOME/.agy/antigravity-cli/tmp\" -type f \\( -name 'session-*.jsonl' -o -name 'session-*.json' \\) -newer /tmp/.antigravity-run-start -printf '%T@\\t%p\\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n \"$src\" ]; then cp -- \"$src\" \"/logs/agent/antigravity-cli.trajectory.${src##*.}\"; fi; fi; db=$(find \"$HOME/.gemini/antigravity-cli/conversations\" -type f -name '*.db' -newer /tmp/.antigravity-run-start -printf '%T@\\t%p\\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n \"$db\" ]; then cp -- \"$db\" /logs/agent/antigravity-conversation.db; for ext in -wal -shm; do [ -f \"${db}${ext}\" ] && cp -- \"${db}${ext}\" \"/logs/agent/antigravity-conversation.db${ext}\"; done; fi; true",
+        "env": {}
+      }
+    ],
+    "kwargs": {},
+    "model": "openai/openrouter/vendor/model-x-1",
+    "uploads": {}
+  },
   "antigravity-sdk | google": {
     "env_names": [
       "GEMINI_API_KEY",

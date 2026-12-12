@@ -543,9 +543,6 @@ function routeCredentials(
 
 //: A failed HTTP read retries after this delay when no Retry-After is supplied.
 const LISTING_RETRY_MS = 15_000;
-//: A price is admissible for 24 h (`PRICE_MAX_AGE` in ge-core's CheaperInference
-//: catalog); a fresh listing is marked stale once its earliest price ages out.
-const PRICE_TTL_MS = 24 * 60 * 60 * 1000;
 /** A rejected read may retry; stored listings wait for an event or roster read. */
 interface ListingRecord {
   readonly listing?: CredentialModelListing;
@@ -577,19 +574,8 @@ function listingExpiresAt(record: ListingRecord): number | undefined {
   const window = loadedAt + (record.retryAfterMs ?? LISTING_RETRY_MS);
   if (!listing) return window;
   if (listing.freshness !== "fresh" || listing.liveAccountCatalog === false) return undefined;
-  const deadlines = [
-    listing.freshUntil ? Date.parse(listing.freshUntil) : Number.NaN,
-    ...listing.items.map((model) =>
-      model.price ? Date.parse(model.price.observedAt) + PRICE_TTL_MS : Number.NaN,
-    ),
-  ].filter((value) => !Number.isNaN(value));
-  if (deadlines.length === 0) return undefined;
-  // Stored lists (including legacy responses with a past deadline) wait for a
-  // listing or roster event rather than aging out on a timer.
-  // Review (PR 2552, PR 3702), shown invalid: marking a stored list stale drops
-  // models beyond the roster page. Its prices are the last sync's; admission lists live.
-  const earliest = Math.min(...deadlines);
-  return earliest <= loadedAt ? undefined : earliest;
+  const deadline = listing.freshUntil ? Date.parse(listing.freshUntil) : Number.NaN;
+  return deadline > loadedAt ? deadline : undefined;
 }
 
 /** A locked target keeps its options: its fieldset blocks input, and this drops a default's effect. */

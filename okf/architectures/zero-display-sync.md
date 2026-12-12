@@ -183,7 +183,9 @@ revoked, or after a pending-write hold expires while Zero still holds older rows
 (`okf/architectures/repo-imports.md`).
 
 Settings Credentials, Plugins, run setup and the benchmark run launcher read the
-owner's live credentials through `vault.credentials` (STA-223). The server takes
+owner's live credentials through `vault.credentials` (STA-223). For CLI API proxy
+credentials this includes `proxy_url` and the optional `tailnet_id`. Both keys, vault
+reference and per-login model list stay out of this publication. The server takes
 the owner from the verified Zero token. Named columns expose credential metadata,
 stored health and reason, entered balance and the current safe usage answer.
 The answer belongs to the credential's current input generation, including its

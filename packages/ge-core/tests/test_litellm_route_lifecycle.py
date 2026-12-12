@@ -660,8 +660,8 @@ async def test_runtime_refuses_corrupt_secret_identity_before_store_read(
 async def test_own_key_activation_only_mints_a_key_that_maps_the_real_model(
     tmp_path: Path,
 ) -> None:
-    """A run writes no gateway entry: its key is allowed the real model name and
-    maps it to the login's entry; release removes the key and nothing else."""
+    """LiteLLM checks the resolved entry. Only this login's entry is allowed,
+    and the CLI can still request its real model name."""
     calls: list[tuple[str, bytes]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -693,7 +693,7 @@ async def test_own_key_activation_only_mints_a_key_that_maps_the_real_model(
         "/key/delete",
     ]
     key_request = json.loads(calls[1][1])
-    assert key_request["models"] == [REAL_MODEL]
+    assert key_request["models"] == [LOGIN_ENTRY]
     assert key_request["aliases"] == {REAL_MODEL: LOGIN_ENTRY}
     assert runtime.key == "sk-virtual"
     with pytest.raises(SecretNotFound):
@@ -945,10 +945,7 @@ def test_a_login_registration_refuses_a_negative_price() -> None:
                     "openrouter/inclusionai/ling-3.0-flash-fin:free"
                 )
             },
-            [
-                "openrouter/inclusionai/ling-3.0-flash-fin:free",
-                "ling-3.0-flash-fin:free",
-            ],
+            ["openrouter/inclusionai/ling-3.0-flash-fin:free"],
             {
                 "ling-3.0-flash-fin:free": (
                     "openrouter/inclusionai/ling-3.0-flash-fin:free"
@@ -959,7 +956,7 @@ def test_a_login_registration_refuses_a_negative_price() -> None:
             REAL_MODEL,
             LOGIN_ENTRY,
             {"gpt-4.1-nano": LOGIN_ENTRY},
-            [REAL_MODEL, "gpt-4.1-nano"],
+            [LOGIN_ENTRY],
             {REAL_MODEL: LOGIN_ENTRY, "gpt-4.1-nano": LOGIN_ENTRY},
         ),
     ],

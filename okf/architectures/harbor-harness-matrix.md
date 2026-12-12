@@ -11,7 +11,7 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-10-12T11:52:41.563133+00:00"
+timestamp: "2026-12-12T16:44:03Z"
 status: stable
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
@@ -189,6 +189,11 @@ channel; its models are `deepseek/<model>`. DeepSeek is run-surface only; the
 judge dropdown does not offer it. Its static prices include DeepSeek's peak cache-hit
 rate (`ProviderPrice.input_cache_read_usd_per_million`, re-read 2026-11-17),
 which reaches both the catalog route price and the gateway registration.
+
+**CLI API proxy (STA-852).** The pinned Antigravity adapter accepts
+`AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_API_KEY` and the OpenAI wire protocol.
+The source contract and the retained smoke evidence are separate. A proxy
+trial needs both, as other gateway trials do.
 
 **Own-key upstreams (2026-10-22):** a stored Anthropic, OpenAI or OpenRouter API key
 adds a `byo_api_key` route the same way, from its `PROVIDER_UPSTREAMS` row, to every

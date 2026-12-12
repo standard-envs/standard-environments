@@ -51,12 +51,9 @@ function routedAt(observedAt?: string): AgentRosterEntry {
   };
 }
 
-/** A fresh credential listing of one model displayed as `name`, with the API's extra fields
- *  and the model's price observed at `priceAt`. */
-function listing(name: string, extra: Record<string, unknown> = {}, priceAt?: string) {
-  const base = model("acme-model");
-  const price = { ...base.price, observedAt: priceAt ?? base.price.observedAt };
-  const item = { ...base, harborModelName: PROVIDER_MODEL_ID, provider: "cheaperinference", price };
+/** A fresh credential listing of one model displayed as `name`. */
+function listing(name: string, extra: Record<string, unknown> = {}) {
+  const item = { ...model("acme-model"), harborModelName: PROVIDER_MODEL_ID, provider: "cheaperinference" };
   return { items: [{ ...item, displayName: name }], total: 1, freshness: "fresh", ...extra };
 }
 
@@ -158,13 +155,9 @@ describe("AgentSelector credential listings in flight", () => {
     const refreshed = deferred<ReturnType<typeof listing>>();
     const load = vi
       .fn()
-      // Its price was observed 23 h 59 min ago, so the list ages out one minute after it loads.
+      // The listing itself expires one minute after it loads.
       .mockResolvedValueOnce(
-        listing(
-          "held",
-          { observedAt: "2026-11-21T10:00:00Z", freshUntil: new Date(Date.now() + 3_600_000).toISOString() },
-          new Date(Date.now() - (24 * 60 - 1) * 60_000).toISOString(),
-        ),
+        listing("held", { observedAt: "2026-11-21T10:00:00Z", freshUntil: new Date(Date.now() + 60_000).toISOString() }),
       )
       .mockReturnValueOnce(stale.promise)
       .mockReturnValueOnce(refreshed.promise);

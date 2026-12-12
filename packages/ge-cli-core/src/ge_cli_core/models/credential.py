@@ -45,11 +45,15 @@ class CredentialKind(StrEnum):
     #: The user's own provider API key, billed per token. Also what LiteLLM
     #: needs for the judge half of a run (R27).
     API_KEY = "api_key"
+    API_PROXY = "api_proxy"
     #: An organization admin key: it reads the org's billing for Check usage and
     #: cannot call a model, so `env_for` has no path for it and no run uses it.
     #: Review: `credential_source_for` still says `byo_api_key` for it; every run
     #: path refuses it first, so no run reads that source.
     ADMIN_KEY = "admin_key"
+
+
+GATEWAY_KINDS = frozenset({CredentialKind.API_KEY, CredentialKind.API_PROXY})
 
 
 #: Variables the platform's credential mappings set or unset. Each role can

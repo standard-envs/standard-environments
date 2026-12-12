@@ -311,7 +311,7 @@ class ModelRouteTarget:
     harness: str
     provider_model_id: str
     harbor_model_name: str
-    price: ModelPrice
+    price: ModelPrice | None
     efforts: tuple[str, ...] = ()
 
 
@@ -357,7 +357,10 @@ class ModelRoute:
             raise ValueError("direct OpenRouter route provenance/runtime is incoherent")
         if any(
             target.harbor_model_name != f"openrouter/{target.provider_model_id}"
-            or target.price.observed_at != self.catalog_observed_at
+            or (
+                target.price is not None
+                and target.price.observed_at != self.catalog_observed_at
+            )
             for target in self.targets
         ):
             raise ValueError("route target provider identity or snapshot is incoherent")
@@ -421,7 +424,7 @@ class ReplayDisposition(StrEnum):
 class ReconciliationResult:
     route_id: UUID
     usage_id: str
-    snapshot_rated_cost_usd: Decimal
+    snapshot_rated_cost_usd: Decimal | None
     harbor_reported_cost_usd: Decimal | None
     provider_reported_cost_usd: Decimal | None
     cleanup_complete: bool

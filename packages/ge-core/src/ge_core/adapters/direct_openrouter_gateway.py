@@ -201,7 +201,7 @@ class _ProviderModel(_Tolerant):
     description: str
     context_length: Annotated[int, Field(ge=1)]
     architecture: _Architecture
-    pricing: _Pricing
+    pricing: _Pricing | None = None
     supported_parameters: list[_Text]
     created: int | None = None
     expiration_date: str | None = None
@@ -297,7 +297,7 @@ def _catalog_model(row: dict[str, object], observed_at: datetime) -> CatalogMode
         efforts=efforts,
         # A run that names no effort reasons at this one; one not offered is dropped.
         default_effort=default if default in efforts else None,
-        price=_price(item.pricing, observed_at),
+        price=_price(item.pricing, observed_at) if item.pricing else None,
     )
 
 
@@ -332,7 +332,11 @@ def _normalize(
             continue
         eligible.append(model_id)
         try:
-            models.append(_catalog_model(row, observed_at))
+            model = _catalog_model(row, observed_at)
+            if credential is None and model.price is None:
+                dropped.append(model_id)
+            else:
+                models.append(model)
         except (ValueError, ArithmeticError):
             dropped.append(model_id)
     drift = len(dropped) > max(_DROP_FLOOR, len(eligible) // _DROP_SHARE)
@@ -619,9 +623,7 @@ class DirectOpenRouterGateway(ModelGateway):
         route_targets: list[ModelRouteTarget] = []
         for ordinal, selected in enumerate(selection.targets):
             model = by_id.get(selected.provider_model_id)
-            # A priced route is the contract here; only subscription-CLI
-            # catalogs carry no price, and none of them route through this.
-            if model is None or not model.available or model.price is None:
+            if model is None or not model.available:
                 raise ValueError(
                     f"OpenRouter model is unavailable: {selected.provider_model_id}"
                 )
@@ -635,10 +637,14 @@ class DirectOpenRouterGateway(ModelGateway):
                     efforts=model.efforts,
                 )
             )
+        # Reviewed 2026-12-12. BYOK users pay providers directly. Only known estimates
+        # count toward this comparison. Missing rates cannot block a run and finish_run
+        # preserves unknown cost separately from zero. See ADR-0040.
         estimate = Decimal(selection.attempts) * sum(
             (
                 budgeted_attempt_usd(target.price, selection.token_bound)
                 for target in route_targets
+                if target.price is not None
             ),
             start=Decimal(0),
         )
@@ -675,7 +681,7 @@ class DirectOpenRouterGateway(ModelGateway):
         if usage.route_id != route.route_id:
             raise ValueError("usage route identity does not match admitted route")
         if usage.disposition is UsageDisposition.ABANDONED_BEFORE_ENQUEUE:
-            rated = Decimal(0)
+            rated: Decimal | None = Decimal(0)
         else:
             assert usage.target_ordinal is not None
             try:
@@ -685,25 +691,28 @@ class DirectOpenRouterGateway(ModelGateway):
             if target.ordinal != usage.target_ordinal:
                 raise ValueError("usage target ordinal is not admitted")
             price = target.price
-            written = usage.n_cache_write_tokens or 0
-            uncached = usage.n_input_tokens - usage.n_cache_tokens - written
-            cache_rate = (
-                price.input_cache_read_usd_per_token
-                if price.input_cache_read_usd_per_token is not None
-                else price.input_usd_per_token
-            )
-            write_rate = (
-                price.input_cache_write_usd_per_token
-                if price.input_cache_write_usd_per_token is not None
-                else price.input_usd_per_token
-            )
-            rated = (
-                Decimal(uncached) * price.input_usd_per_token
-                + Decimal(usage.n_cache_tokens) * cache_rate
-                + Decimal(written) * write_rate
-                + Decimal(usage.n_output_tokens) * price.output_usd_per_token
-                + (price.request_usd or Decimal(0))
-            )
+            if price is None:
+                rated = None
+            else:
+                written = usage.n_cache_write_tokens or 0
+                uncached = usage.n_input_tokens - usage.n_cache_tokens - written
+                cache_rate = (
+                    price.input_cache_read_usd_per_token
+                    if price.input_cache_read_usd_per_token is not None
+                    else price.input_usd_per_token
+                )
+                write_rate = (
+                    price.input_cache_write_usd_per_token
+                    if price.input_cache_write_usd_per_token is not None
+                    else price.input_usd_per_token
+                )
+                rated = (
+                    Decimal(uncached) * price.input_usd_per_token
+                    + Decimal(usage.n_cache_tokens) * cache_rate
+                    + Decimal(written) * write_rate
+                    + Decimal(usage.n_output_tokens) * price.output_usd_per_token
+                    + (price.request_usd or Decimal(0))
+                )
         return ReconciliationResult(
             route_id=route.route_id,
             usage_id=usage.usage_id,

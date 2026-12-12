@@ -423,7 +423,11 @@ async def test_an_external_api_key_order_pins_its_model_on_the_gateway(
     monkeypatch.setattr(
         plugin_runs, "gateway_env", lambda row, base_url, model: {"BASE": base_url}
     )
-    monkeypatch.setattr(plugin_runs, "gateway_file_texts", lambda row, base_url: {})
+    monkeypatch.setattr(
+        plugin_runs,
+        "gateway_file_texts",
+        lambda row, base_url, model="": {".grok/config.toml": model},
+    )
     credential = SimpleNamespace(
         user_id=ADMIN.user_id,
         provider="openrouter",
@@ -451,6 +455,7 @@ async def test_an_external_api_key_order_pins_its_model_on_the_gateway(
     assert order.model == "m"
     assert dict(order.env) == {"BASE": "https://gateway.test/k/work/m"}
     assert order.key_env == "PROVIDER_KEY"
+    assert order.files[".grok/config.toml"] == "m"
 
 
 async def test_an_external_sign_in_order_follows_a_replaced_sign_in(

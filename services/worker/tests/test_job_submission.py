@@ -1007,3 +1007,20 @@ async def test_worker_redaction_scrubs_judge_secret_ref_and_plugin_route(
     assert "sk-ant-api03-" not in degraded(
         "sk-ant-api03-1234567890abcdef1234567890abcdef"
     )
+
+
+def test_refreshed_pledge_cannot_increase_the_admitted_estimate(monkeypatch):
+    """A costlier model estimate must not expand the admitted budget or stop launch."""
+    from types import SimpleNamespace
+
+    from ge_worker import service
+
+    budget = object()
+    monkeypatch.setattr(service, "own_key_budget", lambda config: budget)
+    job = SimpleNamespace(estimated_usd=1.0, harbor_job_config={})
+    quote = SimpleNamespace(
+        child_count=1, previous_estimated_usd=1.0, estimated_usd=1.5, budget=budget
+    )
+    assert not service._pledge_budget_matches(job, quote)
+    quote.estimated_usd = 0.5
+    assert service._pledge_budget_matches(job, quote)

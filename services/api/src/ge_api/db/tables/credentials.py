@@ -47,6 +47,20 @@ from ge_core.models.credential import (
 )
 
 
+class UserTailnet(Base):
+    """One owner's reusable Tailscale auth key, stored separately from proxy keys."""
+
+    __tablename__ = "user_tailnets"
+    __table_args__ = (sa.UniqueConstraint("user_id", "tailnet_id"),)
+    tailnet_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE")
+    )
+    label: Mapped[str] = mapped_column(sa.Text)
+    secret_ref: Mapped[str] = mapped_column(sa.Text, unique=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
 class UserCredential(Base):
     """One provider credential belonging to one user, OpenRouter-style (R14)."""
 
@@ -96,6 +110,10 @@ class UserCredential(Base):
             "credential_id",
             postgresql_where=sa.text("display_next_at IS NOT NULL"),
         ),
+        sa.ForeignKeyConstraint(
+            ["user_id", "tailnet_id"],
+            ["user_tailnets.user_id", "user_tailnets.tailnet_id"],
+        ),
         sa.CheckConstraint("length(label) > 0", name="label_not_empty"),
         sa.CheckConstraint("length(secret_ref) > 0", name="secret_ref_not_empty"),
     )
@@ -119,6 +137,10 @@ class UserCredential(Base):
     #: words, because the fingerprint hint alone does not distinguish two keys
     #: from the same provider in any way a human recognises.
     label: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    tailnet_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    proxy_url: Mapped[str | None] = mapped_column(sa.Text)
+    proxy_models: Mapped[list[str] | None] = mapped_column(JSONB)
+    proxy_listed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     #: **A reference, not a secret.** Resolved through `SecretStore`; the local
     #: adapter's form is `file:<32 hex>` and the cloud adapter's is a Secret
     #: Manager resource name. Nothing here is usable as a credential.

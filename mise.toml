@@ -30,6 +30,13 @@ cd "$GE_PRE_PUSH_ROOT"
 GE_PRE_PUSH_PYTHON="$python" exec "$@"
 """
 
+[tasks."dev:tailnet"]
+description = "Build the optional userspace Tailscale transport for private CLI proxies"
+run = """
+mkdir -p .venv/bin
+(cd services/api/scripts/tailnet && CGO_ENABLED=0 go build -mod=readonly -o ../../../../.venv/bin/ge-tailnet .)
+"""
+
 [tasks.dev]
 description = "API on :8001 (uvicorn --reload, logs/api-<date>.log)"
 shell = "bash -c"

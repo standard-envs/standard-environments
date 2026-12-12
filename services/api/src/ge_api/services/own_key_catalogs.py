@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import UserCredential
+from ge_api.services.api_proxy import proxy_catalog
 from ge_api.services.credentials import credential_health, preferred_credential
 from ge_api.services.model_catalogs import StoredAccountCatalogs, credential_ref
 from ge_cli_core.models.model_providers import ModelProvider, litellm_byok_provider
@@ -109,6 +110,9 @@ async def own_key_catalogs(
     unlisted = [
         key.credential_id for key, _row in keys if key.credential_id not in fetched
     ]
+    unlisted.extend(
+        key.credential_id for key in credentials if key.kind is CredentialKind.API_PROXY
+    )
     if unlisted:
         # One query reloads every unlisted key, however many there are, so a key revoked
         # during the awaits is dropped, as a listed key is.
@@ -130,4 +134,10 @@ async def own_key_catalogs(
             and listing.credential_id == credential.credential_id
         ):
             offered.append((credential, listing))
+    offered.extend(
+        (credential, proxy_catalog(credential))
+        for credential in credentials
+        if credential.kind is CredentialKind.API_PROXY
+        and credential_health(credential) in RUNNABLE_HEALTH
+    )
     return offered

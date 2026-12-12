@@ -8,7 +8,7 @@ tags:
   - harbor
   - gateway
   - harness-registry
-timestamp: "2026-10-07T12:30:49Z"
+timestamp: "2026-12-12T16:44:03Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
@@ -50,7 +50,7 @@ Subscription/OAuth routes are separate, selectable, and never sent to LiteLLM.
 | cortex-code | native CLI credential | none | — | — | `installed/cortex_code.py:699` | n/a | cortex-code authenticates to a Snowflake account through SNOWFLAKE_HOST and keeps only the final model segment; there is no LLM endpoint seam. |
 | cursor-cli | native CLI credential | none | — | — | `installed/cursor_cli.py:863` | n/a | cursor-cli requires CURSOR_API_KEY from the process environment and exposes no base-URL seam; the gateway cannot replace Cursor's control plane. |
 | gemini-cli | Google key / OAuth | none | — | — | `installed/gemini_cli.py:61` | n/a | gemini-cli speaks Gemini generateContent through GOOGLE_GEMINI_BASE_URL and keeps only the final model segment; the platform gateway exposes OpenAI and Anthropic surfaces only. |
-| antigravity-cli | Antigravity OAuth token file | none | — | — | `installed/antigravity_cli.py:1228` | n/a | antigravity-cli authenticates with a Google OAuth token file, keeps only the final model segment, and exposes no base-URL seam. |
+| antigravity-cli | Antigravity OAuth token file | platform LiteLLM, openai_compatible | `AGY_LLM_GATEWAY_API_KEY` + `AGY_LLM_GATEWAY_URL` | gateway model | `installed/antigravity_cli.py:1947-1978` | requires retained smoke | Set `AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai`. |
 | antigravity-sdk | native CLI credential | none | — | — | `installed/antigravity_sdk.py:210` | n/a | antigravity-sdk requires GEMINI_API_KEY and keeps only the final model segment against Google's fixed Gemini endpoint. |
 | rovodev-cli | native CLI credential | none | — | — | `installed/rovodev_cli.py:627` | n/a | rovodev-cli authenticates to Atlassian with ROVODEV_USER_API_TOKEN from the process environment and ignores the model name; there is no endpoint seam. |
 | goose | `['anthropic', 'databricks', 'google', 'openai', 'tetrate']` key via model_connection | platform LiteLLM, openai_compatible | `OPENAI_API_KEY` + `OPENAI_BASE_URL` | Harbor model `openai/openrouter/inclusionai/ling-3.0-flash-fin:free`; reported `openrouter/inclusionai/ling-3.0-flash-fin:free` | `installed/goose.py:695` | proven: trial `65e0257c-c31f-4d3b-8c5f-6d6fa8b82bf8`, digest `sha256:05ad691854a4…` | none |

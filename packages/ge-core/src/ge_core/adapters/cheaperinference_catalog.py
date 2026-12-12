@@ -42,7 +42,7 @@ class _Model(_Tolerant):
     endpoint: str
     context_length: Annotated[int | None, Field(ge=1, le=100_000_000)] = None
     capabilities: _Capabilities
-    pricing: _Pricing
+    pricing: _Pricing | None = None
 
 
 class _Catalog(_Tolerant):
@@ -104,7 +104,7 @@ def _per_token(value: str | None) -> Decimal | None:
 
 
 def normalize_cheaperinference_catalog(
-    payload: object, *, secret: str
+    payload: object, *, secret: str, allow_unpriced: bool = False
 ) -> CheaperInferenceCatalog:
     """Turn a catalog body into models and keep each row's vendor."""
     if contains_secret(payload, secret):
@@ -128,10 +128,12 @@ def normalize_cheaperinference_catalog(
             item.type != "text"
             or item.endpoint != "/v1/chat/completions"
             or not item.capabilities.streaming
-            or item.pricing.currency != "USD"
+            or (item.pricing is not None and item.pricing.currency != "USD")
             or not is_cheaperinference_model_id(item.id)
         ):
             continue
+        if item.pricing is None and not allow_unpriced:
+            raise ValueError("CheaperInference catalog is invalid")
         models.append(
             CatalogModel(
                 provider_model_id=item.id,
@@ -154,7 +156,9 @@ def normalize_cheaperinference_catalog(
                         item.pricing.cache_write_input_per_million
                     ),
                     observed_at=observed_at,
-                ),
+                )
+                if item.pricing
+                else None,
                 vendor=item.provider,
             )
         )

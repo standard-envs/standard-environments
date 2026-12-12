@@ -507,7 +507,8 @@ async def test_deepseek_catalog_prices_each_model_from_the_row() -> None:
     }
 
 
-async def test_a_listed_model_the_row_does_not_price_is_not_listed() -> None:
+async def test_an_unpriced_listed_model_remains_available() -> None:
+    """A BYOK launch needs an available model even when no rate is known."""
     document = json.loads(DEEPSEEK_MODELS_BODY)
     document["data"].append({**document["data"][0], "id": "deepseek-v5-next"})
     body = json.dumps(document).encode()
@@ -523,9 +524,10 @@ async def test_a_listed_model_the_row_does_not_price_is_not_listed() -> None:
         FreshnessRequirement.DISPLAY_ALLOW_STALE,
     )
 
-    # Codex, PR 476: an unpriced model would be selectable but never admitted.
-    assert "deepseek-v5-next" not in {m.provider_model_id for m in result.models}
-    assert all(m.price is not None for m in result.models)
+    models = {model.provider_model_id: model for model in result.models}
+    assert models["deepseek-v5-next"].available
+    assert models["deepseek-v5-next"].price is None
+    assert models["deepseek-v4-pro"].price is not None
 
 
 async def test_deepseek_catalog_refuses_a_shape_the_row_does_not_admit() -> None:
@@ -1347,9 +1349,8 @@ async def test_list_account_models_never_falls_back_to_the_platform_key() -> Non
     assert own.credential_id == credential.credential_id
 
 
-async def test_list_account_models_marks_a_refresh_with_expired_prices_stale() -> None:
-    """424, Codex r3: CheaperInference can answer with prices it last checked
-    over 24 h ago; that refresh is stale, never fresh. Red before: FRESH."""
+async def test_account_models_keep_their_original_price_date_without_blocking() -> None:
+    """The account was just queried even if its price was checked yesterday."""
     body = _cheaperinference_body(
         ["claude-fable-5.1"],
         pricing_checked_at=datetime.now(UTC) - timedelta(hours=25),
@@ -1368,9 +1369,11 @@ async def test_list_account_models_marks_a_refresh_with_expired_prices_stale() -
         FreshnessRequirement.ADMISSION_FRESH,
     )
 
-    assert result.freshness is CatalogFreshness.STALE
-    assert result.reason is CatalogUnavailableReason.CACHE_EXPIRED
+    assert result.freshness is CatalogFreshness.FRESH
+    assert result.reason is None
     assert [m.provider_model_id for m in result.models] == ["claude-fable-5.1"]
+    assert result.models[0].available
+    assert result.models[0].price.observed_at < datetime.now(UTC) - timedelta(hours=24)
 
 
 async def test_a_static_price_past_its_verification_window_is_not_re_attested() -> None:
@@ -1412,11 +1415,8 @@ async def test_a_static_price_past_its_verification_window_is_not_re_attested() 
     observed = {m.price.observed_at for m in result.models if m.price is not None}
     assert observed == {datetime(2026, 1, 1, tzinfo=UTC)}
     assert not any(cheaperinference_price_is_fresh(when) for when in observed)
-    # Codex round 2: the roster must not offer what admission will refuse.
-    assert {m.availability_reason for m in result.models} == {
-        CatalogUnavailableReason.CACHE_EXPIRED
-    }
-    assert not any(m.available for m in result.models)
+    assert {m.availability_reason for m in result.models} == {None}
+    assert all(m.available for m in result.models)
 
 
 async def test_a_re_attested_static_price_never_outlives_its_verification_cutoff() -> (

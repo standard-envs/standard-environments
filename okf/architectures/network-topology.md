@@ -98,8 +98,9 @@ The Temporal VM also runs Tailscale and joins the tailnet as `ge-temporal` (auth
 Secret Manager, `ge-dev-temporal-tailscale-authkey`). Tailscale connects outward, so it
 needs no inbound firewall rule and none of the rules above is for it. On the VM,
 `infra/temporal/tailnet.nft` drops everything arriving on the tailnet interface except
-port 7233: the admin page has no login, so it, SSH and the HTTP API stay on IAP. No other
-machine in this project runs Tailscale.
+port 7233: the admin page has no login, so it, SSH and the HTTP API stay on IAP. The API can also open an isolated userspace Tailscale node for an owner's
+[linked proxy](platform-gateway.md). It changes no host routes or DNS settings
+and uses none of the Temporal VM's credentials.
 
 Google drops any inbound packet that no rule allows, so `ge-dev-app`, which has no deny
 rule of its own, is as closed to the internet as the other two. Outbound is open on all

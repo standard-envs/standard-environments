@@ -1204,27 +1204,24 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.antigravity_cli",
             GateKind.UNDETERMINED,
             frozenset(),
-            (
-                "`run()` passes agy the model id and names no provider, "
-                "so no provider-selectable route is inferred. Harbor v0.22 does "
-                "support headless Gemini API-key and ADC auth through its model "
-                "connection, and GE runs it from a sign-in."
-            ),
+            "Agy accepts an OpenAI wire protocol only through its gateway channel.",
             evidence=(
-                'raise ValueError("Model name is required")',
                 "def _resolve_api_key",
+                'if self._get_env("AGY_LLM_GATEWAY_URL")',
             ),
             key_symbol="_resolve_api_key",
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SUBSCRIPTION_CLI,
             routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
-            gateway_evidence=(
-                "provider, model = self._parse_model_name(self.model_name)",
-                "def _resolve_auth_token_path",
+            gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+            gateway_channel=_openai_channel(
+                api_key_env="AGY_LLM_GATEWAY_API_KEY",
+                base_url_env="AGY_LLM_GATEWAY_URL",
+                extra_env={"AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai"},
             ),
-            gateway_blocker=(
-                "antigravity-cli authenticates with a Google OAuth token file, "
-                "keeps only the final model segment, and exposes no base-URL seam."
+            gateway_evidence=(
+                'env["AGY_LLM_GATEWAY_URL"] = base_url',
+                'env["AGY_LLM_GATEWAY_API_KEY"] = self._resolve_api_key()',
             ),
         ),
         _row(

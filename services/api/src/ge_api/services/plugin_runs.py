@@ -53,6 +53,7 @@ from ge_api.services.analyses import (
     require_comparison_metrics,
     resolve_target,
 )
+from ge_api.services.api_proxy import gateway_provider, upstream_name
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialPreflight,
@@ -75,9 +76,9 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.task_tree import TaskFileNotFound
 from ge_api.settings import ApiSettings
+from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.models.model_providers import (
     ModelProvider,
-    litellm_byok_provider,
     own_key_judge_model,
     own_key_judge_row,
     own_key_model,
@@ -90,10 +91,10 @@ from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
 )
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
-    CredentialProvider,
     CredentialRole,
     agent_secret,
     provider_display_name,
@@ -135,7 +136,7 @@ def plugin_clis(
 
 #: A plugin run uses its picker's own sign-in or API key; no platform or OpenRouter
 #: route. An API key the gateway can call reaches its provider through the gateway.
-PLUGIN_CREDENTIAL_KINDS = (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_KEY)
+PLUGIN_CREDENTIAL_KINDS = (CredentialKind.OAUTH_SUBSCRIPTION, *GATEWAY_KINDS)
 
 
 class PluginRunRefused(RuntimeError):
@@ -548,21 +549,24 @@ def _check_role(found: Plugin, role: str, agent: str | None) -> None:
         )
 
 
-def plugin_gateway_channel(agent: str) -> GatewayChannel | None:
+def plugin_gateway_channel(agent: str, *, proxy: bool = False) -> GatewayChannel | None:
     """The gateway channel *agent*'s pinned CLI reads an API key from; None for a CLI
     that takes a sign-in only."""
     row = pinned_cli(agent)
-    return gateway_channel(row.run) if row is not None and row.run else None
+    if row is None or not row.run or (row.run.proxy_only and not proxy):
+        return None
+    return gateway_channel(row.run)
 
 
 def own_key_gateway_pair(
-    agent: str, provider: CredentialProvider
+    agent: str, credential: UserCredential
 ) -> tuple[ModelProvider | None, GatewayChannel | None]:
-    """The rule for a plugin pick on an API key, read by admission and by the picker's
-    roster: *provider*'s own-key row (the upstream) and *agent*'s gateway channel."""
-    own_key = litellm_byok_provider(provider)
-    upstream = own_key if own_key is not None and own_key.upstream is not None else None
-    return upstream, plugin_gateway_channel(agent)
+    """Resolve the same upstream and CLI channel for the picker and admission."""
+    proxy = credential.kind is CredentialKind.API_PROXY
+    row = gateway_provider(credential)
+    if not proxy and row is not None and row.upstream is None:
+        row = None
+    return row, plugin_gateway_channel(agent, proxy=proxy)
 
 
 def _gateway_pair(
@@ -570,7 +574,7 @@ def _gateway_pair(
 ) -> tuple[ModelProvider, GatewayChannel]:
     """The key's own-key row (the upstream) and the harness's gateway channel (its own
     protocol); a refusal names the one that is missing."""
-    own_key, channel = own_key_gateway_pair(agent, credential.provider)
+    own_key, channel = own_key_gateway_pair(agent, credential)
     if channel is None:
         raise PluginRunRefused(
             f"{agent} takes a sign-in only; it has no API-key gateway route",
@@ -610,7 +614,7 @@ def check_pick_credential(agent: str, credential: UserCredential | None) -> None
     provider, or an API key the gateway can call (any provider, OpenRouter included)."""
     if credential is None:
         return
-    if credential.kind is CredentialKind.API_KEY:
+    if credential.kind in GATEWAY_KINDS:
         _gateway_pair(agent, credential)
         return
     provider = provider_for_harness(agent)
@@ -630,6 +634,8 @@ def check_pick_credential(agent: str, credential: UserCredential | None) -> None
 def picks_through_gateway(agent: str | None, credential: UserCredential | None) -> bool:
     """Whether the picker offers this pick as a gateway route: an API key that is not
     the harness's own provider's (`agents` lists the native one as a plain route)."""
+    if credential is not None and credential.kind is CredentialKind.API_PROXY:
+        return True
     if credential is None or credential.kind is not CredentialKind.API_KEY:
         return False
     provider = provider_for_harness(agent) if agent else None
@@ -659,16 +665,20 @@ def picked_model(
 ) -> PickedModel:
     """A pick as the key's own-key row names it, as a job's does (`own_key_model`); the
     picker saves a gateway selection id (`_own_key_choices`). Others are kept."""
-    own_key = (
-        litellm_byok_provider(credential.provider)
-        if credential.kind is CredentialKind.API_KEY
-        else None
-    )
+    own_key = gateway_provider(credential) if credential.kind in GATEWAY_KINDS else None
     named = own_key_model(own_key, picked or model) if own_key else None
     if own_key is None or named is None:
         return PickedModel(model, picked or model, picked)
     cli_model = named.removeprefix(f"{own_key.harbor_model_prefix}/")
     return PickedModel(named, cli_model, cli_model)
+
+
+def _check_external_credential(credential: UserCredential) -> None:
+    """External runners cannot receive a run-scoped proxy key."""
+    if credential.kind is CredentialKind.API_PROXY:
+        raise PluginRunRefused(
+            "External orders require a run-scoped gateway key", code="route_not_offered"
+        )
 
 
 async def _checked_picks(
@@ -694,6 +704,8 @@ async def _checked_picks(
             credential = await read_credential(
                 session, credential_id=saved.credential_id, user_id=principal.user_id
             )
+            if found.manifest.external:
+                _check_external_credential(credential)
         _check_route(
             saved.agent,
             credential,
@@ -862,6 +874,7 @@ async def external_order(
             "their SE key",
             code="not_yours",
         )
+    _check_external_credential(credential)
     # A sign-in past its expiry is rotated before its health is read, as a job's
     # preflight does (`preflight_refresh`); a revoked one is refused by the refresh.
     if (credential.provider, credential.kind) in REFRESHABLE:
@@ -897,7 +910,7 @@ async def external_order(
             effort,
             credential.kind,
             gateway_env(cli.run, base_url=address, model=model),
-            gateway_file_texts(cli.run, base_url=address),
+            gateway_file_texts(cli.run, base_url=address, model=model),
             cli.run.api_key_env,
         )
     # Reviewed 2026-11-12 (pre-push review): a login the runner's CLI rotates is not
@@ -1312,7 +1325,7 @@ async def freeze_gateway_route(
 ) -> PluginRunGatewayRoute | None:
     """The run's own-key gateway route for *role*, priced now; None for a sign-in. An
     API key reaches a CLI only through the gateway, so it is refused where none can."""
-    if credential.kind is not CredentialKind.API_KEY:
+    if credential.kind not in GATEWAY_KINDS:
         return None
     lifecycle = services.gateway_route_lifecycle
     if (
@@ -1322,15 +1335,20 @@ async def freeze_gateway_route(
     ):
         raise PluginRunRefused(_NO_GATEWAY, code="gateway_required")
     row, channel = _gateway_pair(cli, credential)
-    assert row.upstream is not None
     # The CLI runs the provider's own id, so that id is what the key must serve.
     price = await admit_own_key_price(
         session, catalogs, row, credential, model_id=cli_model
     )
-    protocol = next(
-        protocol
-        for protocol, definition in GATEWAY_PROTOCOL_DEFINITIONS.items()
-        if definition == channel
+    harness = pinned_cli(cli)
+    assert harness is not None and harness.run is not None
+    protocol = (
+        PINNED_HARNESS_PROVIDER_SUPPORT[harness.run.harbor_agent].gateway_protocol
+        if harness.run.proxy_only and harness.run.harbor_agent
+        else next(
+            protocol
+            for protocol, definition in GATEWAY_PROTOCOL_DEFINITIONS.items()
+            if definition == channel
+        )
     )
     return _own_key_route(
         lifecycle,
@@ -1367,7 +1385,7 @@ async def freeze_judge_route(
     if (
         row is None
         or row.upstream is None
-        or credential.kind is not CredentialKind.API_KEY
+        or credential.kind not in GATEWAY_KINDS
         or credential.provider is not row.credential_provider
     ):
         raise PluginRunRefused(
@@ -1405,8 +1423,7 @@ def _own_key_route(
 ) -> PluginRunGatewayRoute:
     """The route row for one own-key model: *model_id* is the provider's name for it,
     *served_model* the name its caller sends the gateway."""
-    assert row.upstream is not None
-    upstream_model = f"{row.upstream.litellm_provider}/{model_id}"
+    upstream_model = upstream_name(row, credential, model_id)
     route_id = role_route_id(run_id, role)
     return PluginRunGatewayRoute(
         run_id=run_id,

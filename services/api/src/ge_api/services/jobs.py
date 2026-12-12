@@ -80,6 +80,13 @@ from ge_api.schemas import (
     RunGroupLaunchRequest,
     TeamLaunchConfig,
 )
+from ge_api.services.api_proxy import (
+    gateway_provider as credential_gateway_provider,
+)
+from ge_api.services.api_proxy import (
+    proxy_catalog,
+    upstream_name,
+)
 from ge_api.services.continuation import (
     CONTINUATION_CONFIG_KEY,
     ContinuationPlan,
@@ -147,6 +154,7 @@ from ge_api.services.trial_policy import (
 )
 from ge_api.services.visibility import runnable_to, trial_readable_to
 from ge_api.settings import CredentialModelCatalog
+from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
     effort_selector,
@@ -161,7 +169,6 @@ from ge_cli_core.models.model_providers import (
     judge_billed_by_platform_gateway,
     litellm_byok_provider,
     litellm_byok_provider_for_model,
-    own_key_gateway_providers,
     own_key_judge_row,
     own_key_model,
 )
@@ -798,7 +805,11 @@ def _with_user_gateway_budget(
     trial_count: int,
 ) -> float:
     """Raise an own-key route's base to the shared per-trial attempt budget."""
-    if intent is None or intent.credential_id is None:
+    if (
+        intent is None
+        or intent.credential_id is None
+        or intent.input_cost_per_token is None
+    ):
         return base_estimated_usd
     return own_key_estimated_usd(
         base_estimated_usd,
@@ -1296,12 +1307,12 @@ async def _litellm_byok_intent(
     credential = await read_credential(
         session, credential_id=credential_id, user_id=submitted_by
     )
-    row = litellm_byok_provider(credential.provider)
-    if row is None or row.upstream is None:
+    row = credential_gateway_provider(credential)
+    if row is None:
         return None
     name = provider_display_name(credential.provider)
     if (
-        credential.kind is not CredentialKind.API_KEY
+        credential.kind not in GATEWAY_KINDS
         or credential_health(credential) not in RUNNABLE_HEALTH
     ):
         raise JobSubmissionRefused(f"{name} credential is not runnable")
@@ -1328,7 +1339,7 @@ async def _litellm_byok_intent(
         raise JobSubmissionRefused(f"{name} model route is invalid")
     prefix = f"{row.harbor_model_prefix}/"
     model_id = named_model.removeprefix(prefix)
-    upstream_model = f"{row.upstream.litellm_provider}/{model_id}"
+    upstream_model = upstream_name(row, credential, model_id)
     harnesses = _gateway_harnesses(agents, targets, agent_options)
     canonical_model = f"{prefix}{model_id}"
     try:
@@ -1433,11 +1444,11 @@ async def _litellm_byok_intent(
 
 @dataclass(frozen=True, slots=True)
 class OwnKeyPrice:
-    """A model's fresh price on one own-key credential, as admission froze it."""
+    """A listed model and its optional rates at admission."""
 
     credential_secret_ref: str
-    input_cost_per_token: float
-    output_cost_per_token: float
+    input_cost_per_token: float | None
+    output_cost_per_token: float | None
     cache_read_input_token_cost: float | None
     cache_creation_input_token_cost: float | None
     catalog_endpoint: str | None
@@ -1454,19 +1465,22 @@ async def admit_own_key_price(
     model_id: str,
     admission: ModelAdmission | None = None,
 ) -> OwnKeyPrice:
-    """The credential-scoped fresh price for *model_id* on *credential*'s own-key
-    row; refused when the key cannot list it or no fresh price exists."""
+    """Authorize the listed model independently of optional token rates."""
     name = provider_display_name(credential.provider)
     admitted_ref = credential.secret_ref
     ref = credential_ref(credential)
-    catalog = await catalogs.own_key_catalog(
-        row.id,
-        credential=ref,
-        freshness=FreshnessRequirement.ADMISSION_FRESH,
-        listed=admission.own_key_listing(row.id, ref) if admission else None,
-        read_public=partial(admission.own_key_public_catalog, session, catalogs)
-        if admission is not None
-        else None,
+    catalog = (
+        proxy_catalog(credential)
+        if credential.kind is CredentialKind.API_PROXY
+        else await catalogs.own_key_catalog(
+            row.id,
+            credential=ref,
+            freshness=FreshnessRequirement.ADMISSION_FRESH,
+            listed=admission.own_key_listing(row.id, ref) if admission else None,
+            read_public=partial(admission.own_key_public_catalog, session, catalogs)
+            if admission is not None
+            else None,
+        )
     )
     await session.refresh(credential)
     if (
@@ -1487,22 +1501,22 @@ async def admit_own_key_price(
         None,
     )
     if (
-        catalog.freshness is not CatalogFreshness.FRESH
-        or catalog.credential_id != credential.credential_id
-        or catalog.observed_at is None
+        catalog.credential_id != credential.credential_id
         or match is None
-        or match.price is None
-        or not cheaperinference_price_is_fresh(match.price.observed_at)
+        or not match.available
     ):
-        raise JobSubmissionRefused(
-            f"{name} model requires a fresh credential-scoped price"
-        )
-    cache_read = match.price.input_cache_read_usd_per_token
-    cache_write = match.price.input_cache_write_usd_per_token
+        raise JobSubmissionRefused(f"{name} model is unavailable for this credential")
+    if match.price is not None and not cheaperinference_price_is_fresh(
+        match.price.observed_at
+    ):
+        match = replace(match, price=None)
+    rate = match.price
+    cache_read = rate.input_cache_read_usd_per_token if rate else None
+    cache_write = rate.input_cache_write_usd_per_token if rate else None
     return OwnKeyPrice(
         credential_secret_ref=admitted_ref,
-        input_cost_per_token=float(match.price.input_usd_per_token),
-        output_cost_per_token=float(match.price.output_usd_per_token),
+        input_cost_per_token=float(rate.input_usd_per_token) if rate else None,
+        output_cost_per_token=float(rate.output_usd_per_token) if rate else None,
         cache_read_input_token_cost=float(cache_read)
         if cache_read is not None
         else None,
@@ -1510,7 +1524,9 @@ async def admit_own_key_price(
         if cache_write is not None
         else None,
         catalog_endpoint=catalog.endpoint,
-        catalog_observed_at=match.price.observed_at,
+        catalog_observed_at=rate.observed_at
+        if rate
+        else catalog.observed_at or datetime.now(UTC),
         model=match,
     )
 
@@ -3091,7 +3107,8 @@ def _judge_credential_refusal(
         return None
     if (
         row.credential_provider is credential.provider
-        and credential.kind in row.credential_kinds
+        and credential.kind
+        in row.judge_kinds(own_key=own_key_judge_row(judge_selector or "") is not None)
     ):
         return None
     return (
@@ -3391,23 +3408,33 @@ def _model_route_row(route: ModelRoute) -> JobModelRoute:
                 harness_name=target.harness,
                 provider_model_id=target.provider_model_id,
                 harbor_model_name=target.harbor_model_name,
-                input_usd_per_token=target.price.input_usd_per_token,
-                output_usd_per_token=target.price.output_usd_per_token,
-                request_usd=target.price.request_usd,
-                image_usd=target.price.image_usd,
-                web_search_usd=target.price.web_search_usd,
-                internal_reasoning_usd=target.price.internal_reasoning_usd,
+                input_usd_per_token=target.price.input_usd_per_token
+                if target.price
+                else None,
+                output_usd_per_token=target.price.output_usd_per_token
+                if target.price
+                else None,
+                request_usd=target.price.request_usd if target.price else None,
+                image_usd=target.price.image_usd if target.price else None,
+                web_search_usd=target.price.web_search_usd if target.price else None,
+                internal_reasoning_usd=target.price.internal_reasoning_usd
+                if target.price
+                else None,
                 input_cache_read_usd_per_token=(
                     target.price.input_cache_read_usd_per_token
+                    if target.price
+                    else None
                 ),
                 input_cache_write_usd_per_token=(
                     target.price.input_cache_write_usd_per_token
+                    if target.price
+                    else None
                 ),
-                price_observed_at=target.price.observed_at,
-                currency=target.price.currency,
-                token_unit=target.price.token_unit,
-                request_unit=target.price.request_unit,
-                image_unit=target.price.image_unit,
+                price_observed_at=target.price.observed_at if target.price else None,
+                currency=target.price.currency if target.price else "USD",
+                token_unit=target.price.token_unit if target.price else "token",
+                request_unit=target.price.request_unit if target.price else "request",
+                image_unit=target.price.image_unit if target.price else "image",
             )
             for target in route.targets
         ],
@@ -3433,6 +3460,13 @@ async def validate_models_for_selected_credential(
     credential = selected.get(CredentialRole.AGENT)
     if credential is None:
         raise JobSubmissionRefused("models require one exact runnable agent credential")
+    if credential.kind is CredentialKind.API_PROXY:
+        catalog = proxy_catalog(credential)
+        row = credential_gateway_provider(credential)
+        assert row is not None
+        if set(models) - {model.harbor_model_name for model in catalog.models}:
+            raise JobSubmissionRefused("models not allowed for this API proxy")
+        return {row.id: catalog}
     static = next(
         (
             item
@@ -4815,8 +4849,14 @@ async def submit_task_job(
         # 1610: only the gateway records which provider served a CLI's calls.
         platform_gateway = gateway_lifecycle
         redirected = True
-    byok_row = _byok_launch_row(
-        normalized_targets, key_provider, via_gateway=platform_gateway is not None
+    if selected_key is not None and selected_key.kind is CredentialKind.API_PROXY:
+        platform_gateway = gateway_lifecycle or platform_gateway
+    byok_row = (
+        credential_gateway_provider(selected_key)
+        if selected_key is not None and selected_key.kind is CredentialKind.API_PROXY
+        else _byok_launch_row(
+            normalized_targets, key_provider, via_gateway=platform_gateway is not None
+        )
     )
     byok_selected = credential_id is not None and byok_row is not None
     if byok_selected and not cheaperinference_byok_enabled:
@@ -5218,9 +5258,6 @@ async def submit_task_job(
         )
         estimated_usd = float(prepared_route.total_estimated_usd)
 
-    if prepared_route is not None and datetime.now(UTC) >= prepared_route.fresh_until:
-        await _abandon_prepared_route(model_gateway, prepared_route)
-        raise JobSubmissionRefused("OpenRouter price snapshot expired before enqueue")
     draft_revision_id = getattr(task, "draft_revision_id", None)
     subject_id = task.task_id or draft_revision_id
     assert subject_id is not None
@@ -5246,7 +5283,7 @@ async def submit_task_job(
             )
             await session.refresh(route_credential)
             if (
-                route_credential.provider not in own_key_gateway_providers()
+                credential_gateway_provider(route_credential) is None
                 or credential_health(route_credential) not in RUNNABLE_HEALTH
                 or (
                     gateway_intent is not None

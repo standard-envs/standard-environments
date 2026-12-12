@@ -854,7 +854,7 @@ describe("AgentSelector", () => {
     }
   });
 
-  it("marks a fresh listing stale at price expiry, then rereads on a live change (Codex r8)", async () => {
+  it("keeps a listing fresh at price expiry and rereads it on a live change", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     installFakeEventSource();
     const { Wrapper } = liveWrapper();
@@ -924,7 +924,8 @@ describe("AgentSelector", () => {
         await vi.advanceTimersByTimeAsync(61_000);
       });
       expect(loadCredentialModels).toHaveBeenCalledTimes(1);
-      expect(reported()).toMatchObject({ freshness: "stale", reason: "cache_expired" });
+      expect(reported()?.freshness).toBe("fresh");
+      expect(reported()?.reason).toBeUndefined();
       await act(async () => emitChange(["listings:dev-contributor"]));
       await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
     } finally {
@@ -1280,10 +1281,8 @@ describe("AgentSelector", () => {
         string,
         { freshness: string; reason?: string }
       >;
-      expect(listings.get(OTHER_CREDENTIAL_ID)).toMatchObject({
-        freshness: "stale",
-        reason: "cache_expired",
-      });
+      expect(listings.get(OTHER_CREDENTIAL_ID)?.freshness).toBe("fresh");
+      expect(listings.get(OTHER_CREDENTIAL_ID)?.reason).toBeUndefined();
       await act(async () => emitChange(["listings:dev-contributor"]));
       await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
     } finally {

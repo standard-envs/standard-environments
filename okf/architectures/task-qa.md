@@ -191,15 +191,15 @@ Changing the harness or credential applies to new conversations; existing sessio
 keep their frozen credential while it remains healthy and its owner active.
 Off, clearing the configured credential, and credential revocation still stop them.
 On Everyone a session runs on its starter's own pick, so clearing the card's credential stops no session.
-A session on an API key always goes through the platform gateway like a plugin run
+A session on an API key or CLI API proxy always goes through the platform gateway like a plugin run
 (2026-11-07), the key being any provider's the gateway can call: where the deployment has no
 gateway or user-funded routing is off, `create_session` refuses it (409), and a generation whose
 session has no route (created before the rule) fails with "start it again". `create_session` freezes a `plugin_run_gateway_routes` row keyed on the
 session id and the `default` role (a conversational plugin has no roles) with the key's admitted price, and each generation's launch mints a fresh gateway
 key for the CLI's model into the generation secret, revoking the previous generation's key.
 The order carries `gateway_base_url`, and the runtime sets the CLI's gateway address from it.
-Before minting each generation key, launch refreshes a stale price or one whose request fee
-is unknown (`request_cost` is null); a recorded zero fee stays fee-free. Finish revokes the key only
+A replacement credential must still list the selected model. The price and fee
+are optional, and their age does not prevent resuming a session. Finish revokes the key only
 when its generation is still current, under the session lock the next launch takes
 (`okf/architectures/platform-gateway.md`). A release step after finish (`task_qa_release_gateway`,
 behind `task-qa-release-gateway-after-finish-v1`) repeats the revoke and raises while a key is

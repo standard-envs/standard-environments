@@ -7636,6 +7636,7 @@
         "enum": [
           "oauth_subscription",
           "api_key",
+          "api_proxy",
           "admin_key"
         ],
         "title": "CredentialKind",
@@ -31037,6 +31038,49 @@
         "title": "SystemErrorKind",
         "type": "string"
       },
+      "TailnetRead": {
+        "description": "The only tailnet fields returned to the owner.",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "tailnet_id": {
+            "format": "uuid",
+            "title": "Tailnet Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tailnet_id",
+          "label"
+        ],
+        "title": "TailnetRead",
+        "type": "object"
+      },
+      "TailnetWrite": {
+        "description": "A named reusable, ephemeral Tailscale auth key.",
+        "properties": {
+          "label": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "secret": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "secret"
+        ],
+        "title": "TailnetWrite",
+        "type": "object"
+      },
       "Target": {
         "additionalProperties": false,
         "description": "A stable contextual help key bound to a concrete block.",
@@ -35973,6 +36017,17 @@
           "provider": {
             "$ref": "#/components/schemas/CredentialProvider"
           },
+          "proxy_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Url"
+          },
           "secret": {
             "minLength": 1,
             "title": "Secret",
@@ -36005,6 +36060,18 @@
               }
             ],
             "title": "Stated Balance On"
+          },
+          "tailnet_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tailnet Id"
           }
         },
         "required": [
@@ -36122,6 +36189,17 @@
           "provider": {
             "$ref": "#/components/schemas/CredentialProvider"
           },
+          "proxy_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Url"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -36156,6 +36234,18 @@
               }
             ],
             "title": "Stated Balance On"
+          },
+          "tailnet_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tailnet Id"
           },
           "unusable_reason": {
             "anyOf": [
@@ -36216,6 +36306,17 @@
             "title": "Label",
             "type": "string"
           },
+          "proxy_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Url"
+          },
           "secret": {
             "minLength": 1,
             "title": "Secret",
@@ -36248,6 +36349,18 @@
               }
             ],
             "title": "Stated Balance On"
+          },
+          "tailnet_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tailnet Id"
           }
         },
         "title": "UserCredentialUpdate",
@@ -59023,6 +59136,187 @@
           }
         },
         "summary": "Replace your own profile",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/tailnets": {
+      "get": {
+        "description": "Return the caller's saved network names without any secrets.",
+        "operationId": "listTailnets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TailnetRead"
+                  },
+                  "title": "Response Listtailnets",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Tailnets",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "description": "Save or rotate an owner's reusable auth key without copying it to proxy rows.",
+        "operationId": "saveTailnet",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "tailnet_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tailnet Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TailnetWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TailnetRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Tailnet",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/tailnets/{tailnet_id}": {
+      "delete": {
+        "description": "Keep linked private proxies from silently switching to public networking.",
+        "operationId": "removeTailnet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tailnet_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tailnet Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Tailnet",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "description": "Save or rotate an owner's reusable auth key without copying it to proxy rows.",
+        "operationId": "replaceTailnet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tailnet_id",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tailnet Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TailnetWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TailnetRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace Tailnet",
         "tags": [
           "settings"
         ]

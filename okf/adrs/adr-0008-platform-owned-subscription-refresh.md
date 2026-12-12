@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-10-11T17:37:40Z"
+timestamp: "2026-12-12T16:44:03Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -67,6 +67,10 @@ dispatch, or have the platform own the refresh under a login the laptop does
 not touch.
 
 ## Decision
+
+[CLI API proxy credentials](adr-0040-cli-api-proxy.md) leave OAuth refresh
+with the user's proxy. GE refreshes the model list using the proxy client key.
+
 
 1. **The platform refreshes.** `refresh_codex_auth_json` posts the stored
    refresh token to `https://auth.openai.com/oauth/token` under the OAuth client

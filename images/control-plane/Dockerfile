@@ -1,5 +1,10 @@
 # The hosted VM's control plane: API, worker and orchestrator, which open Cloud SQL
 # in-process. Built by scripts/build_hosted_image.py; the base is mirrored into Artifact Registry.
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS tailnet
+WORKDIR /build
+COPY app/services/api/scripts/tailnet/ ./
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /ge-tailnet .
+
 FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:cc9dffa47c8294ba9bb795a8dfaeb7b76f2b30acade2c52a461a2999d127eb00
 
 ARG GE_CONTENT_VERSION
@@ -31,6 +36,7 @@ RUN set -eux; \
     rm -rf /stage; \
     python -c "import ge_api.main, ge_worker.main, ge_orchestrator.main; print('control plane import ok')"
 
+COPY --from=tailnet /ge-tailnet /usr/local/bin/ge-tailnet
 COPY runner-code /opt/ge/runner-code
 ENV GE_RUNNER__CODE_WHEELS_DIR=/opt/ge/runner-code
 ENV GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json

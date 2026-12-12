@@ -1160,6 +1160,13 @@ def _model_identity(
             return (provider_name, stable_name) if stable_name is not None else None
 
     native = (harness, requested, observed_provider, observed_name, resolved_model_name)
+    # A historical vendor prefix can also name today's gateway protocol.
+    if (
+        not routed
+        and (provider := provider_row_for_harness(harness)) is not None
+        and requested.partition("/")[0] in provider.earlier_prefixes
+    ):
+        return _native_identity(*native)
     try:
         channel = _recorded_channel(harness, agent)
     except ValueError:
@@ -1314,6 +1321,8 @@ def evaluate_configuration(
     judge_credential_exposed: bool = False,
     judge_model_exposed: bool = False,
     agent_uses_gateway_route: bool | None = None,
+    agent_proxy: bool = False,
+    judge_proxy: bool = False,
     judge_isolation_unproven: bool = False,
 ) -> tuple[dict[str, object], str] | UnrecordedReason:
     """Return comparable configuration identity, else the check that stopped it. A
@@ -1359,6 +1368,14 @@ def evaluate_configuration(
     if identity is None:
         return UnrecordedReason.MODEL_IDENTITY_UNPROVEN
     model_provider, model_name = identity
+    if agent_proxy or judge_proxy:
+        roles = "+".join(
+            role
+            for role, used in (("agent", agent_proxy), ("judge", judge_proxy))
+            if used
+        )
+        model_name = f"proxy-{roles}/{model_provider}/{model_name}"
+        model_provider = "api-proxy"
     safe_options = _safe_options(
         harness,
         config,

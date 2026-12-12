@@ -107,7 +107,7 @@ returns the models as the last sync marked them (the sync marks a price older th
 hours `cache_expired`), so a model priced fresh at the sync stays listed after its price
 passes 24 hours, until the next start or admin refresh; a provider with no row yet adds
 no rows. The picker (`listingExpiresAt` in `agent-selector.tsx`) marks a held credential
-listing stale at its earliest future price or freshness deadline without reading it again.
+listing stale at its listing freshness deadline. Price age alone leaves it selectable.
 A listing event triggers the next read. A newer roster observation also drops a held
 credential listing and asks again once per roster read, when that listing is fresh and
 timestamped and a route was observed after it (`rosterObservedAt`). This replaces a read
@@ -254,8 +254,10 @@ the full row adds one `byo_api_key` route per such key whose catalog is fresh or
 read did not list (#1784). Both need
 `cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
 natively is left to its credential path. With the flag those are the row's only own-key routes:
-a trial's gateway proof adds none, so a harness a plugin runs on a sign-in only (`grok-build`,
-no gateway channel) lists no key route a save would refuse. The flag also drops the
+a trial's gateway proof adds none. A CLI API proxy gets its own `byo_api_key`
+route with the saved model list even beside the same provider's native credential.
+Grok and Antigravity accept the proxy route while retaining their sign-in path.
+The flag also drops the
 platform-funded route and catalog and the self-hosted catalog, whatever the caller's funding: a
 plugin pick with no credential of the caller's own is never saved (`routeRefusal` on the page,
 `check_pick_credential` on the API). A harness with a gateway channel, no native credential path and no such key stays
@@ -543,7 +545,9 @@ database error leaves every mark set instead, and the pass retries.
 the same transaction (`services/agent_pick_cards.py`). Every mark of `dirty_version` therefore
 rebuilds cards as well. A write that changes only cards sets
 `agent_verdict_viewers.cards_version` instead, because Zero publishes `dirty_version` and an
-open picker empties while that is set. The deferred triggers of migration `b6d41f9c27ae` set it:
+open picker empties while that is set. A proxy refresh (`852a1b2c3d4e`) marks the owner's roster
+and publishes `listings:` for that owner at commit. The deferred triggers of migration
+`b6d41f9c27ae` set the card marker for these writes:
 
 - for the owner: a `user_plugin_picks` or `user_cli_models` insert or delete, a change of a
   pick's `agent` or `credential_id`, and a change of a list row's `versions` or `requested`

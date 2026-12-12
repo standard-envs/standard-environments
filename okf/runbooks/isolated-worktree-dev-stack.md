@@ -360,6 +360,14 @@ facade from the `runtime_gateway_url` output. Set the management identity-token
 audience and shared runtime URL as documented there; the per-lane map is then
 not needed.
 
+For a private CLI API proxy, run `mise run dev:tailnet` in the worktree to build
+the userspace helper in its virtual environment. Set `GE_GATEWAY_API_URL` to
+the web origin plus `/api` when starting LiteLLM, for example
+`http://localhost:3090/api`. Use matching `GE_GATEWAY_API_TOKEN` on LiteLLM
+and `GE_METER__GATEWAY_HOOK_TOKEN` on the API and worker. Save the network key
+in Settings and select it on the proxy credential. The helper needs no host
+Tailscale login. The hosted control-plane image builds the same helper.
+
 ## 5. Every worker serves every registered lane
 
 `_served_environments()` returns the worker's own lane plus every runner the

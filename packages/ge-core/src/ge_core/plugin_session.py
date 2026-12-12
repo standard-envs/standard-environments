@@ -488,7 +488,9 @@ def _session_command(
             model=order.model,
         )
     )
-    write_gateway_files(home, row.run, base_url=order.gateway_base_url)
+    write_gateway_files(
+        home, row.run, base_url=order.gateway_base_url, model=order.model
+    )
     # Each session command disables built-in tools; only broker tools are registered.
     command = [str(binary), *row.run.session_argv]
     command = credential_command(

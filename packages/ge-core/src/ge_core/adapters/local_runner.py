@@ -1138,7 +1138,9 @@ class LocalHarborRunner:
                     if (
                         points := upstream.cache_control_points(
                             target.provider_model_id,
-                            cache_write_price=target.price.input_cache_write_usd_per_token,
+                            cache_write_price=target.price.input_cache_write_usd_per_token
+                            if target.price
+                            else None,
                         )
                     )
                     is not None

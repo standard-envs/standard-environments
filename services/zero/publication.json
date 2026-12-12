@@ -1052,7 +1052,9 @@
         "label",
         "last_used_at",
         "provider",
+        "proxy_url",
         "revoked_at",
+        "tailnet_id",
         "user_id",
         "vault_stated_balance",
         "vault_usage"

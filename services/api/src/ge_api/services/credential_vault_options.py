@@ -13,7 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import CredentialVaultOptions
 from ge_api.schemas import CredentialOptionRead
 from ge_api.services.user_cli_models import listing_groups
-from ge_cli_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
+from ge_cli_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    PROXY_PROVIDERS,
+    DeliveryMode,
+)
 from ge_core.adapters.factory import Services
 from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS
 from ge_core.models.compute_providers import COMPUTE_DELIVERY, COMPUTE_PROVIDERS
@@ -99,6 +103,8 @@ def build_credential_options(
                 dict.fromkeys((*offered.kinds, CredentialKind.ADMIN_KEY))
             )
     for option in by_provider.values():
+        if cheaperinference_byok_enabled and option.provider in PROXY_PROVIDERS:
+            option.kinds.append(CredentialKind.API_PROXY)
         option.task_secret_env = [
             name
             for row in TASK_SECRETS.values()
@@ -162,7 +168,8 @@ def build_credential_display_facts(
                     if kind is CredentialKind.OAUTH_SUBSCRIPTION
                     else None
                 ),
-                "lists_models": bool(listing_groups(provider, kind)),
+                "lists_models": kind is CredentialKind.API_PROXY
+                or bool(listing_groups(provider, kind)),
                 "gateway_env": gateway_env,
             }
     return facts
