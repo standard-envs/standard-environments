@@ -10,6 +10,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql import operators, visitors
+from sqlalchemy.sql.elements import BooleanClauseList
 
 from ge_api.db.tables import RunGroupTask
 from ge_api.db.tables.compute_usage import ComputeUsageAttempt
@@ -43,6 +44,13 @@ class _Recorder:
         return _NoRows()
 
 
+def _conjuncts(clause: Any) -> list[Any]:
+    """The AND-ed terms of *clause*, nested ANDs flattened and subqueries left whole."""
+    if isinstance(clause, BooleanClauseList) and clause.operator is operators.and_:
+        return [term for part in clause.clauses for term in _conjuncts(part)]
+    return [clause]
+
+
 def _index(model: Any, name: str) -> sa.Index:
     """The index *name* declared on *model*'s table."""
     return next(index for index in model.__table__.indexes if index.name == name)
@@ -67,11 +75,17 @@ async def test_review_sweep_filter_is_the_reviewed_index_predicate() -> None:
     index = _index(RunGroupTask, "ix_run_group_tasks_reviewed")
     assert [column.name for column in index.columns] == ["task_id"]
     predicate = str(index.dialect_options["postgresql"]["where"])
+    sweep = next(
+        stmt
+        for stmt in recorder.statements
+        if "FOR UPDATE OF run_group_tasks"
+        in str(stmt.compile(dialect=postgresql.dialect()))
+    )
     conjuncts = [
         str(clause.compile(dialect=postgresql.dialect())).removeprefix(
             "run_group_tasks."
         )
-        for clause in recorder.statements[0].whereclause.clauses
+        for clause in _conjuncts(sweep.whereclause)
     ]
     assert predicate in conjuncts
 

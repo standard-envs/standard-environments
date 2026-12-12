@@ -38,10 +38,6 @@ def _declared(
 def test_migration_builds_the_declared_indexes_concurrently_without_dml() -> None:
     """Upgrade rebuilds an invalid index and creates both concurrently inside the
     autocommit block, as the models declare them; downgrade drops both."""
-    assert not any(
-        word in _MIGRATION.read_text().upper()
-        for word in ("INSERT ", "UPDATE ", "DELETE ")
-    )
     module = run_path(str(_MIGRATION))
     events: list[tuple[str, Any]] = []
     in_autocommit = False
@@ -56,8 +52,9 @@ def test_migration_builds_the_declared_indexes_concurrently_without_dml() -> Non
         finally:
             in_autocommit = False
 
-    def validity(_stmt: Any, params: dict[str, str]) -> SimpleNamespace:
-        """Report the review index invalid, as a failed concurrent build leaves it."""
+    def validity(stmt: Any, params: dict[str, str]) -> SimpleNamespace:
+        """Allow only the catalog lookup, and report the review index invalid."""
+        assert str(stmt).startswith("SELECT indisvalid FROM pg_index ")
         invalid = params["name"] == "ix_run_group_tasks_reviewed"
         return SimpleNamespace(scalar=lambda: False if invalid else None)
 

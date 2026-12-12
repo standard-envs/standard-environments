@@ -61,5 +61,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop both indexes transactionally."""
+    # Review asked for a concurrent drop here. The release chain never rolls the schema
+    # back (CLAUDE.md After merge 3), and 20261205's downgrade drops the same way.
     for name, table, _, _ in reversed(_INDEXES):
         op.drop_index(name, table_name=table, if_exists=True)
