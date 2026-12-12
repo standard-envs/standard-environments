@@ -1,0 +1,55 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/fix-analyze-status-invented-claims"
+  at: "2026-12-12T10:35:16.298112Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited paragraph line 921 in okf/datasets/dataset-taxonomy-publication.md against edited AnalyzeBoardStatus in services/api/src/ge_api/schemas.py (lines 4792-4813), regenerated AnalyzeBoardStatus in services/api/openapi.json (lines 1792-1882), and services/api/src/ge_api/routers/datasets.py (lines 417-446); verified with test_analyze_board_status_api.py (6 passed). Rest of note not re-read."
+  details: "Updated /datasets/{id}/analyze/status description to include per-viewer judging and invented_claims."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent9/fix-analyze-status-invented-claims"
+  at: "2026-12-12T10:35:18.462017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with rg for AnalyzeBoardStatus, invented_claims, and analyze/status (0 matches); adding invented_claims property to AnalyzeBoardStatus in schemas.py and openapi.json changes no operation path/method/summary or other schema. Rest of each note not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/fix-analyze-status-invented-claims"
+  at: "2026-12-12T10:35:18.462017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with rg for AnalyzeBoardStatus, invented_claims, and analyze/status (0 matches); adding invented_claims property to AnalyzeBoardStatus in schemas.py and openapi.json changes no operation path/method/summary or other schema. Rest of each note not read."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/fix-analyze-status-invented-claims"
+  at: "2026-12-12T10:35:18.462017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with rg for AnalyzeBoardStatus, invented_claims, and analyze/status (0 matches); adding invented_claims property to AnalyzeBoardStatus in schemas.py and openapi.json changes no operation path/method/summary or other schema. Rest of each note not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent9/fix-analyze-status-invented-claims"
+  at: "2026-12-12T10:35:18.462017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with rg for AnalyzeBoardStatus, invented_claims, and analyze/status (0 matches); adding invented_claims property to AnalyzeBoardStatus in schemas.py and openapi.json changes no operation path/method/summary or other schema. Rest of each note not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent9/fix-analyze-status-invented-claims"
+  at: "2026-12-12T10:35:18.462017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with rg for AnalyzeBoardStatus, invented_claims, and analyze/status (0 matches); adding invented_claims property to AnalyzeBoardStatus in schemas.py and openapi.json changes no operation path/method/summary or other schema. Rest of each note not read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent9/fix-analyze-status-invented-claims"
+  at: "2026-12-12T10:35:18.462017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with rg for AnalyzeBoardStatus, invented_claims, and analyze/status (0 matches); adding invented_claims property to AnalyzeBoardStatus in schemas.py and openapi.json changes no operation path/method/summary or other schema. Rest of each note not read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/fix-analyze-status-invented-claims"
+  at: "2026-12-12T10:35:18.462017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with rg for AnalyzeBoardStatus, invented_claims, and analyze/status (0 matches); adding invented_claims property to AnalyzeBoardStatus in schemas.py and openapi.json changes no operation path/method/summary or other schema. Rest of each note not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/fix-analyze-status-invented-claims"
+  at: "2026-12-12T10:35:18.462017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes with rg for AnalyzeBoardStatus, invented_claims, and analyze/status (0 matches); adding invented_claims property to AnalyzeBoardStatus in schemas.py and openapi.json changes no operation path/method/summary or other schema. Rest of each note not read."

@@ -1790,7 +1790,7 @@
         "type": "object"
       },
       "AnalyzeBoardStatus": {
-        "description": "A stored board's ids and live state without its document: the score flags and\nhow many of its runs this viewer may read a grade, or several, of.",
+        "description": "A stored board's ids, score flags and per-viewer stats (regrades, judging and\ninvented-claim assessments) without its document.",
         "properties": {
           "board_id": {
             "format": "uuid",
@@ -1806,6 +1806,18 @@
             "format": "date-time",
             "title": "Computed At",
             "type": "string"
+          },
+          "invented_claims": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invented Claims"
           },
           "judge_board_id": {
             "anyOf": [
