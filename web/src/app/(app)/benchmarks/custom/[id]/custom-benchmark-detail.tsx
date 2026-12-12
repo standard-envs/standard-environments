@@ -613,9 +613,6 @@ function CustomBenchmarkDetailView({
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
           {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} canRefine={qaMine && !qaAccess.closed} keepComparisonFocus={keepComparisonFocus} /> : null}
-      {view === "runs" ? (
-            <BenchmarkRuns key={groupId ?? ""} source={source} initialGroupId={groupId} />
-          ) : null}
           {/* Tasks stays mounted once read: its table holds the only copy of an unsaved order. */}
           <div hidden={view !== "tasks"}>
             {/* An archive or field save in flight holds the table and the launcher too. */}
@@ -656,6 +653,11 @@ function CustomBenchmarkDetailView({
           </div>
         </>
       )}
+      {/* Runs needs nothing from the detail, so it starts with the view and stays up unless the load error shows.
+          The tab strip appears above it once the detail answers; that shift is the cost of the earlier start. */}
+      {view === "runs" && (data || !benchmark.error) ? (
+        <BenchmarkRuns key={groupId ?? ""} source={source} initialGroupId={groupId} />
+      ) : null}
     </div>
     </CustomBenchmarkEditReset.Provider>
     </ZeroLeaderboardPageProvider>
