@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0037-bun-package-manager.md"
+  by: "agent1/sta-846-bun-parser"
+  at: "2026-12-12T09:43:09.469249Z"
+  kind: reread
+  status: pass
+  method: "Re-read adr-0037 in full (1-93) after the last edit against .bun-version, scripts/polling_guard/parser/{bunfig.toml,package.json,setup.sh:1-44}, scripts/polling_parser_install.py:1-108, scripts/check_dependency_policy.py:140-170, .github/workflows/ci.yml:73-87; Dependabot and alert-triage consequences rest on the team research notes, not re-checked here"
+  details: "STA-846 P846: polling parser moved to Bun (bunfig.toml, bun.lock, receipt node_modules/.bun-install-receipt.json, --force only over a damaged tree), Bun-root dependency policy, selectors and CI tools Bun step"
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-846-bun-parser"
+  at: "2026-12-12T09:43:11.659344Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md covers list (155-165) and parser paragraph (1100-1124) against setup.sh:1-44, polling_parser_install.py:1-108 and cli/tests/parser_install.py; the rest of the note was not re-read"
+  details: "STA-846 P846: polling parser moved to Bun (bunfig.toml, bun.lock, receipt node_modules/.bun-install-receipt.json, --force only over a damaged tree), Bun-root dependency policy, selectors and CI tools Bun step"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agent1/sta-846-bun-parser"
+  at: "2026-12-12T09:43:13.878574Z"
+  kind: reread
+  status: pass
+  method: "Re-read pre-push-reviews.md:300-310, 600-612 and 699 against setup.sh:1-44, polling_parser_install.py:1-108 and scripts/run_touched_tests.py:1942-1950 (install_polling_parser); the rest of the note was not re-read"
+  details: "STA-846 P846: polling parser moved to Bun (bunfig.toml, bun.lock, receipt node_modules/.bun-install-receipt.json, --force only over a damaged tree), Bun-root dependency policy, selectors and CI tools Bun step"
+- note: "okf/architectures/polling-config-guard.md"
+  by: "agent1/sta-846-bun-parser"
+  at: "2026-12-12T09:43:16.088066Z"
+  kind: reread
+  status: pass
+  method: "Re-read polling-config-guard.md:24-33 against polling_parser_install.py _complete/_state and cli/tests/parser_install.py; the rest of the note was not re-read"
+  details: "STA-846 P846: polling parser moved to Bun (bunfig.toml, bun.lock, receipt node_modules/.bun-install-receipt.json, --force only over a damaged tree), Bun-root dependency policy, selectors and CI tools Bun step"
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "agent1/sta-846-bun-parser"
+  at: "2026-12-12T09:43:18.298449Z"
+  kind: reread
+  status: pass
+  method: "Re-read knowledge-integrity.md:245-252 against .github/workflows/ci.yml:73-87 (pnpm/action-setup 10.32.1, setup-node .nvmrc, Install the pinned Bun via images/web/fetch_bun.py); the rest of the note was not re-read"
+  details: "STA-846 P846: polling parser moved to Bun (bunfig.toml, bun.lock, receipt node_modules/.bun-install-receipt.json, --force only over a damaged tree), Bun-root dependency policy, selectors and CI tools Bun step"
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent1/sta-846-bun-parser"
+  at: "2026-12-12T09:43:20.527386Z"
+  kind: reread
+  status: pass
+  method: "Re-read security-threat-model.md:450 against scripts/check_dependency_policy.py:25,140-170, scripts/polling_guard/parser/bunfig.toml and cli/tests/test_polling_parser_setup.py:320 (test_the_parser_keeps_its_package_policy_on_bun); the rest of the note was not re-read"
+  details: "STA-846 P846: polling parser moved to Bun (bunfig.toml, bun.lock, receipt node_modules/.bun-install-receipt.json, --force only over a damaged tree), Bun-root dependency policy, selectors and CI tools Bun step"
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agent1/sta-846-bun-parser"
+  at: "2026-12-12T09:43:22.740113Z"
+  kind: reread
+  status: pass
+  method: "Re-read aikido-findings.md:55-60,78-83,96-101,118-124 against cli/tests/test_aikido_dependency_floors.py:62-90,163 and the parser bunfig.toml; Bun's exact-version excludes and top-level overrides rest on plans 846-surface-result/846-packages-result citing Bun 1.4.5 docs, not probed here; the rest of the note was not re-read"
+  details: "STA-846 P846: polling parser moved to Bun (bunfig.toml, bun.lock, receipt node_modules/.bun-install-receipt.json, --force only over a damaged tree), Bun-root dependency policy, selectors and CI tools Bun step"
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "agent1/sta-846-bun-parser"
+  at: "2026-12-12T09:43:24.961372Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sources block only: parser-lock now names pnpm-lock.yaml at c6c518cf90996ec4646d3ae11255d4e05f25666e (git cat-file shows the blob; the commit is an ancestor of origin/main); the note body was not re-read"
+  details: "STA-846 P846: parser-lock source moved to an immutable URL because the parser's pnpm-lock.yaml is deleted"
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/sta-846-bun-parser"
+  at: "2026-12-12T09:43:27.163290Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because its source live-events.md changed; grep -icE 'parser|polling|bun|pnpm|setup.sh|receipt' on in-app-docs.md found 0 matches, and the live-events edits touch only the polling parser covers and paragraph. Note body was not re-read."
+  details: "STA-846 P846: polling parser moved to Bun (bunfig.toml, bun.lock, receipt node_modules/.bun-install-receipt.json, --force only over a damaged tree), Bun-root dependency policy, selectors and CI tools Bun step"

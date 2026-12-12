@@ -155,7 +155,8 @@ scripts/             repo tooling, including the pre-push classifier and
 ### Prerequisites
 
 - [uv](https://docs.astral.sh/uv/) (Python 3.13.12 is pinned in `.python-version`)
-- Node 24.22.1 (`.nvmrc`) and pnpm
+- Node 24.22.1 (`.nvmrc`); pnpm for the `web/`, `landing/`, `motion/` and `ramp-up/` roots;
+  and Bun at the `.bun-version` release for the polling parser
 - [mise](https://mise.jdx.dev/) for the dev tasks and the pinned Temporal CLI,
   Terraform and Cloud SQL Auth Proxy (`mise install`); the API, worker and
   orchestrator open Cloud SQL themselves, while operator migrations and the hosted
@@ -173,7 +174,12 @@ scripts/             repo tooling, including the pre-push classifier and
 uv sync --all-packages
 (cd web && pnpm install --frozen-lockfile)
 make install-hooks            # points core.hooksPath at this checkout's .githooks and sets an SSH keepalive if a remote has none
+sh scripts/polling_guard/parser/setup.sh   # the polling parser, with .nvmrc's Node and .bun-version's Bun
 ```
+
+`make install-hooks` configures git only; it does not install the polling parser. Run the
+parser's setup in this root checkout before your first push that changes JavaScript,
+TypeScript or Astro, which the hook otherwise refuses (`scripts/polling_guard/parser/README.md`).
 
 ### Configure
 

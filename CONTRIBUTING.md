@@ -32,7 +32,9 @@ trusted developers; a deployment name does not make that access per-user.
 ## 2. Install the tools and dependencies
 
 Install uv, Node and pnpm at the versions in `.python-version`, `.nvmrc` and
-`web/package.json`, plus mise and gcloud. In `web/` and `motion/`, pnpm switches
+`web/package.json`, Bun at the `.bun-version` release, plus mise and gcloud. pnpm
+installs the `web/`, `landing/`, `motion/` and `ramp-up/` roots; Bun installs the
+polling parser. In `web/` and `motion/`, pnpm switches
 itself to the `packageManager` release and runs `.nvmrc`'s Node through
 `use-node-version` in their `.npmrc`, downloading both on first use, so there the
 system pnpm and Node only have to start it. Install Docker if you will run local
@@ -50,7 +52,13 @@ mise install
 uv sync --all-packages
 (cd web && pnpm install --frozen-lockfile)
 make install-hooks
+sh scripts/polling_guard/parser/setup.sh
 ```
+
+`make install-hooks` configures git only; it does not install the polling parser. Run
+its setup in the root checkout before your first push that changes JavaScript,
+TypeScript or Astro, which the hook otherwise refuses; `scripts/polling_guard/parser/README.md`
+covers its prerequisites and the `mise exec` form.
 
 Run commands below from the checkout root. A worktree needs its own uncommitted
 `.env`; do not symlink an owner's environment or vault into it.
