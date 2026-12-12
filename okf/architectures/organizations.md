@@ -18,6 +18,7 @@ covers:
   - "services/api/migrations/versions/20261211_drop_last_launch_organization.py"
   - "services/api/migrations/versions/20261207_organization_invitations.py"
   - "services/api/migrations/versions/20261208_one_shared_organization.py"
+  - "services/api/migrations/versions/20261212_ledger_compute_charge.py"
   - "services/api/migrations/versions/20261208_task_organization.py"
   - "services/api/migrations/versions/20261208_member_access_keys.py"
   - "services/api/migrations/versions/20261208_organization_runs.py"
@@ -317,6 +318,14 @@ its submitter every value.
   on `platform:compute`. Because `compute_usage_amounts` is append-only,
   pre-PR-C rows retain `user:<id>` while post-deploy `billed`/`allocated` rows
   for the same attempt post to `organization:<id>`.
+- **Charging enrollment (`charges_from`, STA-831):** `organizations.charges_from`
+  (timestamptz) is NULL for every organization, and no route sets it yet. Once
+  set, each close of an attempt the organization's member pays for, launched at
+  or after it, posts a `compute_charge` ledger entry ([compute usage](compute-usage-metering.md#what-accounts-are-charged-sta-65),
+  [ADR-0039](../adrs/adr-0039-compute-charges-post-to-ledger.md)). Triggers
+  refuse an insert or change that sets it before `now()`; clearing it, or an
+  update that leaves it unchanged, passes. Zero does not publish it, since the
+  publication lists the other four columns by name.
 
 ## Members and invitations (step 3, STA-65)
 
