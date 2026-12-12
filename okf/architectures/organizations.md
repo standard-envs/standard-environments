@@ -440,7 +440,7 @@ list, so an open tab asks for a new token and Zero runs its queries again
 `services/zero/tests/billing-organizations.test.ts` checks against the API's lifetime.
 
 For `received`, the query server reads the viewer's own `users.email`, which is in no
-publication. The browser runs the same query with its session's email, so when the two
+publication and only ever stores a verified email (`email_verified` literally `true` from the signed token or WorkOS user profile). The browser runs the same query with its session's email, so when the two
 differ it shows no invitations.
 
 ## Settings › Organizations (step 3, STA-65)

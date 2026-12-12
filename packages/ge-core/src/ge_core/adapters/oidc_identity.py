@@ -54,7 +54,9 @@ def workos_provider(settings: IdentitySettings) -> str:
 
 
 def _email_claim(claims: Mapping[str, object]) -> str | None:
-    """The `email` the WorkOS JWT template adds, or None when absent or unusable."""
+    """The verified `email` the WorkOS JWT template adds, or None when unverified."""
+    if claims.get("email_verified") is not True:
+        return None
     email = claims.get("email")
     if isinstance(email, str) and 0 < len(email) <= 320:
         return email

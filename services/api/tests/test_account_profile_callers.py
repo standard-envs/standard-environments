@@ -12,6 +12,7 @@ from ge_api.profile_schemas import ProfileWrite
 from ge_api.routers.settings import write_gateway_calls
 from ge_api.schemas import GatewayCallsSetting
 from ge_api.services.identity import (
+    DatabasePrincipalRepository,
     _create_identity,
     _session_revoked,
     apply_workos_profile,
@@ -98,7 +99,7 @@ async def test_workos_email_recovery_keeps_an_email_changed_after_lookup(
     result = MagicMock()
     result.one_or_none.return_value = ("Ada", "Lovelace", LINKEDIN, False, False)
     session.execute.return_value = result
-    profile = WorkOSUser(id="w", email="workos@example.com")
+    profile = WorkOSUser(id="w", email="workos@example.com", email_verified=True)
 
     assert await apply_workos_profile(
         session,
@@ -123,6 +124,133 @@ async def test_workos_email_recovery_keeps_an_email_changed_after_lookup(
         "ELSE users.email END"
     ) in sql
     assert f"OR {email_change}) RETURNING" in sql
+
+
+@pytest.mark.parametrize(
+    ("lookup_email", "lookup_sql"),
+    [(None, "NULL"), ("old@example.com", "'old@example.com'")],
+)
+async def test_workos_unverified_email_writes_null_never_unverified_address(
+    lookup_email: str | None, lookup_sql: str
+) -> None:
+    """Unverified WorkOS profile writes NULL (never `profile.email`) when applied."""
+    session = AsyncMock()
+    result = MagicMock()
+    result.one_or_none.return_value = None
+    session.execute.return_value = result
+    profile = WorkOSUser(id="w", email="unverified@example.com", email_verified=False)
+
+    changed = await apply_workos_profile(
+        session,
+        "user-1",
+        profile,
+        token_email=None,
+        lookup_email=lookup_email,
+    )
+
+    assert not changed
+    session.execute.assert_awaited_once()
+    query = session.execute.await_args.args[0].compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    sql = " ".join(str(query).split())
+    assert "unverified@example.com" not in sql
+    email_change = (
+        f"users.email IS NOT DISTINCT FROM {lookup_sql} "
+        "AND users.email IS DISTINCT FROM NULL"
+    )
+    assert (f"email=CASE WHEN ({email_change}) THEN NULL ELSE users.email END") in sql
+
+
+@pytest.mark.parametrize(
+    ("email_verified", "expected_written_email"),
+    [(True, "'alice@example.com'"), (False, "NULL")],
+)
+async def test_resolve_without_email_claim_falls_back_to_verified_workos_email_only(
+    email_verified: bool, expected_written_email: str
+) -> None:
+    """When JWT omits `email_verified`, fallback writes only verified WorkOS email."""
+    user = User(user_id="user-1", role=Role.CONTRIBUTOR, is_active=True, email=None)
+    session = MagicMock()
+    session.get = AsyncMock(return_value=user)
+    session.begin.return_value.__aenter__.return_value = None
+    session.begin.return_value.__aexit__.return_value = False
+    sessions = MagicMock()
+    sessions.return_value.__aenter__ = AsyncMock(return_value=session)
+    sessions.return_value.__aexit__ = AsyncMock(return_value=False)
+    update_sqls: list[str] = []
+
+    async def execute(stmt):
+        """Capture `apply_workos_profile` UPDATE SQL and mock reads."""
+        sql = " ".join(
+            str(
+                stmt.compile(
+                    dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+                )
+            ).split()
+        )
+        if sql.startswith("UPDATE users SET"):
+            update_sqls.append(sql)
+            return SimpleNamespace(one_or_none=lambda: None)
+        return MagicMock(one=lambda: ("user-1", False), all=lambda: [(user, None)])
+
+    session.execute = AsyncMock(side_effect=execute)
+    profile = WorkOSUser(
+        id="user_alice", email="Alice@Example.com", email_verified=email_verified
+    )
+    workos_users = MagicMock(get=AsyncMock(return_value=profile))
+    repo = DatabasePrincipalRepository(sessions, workos_users=workos_users)
+
+    with (
+        patch("ge_api.services.identity.lock_user_identities", AsyncMock()),
+        patch(
+            "ge_api.services.identity.claim_profile_lookup",
+            AsyncMock(return_value=True),
+        ),
+        patch.object(
+            repo, "locked_principal", AsyncMock(return_value=SimpleNamespace())
+        ),
+    ):
+        await repo.resolve("oidc:workos", "user_alice", email=None)
+
+    workos_users.get.assert_awaited_once_with("oidc:workos", "user_alice")
+    assert len(update_sqls) == 1
+    assert f"THEN {expected_written_email} ELSE users.email END" in update_sqls[0]
+    if not email_verified:
+        assert "alice@example.com" not in update_sqls[0].lower()
+
+
+async def test_resolve_without_email_claim_preserves_existing_saved_email() -> None:
+    """Existing account with saved email and names keeps email without JWT claim."""
+    user = User(
+        user_id="user-1",
+        role=Role.CONTRIBUTOR,
+        is_active=True,
+        email="alice@example.com",
+        first_name="Alice",
+        last_name="Example",
+    )
+    session = MagicMock()
+    session.begin.return_value.__aenter__.return_value = None
+    session.begin.return_value.__aexit__.return_value = False
+    session.execute = AsyncMock(
+        return_value=MagicMock(
+            one=lambda: ("user-1", False), all=lambda: [(user, None)]
+        )
+    )
+    sessions = MagicMock()
+    sessions.return_value.__aenter__ = AsyncMock(return_value=session)
+    sessions.return_value.__aexit__ = AsyncMock(return_value=False)
+    workos_users = MagicMock(get=AsyncMock())
+    repo = DatabasePrincipalRepository(sessions, workos_users=workos_users)
+
+    with patch("ge_api.services.identity.lock_user_identities", AsyncMock()):
+        principal = await repo.resolve("oidc:workos", "user_alice", email=None)
+
+    assert principal is not None
+    assert principal.user_id == "user-1"
+    workos_users.get.assert_not_awaited()
+    assert session.execute.await_count == 2
 
 
 async def test_the_record_switch_writes_its_row_before_the_commit() -> None:
