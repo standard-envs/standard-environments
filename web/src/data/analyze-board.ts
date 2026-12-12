@@ -75,6 +75,11 @@ const judgingSchema = z.object({
 });
 export type ReferenceAgreement = z.infer<typeof referenceAgreementSchema>;
 
+/** One scope's model-judged invented-claim counts, as `analyze_invented_claims` reads them for the viewer. */
+const claimCountsSchema = z.object({ invented: z.number(), assessed: z.number(), unknown: z.number(), rate: num });
+/** Each run group's invented-claim rate over its scored runs, and the board's, from reports the viewer may read. */
+const inventedClaimsSchema = z.object({ configs: z.array(claimCountsSchema.extend({ config: z.string() })), total: claimCountsSchema });
+
 /** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
 export const boardSchema = z.object({
   group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional(), kind: z.enum(["public", "custom", "model"]).optional() }),
@@ -118,6 +123,7 @@ export const boardSchema = z.object({
     pass_taus: z.array(z.number()),
     regrades: z.object({ regraded: z.number(), graded: z.number() }),
     judging: judgingSchema.nullable().optional(),
+    invented_claims: inventedClaimsSchema.nullable().optional(),
   }),
 });
 
@@ -142,12 +148,13 @@ const statusSchema = z.object({
   // The board is held for a run still going; a viewer Zero does not serve reads it here.
   run_in_progress: z.boolean().optional(),
   judging: judgingSchema.nullable().optional(),
+  invented_claims: inventedClaimsSchema.nullable().optional(),
   // Whether Zero serves this viewer the board and its pairing; otherwise the page reads REST at once.
   replicated: z.boolean(),
   // A group saved or published whose first board is not built yet: only its mark is stored.
   building: z.boolean().default(false),
 });
-const responseSchema = statusSchema.omit({ regrades: true, judging: true, replicated: true, building: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
+const responseSchema = statusSchema.omit({ regrades: true, judging: true, invented_claims: true, replicated: true, building: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
 
 export type Board = z.infer<typeof boardSchema>;
 export type BoardJudge = z.infer<typeof judgeSchema>;
@@ -229,6 +236,11 @@ export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Reco
   return document;
 }
 
+/** The board statistics a status read counts for its viewer, which no stored part holds; a field the
+    read left out is left out here too, so it never blanks the board's own. */
+export const viewerStats = ({ regrades, judging, invented_claims }: BoardStatus) => ({
+  regrades, ...(judging === undefined ? {} : { judging }), ...(invented_claims === undefined ? {} : { invented_claims }) });
+
 /** A board and judge pairing assembled from their replicated parts, with the viewer's regrade
     counts from the status read, checked as the REST read is. */
 export function boardFromParts(status: BoardStatus, board: readonly BoardPart[], judge: readonly BoardPart[] | null): BoardRead | undefined {
@@ -236,7 +248,7 @@ export function boardFromParts(status: BoardStatus, board: readonly BoardPart[],
   const document = assembleBoard(board);
   return responseSchema.parse({
     ...status,
-    board: { ...document, stats: { ...(document.stats as object), regrades: status.regrades, judging: status.judging } },
+    board: { ...document, stats: { ...(document.stats as object), ...viewerStats(status) } },
     judge: judge ? assembleBoard(judge) : null,
   });
 }

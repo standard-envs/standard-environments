@@ -92,6 +92,7 @@ def _status(board: Any, judge: Any) -> dict[str, Any]:
         "building": False,
         "regrades": {"c1": 2},
         "judging": {"judge": 1},
+        "invented_claims": {"total": {"assessed": 3}},
     }
 
 
@@ -172,17 +173,23 @@ async def test_a_viewer_with_no_hidden_task_gets_the_stored_text(
     monkeypatch: Any,
 ) -> None:
     """With nothing hidden, a cells part goes out as stored, unparsed, and the document
-    carries this viewer's regrade counts in its statistics."""
+    carries this viewer's regrade counts and invented-claim rate in its statistics."""
     body, texts = await _serve(monkeypatch, {}, {})
     cell = next(text for name, text in texts if name.startswith('["cells"'))
     assert cell[1:-1] in body
     served = _loads(body)
     expected = assemble([(name, json.loads(text)) for name, text in texts])
-    expected["stats"].update({"regrades": {"c1": 2}, "judging": {"judge": 1}})
+    expected["stats"].update(
+        {
+            "regrades": {"c1": 2},
+            "judging": {"judge": 1},
+            "invented_claims": {"total": {"assessed": 3}},
+        }
+    )
     assert served["board"] == expected
     assert {c["task"] for c in served["judge"]["cells"]} == {SEEN, HIDDEN}
     assert served["computed_at"] == "2026-12-09T14:00:00+00:00"
-    assert "building" not in served and "regrades" not in served
+    assert not {"building", "regrades", "invented_claims"} & set(served)
 
 
 async def test_a_hidden_key_with_non_ascii_and_a_quote_is_aliased_everywhere(

@@ -40,6 +40,8 @@ covers:
   - "services/api/src/ge_api/services/run_ends.py"
   - "services/api/src/ge_api/services/analyze_cells.py"
   - "services/api/src/ge_api/services/analyze_judging.py"
+  - "services/api/src/ge_api/services/analyze_invented_claims.py"
+  - "services/api/tests/test_analyze_invented_claims.py"
   - "services/api/src/ge_api/services/analyze_sectors.py"
   - "services/api/tests/test_analyze_judging.py"
   - "services/api/tests/test_analyze_sectors.py"
@@ -1346,6 +1348,34 @@ The board build adds three sections to the document, and the status read adds on
 
   On production (read-only, 2026-11-04)
   it reads in 70 to 140 ms.
+- **`stats.invented_claims`**, added per viewer by the status read
+  (`analyze_invented_claims.board_invented_claims`), as `regrades` and `judging` are (STA-111,
+  ADR-0034 H1). Its runs are the board's scored ones (`analyze_judging.run_configs` with
+  `outcome_class = 'scored'`; a run two model groups hold counts in each and once in the total).
+  It reads the `analysis_attempts` rows `analysis_findings.project_findings` wrote for those runs
+  (a regrade's attempt by its `root_trial_id`) with an `invented_claim_schema` in `SCHEMAS` ({1}),
+  from READY reports on trials the viewer may see (`trial_visible_to`). A report counts only when
+  `analysis_facts(...).readable` admits it and `may_read_analysis_metrics` does, so a round report
+  counts only for its launcher and admins, on custom benchmark, public dataset and model-setup
+  boards alike. It finds those reports first, one row each, and drops any whose metrics the viewer
+  may not read before `analysis_facts` runs; then one `DISTINCT ON (root_trial_id)` statement gives
+  each run its newest assessment from the eligible reports (`coalesce(ended_at, created_at)`, then
+  the higher report id, then the report's earlier results line), so one row per run reaches Python
+  however many reports assessed it (STA-111 review); a newest null gives no label and no older report
+  is read instead. Per run group and for the board it returns `invented`, `assessed`
+  (invented plus not), `unknown` (scored runs with no usable assessment) and `rate`
+  (`invented / assessed`, null at none assessed). Uploaded reports are never projected, so they
+  never count. The Model-judged hallucination (invented-claim) rate card in Outcome and quality
+  draws it once `total.assessed` is above 0, its totals under (i).
+
+  On a scratch database (2026-12-12: 1,400 runs, 21,406 trials, 26,009 attempts in 204 reports)
+  the first form read in 43 to 47 ms for an admin and 168 to 181 ms for a contributor, most of the
+  contributor's in `analysis_facts`; its attempts statement drives from `ix_trial_outcomes_root_trial_id` (12 ms).
+  With 200 more reports by another user's round, each assessing every run (306,009 attempts), that
+  form took 2.3 to 5.4 s for either viewer and the current one 0.71 to 0.79 s for an admin and 0.40 to
+  1.42 s for a contributor (medians 0.58 and 0.71 s over two runs), with identical results; what is
+  left grows with the attempts on the board's runs inside Postgres's index scans.
+  Production counts are unmeasured, since no report yet records the assessment.
 
 Two extractors change with it. `setup_seconds` reads Harbor's `environment_setup` phase,
 else the trial's `started_at` to `agent_setup.started_at`: 2,604 recent trials carry no phase,
@@ -1409,7 +1439,7 @@ Since 2026-12-09 the REST read (`/custom-benchmarks/{benchmark_id}/analyze` and
 Python objects on every read, and the `tasks` part only when a task or case is hidden; every
 other part stays text, with at most some string literals decoded. `read_texts` reads each part
 as `content::text`, and `assemble_text` splices those texts in `assemble`'s order. The
-board-wide part gets the viewer's `regrades` and `judging` in `stats`, its thin sectors trimmed,
+board-wide part gets the viewer's `regrades`, `judging` and `invented_claims` in `stats`, its thin sectors trimmed,
 and loses the empty list it keeps for each split section with parts, so no key repeats. Any
 other part is edited as text: a hidden key in the part's own name (a cells
 part's task, say) is swapped where it is quoted. Every hidden key is an `org/name`, so a part
@@ -1530,7 +1560,7 @@ empty ("No graded attempts in this group yet.") and error lines are not shown.
 Both reads assemble the document from its parts. `GET .../analyze/status` (custom
 benchmark or dataset, same parameters and the same read rule) returns the board's and
 the pairing's ids (`board_id`, `judge_board_id`), `computed_at`, the two flags, the
-viewer's `regrades`, `replicated` (whether Zero serves this viewer the board and its
+viewer's `regrades`, `judging` and `invented_claims`, `replicated` (whether Zero serves this viewer the board and its
 pairing, see "Delivery through Zero") and `building` (the board is only a placeholder, or
 the read named a partition no row holds yet while the group has a marked row: a saved
 group's page names its partition before the rebuild stores it, so the read answers on that
@@ -1548,7 +1578,11 @@ group save; it sets no timer while a board updates. When
 `replicated` is true and a Zero client is mounted, it subscribes to the board's and the
 pairing's parts (`useZeroBoardParts`) and assembles them (`assembleBoard` in
 `web/src/data/analyze-board.ts`, which needs no copy of the split list), adding the
-status's `regrades`. A part the server rewrites redraws the open page. Any rewritten part,
+status's `regrades`, `judging` and `invented_claims` (`viewerStats`). A REST board gets the same
+three from the status too, since its own read follows only `computed_at`. A report published,
+projected or deleted moves no part, so the page also reads the status again on the source's
+`benchmark_analyses:` subject, which a projection or deletion sends to every board counting a run
+the report assessed, a dataset board counting another owner's run by task included. A part the server rewrites redraws the open page. Any rewritten part,
 and the mark appearing or clearing (not its time), also makes the page read the status again (a refresh can rewrite only the task list),
 because only the status carries the calculation time, the flags, the regrades and the
 judge pairing's id, and Export keys its trial read by that time; a dataset board has no

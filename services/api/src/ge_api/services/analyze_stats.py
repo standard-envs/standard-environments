@@ -69,6 +69,7 @@ from ge_api.services.analyze_cells import (
     read_cells,
     store_inputs,
 )
+from ge_api.services.analyze_invented_claims import board_invented_claims
 from ge_api.services.analyze_judging import board_judging
 from ge_api.services.analyze_new_trials import new_trials
 from ge_api.services.analyze_parts import (
@@ -4152,6 +4153,10 @@ async def _built_new_trials(
     return await new_trials(session, principal, list(stored.trial_ids))
 
 
+#: The status fields a board read puts in its `stats`, each counted for its viewer.
+_VIEWER_STATS = ("regrades", "judging", "invented_claims")
+
+
 async def _status(
     session: AsyncSession,
     principal: Principal,
@@ -4161,7 +4166,7 @@ async def _status(
     pending: bool,
 ) -> dict[str, Any]:
     """A checked board's ids, when it was calculated, the score flags over its covered
-    trials' tasks and `compared`, and this viewer's regrade counts."""
+    trials' tasks and `compared`, and this viewer's `_VIEWER_STATS`."""
     covered = [*stored.trial_ids, *(judge.trial_ids if judge else ())]
     task_ids = await session.scalars(
         sa.select(Trial.task_id)
@@ -4195,6 +4200,10 @@ async def _status(
         # 25 ms warm on the largest board (1,388 trials, 2026-11-04 production copy),
         # and the page reads status on a replica change, never a timer.
         "judging": await board_judging(
+            session, principal, stored.board_id, stored.trial_ids
+        ),
+        # Per viewer as well: a label counts only from a report this viewer may read.
+        "invented_claims": await board_invented_claims(
             session, principal, stored.board_id, stored.trial_ids
         ),
     }
@@ -4286,7 +4295,7 @@ async def _served(
     # Review finding (hidden tasks' `judge:<criterion>` keys stay unaliased) does not
     # hold: the trial-set read serves the same viewer every trial's `criterion_results`
     # under the same check and hides only the task's org, name and digest, as this does.
-    stats = {"regrades": status["regrades"], "judging": status["judging"]}
+    stats = {k: status[k] for k in _VIEWER_STATS}
     board = assemble_text(
         texts.get(stored.board_id, []), *_alias_edits(names, cases, stats)
     )
@@ -4296,8 +4305,6 @@ async def _served(
         if judged is None
         else assemble_text(judged, *_alias_edits(names, cases, None))
     )
-    fields = {
-        k: v for k, v in status.items() if k not in ("regrades", "judging", "building")
-    }
+    fields = {k: v for k, v in status.items() if k not in (*_VIEWER_STATS, "building")}
     head = json.dumps(fields, separators=(",", ":"))[:-1]
     return f'{head},"board":{board},"judge":{paired}}}'.encode()

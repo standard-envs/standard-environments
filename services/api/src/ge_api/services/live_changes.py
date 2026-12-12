@@ -15,6 +15,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
@@ -197,10 +198,19 @@ async def notify_comparison_definition(
 async def benchmark_analysis_owners(
     session: AsyncSession, analysis_ids: Collection[UUID]
 ) -> set[UUID]:
-    """The dataset and benchmark ids whose report history includes *analysis_ids*."""
+    """The dataset and benchmark ids whose report history includes *analysis_ids*, and
+    the owners of each stored board counting a run those reports assessed."""
     if not analysis_ids:
         return set()
-    from ge_api.db.tables import AnalysisJob, AnalysisTarget, RunGroup
+    from ge_api.db.tables import (
+        AnalysisAttempt,
+        AnalysisJob,
+        AnalysisTarget,
+        AnalyzeBoardTrial,
+        RunGroup,
+        TrialOutcome,
+    )
+    from ge_api.services.analyze_stats import BOARD_OWNERS
     from ge_api.services.run_group_membership import credited_membership
 
     ids = uuid_array(analysis_ids)
@@ -248,7 +258,28 @@ async def benchmark_analysis_owners(
             Analysis.target_kind == AnalysisTarget.ROUND,
         )
     )
-    owners = sa.union(run_group_owners, jobs_owners, round_owners).subquery()
+    # A board counts runs by task, not by who launched them, and its report figures
+    # follow the run's regrade root, so they reach boards past the report's history.
+    attempt_run = aliased(TrialOutcome)
+    board_run = aliased(TrialOutcome)
+    counting = (
+        sa.select(AnalyzeBoardTrial.board_id)
+        .join(board_run, board_run.trial_id == AnalyzeBoardTrial.trial_id)
+        .join(attempt_run, attempt_run.root_trial_id == board_run.root_trial_id)
+        .join(AnalysisAttempt, AnalysisAttempt.trial_id == attempt_run.trial_id)
+        .where(AnalysisAttempt.analysis_id == sa.any_(ids))
+        .cte("counting_boards")
+    )
+    board_owners = [
+        sa.select(getattr(table, kind.owner_column).label("owner_id")).where(
+            table.board_id.in_(sa.select(counting.c.board_id))
+        )
+        for kind in BOARD_OWNERS
+        for table in kind.tables
+    ]
+    owners = sa.union(
+        run_group_owners, jobs_owners, round_owners, *board_owners
+    ).subquery()
     return {
         owner_id
         for owner_id in await session.scalars(

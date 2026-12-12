@@ -107,6 +107,64 @@ def _number(value: str | None) -> float | None:
     return number if number is not None and math.isfinite(number) else None
 
 
+#: How run-analysis writes an assessment cell; an empty or other cell supplies none.
+_ASSESSMENTS = {"True": True, "False": False}
+_INVENTED_CLAIM_COLUMNS = (
+    "invented_claim",
+    "invented_claim_schema",
+    "invented_claim_evidence",
+)
+#: The schema versions `invented_claim_schema`, a SMALLINT, can hold.
+_STORABLE_SCHEMAS = range(1, 2**15)
+
+
+def _evidence(detail: str | None) -> list[dict[str, str]] | None:
+    """A positive finding's `{path, locator}` pairs from its detail cell, if any."""
+    try:
+        found = json.loads(detail) if detail else None
+    except (ValueError, RecursionError):
+        return None
+    refs = found.get("evidence") if isinstance(found, dict) else None
+    kept = [
+        {"path": ref["path"], "locator": ref["locator"]}
+        for ref in (refs if isinstance(refs, list) else ())
+        if isinstance(ref, dict)
+        and _text(ref.get("path"))
+        and _text(ref.get("locator"))
+    ]
+    return kept or None
+
+
+def _schema(cell: str | None) -> int | None:
+    """The cell's schema version when the column can store it, else none."""
+    if not cell or not cell.isdecimal():
+        return None
+    try:
+        schema = int(cell)
+    except ValueError:  # past int()'s digit limit
+        return None
+    return schema if schema in _STORABLE_SCHEMAS else None
+
+
+def _invented_claim(line: dict[str, str]) -> dict[str, Any]:
+    """The line's invented-claim columns: none unless it names a schema, so an older
+    report's attempt stays unknown rather than a negative label."""
+    schema = _schema(line.get("invented_claim_schema"))
+    # Review finding (writer emits no invented_claim columns) shown invalid: the
+    # columns come from run-analysis 0.24.0's ra_report.py (PR 3894), which ships
+    # after this reader, so until then each attempt stays unknown, as designed.
+    if schema is None:
+        return dict.fromkeys(_INVENTED_CLAIM_COLUMNS)
+    assessment = _ASSESSMENTS.get(line.get("invented_claim") or "")
+    return {
+        "invented_claim": assessment,
+        "invented_claim_schema": schema,
+        "invented_claim_evidence": _evidence(line.get("invented_claim_detail"))
+        if assessment
+        else None,
+    }
+
+
 def _attempt(
     analysis_id: UUID, position: int, line: dict[str, str], trials: set[UUID]
 ) -> dict[str, Any]:
@@ -119,13 +177,14 @@ def _attempt(
         "job_id": _uuid(line.get("job_id")),
         "group_id": _uuid(line.get("run_group_id")),
         "task_id": _uuid(line.get("task_id")),
-        "task_name": line.get("task_name") or None,
-        "capability_key": line.get("capability_key") or None,
-        "harness": line.get("harness") or None,
-        "model": line.get("model") or None,
-        "outcome": line.get("outcome") or None,
+        "task_name": _text(line.get("task_name")),
+        "capability_key": _text(line.get("capability_key")),
+        "harness": _text(line.get("harness")),
+        "model": _text(line.get("model")),
+        "outcome": _text(line.get("outcome")),
         "reward": _number(line.get("reward")),
-        "error_type": line.get("error_type") or None,
+        "error_type": _text(line.get("error_type")),
+        **_invented_claim(line),
     }
 
 
@@ -182,18 +241,45 @@ def _read_json(storage: ObjectStorage, file: AnalysisFile) -> dict[str, Any]:
 
 
 def _objects(document: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    """The objects in one of a document's lists."""
+    """The objects in one of a document's lists that Postgres can store whole."""
     found = document.get(key)
     return (
-        [item for item in found if isinstance(item, dict)]
+        [item for item in found if isinstance(item, dict) and _storable(item)]
         if isinstance(found, list)
         else []
     )
 
 
+def _storable(value: object) -> bool:
+    """Whether every string in decoded JSON *value*, keys included, passes `_text` and
+    every float is finite; walked without recursion, so no depth json accepted fails."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if item and _text(item) is None:
+                return False
+        elif isinstance(item, float):
+            if not math.isfinite(item):
+                return False
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return True
+
+
 def _text(value: object) -> str | None:
-    """*value* when it is a non-empty string."""
-    return value if isinstance(value, str) and value else None
+    """*value* when it is a non-empty string Postgres can store: no NUL, and UTF-8
+    encodable, which a report's JSON escapes or CSV cells need not be."""
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return None
+    try:
+        value.encode()
+    except UnicodeEncodeError:  # a lone surrogate
+        return None
+    return value
 
 
 async def _insert_misses(
@@ -422,9 +508,9 @@ async def project_findings(
             await _record_verdicts(
                 session, report, scope, _objects(concluded, "verdicts")
             )
-            # A verdict that leaves its issue's state alone moves no column the issue
-            # trigger watches, so the projection tells the benchmark's panel itself.
-            await notify_benchmark_analyses(session, analysis_ids=[analysis_id])
+        # A verdict can leave every watched issue column as it was, and a board's
+        # invented-claim rate reads the attempts of reports spanning benchmarks too.
+        await notify_benchmark_analyses(session, analysis_ids=[analysis_id])
 
 
 async def keep_findings(

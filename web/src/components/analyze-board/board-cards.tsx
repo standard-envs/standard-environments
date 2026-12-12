@@ -60,6 +60,14 @@ const taskTable = (v: View, c: CardState) => <TaskTable v={v} metric={c.metric} 
 const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
 /** The native answer-quality dimensions this board actually carries, including ties and zeros. */
 const agentMetrics = (v: View) => ["reward:precision", "reward:recall", "reward:f1"].filter((key) => v.m.has(key));
+/** Each run group's invented-claim rate from the viewer's status read, its counts in the tooltip; null rates go missing. */
+const claimRows = (v: View, scope: string) => {
+  const counted = new Map((v.m.d.stats.invented_claims?.configs ?? []).map((r) => [r.config, r]));
+  return scopeIds(v, scope).flatMap((id) => {
+    const r = counted.get(id);
+    return r ? [{ config: id, value: r.rate, extra: [["Invented / assessed", `${r.invented} of ${r.assessed}`], ["Without a usable assessment", `${r.unknown}`]] as [string, string][] }] : [];
+  });
+};
 /** Time measures: the registry's efficiency rows in seconds or tokens per second. */
 const TIME = (v: View) => registry(v, "Efficiency and cost", true);
 /** Behaviour measures: the registry's Behaviour rows. */
@@ -125,6 +133,13 @@ export const CARDS: Card[] = [
     list: agentMetrics,
     detail: (v, k) => `Recorded for ${v.m.ids.filter((id) => v.m.row(k, id)).length} of ${v.m.ids.length} run groups.`,
     upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
+  { sector: "outcome", id: "q-invented-claims", scope: true, info: "invented_claims", title: "Model-judged hallucination (invented-claim) rate",
+    show: (v) => !!v.m.d.stats.invented_claims?.total.assessed,
+    detail: (v) => {
+      const t = v.m.d.stats.invented_claims?.total;
+      return t ? `${t.invented} of ${t.assessed} assessed attempts on this board; ${t.unknown} scored attempts without a usable assessment.` : undefined;
+    },
+    upright: (v, c, fit) => ranked(v, claimRows(v, c.scope), "invented_claims", { upright: fit, unit: "percent", label: "Invented-claim rate" }) },
 
   { sector: "reliability", id: "r-passk", scope: true, widens: true, taus: true, info: "pass_at_k", title: "pass@k and pass^k", show: reranEvery,
     chart: (v, c, _j, draw) => <PassBars v={v} tau={c.tau} draw={draw} /> },

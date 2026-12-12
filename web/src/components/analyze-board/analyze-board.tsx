@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
+import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, viewerStats, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
@@ -12,6 +12,7 @@ import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip } from "./board-ui";
 import type { Built, Fit, View } from "./chart-primitives";
 import { EChart, type ChartHub } from "./echart";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
@@ -195,12 +196,15 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   const queryClient = useQueryClient();
   useObserveQueryRefusals();
   const board = boardKey(userId, source);
+  const key = boardStatusKey(board, revision, scores);
+  // A report filed, projected or deleted moves no part, yet the viewer's invented-claim rate reads it.
+  useLiveSubjects([liveSubject.benchmarkAnalyses(source.id)], key);
   // The status is read again when the replica shows a part or the mark change, never on a timer; the
   // board itself comes from the replica, or from REST again when its calculation time moves.
   // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
   // (Code rule 10): that viewer's label says to reload, and a read starts the rebuild.
   return useQuery({
-    queryKey: boardStatusKey(board, revision, scores),
+    queryKey: key,
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
     placeholderData: keepSameBoard(queryClient, board, true),
     retry: boardRetry,
@@ -282,8 +286,9 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   if (boardRefused && kept !== undefined) setKept(undefined);
   else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
   const shown = boardRefused ? undefined : (fresh ?? (kept?.key === keptKey ? kept.read : undefined));
-  // The status read is the fresher of the two for the flags and the calculation time.
-  const data = useMemo(() => (shown && ids ? { ...shown, ...ids } : shown), [shown, ids]);
+  // The status read is the fresher of the two for the flags, the calculation time and the viewer's own stats.
+  const data = useMemo(() => (shown && ids
+    ? { ...shown, ...ids, board: { ...shown.board, stats: { ...shown.board.stats, ...viewerStats(ids) } } } : shown), [shown, ids]);
   const read = { data, error: status.error ?? rest.error,
     isPending: status.isPending || (!shown && !status.error && !rest.error), isRefetchError: status.isRefetchError || rest.isRefetchError };
   const theme = useTheme();
@@ -296,7 +301,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const lineupControls = useId();
   const lineupElement = useRef<HTMLElement>(null);
   const [offsets, setOffsets] = useState({ header: 0, lineup: 0 });
-  const stored = shown?.board;
+  const stored = data?.board;
   const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
   /** The selection id the page's URL carries for a row key. */
   const rowId = useCallback((key: string) => rowIdOf(m!.cfg[key]), [m, rowIdOf]);
