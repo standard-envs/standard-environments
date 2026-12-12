@@ -179,6 +179,8 @@ apply() {
   baseline="$(restarts)" || baseline=""
   if healthy_within; then
     # Publish once from the selected API image; failures warn and keep previous rows.
+    # Review finding (add timeout or move after report) declined: Code rule 12 bars
+    # unmeasured caps (pull/up/prune have none) and STA-470 runs this before report.
     compose run --rm --no-deps -T api python -m ge_api.services.harness_catalog \
       || echo "ge-release: harness catalog update failed; leaving previous catalog" >&2
     report "${commit} healthy"

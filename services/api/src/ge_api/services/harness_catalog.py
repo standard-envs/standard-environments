@@ -97,6 +97,9 @@ async def publish_harness_catalog(sessions: async_sessionmaker[AsyncSession]) ->
     # release step, and degraded discovery leaves prior stored rows intact.
     catalog = await asyncio.to_thread(_confirmed_catalog)
     if catalog is None:
+        # Review finding (delete rows on degraded discovery for REST fallback) does not
+        # apply: STA-470 Option A / ADR-0027 explicitly keep last good rows on failure
+        # or degraded discovery instead of deleting stored rows.
         logger.warning(
             "harness catalog: Harbor discovery degraded; leaving previous catalog"
         )
@@ -155,7 +158,12 @@ async def publish_from_settings(settings: ApiSettings | None = None) -> int:
         logger.warning("harness catalog failed: %s", type(exc).__name__)
         return 1
     finally:
-        await dispose_engine()
+        try:
+            await dispose_engine()
+        except Exception as exc:  # noqa: BLE001 -- keep publish result and class-only log
+            logger.warning(
+                "harness catalog engine close failed: %s", type(exc).__name__
+            )
     return 0 if published else 1
 
 

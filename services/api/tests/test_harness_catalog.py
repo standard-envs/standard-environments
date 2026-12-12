@@ -433,3 +433,33 @@ async def test_cli_logs_only_exception_class_on_failure_and_disposes_engine(
     ]
     assert messages == [("WARNING", "harness catalog failed: RuntimeError")]
     assert all("secret-pass" not in msg and "xyz" not in msg for _, msg in messages)
+
+
+async def test_cli_guards_dispose_engine_failure_without_leaking_or_failing_publish(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An error closing the engine logs only its class and preserves a good publish."""
+
+    async def publish(_: object) -> bool:
+        """Succeed before cleanup raises."""
+        return True
+
+    async def fail_dispose() -> None:
+        """Raise an error carrying sensitive text during engine disposal."""
+        raise OSError("connector close failed secret-token=abc")
+
+    monkeypatch.setattr(catalog, "get_sessionmaker", lambda _: object())
+    monkeypatch.setattr(catalog, "publish_harness_catalog", publish)
+    monkeypatch.setattr(catalog, "dispose_engine", fail_dispose)
+
+    with _capture_under_warning_root() as records:
+        code = await catalog.publish_from_settings(ApiSettings(zero_enabled=True))
+
+    assert code == 0
+    messages = [
+        (r.levelname, r.getMessage())
+        for r in records
+        if r.name == "ge_api.services.harness_catalog"
+    ]
+    assert messages == [("WARNING", "harness catalog engine close failed: OSError")]
+    assert all("secret-token" not in msg and "abc" not in msg for _, msg in messages)
