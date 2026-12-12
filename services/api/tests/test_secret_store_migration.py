@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
+from ge_api.db.tables.credentials import UserTailnet
 from ge_api.services.credentials import SecretStoreMigration, migrate_secret_store
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.ports.secrets import SecretNotFound
@@ -33,6 +34,7 @@ NOW = datetime(2026, 12, 8, 12, tzinfo=UTC)
 #: The reference columns a migration rewrites, as `table.column`, each to its count.
 NONE_MOVED = {
     "user_credentials.secret_ref": 0,
+    "user_tailnets.secret_ref": 0,
     "job_gateway_routes.secret_ref": 0,
     "job_gateway_routes.judge_secret_ref": 0,
     "plugin_run_gateway_routes.secret_ref": 0,
@@ -145,6 +147,7 @@ async def _scene(source: LocalFileSecretStore) -> tuple[RefTables, dict[str, str
         role: await source.put(f"made-up-{role}")
         for role in (
             "key",
+            "tailnet",
             "route",
             "plugin",
             "context",
@@ -155,6 +158,7 @@ async def _scene(source: LocalFileSecretStore) -> tuple[RefTables, dict[str, str
     }
     refs["unminted"] = source.reference_for("unminted-plugin-route")
     tables = RefTables(
+        UserTailnet(secret_ref=refs["tailnet"], revoked_at=None),
         UserCredential(secret_ref=refs["key"], revoked_at=None),
         UserCredential(secret_ref=refs["revoked"], revoked_at=NOW),
         UserCredential(secret_ref="kms:" + "a" * 32, revoked_at=None),
@@ -214,15 +218,16 @@ async def test_each_secret_is_copied_and_read_back_before_every_reference_moves(
 
     moved = await migrate_secret_store(tables.session, source, cast(Any, target))
 
-    live = ("key", "route", "plugin", "context", "connector", "loose")
+    live = ("tailnet", "key", "route", "plugin", "context", "connector", "loose")
     assert target.held == {_kms(refs[role]): f"made-up-{role}" for role in live}
     assert moved == SecretStoreMigration(
-        material=7,
-        copied=6,
-        verified=6,
+        material=8,
+        copied=7,
+        verified=7,
         rewritten={
             **NONE_MOVED,
             "user_credentials.secret_ref": 2,
+            "user_tailnets.secret_ref": 1,
             "job_gateway_routes.secret_ref": 1,
             "plugin_run_gateway_routes.secret_ref": 2,
             "job_log_redaction_contexts.secret_ref": 1,
@@ -235,6 +240,7 @@ async def test_each_secret_is_copied_and_read_back_before_every_reference_moves(
     )
     key = _kms(refs["key"])
     assert _refs(tables) == [
+        (_kms(refs["tailnet"]),),
         (key,),
         (_kms(refs["revoked"]),),
         ("kms:" + "a" * 32,),
@@ -249,7 +255,7 @@ async def test_each_secret_is_copied_and_read_back_before_every_reference_moves(
         ref for role, ref in refs.items() if role != "unminted"
     )
     assert tables.log[0] == "ge:secret-reference-registry"
-    assert tables.log[-10:] == ["update"] * 10
+    assert tables.log[-11:] == ["update"] * 11
 
 
 async def test_a_live_reference_with_no_material_refuses_before_anything_moves(
@@ -284,7 +290,7 @@ async def test_a_dry_run_counts_the_material_and_moves_nothing(
         tables.session, source, cast(Any, target), dry_run=True
     )
 
-    assert counted == SecretStoreMigration(7, 0, 0, {}, 1)
+    assert counted == SecretStoreMigration(8, 0, 0, {}, 1)
     assert (target.held, _refs(tables)) == ({}, before)
     assert "update" not in tables.log
 

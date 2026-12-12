@@ -252,16 +252,28 @@ async def test_only_a_secret_no_live_row_names_is_orphaned() -> None:
     database = Database(
         {
             "user_credentials.secret_ref": [("kms:live", False), ("file:gone", True)],
+            "user_tailnets.secret_ref": [
+                ("file:network", False),
+                ("file:expired", True),
+            ],
             "plugin_run_gateway_routes.secret_ref": [("file:released", True)],
         }
     )
-    refs = ["file:live", "file:gone", "file:released", "file:setting", "file:nobody"]
+    refs = [
+        "file:network",
+        "file:expired",
+        "file:live",
+        "file:gone",
+        "file:released",
+        "file:setting",
+        "file:nobody",
+    ]
 
     orphaned = await credentials.orphaned_secrets(
         database, refs, None, keep=["file:setting"]
     )
 
-    assert orphaned == ["file:gone", "file:nobody"]
+    assert orphaned == ["file:expired", "file:gone", "file:nobody"]
 
 
 def test_only_a_plugin_routes_retired_marker_is_ever_cleared() -> None:
@@ -312,9 +324,9 @@ async def test_a_launching_jobs_uncommitted_judge_key_stays(status, stays) -> No
     assert orphaned == ([] if stays else [written])
 
 
-@pytest.mark.parametrize("after", range(1, 10))
+@pytest.mark.parametrize("after", range(1, 11))
 async def test_a_job_that_finishes_during_the_check_keeps_its_judge_key(after) -> None:
-    """Its row commits before it finishes, so whichever of the nine reads it falls
+    """Its row commits before it finishes, so whichever of the ten reads it falls
     after, the jobs read before the columns name one of them."""
     job_id = uuid4()
     written = LIFECYCLE.secret_ref(role_route_id(job_id, JUDGE_ROLE))
@@ -327,7 +339,7 @@ async def test_a_job_that_finishes_during_the_check_keeps_its_judge_key(after) -
     database = Database(jobs={job_id: RunStatus.RUNNING}, race=finish, after=after)
 
     assert await credentials.orphaned_secrets(database, [written], LIFECYCLE) == []
-    assert database.reads == 9
+    assert database.reads == 10
 
 
 class RefusingVault:
