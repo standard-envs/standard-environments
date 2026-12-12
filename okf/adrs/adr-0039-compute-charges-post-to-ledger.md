@@ -58,7 +58,9 @@ each organization owes, written once per close.
    for every organization today and for each new one. Two triggers refuse an
    insert or a change that sets it before the clock at that write
    (`clock_timestamp()`, not the transaction start `now()`); clearing it or rewriting the
-   same value passes. An attempt launched before enrollment is never charged,
+   same value passes. So enrollment names a time ahead of the write: `now()`,
+   `statement_timestamp()` and `clock_timestamp()` itself all read as past by
+   the trigger's own clock. An attempt launched before enrollment is never charged,
    so no charge already shown and no backfilled history becomes a debt. A
    backfill that recovers a close missed after enrollment does post it,
    because that attempt launched after the boundary.
