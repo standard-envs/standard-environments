@@ -521,11 +521,15 @@ def test_invented_claim_validation(analyzed, out, capsys):
     ):
         assert ra_check.check_invented_claim({"invented_claim": bad}, out)
     # Full check_attempt integration: true without evidence is rejected; true with evidence passes.
-    block = block_for(analyzed, TASK_PASSED_ONCE)
-    block["executions"][0]["invented_claim"] = {"assessment": True, "claim": "x", "source_says": "y", "evidence": []}
+    without_evidence = {"assessment": True, "claim": "x", "source_says": "y", "evidence": []}
     assert "invented_claim needs evidence locators" in problems_for(
-        out, capsys, analyzed, TASK_PASSED_ONCE, lambda b: b["executions"][0].update(block["executions"][0])
+        out,
+        capsys,
+        analyzed,
+        TASK_PASSED_ONCE,
+        lambda b: b["executions"][0].update(invented_claim=without_evidence),
     )
+    block = block_for(analyzed, TASK_PASSED_ONCE)
     block["executions"][0]["invented_claim"] = {
         "assessment": True,
         "claim": "Reported 42 passing tests.",
