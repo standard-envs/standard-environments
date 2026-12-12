@@ -1027,8 +1027,8 @@ export function useZeroConnected(): boolean {
 /** Whether a replica will answer, so REST is not the only reader; false with no sync URL, a failed start, a revoked client, one offline
  *  or unable to connect, or a hidden tab's client not yet connected. */
 export function useZeroReplica(): boolean {
-  // Review finding, shown invalid: false in a hidden tab only lets REST answer the runs list; runs-table's first-page reset
-  // needs a REST page start, which only paging makes, and no one pages a hidden tab.
+  // Review finding, shown invalid: returning false in a hidden tab only lets REST answer the runs list; runs-table's first-page
+  // reset needs a REST page start, which only paging makes, and a hidden tab cannot be paged.
   return useZeroWait(useContext(ZeroReadContext));
 }
 
@@ -1363,8 +1363,8 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
     if (mine && read.rows) return { answer: read.rows };
     const heldRows = heldRowsFor(read, zero, id, keepWhilePending);
     const kept = heldRows && !heldRows.length ? KEPT_EMPTY : heldRows;
-    // Review finding, shown invalid: `kept` is the id before's rows (this read's own returned above), so a hidden tab's unconnected
-    // client gives this id REST's answer, which `useRestHold` keeps on screen until Zero answers it once the tab is shown.
+    // Review finding, shown invalid: `kept` is the id before's rows (this read's own rows return above), so in a hidden tab whose client
+    // has not connected this id gets REST's answer, which `useRestHold` keeps on screen until Zero answers it once the tab is shown.
     if (!connected) return wait ? { answer: kept ?? ZERO_PENDING, held: !!kept } : { answer: undefined, reason: hidden ? "hidden" : "not-answering" };
     if (!mine || read.epoch !== epoch || !read.complete) return { answer: kept ?? ZERO_PENDING, held: !!kept };
     if (read.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: read.revokedAt }, reason: "withdrawn" };

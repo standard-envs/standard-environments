@@ -164,7 +164,7 @@ it("keeps a connected client awaited in a hidden tab, from a read's first render
   expect(waits.every(Boolean)).toBe(true);
 });
 
-it("names a failed client's hidden tab not answering, since showing it would not make the client answer", () => {
+it("reports a failed client in a hidden tab as not answering, since showing the tab would not make it answer", () => {
   showDocument("hidden");
   const client = fakeClient({ name: "connecting", reason: "AbruptClose" });
   const { result } = renderHook(() => useZeroConnectionWait(client));

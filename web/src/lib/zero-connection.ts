@@ -126,13 +126,13 @@ export function useZeroConnection(zero: ConnectionSource | undefined): { connect
   return seen?.zero === zero ? seen : { connected: false, answering: zeroWillAnswer(zero.connection.state.current) && !failedClients.has(zero), epoch: 0 };
 }
 
-/** Call *onChange* at each `visibilitychange`, the event Zero waits on before it connects; returns its removal. */
+/** Call *onChange* at each `visibilitychange`, the event Zero waits on before it connects; returns the function that removes the listener. */
 function subscribeVisibility(onChange: () => void): () => void {
   document.addEventListener("visibilitychange", onChange);
   return () => document.removeEventListener("visibilitychange", onChange);
 }
 
-/** Whether this document is hidden now; the server renders no tab, so it says shown. */
+/** Whether this document is hidden now; a server render has no tab, so there it is false. */
 function useDocumentHidden(): boolean {
   return useSyncExternalStore(subscribeVisibility, () => document.visibilityState === "hidden", () => false);
 }
@@ -144,9 +144,9 @@ export function useZeroConnectionWait(zero: ConnectionSource | undefined): { con
   const connection = useZeroConnection(zero);
   const documentHidden = useDocumentHidden();
   const would = zero ? connection.answering : starting;
-  // Zero 1.12 starts no connection while the document is hidden; a client already connected keeps its replica there (`HIDDEN_TAB_DISCONNECT_MS`).
+  // Zero 1.12 starts no connection while the document is hidden; a client already connected keeps its replica while hidden (`HIDDEN_TAB_DISCONNECT_MS`).
   // Review finding, shown invalid: `connection.connected` is false until a new mount's subscription lands, so reading it here
-  // sends a connected hidden tab's new read to REST; the live state keeps it on Zero, as the first-render test pins.
+  // would send a connected hidden tab's new read to REST; reading the client's state keeps it on Zero, which the first-render test checks.
   const hidden = would && documentHidden && zero?.connection.state.current.name !== "connected";
   return { ...connection, hidden, wait: would && !hidden };
 }
