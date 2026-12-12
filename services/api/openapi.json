@@ -59262,7 +59262,7 @@
       },
       "put": {
         "description": "Save or rotate an owner's reusable auth key without copying it to proxy rows.",
-        "operationId": "saveTailnet",
+        "operationId": "replaceTailnet",
         "parameters": [
           {
             "in": "path",
@@ -59314,7 +59314,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Save Tailnet",
+        "summary": "Replace Tailnet",
         "tags": [
           "settings"
         ]

@@ -95,14 +95,16 @@ class HttpxEndpointTransport:
         pinned = urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
         request_headers = dict(headers) | {"Host": parsed.netloc}
         config = httpx.Timeout(self.timeout, connect=2.0)
-        transport = (
-            httpx.AsyncHTTPTransport(uds=self.uds, trust_env=False)
-            if self.uds
-            else None
-        )
-        async with httpx.AsyncClient(
-            follow_redirects=False, timeout=config, transport=transport, trust_env=False
-        ) as client:
+        if self.uds:
+            transport = httpx.AsyncHTTPTransport(uds=self.uds, trust_env=False)
+            session = httpx.AsyncClient(
+                transport=transport, timeout=config, trust_env=False
+            )
+        else:
+            session = httpx.AsyncClient(
+                follow_redirects=False, timeout=config, trust_env=False
+            )
+        async with session as client:
             request = client.build_request(
                 method,
                 url if self.uds else pinned,

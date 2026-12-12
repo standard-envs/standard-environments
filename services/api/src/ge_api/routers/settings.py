@@ -291,7 +291,7 @@ async def _owned_tailnet(
 
 
 @router.post("/tailnets", status_code=201)
-@router.put("/tailnets/{tailnet_id}")
+@router.put("/tailnets/{tailnet_id}", name="replace_tailnet")
 async def save_tailnet(
     body: TailnetWrite,
     principal: CurrentUser,

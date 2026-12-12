@@ -3,10 +3,10 @@
 import asyncio
 import hashlib
 import json
+import os
 import shutil
-import tempfile
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -16,6 +16,7 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.credentials import UserTailnet
+from ge_core.config import get_settings
 from ge_core.models.credential import CredentialShapeRejected
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
@@ -58,11 +59,15 @@ _connecting: dict[str, asyncio.Lock] = {}
 async def _reap(
     identity: str,
     process: asyncio.subprocess.Process,
-    directory: tempfile.TemporaryDirectory[str],
+    directory: AbstractContextManager[str],
 ) -> None:
     """Release the socket directory when the userspace node exits."""
-    await process.wait()
-    directory.cleanup()
+    with directory:
+        try:
+            await process.wait()
+        finally:
+            if process.stdin:
+                process.stdin.close()
     active = _connections.get(identity)
     if active and active.process is process:
         del _connections[identity]
@@ -73,7 +78,15 @@ _reapers: set[asyncio.Task[None]] = set()
 
 async def _join(identity: str, host: str, port: int, key: SecretStr) -> _Connection:
     """Give the helper its auth key on a pipe. Closing the pipe logs the node out."""
-    directory = tempfile.TemporaryDirectory(prefix="ge-ts-")
+    import tempfile
+
+    root = get_settings().data_dir
+    root.mkdir(parents=True, exist_ok=True)
+    directory = tempfile.TemporaryDirectory(prefix="ge-ts-", dir=root)
+    # A worktree's absolute path can exceed the Unix socket path length.
+    socket_dir = os.path.relpath(directory.name)
+    if len(directory.name) < len(socket_dir):
+        socket_dir = directory.name
     try:
         process = await asyncio.create_subprocess_exec(
             shutil.which("ge-tailnet") or "ge-tailnet",
@@ -98,7 +111,7 @@ async def _join(identity: str, host: str, port: int, key: SecretStr) -> _Connect
                     Key=key.get_secret_value(),
                     Host=host,
                     Port=str(port),
-                    Dir=directory.name,
+                    Dir=socket_dir,
                     Name="ge-" + identity[:12],
                 )
             ).encode()
@@ -111,7 +124,7 @@ async def _join(identity: str, host: str, port: int, key: SecretStr) -> _Connect
     except BaseException:
         process.stdin.close()
         raise
-    return _Connection(directory.name + "/peer", process)
+    return _Connection(socket_dir + "/peer", process)
 
 
 def _expire(identity: str, connection: _Connection) -> None:

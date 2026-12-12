@@ -665,3 +665,10 @@ function = "CatalogSearchHolder._load_newest"
 names = ["extract_dir"]
 host = "DERIVED"
 reason = "extracts the version catalog_search_indexes names into the API's tmpfs, serves it and removes the one it replaces; a start clears any copy an earlier process left"
+
+[[allow]]
+module = "services/api/src/ge_api/services/tailnets.py"
+function = "_join"
+names = ["tempfile", "data_dir"]
+host = "SCRATCH"
+reason = "One private Unix socket directory under GE_DATA_DIR per userspace connection. The lease reaper removes it at process exit. The node uses in-memory state."
