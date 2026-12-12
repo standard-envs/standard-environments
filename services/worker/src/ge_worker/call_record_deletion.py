@@ -35,18 +35,22 @@ from ge_worker.call_record_config import bucket_name_for_subscription
 logger = logging.getLogger(__name__)
 
 
+def _owner_prefix(user_id: str) -> str:
+    """Return the storage prefix of one owner's call-record objects."""
+    return f"users/{re.sub(r'[^A-Za-z0-9._-]', '_', user_id)}/"
+
+
 def delete_owner_objects(
     bucket: Any, user_id: str, cutoff: datetime | None
 ) -> Iterator[str]:
     """Delete owned objects, yielding each removed name; with a cutoff, one missing its
     owner metadata, creation time or generation fails the pass after the rest go."""
-    owner_path = re.sub(r"[^A-Za-z0-9._-]", "_", user_id)
     # Review (#3191), shown invalid: storage sets each object's time and generation and
     # the gateway sets its owner, so this list holds only objects another writer added,
     # and no measured cost backs a memory fix (Evidence rule 4).
     refused = 0
     first_refused: str | None = None
-    for blob in bucket.list_blobs(prefix=f"users/{owner_path}/"):
+    for blob in bucket.list_blobs(prefix=_owner_prefix(user_id)):
         owner = (blob.metadata or {}).get("user_id")
         if not owner:
             # Skipping it would settle a request with an object left under the owner's
@@ -76,11 +80,21 @@ def delete_owner_objects(
         raise ValueError(f"{refused} object(s) refused, first: {first_refused}")
 
 
-def _missing_indexed_objects(bucket: Any, names: list[str]) -> list[str]:
+def _missing_indexed_objects(bucket: Any, user_id: str, names: list[str]) -> list[str]:
     """Find indexed names whose object is gone, including partial prior attempts."""
-    # Review (pre-push), shown invalid: one lookup per row has no measured cost to fix
-    # (Evidence rule 4), and names last one pass, not across requests (Code rule 13).
-    return [name for name in names if exact_object(bucket, name) is None]
+    prefix = _owner_prefix(user_id)
+    present = {
+        blob.name
+        for blob in bucket.list_blobs(prefix=prefix, fields="items(name),nextPageToken")
+    }
+    missing: list[str] = []
+    for name in names:
+        if name.startswith(prefix):
+            if name not in present:
+                missing.append(name)
+        elif exact_object(bucket, name) is None:
+            missing.append(name)
+    return missing
 
 
 def exact_object(bucket: Any, name: str) -> Any:
@@ -137,7 +151,7 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
         )
     )
     await session.commit()
-    missing = await asyncio.to_thread(_missing_indexed_objects, bucket, names)
+    missing = await asyncio.to_thread(_missing_indexed_objects, bucket, user_id, names)
     if missing:
         # An index row whose object is gone is stale under any request, so a newer
         # request arriving mid-pass does not undo this pass's cleanup.

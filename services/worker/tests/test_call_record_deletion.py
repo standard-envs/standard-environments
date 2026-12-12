@@ -837,6 +837,20 @@ def test_record_work_migration_wakes_the_existing_gateway_subject() -> None:
     assert "account_deleted = true, pending = true" in statements
 
 
+def test_every_deletion_update_raises_its_generation() -> None:
+    """Each update of a deletion request adds one to its generation, so an older pass's
+    compare-and-set cannot settle work a late notice queued again."""
+    statements = _record_work_migration_sql()
+    assert (
+        "create trigger gateway_call_deletion_generation before update on "
+        "gateway_call_deletions for each row execute function "
+        "gateway_call_deletion_generation()"
+    ) in statements
+    start = statements.index("create function gateway_call_deletion_generation()")
+    body = statements[start : statements.index("end; $$", start)]
+    assert "new.generation := old.generation + 1" in body
+
+
 def test_a_repeated_ask_adds_no_row_while_one_waits() -> None:
     """Repeated deletion requests for one user queue one work row, not one each."""
     statements = _record_work_migration_sql()
@@ -1137,6 +1151,157 @@ async def test_retry_removes_index_for_objects_deleted_before_a_failure() -> Non
     assert "update gateway_call_deletions" in statements[1]
 
 
+def _pending_deletion_session(names: list[str]) -> Mock:
+    """A pending cutoff request whose index read returns these object names."""
+    from unittest.mock import AsyncMock
+
+    session = Mock()
+    session.commit = AsyncMock()
+    session.get = AsyncMock(
+        return_value=Mock(cutoff=NOW, pending=True, account_deleted=False, generation=2)
+    )
+    session.scalars = AsyncMock(return_value=names)
+    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    return session
+
+
+def _index_names_deleted(session: Mock) -> list[str]:
+    """The object names in this session's gateway_call_records delete, if it ran one."""
+    for invocation in session.execute.await_args_list:
+        statement = invocation.args[0]
+        if "delete from gateway_call_records" not in str(statement).lower():
+            continue
+        for value in statement.compile().params.values():
+            if isinstance(value, list):
+                return list(value)
+    return []
+
+
+async def test_absence_lists_an_owner_once() -> None:
+    """One owner's indexed names are checked with one prefix listing, plus the delete
+    pass, instead of one lookup for each name."""
+    from unittest.mock import call
+
+    from ge_worker.call_record_deletion import settle_deletion
+
+    names = ["users/owner/a", "users/owner/b", "users/owner/c"]
+    session = _pending_deletion_session(names)
+    bucket = Mock()
+    bucket.list_blobs.return_value = []
+    await settle_deletion(session, "owner", bucket)
+    assert bucket.list_blobs.call_args_list == [
+        call(prefix="users/owner/"),
+        call(prefix="users/owner/", fields="items(name),nextPageToken"),
+    ]
+    assert _index_names_deleted(session) == names
+
+
+async def _names_dropped_when_only(present_name: str, indexed: list[str]) -> list[str]:
+    """Settle a deletion whose check listing contains only this one object name."""
+    from ge_worker.call_record_deletion import settle_deletion
+
+    present = Mock()
+    present.name = present_name
+    session = _pending_deletion_session(indexed)
+    bucket = Mock()
+
+    def listed(prefix: str, **kwargs: object) -> list[Mock]:
+        """Return the one present object on the check, and nothing on the delete
+        pass."""
+        if "fields" in kwargs:
+            return [present]
+        return []
+
+    bucket.list_blobs.side_effect = listed
+    await settle_deletion(session, "owner", bucket)
+    return _index_names_deleted(session)
+
+
+async def test_a_prefix_neighbor_is_a_different_object() -> None:
+    """A name is absent only when that exact name is missing: a longer neighbor stays,
+    and a shorter neighbor stays when only the longer name is gone."""
+    short = "users/owner/a"
+    long = "users/owner/ab"
+    assert await _names_dropped_when_only(long, [short, long]) == [short]
+    assert await _names_dropped_when_only(short, [short, long]) == [long]
+
+
+async def test_the_absence_listing_pages_without_a_cap() -> None:
+    """Every name the client iterator returns is present, and the check sets no page
+    cap of its own."""
+    from ge_worker.call_record_deletion import settle_deletion
+
+    names = [f"users/owner/{n}" for n in range(2500)]
+    session = _pending_deletion_session(names)
+    bucket = Mock()
+
+    def listed(prefix: str, **kwargs: object) -> list[Mock]:
+        """Return every indexed name from the check, and nothing from the delete
+        pass."""
+        if "fields" not in kwargs:
+            return []
+        assert "max_results" not in kwargs
+        found = []
+        for name in names:
+            item = Mock()
+            item.name = name
+            found.append(item)
+        return found
+
+    bucket.list_blobs.side_effect = listed
+    await settle_deletion(session, "owner", bucket)
+    assert bucket.list_blobs.call_count == 2
+    check = bucket.list_blobs.call_args_list[1]
+    assert check.kwargs["fields"] == "items(name),nextPageToken"
+    assert "max_results" not in check.kwargs
+    assert _index_names_deleted(session) == []
+
+
+async def test_a_name_outside_the_owner_prefix_is_checked_alone() -> None:
+    """A name outside the owner's prefix is looked up once by its own name."""
+    from ge_worker.call_record_deletion import settle_deletion
+
+    outside = "elsewhere/call.json.gz"
+    session = _pending_deletion_session([outside])
+    bucket = Mock()
+    bucket.list_blobs.return_value = []
+    await settle_deletion(session, "owner", bucket)
+    prefixes = [
+        invocation.kwargs.get("prefix")
+        for invocation in bucket.list_blobs.call_args_list
+    ]
+    assert prefixes == ["users/owner/", "users/owner/", outside]
+    assert "fields" not in bucket.list_blobs.call_args_list[2].kwargs
+    assert _index_names_deleted(session) == [outside]
+
+
+async def test_each_pass_reads_the_bucket_again() -> None:
+    """A later pass sees a bucket that changed, because the listing is not kept."""
+    from ge_worker.call_record_deletion import settle_deletion
+
+    name = "users/owner/a"
+    session = _pending_deletion_session([name])
+    bucket = Mock()
+    gone = {"value": False}
+
+    def listed(prefix: str, **kwargs: object) -> list[Mock]:
+        """The check sees the object until the test removes it between passes."""
+        if "fields" not in kwargs or gone["value"]:
+            return []
+        item = Mock()
+        item.name = name
+        return [item]
+
+    bucket.list_blobs.side_effect = listed
+    await settle_deletion(session, "owner", bucket)
+    assert _index_names_deleted(session) == []
+    gone["value"] = True
+    session.execute.reset_mock()
+    await settle_deletion(session, "owner", bucket)
+    assert bucket.list_blobs.call_count == 4
+    assert _index_names_deleted(session) == [name]
+
+
 @pytest.mark.parametrize(
     ("kind", "handler", "error"),
     [("delete", "settle_deletion", None), ("expiry", "settle_expiry", NotFound("x"))],
@@ -1172,6 +1337,7 @@ async def test_a_refused_object_still_drops_the_rows_of_deleted_objects() -> Non
 
     unknown = blob(None, NOW - timedelta(seconds=1))
     owned = blob("owner", NOW - timedelta(seconds=1))
+    owned.name = "users/owner/sessions/s/call.json.gz"
     events: list[str] = []
     session = Mock()
     session.commit = AsyncMock(side_effect=lambda: events.append("commit"))
@@ -1185,9 +1351,17 @@ async def test_a_refused_object_still_drops_the_rows_of_deleted_objects() -> Non
         )
     )
     bucket = Mock()
-    bucket.list_blobs.side_effect = lambda prefix: (
-        [unknown, owned] if prefix == "users/owner/" else []
-    )
+    # The delete pass lists the owner prefix, then the absence check lists it again.
+    # The second listing must omit the object the delete pass removed.
+    listings = [[unknown, owned], [unknown]]
+
+    def listed(prefix: str, **kwargs: object) -> list[Mock]:
+        """Serve the pre-delete listing once, then the listing with that object gone."""
+        if prefix == "users/owner/":
+            return listings.pop(0)
+        return []
+
+    bucket.list_blobs.side_effect = listed
     with pytest.raises(ValueError, match="1 object\\(s\\) refused"):
         await settle_deletion(session, "owner", bucket)
     owned.delete.assert_called_once_with(if_generation_match=7)

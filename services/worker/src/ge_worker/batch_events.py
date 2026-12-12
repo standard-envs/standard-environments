@@ -332,7 +332,8 @@ async def store_call_records(
 
 
 def call_record_insert(rows: list[dict[str, Any]]) -> Any:
-    """Insert each notice unless its owner has already been tombstoned."""
+    """Insert each notice unless its owner is tombstoned, asked for account deletion, or
+    holds a deletion cutoff at or after the notice's creation time."""
     table = GatewayCallRecord.__table__
     keys = list(rows[0])
     source = sa.values(
@@ -367,7 +368,8 @@ def call_record_insert(rows: list[dict[str, Any]]) -> Any:
 async def queue_tombstoned_records(
     session: AsyncSession, notices: set[CallRecordNotice]
 ) -> None:
-    """After a notice commits, recheck its owners and queue tombstoned ones."""
+    """After a notice commits, mark pending each owner request that may cover it
+    (account deletion, a later cutoff or no notice time); queue tombstoned owners."""
     from ge_worker.call_record_deletion import queue_tombstone_owners, tombstoned_owners
 
     owners = {dict(notice.fields)["user_id"] for notice in notices}
