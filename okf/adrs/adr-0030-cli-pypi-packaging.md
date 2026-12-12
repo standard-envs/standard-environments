@@ -204,7 +204,7 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   - `se task init` without Harbor in its own Python environment says to install that release.
 - **`ge-cli-core`, gate supervisor (STA-804).** The credential-pipe supervisor moved to
   `ge_cli_core.harbor.supervisor`, because `ge_core.harbor_process` imported PyYAML and
-  three `ge_core` modules that a standalone install lacks.
+  four `ge_core` modules (one lazily) that a standalone install lacks.
   - The moved part parses the argv, injects the role channels, serves the config pipe link,
     forwards signals, kills the process group and writes the exit receipt. It imports the
     stdlib and `ge_cli_core` only.

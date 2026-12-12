@@ -9,20 +9,41 @@
   by: "claude/sta-804-cli-supervisor"
   at: "2026-12-12T01:40:05.816807Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the edited passages against the diff: live-events poll-site 13 and resource lists vs supervisor.py main (100 ms waits, 5 s grace, tempfile pipe link, allowlist row); platform-gateway per-agent channel line vs supervisor._inject_channels; ADR-0030 STA-804 entry vs supervisor.py, harbor_process.py and _harbor.py. Rest of each note not reread."
-  details: "Supervisor moved to ge_cli_core.harbor.supervisor with a Platform hook set; the worker keeps ge_core.harbor_process; se's judge rungs run without ge-core."
+  details: "Supervisor moved to ge_cli_core.harbor.supervisor with a Platform hook set; the worker keeps ge_core.harbor_process; se's judge rungs run without ge-core.\nRetraction: Retracted: recorded before any read of the note after its edits."
 - note: "okf/architectures/platform-gateway.md"
   by: "claude/sta-804-cli-supervisor"
   at: "2026-12-12T01:40:05.816807Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the edited passages against the diff: live-events poll-site 13 and resource lists vs supervisor.py main (100 ms waits, 5 s grace, tempfile pipe link, allowlist row); platform-gateway per-agent channel line vs supervisor._inject_channels; ADR-0030 STA-804 entry vs supervisor.py, harbor_process.py and _harbor.py. Rest of each note not reread."
-  details: "Supervisor moved to ge_cli_core.harbor.supervisor with a Platform hook set; the worker keeps ge_core.harbor_process; se's judge rungs run without ge-core."
+  details: "Supervisor moved to ge_cli_core.harbor.supervisor with a Platform hook set; the worker keeps ge_core.harbor_process; se's judge rungs run without ge-core.\nRetraction: Retracted: recorded before any read of the note after its edits."
 - note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
   by: "claude/sta-804-cli-supervisor"
   at: "2026-12-12T01:40:05.816807Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the edited passages against the diff: live-events poll-site 13 and resource lists vs supervisor.py main (100 ms waits, 5 s grace, tempfile pipe link, allowlist row); platform-gateway per-agent channel line vs supervisor._inject_channels; ADR-0030 STA-804 entry vs supervisor.py, harbor_process.py and _harbor.py. Rest of each note not reread."
-  details: "Supervisor moved to ge_cli_core.harbor.supervisor with a Platform hook set; the worker keeps ge_core.harbor_process; se's judge rungs run without ge-core."
+  details: "Supervisor moved to ge_cli_core.harbor.supervisor with a Platform hook set; the worker keeps ge_core.harbor_process; se's judge rungs run without ge-core.\nRetraction: Retracted: recorded before any read of the note after its edits."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-804-cli-supervisor"
+  at: "2026-12-12T01:51:10.185046Z"
+  kind: reread
+  status: pass
+  method: "Read after the final edits: lines 205-219 (STA-804 entry) and 282-285 (consequence). Checked against main's harbor_process imports (yaml; ge_core.harbor_checks/harbor_runtime/ports.runner; lazy pinned_clis :146), supervisor.py imports (stdlib + ge_cli_core), harbor_process.py:134,250-252, local_runner.py:1681-1682, _harbor.py:247,253, _gate.py:312, Harbor config_sources.load_config_source. Rest of the ADR not reread."
+  details: "Corrected 'three ge_core modules' to 'four (one lazily)'; the rest matched the code."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-804-cli-supervisor"
+  at: "2026-12-12T01:51:11.866600Z"
+  kind: reread
+  status: pass
+  method: "Read after the final edits: item 13 (lines 1314-1327) and resource lines 36-37, 136-137. Checked against supervisor.py:45-47 (5.0 s grace, 0.1 s wait), :211, :225-250 (handlers set and signals unblocked before argparse), :331 mkdtemp, :414-416 rmtree in finally, allowlist rows 89-94, local_runner.py:62,1722 hold_forwarded_signals. Rest of the note not reread."
+  details: "Item 13 now names ge_cli_core.harbor.supervisor; it matched the code."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-804-cli-supervisor"
+  at: "2026-12-12T01:51:13.707200Z"
+  kind: reread
+  status: pass
+  method: "Read after the final edit: lines 185-194. Checked against supervisor._inject_channels (per_agent env and kwargs applied after the shared channel, to that entry only). Rest of the note not reread."
+  details: "The per-agent channel line now names ge_cli_core.harbor.supervisor._inject_channels; it matched the code."
