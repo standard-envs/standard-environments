@@ -1199,12 +1199,14 @@ def _job() -> dict:
 
 def test_the_job_applies_merges_only_one_at_a_time_and_pauses_with_deploy() -> None:
     """The job runs one apply at a time, after build (a failed one applies nothing, a
-    skipped one still applies, ADR-0028), and pauses with Deploy."""
+    skipped one still applies, ADR-0028), pauses with Deploy, and skips a tick that has
+    nothing to ship, since merely starting would open an environment Deployment."""
     job = _job()
 
     assert job["needs"] == ["pending", "build"]
     assert job["if"] == (
         "!cancelled() && needs.pending.result == 'success'"
+        " && needs.pending.outputs.noop != 'true'"
         " && (needs.build.result == 'success' || needs.build.result == 'skipped')"
         " && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'"
     )
@@ -1275,16 +1277,23 @@ def _steps() -> dict[str, dict]:
 
 def test_an_older_merge_is_skipped_only_when_a_newer_apply_attempt_carries_it() -> None:
     """Review finding 2026-11-30: applying only main's tip left nothing applied
-    when the tip's own Deploy never reached this job (a failed Migrate, say)."""
+    when the tip's own Deploy never reached this job (a failed Migrate, say).
+    STA-582: a tick that re-names the last successful apply skips it too, so an
+    unchanged tip opens no Deployment; a failed attempt still runs."""
     job, steps = _job(), _steps()
-    order = steps["Skip a merge a newer Terraform apply already carries"]["run"]
+    step = steps["Skip a merge a newer Terraform apply already carries"]
+    order = step["run"]
 
     assert job["steps"][0]["with"]["fetch-depth"] == 0
+    assert step["env"]["TICK"] == "${{ github.event.workflow_run.event == 'schedule' }}"
     assert 'last="$(infra/main-vm/last-release.sh terraform-sha)"' in order
-    assert (
-        'scripts/deploy_decide.py superseded --commit "$COMMIT" --last "$last"'
-        ' >> "$GITHUB_ENV"' in order
-    )
+    assert 'args=(--commit "$COMMIT" --last "$last")' in order
+    # A checkout from before terraform-failed keeps the old command (STA-582).
+    assert 'help="$(infra/main-vm/last-release.sh 2>&1 || true)"' in order
+    assert 'if [[ "${TICK}" == true && "$help" == *terraform-failed* ]]; then' in order
+    assert 'failed="$(infra/main-vm/last-release.sh terraform-failed)"' in order
+    assert 'args+=(--failed "$failed" --tick)' in order
+    assert "scripts/deploy_decide.py superseded" in order
     gated = [step for step in job["steps"] if "if" in step]
     assert "commits/main" not in WORKFLOW.read_text().split("  terraform:")[1]
     assert {step["if"] for step in gated} == {

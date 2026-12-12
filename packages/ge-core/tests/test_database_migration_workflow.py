@@ -18,26 +18,48 @@ def workflow() -> dict[str, object]:
     return yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
 
 
-def test_automatic_migration_requires_a_successful_release_run() -> None:
-    """Only a successful Release run a published release fired (not a branch's run of
-    that name) starts automatic migration work; nothing checks the build (ADR-0028)."""
+def test_a_pause_holds_the_tick_but_not_the_owners_dispatch() -> None:
+    """Every event needs the owner's actor, a tick's being its cron line's last editor;
+    a tick or a release obeys the pause, and a dispatch runs through it (ADR-0028)."""
     pending = workflow()["jobs"]["pending"]
     assert pending["if"] == (
-        "github.ref == 'refs/heads/main' && github.actor_id == '130847618' "
-        "&& github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' "
+        "github.ref == 'refs/heads/main' && github.run_attempt == 1 "
+        "&& github.actor_id == '130847618' "
+        "&& (github.event_name == 'workflow_dispatch' "
+        "|| (github.event_name == 'schedule' && vars.DEPLOY_PAUSED != 'true') "
         "|| (github.event.workflow_run.conclusion == 'success' "
         "&& github.event.workflow_run.event == 'release' "
         "&& vars.DEPLOY_PAUSED != 'true'))"
     )
 
 
-def test_migration_runs_on_owner_dispatch_or_after_a_release() -> None:
-    """ADR-0028: a published release migrates, not a merge, unless releases are paused;
-    `pending` starts the gated migrate job only for an unapplied migration."""
+def test_the_migrators_identity_admits_every_event_the_workflow_runs_on() -> None:
+    """The trust policy admits a `schedule` tick, and every event, a tick included,
+    needs the owner's actor and this workflow on main."""
+    provider = (ROOT / "infra/control-plane/dev/github_migrations.tf").read_text()
+    assert (
+        "\"assertion.event_name in ['workflow_dispatch', 'workflow_run', 'schedule']\""
+        in provider
+    )
+    assert (
+        "\"assertion.actor_id == '${var.github_migration_approver_id}'\",\n" in provider
+    )
+    assert "assertion.event_name == 'schedule'" not in provider
+    assert (
+        "assertion.workflow_ref == '${var.github_repository}/.github/workflows/"
+        "migrate-database.yml@refs/heads/main'" in provider
+    )
+
+
+def test_migration_runs_on_a_tick_the_owner_dispatch_or_a_release() -> None:
+    """ADR-0028: a four-hourly tick, an owner dispatch and a published release migrate,
+    not a merge; `pending` starts the migrate job only for an unapplied migration."""
     config = workflow()
-    # No branch filter: a release run's head_branch is its tag, never main.
     assert config["on"] == {
         "workflow_dispatch": "",
+        # Every four hours, away from the hour because GitHub starts a cron late.
+        "schedule": [{"cron": "23 */4 * * *"}],
+        # No branch filter: a release run's head_branch is its tag, never main.
         "workflow_run": {"workflows": ["Release"], "types": ["completed"]},
     }
     pending = config["jobs"]["pending"]
@@ -476,7 +498,7 @@ fi
     ]
 
 
-PREFLIGHT = "Refuse a release of a commit off main or without a built image"
+PREFLIGHT = "Refuse a commit off main or without a built image"
 #: The preflight's own reads answer from the test; the real last-release.sh's
 #: Deployments reads go to FAKE_GH, which serves the releases the test recorded.
 STUB_GH = """#!/usr/bin/env bash
@@ -580,11 +602,11 @@ def _preflight(
     )
 
 
-def test_the_release_preflight_runs_first_and_only_for_releases() -> None:
+def test_the_build_preflight_runs_first_for_a_release_and_a_tick() -> None:
     """The preflight follows naming the commit and the hosted checkout of the
     workflow's own commit, with full history, that carries the retry helper and
     deploy_decide.py, and precedes every other step, so a refusal stops Migrate (and
-    Deploy after it) before beast or the database."""
+    Deploy after it) before beast or the database, for a release and a tick alike."""
     steps = workflow()["jobs"]["pending"]["steps"]
     names = [s.get("name", s.get("uses", "")) for s in steps]
     preflight = names.index(PREFLIGHT)
@@ -594,7 +616,7 @@ def test_the_release_preflight_runs_first_and_only_for_releases() -> None:
     assert steps[1]["uses"].startswith("actions/checkout@")
     assert "ref" not in steps[1].get("with", {})
     assert steps[1]["with"]["fetch-depth"] == "0"
-    assert steps[preflight]["if"] == "github.event_name == 'workflow_run'"
+    assert steps[preflight]["if"] == "github.event_name != 'workflow_dispatch'"
     assert workflow()["jobs"]["pending"]["runs-on"] == "ubuntu-latest"
 
 

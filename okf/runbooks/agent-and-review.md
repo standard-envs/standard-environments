@@ -80,10 +80,10 @@ The rules are in `CLAUDE.md`:
     with its reason (`CLAUDE.md` Code rule 8).
 13. No band-aids: a rule is fixed where it lives, so every task, lane, harness and provider
     gets it, never by reshaping one task, caller or dataset around it (`CLAUDE.md` Code rule 9).
-14. A merge runs CI and Build images only; a published GitHub release runs Release, Migrate
-    database and Deploy for its commit (ADR-0028), and each stage is reported from its run's
-    logs tied to that commit, as the [main VM runbook](main-vm.md) describes (`CLAUDE.md`
-    After merge).
+14. A merge runs CI and Build images only; every four hours a scheduled Migrate database
+    run, a published GitHub release, or a dispatch runs Migrate database and Deploy (ADR-0028),
+    and each stage is reported from its run's logs tied to that commit, as the
+    [main VM runbook](main-vm.md) describes (`CLAUDE.md` After merge).
 15. A worktree an agent creates goes only under this repo's `.worktrees/`; Claude Code
     isolation (`.claude/worktrees/`) and Codex `--worktree` (`~/.codex/worktrees/`) keep their
     own folders (`CLAUDE.md` Git rule 1). `scripts/hooks/worktree_guard.py`, a PreToolUse

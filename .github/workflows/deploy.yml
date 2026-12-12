@@ -3,8 +3,9 @@ name: Deploy
 run-name: Deploy ${{ github.event.workflow_run.display_title || inputs.release }}
 
 on:
-  # Migrate database finished for a published release or a dispatch, whether or not it
-  # migrated: release the commit it decided on (KTD9; a merge alone deploys nothing, ADR-0028).
+  # Migrate database finished for a published release, a dispatch or the four-hourly tick,
+  # whether or not it migrated: release the commit it decided on (KTD9; a merge alone
+  # deploys nothing, ADR-0028).
   workflow_run:
     workflows: [Migrate database]
     types: [completed]
@@ -26,16 +27,19 @@ permissions:
 jobs:
   pending:
     # A Migrate dispatched while paused is the owner migrating, so Deploy stays paused; a release's
-    # Migrate that decided before a later pause deploys through it, and one paused first is skipped.
+    # or a tick's Migrate that decided before a later pause deploys through it, and one paused first
+    # is skipped. A tick's Migrate carries its owner actor through, as a release's does.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.run_attempt == 1
-      && (github.event.workflow_run.event == 'workflow_run' || vars.DEPLOY_PAUSED != 'true')))
+      && (github.event.workflow_run.event == 'workflow_run'
+      || github.event.workflow_run.event == 'schedule' || vars.DEPLOY_PAUSED != 'true')))
     runs-on: [self-hosted, beast]
     outputs:
       deploy: ${{ steps.check.outputs.deploy }}
       commit: ${{ steps.check.outputs.commit }}
+      noop: ${{ steps.check.outputs.noop }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +53,7 @@ jobs:
           # Migrate's run name carries the commit it decided on (its head_sha is main's tip).
           TITLE: ${{ github.event.workflow_run.display_title }}
           RELEASE: ${{ inputs.release }}
+          TICK: ${{ github.event.workflow_run.event == 'schedule' }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = workflow_dispatch ]; then
@@ -65,8 +70,27 @@ jobs:
           # the same arguments, so it admits a skipped build only when this builds nothing.
           pending="$(infra/main-vm/last-release.sh pending-args)"
           mapfile -t args <<<"$pending"
-          uv run --no-project python scripts/deploy_decide.py pending \
-            "${args[@]}" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          decision="$(uv run --no-project python scripts/deploy_decide.py pending \
+            "${args[@]}" --head "$HEAD_SHA")"
+          printf '%s\n' "$decision" >> "$GITHUB_OUTPUT"
+          # A tick with nothing to ship skips every job that names an environment, since
+          # GitHub opens a Deployment for one as soon as it starts. Each infra job's own
+          # decision says whether it would do nothing: the gateway compares against its
+          # last apply, not the release's, and an attempt that failed or never recorded
+          # keeps its job (STA-582).
+          if [[ "${TICK}" == true && "$decision" == *deploy=false* ]]; then
+            gateway_since="$(infra/main-vm/last-release.sh gateway-sha)"
+            gateway_failed="$(infra/main-vm/last-release.sh gateway-failed)"
+            gateway="$(uv run --no-project python scripts/deploy_decide.py gateway \
+              --since "$gateway_since" --head "$HEAD_SHA" --failed "$gateway_failed")"
+            last="$(infra/main-vm/last-release.sh terraform-sha)"
+            failed="$(infra/main-vm/last-release.sh terraform-failed)"
+            terraform="$(uv run --no-project python scripts/deploy_decide.py superseded \
+              --commit "$HEAD_SHA" --last "$last" --failed "$failed" --tick)"
+            if [[ "$gateway" == *gateway=false* && "$terraform" == *SUPERSEDED=true* ]]; then
+              echo "noop=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
 
   build:
     needs: pending
@@ -638,6 +662,7 @@ jobs:
     # A rollback re-releases images only; the gateway is applied only from releases.
     if: >-
       !cancelled() && needs.pending.result == 'success'
+      && needs.pending.outputs.noop != 'true'
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
       && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
     # An older release's job can replace a newer one waiting here; a new release of the
@@ -804,6 +829,7 @@ jobs:
     # A rollback re-releases images only; Terraform is applied only from releases.
     if: >-
       !cancelled() && needs.pending.result == 'success'
+      && needs.pending.outputs.noop != 'true'
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
       && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
     concurrency:
@@ -838,15 +864,26 @@ jobs:
         run: uv run python scripts/terraform_roots.py check
 
       # Plans are whole-root, so an older merge would undo a newer one. The newest attempt
-      # counts even when it failed, since it may have applied part of its commit.
+      # counts even when it failed, since it may have applied part of its commit; a tick that
+      # re-names the last successful apply skips it, so it opens no Deployment. A checkout
+      # from before terraform-failed keeps the old path, so an older ship still applies its
+      # roots (STA-582).
       - name: Skip a merge a newer Terraform apply already carries
         if: env.SUPERSEDED != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TICK: ${{ github.event.workflow_run.event == 'schedule' }}
         run: |
           set -euo pipefail
           last="$(infra/main-vm/last-release.sh terraform-sha)"
-          uv run --no-project python scripts/deploy_decide.py superseded --commit "$COMMIT" --last "$last" >> "$GITHUB_ENV"
+          args=(--commit "$COMMIT" --last "$last")
+          help="$(infra/main-vm/last-release.sh 2>&1 || true)"
+          if [[ "${TICK}" == true && "$help" == *terraform-failed* ]]; then
+            failed="$(infra/main-vm/last-release.sh terraform-failed)"
+            args+=(--failed "$failed" --tick)
+          fi
+          uv run --no-project python scripts/deploy_decide.py superseded \
+            "${args[@]}" >> "$GITHUB_ENV"
 
       # mise.toml states the Terraform pin once, as CI reads it.
       - name: Read the Terraform pin

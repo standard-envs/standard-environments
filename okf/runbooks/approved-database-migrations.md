@@ -1,7 +1,7 @@
 ---
 type: runbook
-title: "Runbook: Cloud SQL Migrations on Release"
-description: "Migrate the GE database for a published release whose commit's migrations, schema revision or Zero publication changed since the last applied run (or while no migration run has succeeded yet, or the newest one did not), or on an owner dispatch that makes the same decision; Deploy follows."
+title: "Runbook: Cloud SQL Migrations on Release and on the Four-Hourly Tick"
+description: "Migrate the GE database for a published release whose commit's migrations, schema revision or Zero publication changed since the last applied run (or while no migration run has succeeded yet, or the newest one did not), for the four-hourly tick, or on an owner dispatch that makes the same decision; Deploy follows."
 resource: ".github/workflows/migrate-database.yml"
 tags:
   - runbook
@@ -52,14 +52,17 @@ implements: []
 supersedes: []
 ---
 
-# Runbook: Cloud SQL Migrations on Release
+# Runbook: Cloud SQL Migrations on Release and on the Four-Hourly Tick
 
 ## Release sequence
 
-A merge only builds its images. Publishing a GitHub release runs `Release`, and
-`Migrate database` follows it for the tag's commit (ADR-0028; a release's run is skipped
-while `DEPLOY_PAUSED` is `true`, and nothing retries it after the pause; `pending` first refuses a commit
-not on `main` or without a successful Build images `build` job). Its `pending` job starts the migrate
+A merge only builds its images. `Migrate database` starts every four hours on a schedule,
+from a dispatch, or after `Release` for a published release's tag commit, and `Deploy`
+follows it (ADR-0028; a tick's or a release's run is skipped while `DEPLOY_PAUSED` is
+`true`, a dispatch runs through it so Deploy stays paused, and nothing retries it after the
+pause; `pending` first refuses a commit not on `main` or without a successful Build images
+`build` job). A tick that arrives while the tip's images are still building is refused, and
+the next tick ships it. Its `pending` job starts the migrate
 job when `services/api/migrations/versions/` (whose scripts name the schema head) or
 `services/zero/publication.json` changed since the last successful `task=database-migration`
 deployment in `production`, or when the newest such
@@ -89,7 +92,8 @@ it follows) so a release can name it, and never dispatches Migrate, paused or no
 refused before its production Deployment opens, so the refusal records no failed run and
 holds no later release. Either way the workflow and GCP
 trust policy bind the run to immutable actor ID `130847618` (for a release, the actor
-who published it) and to the `workflow_dispatch` or `workflow_run` event; a release's
+who published it; for a tick, the account that last changed its cron line) and to the
+`workflow_dispatch`, `workflow_run` or `schedule` event; a release's
 Migrate runs by `workflow_run` on `main`, because a run on the `release` event would carry
 the tag's ref, which that trust policy and the environment's branch policy refuse. The job refuses
 any other actor, ref, or rerun. `infra/main-vm/require-migration-head.sh` rechecks that the commit is `main`, or one
@@ -222,8 +226,8 @@ with no instance set is a local Unix-socket URL, migrated as written
 (`test_a_host_less_url_without_an_instance_is_migrated_as_written`).
 
 The trust policy binds the immutable actor, repository, and owner IDs and the
-repository's immutable OIDC subject prefix. It also requires the dispatch or
-`workflow_run` event, the direct workflow's `workflow_ref` from `main`, and the
+repository's immutable OIDC subject prefix. It also requires the dispatch,
+`workflow_run` or `schedule` event, the direct workflow's `workflow_ref` from `main`, and the
 exact environment, so a repository rename or recycled name does not transfer
 migration authority.
 

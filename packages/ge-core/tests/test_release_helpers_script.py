@@ -756,7 +756,36 @@ def test_production_release_readers_ignore_database_migration_deployments(
     assert _last(github, "gateway-sha").stdout.strip() == gw
     assert _last(github, "gateway-failed").stdout.strip() == ""
     assert _last(github, "terraform-sha").stdout.strip() == tf
+    assert _last(github, "terraform-failed").stdout.strip() == ""
     assert _last(github, "schema-sha").stdout.strip() == mig
+
+
+def test_a_failed_terraform_attempt_names_its_commit_so_a_tick_reapplies_it(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """STA-582: a tick skips a commit only when its newest Terraform apply succeeded;
+    a failed attempt names the commit so Deploy applies the roots again."""
+    repo = "repos/davidbzyk/general-environments"
+    tf = "8" * 40
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {
+                "id": 40,
+                "sha": tf,
+                "environment": "production",
+                "task": "terraform-release",
+            }
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/40/statuses", [{"state": "failure"}])
+
+    assert _last(github, "terraform-failed").stdout.strip() == tf
+
+    _api(tmp_path, f"{repo}/deployments/40/statuses", [{"state": "success"}])
+
+    assert _last(github, "terraform-failed").stdout.strip() == ""
 
 
 def test_with_nothing_on_record_the_last_sha_is_empty(

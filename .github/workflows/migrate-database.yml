@@ -1,10 +1,14 @@
 name: Migrate database
-# Deploy reads the commit from this title's last word: the release's, carried by its title.
+# Deploy reads the commit from this title's last word: the release's or the tick's tip, in its title.
 run-name: Migrate database ${{ github.event.workflow_run.display_title || github.sha }}
 
 on:
   # A hand deploy from the Mac: the same decision as a release's, and Deploy follows.
   workflow_dispatch:
+  # Every four hours, ship what main has merged and built since the last release: UTC, away
+  # from the hour because GitHub starts a cron late, around the clock (ADR-0028).
+  schedule:
+    - cron: "23 */4 * * *"
   # A published release (ADR-0028), not a merge: migrate its commit if needed, then Deploy.
   # No branch filter: a release run's head_branch is its tag, and this run is on main.
   workflow_run:
@@ -18,13 +22,22 @@ permissions:
 
 jobs:
   pending:
-    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'release' && vars.DEPLOY_PAUSED != 'true'))
+    # Every event needs the owner's actor; a tick's is whoever last changed its cron line, so a
+    # line another account changed is skipped. A tick or a release obeys the pause; a dispatch
+    # is the owner migrating even while paused.
+    if: >-
+      github.ref == 'refs/heads/main' && github.run_attempt == 1
+      && github.actor_id == '130847618'
+      && (github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'schedule' && vars.DEPLOY_PAUSED != 'true')
+      || (github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'release' && vars.DEPLOY_PAUSED != 'true'))
     runs-on: ubuntu-latest
     outputs:
       migrate: ${{ steps.check.outputs.migrate }}
       commit: ${{ steps.commit.outputs.sha }}
     steps:
-      - name: Name the release's commit, from Release's title (a dispatch uses main)
+      - name: Name the release's commit (a dispatch or a tick uses main's tip)
         id: commit
         env:
           EVENT: ${{ github.event_name }}
@@ -32,9 +45,8 @@ jobs:
         run: |
           set -euo pipefail
           # Each run's own head_sha is main's tip when it starts, which anyone may move.
-          sha="${GITHUB_SHA}"
-          [ "$EVENT" = workflow_dispatch ] || sha="${TITLE##* }"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Release run names no commit: $TITLE" >&2; exit 1; }
+          if [ "$EVENT" = workflow_run ]; then sha="${TITLE##* }"; else sha="${GITHUB_SHA}"; fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "No full commit to ship (${EVENT}): ${TITLE:-$sha}" >&2; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,10 +54,10 @@ jobs:
           persist-credentials: false
       # Runs right after naming the commit and this hosted checkout of the workflow's main
       # commit (the retry helper and deploy_decide.py, with full history), before any
-      # self-hosted checkout, so an off-main or unbuilt release migrates nothing, and
+      # self-hosted checkout, so an off-main or unbuilt commit migrates nothing, and
       # Deploy, which needs this run's success, never reaches beast.
-      - name: Refuse a release of a commit off main or without a built image
-        if: github.event_name == 'workflow_run'
+      - name: Refuse a commit off main or without a built image
+        if: github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.commit.outputs.sha }}
@@ -56,7 +68,7 @@ jobs:
           status="$(scripts/retry_network.sh gh api "repos/${repo}/compare/${SHA}...main" --jq .status)"
           case "$status" in
             ahead|identical) ;;
-            *) echo "${SHA} is not on main (${status}); release a main commit" >&2; exit 1 ;;
+            *) echo "${SHA} is not on main (${status}); ship a main commit" >&2; exit 1 ;;
           esac
           # Every successful Build images run for SHA, by commit, so no history window: a
           # run that admitted SHA ran with main at SHA, so its head_sha and title both name it.
@@ -83,10 +95,10 @@ jobs:
               echo "${SHA} needs no new images (${args[*]}); its skipped build stands"
               exit 0
             fi
-            echo "${SHA} skipped its build job, but Deploy would build it (${args[*]}); release a built commit" >&2
+            echo "${SHA} skipped its build job, but Deploy would build it (${args[*]}); ship a built commit" >&2
             exit 1
           fi
-          echo "${SHA} has no Build images run whose build job succeeded; release a built commit" >&2
+          echo "${SHA} has no Build images run whose build job succeeded; ship it once one does" >&2
           exit 1
       - name: Decide whether main has a migration the last applied run has not seen
         id: check

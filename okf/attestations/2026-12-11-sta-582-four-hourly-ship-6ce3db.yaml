@@ -1,0 +1,89 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-582-four-hourly-ship"
+  at: "2026-12-11T12:37:55.390593Z"
+  kind: reread
+  status: pass
+  method: "For the four-hourly ship (STA-582), after the third local review: read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the no-op decisions, the no-op gate on gateway and terraform, the build/apply gates and the terraform skip), the diff of scripts/deploy_decide.py's superseded(tick, failed) and infra/main-vm/last-release.sh's newest_failed, and the step-level tests that run them against stubs. The rest of these notes was not re-read."
+  details: "A four-hourly schedule ships main's built tip; a no-op tick skips every environment-naming job once Deploy's, the gateway's (against its own last apply) and Terraform's own decisions find nothing, so it opens no Deployment; the migrator's trust policy admits the schedule event without the actor test."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/sta-582-four-hourly-ship"
+  at: "2026-12-11T12:37:55.390593Z"
+  kind: reread
+  status: pass
+  method: "For the four-hourly ship (STA-582), after the third local review: read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the no-op decisions, the no-op gate on gateway and terraform, the build/apply gates and the terraform skip), the diff of scripts/deploy_decide.py's superseded(tick, failed) and infra/main-vm/last-release.sh's newest_failed, and the step-level tests that run them against stubs. The rest of these notes was not re-read."
+  details: "A four-hourly schedule ships main's built tip; a no-op tick skips every environment-naming job once Deploy's, the gateway's (against its own last apply) and Terraform's own decisions find nothing, so it opens no Deployment; the migrator's trust policy admits the schedule event without the actor test."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-582-four-hourly-ship"
+  at: "2026-12-11T12:37:55.390593Z"
+  kind: reread
+  status: pass
+  method: "For the four-hourly ship (STA-582), after the third local review: read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the no-op decisions, the no-op gate on gateway and terraform, the build/apply gates and the terraform skip), the diff of scripts/deploy_decide.py's superseded(tick, failed) and infra/main-vm/last-release.sh's newest_failed, and the step-level tests that run them against stubs. The rest of these notes was not re-read."
+  details: "A four-hourly schedule ships main's built tip; a no-op tick skips every environment-naming job once Deploy's, the gateway's (against its own last apply) and Terraform's own decisions find nothing, so it opens no Deployment; the migrator's trust policy admits the schedule event without the actor test."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/sta-582-four-hourly-ship"
+  at: "2026-12-11T12:37:55.390593Z"
+  kind: reread
+  status: pass
+  method: "For the four-hourly ship (STA-582), after the third local review: read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the no-op decisions, the no-op gate on gateway and terraform, the build/apply gates and the terraform skip), the diff of scripts/deploy_decide.py's superseded(tick, failed) and infra/main-vm/last-release.sh's newest_failed, and the step-level tests that run them against stubs. The rest of these notes was not re-read."
+  details: "A four-hourly schedule ships main's built tip; a no-op tick skips every environment-naming job once Deploy's, the gateway's (against its own last apply) and Terraform's own decisions find nothing, so it opens no Deployment; the migrator's trust policy admits the schedule event without the actor test."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/sta-582-four-hourly-ship"
+  at: "2026-12-11T12:37:55.390593Z"
+  kind: reread
+  status: pass
+  method: "For the four-hourly ship (STA-582), after the third local review: read the changed release/build text and table against .github/workflows/migrate-database.yml (on:, both pending conditions, the commit step and the preflight), deploy.yml (both pending conditions, the no-op decisions, the no-op gate on gateway and terraform, the build/apply gates and the terraform skip), the diff of scripts/deploy_decide.py's superseded(tick, failed) and infra/main-vm/last-release.sh's newest_failed, and the step-level tests that run them against stubs. The rest of these notes was not re-read."
+  details: "A four-hourly schedule ships main's built tip; a no-op tick skips every environment-naming job once Deploy's, the gateway's (against its own last apply) and Terraform's own decisions find nothing, so it opens no Deployment; the migrator's trust policy admits the schedule event without the actor test."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T03:10:35.504436Z"
+  kind: reread
+  status: pass
+  method: "For STA-582 (PR 3892 review finding on the migrator trust policy): read the 'After the initial cutover' paragraph against infra/control-plane/dev/github_migrations.tf's attribute_condition (event list, actor clause, ref, sub and workflow_ref pins), migrate-database.yml's on: block and its three 'Require main's migrations and successful CI' steps, and the release-sequence anchor in approved-database-migrations.md. The rest of this note was not re-read."
+  details: "The migration paragraph now says Migrate runs on the four-hourly tick, after a published release's Release run, or on an owner dispatch, not on a merge, and that GitHub OIDC admits the schedule event and requires the owner actor for every event but schedule."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T03:13:35.224974Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because gcp-control-plane.md (a dependency) changed its Migrate-trigger and GitHub OIDC sentence. Searched both bodies for OIDC, actor, workflow_run, schedule, migrat, every merge, after every, Build images, trust and gcp-control-plane: capacity-model.md has no hit; compute-usage-metering.md's hits are Alembic revision ids, Cloud Scheduler's billing sync and the admin route's fresh-auth OIDC auth_time, none about the migration workflow or its trust policy. Neither note was re-read in full."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T03:13:35.224974Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because gcp-control-plane.md (a dependency) changed its Migrate-trigger and GitHub OIDC sentence. Searched both bodies for OIDC, actor, workflow_run, schedule, migrat, every merge, after every, Build images, trust and gcp-control-plane: capacity-model.md has no hit; compute-usage-metering.md's hits are Alembic revision ids, Cloud Scheduler's billing sync and the admin route's fresh-auth OIDC auth_time, none about the migration workflow or its trust policy. Neither note was re-read in full."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T03:13:51.841556Z"
+  kind: reread
+  status: pass
+  method: "For STA-582's Stop 1 ruling: read the Status, Date and Context sections, decisions 7 and 8, and the first three Alternatives considered, against the orchestrator's ruling that the tick's hours and Release now's users were recommended defaults taken in run 12-10-26-mac-i (STA-780 comment 8), not the owner's own words. The rest of this ADR was not re-read."
+  details: "Context, decision 8 and the scheduled-release alternative now say the four-hour tick around the clock and Release now for outages were the plan's recommended defaults taken 2026-12-11 (STA-582 / run 12-10-26-mac-i), not the owner's decision."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T04:35:02.544802Z"
+  kind: reread
+  status: pass
+  method: "For PR 3892's trust-boundary finding (2026-12-12): read ADR-0028 decisions 3 and 8, the scheduled-release alternative and the tick consequence, gcp-control-plane.md's 'After the initial cutover' paragraph, main-vm.md's release/tick actor paragraph, and approved-database-migrations.md's release-sequence and trust-policy paragraphs against infra/control-plane/dev/github_migrations.tf's attribute_condition and the pending if: of migrate-database.yml and deploy.yml. The rest of these notes was not re-read."
+  details: "A tick now needs the owner actor like every other event, in the migrator's trust policy and in Migrate's and Deploy's pending jobs; a tick's actor is the account that last changed its cron line, so another account's change stops ticks until the owner's merge changes it again."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T04:35:02.544802Z"
+  kind: reread
+  status: pass
+  method: "For PR 3892's trust-boundary finding (2026-12-12): read ADR-0028 decisions 3 and 8, the scheduled-release alternative and the tick consequence, gcp-control-plane.md's 'After the initial cutover' paragraph, main-vm.md's release/tick actor paragraph, and approved-database-migrations.md's release-sequence and trust-policy paragraphs against infra/control-plane/dev/github_migrations.tf's attribute_condition and the pending if: of migrate-database.yml and deploy.yml. The rest of these notes was not re-read."
+  details: "A tick now needs the owner actor like every other event, in the migrator's trust policy and in Migrate's and Deploy's pending jobs; a tick's actor is the account that last changed its cron line, so another account's change stops ticks until the owner's merge changes it again."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T04:35:02.544802Z"
+  kind: reread
+  status: pass
+  method: "For PR 3892's trust-boundary finding (2026-12-12): read ADR-0028 decisions 3 and 8, the scheduled-release alternative and the tick consequence, gcp-control-plane.md's 'After the initial cutover' paragraph, main-vm.md's release/tick actor paragraph, and approved-database-migrations.md's release-sequence and trust-policy paragraphs against infra/control-plane/dev/github_migrations.tf's attribute_condition and the pending if: of migrate-database.yml and deploy.yml. The rest of these notes was not re-read."
+  details: "A tick now needs the owner actor like every other event, in the migrator's trust policy and in Migrate's and Deploy's pending jobs; a tick's actor is the account that last changed its cron line, so another account's change stops ticks until the owner's merge changes it again."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T04:35:02.544802Z"
+  kind: reread
+  status: pass
+  method: "For PR 3892's trust-boundary finding (2026-12-12): read ADR-0028 decisions 3 and 8, the scheduled-release alternative and the tick consequence, gcp-control-plane.md's 'After the initial cutover' paragraph, main-vm.md's release/tick actor paragraph, and approved-database-migrations.md's release-sequence and trust-policy paragraphs against infra/control-plane/dev/github_migrations.tf's attribute_condition and the pending if: of migrate-database.yml and deploy.yml. The rest of these notes was not re-read."
+  details: "A tick now needs the owner actor like every other event, in the migrator's trust policy and in Migrate's and Deploy's pending jobs; a tick's actor is the account that last changed its cron line, so another account's change stops ticks until the owner's merge changes it again."

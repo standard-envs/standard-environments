@@ -317,10 +317,12 @@ def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
         for step in job["steps"]
     }
 
-    # ADR-0028: after build, so an unbuilt release's failed build applies no gateway.
+    # ADR-0028: after build, so an unbuilt release's failed build applies no gateway;
+    # STA-582: a no-op tick skips the job, which would open a Deployment by starting.
     assert job["needs"] == ["pending", "build"]
     assert job["if"] == (
         "!cancelled() && needs.pending.result == 'success'"
+        " && needs.pending.outputs.noop != 'true'"
         " && (needs.build.result == 'success' || needs.build.result == 'skipped')"
         " && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'"
     )

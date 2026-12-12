@@ -662,14 +662,17 @@ Every write is a new generation, so setting a failed release again runs it again
 
 ### Automatic builds and releases
 
-An eligible merge runs CI and Build images and stops; production moves only when a GitHub
-release is published (ADR-0028), which starts Release, Migrate database and Deploy in turn.
+An eligible merge runs CI and Build images and stops; production moves every four hours, when
+the scheduled Migrate database run ships what `main` has built since the last successful
+release, or at once when a GitHub release is published (ADR-0028), which starts Release,
+Migrate database and Deploy in turn. Migrate database and Deploy follow either start, and a
+tick that finds nothing new opens no Deployment.
 
 | Workflow | When | What it does |
 |---|---|---|
 | Build images | CI's successful `merged` marker for the current commit on `main` | admits the commit on a hosted runner, supersedes older waiting Build runs, then on `beast`, builds or reuses each image by its own inputs and labels the digest with `sha-<commit>` when the release has deployable changes. It also builds and pushes the immutable `harbor-egress-sidecar:sha-<commit>` from the pinned Harbor. A Zero build failure emits a warning |
 | Release | a published GitHub release | names the tag's commit in its run title (`Release <tag> <sha>`) and nothing else |
-| Migrate database | after Release succeeds, or `gh workflow run migrate-database.yml` | a release's run is skipped while `DEPLOY_PAUSED` is `true`; applies the release commit's migrations if any landed since the last applied run, or if the newest run failed |
+| Migrate database | every four hours on a schedule (`23 */4 * * *` UTC), after Release succeeds, or `gh workflow run migrate-database.yml` | ships `main`'s tip (a tick) or the release's commit after refusing one off `main` or without a successful Build images `build` job; a tick or a release's run is skipped while `DEPLOY_PAUSED` is `true`, and a dispatch runs through it so Deploy stays paused; applies the commit's migrations if any landed since the last applied run, or if the newest run failed |
 | Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, installs the main VM's `ge-release` watcher from the applied metadata before releasing, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment. Its separate `gateway` job, which does not run on a rollback, applies the LiteLLM gateway's and runtime facade's Cloud Run services, their mounted secret versions, and the direct database URL secret with its gateway access grant when `infra/litellm/` changed since the last successful `gateway-release` Deployment (2026-11-30; the facade since 2026-12-01), then turns red on what a fresh plan of that root still shows. Its `terraform` job, which also skips rollbacks and pauses with `DEPLOY_PAUSED`, applies every root `infra/terraform-roots.toml` gives it, `infra/control-plane/dev` and then `infra/gcpbatch`, after `terraform_roots.py check-plan` finds no secret version its saved plan loses, turns red on what a fresh plan still shows ("After a merge that changes the VM's config"), and then runs `scripts/sync_vm_startup.sh` to rerun `ge-dev-zero`'s startup script over IAP SSH whenever `ge-startup-hash` metadata differs from guest attribute `ge/startup-hash`, checking `ge/startup-hash` once afterwards (2026-12-02, STA-197; the main VM keeps its manual rerun step); the release job starts only after it ends, whatever its result, since the release reads main VM metadata such as `ge-zero-instance` that the apply writes. As the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, the release job runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A reused image carries each release's `sha-` tag. The cleanup also holds the current and previous successful release payloads' exact digests and their child manifests, and every `<registry>/<package>@sha256:` digest an eval bundle names, for any package. The step passes one `--keep-bundle` for each `packages/plugins/*/evals/generator/bundle.toml` it globs, so a new plugin's bundle needs no workflow edit (STA-327). On 2026-12-02 and 2026-12-03 the prune deleted the `plugin-run` build alert-triage's bundle pinned, which was older than the two newest builds, and no trial could pull its `FROM`. The hold lasts only while a bundle names the digest; alert-triage has had no bundle since its eval was deleted on 2026-12-06. Deploy records the release commit's `harbor-egress-sidecar` digest in `release.json`; `ge-release.sh` writes `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` into `deploy.env`, and the API/worker read that digest. Payloads without the key keep the configured `:main` tag. Each Deploy reads the bundles in the checkout its workflow starts from, so a re-pin lets the next prune delete the old digest. A bundle the prune cannot read, or one that names a registry reference without a full `sha256` digest, stops the pass before any registry call, as a bad payload does. If the previous successful payload is unreadable, the release skips cleanup. The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back. After the prune, Deploy resolves the Error Reporting group a merged fix names: it reads the pull request's `Error-Group:` marker, impersonates `alert-triage-resolver`, changes only `resolutionStatus`, and turns every failure into a warning. When the deployer cannot mint the resolver token, it marks the pending checkpoint retry and copies it to the fresh object too, so the next deploy retries those groups instead of resolving them unresolved |
 
 The surviving release moves production's code and schema together. Migrate runs before Deploy,
@@ -677,19 +680,38 @@ because the worker's schema gate needs the exact Alembic head. Release → Migra
 uses two of the three `workflow_run` levels GitHub allows. Migrate follows Release by
 `workflow_run` rather than running on the `release` event, because that event's ref is the
 tag, and the migrator's GCP trust policy and the `database-migration-dev` environment admit
-only `main`. Migrate starts only from a Release run the `release` event fired, and its first
-check after naming the commit, on a hosted runner before any self-hosted checkout,
-refuses a commit that is not on `main`, or that has no Build images run whose `build` job
-succeeded while the images it carries changed since the last production release
-(ADR-0028 decision 4). A refused release migrates nothing, and Deploy never runs. A
-release whose commits change neither the images nor a migration (docs, workflows) ends
-with Deploy finding nothing to release. The chain runs only for merges and releases by actor
+only `main`. Migrate starts from the four-hourly schedule, from a Release run the `release`
+event fired, or from a dispatch, and its first check after naming the commit, on a hosted
+runner before any self-hosted checkout, refuses a commit that is not on `main`, or that has
+no Build images run whose `build` job succeeded while the images it carries changed since
+the last production release (ADR-0028 decision 4). A refused run migrates nothing, and
+Deploy never runs. A ship whose commits change neither the images nor a migration (docs,
+workflows) ends with Deploy finding nothing to release: the migrate job runs only when a
+migration is pending, and Deploy's `apply` job only when something deployable changed, so
+neither opens its Deployment. A tick, a release or a dispatch runs only for actor
 `130847618`, because the triggering actor carries through each `workflow_run`: a release
-published from another account is skipped at Migrate's `pending`.
+published from another account is skipped at Migrate's `pending`. A tick's actor is the
+account that last changed the `schedule:` cron line, so a tick that Migrate's `pending`
+skips with no pause set means another account changed that line, and ticks resume once
+the owner's own merge changes it again.
 
-To ship, the orchestrator picks a batch (usually 5 to 10 merged PRs, or fewer when a PR
-needs another live first) and releases a `main` commit whose Build images `build` job
-succeeded. Not every merge has one: Build skips older commits a newer merge superseded,
+Production ships on its own every four hours: the scheduled `Migrate database` run names
+`main`'s tip and ships what it has built since the last successful release. A tick that
+arrives while the tip's images are still building is refused by Migrate's preflight, so
+nothing migrates and Deploy never runs; the next tick ships it once it is built. A tick
+with nothing to ship opens no Deployment at all: Deploy's `pending` job marks it a no-op
+when the gateway (against its own last apply, not the release's commit) and Terraform
+decisions find nothing to apply, and every job that names an environment skips, since
+GitHub opens one as soon as such a job starts, whatever its steps decide; a failed
+attempt, or one a pause never made, runs its job. The
+GCP trust policy that lets a tick authenticate applies only from a Deploy, so run Release
+now once after the merge that adds the tick: a tick that finds a migration pending before
+that fails at authentication, changes nothing, and the next tick (or that dispatch) ships
+it. Release now, for the principal and the orchestrators during an outage, is the
+dispatch below.
+
+A published release still ships one chosen `main` commit at once. Not every merge has a
+built image: Build skips older commits a newer merge superseded,
 and a Build that found nothing changed since the last release succeeds with `build`
 skipped, so it pushed no images. This lists the built ones:
 
@@ -728,9 +750,10 @@ starts the migrate job only when a migration is pending, and Deploy follows
 unless `DEPLOY_PAUSED` is `true`.
 
 When `main`'s tip has no successful Build images run once its chain stops, beast's release
-healer repairs it, so a release can name the tip. It never dispatches Migrate: a release
-does that (ADR-0028), and until 2026-12-10 the healer dispatched Migrate whenever the tip
-was not live, which would deploy every merge 20 minutes after it landed.
+healer repairs it, so a tick or a release can name the tip. It never dispatches Migrate: the
+four-hourly schedule, a release or a dispatch does that (ADR-0028), and until 2026-12-10 the
+healer dispatched Migrate whenever the tip was not live, which would deploy every merge 20
+minutes after it landed.
 `ge-release-healer.timer` runs `scripts/release_healer.py` every 5 minutes from
 `~/ge-release`; a tick takes about 8 seconds, and the service stops one at 4 minutes. After
 the orchestrator restarts, `infra/beast/release.sh` links both units from that worktree and
