@@ -87,11 +87,11 @@ host = "EH"
 reason = "Batch VM bootstrap"
 
 [[allow]]
-module = "packages/ge-core/src/ge_core/harbor_process.py"
+module = "packages/ge-cli-core/src/ge_cli_core/harbor/supervisor.py"
 function = "main"
 names = ["tempfile"]
 host = "EH"
-reason = "Harbor's 0700 temporary directory holds the YAML pipe link on the execution host and main's finally removes it"
+reason = "Harbor's 0700 temporary directory holds the config pipe link on the execution host (and on the contributor's machine for `se`), and main's finally removes it"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/gcp_batch/metadata_guard.py"

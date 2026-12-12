@@ -188,7 +188,7 @@ payload from before the field loads with None). It is not part of the shared cha
 `as_env` and `agent_kwargs_for` do not read it. `LocalRunner._credential_channels` uses
 it to fill each agent's own compaction setting, frozen in the job config as
 `gateway_compaction`, and returns the values as `RoleCredentialChannel.per_agent`, keyed
-by agent name. `harbor_process._inject_channels` applies an entry's own env and kwargs
+by agent name. `ge_cli_core.harbor.supervisor._inject_channels` applies an entry's own env and kwargs
 after the shared ones, to that entry only; an agent whose card is off has no frozen
 setting and gets the shared values alone. A frozen setting of the wrong shape refuses the
 launch. The docker and gcpbatch lanes share this path.

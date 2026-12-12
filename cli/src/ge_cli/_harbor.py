@@ -239,19 +239,18 @@ def secure_gate_run(
 
     log_path = launch_dir / "harbor.log"
     exit_path = launch_dir / "exit-code"
-    # Review (local, STA-802) shown out of scope: where ge-core is not installed this
-    # supervisor is absent. The orchestrator kept moving it out of STA-802 (ADR-0030,
-    # Consequences; follow-up STA-804), and Code rule 14 bars a new refusal here.
+    # The supervisor ships in ge-cli-core, so a standalone install runs it too; with no
+    # worker hooks it writes JSON, which Harbor reads by the `.json` link's suffix.
     command = [
         sys.executable,
         "-m",
-        "ge_core.harbor_process",
+        "ge_cli_core.harbor.supervisor",
         "--harbor-bin",
         harbor_bin,
         "--config",
         str(config_path),
         "--runtime-config",
-        str(launch_dir / ".runtime-job.yaml"),
+        str(launch_dir / ".runtime-job.json"),
         "--ephemeral",
         "--log",
         str(log_path),

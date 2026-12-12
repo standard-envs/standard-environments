@@ -363,13 +363,13 @@ async def test_a_batch_agent_entry_gets_only_its_own_compaction_values(
     """The lane's own seam: what `GcpBatchRunner` writes, the VM's `_build_spec` reads
     and fills with the docker lane's code. goose is on (its real row), codex is off."""
     from ge_cli_core.credential_channel import RoleCredentialChannel
+    from ge_cli_core.harbor.supervisor import _inject_channels
     from ge_core.adapters.local_runner import LocalHarborRunner
     from ge_core.gcp_batch.runner import _build_spec, resolve_job_config
     from ge_core.harbor.provider_support import (
         compaction_setting_for,
         gateway_channel_for,
     )
-    from ge_core.harbor_process import _inject_channels
     from ge_core.ports.gateway_route import GatewayRuntime
 
     h = Harness(tmp_path)

@@ -34,6 +34,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugin_session.py"
   - resource: "packages/ge-core/src/ge_core/adapters/local_runner.py"
   - resource: "packages/ge-core/src/ge_core/harbor_process.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/harbor/supervisor.py"
   - resource: "services/zero/src/launcher.ts"
   - resource: "web/src/lib/zero-reads.tsx"
   - resource: "infra/temporal/config.yaml"
@@ -133,6 +134,7 @@ covers:
   - "packages/ge-core/src/ge_core/agy_conversation.py"
   - "packages/ge-core/src/ge_core/agy_mcp_bridge.py"
   - "packages/ge-core/src/ge_core/harbor_process.py"
+  - "packages/ge-cli-core/src/ge_cli_core/harbor/supervisor.py"
   - "packages/ge-core/src/ge_core/harbor/source_network.py"
   - "packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py"
   - "packages/ge-core/src/ge_core/benchmark_agents/mcp_stdio.py"
@@ -1309,14 +1311,16 @@ authorization and durable evidence rules.
 12. `packages/ge-core/src/ge_core/plugin_session.py` rehashes the native transcript
     every 100 ms for up to 2 s after a turn acknowledgement. Replace the repeated digest
     read only when the CLI exposes a persistence or completion signal.
-13. `packages/ge-core/src/ge_core/harbor_process.py` waits for child exit in 100 ms
-    slices and checks process-group existence during its 5 s grace. The ordering between
+13. `packages/ge-cli-core/src/ge_cli_core/harbor/supervisor.py` waits for child exit in
+    100 ms slices and checks process-group existence during its 5 s grace. The worker runs
+    it through `ge_core.harbor_process`, and `se`'s judge rungs run it directly. The ordering between
     forwarded signals and child exit is a durable boundary; pidfd alone does not replace
-    full process-group cleanup. The supervisor places the YAML pipe link in an owner-only
+    full process-group cleanup. The supervisor places the config pipe link (YAML for the
+    worker, JSON for `se`) in an owner-only
     OS temporary directory and removes that directory during cleanup. With the standard
     runner layout, cancellation, phase receipt and live publication watches remain clear
     of the temporary link. The config payload stays in the pipe. The control-plane
-    guard's `EH` row scopes the temporary directory to `harbor_process.main`.
+    guard's `EH` row scopes the temporary directory to the supervisor's `main`.
     `LocalHarborRunner._submit_sync` starts the supervisor with HUP, INT and TERM blocked
     (`hold_forwarded_signals`), and `main()` installs its handlers and unblocks them first,
     before argparse or any I/O, so a cancel sent before then writes the 143 receipt instead

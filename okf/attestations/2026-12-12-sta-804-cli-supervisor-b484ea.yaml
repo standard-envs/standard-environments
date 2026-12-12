@@ -1,0 +1,28 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-804-cli-supervisor"
+  at: "2026-12-12T01:40:03.933607Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md changed. rg -i 'harbor_process|supervisor|pipe link|tempfile|ge_cli_core' over the note: no match (exit 1). Did not reread the rest of the note against docs_seed."
+  details: "live-events poll-site 13 now names ge_cli_core.harbor.supervisor; nothing in this note cites it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-804-cli-supervisor"
+  at: "2026-12-12T01:40:05.816807Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages against the diff: live-events poll-site 13 and resource lists vs supervisor.py main (100 ms waits, 5 s grace, tempfile pipe link, allowlist row); platform-gateway per-agent channel line vs supervisor._inject_channels; ADR-0030 STA-804 entry vs supervisor.py, harbor_process.py and _harbor.py. Rest of each note not reread."
+  details: "Supervisor moved to ge_cli_core.harbor.supervisor with a Platform hook set; the worker keeps ge_core.harbor_process; se's judge rungs run without ge-core."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-804-cli-supervisor"
+  at: "2026-12-12T01:40:05.816807Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages against the diff: live-events poll-site 13 and resource lists vs supervisor.py main (100 ms waits, 5 s grace, tempfile pipe link, allowlist row); platform-gateway per-agent channel line vs supervisor._inject_channels; ADR-0030 STA-804 entry vs supervisor.py, harbor_process.py and _harbor.py. Rest of each note not reread."
+  details: "Supervisor moved to ge_cli_core.harbor.supervisor with a Platform hook set; the worker keeps ge_core.harbor_process; se's judge rungs run without ge-core."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-804-cli-supervisor"
+  at: "2026-12-12T01:40:05.816807Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages against the diff: live-events poll-site 13 and resource lists vs supervisor.py main (100 ms waits, 5 s grace, tempfile pipe link, allowlist row); platform-gateway per-agent channel line vs supervisor._inject_channels; ADR-0030 STA-804 entry vs supervisor.py, harbor_process.py and _harbor.py. Rest of each note not reread."
+  details: "Supervisor moved to ge_cli_core.harbor.supervisor with a Platform hook set; the worker keeps ge_core.harbor_process; se's judge rungs run without ge-core."

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -618,6 +619,51 @@ def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(
     }
     assert source.exists()
     assert result.returncode == 0
+
+
+def test_secure_gate_supervisor_imports_without_platform_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A judge rung's supervisor imports with neither `ge_core` nor PyYAML present,
+    as in a standalone `ge-cli` install."""
+    task_dir = tmp_path / "task"
+    jobs_dir = tmp_path / "jobs"
+    task_dir.mkdir()
+    jobs_dir.mkdir()
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    real_run = subprocess.run
+    observed: dict[str, list[str]] = {}
+
+    def fake_run(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        observed["command"] = command
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    _harbor.secure_gate_run(
+        task_dir=task_dir,
+        rung=GateRung.ORACLE,
+        jobs_dir=jobs_dir,
+        judge="claude-code",
+    )
+
+    command = observed["command"]
+    module = command[command.index("-m") + 1]
+    probe = (
+        "import importlib, sys\n"
+        "for name in ('ge_core', 'yaml', 'harbor', 'google', 'ge_api'):\n"
+        "    sys.modules[name] = None\n"
+        f"importlib.import_module({module!r})\n"
+    )
+    result = real_run(
+        [sys.executable, "-I", "-c", probe],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_secure_gate_refuses_deletion_only_force_value_without_echo(

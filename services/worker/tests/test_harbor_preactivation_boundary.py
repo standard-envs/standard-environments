@@ -58,6 +58,7 @@ import pytest
 from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
 
 import ge_core.harbor_plugin_shim as shim
+from ge_cli_core.harbor import supervisor
 from ge_core import harbor_process, harbor_runtime
 from ge_core.adapters import local_runner as local_runner_module
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -503,6 +504,7 @@ def test_r24a_fault_pattern_catches_selectors_without_catching_defaults(
 _PRODUCTION_MODULES = (
     harbor_evidence,
     shim,
+    supervisor,
     harbor_process,
     harbor_runtime,
     local_runner_module,
@@ -547,6 +549,7 @@ def test_r24a_only_the_docker_context_helpers_read_the_process_environment() -> 
     assert observed == {
         "ge_core.harbor.evidence": False,
         "ge_core.harbor_plugin_shim": True,
+        "ge_cli_core.harbor.supervisor": False,
         "ge_core.harbor_process": False,
         "ge_core.harbor_runtime": False,
         "ge_core.adapters.local_runner": False,
@@ -605,12 +608,14 @@ def test_r24a_no_production_entry_point_accepts_an_operations_selector() -> None
 
 
 def test_r24a_supervisor_argv_surface_is_frozen_and_selector_free() -> None:
-    """The supervisor's flags are the complete argv channel; none selects a fault."""
-    parser_source = Path(inspect.getsourcefile(harbor_process) or "").read_text()
-    tree = ast.parse(parser_source)
+    """The supervisor's flags are the complete argv channel; none selects a fault.
+    It parses supervisor.py and harbor_process.py, so a flag added to either fails."""
     options = {
         node.args[0].value
-        for node in ast.walk(tree)
+        for module in (supervisor, harbor_process)
+        for node in ast.walk(
+            ast.parse(Path(inspect.getsourcefile(module) or "").read_text())
+        )
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "add_argument"

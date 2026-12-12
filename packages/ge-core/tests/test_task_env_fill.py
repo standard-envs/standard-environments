@@ -14,13 +14,13 @@ from uuid import uuid4
 
 import pytest
 
+from ge_cli_core.harbor.supervisor import _inject_channels
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.harbor.task_env import (
     JUDGE_FILL_NAMES,
     required_host_vars,
     user_required_vars,
 )
-from ge_core.harbor_process import _inject_channels
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES, TASK_SECRETS
 from ge_core.ports.gateway_route import GatewayRuntime

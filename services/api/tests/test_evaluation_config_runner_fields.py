@@ -209,8 +209,8 @@ def test_a_config_the_runner_and_harbor_write_today_stays_comparable(
     from harbor.models.job.config import JobConfig
     from harbor.models.trial.config import TaskConfig, TrialConfig
 
+    from ge_cli_core.harbor.supervisor import _inject_channels
     from ge_core.adapters.local_runner import LocalHarborRunner
-    from ge_core.harbor_process import _inject_channels
     from ge_core.ports.runner import JobSpec
 
     captured = _payload(fixture)

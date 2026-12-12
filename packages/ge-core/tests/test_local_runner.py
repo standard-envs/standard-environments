@@ -667,6 +667,7 @@ async def _run_broken_pipe_supervisor(
     deliver_sigterm_on_failure_log: bool = False,
 ) -> tuple[RunHandle, Path, list[int], bool]:
     """Run `harbor_process.main()` in-process with a pipe-closing child double."""
+    from ge_cli_core.harbor import supervisor
     from ge_core import harbor_process
 
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin="/usr/bin/true")
@@ -730,7 +731,7 @@ async def _run_broken_pipe_supervisor(
     log_path = (job_dir / "harbor.log").resolve()
     exit_code_path = job_dir / "exit_code"
     previous_handlers = {
-        sig: signal.getsignal(sig) for sig in harbor_process._FORWARDED_SIGNALS
+        sig: signal.getsignal(sig) for sig in supervisor._FORWARDED_SIGNALS
     }
     real_path_open = Path.open
 
@@ -786,11 +787,11 @@ async def _run_broken_pipe_supervisor(
 
     monkeypatch.setattr(harbor_process.subprocess, "Popen", spawn_pipe_closing_child)
     monkeypatch.setattr(
-        harbor_process,
+        supervisor,
         "_signal_process_group",
         lambda _proc, signum: signalled.append(signum),
     )
-    monkeypatch.setattr(harbor_process, "_process_group_exists", lambda _proc: False)
+    monkeypatch.setattr(supervisor, "_process_group_exists", lambda _proc: False)
     monkeypatch.setattr(sys, "argv", ["ge_core.harbor_process", *command[3:]])
     if deliver_sigterm_on_failure_log:
         monkeypatch.setattr(Path, "open", intercept_failure_log)
@@ -2013,8 +2014,9 @@ def test_delayed_sigterm_exit_remains_cancelled(
 
 #: The real supervisor's `__main__`, with a 0.2 s kill grace in place of its 5 s.
 _SHORT_GRACE_SUPERVISOR = (
+    "import ge_cli_core.harbor.supervisor as generic\n"
     "import ge_core.harbor_process as supervisor\n"
-    "supervisor._PROCESS_GROUP_GRACE_SECONDS = 0.2\n"
+    "generic._PROCESS_GROUP_GRACE_SECONDS = 0.2\n"
     "raise SystemExit(supervisor.main())\n"
 )
 
@@ -2171,7 +2173,7 @@ async def test_harbor_starts_with_no_signal_blocked(tmp_path: Path) -> None:
 def test_hold_forwarded_signals_restores_the_thread_mask() -> None:
     """The launcher's hold blocks the forwarded signals only inside it, then restores
     the thread's exact earlier mask, leaving other threads untouched."""
-    from ge_core.harbor_process import _FORWARDED_SIGNALS, hold_forwarded_signals
+    from ge_cli_core.harbor.supervisor import _FORWARDED_SIGNALS, hold_forwarded_signals
 
     masks: dict[str, set[signal.Signals]] = {}
 
@@ -2834,7 +2836,7 @@ def test_an_agent_and_every_judge_carry_their_clis_update_switch(
 ) -> None:
     """agy ignores `1` and swaps in its latest build mid-trial (probed 2026-10-25),
     so the agy agent, and any CLI judge, runs with the switch that keeps its release."""
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
 
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     spec = _spec(
@@ -2882,7 +2884,7 @@ def test_the_pins_reach_harbors_job_verifier_env_the_channel_it_trusts(
     never a task or step env, so SE's channel must land there."""
     from harbor.models.job.config import JobConfig
 
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
 
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     spec = _spec(extra_env={"REWARDKIT_JUDGE": "claude-code"})
@@ -2916,7 +2918,7 @@ async def test_pinned_harbor_codex_uploads_the_host_auth_path_into_the_container
     from harbor.agents.installed.codex import Codex
     from harbor.models.agent.context import AgentContext
 
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
 
     _stub_harbor_model_parsing(monkeypatch)
 
@@ -3035,7 +3037,7 @@ async def test_pinned_harbor_antigravity_uploads_the_host_token_into_the_contain
     """
     from harbor.agents.installed.antigravity_cli import AntigravityCli
 
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
 
     _stub_harbor_model_parsing(monkeypatch)
 
@@ -3131,7 +3133,7 @@ def _pinned_agent_env(
 ) -> dict[str, Any]:
     """The agent env our channel hands Harbor for a saved sign-in, laid over the env a
     contributor's own job config named."""
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
 
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
     spec = _spec(
@@ -3677,7 +3679,7 @@ async def test_unsignalled_large_config_broken_pipe_fails_closed(
 
 def test_signal_after_observed_child_exit_does_not_rewrite_success() -> None:
     """A real signal pending after wait succeeds is not retroactive cancellation."""
-    from ge_core.harbor_process import _final_exit_code, _poll_process
+    from ge_cli_core.harbor.supervisor import _final_exit_code, _poll_process
 
     received_signal: int | None = None
 
@@ -3737,7 +3739,7 @@ def test_signal_pending_during_wait_does_not_authorize_child_exit() -> None:
                 import os
                 import signal
 
-                from ge_core.harbor_process import _poll_process
+                from ge_cli_core.harbor.supervisor import _poll_process
 
                 received_signal = None
 
@@ -4005,7 +4007,7 @@ def test_pinned_harbor_accepts_rendered_environment_and_role_env(
     """Exercise the exact Harbor 0.21 model that writes ``config.json``."""
     from harbor.models.job.config import JobConfig
 
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
 
     agent_secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
     judge_secret = '{"auth_mode":"chatgpt","tokens":{"refresh_token":"judge"}}'
@@ -4163,7 +4165,7 @@ def test_pinned_harbor_provider_selects_guarded_import_and_keeps_resources(
 
 
 def test_empty_role_channels_leave_the_job_config_byte_shape_unchanged() -> None:
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
 
     config: dict[str, Any] = {
         "tasks": [{"path": "/task"}],
@@ -4178,7 +4180,7 @@ def test_empty_role_channels_leave_the_job_config_byte_shape_unchanged() -> None
 
 
 def test_verifier_only_channel_does_not_require_or_inject_agents() -> None:
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
 
     config: dict[str, Any] = {}
 
@@ -4194,7 +4196,7 @@ def test_verifier_only_channel_does_not_require_or_inject_agents() -> None:
 def test_role_unsets_override_contributed_verifier_auth_literals(
     tmp_path: Path,
 ) -> None:
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
 
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
     selected = "sk-ant-oat01-" + "selected" * 8
@@ -4995,7 +4997,7 @@ def test_gateway_run_falls_back_to_the_registry_for_a_legacy_manifest_and_warns(
 
 
 def test_inject_channels_merges_gateway_kwargs_into_agent_entries() -> None:
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
 
     config: dict[str, Any] = {
         "agents": [{"name": "nemo-agent", "kwargs": {"keep": True}}],
@@ -5019,7 +5021,7 @@ def test_agentless_gateway_regrade_keeps_the_channel_on_the_verifier_only(
     tmp_path: Path,
 ) -> None:
     """A gateway-judge regrade carries no agents; only the verifier gets its route."""
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
     from ge_core.ports.gateway_route import GatewayRuntime
 
     spec = _spec(
@@ -5632,7 +5634,7 @@ def test_each_gateway_agent_entry_gets_only_its_own_compaction_values(
 ) -> None:
     """One job, one shared channel: every entry gets the channel's values, and an
     entry gets compaction values only when its own name has a frozen setting."""
-    from ge_core.harbor_process import _inject_channels
+    from ge_cli_core.harbor.supervisor import _inject_channels
 
     spec = _compacting_spec(agents, settings, 128_000)
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
