@@ -79,6 +79,8 @@ each organization owes, written once per close.
 
 - Production writes no entry until an organization is enrolled, by SQL until a
   later spec adds a route.
-- Moving a boundary later is allowed and only leaves attempts uncharged.
+- A boundary can be moved to now or a later time, or cleared, which only leaves
+  attempts uncharged; any other time already past is refused, even one later
+  than the old boundary, so a waiver for past attempts is a reversing entry.
 - The migration's downgrade is refused while an organization is enrolled or a
   charge is posted; the `compute_charge` enum value stays.

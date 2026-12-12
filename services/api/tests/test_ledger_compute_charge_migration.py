@@ -48,15 +48,14 @@ def test_the_upgrade_adds_the_boundary_as_the_model_maps_it(
     )
 
 
-def test_the_upgrade_adds_the_models_kind_outside_the_transaction(
+def test_the_upgrade_adds_the_models_kind_in_its_own_transaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The enum value commits on its own, so a later write in this run can use it."""
+    """Nothing commits early, so a lock lost to live traffic rolls the whole revision
+    back and the migrate runner can replay it."""
     calls = [str(each) for each in _upgrade(monkeypatch).mock_calls]
-    added = next(
-        i for i, each in enumerate(calls) if "ALTER TYPE ledger_entry_kind" in each
-    )
+    added = [each for each in calls if "ALTER TYPE ledger_entry_kind" in each]
 
-    assert f"'{LedgerEntryKind.COMPUTE_CHARGE.value}'" in calls[added]
-    assert "autocommit_block().__enter__" in calls[added - 1]
-    assert "autocommit_block().__exit__" in calls[added + 1]
+    assert len(added) == 1
+    assert f"'{LedgerEntryKind.COMPUTE_CHARGE.value}'" in added[0]
+    assert not [each for each in calls if "autocommit_block" in each]

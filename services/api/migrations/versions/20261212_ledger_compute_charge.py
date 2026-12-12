@@ -21,12 +21,11 @@ END $$
 
 
 def upgrade() -> None:
-    """Add 'compute_charge' outside the transaction, then the boundary, NULL for every
-    organization, and the triggers that keep it from reaching into the past."""
-    with op.get_context().autocommit_block():
-        op.execute(
-            "ALTER TYPE ledger_entry_kind ADD VALUE IF NOT EXISTS 'compute_charge'"
-        )
+    """Add 'compute_charge', the boundary, NULL for every organization, and the
+    triggers that keep it from reaching into the past, in one transaction."""
+    # PostgreSQL 12+ adds an enum value inside a transaction, so a lost lock rolls it
+    # back too and the runner replays the revision; nothing here uses the value.
+    op.execute("ALTER TYPE ledger_entry_kind ADD VALUE IF NOT EXISTS 'compute_charge'")
     op.add_column(
         "organizations",
         sa.Column("charges_from", sa.DateTime(timezone=True), nullable=True),
