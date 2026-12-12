@@ -107,7 +107,7 @@ and a person has to know which without choosing it at every launch.
    sees the invitations sent to their email in Settings → Organizations, with the
    organization's name and who sent each, and clicks Accept or Decline. Both need an email
    WorkOS has verified. Any owner may invite any email, and the answer never says whether the
-   email has an account. An invitation waits 7 days and then expires (STA-64), is used once,
+   email has an account, unless a member already holds it (409 "already a member"). An invitation waits 7 days and then expires (STA-64), is used once,
    and only the invited email can take it; an owner can send another. Until 2026-12-12
    ([STA-830](https://linear.app/standard-environments/issue/STA-830), decision D1 on
    [STA-65](https://linear.app/standard-environments/issue/STA-65)), a first sign-in joined

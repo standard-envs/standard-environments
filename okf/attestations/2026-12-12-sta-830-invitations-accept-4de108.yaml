@@ -117,3 +117,38 @@
   status: pass
   method: "Rebase onto STA-838: read the rewritten received-list paragraph against git show 8bf2905e0d for services/identity.py (apply_workos_profile and the refresh compare write profile.verified_email) and oidc_identity.py (_email_claim needs email_verified true), list_organizations matching users.email, and _verified_email in routers/organizations.py. The rest of the note was not re-read for this record."
   details: "The STA-832 gap line now says STA-838 stores only verified emails on new writes, and older rows refresh on the next verified token."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:21:04.907981Z"
+  kind: reread
+  status: pass
+  method: "Third local review: read the edited sentence against invite_to_organization and check_invite in services/organizations.py, which refuses a member's email with 409 'that person is already a member'. The rest of the note was not re-read for this record."
+  details: "The no-account-reveal claim now excepts an email a member already holds."
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:21:06.030773Z"
+  kind: reread
+  status: pass
+  method: "Third local review: read the edited sentence against invite_to_organization and check_invite in services/organizations.py, which refuses a member's email with 409 'that person is already a member'. The rest of the note was not re-read for this record."
+  details: "The no-account-reveal claim now excepts an email a member already holds."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:21:07.146036Z"
+  kind: reread
+  status: pass
+  method: "Third local review: read the edited sentence against invite_to_organization and check_invite in services/organizations.py, which refuses a member's email with 409 'that person is already a member'. The rest of the note was not re-read for this record."
+  details: "The no-account-reveal claim now excepts an email a member already holds."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:21:08.263450Z"
+  kind: reread
+  status: pass
+  method: "Third local review: read the edited sentence against invite_to_organization and check_invite in services/organizations.py, which refuses a member's email with 409 'that person is already a member'. The rest of the note was not re-read for this record."
+  details: "The no-account-reveal claim now excepts an email a member already holds."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-830-invitations-accept"
+  at: "2026-12-12T12:21:09.422057Z"
+  kind: reread
+  status: pass
+  method: "Third local review: read the merged email paragraph's accept-or-decline sentence for its verb only. The rest of the note was not re-read for this record."
+  details: "Grammar: 'write no profile field' after the plural subject."

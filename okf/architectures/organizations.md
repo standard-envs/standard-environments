@@ -424,7 +424,8 @@ next verified token or WorkOS refresh, so the verified-email check on Accept and
 what joins or deletes.
 
 **Any owner may invite any email.** The answer is the same 201 whether or not the email
-has an account, so an invitation never reveals one. Accounts stay invite-only
+has an account, so an invitation never reveals one. The one exception is an email a member
+already holds, which is a 409 "that person is already a member". Accounts stay invite-only
 ([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)): when the platform owner invites an
 email with no account, to an organization they own, the route also sends the WorkOS
 invitation People sends, unless one is still open. Any other owner's invitation to such an

@@ -466,7 +466,6 @@ class DatabasePrincipalRepository:
     ) -> Principal | None:
         """Map the identity to its account, creating one on first sign-in."""
         principal = None
-        created = False
         revoked = (
             _session_revoked(provider, session_id) if session_id is not None else None
         )

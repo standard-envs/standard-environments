@@ -52670,7 +52670,7 @@
     },
     "/organizations/{organization_id}/invitations": {
       "post": {
-        "description": "Invite any email; the answer never says if it has an account. When the platform\nowner invites one with no account, WorkOS also emails a sign-up (ADR-0010).",
+        "description": "Invite any email; unless a member holds it, the answer never says if an account\ndoes. The platform owner's invite of one with none has WorkOS email a sign-up.",
         "operationId": "inviteToOrganization",
         "parameters": [
           {
