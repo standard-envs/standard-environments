@@ -110,3 +110,24 @@
   status: pass
   method: "Read the per-job role, overwrite and retention decisions against job_identities.tf, main.tf, the named Batch writes and Google Cloud Storage object permissions. Checked the Terraform plan graph and mocked plans. Live IAM and the rest of each architecture note were not verified."
   details: "The custom role waits for the IAM API. The role keeps create and delete for object replacement, with 90-day soft delete on the Batch bucket."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T07:32:30.658653Z"
+  kind: reread
+  status: pass
+  method: "Read canary rollout, standard two-VM placement and regrade, and storage identity passages against the Terraform role condition, runner account selection and handle serialization. Checked the retained-role plan, default and two-job plans, and canary/schema tests. Live deployment and the rest of the notes were not verified."
+  details: "The retention setting preserves the unbound role between canaries. The worker map and the drain-before-rollback procedure remain the rollout requirements."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T07:32:30.658653Z"
+  kind: reread
+  status: pass
+  method: "Read canary rollout, standard two-VM placement and regrade, and storage identity passages against the Terraform role condition, runner account selection and handle serialization. Checked the retained-role plan, default and two-job plans, and canary/schema tests. Live deployment and the rest of the notes were not verified."
+  details: "The retention setting preserves the unbound role between canaries. The worker map and the drain-before-rollback procedure remain the rollout requirements."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-325-per-job-sa"
+  at: "2026-12-12T07:32:30.658653Z"
+  kind: reread
+  status: pass
+  method: "Read canary rollout, standard two-VM placement and regrade, and storage identity passages against the Terraform role condition, runner account selection and handle serialization. Checked the retained-role plan, default and two-job plans, and canary/schema tests. Live deployment and the rest of the notes were not verified."
+  details: "The retention setting preserves the unbound role between canaries. The worker map and the drain-before-rollback procedure remain the rollout requirements."
