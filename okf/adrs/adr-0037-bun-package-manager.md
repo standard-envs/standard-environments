@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0036: Bun Replaces pnpm as the JavaScript Package Manager"
+title: "ADR-0037: Bun Replaces pnpm as the JavaScript Package Manager"
 description: "Bun at one repository pin installs and runs the five pnpm roots, in grouped cutovers, while Node stays the runtime and Vitest the test runner."
 resource: ".bun-version"
 tags: [adr, dependencies, bun, pnpm, tooling]
@@ -21,7 +21,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-846"
 ---
 
-# ADR-0036: Bun Replaces pnpm as the JavaScript Package Manager
+# ADR-0037: Bun Replaces pnpm as the JavaScript Package Manager
 
 ## Status
 
