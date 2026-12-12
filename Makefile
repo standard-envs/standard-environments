@@ -284,14 +284,24 @@ lint-web: web/node_modules services/zero/node_modules
 # `web/` is its own project root with its own lockfile -- there is no root JS
 # workspace. Installing on demand keeps `make check` runnable on a fresh
 # checkout instead of failing with a bare "vitest: not found".
-web/node_modules: web/package.json web/pnpm-lock.yaml
-	cd web && pnpm install --frozen-lockfile
+
+# Match the hook's precedence in the pushed cwd, even when make reads an absolute -f.
+WEB_NODE_LOCK := $(or $(wildcard web/pnpm-lock.yaml),$(wildcard web/bun.lock),web/pnpm-lock.yaml)
+ifeq ($(WEB_NODE_LOCK),web/bun.lock)
+WEB_NODE_MANAGER := bun
+WEB_NODE_CONFIG := $(wildcard web/bunfig.toml)
+else
+WEB_NODE_MANAGER := pnpm
+endif
+
+web/node_modules: web/package.json $(WEB_NODE_LOCK) $(WEB_NODE_CONFIG)
+	cd web && $(WEB_NODE_MANAGER) install --frozen-lockfile
 	@touch web/node_modules
 
 # The web imports services/zero's sources: each package they depend on and lack links to
 # web's copy, so `npm ci` there unlinks them and leaves web's alone; installed ones stay.
 services/zero/node_modules: | web/node_modules
-	test ! -d services/zero || for package in $$(node -p "Object.keys(require('./services/zero/package.json').dependencies).join(' ')"); do \
+	test ! -f services/zero/package.json || for package in $$(node -p "Object.keys(require('./services/zero/package.json').dependencies).join(' ')"); do \
 		if test -e "web/node_modules/$$package" && ! test -e "$@/$$package"; then \
 			mkdir -p "$$(dirname "$@/$$package")" && ln -sfn "$(CURDIR)/web/node_modules/$$package" "$@/$$package"; \
 		fi; \
