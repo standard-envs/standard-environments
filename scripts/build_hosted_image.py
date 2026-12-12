@@ -3,8 +3,8 @@
 One row per image in `IMAGES`. `control-plane` stages the API, worker and
 orchestrator wheels plus their locked requirements (harbor from its pinned
 fork, as the batch runner does); `web` stages the Next app from `git archive`;
-`plugin-run` stages the pinned Node installer and builds on the same version's
-control-plane image;
+`plugin-run` stages the pinned Node and Bun installers and builds on the same
+version's control-plane image;
 `zero` stages the Zero replica service (the Zero VM pulls it).
 Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 

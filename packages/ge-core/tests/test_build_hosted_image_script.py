@@ -999,7 +999,7 @@ def test_fetch_bun_installs_a_zip_whose_checksum_matches(tmp_path: Path) -> None
     assert bun.is_file()
     assert (bun.stat().st_mode & 0o777) == 0o755
     assert bunx.is_symlink() and os.readlink(bunx) == "bun"
-    assert not (tmp_path / "bun-linux-x64-baseline.zip").exists()
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
 
 
 def test_fetch_bun_refuses_a_zip_whose_checksum_differs(tmp_path: Path) -> None:
@@ -1016,7 +1016,26 @@ def test_fetch_bun_refuses_a_zip_whose_checksum_differs(tmp_path: Path) -> None:
             dist=(tmp_path / "dist").as_uri(),
         )
     assert not target.exists()
-    assert not (tmp_path / "bun-linux-x64-baseline.zip").exists()
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
+
+
+def test_fetch_bun_refuses_existing_target_without_modifying_it(
+    tmp_path: Path,
+) -> None:
+    """An existing target dir is refused instead of nesting the install inside."""
+    fetch = _load_fetch_bun()
+    archive = _bun_zip(tmp_path, "9.9.9", "x64-baseline")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    target = tmp_path / "out"
+    target.mkdir()
+    sentinel = target / "existing"
+    sentinel.write_text("keep\n")
+    with pytest.raises(SystemExit, match="target already exists"):
+        fetch.install(
+            "9.9.9", digest, "x64-baseline", target, dist=(tmp_path / "dist").as_uri()
+        )
+    assert [p.name for p in target.iterdir()] == ["existing"]
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
 
 
 def test_fetch_bun_refuses_zip_missing_binary_without_leaving_target(
@@ -1032,13 +1051,14 @@ def test_fetch_bun_refuses_zip_missing_binary_without_leaving_target(
             "9.9.9", digest, "x64-baseline", target, dist=(tmp_path / "dist").as_uri()
         )
     assert not target.exists()
-    assert not (tmp_path / "bun-linux-x64-baseline.zip").exists()
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
 
 
 @pytest.mark.parametrize(
     ("targetarch", "libc", "expected_arch", "expected_sha"),
     [
         ("amd64", None, "x64-baseline", "a" * 64),
+        ("", "", "x64-baseline", "a" * 64),
         ("arm64", None, "aarch64", "b" * 64),
         ("amd64", "musl", "x64-musl-baseline", "c" * 64),
         ("arm64", "musl", "aarch64-musl", "d" * 64),

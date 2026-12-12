@@ -54,6 +54,8 @@ def install(
 ) -> None:
     """Stream the zip to disk, verify its SHA256, then stage world-executable bin/bun
     and bin/bunx into `target`; a mismatch or bad archive leaves `target` untouched."""
+    if target.exists():
+        raise SystemExit(f"target already exists: {target}")
     name = f"bun-linux-{arch}"
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_zip = tempfile.mkstemp(dir=target.parent, prefix=f".{name}.", suffix=".zip")
@@ -104,8 +106,8 @@ def main(argv: list[str]) -> None:
     pin_file, releases_file, target = (Path(arg) for arg in argv)
     version = parse_version(pin_file)
     arch = select_arch(
-        os.environ.get("TARGETARCH", "amd64"),
-        os.environ.get("BUN_LIBC", "glibc"),
+        os.environ.get("TARGETARCH") or "amd64",
+        os.environ.get("BUN_LIBC") or "glibc",
     )
     releases = json.loads(releases_file.read_text())
     row = releases.get(version) if isinstance(releases, dict) else None
