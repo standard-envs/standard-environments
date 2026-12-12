@@ -1367,7 +1367,7 @@ it("starts the Runs view before the benchmark detail answers", async () => {
   renderDetail("runs");
 
   expect(await screen.findByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
-  expect(screen.getByText("loading…")).toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "Runs" })).not.toBeInTheDocument();
 });
 
 it("keeps the same Runs view mounted when the benchmark detail answers", async () => {
@@ -1390,6 +1390,16 @@ it("shows no Runs view when the benchmark detail is refused", async () => {
   renderDetail("runs");
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Benchmark not found");
+  expect(screen.queryByText(/^runs for /)).not.toBeInTheDocument();
+});
+
+it("shows only the error when the benchmark detail fails with a server error", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Benchmark service failed", 500));
+
+  renderDetail("runs");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Benchmark service failed");
   expect(screen.queryByText(/^runs for /)).not.toBeInTheDocument();
 });
 

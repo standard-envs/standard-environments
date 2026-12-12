@@ -653,8 +653,9 @@ function CustomBenchmarkDetailView({
           </div>
         </>
       )}
-      {/* Runs needs nothing from the detail, so it starts with the view and stays mounted when the detail loads. */}
-      {view === "runs" && !refused ? (
+      {/* Runs needs nothing from the detail, so it starts with the view and stays up unless the load error shows.
+          The tab strip appears above it once the detail answers; that shift is the cost of the earlier start. */}
+      {view === "runs" && (data || !benchmark.error) ? (
         <BenchmarkRuns key={groupId ?? ""} source={source} initialGroupId={groupId} />
       ) : null}
     </div>
