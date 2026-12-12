@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "gemini/sta-98-ret-privacy"
+  at: "2026-12-11T12:13:50.209536Z"
+  kind: reread
+  status: pass
+  method: "Read the /privacy/ summary clause (line 287) against landing/src/pages/privacy.astro and landing/tests/privacy-policy.test.mjs; the rest of the runbook was not re-read."
+  details: "Updated the /privacy/ summary for 30-day call-record and usage-log retention and 7-day soft-delete window covering both 30-day expiry and requests."
