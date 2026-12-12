@@ -56,7 +56,8 @@ each organization owes, written once per close.
    runs, Task QA, trace conversions) and the usage backfill.
 3. `organizations.charges_from` (timestamptz) is the enrollment boundary, NULL
    for every organization today and for each new one. Two triggers refuse an
-   insert or a change that sets it before `now()`; clearing it or rewriting the
+   insert or a change that sets it before the clock at that write
+   (`clock_timestamp()`, not the transaction start `now()`); clearing it or rewriting the
    same value passes. An attempt launched before enrollment is never charged,
    so no charge already shown and no backfilled history becomes a debt. A
    backfill that recovers a close missed after enrollment does post it,

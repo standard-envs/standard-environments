@@ -59,3 +59,20 @@ def test_the_upgrade_adds_the_models_kind_in_its_own_transaction(
     assert len(added) == 1
     assert f"'{LedgerEntryKind.COMPUTE_CHARGE.value}'" in added[0]
     assert not [each for each in calls if "autocommit_block" in each]
+
+
+def test_the_triggers_compare_with_the_clock_at_the_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`now()` is when the transaction began, so a boundary already past by the
+    write would pass it; both triggers read `clock_timestamp()` instead."""
+    triggers = [
+        str(each.args[0])
+        for each in _upgrade(monkeypatch).execute.call_args_list
+        if "CREATE TRIGGER" in str(each.args[0])
+    ]
+
+    assert len(triggers) == 2
+    for trigger in triggers:
+        assert "NEW.charges_from < clock_timestamp()" in trigger
+        assert "now()" not in trigger

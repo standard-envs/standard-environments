@@ -31,17 +31,18 @@ def upgrade() -> None:
         sa.Column("charges_from", sa.DateTime(timezone=True), nullable=True),
     )
     op.execute(_REFUSE_PAST)
+    # Not now(): that is the transaction's start, which a slow write outlives.
     op.execute(
         "CREATE TRIGGER trg_organizations_charges_from_insert "
         "BEFORE INSERT ON organizations FOR EACH ROW "
-        "WHEN (NEW.charges_from < now()) "
+        "WHEN (NEW.charges_from < clock_timestamp()) "
         "EXECUTE FUNCTION refuse_past_charges_from()"
     )
     op.execute(
         "CREATE TRIGGER trg_organizations_charges_from_update "
         "BEFORE UPDATE OF charges_from ON organizations FOR EACH ROW "
         "WHEN (NEW.charges_from IS DISTINCT FROM OLD.charges_from "
-        "AND NEW.charges_from < now()) "
+        "AND NEW.charges_from < clock_timestamp()) "
         "EXECUTE FUNCTION refuse_past_charges_from()"
     )
 

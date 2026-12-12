@@ -323,7 +323,8 @@ its submitter every value.
   set, each close of an attempt the organization's member pays for, launched at
   or after it, posts a `compute_charge` ledger entry ([compute usage](compute-usage-metering.md#what-accounts-are-charged-sta-65),
   [ADR-0039](../adrs/adr-0039-compute-charges-post-to-ledger.md)). Triggers
-  refuse an insert or change that sets it before `now()`; clearing it, or an
+  refuse an insert or change that sets it before the clock at that write
+  (`clock_timestamp()`); clearing it, or an
   update that leaves it unchanged, passes. Zero does not publish it, since the
   publication lists the other four columns by name.
 

@@ -520,7 +520,7 @@ also posts that charge to `ledger_entries` as one `compute_charge` entry, debiti
 so every close path (live meter, terminal ack, reconcile sweep, Cloud Run jobs, usage backfill)
 posts it once. It posts only for an organization whose `organizations.charges_from` is set and at
 or before the attempt's launch, and never 0 cents. Every organization's `charges_from` is NULL
-until one is enrolled, and a trigger refuses one before `now()`, so no charge shown before
+until one is enrolled, and a trigger refuses one before the clock at that write (`clock_timestamp()`), so no charge shown before
 enrollment becomes an entry. Nothing reads the entries yet: no balance, gate or payment.
 
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
