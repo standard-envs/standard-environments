@@ -20,7 +20,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-852"
 ---
 
-# Run CLIs through a user’s public API proxy
+# ADR-0040: Run CLIs through a user’s public API proxy
 
 ## Decision
 
