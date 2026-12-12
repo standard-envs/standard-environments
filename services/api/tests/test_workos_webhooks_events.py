@@ -143,6 +143,7 @@ async def test_user_updated_webhook_refreshes_existing_account_with_pre_fetch_em
             json={
                 "id": "user_alice",
                 "email": "workos-updated@example.com",
+                "email_verified": True,
                 "first_name": "Alice",
                 "last_name": "Updated",
             },
@@ -301,6 +302,7 @@ async def test_user_updated_guards_email_update_and_retries_on_concurrent_change
             json={
                 "id": "user_alice",
                 "email": "workos-new@example.com",
+                "email_verified": True,
                 "first_name": "Alice",
                 "last_name": "Example",
             },
@@ -324,6 +326,78 @@ async def test_user_updated_guards_email_update_and_retries_on_concurrent_change
         sql, params = compiled_queries[0]
         assert "IS NOT DISTINCT FROM" in sql
         assert "old@example.com" in params.values()
+
+
+@pytest.mark.parametrize(
+    ("concurrent_email", "expected_status"),
+    [
+        ("old@example.com", 200),
+        (None, 200),
+        ("verified-elsewhere@example.com", 503),
+    ],
+)
+async def test_user_updated_unverified_email_clears_and_checks_verified(
+    monkeypatch: pytest.MonkeyPatch,
+    concurrent_email: str | None,
+    expected_status: int,
+) -> None:
+    """Unverified WorkOS email clears stale email and checks `verified_email`."""
+    session = MagicMock()
+    user_row = SimpleNamespace(user_id="ge-alice", email="old@example.com")
+
+    async def get(model, _key, **_kwargs):
+        """Return existing identity and current user row."""
+        if model is Identity:
+            return SimpleNamespace(user_id="ge-alice")
+        if model is User:
+            return user_row
+        return None
+
+    compiled_queries: list[tuple[str, dict[str, object]]] = []
+
+    async def execute(stmt):
+        """Capture the real `apply_workos_profile` UPDATE SQL and params."""
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        compiled_queries.append((str(compiled), dict(compiled.params)))
+        return SimpleNamespace(one_or_none=lambda: None)
+
+    session.get = AsyncMock(side_effect=get)
+    session.execute = AsyncMock(side_effect=execute)
+    sessions = _session_holder(session)
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Return an unverified WorkOS user and simulate concurrent email change."""
+        user_row.email = concurrent_email
+        return httpx.Response(
+            200,
+            json={
+                "id": "user_alice",
+                "email": "unverified@example.com",
+                "email_verified": False,
+                "first_name": "Alice",
+                "last_name": "Example",
+            },
+        )
+
+    monkeypatch.setattr(identity_service, "identity_lock", AsyncMock())
+    api, services = _deps()
+    request = _signed_request(
+        {"id": "event_u6", "event": "user.updated", "data": {"id": "user_alice"}},
+        sessions=sessions,
+        transport=httpx.MockTransport(respond),
+    )
+
+    response = await workos_webhook(request, api, services)
+
+    assert response.status_code == expected_status
+    if expected_status == 503:
+        assert compiled_queries == []
+    else:
+        assert len(compiled_queries) == 1
+        sql, params = compiled_queries[0]
+        assert "unverified@example.com" not in sql
+        assert "unverified@example.com" not in params.values()
+        assert "THEN NULL ELSE users.email END" in sql
 
 
 async def test_recover_missing_profiles_releases_failed_claim_and_continues(
@@ -392,6 +466,7 @@ async def test_recover_missing_profiles_releases_failed_claim_and_continues(
             json={
                 "id": "user_bob",
                 "email": "b@example.com",
+                "email_verified": True,
                 "first_name": "Bob",
                 "last_name": "B",
             },

@@ -1,0 +1,56 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agy/sta-838-verified-email-only"
+  at: "2026-12-12T02:05:30.955710Z"
+  kind: reread
+  status: pass
+  method: "Read the changed email passages in workos-auth-foundation.md, workos-identity-lifecycle.md, and organizations.md against oidc_identity._email_claim, identity.apply_workos_profile, identity.refresh_existing_profile, workos_users.WorkOSUser.verified_email, and tables/identity.User.email; other sections of those notes were not re-read."
+  details: "Enforce verified-only writes to users.email via _email_claim (email_verified is True) and apply_workos_profile / refresh_existing_profile (profile.verified_email)."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agy/sta-838-verified-email-only"
+  at: "2026-12-12T02:05:30.955710Z"
+  kind: reread
+  status: pass
+  method: "Read the changed email passages in workos-auth-foundation.md, workos-identity-lifecycle.md, and organizations.md against oidc_identity._email_claim, identity.apply_workos_profile, identity.refresh_existing_profile, workos_users.WorkOSUser.verified_email, and tables/identity.User.email; other sections of those notes were not re-read."
+  details: "Enforce verified-only writes to users.email via _email_claim (email_verified is True) and apply_workos_profile / refresh_existing_profile (profile.verified_email)."
+- note: "okf/architectures/organizations.md"
+  by: "agy/sta-838-verified-email-only"
+  at: "2026-12-12T02:05:30.955710Z"
+  kind: reread
+  status: pass
+  method: "Read the changed email passages in workos-auth-foundation.md, workos-identity-lifecycle.md, and organizations.md against oidc_identity._email_claim, identity.apply_workos_profile, identity.refresh_existing_profile, workos_users.WorkOSUser.verified_email, and tables/identity.User.email; other sections of those notes were not re-read."
+  details: "Enforce verified-only writes to users.email via _email_claim (email_verified is True) and apply_workos_profile / refresh_existing_profile (profile.verified_email)."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agy/sta-838-verified-email-only"
+  at: "2026-12-12T02:05:33.127573Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these five notes for users.email, email_verified, verified_email, oidc_identity, _email_claim, apply_workos_profile, refresh_existing_profile, and email; none describes _email_claim or apply_workos_profile email verification, and the rest of the notes were not re-read."
+  details: "users.email now accepts only verified emails (email_verified is True in JWT or profile.verified_email from WorkOS); no ADR or architecture claim in these notes changes."
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "agy/sta-838-verified-email-only"
+  at: "2026-12-12T02:05:33.127573Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these five notes for users.email, email_verified, verified_email, oidc_identity, _email_claim, apply_workos_profile, refresh_existing_profile, and email; none describes _email_claim or apply_workos_profile email verification, and the rest of the notes were not re-read."
+  details: "users.email now accepts only verified emails (email_verified is True in JWT or profile.verified_email from WorkOS); no ADR or architecture claim in these notes changes."
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-838-verified-email-only"
+  at: "2026-12-12T02:05:33.127573Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these five notes for users.email, email_verified, verified_email, oidc_identity, _email_claim, apply_workos_profile, refresh_existing_profile, and email; none describes _email_claim or apply_workos_profile email verification, and the rest of the notes were not re-read."
+  details: "users.email now accepts only verified emails (email_verified is True in JWT or profile.verified_email from WorkOS); no ADR or architecture claim in these notes changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agy/sta-838-verified-email-only"
+  at: "2026-12-12T02:05:33.127573Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these five notes for users.email, email_verified, verified_email, oidc_identity, _email_claim, apply_workos_profile, refresh_existing_profile, and email; none describes _email_claim or apply_workos_profile email verification, and the rest of the notes were not re-read."
+  details: "users.email now accepts only verified emails (email_verified is True in JWT or profile.verified_email from WorkOS); no ADR or architecture claim in these notes changes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-838-verified-email-only"
+  at: "2026-12-12T02:05:33.127573Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these five notes for users.email, email_verified, verified_email, oidc_identity, _email_claim, apply_workos_profile, refresh_existing_profile, and email; none describes _email_claim or apply_workos_profile email verification, and the rest of the notes were not re-read."
+  details: "users.email now accepts only verified emails (email_verified is True in JWT or profile.verified_email from WorkOS); no ADR or architecture claim in these notes changes."

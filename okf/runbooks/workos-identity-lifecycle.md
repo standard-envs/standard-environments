@@ -155,11 +155,11 @@ an already-open resource stream; those remain PR04/PR14 work.
 Migration `b7d3f9a1c6e2` (2026-10-07) adds the profile columns to `users`, drops
 `uq_users_email`, and clears `display_name` on every account that has an `identities`
 row, so a mapped fixture label such as "Dev Admin" is not shown as a person's name.
-The email is a display fact taken from a signed token or the verified subject's WorkOS
-user lookup, never a key: nothing matches accounts by it. The downgrade clears only the emails two accounts
+The email is a display fact taken from a verified signed token (`email_verified` literally `true`)
+or the verified subject's WorkOS user lookup (`profile.verified_email`), never a key: nothing matches accounts by it. The downgrade clears only the emails two accounts
 share before it restores the constraint. Profile events are still not consumed; a changed
-WorkOS email reaches `users.email` through signed email claims, with a user lookup
-as fallback while the account has missing identity fields, on sign-in and on each identity-sync pass
+WorkOS email reaches `users.email` through verified signed email claims, with a user lookup
+as fallback while the account has missing identity fields, on sign-in and on each identity-sync pass (writing `None` when unverified)
 ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
 
 Migration `b38ca917f052` adds nullable `identities.profile_lookup_at` for an atomic five-minute recovery cooldown, including failed or empty WorkOS responses. Existing identities start eligible; downgrade removes only that timestamp. Apply the migration before running the updated API.
@@ -271,7 +271,7 @@ the results of concurrent passes.
 The signed `session.revoked` hint uses the application and session ID to decide when to acknowledge
 the delivery. A delivery explicitly naming another application returns 200. A malformed
 revocation returns 400.
-The signed `user.updated` hint validates `data.id` (400 if malformed), looks up an existing non-tombstoned `Identity` (never creating or resurrecting an account), captures the pre-fetch `User.email` as `lookup_email`, fetches the authoritative user record from WorkOS (`WorkOSUsers.get(..., raise_on_error=True)`), and applies it via `apply_workos_profile(..., token_email=None, lookup_email=lookup_email)` under `identity_lock`. A 404 returns 200; a WorkOS outage or a concurrent email write that invalidates `lookup_email` while `User.email` still differs from the fetched email returns 503 so WorkOS retries with a fresh lookup.
+The signed `user.updated` hint validates `data.id` (400 if malformed), looks up an existing non-tombstoned `Identity` (never creating or resurrecting an account), captures the pre-fetch `User.email` as `lookup_email`, fetches the authoritative user record from WorkOS (`WorkOSUsers.get(..., raise_on_error=True)`), and applies it via `apply_workos_profile(..., token_email=None, lookup_email=lookup_email)` under `identity_lock` (writing `profile.verified_email`, so an unverified email clears `User.email` to `None`). A 404 returns 200; a WorkOS outage or a concurrent email write that invalidates `lookup_email` while `User.email` still differs from `profile.verified_email` returns 503 so WorkOS retries with a fresh lookup.
 The signed `invitation.created`, `invitation.accepted`, `invitation.resent`, and `invitation.revoked` hints take a snapshot token under `begin_invitation_snapshot`, fetch the authoritative pending list from `WorkOSInvitations.pending()`, and store it via `store_directory_state`. If a concurrent owner write moves `invitation_epoch` mid-fetch, `store_directory_state` drops the stale list and the webhook returns 503 so WorkOS retries; if a newer snapshot token already landed, it returns 200.
 All hints write only from authenticated WorkOS API reads, never from the webhook payload. A failed catch-up logs ERROR and returns 503.
 A matching revocation that has yet to appear in the feed returns 503 so WorkOS retries. Deletion and revocation events the webhook misses are recovered by `remote-lane-reconcile`'s `workos_deletions` and `workos_revocations` steps; profile filling runs at sign-in, on `user.updated` webhooks, and on the control worker's startup sync.

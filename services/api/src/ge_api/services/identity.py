@@ -406,12 +406,13 @@ async def apply_workos_profile(
     )
     changes = names_change
     if token_email is None:
+        verified_email = profile.verified_email
         email_change = sa.and_(
             User.email.is_not_distinct_from(lookup_email),
-            User.email.is_distinct_from(profile.email),
+            User.email.is_distinct_from(verified_email),
         )
         statement = statement.values(
-            email=sa.case((email_change, profile.email), else_=User.email)
+            email=sa.case((email_change, verified_email), else_=User.email)
         )
         changes = sa.or_(names_change, email_change)
     if session_revoked is not None:
@@ -674,7 +675,7 @@ class DatabasePrincipalRepository:
             current_user = await session.get(User, user_id, populate_existing=True)
             if current_user is None:
                 return ProfileRefreshOutcome.SKIPPED
-            if current_user.email not in (lookup_email, profile.email):
+            if current_user.email not in (lookup_email, profile.verified_email):
                 return ProfileRefreshOutcome.STALE_EMAIL
             await apply_workos_profile(
                 session,
