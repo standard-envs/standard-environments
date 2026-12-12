@@ -13,8 +13,8 @@ tables: a plain Harbor installation should remain. Harbor is pinned to a commit 
 the private [`harbor-patches`](https://github.com/davidbzyk/harbor-patches) fork,
 so installing needs access to it.
 
-Status: a development platform with invite-only WorkOS sign-in at
-[`dev.standardenvs.com`](https://dev.standardenvs.com/auth/sign-in).
+Status: a development platform with open WorkOS sign-up at
+[`app.standardenvs.com`](https://app.standardenvs.com/auth/sign-in).
 The public `standardenvs.com` site is separate. New developers use their
 own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
 

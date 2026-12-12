@@ -72,10 +72,13 @@ nightly window this ADR first set.
    way out; the VPC firewall still admits nothing but IAP SSH. The EC2 lane whose
    security group admitted that /32 was retired on 2026-10-05).
 2. **A Cloudflare named tunnel is the edge.** The remotely managed tunnel `ge-main`
-   routes `dev.standardenvs.com` (`dev.general-environments.ai` until the 2026-11-04 rename,
-   #1451) to the web on `127.0.0.1:3000`. WorkOS invite-only
-   sign-in is the one gate (owner, 2026-09-29: no Cloudflare Access screen in front), so
-   WorkOS sign-up stays off in the environment the site uses.
+   routes `app.standardenvs.com` to the web on `127.0.0.1:3000` (amended 2026-12-11: the
+   hosted app moved there from `dev.standardenvs.com`, which this tunnel routed until the
+   2026-12-11 cutover and which then answers 302 to the new name; the
+   `dev.general-environments.ai` name, until the 2026-11-04 rename, #1451, redirects there
+   too). WorkOS was the one gate (owner, 2026-09-29: no Cloudflare Access screen in
+   front), and the same 2026-12-11 cutover moves the hosted app to WorkOS Production with
+   open self sign-up (ADR-0010 decision 1 is superseded).
    The main domain, `standardenvs.com`, is the public site in `landing/` (the landing page
    with its early-access form, About, blog and contact), a Cloudflare Worker serving
    static assets on its custom domain, off the VM entirely; the old names, `genenvs.ai`

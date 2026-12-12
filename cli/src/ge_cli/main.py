@@ -599,7 +599,7 @@ def _gate_quality(task_dir: Path, model: str) -> Finding:
 @app.command("auth")
 def auth(
     url: str = typer.Option(
-        ...,
+        _push.DEFAULT_API_URL,
         "--url",
         help="Platform API base, e.g. https://<site>/api/ge (the site's API bridge).",
     ),

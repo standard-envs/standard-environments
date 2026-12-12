@@ -149,6 +149,23 @@ def test_auth_stores_the_key_owner_only(tmp_path, monkeypatch):
     assert json.loads(path.read_text()) == {"url": URL, "key": KEY}
 
 
+def test_auth_defaults_the_url_to_the_hosted_api_bridge(tmp_path, monkeypatch):
+    """A key alone signs in: the hosted app bridge is the default platform."""
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"user_id": "dev-contributor"}),
+        user=None,
+    )
+    result = runner.invoke(app, ["auth", "--key-stdin"], input=KEY)
+    assert result.exit_code == 0, result.output
+    assert seen[0].url == "https://app.standardenvs.com/api/ge/identity/current"
+    assert json.loads(_push.config_path().read_text()) == {
+        "url": "https://app.standardenvs.com/api/ge",
+        "key": KEY,
+    }
+
+
 def test_auth_refused_key_is_not_saved(tmp_path, monkeypatch):
     """A key the platform refuses leaves no login behind."""
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))

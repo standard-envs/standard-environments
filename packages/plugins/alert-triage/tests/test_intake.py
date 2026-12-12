@@ -801,7 +801,7 @@ def test_a_lapsed_sign_in_tells_slack_how_to_sign_in_again_and_returns_error(ren
     [(channel, text)] = mailbox.posted
     assert channel == "C0CFMNLB1PF"
     assert "could not be renewed" in text and "invalid_grant" in text
-    assert "Sign in again: https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in" in text
+    assert "Sign in again: https://app.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in" in text
     assert mailbox.closed is True
 
     # Repeat failure within 1 day does not re-post to Slack.
@@ -972,7 +972,7 @@ def test_the_sign_in_link_asks_for_the_mailbox_scope_and_a_refresh_token(tmp_pat
         f"https://www.googleapis.com/auth/gmail.{name}" for name in ("modify", "settings.basic", "settings.sharing")
     ]
     assert (query["access_type"], query["prompt"]) == (["offline"], ["consent"])
-    assert query["redirect_uri"] == ["https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in/callback"]
+    assert query["redirect_uri"] == ["https://app.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in/callback"]
     assert "web-secret" not in start(_context(), "st-1")
 
 

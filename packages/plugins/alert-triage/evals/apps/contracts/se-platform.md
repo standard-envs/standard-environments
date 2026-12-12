@@ -1,7 +1,7 @@
 # Standard Environments platform
 
 **Fake answers for:** none
-**Hosts:** dev.standardenvs.com (`src/config/settings.toml:10,14`). The plugin never sends a request to it. Both URLs are text the plugin puts in a Slack message or hands to Google and GitHub as a redirect.
+**Hosts:** app.standardenvs.com (`src/config/settings.toml:10,14`). The plugin never sends a request to it. Both URLs are text the plugin puts in a Slack message or hands to Google and GitHub as a redirect.
 **Plugin code:** `packages/plugins/alert-triage/plugin.toml` (every entry point), `src/config/settings.toml`, `src/intake/ingest.py`, `renewal.py`, `slack_actions.py`, `sign_in.py`, `github_sign_in.py`, `sources.py`, `record.py`, `src/step/opening.py`, `closing.py`, `src/graph/alert_triage/triage_run.py:176-181`, `src/graph/alert_triage/execute/fixer.py:51-67`, `src/app/instruction.md`. Paths below drop the leading `packages/plugins/alert-triage/`.
 
 I searched the plugin for `standardenvs`, `api_url`, `SE_API`, `GE_API`, `gateway`, `plugin_runs`, `plugin-events` and `os.environ`. The only matches are the two URLs above, `HOME` and `PATH`-type variables, the reviewer variables below, and `SSL_CERT_FILE` (`src/graph/alert_triage/github/mcp.py:38`). There is no HTTP client for the platform. The platform and the plugin meet through function calls, files and return values.
@@ -11,8 +11,8 @@ Rows are contact points, not HTTP calls. "Platform calls plugin" means the platf
 
 | Contact point | What the plugin sends or receives | What it reads or returns (exact fields) | Call site |
 | --- | --- | --- | --- |
-| Run link in Slack text (no request) | `https://dev.standardenvs.com/benchmarks/analyses/{analysis_id}` as `Run: <url>` | n/a | `src/config/settings.toml:10`; `src/step/closing.py:43-44` |
-| Sign-in base link (no request) | `https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in`; plugin adds `/callback` (Google) or `/github/callback` (GitHub) as `redirect_uri`, and posts the base in Slack when a renewal fails | n/a | `settings.toml:14`; `src/intake/sign_in.py:15-17`; `github_sign_in.py:23-25`; `renewal.py:30-31,43` |
+| Run link in Slack text (no request) | `https://app.standardenvs.com/benchmarks/analyses/{analysis_id}` as `Run: <url>` | n/a | `src/config/settings.toml:10`; `src/step/closing.py:43-44` |
+| Sign-in base link (no request) | `https://app.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in`; plugin adds `/callback` (Google) or `/github/callback` (GitHub) as `redirect_uri`, and posts the base in Slack when a renewal fails | n/a | `settings.toml:14`; `src/intake/sign_in.py:15-17`; `github_sign_in.py:23-25`; `renewal.py:30-31,43` |
 | Platform calls `ingest(context, messages)` | `TriggerContext(plugin, project, state, token, issues)`; `TriggerMessage(attributes, data)` | Returns `TriggerBatch(events, state, retry_after)`. Each `TriggerEvent(key=<gmail message id>, verdict, issue)`. `verdict` is the field's own name (`packages/ge-core/src/ge_core/plugin_trigger.py:65`) and holds the run's input, which is the alert and no decision: `gmail_message_id`, `mailbox`, `sender`, `auth_result`, `source`, `source_ref`, `history` when there were earlier attempts, `subject`, `received_at`, `text`, `links`, `sites` (`src/intake/ingest.py:128-147`). | `plugin.toml:51`; `src/intake/ingest.py:63-71` |
 | Platform calls `renew(context)` | `TriggerContext` | Returns the watch history id (int); raises on failure so the sweep shows it | `plugin.toml:53`; `renewal.py:34-44` |
 | Platform calls `on_slack(context, press)` | `SlackPress(action, user, analysis_id, event_key, verdict, issue, outcome, ended_at)`; actions `run_again`, `close` | Returns `SlackAnswer(reply, event=None or TriggerEvent(f"{id}~again~{analysis_id}"), outcome={...})` | `plugin.toml:58`; `src/intake/slack_actions.py:17-32` |

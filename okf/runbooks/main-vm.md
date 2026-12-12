@@ -310,8 +310,9 @@ re-mints every client.
   mount went on 2026-10-02.
 - `ge-main-cloudflared-token`: the token of the remotely managed tunnel `ge-main`
   (`13a52107-ddab-4ba1-9558-5614f6f7e2e5`), from Zero Trust → Networks → Tunnels. Its
-  web route, `dev.standardenvs.com` → `http://127.0.0.1:3000`, lives in Cloudflare, not on
+  web route, `app.standardenvs.com` → `http://127.0.0.1:3000`, lives in Cloudflare, not on
   the VM, beside the Zero pilot's `zero-dev.standardenvs.com`; any other hostname gets 404.
+  `dev.standardenvs.com` leaves the tunnel at this cutover and then answers 302 to this host.
   The main domain is not a tunnel route: it is the public-site Worker `se-landing`
   (`landing/`, which replaced `ge-coming-soon` on 2026-11-04), which `deploy-landing.yml` checks,
   builds with Astro into `landing/dist/` and deploys on every owner merge touching `landing/**`
@@ -335,7 +336,7 @@ re-mints every client.
   returns 503 and tells the visitor to email `CONTACT_TO`; a 4xx reply or a dropped connection
   returns 502 with a retry. It also gates `/blog/drafts/`: a draft is served only with a `ge_drafts` cookie holding
   a token the API signed for an admin or dev, checked against the Worker secret
-  `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.standardenvs.com/blog/draft-access`
+  `BLOG_DRAFT_SECRET`; anyone else is sent to `app.standardenvs.com/blog/draft-access`
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
   until both are set drafts answer 503 and comments cannot be posted ("Drafts" in `landing/README.md`). Draft
   reviews and the public comments on published posts make the Worker call the app; the landing's counts
@@ -344,7 +345,7 @@ re-mints every client.
   empty `<main>`, except on a `?listing=` results page. The API rewrites that key after each public listing change.
   A missing, empty or malformed value serves the page as built ("Benchmarks catalog" in `landing/README.md`). Reviewer pages and
   saves, the author's review panel and every comment section reach
-  `APP_ORIGIN/api/blog/*`, which is `dev.standardenvs.com` through this tunnel. That web
+  `APP_ORIGIN/api/blog/*`, which is `app.standardenvs.com` through this tunnel. That web
   route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,
   `/blog/reviews*` and `/blog/comments*` routes, with the caller's token; a new comment needs the
   Worker's own short-lived signature. A built note may use `notes`, `drafts` or `topics` as
@@ -364,14 +365,15 @@ re-mints every client.
   status, in the next landing deploy. When a draft is shared, the Worker sends that
   build to the app, which stores it as a numbered version in the database. A reviewer's page and
   the files it loads from `<draft>_review/files/` come from the app through this tunnel too, so
-  later deploys do not change their copy, and a share the app cannot store answers 503. There is no Cloudflare Access app: WorkOS invite-only sign-in is
-  the site's one gate, so keep sign-up off (`allowSignUp: false`) in the WorkOS environment
-  whose client the web uses. Until the secret has a version, the boot
+  later deploys do not change their copy, and a share the app cannot store answers 503. There is no Cloudflare Access app: WorkOS sign-in is
+  the site's one gate, and the 2026-12-11 cutover moves the hosted app to WorkOS Production
+  with open self sign-up (ADR-0010 decision 1 is superseded), so a WorkOS invitation is no
+  longer what admits a user. Until the secret has a version, the boot
   script logs that the tunnel stays down and starts everything else. The old names
   (`general-environments.ai`, `general-environments.com`, `genenvs.ai`,
   `standardenvironments.com`, each with `www.`, and `www.standardenvs.com`) are proxied
   placeholders that a Single Redirect rule per zone sends to `https://standardenvs.com` with a
-  301, path and query kept; `dev.general-environments.ai` goes to `dev.standardenvs.com` with
+  301, path and query kept; `dev.general-environments.ai` goes to `app.standardenvs.com` with
   a 308 so a caller's method survives. Mail records on the old zones stay, since their
   addresses are Workspace aliases.
 
@@ -1075,7 +1077,7 @@ undo what was done, newest first:
 
 ## Task QA runtime callbacks
 
-Set `GE_WORKER_TASK_QA_API_URL=https://dev.standardenvs.com` in
+Set `GE_WORKER_TASK_QA_API_URL=https://app.standardenvs.com` in
 `ge-main-control-plane-env` and `/etc/ge/control-plane.env`, then recreate only the
 worker with the active `/opt/ge/compose.yaml` and `/opt/ge/deploy.env`.
 The URL alone is insufficient: before the web catch-all, the `ge-main` tunnel must
@@ -1434,7 +1436,7 @@ Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, who
   2026-11-14: the alert triage's log search counted nine `verifier_not_scored` lines with the temp-folder cause, from 2026-11-13 01:59Z to 2026-11-14 05:31Z, and the policy reopened at 05:36:48Z the same morning, so one firing does not mean the alert is closed. These counts come from that log search, not from this repository.
 
   Reason `agent_environment_error` means the agent phase failed with an error that SE does not classify as transient (the four provider errors in `TRANSIENT_AGENT_EXCEPTIONS` in `attempt_outcome.py`), so the attempt is not retried automatically. A multi-step trial also stores it when an agent step failed with one of those transient errors and a grader step failed with a reason that has no automatic retry: `classify_step_failures` keeps the agent phase but replaces its reason, and `error="..."` names only the agent step, followed by `(N steps failed)`. The alert pages on it because `alerting.tf` excludes only five user-caused reasons (credentials, an inactive owner, environment configuration, and `task_secret_missing`), and nothing excludes this one. Read the job's `retryable=` flag on its `job failed` line for whether a retry can help, and its `error="..."` for the cause. Two causes were seen on 2026-11-15, both from the alert triage's log search and not from this repository. The first was an environment start timeout at about 01:10Z, recorded in the closed PR 1900. The second was the agent CLI hitting its provider usage limit from 19:39Z to 19:44Z, with the limit resetting at 20:00 UTC; those lines carried `retryable=True`. The usage-limit error is one of the Harbor API errors that stay `agent_environment_error` without automatic retry, as [run-outcome-classification.md](../architectures/run-outcome-classification.md) describes. This repository does not explain why the environment failed to start. The alert history shows the policy opened and closed several times on 2026-11-14 and 2026-11-15, so one firing does not mean the alert is closed.
-- **GE site down** and **GE API not ready**: uptime checks every 60 s on `https://dev.standardenvs.com/health` (the web) and `/health/api` (the web asking the API's `/health/ready` and `/health/temporal` concurrently), alerting after two minutes of failure in two or more regions. When both fail, the tunnel or web is down. When only `/health/api` fails, the API, its database, object storage or Temporal is down or hung: the probe gives up after 8 s, under the check's 10 s timeout, answers 503, and the web log names which. The Temporal probe shares the API's mTLS client and coalesces concurrent checks without retaining results; its health deadline is three seconds. Changing `public_web_host` replaces both checks, and changing one path in `uptime_paths` replaces only that path's check; either way they are `create_before_destroy`, because Monitoring refuses to delete a check an alert policy still names.
+- **GE site down** and **GE API not ready**: uptime checks every 60 s on `https://app.standardenvs.com/health` (the web) and `/health/api` (the web asking the API's `/health/ready` and `/health/temporal` concurrently), alerting after two minutes of failure in two or more regions. When both fail, the tunnel or web is down. When only `/health/api` fails, the API, its database, object storage or Temporal is down or hung: the probe gives up after 8 s, under the check's 10 s timeout, answers 503, and the web log names which. The Temporal probe shares the API's mTLS client and coalesces concurrent checks without retaining results; its health deadline is three seconds. Changing `public_web_host` replaces both checks, and changing one path in `uptime_paths` replaces only that path's check; either way they are `create_before_destroy`, because Monitoring refuses to delete a check an alert policy still names.
 - **ge-dev-pg memory above 90%** (2026-10-28): Cloud SQL's `memory/utilization` above 90% for 10 minutes. It replaced the 300-connection alert, which could not fire before memory ran out near 200 backends. See [Memory](#memory).
 - **ge-dev-pg CPU above 90%** (2026-11-14): Cloud SQL's `cpu/utilization`, as a 60-second mean, above 90% for 15 minutes. See [CPU](#cpu).
 - **ge-dev-pg sessions waiting on locks** (2026-10-28): 10 or more client sessions waiting on a lock for 10 minutes, from Cloud SQL's `backends_in_wait` metric. See [Lock pile-ups](#lock-pile-ups).

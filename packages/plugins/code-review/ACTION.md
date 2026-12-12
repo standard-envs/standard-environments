@@ -60,7 +60,7 @@ Set these under `with:` in `.github/workflows/code-review.yml`.
 | Input | Default | What it does |
 |---|---|---|
 | `se-api-key` | required | The SE key of the admin who saved the card |
-| `api-url` | `https://dev.standardenvs.com/api/ge` | The platform API the card is read from |
+| `api-url` | `https://app.standardenvs.com/api/ge` | The platform API the card is read from |
 | `plugin` | `code-review` | The plugin whose card is read |
 | `title` | `Custom Code Review` | Heading of the review and the summary comment |
 | `keep-run` | `false` | Upload the run folder as an artifact (see below) |

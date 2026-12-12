@@ -50,6 +50,8 @@ from ge_cli_core.task_layout import (
 CONFIG_NAME = "auth.json"
 #: The web bridge path; a URL ending in it maps back to the site for task links.
 BRIDGE_PATH = "/api/ge"
+#: The hosted app's bridge, which `se auth` writes when `--url` is not given.
+DEFAULT_API_URL = "https://app.standardenvs.com/api/ge"
 _TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
 #: Bytes of a file read, hashed or sent at a time.
 UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024

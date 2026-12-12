@@ -1,0 +1,126 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:06:50.647069Z"
+  kind: reread
+  status: pass
+  method: "Read the tunnel-route, draft-access, blog-proxy, sign-up gate, legacy-redirect, task-QA and uptime passages against the changed variables.tf, alerting.tf, cas_bucket.tf and the issue's cutover steps; the rest of the runbook was not re-read."
+  details: "Host moved from dev.standardenvs.com to app.standardenvs.com; the dev host leaves the tunnel and answers 302."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:06:56.944796Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1's hosting text and decision 2's cutover text against the changed variables.tf, main-vm.md and the issue's cutover steps; decisions 3-6 were not re-read."
+  details: "Decision 2 names app.standardenvs.com as the tunnel host from the 2026-12-11 cutover, with WorkOS Production and open sign-up."
+- note: "okf/architectures/alert-triage.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:06:58.373319Z"
+  kind: reread
+  status: pass
+  method: "Read the hosted-app and sign-in passages against src/config/settings.toml and the four changed test modules; the rest of the note was not re-read."
+  details: "The plugin's default platform URL is https://app.standardenvs.com/api/ge."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:06:59.757468Z"
+  kind: reread
+  status: pass
+  method: "Read the card-step and credential passage against both action.yml files and .github/workflows/open-code-review.yml; the rest of the note was not re-read."
+  details: "Both actions default api-url, and the open-code-review workflow sets CR_API_URL, to https://app.standardenvs.com/api/ge."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:01.160216Z"
+  kind: reread
+  status: pass
+  method: "Read the CAS CORS passage against variables.tf and cas_bucket.tftest.hcl; the rest of the note was not re-read."
+  details: "The public_web_host default names app.standardenvs.com, so the bucket's CORS origin and the uptime checks follow it."
+- note: "okf/architectures/platform-gateway.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:02.676532Z"
+  kind: reread
+  status: pass
+  method: "Read the hook's saved-key base sentence against infra/litellm/gcp/poc.auto.tfvars; the rest of the note was not re-read."
+  details: "api_base_url names https://app.standardenvs.com/api."
+- note: "okf/architectures/review-runners.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:04.152403Z"
+  kind: reread
+  status: pass
+  method: "Read the webhook and repoint passages against .github/workflows/open-code-review.yml; the rest of the note was not re-read."
+  details: "The workflow posts at the app.standardenvs.com bridge."
+- note: "okf/architectures/task-qa.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:05.590096Z"
+  kind: reread
+  status: pass
+  method: "Read the API URL passage against infra/beast/env.example and the changed main-vm.md; the rest of the note was not re-read."
+  details: "The Task QA API URL names https://app.standardenvs.com/api/ge."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:06.938481Z"
+  kind: reread
+  status: pass
+  method: "Read the sign-in and account passages against CONTRIBUTING.md and services/api/src/ge_api/services/identity.py; the rest of the note was not re-read."
+  details: "Local Staging sign-in is its own GE account, separate from the hosted Production account."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:08.293799Z"
+  kind: reread
+  status: pass
+  method: "Read the QA-user passage and the hosted sign-up policy against README.md and CONTRIBUTING.md; the rest of the note was not re-read."
+  details: "The QA user is a Staging user and cannot sign in to the hosted app, which is now Production with open sign-up."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:13.307679Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli/pyproject.toml, packages/ge-cli-core/pyproject.toml, cli/src/ge_cli/_push.py and main.py changed; this note was not re-read."
+  details: "The packaging decision is unchanged; only the project's Documentation URL and the auth default follow the host move."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:14.756612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the two CLI pyproject files changed; this runbook was not re-read."
+  details: "The release steps are unchanged; only the distribution metadata's Documentation URL follows the host move."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:16.465546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli/src/ge_cli/main.py changed; this note was not re-read."
+  details: "The roundtrip decision is unchanged; se auth's --url default now names the hosted bridge."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:17.814208Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf/architectures/task-qa.md changed; this note was not re-read."
+  details: "No claim here names a host; the Task QA note's URL sentence moved with the cutover."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:18.988524Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf/architectures/task-qa.md changed; this note was not re-read."
+  details: "Comparison preparation is unchanged; no claim here names a host."
+- note: "okf/architectures/security-threat-model.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:20.417645Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf/runbooks/workos-identity-lifecycle.md changed; this note was not re-read."
+  details: "The QA user's environment is part of the identity life cycle, not of a threat row."
+- note: "okf/architectures/capacity-model.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:21.584878Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf/architectures/gcp-control-plane.md changed; this note was not re-read."
+  details: "No capacity figure changes with the host value."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:07:22.893375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf/architectures/gcp-control-plane.md changed; this note was not re-read."
+  details: "No metering figure changes with the host value."

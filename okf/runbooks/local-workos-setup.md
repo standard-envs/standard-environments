@@ -57,10 +57,10 @@ that explicit IPv4 API address. Public PKCE sign-in and refresh require no admin
 ## Before setup
 
 Ask the owner for repository access, your own WorkOS invitation, and the
-existing staging application's public client ID. Use the same application as
-`dev.standardenvs.com` so hosted and local login identify the same GE
-account against the shared database. Developers' model API keys and OAuth
-tokens belong in **Settings → Credentials** after sign-in.
+existing staging application's public client ID. The hosted app runs WorkOS
+Production at `app.standardenvs.com`, so a local Staging sign-in is its own GE
+account against the shared database, not the hosted one. Developers' model API
+keys and OAuth tokens belong in **Settings → Credentials** after sign-in.
 Local OIDC users need the owner role to spend the owner's model keys. Developers
 launch with their own provider credentials; only local `dev_header` fixtures
 retain the laptop spend exemption.

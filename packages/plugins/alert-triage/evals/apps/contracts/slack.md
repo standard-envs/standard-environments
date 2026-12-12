@@ -38,7 +38,7 @@ Joined with newlines, then redacted and escaped (`& < >` only), empty lines drop
 1. `*Alert triage* · <ref>` plus ` · <verdict> at <level>` when a verdict exists.
 2. The `## Summary` section of the triage report.
 3. The outcome line: `Pull request ready for your review: #<n> <pr url>`, or `#<n> needs you: <why> <pr url>`, or `No change: <pr url or why>`, or `Needs you: <pr url or why>`.
-4. `Run: https://dev.standardenvs.com/benchmarks/analyses/<analysis_id>`.
+4. `Run: https://app.standardenvs.com/benchmarks/analyses/<analysis_id>`.
 
 ## Button press (host side)
 - Signature: `v0=` plus hex HMAC-SHA256 of `v0:<timestamp>:<raw body>` with the API's `slack_signing_secret` (`services/plugin_slack.py:38-56`, `settings.py:201`). Older than 300 s is refused (401). With no secret set the route answers 404.

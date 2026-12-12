@@ -4,7 +4,7 @@ from step_world import step_module
 
 renewal = step_module("intake.renewal")
 consent = step_module("intake.gmail.consent")
-LINK = "https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in"
+LINK = "https://app.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in"
 
 
 def test_a_refused_token_ends_with_the_sign_in_link() -> None:
