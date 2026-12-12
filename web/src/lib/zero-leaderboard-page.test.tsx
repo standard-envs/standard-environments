@@ -8,6 +8,7 @@ import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.te
 import { ZERO_WAIT_DEADLINE_MS, ZeroNoClientContext, ZeroReadStartingContext } from "./zero-connection";
 import { markContent, startNavigation } from "./page-reads";
 import { fallbacks, loads, visitFresh } from "@/test/beacons";
+import { resetVisibility, showDocument } from "@/test/visibility";
 import type { LeaderboardReason } from "./zero-fallback.test-support";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
@@ -47,7 +48,7 @@ function Probe({ input }: { input: ZeroPageInput }) {
 const out = () => JSON.parse(screen.getByTestId("out").textContent ?? "{}");
 
 beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test"); });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllEnvs(); synced.zero = undefined; });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllEnvs(); resetVisibility(); synced.zero = undefined; });
 
 it("draws a ready row on first open, in rank order, with the time it was calculated", () => {
   synced.zero = pageReplica((args) => pageRow(args));
@@ -754,6 +755,25 @@ describe("fallback reasons", () => {
     synced.zero = replica;
     render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
     expect(fallbacks()).toEqual(["leaderboards.page: not-answering"]);
+  });
+
+  it("reports a hidden tab's unconnected replica as hidden, never slow, and keeps REST until the shown tab's replica answers", () => {
+    vi.useFakeTimers();
+    showDocument("hidden");
+    const replica = pageReplica(() => undefined);
+    replica.publish(() => undefined, "unknown");
+    replica.connecting();
+    synced.zero = replica;
+    render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+    expect(out().fallback).toBe(true);
+    act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS); });
+    expect(fallbacks()).toEqual(["leaderboards.page: hidden"]);
+    showDocument("visible");
+    expect(out().fallback).toBe(true);
+    act(() => replica.reconnect());
+    act(() => replica.publish((args) => pageRow(args)));
+    expect(out().ids).toBeDefined();
+    expect(fallbacks()).toEqual(["leaderboards.page: hidden"]);
   });
 
   it.each([["a complete empty answer", "no-row", false], ["a withdrawal", "withdrawn", true]] as const)(

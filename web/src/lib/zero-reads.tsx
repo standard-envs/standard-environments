@@ -284,7 +284,7 @@ function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zer
 function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const { wait, connected, epoch } = useZeroConnectionWait(zero);
+  const { wait, connected, epoch, hidden } = useZeroConnectionWait(zero);
   const noClient = useZeroNoClientReason();
   // An event-backed fallback subscribes per connection, as a list's does, so no earlier connection's row reads as current.
   const resync = fallbackOnDisconnect ? epoch : 0;
@@ -316,13 +316,13 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
     if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(resourceKey) };
     if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: snapshot.revokedAt }, reason: "withdrawn" };
     if (!enabled || !resourceKey) return { answer: undefined };
-    if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
+    if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: hidden ? "hidden" : noClient };
     const current = snapshot?.zero === zero && snapshot.key === key;
     // An event-backed fallback reads REST while disconnected and through the new connection's re-sync, as a list's does.
     if (fallbackOnDisconnect && current && snapshot.row && (!connected || snapshot.epoch !== resync)) return { answer: undefined, reason: "not-answering" };
     // A row shown stays through a reconnect; with none yet, a replica that will answer is awaited.
     if (current && (snapshot.row || snapshot.complete)) return { answer: snapshot.row, reason: snapshot.row ? undefined : "no-row" };
-    return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
+    return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: hidden ? "hidden" : "not-answering" };
   };
   const { answer, reason } = useRestUntilZero(key, settle());
   useReportFallback(read, reason);
@@ -1024,8 +1024,11 @@ export function useZeroConnected(): boolean {
   return useZeroConnection(useContext(ZeroReadContext)).connected;
 }
 
-/** Whether a replica will answer, so REST is not the only reader; false with no sync URL, a failed start, a revoked client or one offline or unable to connect. */
+/** Whether a replica will answer, so REST is not the only reader; false with no sync URL, a failed start, a revoked client, one offline
+ *  or unable to connect, or a hidden tab's client not yet connected. */
 export function useZeroReplica(): boolean {
+  // Review finding, shown invalid: returning false in a hidden tab only lets REST answer the runs list; runs-table's first-page
+  // reset needs a REST page start, which only paging makes, and a hidden tab cannot be paged.
   return useZeroWait(useContext(ZeroReadContext));
 }
 
@@ -1321,7 +1324,7 @@ function heldRowsFor<Row>(read: { zero: Zero<Schema>; id: string; rows?: Row[]; 
 function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, fallbackOnDisconnect = false, read: readName }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const { wait, connected, epoch } = useZeroConnectionWait(zero);
+  const { wait, connected, epoch, hidden } = useZeroConnectionWait(zero);
   const noClient = useZeroNoClientReason();
   const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; held?: Row[]; complete?: boolean; revokedAt?: number }>();
   useEffect(() => {
@@ -1352,7 +1355,7 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
   const settle = (): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; reason?: FallbackReason; held?: boolean } => {
     if (!enabled || !id) return { answer: undefined };
     if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: "revoked" };
-    if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
+    if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: hidden ? "hidden" : noClient };
     const mine = read?.zero === zero && read.id === id;
     // An event-backed fallback remains current while disconnected and through the new epoch's partial re-sync.
     if (fallbackOnDisconnect && mine && read.rows && (!connected || read.epoch !== epoch)) return { answer: undefined, reason: "not-answering" };
@@ -1360,7 +1363,9 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
     if (mine && read.rows) return { answer: read.rows };
     const heldRows = heldRowsFor(read, zero, id, keepWhilePending);
     const kept = heldRows && !heldRows.length ? KEPT_EMPTY : heldRows;
-    if (!connected) return wait ? { answer: kept ?? ZERO_PENDING, held: !!kept } : { answer: undefined, reason: "not-answering" };
+    // Review finding, shown invalid: `kept` is the id before's rows (this read's own rows return above), so in a hidden tab whose client
+    // has not connected this id gets REST's answer, which `useRestHold` keeps on screen until Zero answers it once the tab is shown.
+    if (!connected) return wait ? { answer: kept ?? ZERO_PENDING, held: !!kept } : { answer: undefined, reason: hidden ? "hidden" : "not-answering" };
     if (!mine || read.epoch !== epoch || !read.complete) return { answer: kept ?? ZERO_PENDING, held: !!kept };
     if (read.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: read.revokedAt }, reason: "withdrawn" };
     // A read that always has rows once replicated takes an empty first answer as the grant still on its way.

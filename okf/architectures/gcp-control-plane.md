@@ -591,10 +591,10 @@ line tags, the page and view shapes, and every fallback reason.
   or saved usage read draws its notice beside the page without blocking the mark. The Harness library (`/harnesses`) marks by `queryView` with `keepsData: true` on whichever of the public catalog or private versions tab is active, and Harness source (`/harnesses/[name]` and `/harnesses/versions/[versionId]`) marks once catalog/version metadata, the tree (including empty trees and external-only upstream notices), and any selected file preview have settled; a 404 tree (such as `claude-code`'s original source until `STA-470`) is a failed read and emits no `page_load`.
 - `read_fallback {path, view, read, reason, user}` is sent once per page view, read and reason
   when a Zero-gated read answers from REST. Reasons are the registry's keys: `no-url`,
-  `mint-failed`, `connect-failed`, `skew`, `revoked`, `not-answering`, `no-row`, `withdrawn`,
+  `mint-failed`, `connect-failed`, `skew`, `revoked`, `not-answering`, `hidden`, `no-row`, `withdrawn`,
   `uncut` and `slow`. The provider's state gives `no-url`, `mint-failed`, `connect-failed`,
-  `skew` and `revoked`; the read primitives add `not-answering`, `no-row` and `withdrawn`, and
-  the leaderboard hook adds `uncut`. Overlay reads (REST answers beside them anyway) report nothing.
+  `skew` and `revoked`; the read primitives and the leaderboard hook add `not-answering`, `hidden` (a hidden tab
+  whose client has not connected, since 2026-12-12), `no-row` and `withdrawn`, and the leaderboard hook adds `uncut`. Overlay reads (REST answers beside them anyway) report nothing.
   A read kept across a page view reports again for the new one, because the hook runs on every render.
   `slow` is reported when a read's replica delivers nothing within `ZERO_WAIT_DEADLINE_MS` (3 s), at the moment the wait runs out and REST may answer, before REST's answer arrives; `useZeroPendingDeadline` reports it for the read primitives and the leaderboard hook (`zero-leaderboard-page.ts`) reports it for its pages.
 - Since 2026-12-01 (STA-130) Settings Profile, API keys and the Repositories list answer from the owner's own rows in Zero (`viewer.profile`, `apiKeys.own`, `repoSources.own`); a fallback names that read. The Repositories page's per-source manifest and import reads stay REST because they ask GitHub, and they are not fallbacks.

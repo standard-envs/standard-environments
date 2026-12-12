@@ -1,12 +1,17 @@
 import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS, useZeroConnection, useZeroPendingDeadline, useZeroSlow, type ZeroConnectionState } from "./zero-connection";
+import { resetVisibility, showDocument } from "@/test/visibility";
+import {
+  ZERO_PENDING, ZERO_WAIT_DEADLINE_MS, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroPendingDeadline, useZeroSlow,
+  type ZeroConnectionState,
+} from "./zero-connection";
 
 // Review finding (inline `it`, `beforeEach` and `renderHook` callbacks carry no docstring), shown invalid: each is an argument read in place,
 // as in `zero-leaderboard-page.test.tsx`; the named helper below has one (Code rule 1).
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); resetVisibility(); });
 
 /** Advance the fake clock by *ms*, letting the state its timers set settle. */
 const elapse = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
@@ -129,4 +134,39 @@ it("keeps REST for a read that mounts during a failed client's retry", () => {
   renderHook(() => { const connection = useZeroConnection(client); answers.push(connection.answering); return connection; });
   expect(answers.length).toBeGreaterThan(0);
   expect(answers.every((answering) => !answering)).toBe(true);
+});
+
+it("waits for nothing in a hidden tab whose client has not connected, and waits again once the tab is shown", () => {
+  showDocument("hidden");
+  const client = fakeClient();
+  const { result } = renderHook(() => useZeroConnectionWait(client));
+  expect(result.current).toMatchObject({ wait: false, hidden: true });
+  showDocument("visible");
+  expect(result.current).toMatchObject({ wait: true, hidden: false });
+});
+
+it("waits for nothing in a hidden tab while the provider is still starting its client", () => {
+  showDocument("hidden");
+  /** Say a client is on its way, as `ZeroReadProvider` does while it mints a token. */
+  const starting = ({ children }: { children: ReactNode }) => <ZeroReadStartingContext.Provider value>{children}</ZeroReadStartingContext.Provider>;
+  const { result } = renderHook(() => useZeroConnectionWait(undefined), { wrapper: starting });
+  expect(result.current).toMatchObject({ wait: false, hidden: true });
+});
+
+it("keeps a connected client awaited in a hidden tab, from a read's first render", () => {
+  const client = fakeClient({ name: "connected" });
+  const { result } = renderHook(() => useZeroConnectionWait(client));
+  showDocument("hidden");
+  expect(result.current).toMatchObject({ wait: true, hidden: false });
+  const waits: boolean[] = [];
+  renderHook(() => { const connection = useZeroConnectionWait(client); waits.push(connection.wait); return connection; });
+  expect(waits.length).toBeGreaterThan(0);
+  expect(waits.every(Boolean)).toBe(true);
+});
+
+it("reports a failed client in a hidden tab as not answering, since showing the tab would not make it answer", () => {
+  showDocument("hidden");
+  const client = fakeClient({ name: "connecting", reason: "AbruptClose" });
+  const { result } = renderHook(() => useZeroConnectionWait(client));
+  expect(result.current).toMatchObject({ wait: false, hidden: false });
 });

@@ -9,6 +9,7 @@
     "skew": "Zero says this tab's schema or protocol is out of date",
     "revoked": "the provider dropped the client after a revocation",
     "not-answering": "the connection is offline, refused, errored or closed",
+    "hidden": "the tab was hidden before its replica connected, and Zero opens no connection in a hidden tab, so REST answered until the tab was shown",
     "no-row": "Zero answered completely and holds no row",
     "withdrawn": "a read had shown rows and Zero then answered complete with none",
     "slow": "a read did not deliver before its per-read deadline, so REST answered (reported by lane 09a, which adds the deadline)",
