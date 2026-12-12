@@ -129,6 +129,10 @@ async def board_invented_claims(
             .join(Trial, Trial.trial_id == AnalysisAttempt.trial_id)
             .where(
                 attempt_run.root_trial_id == sa.any_(uuid_array(list(configs))),
+                # Review finding (a newer null masks an older label) shown invalid: ADR-0034
+                # H1 takes the newest explicit assessment and a null supplies no label, ruled
+                # at Stop 1 (Q1); a null row is kept so it stays the newest, and
+                # `test_analyze_invented_claims` pins that no older label is read instead.
                 AnalysisAttempt.invented_claim_schema.is_not(None),
                 Analysis.status == AnalysisStatus.READY,
                 trial_visible_to(principal),

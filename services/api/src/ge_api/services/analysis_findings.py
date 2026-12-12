@@ -114,6 +114,8 @@ _INVENTED_CLAIM_COLUMNS = (
     "invented_claim_schema",
     "invented_claim_evidence",
 )
+#: The schema versions `invented_claim_schema`, a SMALLINT, can hold.
+_STORABLE_SCHEMAS = range(1, 2**15)
 
 
 def _evidence(detail: str | None) -> list[dict[str, str]] | None:
@@ -133,16 +135,27 @@ def _evidence(detail: str | None) -> list[dict[str, str]] | None:
     return kept or None
 
 
+def _schema(cell: str | None) -> int | None:
+    """The cell's schema version when the column can store it, else none."""
+    if not cell or not cell.isdecimal():
+        return None
+    try:
+        schema = int(cell)
+    except ValueError:  # past int()'s digit limit
+        return None
+    return schema if schema in _STORABLE_SCHEMAS else None
+
+
 def _invented_claim(line: dict[str, str]) -> dict[str, Any]:
     """The line's invented-claim columns: none unless it names a schema, so an older
     report's attempt stays unknown rather than a negative label."""
-    schema = line.get("invented_claim_schema") or ""
-    if not schema.isdecimal() or int(schema) < 1:
+    schema = _schema(line.get("invented_claim_schema"))
+    if schema is None:
         return dict.fromkeys(_INVENTED_CLAIM_COLUMNS)
     assessment = _ASSESSMENTS.get(line.get("invented_claim") or "")
     return {
         "invented_claim": assessment,
-        "invented_claim_schema": int(schema),
+        "invented_claim_schema": schema,
         "invented_claim_evidence": _evidence(line.get("invented_claim_detail"))
         if assessment
         else None,

@@ -502,8 +502,11 @@ it("draws each run group's invented-claim rate from the viewer's status, its tot
   expect(chart.dataset.values).toBe("0.25");
   expect(card.getByText(/^No value here for:/)).toBeTruthy();
   const about = card.getByRole("button", { name: "About Model-judged hallucination (invented-claim) rate" });
-  expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent)
-    .toContain("1 of 4 assessed attempts on this board; 5 scored attempts without a usable assessment.");
+  const tip = document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent;
+  expect(tip).toContain("1 of 4 assessed attempts on this board; 5 scored attempts without a usable assessment.");
+  // ADR-0034 asks for the analyzed-attempts-only label; UI rule 2 bars any caveat nobody asked for.
+  expect(tip).toContain("not a rate over all agent trials");
+  expect(tip).not.toMatch(/failures/);
 });
 
 it("leaves the invented-claim card out until a report the viewer can read has assessed an attempt", async () => {

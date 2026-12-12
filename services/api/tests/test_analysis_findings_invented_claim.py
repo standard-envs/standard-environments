@@ -56,6 +56,8 @@ DETAIL_TRUE = json.dumps(
             (True, 1, CITED),
         ),
         (("False", DETAIL_TRUE, "1"), (False, 1, None)),
+        (("True", DETAIL_TRUE, "70000"), (None, None, None)),
+        (("True", DETAIL_TRUE, "9" * 5000), (None, None, None)),
     ],
     ids=[
         "true-with-evidence",
@@ -70,6 +72,8 @@ DETAIL_TRUE = json.dumps(
         "unparseable-detail",
         "evidence-keeps-only-path-and-locator-pairs",
         "false-keeps-no-evidence",
+        "schema-past-the-column",
+        "schema-past-int-digits",
     ],
 )
 def test_attempt_reads_the_invented_claim_cells(cells, expected) -> None:

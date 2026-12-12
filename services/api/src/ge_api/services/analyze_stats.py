@@ -4166,7 +4166,7 @@ async def _status(
     pending: bool,
 ) -> dict[str, Any]:
     """A checked board's ids, when it was calculated, the score flags over its covered
-    trials' tasks and `compared`, and this viewer's regrade counts."""
+    trials' tasks and `compared`, and this viewer's `_VIEWER_STATS`."""
     covered = [*stored.trial_ids, *(judge.trial_ids if judge else ())]
     task_ids = await session.scalars(
         sa.select(Trial.task_id)
