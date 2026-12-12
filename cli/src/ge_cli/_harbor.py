@@ -305,25 +305,65 @@ def rewardkit(*args: str, cwd: Path | None = None) -> int:
     return subprocess.run([exe, *args], cwd=cwd, text=True).returncode
 
 
-def _find_reward_file(trial: Path) -> Path | None:
-    """Pick *trial*'s newest reward file; in one folder reward.json beats reward.txt,
-    as it does for Harbor."""
-    verifier = trial / "verifier"
+def _pick_verifier_reward(verifier: Path) -> Path | None:
+    """Pick *verifier*'s reward file by precedence, keeping symlink refusal."""
     for name in REWARD_FILES:
         if entry_present(verifier / name):
             return verifier / name
     if verifier.is_symlink():
         return verifier / REWARD_FILES[0]
-    found = _newest_first(
-        path
-        for name in REWARD_FILES
-        for path in trial.rglob(name)
-        if not _AGENT_WRITABLE_SUBDIRS.intersection(path.relative_to(trial).parts)
-    )
-    if not found:
-        return None
-    beside = found[0].with_name(REWARD_FILES[0])
-    return beside if entry_present(beside) else found[0]
+    return None
+
+
+def _is_agent_writable_artifact(path: Path, root: Path) -> bool:
+    """Whether *path* sits inside agent/ or artifacts/, skipping step names."""
+    dirs = path.relative_to(root).parts[:-1]
+    index = 0
+    while index < len(dirs):
+        part = dirs[index]
+        if part == "steps":
+            index += 2
+            continue
+        if part in _AGENT_WRITABLE_SUBDIRS:
+            return True
+        index += 1
+    return False
+
+
+def _find_reward_file(trial: Path) -> Path | None:
+    """Pick *trial*'s reward from verifier/, steps/*/verifier/, or a bare root;
+    in one folder reward.json beats reward.txt, as it does for Harbor."""
+    direct = _pick_verifier_reward(trial / "verifier")
+    if direct is not None:
+        return direct
+    steps_dir = trial / "steps"
+    if steps_dir.is_symlink():
+        return steps_dir / REWARD_FILES[0]
+    step_candidates: list[Path] = []
+    if steps_dir.is_dir():
+        for step_dir in sorted(steps_dir.iterdir()):
+            if step_dir.is_symlink():
+                return step_dir / "verifier" / REWARD_FILES[0]
+            if not step_dir.is_dir():
+                continue
+            step_verifier = step_dir / "verifier"
+            matched = [
+                step_verifier / name
+                for name in REWARD_FILES
+                if entry_present(step_verifier / name)
+            ]
+            if matched:
+                step_candidates.extend(matched)
+            elif step_verifier.is_symlink():
+                return step_verifier / REWARD_FILES[0]
+    if step_candidates:
+        found = _newest_first(step_candidates)
+        beside = found[0].with_name(REWARD_FILES[0])
+        return beside if entry_present(beside) else found[0]
+    for name in REWARD_FILES:
+        if entry_present(trial / name):
+            return trial / name
+    return None
 
 
 def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, float]:
@@ -443,7 +483,7 @@ def resolve_trial_dir(job_dir: Path) -> Path:
         path
         for name in (*REWARD_FILES, "reward-errors.json")
         for path in base.rglob(name)
-        if not _AGENT_WRITABLE_SUBDIRS.intersection(path.relative_to(base).parts)
+        if not _is_agent_writable_artifact(path, base)
     )
     if artifacts:
         return _trial_dir_for(artifacts[0], base)

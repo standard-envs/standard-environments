@@ -387,3 +387,62 @@ def test_resolve_trial_dir_ignores_agent_and_artifacts_reward_files(
 
     assert resolve_trial_dir(job_dir) == real_trial.resolve()
     assert read_reward(job_dir) == {"reward": 0.5}
+
+
+def test_read_reward_reads_steps_named_agent_or_artifacts(tmp_path: Path) -> None:
+    """Multi-step trials with steps named agent or artifacts read verifier rewards."""
+    for step_name, reward_name, body, expected in (
+        ("agent", "reward.txt", "1\n", 1.0),
+        ("artifacts", "reward.json", '{"reward": 0.75}', 0.75),
+    ):
+        job_dir = tmp_path / f"job_{step_name}"
+        trial = job_dir / "t1"
+        trial.mkdir(parents=True)
+        (trial / "result.json").write_text(
+            json.dumps({"trial_name": "t1"}), encoding="utf-8"
+        )
+        older = trial / "steps" / "first" / "verifier" / "reward.json"
+        older.parent.mkdir(parents=True)
+        older.write_text('{"reward": 0.0}', encoding="utf-8")
+        os.utime(older, (1_700_000_100, 1_700_000_100))
+
+        newer = trial / "steps" / step_name / "verifier" / reward_name
+        newer.parent.mkdir(parents=True)
+        newer.write_text(body, encoding="utf-8")
+        os.utime(newer, (1_700_000_200, 1_700_000_200))
+
+        for forged_dir, stamp in (
+            ("agent", 1_700_000_300),
+            ("artifacts", 1_700_000_400),
+        ):
+            forged = trial / "steps" / step_name / forged_dir / "reward.txt"
+            forged.parent.mkdir(parents=True)
+            forged.write_text("0.25\n", encoding="utf-8")
+            os.utime(forged, (stamp, stamp))
+
+        assert read_reward(job_dir) == {"reward": expected}
+
+
+def test_resolve_trial_dir_accepts_step_named_agent_and_rejects_agent_dir(
+    tmp_path: Path,
+) -> None:
+    """No-result.json fallback anchors on steps/agent/verifier, never agent/verifier."""
+    job_dir = tmp_path / "job"
+    real_trial = job_dir / "t_real"
+    real_reward = real_trial / "steps" / "agent" / "verifier" / "reward.txt"
+    real_reward.parent.mkdir(parents=True)
+    real_reward.write_text("0.5\n", encoding="utf-8")
+    os.utime(real_reward, (1_700_000_100, 1_700_000_100))
+
+    fake_trial = job_dir / "t_fake"
+    for rel, stamp in (
+        ("steps/agent/artifacts/reward.txt", 1_700_000_200),
+        ("agent/verifier/reward.txt", 1_700_000_300),
+    ):
+        forged = fake_trial / rel
+        forged.parent.mkdir(parents=True)
+        forged.write_text("1\n", encoding="utf-8")
+        os.utime(forged, (stamp, stamp))
+
+    assert resolve_trial_dir(job_dir) == real_trial.resolve()
+    assert read_reward(job_dir) == {"reward": 0.5}
