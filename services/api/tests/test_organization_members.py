@@ -475,7 +475,6 @@ async def _first_sign_in(
     sessions.return_value.__aenter__.return_value = session
     sessions.return_value.__aexit__.return_value = False
     session.begin.return_value.__aexit__.return_value = False
-    session.begin_nested.return_value.__aexit__.return_value = False
     repository = DatabasePrincipalRepository(
         sessions, workos_users=MagicMock(get=AsyncMock(return_value=profile))
     )
