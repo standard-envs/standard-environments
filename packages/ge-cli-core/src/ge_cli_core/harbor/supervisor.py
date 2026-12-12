@@ -1,27 +1,5 @@
-"""Launch Harbor with role-scoped credentials carried over a one-shot pipe.
-
-The worker (``ge_core.harbor_process``, through `Platform`) and the ``se`` gate both
-launch through this module, so it imports nothing beyond the stdlib and this package.
-
-The worker must not put credentials in Harbor's ambient environment: task
-authors control ``[environment.env]`` and ``[verifier.env]`` interpolation.
-Putting values directly on ``--ae``/``--ve`` fixes that phase boundary but
-exposes the values in the process argv to every process running as the worker
-user. It also fails for large or newline-bearing Codex auth JSON near the OS
-argument-size limit. This wrapper keeps argv to owner-only file *paths*, reads
-and unlinks the short-lived channel files, then gives Harbor an in-memory
-config through an inherited pipe. Harbor's own persisted ``config.json``
-applies its sensitive environment serializer, so it records placeholders
-rather than values. The service channel alone stays on disk for the run, because
-each Docker environment reads it as Harbor builds one, and it is unlinked when
-Harbor exits.
-
-The worker OS account remains a trust boundary: another process running as
-that same account can inspect this process's memory or race to read an
-owner-only channel before unlink. Role isolation protects submitted tasks and
-containers; it is not intended to sandbox mutually hostile worker daemons
-sharing one Unix identity.
-"""
+"""Launch Harbor with role credentials over a one-shot pipe, never argv or environment,
+for the worker and ``se`` alike (why: okf/architectures/security-threat-model.md)."""
 
 from __future__ import annotations
 

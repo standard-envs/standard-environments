@@ -47,3 +47,10 @@
   status: pass
   method: "Read after the final edit: lines 185-194. Checked against supervisor._inject_channels (per_agent env and kwargs applied after the shared channel, to that entry only). Rest of the note not reread."
   details: "The per-agent channel line now names ge_cli_core.harbor.supervisor._inject_channels; it matched the code."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-804-cli-supervisor"
+  at: "2026-12-12T02:26:38.562438Z"
+  kind: reread
+  status: pass
+  method: "Read after the edit: the new controls row 'Role credentials reach Harbor over a one-shot pipe' only. Checked against supervisor.py _load_channel (read then unlink), os.pipe + pass_fds, finally unlinking the service channel after Harbor exits; _harbor.py:133-134 and local_runner.py:922-924 (0o600, O_EXCL); Harbor 0.27.0 trial config templatize_sensitive_env. Rest of the note not reread."
+  details: "The supervisor's module docstring rationale (argv exposure, pipe, trust boundary) moved into this new controls row."
