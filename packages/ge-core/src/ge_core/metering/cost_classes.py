@@ -21,7 +21,7 @@ class CostClass(StrEnum):
 
 
 #: Bumped whenever a row below changes; every imported bill line stores the version.
-COST_CLASS_VERSION = "2026-12-04.1"
+COST_CLASS_VERSION = "2026-12-12.1"
 
 #: Export labels that tie a Compute Engine line to one platform run.
 JOB_LABELS = frozenset({"batch-job-id", "ge-job-id"})
@@ -35,17 +35,19 @@ class BillLineFacts:
     sku: str
     resource_name: str | None
     has_job_label: bool
+    batch_job_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class CostClassRow:
-    """One matching rule: service plus optional SKU, resource and job-label tests."""
+    """One matching rule: service plus optional SKU, resource, job and label tests."""
 
     name: str
     service: str
     cost_class: CostClass
     sku: str | None = None
     resource: str | None = None
+    batch_job: str | None = None
     job_label: bool | None = None
 
     def matches(self, line: BillLineFacts) -> bool:
@@ -56,9 +58,14 @@ class CostClassRow:
             return False
         if self.sku is not None and not re.search(self.sku, line.sku):
             return False
-        if self.resource is not None:
-            return line.resource_name is not None and bool(
-                re.search(self.resource, line.resource_name)
+        if self.resource is not None and (
+            line.resource_name is None
+            or not re.search(self.resource, line.resource_name)
+        ):
+            return False
+        if self.batch_job is not None:
+            return line.batch_job_id is not None and bool(
+                re.search(self.batch_job, line.batch_job_id)
             )
         return True
 
@@ -76,6 +83,13 @@ COST_CLASS_ROWS: tuple[CostClassRow, ...] = (
         "Compute Engine",
         CostClass.PLATFORM,
         resource=r"(^|/)review-runner-",
+    ),
+    # Review-runner External IP lines omit `resource_name` and carry `batch-job-id`.
+    CostClassRow(
+        "review-runners",
+        "Compute Engine",
+        CostClass.PLATFORM,
+        batch_job=r"^review-runner-",
     ),
     CostClassRow("batch-vm", "Compute Engine", CostClass.RUN_COMPUTE, job_label=True),
     CostClassRow(

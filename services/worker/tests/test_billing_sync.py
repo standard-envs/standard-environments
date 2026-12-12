@@ -1,0 +1,118 @@
+"""Unit tests for billing-export window import classification."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy.dialects import postgresql
+
+from ge_core.adapters.billing_export import ExportLine
+from ge_core.metering.cost_classes import CostClass
+from ge_worker.billing_sync import import_window
+
+PG = postgresql.dialect()
+
+
+@dataclass
+class _FakeSession:
+    """In-memory mock `AsyncSession` capturing inserts during `import_window`."""
+
+    closed_months: list[str] = field(default_factory=list)
+    seen_keys: list[str] = field(default_factory=list)
+    bulk_inserts: list[tuple[str, list[dict[str, Any]]]] = field(default_factory=list)
+    added: list[Any] = field(default_factory=list)
+
+    async def scalars(self, stmt: Any) -> list[Any]:
+        """Return closed months or already-imported keys based on the queried table."""
+        sql = str(stmt.compile(dialect=PG))
+        if "compute_month_closes" in sql:
+            return list(self.closed_months)
+        return list(self.seen_keys)
+
+    async def scalar(self, _stmt: Any) -> Any:
+        """Return no prior bill-export price row."""
+        return None
+
+    async def flush(self) -> None:
+        """No-op flush for `_refresh_prices`."""
+
+    def add(self, obj: Any) -> None:
+        """Capture ORM objects added by `_refresh_prices`."""
+        self.added.append(obj)
+
+    async def execute(
+        self,
+        stmt: Any,
+        params: Any = None,
+        execution_options: Any = None,
+    ) -> None:
+        """Record bulk inserts into `compute_bill_lines`."""
+        del execution_options
+        sql = str(stmt.compile(dialect=PG))
+        if sql.startswith("INSERT INTO "):
+            table = sql.split()[2]
+            rows = list(params) if isinstance(params, list) else []
+            self.bulk_inserts.append((table, rows))
+
+
+def _export_line(
+    *,
+    resource_name: str | None,
+    batch_job_id: str | None,
+    ge_job_id: str | None = None,
+    ge_phase: str | None = None,
+) -> ExportLine:
+    """Build one External IP `ExportLine` matching GCP detailed billing export shape."""
+    return ExportLine(
+        usage_date=date(2026, 12, 11),
+        invoice_month="2026-12",
+        service="Compute Engine",
+        sku="External IP Charge on a Standard VM",
+        sku_id="C054-7F72-A02E",
+        region="us-east1",
+        resource_name=resource_name,
+        batch_job_id=batch_job_id,
+        ge_job_id=ge_job_id,
+        ge_phase=ge_phase,
+        usage_unit="hour",
+        usage_amount=Decimal("0.1"),
+        cost_micros=500,
+        credits_micros=0,
+        exported_at=datetime(2026, 12, 11, 20, 0, tzinfo=UTC),
+    )
+
+
+async def test_import_window_classes_review_runner_external_ip_as_platform() -> None:
+    """`import_window` passes `batch_job_id` so review-runner External IP lines are
+    platform cost while customer Batch External IP lines stay run compute."""
+    session = _FakeSession()
+    lines = [
+        _export_line(resource_name=None, batch_job_id="review-runner-1381"),
+        _export_line(
+            resource_name=None,
+            batch_job_id="ge-1d3c-agent",
+            ge_job_id="1d3c",
+            ge_phase="agent",
+        ),
+    ]
+
+    written = await import_window(session, lines)  # type: ignore[arg-type]
+
+    assert written == 2
+    assert len(session.bulk_inserts) == 1
+    table, rows = session.bulk_inserts[0]
+    assert table == "compute_bill_lines"
+    by_job = {row["batch_job_id"]: row for row in rows}
+    assert (
+        by_job["review-runner-1381"]["cost_class"],
+        by_job["review-runner-1381"]["cost_class_row"],
+        by_job["review-runner-1381"]["cost_class_version"],
+    ) == (CostClass.PLATFORM, "review-runners", "2026-12-12.1")
+    assert (
+        by_job["ge-1d3c-agent"]["cost_class"],
+        by_job["ge-1d3c-agent"]["cost_class_row"],
+        by_job["ge-1d3c-agent"]["cost_class_version"],
+    ) == (CostClass.RUN_COMPUTE, "batch-vm", "2026-12-12.1")

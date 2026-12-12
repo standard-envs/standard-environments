@@ -60,6 +60,7 @@ covers:
   - "services/worker/src/ge_worker/price_catalog.py"
   - "services/worker/src/ge_worker/usage_allocate.py"
   - "services/worker/src/ge_worker/usage_backfill.py"
+  - "services/worker/tests/test_billing_sync.py"
   - "services/worker/tests/test_compute_metering_batch.py"
   - "services/worker/tests/test_metering_shadow_charges.py"
   - "services/worker/tests/test_price_catalog_sync.py"
@@ -266,8 +267,11 @@ trial (`void_trial`) or of a trial a group cancel stopped (`cancelled_trial`, ad
 2026-11-03 with `PAYER_RULE_VERSION` 2026-11-03.1) is the user's own spend. Reservation
 holds, Cloud Build and review runners are platform lines. A review runner is a Batch VM named
 `review-runner-*` that serves GitHub review jobs. Since `COST_CLASS_VERSION` 2026-12-04.1 the
-`review-runners` row claims a review runner's lines before `batch-vm` does, so allocation no
-longer splits their cost over users' attempts. Lines imported before then keep their class. `failure_class` applies the same reasons to evaluation
+`review-runners` row claims a review runner's lines by resource name before `batch-vm` does,
+and since `2026-12-12.1` (STA-842) a second `review-runners` row also claims Compute Engine
+lines whose `batch_job_id` starts with `review-runner-` (such as External IP lines, which omit
+`resource_name`), so allocation no longer splits their cost over users' attempts. Lines imported
+before each rule keep their class. `failure_class` applies the same reasons to evaluation
 statistics: a system error kind or platform reason is `system` and stays out of a
 model's rates (GE Analyze's export and Compare runs), anything else is `agent`;
 `USER_PAID_REASONS` changes only the payer, so `artifact_collection_failed` stays `system`.
