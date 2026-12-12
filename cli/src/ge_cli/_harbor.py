@@ -51,6 +51,7 @@ REWARDKIT = "ge-rewardkit"
 # Harbor's precedence: reward.json first, else its one-number reward.txt.
 REWARD_FILES = ("reward.json", "reward.txt")
 REWARD_FILES_TEXT = " or ".join(REWARD_FILES)
+_AGENT_WRITABLE_SUBDIRS = frozenset({"agent", "artifacts"})
 
 
 class ToolMissing(typer.Exit):
@@ -313,7 +314,12 @@ def _find_reward_file(trial: Path) -> Path | None:
             return verifier / name
     if verifier.is_symlink():
         return verifier / REWARD_FILES[0]
-    found = _newest_first(path for name in REWARD_FILES for path in trial.rglob(name))
+    found = _newest_first(
+        path
+        for name in REWARD_FILES
+        for path in trial.rglob(name)
+        if not _AGENT_WRITABLE_SUBDIRS.intersection(path.relative_to(trial).parts)
+    )
     if not found:
         return None
     beside = found[0].with_name(REWARD_FILES[0])
@@ -394,7 +400,7 @@ _TRIAL_RESULT_KEYS = frozenset(
 )
 
 
-_NON_TRIAL_RESULT_SUBDIRS = frozenset({"agent", "artifacts", "steps", "verifier"})
+_NON_TRIAL_RESULT_SUBDIRS = _AGENT_WRITABLE_SUBDIRS | frozenset({"steps", "verifier"})
 
 
 def _iter_trial_results(base: Path) -> Iterator[tuple[Path, bool]]:
@@ -434,10 +440,10 @@ def resolve_trial_dir(job_dir: Path) -> Path:
     # Unit fixtures and interrupted Harbor versions may lack a result document.
     # In that compatibility case only, anchor to the newest verifier artifact.
     artifacts = _newest_first(
-        [
-            *(path for name in REWARD_FILES for path in base.rglob(name)),
-            *base.rglob("reward-errors.json"),
-        ]
+        path
+        for name in (*REWARD_FILES, "reward-errors.json")
+        for path in base.rglob(name)
+        if not _AGENT_WRITABLE_SUBDIRS.intersection(path.relative_to(base).parts)
     )
     if artifacts:
         return _trial_dir_for(artifacts[0], base)
