@@ -92,7 +92,8 @@ it follows) so a release can name it, and never dispatches Migrate, paused or no
 refused before its production Deployment opens, so the refusal records no failed run and
 holds no later release. Either way the workflow and GCP
 trust policy bind the run to immutable actor ID `130847618` (for a release, the actor
-who published it) and to the `workflow_dispatch` or `workflow_run` event; a release's
+who published it; for a tick, the account that last changed its cron line) and to the
+`workflow_dispatch`, `workflow_run` or `schedule` event; a release's
 Migrate runs by `workflow_run` on `main`, because a run on the `release` event would carry
 the tag's ref, which that trust policy and the environment's branch policy refuse. The job refuses
 any other actor, ref, or rerun. `infra/main-vm/require-migration-head.sh` rechecks that the commit is `main`, or one
@@ -225,8 +226,8 @@ with no instance set is a local Unix-socket URL, migrated as written
 (`test_a_host_less_url_without_an_instance_is_migrated_as_written`).
 
 The trust policy binds the immutable actor, repository, and owner IDs and the
-repository's immutable OIDC subject prefix. It also requires the dispatch or
-`workflow_run` event, the direct workflow's `workflow_ref` from `main`, and the
+repository's immutable OIDC subject prefix. It also requires the dispatch,
+`workflow_run` or `schedule` event, the direct workflow's `workflow_ref` from `main`, and the
 exact environment, so a repository rename or recycled name does not transfer
 migration authority.
 

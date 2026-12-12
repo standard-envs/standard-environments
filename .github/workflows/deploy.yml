@@ -28,13 +28,9 @@ jobs:
   pending:
     # A Migrate dispatched while paused is the owner migrating, so Deploy stays paused; a release's
     # or a tick's Migrate that decided before a later pause deploys through it, and one paused first
-    # is skipped. A Migrate this four-hourly tick started carries no owner actor: its commit already
-    # passed Migrate's built, on-main preflight, which only the owner's own push admits to Build
-    # images.
+    # is skipped. A tick's Migrate carries its owner actor through, as a release's does.
     if: >-
-      github.ref == 'refs/heads/main'
-      && (github.actor_id == '130847618'
-      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'schedule'))
+      github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.run_attempt == 1
       && (github.event.workflow_run.event == 'workflow_run'

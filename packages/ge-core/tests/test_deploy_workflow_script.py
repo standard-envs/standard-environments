@@ -700,15 +700,12 @@ def test_deploy_follows_migrates_conclusion_without_reading_its_jobs() -> None:
 
 
 def test_deploy_admits_a_migrate_the_four_hourly_tick_started() -> None:
-    """A tick carries no owner actor into Deploy; its commit already passed Migrate's
-    built, on-main preflight. A pause after the tick's Migrate decided lets its Deploy
-    finish, as a release's does: the database is already at the newer head."""
+    """A tick's Migrate carries the owner's actor into Deploy, as a release's does; a
+    pause after the tick's Migrate decided lets its Deploy finish, at the newer head."""
     condition = _workflow()["jobs"]["pending"]["if"]
     assert condition == (
         "github.ref == 'refs/heads/main'"
-        " && (github.actor_id == '130847618'"
-        " || (github.event_name == 'workflow_run'"
-        " && github.event.workflow_run.event == 'schedule'))"
+        " && github.actor_id == '130847618'"
         " && (github.event_name == 'workflow_dispatch'"
         " || (github.event.workflow_run.conclusion == 'success'"
         " && github.event.workflow_run.run_attempt == 1"

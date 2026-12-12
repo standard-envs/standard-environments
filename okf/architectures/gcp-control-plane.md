@@ -226,8 +226,8 @@ the triggers), or on an owner-only dispatch that makes the same decision. The pr
 environment has a branch policy and no required reviewers; the owner actor and
 workflow restrictions provide the authorization boundary. GitHub OIDC is restricted to the
 repository, migration workflow on `main`, the dispatch, `workflow_run` or `schedule`
-event, and migration environment, and to the immutable owner actor for every event but
-`schedule`, which has no user who asked it to ship; it may
+event, and migration environment, and to the immutable owner actor for every event, a
+tick's actor being the account that last changed its cron line; it may
 impersonate only the migrator service account. The workflow rechecks CI, refuses a commit `main` has passed with a newer migration, serializes migration
 jobs, never cancels an in-progress migration, and verifies the exact repository
 head with zero pending migrations before reporting success.

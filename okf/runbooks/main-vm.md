@@ -688,11 +688,12 @@ the last production release (ADR-0028 decision 4). A refused run migrates nothin
 Deploy never runs. A ship whose commits change neither the images nor a migration (docs,
 workflows) ends with Deploy finding nothing to release: the migrate job runs only when a
 migration is pending, and Deploy's `apply` job only when something deployable changed, so
-neither opens its Deployment. A release or a dispatch runs only for actor `130847618`,
-because the triggering actor carries through each `workflow_run`: a release published from
-another account is skipped at Migrate's `pending`. A tick has no user who asked it to ship
-and tests no actor; its commit can only be one Build images admitted, which needs the
-owner's push.
+neither opens its Deployment. A tick, a release or a dispatch runs only for actor
+`130847618`, because the triggering actor carries through each `workflow_run`: a release
+published from another account is skipped at Migrate's `pending`. A tick's actor is the
+account that last changed the `schedule:` cron line, so a tick that Migrate's `pending`
+skips with no pause set means another account changed that line, and ticks resume once
+the owner's own merge changes it again.
 
 Production ships on its own every four hours: the scheduled `Migrate database` run names
 `main`'s tip and ships what it has built since the last successful release. A tick that

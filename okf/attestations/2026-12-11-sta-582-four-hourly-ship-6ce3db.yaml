@@ -59,3 +59,31 @@
   status: pass
   method: "For STA-582's Stop 1 ruling: read the Status, Date and Context sections, decisions 7 and 8, and the first three Alternatives considered, against the orchestrator's ruling that the tick's hours and Release now's users were recommended defaults taken in run 12-10-26-mac-i (STA-780 comment 8), not the owner's own words. The rest of this ADR was not re-read."
   details: "Context, decision 8 and the scheduled-release alternative now say the four-hour tick around the clock and Release now for outages were the plan's recommended defaults taken 2026-12-11 (STA-582 / run 12-10-26-mac-i), not the owner's decision."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T04:35:02.544802Z"
+  kind: reread
+  status: pass
+  method: "For PR 3892's trust-boundary finding (2026-12-12): read ADR-0028 decisions 3 and 8, the scheduled-release alternative and the tick consequence, gcp-control-plane.md's 'After the initial cutover' paragraph, main-vm.md's release/tick actor paragraph, and approved-database-migrations.md's release-sequence and trust-policy paragraphs against infra/control-plane/dev/github_migrations.tf's attribute_condition and the pending if: of migrate-database.yml and deploy.yml. The rest of these notes was not re-read."
+  details: "A tick now needs the owner actor like every other event, in the migrator's trust policy and in Migrate's and Deploy's pending jobs; a tick's actor is the account that last changed its cron line, so another account's change stops ticks until the owner's merge changes it again."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T04:35:02.544802Z"
+  kind: reread
+  status: pass
+  method: "For PR 3892's trust-boundary finding (2026-12-12): read ADR-0028 decisions 3 and 8, the scheduled-release alternative and the tick consequence, gcp-control-plane.md's 'After the initial cutover' paragraph, main-vm.md's release/tick actor paragraph, and approved-database-migrations.md's release-sequence and trust-policy paragraphs against infra/control-plane/dev/github_migrations.tf's attribute_condition and the pending if: of migrate-database.yml and deploy.yml. The rest of these notes was not re-read."
+  details: "A tick now needs the owner actor like every other event, in the migrator's trust policy and in Migrate's and Deploy's pending jobs; a tick's actor is the account that last changed its cron line, so another account's change stops ticks until the owner's merge changes it again."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T04:35:02.544802Z"
+  kind: reread
+  status: pass
+  method: "For PR 3892's trust-boundary finding (2026-12-12): read ADR-0028 decisions 3 and 8, the scheduled-release alternative and the tick consequence, gcp-control-plane.md's 'After the initial cutover' paragraph, main-vm.md's release/tick actor paragraph, and approved-database-migrations.md's release-sequence and trust-policy paragraphs against infra/control-plane/dev/github_migrations.tf's attribute_condition and the pending if: of migrate-database.yml and deploy.yml. The rest of these notes was not re-read."
+  details: "A tick now needs the owner actor like every other event, in the migrator's trust policy and in Migrate's and Deploy's pending jobs; a tick's actor is the account that last changed its cron line, so another account's change stops ticks until the owner's merge changes it again."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent1/12-10-26-mac-i-sta-582"
+  at: "2026-12-12T04:35:02.544802Z"
+  kind: reread
+  status: pass
+  method: "For PR 3892's trust-boundary finding (2026-12-12): read ADR-0028 decisions 3 and 8, the scheduled-release alternative and the tick consequence, gcp-control-plane.md's 'After the initial cutover' paragraph, main-vm.md's release/tick actor paragraph, and approved-database-migrations.md's release-sequence and trust-policy paragraphs against infra/control-plane/dev/github_migrations.tf's attribute_condition and the pending if: of migrate-database.yml and deploy.yml. The rest of these notes was not re-read."
+  details: "A tick now needs the owner actor like every other event, in the migrator's trust policy and in Migrate's and Deploy's pending jobs; a tick's actor is the account that last changed its cron line, so another account's change stops ticks until the owner's merge changes it again."

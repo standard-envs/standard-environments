@@ -22,12 +22,12 @@ permissions:
 
 jobs:
   pending:
-    # A tick obeys the pause and tests no actor: no user asked it to ship, and its commit
-    # reaches it only through a Build images run, whose own admission needs the owner's push.
-    # A dispatch is the owner migrating even while paused; a release's Migrate obeys the pause.
+    # Every event needs the owner's actor; a tick's is whoever last changed its cron line, so a
+    # line another account changed is skipped. A tick or a release obeys the pause; a dispatch
+    # is the owner migrating even while paused.
     if: >-
       github.ref == 'refs/heads/main' && github.run_attempt == 1
-      && (github.event_name == 'schedule' || github.actor_id == '130847618')
+      && github.actor_id == '130847618'
       && (github.event_name == 'workflow_dispatch'
       || (github.event_name == 'schedule' && vars.DEPLOY_PAUSED != 'true')
       || (github.event.workflow_run.conclusion == 'success'

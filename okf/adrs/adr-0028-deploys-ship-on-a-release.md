@@ -125,11 +125,11 @@ with Release now kept for an outage.
    every job that names an environment skips, since GitHub opens one as soon as such a job
    starts, whatever its steps decide, so the tick opens no Deployment at all. A failed
    attempt, or one a pause never made, runs its job. Migrate's and Deploy's `pending` jobs
-   admit `schedule` without the actor test: a tick has no user who asked it to ship, and
-   its commit can only be one Build images admitted, which needs the owner's push. Both
-   still obey `DEPLOY_PAUSED`, and a
-   dispatch still runs through it so Deploy stays paused. The migrator's trust policy
-   admits the `schedule` event and exempts it from the actor test for the same reason.
+   and the migrator's trust policy admit `schedule` with the same owner-actor test as every
+   other event: a tick's actor is the account that last changed its cron line, so a tick
+   ships only while the owner's merge made that change, and a line another account changed
+   is skipped (PR #3892 review, 2026-12-12). Both jobs still obey `DEPLOY_PAUSED`, and a
+   dispatch still runs through it so Deploy stays paused.
    Release now, for the principal and the orchestrators during an outage, is
    `gh workflow run migrate-database.yml`; a published release still ships one chosen
    commit at once, as decisions 2 and 3 say.
@@ -159,9 +159,10 @@ with Release now kept for an outage.
 - A release needs the owner's `gh` login, as the chain admits only actor `130847618`
   and a `workflow_run` carries the triggering actor; a release published by another
   account is skipped at Migrate's `pending` job.
-- A tick has no user who asked it to ship: Migrate's and Deploy's `pending` jobs admit the
-  event without the actor test, and the migrator's trust policy exempts it; the commit it
-  ships is one Build images admitted, which needs the owner's push. The
+- A tick runs as the account that last changed the cron line, which the owner-actor test
+  in Migrate's and Deploy's `pending` jobs and the migrator's trust policy requires to be
+  the owner; a cron line changed by another account stops every tick until the owner's own
+  merge changes it again. The
   `infra/control-plane/dev` trust-policy change takes effect when a Deploy applies that
   root, so run Release now once after the merge that adds the tick: a tick that finds a
   migration pending before that fails at authentication, changes nothing, and the next

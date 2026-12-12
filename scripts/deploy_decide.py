@@ -138,6 +138,10 @@ def superseded(
     rollback) holds it back and it carries no migration that must ship with it. A tick
     that re-names a successful Terraform apply skips it, so an unchanged tip opens no
     Deployment; a failed attempt (`failed`) still runs."""
+    # No path test skips a newer tip: a root's plan moves with no file change (gcpbatch
+    # looks its boot image up by family) and DEPLOYABLE lists neither terraform root, so
+    # only the whole-root plan can tell. Main plans every newer commit already; this
+    # skip adds only the exact tip that last applied.
     if tick and commit and commit == last and not failed:
         return True
     if paused and built and built == released:

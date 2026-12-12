@@ -269,9 +269,9 @@ only when dispatched by hand. A push to `main` runs one marker job. When the own
 account made that push, Build images follows it on beast and stops. Production ships
 every four hours from the scheduled `Migrate database` run, and at once when the owner
 publishes a GitHub release of a built `main` commit (ADR-0028): Release, then Migrate
-database, then Deploy. Build images' and Migrate's `pending` jobs check `github.actor_id`
-for a push, a release or a dispatch, so another actor's push or release starts nothing;
-a tick has no user who asked it to ship and ships only a commit Build images admitted.
+database, then Deploy. Build images' and Migrate's `pending` jobs check `github.actor_id`,
+so another actor's push or release starts nothing, and a tick, whose actor is the account
+that last changed its cron line, runs only when that account is the owner.
 
 ## Database migrations
 
@@ -285,8 +285,9 @@ off one head conflict there.
 When the owner account publishes a release whose commit carries a migration, or the
 four-hourly tick names a `main` tip whose commit carries one, `migrate-database.yml`
 upgrades the development database on its own, unless the `DEPLOY_PAUSED` variable is
-`true`; a merge alone migrates nothing. Its `pending` job checks `github.actor_id` for a
-release or a dispatch, so a release published by anyone else waits for the
+`true`; a merge alone migrates nothing. Its `pending` job checks `github.actor_id` for
+every event, a tick's being the account that last changed its cron line, so a release
+published by anyone else waits for the
 owner to dispatch the workflow or run it by hand. Its `database-migration-dev`
 environment has a branch policy and no required reviewers, so no approval step
 holds the run. To migrate by hand, run

@@ -19,12 +19,12 @@ def workflow() -> dict[str, object]:
 
 
 def test_a_pause_holds_the_tick_but_not_the_owners_dispatch() -> None:
-    """A tick obeys the pause and tests no actor, as only an admitted Build reaches it;
-    a release's Migrate obeys the pause, and a dispatch runs through it (ADR-0028)."""
+    """Every event needs the owner's actor, a tick's being its cron line's last editor;
+    a tick or a release obeys the pause, and a dispatch runs through it (ADR-0028)."""
     pending = workflow()["jobs"]["pending"]
     assert pending["if"] == (
         "github.ref == 'refs/heads/main' && github.run_attempt == 1 "
-        "&& (github.event_name == 'schedule' || github.actor_id == '130847618') "
+        "&& github.actor_id == '130847618' "
         "&& (github.event_name == 'workflow_dispatch' "
         "|| (github.event_name == 'schedule' && vars.DEPLOY_PAUSED != 'true') "
         "|| (github.event.workflow_run.conclusion == 'success' "
@@ -34,17 +34,17 @@ def test_a_pause_holds_the_tick_but_not_the_owners_dispatch() -> None:
 
 
 def test_the_migrators_identity_admits_every_event_the_workflow_runs_on() -> None:
-    """The trust policy admits a `schedule` tick without the owner's actor; a dispatch
-    or a release still needs it, and every event needs this workflow on main."""
+    """The trust policy admits a `schedule` tick, and every event, a tick included,
+    needs the owner's actor and this workflow on main."""
     provider = (ROOT / "infra/control-plane/dev/github_migrations.tf").read_text()
     assert (
         "\"assertion.event_name in ['workflow_dispatch', 'workflow_run', 'schedule']\""
         in provider
     )
     assert (
-        "(assertion.actor_id == '${var.github_migration_approver_id}' "
-        "|| assertion.event_name == 'schedule')" in provider
+        "\"assertion.actor_id == '${var.github_migration_approver_id}'\",\n" in provider
     )
+    assert "assertion.event_name == 'schedule'" not in provider
     assert (
         "assertion.workflow_ref == '${var.github_repository}/.github/workflows/"
         "migrate-database.yml@refs/heads/main'" in provider
