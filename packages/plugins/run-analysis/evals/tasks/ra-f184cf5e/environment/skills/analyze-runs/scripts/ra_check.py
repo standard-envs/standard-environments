@@ -111,8 +111,11 @@ def check_invented_claim(entry: dict[str, Any], out: Path) -> list[str]:
         return ["invented_claim.assessment must be true, false, or null"]
     problems: list[str] = []
     if assessment is True:
+        # A review asked for a sentence count: the brief and ADR-0034 require claim and
+        # source_says, not one sentence, so none is added (on the failures fields too).
+        # Counting text would refuse claims the contract allows.
         problems += [
-            f"invented_claim.{name} must be one sentence"
+            f"invented_claim.{name} must be a non-empty string"
             for name in ("claim", "source_says")
             if not _text(ic.get(name))
         ]
@@ -153,7 +156,7 @@ def check_failures(entry: dict[str, Any], score: float | None, diagnosis: dict[s
         if not isinstance(tier, int) or isinstance(tier, bool) or str(tier) not in tiers:
             problems.append(f"failure {number}: tier must be one of: {', '.join(tiers)}")
         problems += [
-            f"failure {number}: {name} must be one sentence"
+            f"failure {number}: {name} must be a non-empty string"
             for name in ("item", "output_said", "source_says")
             if not _text(failure.get(name))
         ]

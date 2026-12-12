@@ -362,7 +362,8 @@ def test_a_failing_own_score_needs_a_failure_with_a_tier_and_evidence(analyzed, 
 
     message = problems_for(out, capsys, analyzed, TASK_PASSED_ONCE, bad_failure)
     assert "failure 1: tier must be one of: 1, 2, 3" in message
-    assert "failure 1: output_said must be one sentence" in message and "failure 1 needs evidence locators" in message
+    assert "failure 1: output_said must be a non-empty string" in message
+    assert "failure 1 needs evidence locators" in message
     block = block_for(analyzed, TASK_PASSED_ONCE)
     fails(block)
     block["executions"][0]["failures"] = [
@@ -475,6 +476,17 @@ def test_observation_evidence_must_identify_a_retained_file(analyzed, out, capsy
     assert code == (0 if valid else 1)
     if not valid:
         assert any("retained file" in problem["message"] for problem in printed["problems"])
+
+
+def test_a_two_sentence_claim_is_valid_and_an_empty_one_is_reported_as_empty(out):
+    """The brief requires claim and source_says, not one sentence: a two-sentence claim passes, and
+    an empty one names emptiness rather than a sentence count."""
+    cited = evidence(out, "raw/trial/agent/trajectory.json")
+    base = {"assessment": True, "source_says": "Neither claim is supported.", "evidence": cited}
+    two_sentences = {"invented_claim": base | {"claim": "Reported 42. The log shows 12."}}
+    assert ra_check.check_invented_claim(two_sentences, out) == []
+    empty = {"invented_claim": base | {"claim": "  "}}
+    assert ra_check.check_invented_claim(empty, out) == ["invented_claim.claim must be a non-empty string"]
 
 
 def test_invented_claim_validation(analyzed, out, capsys):
