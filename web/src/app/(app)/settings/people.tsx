@@ -20,7 +20,7 @@ import { roleLabel, useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 
 /** The owner's list of accounts: grant or remove Dev, and watch the deletion sync. */
-export function People() {
+export function People({ openSignUp }: { openSignUp: boolean }) {
   const { isDevelopment } = useIdentity();
   const people = usePeople();
   const setRole = useSetPersonRole();
@@ -29,7 +29,8 @@ export function People() {
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
-        Anyone can sign up. A dev sees every run and admin section, and launches only
+        {isDevelopment ? null : openSignUp ? "Anyone can sign up. " : "Access is by invitation. "}
+        A dev sees every run and admin section, and launches only
         with their own provider keys. Only you send WorkOS invitations from People,
         change roles, or spend the owner&apos;s keys.
       </p>

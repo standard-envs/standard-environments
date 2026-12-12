@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   })),
   imports: vi.fn(() => <p>dataset import controls mounted</p>),
   failedRuns: vi.fn(() => <p>failed run controls mounted</p>),
-  people: vi.fn(() => <p>people controls mounted</p>),
+  people: vi.fn((props: { openSignUp: boolean }) => <p data-open-sign-up={props.openSignUp}>people controls mounted</p>),
   profile: vi.fn(() => <p>profile controls mounted</p>),
 }));
 
@@ -198,6 +198,14 @@ describe("SettingsSurface", () => {
 
     expect(screen.getByText("People: not available for this identity.")).toBeInTheDocument();
     expect(mocks.people).not.toHaveBeenCalled();
+  });
+
+  it("passes the deployment's sign-up policy to People", () => {
+    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+    const mounted = render(<SettingsSurface section="people" openSignUp />);
+    expect(mocks.people.mock.calls[0][0]).toEqual({ openSignUp: true });
+    mounted.rerender(<SettingsSurface section="people" openSignUp={false} />);
+    expect(mocks.people.mock.lastCall?.[0]).toEqual({ openSignUp: false });
   });
 
   it("maps Settings sections to registered docs targets and focuses the real pane when revealed", /** Verify Settings follow targets and cross-section reveal focus. */ async () => {

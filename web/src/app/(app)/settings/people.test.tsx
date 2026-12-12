@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { peopleKeys } from "@/data/people-hooks";
 import { apiUrl } from "@/data/test-support";
+import { IdentityProvider } from "@/lib/identity";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { queryMarkStates, type ReadMode } from "@/test/query-mark-states";
@@ -65,14 +66,15 @@ const base = (overrides: Record<string, Route> = {}): Record<string, Route> => (
 });
 
 /** The page in a fresh query client with retries off, ready to render. */
-function open() {
+function open(openSignUp = false, verified = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return { ui: <QueryClientProvider client={client}><People /></QueryClientProvider>, client };
+  const body = <People openSignUp={openSignUp} />;
+  return { ui: <QueryClientProvider client={client}>{verified ? <IdentityProvider initialIdentity={{ userId: "owner", role: "admin", displayName: "Owner", canReview: false }}>{body}</IdentityProvider> : body}</QueryClientProvider>, client };
 }
 
 /** Renders the page in a fresh query client and returns that client. */
-function mount() {
-  const { ui, client } = open();
+function mount(openSignUp = false, verified = false) {
+  const { ui, client } = open(openSignUp, verified);
   render(ui);
   return client;
 }
@@ -96,13 +98,29 @@ describe("People", () => {
 
   it("says only the owner spends the owner's keys, not the platform's", async () => {
     serve(base());
-    mount();
+    mount(true, true);
 
     const intro = (await screen.findByText(/Anyone can sign up/)) as HTMLElement;
     expect(intro).toHaveTextContent("or spend the owner's keys.");
     expect(intro).toHaveTextContent("Only you send WorkOS invitations from People");
     expect(intro).not.toHaveTextContent(/platform/i);
     expect(screen.getByText("Invitations send a sign-up link and grant no extra role.")).toBeInTheDocument();
+  });
+
+  it("does not promise open sign-up on an invite-only deployment", () => {
+    serve(base());
+    mount(false, true);
+
+    expect(screen.getByText(/Access is by invitation/)).toBeInTheDocument();
+    expect(screen.queryByText(/Anyone can sign up/)).toBeNull();
+  });
+
+  it("does not describe local fixture sign-in as invite-only", () => {
+    serve(base());
+    mount(false);
+
+    expect(screen.queryByText(/Access is by invitation/)).toBeNull();
+    expect(screen.queryByText(/Anyone can sign up/)).toBeNull();
   });
 
   it("shows Unnamed and no email, never the account id, for an account with neither", async () => {

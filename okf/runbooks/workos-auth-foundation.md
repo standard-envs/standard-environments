@@ -518,6 +518,8 @@ WorkOS session, cookie bridge, API-key identity, or role-resolution boundary.
 The owner invites a friend by email in Settings → People. The API's owner-only `/admin/people/invitations` routes call WorkOS through `services/workos_invitations.py` with `WORKOS_API_KEY`: send, list pending, resend and revoke. The invite token and accept URL never leave that client. A WorkOS refusal reaches the owner as a 400 with WorkOS's own message (for example `Invite has been revoked.`); a timeout, a 5xx or a rejected key is a 503 that never names the key, and an unset key is a 503 saying invitations are not configured. The client's fixtures are responses recorded from the WorkOS Staging API on 2026-09-27 (`services/api/tests/fixtures/workos_invitations`).
 
 For open sign-up, a People invitation sends a sign-up link and grants no extra role.
+People says sign-up is open on the configured `https://app.standardenvs.com` origin,
+says access is by invitation on other WorkOS origins, and makes neither claim for local fixtures.
 
 The pending list follows WorkOS's `after` cursor, up to ten pages of 100, so older pending invitations are not dropped.
 

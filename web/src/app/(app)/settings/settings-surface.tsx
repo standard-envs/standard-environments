@@ -49,7 +49,7 @@ import {
 export type { SettingsSection };
 
 /** Each section's body, keyed by its id in `settings-sections.ts`. */
-const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
+const SECTION_BODY: Record<SettingsSection, (openSignUp: boolean) => React.ReactNode> = {
   profile: () => <Profile />,
   credentials: () => <CredentialsSettingsSection />,
   "api-keys": () => (
@@ -65,7 +65,7 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   "dataset-imports": () => <DatasetImports />,
   "failed-runs": () => <FailedRuns />,
   plugins: () => <Plugins />,
-  people: () => <People />,
+  people: (openSignUp) => <People openSignUp={openSignUp} />,
   "compute-usage": () => <ComputeUsage />,
   activity: () => <Activity />,
 };
@@ -76,7 +76,7 @@ function settingsDocsTarget(section: SettingsSection): string | undefined {
   return DOCS_TARGETS.some(/** Match a registered settings target key. */ (target) => target.key === key) ? key : undefined;
 }
 
-export function SettingsSurface({ section }: { section: SettingsSection }) {
+export function SettingsSurface({ section, openSignUp = false }: { section: SettingsSection; openSignUp?: boolean }) {
   const { identity, capabilities } = useIdentity();
   const current = SETTINGS_SECTIONS.find((each) => each.id === section)!;
   const allowed = sectionVisibleTo(current.audience, capabilities);
@@ -122,7 +122,7 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
         className="min-h-0 overflow-y-auto"
       >
         {allowed ? (
-          SECTION_BODY[section]()
+          SECTION_BODY[section](openSignUp)
         ) : (
           <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
             {current.label}: not available for this identity.
