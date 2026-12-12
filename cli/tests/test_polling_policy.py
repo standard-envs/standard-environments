@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from parser_install import parser_launch_guard, parser_setup  # noqa: F401
 
-from scripts import polling_policy
+from scripts import polling_parser_install, polling_policy
 from scripts.polling_guard import inventory
 from scripts.polling_guard.common import Site
 from scripts.polling_guard.javascript import ParserError
@@ -381,10 +381,15 @@ else exit 1; fi
 
 
 def _run_bun_setup(
-    tmp_path: Path, bun_version: str, installed: str, pin: str = "1.4.5\n"
+    tmp_path: Path,
+    bun_version: str,
+    installed: str,
+    pin: str = "1.4.5\n",
+    before: str | None = None,
+    receipt: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
-    """Run a copy of setup.sh under fake Node and Bun, after a valid-looking receipt;
-    its result, the install log and the receipt path."""
+    """Run a copy of setup.sh under fake Node and Bun over a tree whose dep is at
+    `before` (None: no node_modules); its result, the install log and the receipt."""
     root = Path(__file__).resolve().parents[2]
     checkout = tmp_path / "parser checkout"
     package = checkout / "scripts/polling_guard/parser"
@@ -398,9 +403,13 @@ def _run_bun_setup(
     (checkout / ".bun-version").write_bytes(pin.encode())
     (package / "package.json").write_text('{"dependencies": {"dep": "1.0.0"}}\n')
     (package / "bun.lock").write_text("{}\n")
-    receipt = package / "node_modules/.bun-install-receipt.json"
-    receipt.parent.mkdir()
-    receipt.write_text('{"schema": 1}')
+    if before is not None:
+        (package / "node_modules/dep").mkdir(parents=True)
+        (package / "node_modules/dep/package.json").write_text(
+            json.dumps({"name": "dep", "version": before})
+        )
+    if receipt:
+        (package / "node_modules/.bun-install-receipt.json").write_text('{"schema": 1}')
     fake = tmp_path / "bin"
     fake.mkdir()
     (fake / "node").write_text("#!/bin/sh\necho v24.22.1\n")
@@ -424,7 +433,7 @@ def _run_bun_setup(
         text=True,
         check=False,
     )
-    return result, install_log, receipt
+    return result, install_log, package / "node_modules/.bun-install-receipt.json"
 
 
 @pytest.mark.parametrize(
@@ -461,10 +470,36 @@ def test_setup_checks_bun_against_the_bun_version_pin(
 @pytest.mark.parametrize("installed", ["fails", "0.9.0"])
 def test_a_failed_setup_leaves_no_receipt(tmp_path: Path, installed: str) -> None:
     """A failed install, or a direct package off its exact pin, leaves no receipt."""
-    result, install_log, receipt = _run_bun_setup(tmp_path, "1.4.5", installed)
+    result, install_log, receipt = _run_bun_setup(
+        tmp_path, "1.4.5", installed, before="1.0.0", receipt=True
+    )
     assert result.returncode != 0
     assert install_log.is_file()
     assert not receipt.exists()
+
+
+@pytest.mark.parametrize(
+    ("before", "installed", "forced"),
+    [
+        (None, "1.0.0", False),
+        ("1.0.0", "1.0.0", False),
+        ("0.9.0", "1.0.0", True),
+        ("0.9.0", "0.9.0", True),
+    ],
+)
+def test_setup_forces_its_install_only_over_a_damaged_tree(
+    tmp_path: Path, before: str | None, installed: str, forced: bool
+) -> None:
+    """A fresh tree, or a whole one with no receipt, gets the plain frozen install; one
+    with a direct package off its pin gets --force and records only once repaired."""
+    result, install_log, receipt = _run_bun_setup(
+        tmp_path, "1.4.5", installed, before=before
+    )
+    assert ("--force" in install_log.read_text().splitlines()) is forced
+    repaired = installed == "1.0.0"
+    assert (result.returncode == 0, receipt.exists()) == (repaired, repaired)
+    if repaired:
+        assert polling_parser_install._complete(receipt.parents[1])
 
 
 def test_pinned_node_lookup_only_accepts_a_version(

@@ -23,9 +23,9 @@ def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _state(package: Path) -> dict[str, object]:
-    """The receipt the installed tree earns: input hashes and each required direct
-    package; raises when one is missing or off its exact pin."""
+def _packages(package: Path) -> dict[str, dict[str, str]]:
+    """Each required direct package as installed; raises when one is missing,
+    unreadable or off its exact pin."""
     manifest = json.loads((package / "package.json").read_text())
     required = manifest.get("devDependencies", {}) | manifest.get("dependencies", {})
     packages = {}
@@ -42,14 +42,31 @@ def _state(package: Path) -> dict[str, object]:
         if EXACT.fullmatch(version) and actual != {"name": wanted, "version": version}:
             raise ValueError(f"{name} is pinned to {spec} but {actual} is installed")
         packages[name] = actual
+    return packages
+
+
+def _state(package: Path) -> dict[str, object]:
+    """The receipt the installed tree earns: input hashes and each direct package."""
     config = package / "bunfig.toml"
     return {
         "schema": 1,
         "manifest": _digest(package / "package.json"),
         "lock": _digest(package / "bun.lock"),
         "config": _digest(config) if config.exists() else None,
-        "packages": packages,
+        "packages": _packages(package),
     }
+
+
+def _damaged(package: Path) -> bool:
+    """Whether node_modules exists but a direct package in it is missing, unreadable
+    or off its pin; Bun's frozen install leaves a changed file in place."""
+    if not (package / "node_modules").is_dir():
+        return False
+    try:
+        _packages(package)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return True
+    return False
 
 
 def _complete(package: Path) -> bool:
@@ -82,7 +99,9 @@ def ensure_parser_installed(package: Path) -> bool:
 
 
 if __name__ == "__main__":
-    # setup.sh's last step, so a plain `sh setup.sh` records the receipt too.
+    # setup.sh asks `--damaged` before its install and records the receipt after it.
+    if sys.argv[1] == "--damaged":
+        sys.exit(0 if _damaged(Path(sys.argv[2])) else 1)
     try:
         record(Path(sys.argv[1]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:

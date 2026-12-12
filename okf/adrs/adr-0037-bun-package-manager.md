@@ -84,3 +84,7 @@ web deploys from a Bun build, and what dependency-graph coverage GitHub gives `b
   a migrated root is unverified.
 - The alert-triage plugin reads `pnpm-lock.yaml` and npm locks, not `bun.lock`, so it does not
   see a migrated root's locked versions.
+- Bun's frozen install keeps a changed package file in place, so the parser's setup adds
+  `--force` when an installed direct package is missing or off its pin. Setup leaves a damaged
+  file under an intact manifest, and `--force` relinks a damaged copy in Bun's hardlinked cache;
+  removing `node_modules` and running `bun pm cache rm` before setup repairs both (probed 2026-12-12).

@@ -368,7 +368,7 @@ def test_two_starters_on_a_bare_tree_install_once_and_neither_reads_half_a_packa
     tmp_path: Path,
 ) -> None:
     """The second starter waits for the first install, then parses a whole package."""
-    # Review (pre-push), shown invalid: every reader test needs pnpm and its store too
+    # Review (pre-push), shown invalid: every reader test needs Bun and its cache too
     # and fails the same way, so a skip here would hide a missing toolchain.
     package = _package_copy(tmp_path)
     node = javascript._pinned_node(NODE_VERSION)

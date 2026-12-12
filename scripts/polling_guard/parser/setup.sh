@@ -33,7 +33,12 @@ if [ "$actual_bun" != "$expected_bun" ]; then
   echo "polling parser setup requires Bun $expected_bun from .bun-version on PATH (found ${actual_bun:-none})" >&2
   exit 1
 fi
+# Bun's frozen install keeps a changed package file in place, so a damaged tree is relinked.
+force=
+if python3 "$repo_dir/scripts/polling_parser_install.py" --damaged "$package_dir"; then
+  force=--force
+fi
 # The receipt goes first and returns only after the install and its pin check pass.
 rm -f node_modules/.bun-install-receipt.json
-bun install --frozen-lockfile --ignore-scripts
+bun install $force --frozen-lockfile --ignore-scripts
 exec python3 "$repo_dir/scripts/polling_parser_install.py" "$package_dir"

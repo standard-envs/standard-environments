@@ -18,7 +18,11 @@ Setup installs from the frozen `bun.lock` with lifecycle scripts disabled, under
 `bunfig.toml`'s isolated layout and 14-day release age. It then records
 `node_modules/.bun-install-receipt.json` with `python3`: hashes of `package.json`,
 `bun.lock` and `bunfig.toml`, and each direct package's installed version, refused
-off its exact pin. The gate reinstalls when the receipt no longer matches. The
+off its exact pin. The gate reinstalls when the receipt no longer matches. When
+`node_modules` exists but a direct package is missing or off its pin, setup adds
+`--force`, since Bun's frozen install keeps a changed package file in place. Neither
+check sees a damaged file under an intact manifest, or a damaged copy in Bun's cache,
+which installs hardlink; remove `node_modules`, run `bun pm cache rm`, then setup. The
 runtime does not install packages or fall back
 to another checkout. Missing dependencies, parser failures and the Astro loader's
 incompatible strict native version check fail visibly. Dynamic or unknown Astro
