@@ -380,3 +380,54 @@ async def test_private_gateway_signature_cannot_follow_a_relinked_credential():
             MagicMock(), session, services, cid, "responses", old.split("/")[-2], "hook"
         )
     assert exc.value.status_code == 403
+
+
+def test_proxy_rate_schema_preserves_complete_quotes_and_history(monkeypatch):
+    """An estimate has both rates and a timestamp, or none of them."""
+    import runpy
+
+    from alembic import op
+
+    from ge_api.db.tables import JobModelTarget
+    from ge_api.testing import API_ROOT
+
+    migration = runpy.run_path(
+        str(API_ROOT / "migrations/versions/20261212_api_proxy.py")
+    )
+    operations = MagicMock()
+    for name in (
+        "execute",
+        "alter_column",
+        "create_check_constraint",
+        "drop_constraint",
+        "add_column",
+        "drop_column",
+    ):
+        monkeypatch.setattr(op, name, getattr(operations, name))
+    monkeypatch.setattr(op, "f", str)
+    migration["upgrade"]()
+    checks = {
+        c.name: str(c.sqltext)
+        for c in JobModelTarget.__table__.constraints
+        if hasattr(c, "sqltext")
+    }
+    name = "ck_job_model_targets_price_complete"
+    assert name in checks
+    for column in ("input_usd_per_token", "output_usd_per_token", "price_observed_at"):
+        assert f"{column} IS NULL" in checks[name]
+        assert f"{column} IS NOT NULL" in checks[name]
+    operations.create_check_constraint.assert_any_call(
+        name, "job_model_targets", checks[name]
+    )
+    operations.reset_mock()
+    migration["downgrade"]()
+    statement = operations.mock_calls[0].args[0]
+    assert "RAISE EXCEPTION" in statement
+    for table in (
+        "job_model_targets",
+        "user_credentials",
+        "job_gateway_routes",
+        "plugin_run_gateway_routes",
+        "gateway_login_models",
+    ):
+        assert table in statement

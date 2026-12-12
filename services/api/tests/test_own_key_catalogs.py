@@ -236,13 +236,17 @@ async def test_old_openrouter_stored_prices_leave_model_selectable_on_both_reads
     gateway.list_models.assert_not_awaited()
 
 
-@pytest.mark.parametrize("priced", [False, True])
-async def test_account_admission_needs_no_current_price(priced: bool) -> None:
+@pytest.mark.parametrize("days", [None, 0, 10])
+async def test_account_admission_needs_no_current_price(days: int | None) -> None:
     """Price age cannot refuse a model the account still lists."""
     key = _key(LISTED, default=True)
     key.provider = CredentialProvider.OPENROUTER
-    old = datetime.now(UTC) - timedelta(days=10)
-    rate = ModelPrice(Decimal("0.000001"), Decimal("0.000002"), old) if priced else None
+    observed = datetime.now(UTC) - timedelta(days=days or 0)
+    rate = (
+        ModelPrice(Decimal("0.000001"), Decimal("0.000002"), observed)
+        if days is not None
+        else None
+    )
     listing = ModelCatalog(
         provider=key.provider,
         credential_id=key.credential_id,
@@ -265,10 +269,11 @@ async def test_account_admission_needs_no_current_price(priced: bool) -> None:
         key,
         model_id="vendor/model",
     )
-    if priced:
-        assert quote.catalog_observed_at == old
+    if days == 0:
+        assert quote.catalog_observed_at == observed
         assert quote.input_cost_per_token == 1e-6
     else:
+        assert quote.model.price is None
         assert (
             quote.input_cost_per_token is None and quote.output_cost_per_token is None
         )

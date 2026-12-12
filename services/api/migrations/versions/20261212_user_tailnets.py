@@ -25,6 +25,13 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Remove links before removing the key registry."""
+    op.execute("""
+        DO $$ BEGIN
+            IF EXISTS (SELECT FROM user_tailnets) THEN
+                RAISE EXCEPTION 'cannot downgrade while saved tailnets exist';
+            END IF;
+        END $$
+    """)
     op.drop_constraint("fk_user_credentials_user_id_tailnet_id","user_credentials",type_="foreignkey")
     op.drop_column("user_credentials","tailnet_id")
     op.drop_table("user_tailnets")

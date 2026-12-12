@@ -673,6 +673,14 @@ def picked_model(
     return PickedModel(named, cli_model, cli_model)
 
 
+def _check_external_credential(credential: UserCredential) -> None:
+    """External runners cannot receive a run-scoped proxy key."""
+    if credential.kind is CredentialKind.API_PROXY:
+        raise PluginRunRefused(
+            "External orders require a run-scoped gateway key", code="route_not_offered"
+        )
+
+
 async def _checked_picks(
     session: AsyncSession,
     principal: Principal,
@@ -696,6 +704,8 @@ async def _checked_picks(
             credential = await read_credential(
                 session, credential_id=saved.credential_id, user_id=principal.user_id
             )
+            if found.manifest.external:
+                _check_external_credential(credential)
         _check_route(
             saved.agent,
             credential,
@@ -864,6 +874,7 @@ async def external_order(
             "their SE key",
             code="not_yours",
         )
+    _check_external_credential(credential)
     # A sign-in past its expiry is rotated before its health is read, as a job's
     # preflight does (`preflight_refresh`); a revoked one is refused by the refresh.
     if (credential.provider, credential.kind) in REFRESHABLE:
@@ -901,10 +912,6 @@ async def external_order(
             gateway_env(cli.run, base_url=address, model=model),
             gateway_file_texts(cli.run, base_url=address),
             cli.run.api_key_env,
-        )
-    if credential.kind is CredentialKind.API_PROXY:
-        raise PluginRunRefused(
-            "External orders require a run-scoped gateway key", code="route_not_offered"
         )
     # Reviewed 2026-11-12 (pre-push review): a login the runner's CLI rotates is not
     # written back here. The platform refreshes first, so the runner starts on a fresh

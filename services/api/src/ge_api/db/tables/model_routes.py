@@ -104,6 +104,12 @@ class JobModelTarget(Base):
             "length(harbor_model_name) BETWEEN 1 AND 211", name="harbor_model_bounded"
         ),
         sa.CheckConstraint(
+            "(input_usd_per_token IS NULL AND output_usd_per_token IS NULL "
+            "AND price_observed_at IS NULL) OR (input_usd_per_token IS NOT NULL "
+            "AND output_usd_per_token IS NOT NULL AND price_observed_at IS NOT NULL)",
+            name="price_complete",
+        ),
+        sa.CheckConstraint(
             "input_usd_per_token >= 0 AND output_usd_per_token >= 0 "
             "AND (request_usd IS NULL OR request_usd >= 0) "
             "AND (image_usd IS NULL OR image_usd >= 0) "

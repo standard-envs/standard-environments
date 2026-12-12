@@ -637,6 +637,9 @@ class DirectOpenRouterGateway(ModelGateway):
                     efforts=model.efforts,
                 )
             )
+        # Reviewed 2026-12-12. BYOK users pay providers directly. Only known estimates
+        # count toward this comparison. Missing rates cannot block a run and finish_run
+        # preserves unknown cost separately from zero. See ADR-0040.
         estimate = Decimal(selection.attempts) * sum(
             (
                 budgeted_attempt_usd(target.price, selection.token_bound)

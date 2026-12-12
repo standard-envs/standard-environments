@@ -1090,6 +1090,25 @@ function EditCredentialForm({
   );
 }
 
+/** Explain which process receives this credential. */
+function credentialHelp(kind: CredentialKind, selected: ProviderOption): string {
+  if (kind === "admin_key") {
+    return "Stored behind a reference and used only by Check usage to read billing. It never runs a model.";
+  }
+  if (kind === "api_proxy") {
+    return "The gateway uses your proxy key. Each run gets a separate key scoped to its selected model.";
+  }
+  const names = (selected.taskSecretEnv ?? []).join(", ");
+  if (selected.delivery === "task") {
+    return `Stored behind a reference and given only to a task that declares ${names} in its environment, in that task's own run.`;
+  }
+  const usage = selected.delivery === "compute"
+    ? "Stored behind a reference and used to start a run's machines on your own account."
+    : "Stored behind a reference and injected into runs as environment variables.";
+  if (!names) return usage;
+  return `${usage} It is also given to a task that declares ${names} in its environment, in that task's own run only.`;
+}
+
 function AddCredentialForm({
   instanceId,
   options,
@@ -1384,22 +1403,7 @@ function AddCredentialForm({
       ) : null}
 
       <p className="mt-2 text-[11px] leading-relaxed text-faint">
-        {kind === "admin_key" ? (
-          "Stored behind a reference and used only by Check usage to read billing. It never runs a model. "
-        ) : kind === "api_proxy" ? (
-          "The gateway uses your proxy key. Each run gets a separate key scoped to its selected model. "
-        ) : selected?.delivery === "task" ? (
-          `Stored behind a reference and given only to a task that declares ${(selected.taskSecretEnv ?? []).join(", ")} in its environment, in that task's own run. `
-        ) : (
-          <>
-            {selected?.delivery === "compute"
-              ? "Stored behind a reference and used to start a run's machines on your own account. "
-              : "Stored behind a reference and injected into runs as environment variables. "}
-            {selected?.taskSecretEnv?.length
-              ? ` It is also given to a task that declares ${selected.taskSecretEnv.join(", ")} in its environment, in that task's own run only. `
-              : null}
-          </>
-        )}
+        {credentialHelp(kind, selected)}{" "}
         It is never shown again — not to you, not to an admin.
       </p>
 

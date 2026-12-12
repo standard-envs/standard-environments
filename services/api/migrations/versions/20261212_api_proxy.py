@@ -86,10 +86,37 @@ def upgrade() -> None:
         EXECUTE FUNCTION proxy_listing_changed()
     """)
     _rates(True, _WITH_PROXY)
+    op.create_check_constraint(
+        op.f("ck_job_model_targets_price_complete"),
+        "job_model_targets",
+        "(input_usd_per_token IS NULL AND output_usd_per_token IS NULL "
+        "AND price_observed_at IS NULL) OR (input_usd_per_token IS NOT NULL "
+        "AND output_usd_per_token IS NOT NULL AND price_observed_at IS NOT NULL)",
+    )
 
 
 def downgrade() -> None:
     """Retire proxy and unpriced routes first. Keep the PostgreSQL enum value."""
+    op.execute(f"""
+        DO $$ BEGIN
+            IF EXISTS (SELECT FROM user_credentials WHERE kind::text = 'api_proxy')
+            OR EXISTS (SELECT FROM job_gateway_routes WHERE NOT ({_BEFORE_PROXY}))
+            OR EXISTS (SELECT FROM job_model_targets WHERE price_observed_at IS NULL)
+            OR EXISTS (SELECT FROM gateway_login_models
+                       WHERE input_cost_per_token IS NULL
+                          OR output_cost_per_token IS NULL)
+            OR EXISTS (SELECT FROM plugin_run_gateway_routes
+                       WHERE input_cost_per_token IS NULL
+                          OR output_cost_per_token IS NULL)
+            THEN
+                RAISE EXCEPTION
+                    'cannot downgrade with proxy credentials or incompatible routes';
+            END IF;
+        END $$
+    """)
+    op.drop_constraint(
+        op.f("ck_job_model_targets_price_complete"), "job_model_targets", type_="check"
+    )
     _rates(False, _BEFORE_PROXY)
     op.execute("DROP TRIGGER proxy_listing_refresh ON user_credentials")
     op.execute("DROP FUNCTION proxy_listing_changed()")

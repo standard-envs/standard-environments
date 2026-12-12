@@ -56,5 +56,11 @@ for a verified harness transport still applies.
 
 Model prices describe usage. The compute ledger is independent of those
 estimates. BYOK runs can proceed with expired or absent model rates. Keep
-reported cost and token counts, and use existing catalog estimates when
-available. An absent rate is distinct from a published zero rate.
+reported cost and token counts. Display may show the last known price. Admission
+uses current quotes and leaves expired rates out of the estimate. Direct
+OpenRouter compares the known subtotal to the ceiling even when other targets
+have no quote. An absent rate is distinct from a published zero rate.
+
+Downgrading requires retiring saved tailnets, proxy credentials and routes
+the previous schema cannot represent. The migrations stop before discarding
+those records or replacing unknown prices with invented amounts.
