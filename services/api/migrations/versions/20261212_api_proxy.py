@@ -97,6 +97,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Retire proxy and unpriced routes first. Keep the PostgreSQL enum value."""
+    # bounded: read-only EXISTS probes stop at the first incompatible row.
     op.execute(f"""
         DO $$ BEGIN
             IF EXISTS (SELECT FROM user_credentials WHERE kind::text = 'api_proxy')

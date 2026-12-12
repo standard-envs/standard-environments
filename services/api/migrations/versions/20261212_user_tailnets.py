@@ -25,6 +25,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Remove links before removing the key registry."""
+    # bounded: read-only EXISTS probes stop at the first incompatible row.
     op.execute("""
         DO $$ BEGIN
             IF EXISTS (SELECT FROM user_tailnets) THEN
