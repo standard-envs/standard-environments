@@ -601,6 +601,12 @@ uses = 1
 reason = "the ge CLI on a task author's machine: one quality check's Harbor jobs folder, in the caller's TMPDIR, removed when the check returns"
 
 [[outside]]
+path = "packages/ge-cli-core/src/ge_cli_core/harbor/supervisor.py"
+names = ["tempfile"]
+uses = 1
+reason = "the Harbor supervisor on the execution host and, for `se`, the task author's machine: one 0700 folder for the config pipe link, removed in main's finally"
+
+[[outside]]
 path = "packages/plugins/code-review/src/review_core/launcher/run.py"
 names = ["/tmp"]
 uses = 3
