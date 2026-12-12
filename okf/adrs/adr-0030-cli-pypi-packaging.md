@@ -235,8 +235,10 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   floor on 2026-12-17.
 - **Public package links (STA-855).** Both distributions point Documentation at
   `https://standardenvs.com/docs/cli`, served as a static landing page without a sign-in,
-  and Support at the public contact page. The repository and issue tracker URLs are
-  omitted while the repository is private. D4 removes internal references from the
+  and Support at the public contact page. The guide gives prerequisites before the
+  first verified PyPI release. The release runbook describes when to add versioned
+  install commands. The repository and issue tracker URLs are omitted while the
+  repository is private. D4 removes internal references from the
   published distributions before the first release. STA-855 cleans up the package
   manifests, and STA-854 tracks the source and README scrub.
 - **Trusted Publishing (STA-790).** A `cli-v<version>` tag must match both

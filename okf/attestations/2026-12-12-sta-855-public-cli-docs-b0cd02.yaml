@@ -33,3 +33,17 @@
   status: pass
   method: "Read the hand-written index decision against the Public pages list and the built CLI page test. Before the index edit, that test failed on the missing reference."
   details: "Adds one public index entry linking to the CLI reference."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-855-public-cli-docs"
+  at: "2026-12-12T23:30:38.971886Z"
+  kind: reread
+  status: pass
+  method: "Read the public links decision against the revised landing Install section, both package manifests and the authorized public release step. The remaining decisions were outside this reread."
+  details: "The public guide covers prerequisites until there is an official verified PyPI release."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-855-public-cli-docs"
+  at: "2026-12-12T23:30:41.131256Z"
+  kind: reread
+  status: pass
+  method: "Read the new post-publish step against the existing approved publishing workflow, its PyPI smoke command and the rendered guide regression test. Other steps were outside this reread."
+  details: "Publish version-pinned installation instructions after the approved PyPI release passes its smoke check."

@@ -6,7 +6,7 @@ import Base from "../../layouts/Base.astro";
 import "../../styles/blog.css";
 ---
 
-<Base title={`CLI reference · ${SITE_NAME}`} description="Install and use the Standard Environments CLI to author tasks, run evaluations and follow gateway calls.">
+<Base title={`CLI reference · ${SITE_NAME}`} description="Find Standard Environments CLI prerequisites and commands for authoring tasks, running evaluations and following gateway calls.">
   <Header showSignIn={false} />
   <main id="main" class="post">
     <div class="postHead">
@@ -15,12 +15,9 @@ import "../../styles/blog.css";
     </div>
     <div class="prose">
       <h2>Install</h2>
-      <p>After <code>ge-cli</code> and <code>ge-cli-core</code> are published to PyPI, install <code>ge-cli</code> with Python 3.12 or newer. The package provides the <code>se</code> command and the <code>ge</code> alias.</p>
-      <div class="codeBlock"><pre><code>uv tool install ge-cli</code></pre></div>
-      <p>To install in an active Python virtual environment, use <code>pip install ge-cli</code>.</p>
-      <p>For local Docker runs, install and start Docker and put <a href="https://harborframework.com/docs">Harbor</a> on your PATH. <code>se task init</code> also needs Harbor in the same Python environment as <code>se</code>. The CLI supports Harbor 0.28.0.</p>
-      <div class="codeBlock"><pre><code>uv tool install --with-executables-from harbor==0.28.0 ge-cli</code></pre></div>
-      <p>With a pip installation, use <code>pip install harbor==0.28.0</code> in the same virtual environment. Account and gateway commands work without Harbor or Docker.</p>
+      <p>The first PyPI release is pending. Version-pinned install commands will be published here after the official release is verified on PyPI.</p>
+      <p>The CLI requires Python 3.12 or newer and provides the <code>se</code> command and the <code>ge</code> alias.</p>
+      <p>For local Docker runs, install and start Docker and put <a href="https://harborframework.com/docs">Harbor</a> 0.28.0 on your PATH. <code>se task init</code> also needs Harbor in the same Python environment as <code>se</code>. Account and gateway commands work without Harbor or Docker.</p>
 
       <h2>Authenticate</h2>
       <p>Create a key in your Standard Environments account under <strong>Settings → API keys</strong>. Replace <code>&lt;your-platform-host&gt;</code> with your platform hostname, then paste the <code>ge-sk-</code> key at the prompt.</p>

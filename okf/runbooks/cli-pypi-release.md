@@ -93,6 +93,12 @@ Both distributions link to the signed-out CLI reference at
    uv tool run --isolated --from ge-cli==0.1.0 se --help
    ```
 
+4. After both distributions from the approved release are on PyPI and the smoke
+   command succeeds, update the public CLI reference in `landing/src/pages/docs/cli.astro`.
+   Replace the pending-release text with `uv tool install ge-cli==<version>` and
+   `pip install ge-cli==<version>` using the verified release version. Update the
+   landing build test to expect the versioned instructions.
+
 Use the repository checkout instructions in the CLI guide until the first
 release is available on PyPI.
 
