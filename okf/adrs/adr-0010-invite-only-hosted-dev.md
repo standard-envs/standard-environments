@@ -49,7 +49,7 @@ depends_on:
 
 ## Status
 
-Accepted. Decision 4 is superseded by [ADR-0011](adr-0011-main-vm-hosting.md) (2026-09-28). Decision 3 is reversed for the site (principal, 2026-09-30): sign-in is required for every page. Decisions 1 and 2 stand.
+Accepted. Decision 4 is superseded by [ADR-0011](adr-0011-main-vm-hosting.md) (2026-09-28). Decision 3 is reversed for the site (principal, 2026-09-30): sign-in is required for every page. Decision 1 is superseded by [ADR-0036](adr-0036-open-self-signup.md); decision 2 stands.
 
 ## Date
 

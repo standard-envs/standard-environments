@@ -289,9 +289,9 @@ specification's requirements and acceptance tests. The per-run-group replacement
 preview/receipt system stays a future design, not a prerequisite for this initial UX.
 No vendor provisioning or application implementation has been performed for these flows.
 
-## Implemented: invite-only sign-in, required for every page (2026-09-25, 2026-09-30)
+## Sign-in required for every app page (2026-09-25, 2026-09-30)
 
-Every page asks a signed-out visitor to sign in; the visitor browsing of benchmarks that shipped on 2026-09-25 was removed on 2026-09-30. The page goes to `/auth/sign-in?returnTo=<path>`: a plain page saying access is by invitation, whose Continue button starts the WorkOS hosted form (email code, Google or GitHub) through `/auth/start` and returns to that path. Below the invitation line it says that signing in agrees to the Terms, with the Terms linked to the landing site's terms page (`TERMS_URL`, built from `LANDING_ORIGIN` in `web/src/lib/site.ts`). Only invited emails can register. The owner then grants Dev in Settings → People ([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)).
+Every app page asks a signed-out visitor to sign in. `/auth/sign-in?returnTo=<path>` offers Continue, and also offers Create account when `GE_WEB_OPEN_SIGN_UP=true`, each a plain link through `/auth/start` to the WorkOS hosted form, with a safe return path. When `GE_WEB_OPEN_SIGN_UP` is unset or `false`, sign-in keeps its invite-only copy and `/auth/start?screen=sign-up` falls back to sign-in. It says signing in agrees to the Terms and links the landing site's terms page (`TERMS_URL` in `web/src/lib/site.ts`). Production open sign-up is planned for the cutover in [ADR-0036](../adrs/adr-0036-open-self-signup.md); staging remains invite-only. The owner grants Dev in Settings → People.
 
 ## Skill2Env owner flow (removed 2026-11-21)
 

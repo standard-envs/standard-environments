@@ -122,7 +122,8 @@ supersedes: []
 
 ## Scope and current evidence
 
-GE's hosted development app uses invite-only WorkOS sign-in. The existing
+GE's hosted development app uses invite-only WorkOS sign-in until the Production
+cutover in [ADR-0036](../adrs/adr-0036-open-self-signup.md). The existing
 application is in WorkOS staging. On 2026-10-01 its dashboard was updated to
 allow localhost callback and sign-out URLs on ports 3000 and 3028, preserving
 the hosted defaults and initiate-login URL. New-developer local
@@ -211,6 +212,7 @@ automatically. Deployed configuration belongs in the deployment secret store:
 |---|---|
 | `GE_IDENTITY__BACKEND=oidc` | Server auth selection; also set at build time |
 | `GE_WEB_ORIGIN` | Required outside `local`; exact public web origin; HTTPS except loopback development |
+| `GE_WEB_OPEN_SIGN_UP` | Optional boolean (`true` enables Create account on `/auth/sign-in`, `/auth/start?screen=sign-up`, and open-signup copy in People; unset or anything else defaults to `false`, keeping invite-only behavior while WorkOS `allowSignUp` enforces account creation) |
 | `GE_API_INTERNAL_URL` | Required outside `local`; fixed reachable API origin; HTTPS except loopback development |
 | `WORKOS_CLIENT_ID` | Same application as the backend's client ID |
 | `WORKOS_API_KEY` | Empty for local public PKCE; an administrative server key is owner-only |
@@ -247,8 +249,14 @@ does not copy names or email directly from the WorkOS session; the API owns reco
 and preserves saved names (see Profiles and names below). Every app page needs a session
 (since 2026-09-30; visitors
 no longer browse benchmarks): a missing session redirects to GE's sign-in page
-(`/auth/sign-in`), which says access is by invitation and continues to `/auth/start`,
-the route handler that starts PKCE. When an admin destructive route returns `403`
+(`/auth/sign-in`), which offers Continue through `/auth/start`, the route handler
+that starts PKCE. When `GE_WEB_OPEN_SIGN_UP=true`, `/auth/sign-in` also offers
+Create account and `/auth/start?screen=sign-up` requests WorkOS's sign-up screen;
+otherwise sign-in keeps invite-only copy and `/auth/start?screen=sign-up` falls
+back to sign-in. Because `GE_WEB_OPEN_SIGN_UP` defaults to `false`, this change
+can merge ahead of Production cutover and activates when `ge-main-web-env` sets
+`GE_WEB_OPEN_SIGN_UP=true` alongside WorkOS Production `allowSignUp: true`
+(ADR-0036). When an admin destructive route returns `403`
 `reauthentication_required` (STA-100), the web client sends the browser to
 `/auth/sign-in?returnTo=...&reauth=1`, which forwards `reauth=1` to `/auth/start` so
 `getSignInUrl` sets OIDC `maxAge: 0` (`max_age=0`) and WorkOS forces a fresh sign-in.
@@ -511,6 +519,11 @@ WorkOS session, cookie bridge, API-key identity, or role-resolution boundary.
 ## Invitations from People (2026-09-27)
 
 The owner invites a friend by email in Settings → People. The API's owner-only `/admin/people/invitations` routes call WorkOS through `services/workos_invitations.py` with `WORKOS_API_KEY`: send, list pending, resend and revoke. The invite token and accept URL never leave that client. A WorkOS refusal reaches the owner as a 400 with WorkOS's own message (for example `Invite has been revoked.`); a timeout, a 5xx or a rejected key is a 503 that never names the key, and an unset key is a 503 saying invitations are not configured. The client's fixtures are responses recorded from the WorkOS Staging API on 2026-09-27 (`services/api/tests/fixtures/workos_invitations`).
+
+For open sign-up, a People invitation sends a sign-up link and grants no extra role.
+People says sign-up is open when `GE_WEB_OPEN_SIGN_UP=true`, says access is by
+invitation when unset or `false` on WorkOS deployments, and makes neither claim
+for local fixtures.
 
 The pending list follows WorkOS's `after` cursor, up to ten pages of 100, so older pending invitations are not dropped.
 
