@@ -5407,7 +5407,12 @@ across its run groups. Each authorized editor gets a private presentation and ca
 choice with notes; this launches no work and changes no machine grade. Prepared review
 documents live where "Where run files live" says. The review contract and its scope
 (every shared run group on the benchmark, in rounds) are in
-[repository human review](repository-human-review.md).
+[repository human review](repository-human-review.md). The `run_group_tasks` rows that
+keep a review (`review_snapshot IS NOT NULL`) have their own partial index on `task_id`,
+`ix_run_group_tasks_reviewed`. Four statements filter on that predicate: the reconcile's repair
+sweep, a round's other-submitter read (`_other_submitters` in `ge_worker/human_reviews.py`),
+the review inventory (`_inventory_rows` in `services/human_review_access.py`), and a task
+deletion that re-arms the versions left (`services/task_deletion.py`).
 
 
 ## AGY mailbox notification blocker (2026-11-05)

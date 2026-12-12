@@ -245,7 +245,7 @@ never started. A lane with no report falls back to launch-to-terminal time, mark
 open. Some terminal paths skip the ack: a launch that runs out of attempts in
 `store.nack`, `fail_pending`, `fail_unstarted_launch`. For those, `remote-lane-reconcile`'s
 folded `usage_close` step (`close_usage_attempts`) runs `close_terminal_attempts` at the reconcile interval (300 s default), closing every
-open attempt of a finished job at the job's `finished_at` (a no-op when `GE_WORKER_USAGE_CLOSE_ENABLED` is false, and one read with no commit when idle). A report still unreadable there falls back as above,
+open attempt of a finished job at the job's `finished_at` (a no-op when `GE_WORKER_USAGE_CLOSE_ENABLED` is false, and one read with no commit when idle). That read takes the job attempts from `ix_compute_usage_attempts_kind_attempt` (`subject_kind, attempt_id` including `subject_id`) in an index-only scan. It visits the attempts table only for pages that vacuum has not yet marked all-visible. On 2026-12-12 all 1,967 of production's pages were, since the books only take inserts. The index is not partial, because the app sends the kind as a bound parameter and a generic plan cannot use an index limited to `subject_kind = 'job'`. It still reads every `compute_usage_closes` row to find the attempts without one. A report still unreadable there falls back as above,
 marked `report_unavailable` too. The close runs only where `GE_WORKER_USAGE_CLOSE_ENABLED` is true
 (`settings.usage_close_enabled`, default false; `service.py`), which the main VM's worker sets.
 
