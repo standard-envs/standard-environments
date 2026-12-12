@@ -1574,7 +1574,8 @@ pairing's parts (`useZeroBoardParts`) and assembles them (`assembleBoard` in
 status's `regrades`, `judging` and `invented_claims` (`viewerStats`). A REST board gets the same
 three from the status too, since its own read follows only `computed_at`. A report published,
 projected or deleted moves no part, so the page also reads the status again on the source's
-`benchmark_analyses:` subject. A part the server rewrites redraws the open page. Any rewritten part,
+`benchmark_analyses:` subject, which a projection or deletion sends to every board counting a run
+the report assessed, a dataset board counting another owner's run by task included. A part the server rewrites redraws the open page. Any rewritten part,
 and the mark appearing or clearing (not its time), also makes the page read the status again (a refresh can rewrite only the task list),
 because only the status carries the calculation time, the flags, the regrades and the
 judge pairing's id, and Export keys its trial read by that time; a dataset board has no

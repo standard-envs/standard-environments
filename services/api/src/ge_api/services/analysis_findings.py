@@ -150,6 +150,9 @@ def _invented_claim(line: dict[str, str]) -> dict[str, Any]:
     """The line's invented-claim columns: none unless it names a schema, so an older
     report's attempt stays unknown rather than a negative label."""
     schema = _schema(line.get("invented_claim_schema"))
+    # Review finding (writer emits no invented_claim columns) shown invalid: the
+    # columns come from run-analysis 0.24.0's ra_report.py (PR 3894), which ships
+    # after this reader, so until then each attempt stays unknown, as designed.
     if schema is None:
         return dict.fromkeys(_INVENTED_CLAIM_COLUMNS)
     assessment = _ASSESSMENTS.get(line.get("invented_claim") or "")
