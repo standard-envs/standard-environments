@@ -1,0 +1,20 @@
+- note: "okf/adrs/adr-0027-harness-catalog-through-zero.md"
+  by: "claude/sta-463-overlap-source-preview"
+  at: "2026-12-12T05:29:55.894736Z"
+  kind: reread
+  status: pass
+  method: "Read lines 91-153 (decision 4 with its 2026-12-12 STA-463 amendment, Alternatives, Consequences) after the rebase onto 2ecbb7859 and after editing the last consequence, against web/src/app/(app)/harnesses/source.tsx lines 55-170 (eligibility, the view=default read, the one-time adoption, tree and file offers, admission waits, page_load readiness), the tree route in routers/harnesses.py, default_view and _unavailable in services/harness_catalog.py, web/src/data/harness-default-views.json and both its tests, and the swap, healthy_within and publication order in infra/main-vm/ge-release.sh lines 174-204. Decision 1's container selection and deadline details were not re-verified against the script."
+  details: "Decision 4 amended for the early default read (STA-463); two alternatives added; two consequences added, the last for the window where stored rows lag the release's installed code."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-463-overlap-source-preview"
+  at: "2026-12-12T05:29:58.057622Z"
+  kind: reread
+  status: pass
+  method: "Read the first body paragraph (default view, the STA-463 early default read, page_load) after the rebase onto 2ecbb7859 against web/src/app/(app)/harnesses/source.tsx lines 55-170, the tree route in routers/harnesses.py, default_view in services/harness_catalog.py and web/src/data/harness-default-views.json; searched the catalog-writer paragraph for ge-release, publish and harness_catalog and found nothing it contradicts. The rest of the note (GitHub trees, installed sources, versions, imports, CLI) was not re-read."
+  details: "The opening paragraph now describes the early view=default tree and file read and its one-time adoption; covers gains harness-default-views.json and test_harness_default_view.py."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-463-overlap-source-preview"
+  at: "2026-12-12T05:30:00.237272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/harnesses.json changed (one sentence added to harnesses-source-default-p). Searched the note for harness, source page and view=default: its harness mentions are the guide list order, init, Run setup options and se commands, none about the source page's default view. The rest of the note was not read."
