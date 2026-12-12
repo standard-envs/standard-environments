@@ -145,6 +145,8 @@ export function useZeroConnectionWait(zero: ConnectionSource | undefined): { con
   const documentHidden = useDocumentHidden();
   const would = zero ? connection.answering : starting;
   // Zero 1.12 starts no connection while the document is hidden; a client already connected keeps its replica there (`HIDDEN_TAB_DISCONNECT_MS`).
+  // Review finding, shown invalid: `connection.connected` is false until a new mount's subscription lands, so reading it here
+  // sends a connected hidden tab's new read to REST; the live state keeps it on Zero, as the first-render test pins.
   const hidden = would && documentHidden && zero?.connection.state.current.name !== "connected";
   return { ...connection, hidden, wait: would && !hidden };
 }
