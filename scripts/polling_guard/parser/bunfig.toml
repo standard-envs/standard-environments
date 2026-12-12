@@ -3,4 +3,6 @@ linker = "isolated"
 minimumReleaseAge = 1209600
 # STA-260: cross-spawn 7.1.2 fixes GHSA-ghv9-86vm-4v8m (critical), GHSA-m6qr-m48x-3xhh,
 # GHSA-w3gc-668g-rf8f and 7.1.0 %~dp0 bug; Dave approved <14d exception 2026-12-02.
+# Review (pre-push), shown invalid: Bun 1.4.5 exempts exactly `name@version` here; on 2026-12-12,
+# with 7.1.2 13 days old, `^7.0.6` resolved 7.1.2 under this file and 7.0.6 without the entry.
 minimumReleaseAgeExcludes = ["cross-spawn@7.1.2"]

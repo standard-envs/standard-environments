@@ -138,6 +138,8 @@ def _check_python(root: Path, errors: list[str]) -> None:
 
 
 def _check_node(root: Path, errors: list[str]) -> None:
+    """Check web's pnpm cooldown, each package's exact packageManager or, beside a
+    tracked bun.lock, the exact `.bun-version` release, and its direct pins."""
     workspace = root / "web" / "pnpm-workspace.yaml"
     match = re.search(r"(?m)^minimumReleaseAge:\s*(\d+)\s*$", workspace.read_text())
     if match is None or int(match.group(1)) != PNPM_COOLDOWN_MINUTES:
