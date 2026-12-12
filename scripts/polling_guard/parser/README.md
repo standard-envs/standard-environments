@@ -14,6 +14,9 @@ repository's `.nvmrc` Node on `PATH` or installed through mise, then run:
 sh scripts/polling_guard/parser/setup.sh
 ```
 
+With both installed through mise but not on `PATH`, run it as
+`mise exec "node@$(cat .nvmrc)" "bun@$(cat .bun-version)" -- sh scripts/polling_guard/parser/setup.sh`.
+
 Setup installs from the frozen `bun.lock` with lifecycle scripts disabled, under
 `bunfig.toml`'s isolated layout and 14-day release age. It then records
 `node_modules/.bun-install-receipt.json` with `python3`: hashes of `package.json`,
