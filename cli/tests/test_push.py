@@ -160,6 +160,7 @@ def test_auth_defaults_the_url_to_the_hosted_api_bridge(tmp_path, monkeypatch):
     result = runner.invoke(app, ["auth", "--key-stdin"], input=KEY)
     assert result.exit_code == 0, result.output
     assert seen[0].url == "https://app.standardenvs.com/api/ge/identity/current"
+    assert "at https://app.standardenvs.com/api/ge;" in result.output
     assert json.loads(_push.config_path().read_text()) == {
         "url": "https://app.standardenvs.com/api/ge",
         "key": KEY,

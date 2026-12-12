@@ -25,7 +25,7 @@ without importing Harbor; the monorepo-only `se registry` commands use Harbor.
 | `se grade [tests] [--workspace <dir>] [--output <file>]` | Score a workspace; also what a generated `test.sh` calls in-container | `ge-rewardkit` |
 | `se criteria list` | Every criterion a rubric can call, built-in and ge-criteria | — |
 | `se doctor` | Report which external tools are installed | — |
-| `se auth --url <site>/api/ge` | Store an API key (`ge-sk-...`, from Settings > API keys), mode 0600 | — |
+| `se auth [--url <site>/api/ge]` | Store an API key (`ge-sk-...`, from Settings > API keys), mode 0600; `--url` defaults to the hosted app | — |
 | `se trace live` | Follow your gateway calls as each one is recorded | — |
 | `se trace ls` | List your recorded gateway calls | — |
 | `se trace sessions` | List your calls grouped by key and session | — |

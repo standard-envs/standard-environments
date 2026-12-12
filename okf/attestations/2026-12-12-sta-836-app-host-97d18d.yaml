@@ -124,3 +124,10 @@
   status: unknown
   method: "Dependency-only: okf/architectures/gcp-control-plane.md changed; this note was not re-read."
   details: "No metering figure changes with the host value."
+- note: "okf/architectures/docs-authoring.md"
+  by: "pi/agent10-sta-836"
+  at: "2026-12-12T02:19:28.181191Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI, API keys and MCP catalogue passages against the changed docs_seed blocks and test; the rest of the note was not re-read."
+  details: "The guides run se auth with no --url and the API keys example quotes the platform the CLI now reports."

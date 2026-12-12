@@ -345,7 +345,9 @@ re-mints every client.
   empty `<main>`, except on a `?listing=` results page. The API rewrites that key after each public listing change.
   A missing, empty or malformed value serves the page as built ("Benchmarks catalog" in `landing/README.md`). Reviewer pages and
   saves, the author's review panel and every comment section reach
-  `APP_ORIGIN/api/blog/*`, which is `app.standardenvs.com` through this tunnel. That web
+  `APP_ORIGIN/api/blog/*`, which is `app.standardenvs.com` through this tunnel once the
+  landing Worker's `APP_ORIGIN` moves there, in the cutover's last merge because a
+  `landing/` merge deploys at once. That web
   route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,
   `/blog/reviews*` and `/blog/comments*` routes, with the caller's token; a new comment needs the
   Worker's own short-lived signature. A built note may use `notes`, `drafts` or `topics` as

@@ -88,7 +88,7 @@ through a saved key with an optional model and reasoning level, `env` prints a
 placeholder instead of the key unless `--reveal-key` is given, `exec` sets the key in
 the child's environment only, and `trial` follows a hosted trial's steps and exits 1
 unless it completes. The command table lists all three.
-The API keys guide's CLI example prints the signed-in user ID. The Credentials
+The API keys guide's CLI example prints the signed-in user ID, and since the 2026-12-11 host move it runs `se auth` with no `--url` and quotes the platform the CLI reports, as the CLI guide's example and the catalogue guide's admin sign-in do. The Credentials
 guide says each role can list its own keys while contributors and admins can
 create them. The Harnesses guide says init updates a supported manifest or
 creates `se.toml`, while pull requires a new destination that can be validated

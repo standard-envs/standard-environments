@@ -601,7 +601,10 @@ def auth(
     url: str = typer.Option(
         _push.DEFAULT_API_URL,
         "--url",
-        help="Platform API base, e.g. https://<site>/api/ge (the site's API bridge).",
+        help=(
+            "Platform API base, e.g. https://<site>/api/ge (the site's API bridge); "
+            "defaults to the hosted app's bridge."
+        ),
     ),
     key_stdin: bool = typer.Option(
         False, "--key-stdin", help="Read the API key from stdin instead of a prompt."
@@ -622,7 +625,7 @@ def auth(
     except (_push.PushRefused, httpx.HTTPError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
-    typer.echo(f"Signed in as {user}; saved to {path}")
+    typer.echo(f"Signed in as {user} at {login.url}; saved to {path}")
 
 
 @app.command("push")
