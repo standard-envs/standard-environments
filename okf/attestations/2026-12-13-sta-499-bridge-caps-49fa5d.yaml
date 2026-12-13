@@ -59,3 +59,17 @@
   status: pass
   method: "Re-read the reader sentence against bundle_stream.ARCHIVE_READERS. The rest of the note was not re-read."
   details: "The context line names ARCHIVE_READERS, which serves bundle and source uploads."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T02:14:12.841237Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ADR description and the MCP bridge sentence against deps.upload_slot (harness and MCP routers take none) and node http.Server requestTimeout 300000. The rest of each note was not re-read."
+  details: "The ADR description no longer says every upload is capped. The MCP note names the Node 300 s request timeout."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T02:14:12.841237Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ADR description and the MCP bridge sentence against deps.upload_slot (harness and MCP routers take none) and node http.Server requestTimeout 300000. The rest of each note was not re-read."
+  details: "The ADR description no longer says every upload is capped. The MCP note names the Node 300 s request timeout."
