@@ -149,9 +149,13 @@ Publishing reuses an existing live mapping or registry tag, or pushes an
 already-present local image; it runs a dataset's `build.sh` on the build host
 **only when the image is absent locally**. So after changing `build.sh`, rebuild
 the image locally first (or remove the stale local image) before publishing, or
-the registry keeps the old build. Publishing stays an explicit operator action
-(auto-publish is off; ticket 175 owns that security decision). A task image whose
-path in this estate's own repository (`GE_GCPBATCH__REGISTRY_HOST`/`GE_GCPBATCH__PROJECT`/`ge`,
+the registry keeps the old build. Automatic publishing defaults off (ticket 175).
+When enabled on the dataset pipeline, its detached child uses
+`dataset-images/auto/<publication UUID>` and inventories the current publication
+of the catalog name.
+
+A task image whose path in this estate's own repository
+(`GE_GCPBATCH__REGISTRY_HOST`/`GE_GCPBATCH__PROJECT`/`ge`,
 `images.cleaned_repository`) starts with a cleaned package (`batch-runner`, from
 `ge_core/registry_cleanup.json`) is refused by `images.record_image`, the writer that
 `dataset-images publish`, `scripts/push_task_image.py` and corpus ingestion all reach
