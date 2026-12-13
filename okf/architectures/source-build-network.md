@@ -65,6 +65,10 @@ the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pyt
 Gradle 8.7 distributions from `services.gradle.org` and `downloads.gradle.org` redirect via
 `github.com` to `release-assets.githubusercontent.com`, so each row carries both hosts. A
 task listing either Gradle host gains host-wide access to both through the proxy's matchers.
+Alpine 3.25 changed its default package repository from `dl-cdn.alpinelinux.org` to
+`cdn.alpinelinux.org` directly; the former carries the latter as a companion. Listing the
+former grants host-wide access to the latter in build proxies and agent setup; listing the
+latter alone does not grant the former.
 `go.dev`'s row holds `proxy.golang.org` and `sum.golang.org`, which the `go` it installs
 reaches on its first build (job 37f0ec2b). `playwright.azureedge.net` (older Playwright's
 browser CDN) and `cdn.playwright.dev` (newer Playwright's FFmpeg path) each 307 to
@@ -113,8 +117,9 @@ what a build in each of the nine gcpbatch placement regions (Cloud Build) and an
 were sent to on 2026-11-05. The
 declared policy, its approval and the bundle digest are unchanged; only the matchers the
 proxy loads (daemon and RUN ports alike) and the agent setup hosts derived in
-`harness_hosts.py` carry the companions. A row needs an observed first-party redirect
-or installer download, or an official package index's first-party distribution link.
+`harness_hosts.py` carry the companions. A row needs an observed first-party redirect,
+installer download, official package index's first-party distribution link, or first-party
+replacement of a default package host.
 `BUILD_PLATFORM_HOSTS` (`dl.google.com`, `deb.nodesource.com`, and the inferred
 `node-precompiled-binaries.grpc.io`) joins the proxy's matchers for every allowlist-mode
 source build and never an agent's setup hosts; `mode = "none"` builds stay offline. Only

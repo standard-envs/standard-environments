@@ -18,6 +18,8 @@ __all__ = [
 COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "astral.sh": ("releases.astral.sh",),
+        # Alpine 3.25 switched its default package repository to this host.
+        "dl-cdn.alpinelinux.org": ("cdn.alpinelinux.org",),
         "download.pytorch.org": ("download-r2.pytorch.org",),
         # Gradle 8.7 distributions redirect through GitHub to its release assets.
         "services.gradle.org": ("github.com", "release-assets.githubusercontent.com"),

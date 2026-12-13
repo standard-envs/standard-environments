@@ -1,0 +1,7 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/alpine-cdn"
+  at: "2026-12-13T04:54:28.481897Z"
+  kind: reread
+  status: pass
+  method: "Read the note in full before the edit and checked the changed companion passages against host_companions.py, source_network.py and harness_hosts.py; Alpine 3.25 repositories and matching index evidence are recorded in the research report."
+  details: "Document the one-way Alpine default package CDN companion and extend the criterion to observed first-party default package-host replacements."
