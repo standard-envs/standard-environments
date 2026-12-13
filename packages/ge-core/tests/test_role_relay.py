@@ -1,0 +1,223 @@
+"""Tests for bundled sequential team orchestration."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+
+def _git(repo: Path, *args: str) -> str:
+    """Run Git against a disposable repository."""
+    return subprocess.check_output(
+        ["git", "-C", str(repo), *args], text=True, stderr=subprocess.DEVNULL
+    ).strip()
+
+
+@pytest.mark.parametrize(
+    ("role", "file", "ref", "allowed", "revert"),
+    [
+        ("executor", "workspace/approved.txt", "main", True, False),
+        ("checker", "submission/verdict.json", "main", True, False),
+        ("planner", "unowned.txt", "main", False, False),
+        ("executor", "unowned.txt", "main", False, False),
+        ("executor", "unowned.txt", "main", False, True),
+        ("checker", "workspace/blocked.txt", "main", False, False),
+        ("checker", "submission/verdict.json", "checker/draft", False, False),
+        ("unknown", "workspace/blocked.txt", "main", False, False),
+    ],
+)
+def test_hook_limits_team_pushes(
+    tmp_path: Path, role: str, file: str, ref: str, allowed: bool, revert: bool
+) -> None:
+    """The real receive hook applies role ownership to the published tree and refs."""
+    from ge_core.harbor import role_relay_git_hook
+
+    bare = tmp_path / "team.git"
+    _git(tmp_path, "init", "--bare", "--initial-branch=main", str(bare))
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", str(bare), str(work))
+    _git(work, "config", "user.name", "Role relay")
+    _git(work, "config", "user.email", "role-relay@example.invalid")
+    _git(work, "commit", "--allow-empty", "-m", "base")
+    _git(work, "push", "origin", "main")
+    old = _git(bare, "rev-parse", "main")
+    policy = bare / "role-prefixes.json"
+    policy.write_text(
+        json.dumps(
+            {"planner": [], "executor": ["workspace/"], "checker": ["submission/"]}
+        )
+    )
+    upstream = bare / "hooks" / "pre-receive-upstream"
+    upstream.write_text("#!/bin/sh\ncat >/dev/null\n")
+    upstream.chmod(0o755)
+    hook = bare / "hooks" / "pre-receive"
+    hook.write_text(
+        f'#!/bin/sh\nexec "{sys.executable}" "{role_relay_git_hook.__file__}" '
+        f'"{policy}" "{upstream}"\n'
+    )
+    hook.chmod(0o755)
+    target = work / file
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("value\n")
+    _git(work, "add", "--", file)
+    _git(work, "commit", "-m", "update")
+    if revert:
+        _git(work, "revert", "--no-edit", "HEAD")
+    result = subprocess.run(
+        ["git", "-C", str(work), "push", "origin", f"HEAD:refs/heads/{ref}"],
+        env={**os.environ, "REMOTE_USER": role},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (result.returncode == 0) is allowed, result.stderr
+    assert (_git(bare, "rev-parse", "main") != old) is allowed
+    assert _git(bare, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
+
+
+@pytest.fixture
+def role_relay(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """Load the strategy against the small surface of the optional harness."""
+    from ge_core.harbor import team_environment
+
+    package = "multi_agent_harness.harbor"
+    modules = {
+        "agent": {
+            "GIT_CREDENTIALS": "/credentials",
+            "clone_script": Mock(return_value="clone"),
+        },
+        "hubruntime": {"TEAM_GIT": "/srv/git/team.git", "VENV_BIN": "/opt/harness/bin"},
+        "orchestration": {"PEER": "peer", "Orchestration": object},
+    }
+    for name, attributes in modules.items():
+        fake = ModuleType(f"{package}.{name}")
+        vars(fake).update(attributes)
+        monkeypatch.setitem(sys.modules, fake.__name__, fake)
+    source = Path(team_environment.__file__).with_name("role_relay.py")
+    spec = importlib.util.spec_from_file_location("test_role_relay_strategy", source)
+    assert spec and spec.loader
+    strategy = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, strategy)
+    spec.loader.exec_module(strategy)
+    return strategy
+
+
+@pytest.mark.parametrize("planner_times_out", [False, True])
+async def test_relay_isolates_prompts_and_retries(
+    role_relay: ModuleType, tmp_path: Path, planner_times_out: bool
+) -> None:
+    """Start roles sequentially and stop after the checker passes a targeted fix."""
+    folder = tmp_path / "team"
+    folder.mkdir()
+    data = {
+        "roles": [
+            {
+                "name": "plan",
+                "prompt": "plan.md",
+                "time_limit_sec": 5,
+                "writes": [],
+                "hide": ["/team"],
+            },
+            {
+                "name": "build",
+                "prompt": "build.md",
+                "fix_prompt": "fix.md",
+                "time_limit_sec": 5,
+                "writes": ["workspace"],
+            },
+            {
+                "name": "judge",
+                "prompt": "judge.md",
+                "time_limit_sec": 5,
+                "writes": ["submission"],
+            },
+        ],
+        "verdict": {"file": "submission/result.json", "key": "verdict", "pass": "pass"},
+        "max_fix_rounds": 2,
+    }
+    (folder / "team.json").write_text(json.dumps(data))
+    for file, prompt in {
+        "plan.md": "Full spec",
+        "build.md": "Implement the brief. Contact @@judge@@.",
+        "fix.md": "Use feedback from @@judge@@.",
+        "judge.md": "Check the full spec",
+    }.items():
+        (folder / file).write_text(prompt)
+    ok = SimpleNamespace(return_code=0, stdout="")
+    env = SimpleNamespace(
+        environment_dir=tmp_path / "environment",
+        team_git_url="http://hub/git/team.git",
+        hub=SimpleNamespace(upload_bytes=AsyncMock()),
+        service_exec=AsyncMock(return_value=ok),
+        exec=AsyncMock(
+            side_effect=[
+                ok,
+                SimpleNamespace(return_code=0, stdout='{"verdict":"fail"}'),
+                SimpleNamespace(return_code=0, stdout="saved"),
+                SimpleNamespace(return_code=0, stdout='{"verdict":"pass"}'),
+            ]
+        ),
+    )
+    team = SimpleNamespace(
+        _env=env,
+        workdir="/team",
+        agents=["one", "two", "three"],
+        facing=str.upper,
+        launch=Mock(),
+        running=set(),
+        runs={},
+        stop=AsyncMock(),
+    )
+    relay = role_relay.RoleRelay()
+    await relay.start(team)
+    assert relay.prompt(team, "one", "Generic instruction") == "Full spec"
+    assert relay.prompt(team, "two", "Generic instruction") is None
+    if planner_times_out:
+        team.running.add("one")
+        await relay.tick(team)
+        team.launch.assert_not_called()
+        relay.phase.started_at -= 5
+    await relay.tick(team)
+    if planner_times_out:
+        team.stop.assert_awaited_once_with("one")
+        team.running.clear()
+    else:
+        team.stop.assert_not_awaited()
+    for _ in range(4):
+        await relay.tick(team)
+    assert [call.args for call in team.launch.call_args_list] == [
+        ("two", "Implement the brief. Contact THREE."),
+        ("three", "Check the full spec"),
+        ("two", "Use feedback from THREE."),
+        ("three", "Check the full spec"),
+    ]
+    assert relay.end_reason(team) == "verdict_pass"
+    assert relay.finished[0]["timed_out"] is planner_times_out
+    assert [phase["fix"] for phase in relay.finished] == [
+        False,
+        False,
+        False,
+        True,
+        True,
+    ]
+
+
+def test_relay_rejects_a_plan_link_outside_team(
+    role_relay: ModuleType, tmp_path: Path
+) -> None:
+    """The runner confines its plan reads to the task's team directory."""
+    folder = tmp_path / "team"
+    folder.mkdir()
+    other = tmp_path / "other.json"
+    other.write_text("{}")
+    (folder / "team.json").symlink_to(other)
+    with pytest.raises(ValueError, match="file must be inside team"):
+        role_relay._load_plan(tmp_path, ["one"])
