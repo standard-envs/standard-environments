@@ -26,3 +26,10 @@
   status: pass
   method: "Compared the edited Job events on Pub/Sub passage and worker-loop's PLUGIN_BATCH_EVENTS sentence with plugin_batch_job and PLUGIN_BATCH_EVENTS in batch_events.py, mark_cloud_run_looks in service.py, BatchPluginJobs.owns, and the JobName in tests/data/batch_events/batch-messages.jsonl. Scope is the edited passages."
   details: "The plugin-batch route matches a notice to a queued analysis by job id, and a missed Batch plugin-run event logs 'batch event missed: plugin run <name> ended at <time>' gated on the plugin-batch subscription."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/bot-gcp-0.og5po2gcnzmb"
+  at: "2026-12-13T10:02:37.986602Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited lane-slot passage with _CACHE, LOCK_DIRECTORY, lock_path and gate_temp_dir in scripts/suite_lock.py and with the suite-lock tests in cli/tests/test_repo_tooling.py. Scope is the edited passage; the rest of the runbook was not re-read."
+  details: "The gate's lock and temp folders sit under the account's password-database home, not $HOME, and the tooling tests now expect that folder."

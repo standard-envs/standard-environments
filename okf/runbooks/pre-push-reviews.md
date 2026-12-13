@@ -683,7 +683,10 @@ never `-n auto`: five-file chunks of one pytest process per lane, each lane with
 across all ten slots) and one core. It takes one lane up to 25 test files and one more for each further 25,
 up to four. It waits for the first lane's slot of ten
 (`~/.cache/ge-gate/ge-lane-<n>.lock`) as before and takes the others only if they are
-free at that moment, never waiting for one. Its memory and CPU scope is sized from the
+free at that moment, never waiting for one. That `~`, like the gate's temp folder
+`~/.cache/ge-gate-tmp/<worktree>` (`gate_temp_dir`), is the account's home from the password
+database, not `$HOME`, so a wrapper that moves `HOME` keeps one lock set per account;
+`cli/tests/test_repo_tooling.py` expects that folder too (2026-12-13). Its memory and CPU scope is sized from the
 slots free just before the run starts inside it, since the run takes its slots there.
 A lane's worker id is `gw<n>`, the index of the slot it holds, and `slot_environment` in
 `scripts/suite_lock.py` sets it for every slot holder: the push gate, `merge_check` and the
