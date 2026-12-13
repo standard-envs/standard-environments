@@ -37,3 +37,24 @@
   kind: reread
   status: pass
   method: "Re-read the STA-905 sentence on useZeroCampaign against useZeroCampaign in web/src/lib/zero-reads.tsx and the stored-detail guard in campaign-board.tsx. Not read: the rest of the note."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-905-campaign-detail-pending"
+  at: "2026-12-13T21:36:09.796674Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited lines 155-166 of okf/architectures/campaigns.md after editing against useZeroCampaign (web/src/lib/zero-reads.tsx:1420-1438) and CampaignBoard (web/src/app/(app)/campaigns/[id]/campaign-board.tsx:183-189); rest of note not re-read."
+  details: "STA-905: documented first-complete detail wait suppressing pre-complete cached campaigns.list rows lacking viewers."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent9/sta-905-campaign-detail-pending"
+  at: "2026-12-13T21:36:12.013562Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited lines 200-210 of okf/architectures/prepared-display-reads.md after editing against useZeroCampaign (web/src/lib/zero-reads.tsx:1420-1438); rest of note not re-read."
+  details: "STA-905: documented useZeroCampaign first-complete detail wait and fixed the sentence period before the parenthetical."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-905-campaign-detail-pending"
+  at: "2026-12-13T21:36:14.215258Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited lines 634-644 of okf/architectures/zero-display-sync.md after editing against useZeroCampaign (web/src/lib/zero-reads.tsx:1420-1438); rest of note not re-read."
+  details: "STA-905: documented useZeroCampaign suppressing pre-complete cached campaigns.list rows lacking viewers until first complete answer."

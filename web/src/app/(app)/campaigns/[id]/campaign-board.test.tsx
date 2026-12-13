@@ -548,7 +548,7 @@ describe("a filling campaign", () => {
     await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1));
   });
 
-  it("reads the stored detail for a legacy replica row while pending would not", /** A null starter answer is the old column, not a wait. */ async () => {
+  it("reads the stored detail for a legacy replica row", /** A null starter answer is the old column, not a wait. */ async () => {
     zero.campaign = "pending";
     zero.tiles = "pending";
     const { redraw } = renderBoard(campaign({ status: "open" }), "pending" as unknown as CampaignTask[]);
@@ -558,6 +558,17 @@ describe("a filling campaign", () => {
       ...campaign({ status: "open" }), setup: WIRE_SETUP, starterMayEnd: null, viewers: [],
       dataset: { datasetId: campaign().datasetId, name: "from-zero", org: "mercor" },
     };
+    redraw();
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1));
+  });
+
+  it("reads the stored detail when a pending replica settles empty", /** A complete empty first answer hands off to REST. */ async () => {
+    zero.campaign = "pending";
+    zero.tiles = "pending";
+    const { redraw } = renderBoard(campaign({ status: "open" }), "pending" as unknown as CampaignTask[]);
+    expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
+
+    zero.campaign = undefined;
     redraw();
     await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1));
   });
