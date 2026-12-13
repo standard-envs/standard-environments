@@ -1,0 +1,249 @@
+"""One read of the grades a viewer may see feeds both the regrade counts and judging."""
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+
+from ge_api.schemas import JudgeSelectorsRead
+from ge_api.services import analyze_judging, analyze_stats
+from ge_api.services.analyze_judging import board_judging, visible_grades
+from ge_core.ports.identity import Principal, Role
+
+HAIKU, LUNA = "claude-code claude-haiku-5-5", "codex gpt-6-luna"
+CONTRIBUTOR = Principal(user_id="user-contrib", role=Role.CONTRIBUTOR)
+ADMIN = Principal(user_id="user-admin", role=Role.ADMIN)
+
+
+def _grade(run, grade_trial, job, reward, **extra: Any) -> SimpleNamespace:
+    """One row as the grade read returns it, with production's 13 columns."""
+    return SimpleNamespace(
+        run_trial_id=run,
+        grade_trial_id=grade_trial,
+        grading_job_id=job,
+        reward=reward,
+        status="scored" if reward is not None else "failed",
+        task_id=extra.get("task_id"),
+        task_digest=None,
+        task_version=extra.get("task_version", 1),
+        task_row_digest=None,
+        retry_of_trial_id=extra.get("retry_of_trial_id"),
+        source_agent_job_id=extra.get("source_agent_job_id"),
+        retained_output_ref=None,
+        source_evidence_digest=None,
+    )
+
+
+class _Result:
+    """A result whose rows are *rows*; `one` answers today's aggregate count read."""
+
+    def __init__(self, rows: list[Any]) -> None:
+        """Hold *rows*."""
+        self.rows = rows
+
+    def all(self) -> list[Any]:
+        """Every row."""
+        return self.rows
+
+    def one(self) -> tuple[int, int]:
+        """An aggregate's single row."""
+        return (0, 0)
+
+    def __iter__(self):
+        """Iterate the rows."""
+        return iter(self.rows)
+
+
+class _Session:
+    """Records every statement, compiled for PostgreSQL, and answers the grade read."""
+
+    def __init__(self, grades: list[Any]) -> None:
+        """Answer a `trial_grades` read with *grades*."""
+        self.grades, self.sql = grades, []
+
+    async def execute(self, stmt: Any, *_: Any) -> _Result:
+        """Run one statement against the recorded rows."""
+        sql = str(stmt.compile(dialect=postgresql.dialect()))
+        self.sql.append(sql)
+        return _Result(self.grades if "FROM trial_grades" in sql else [])
+
+    async def scalars(self, stmt: Any, *_: Any) -> _Result:
+        """Run one scalars statement: the status's task ids, then no config keys."""
+        self.sql.append(str(stmt.compile(dialect=postgresql.dialect())))
+        return _Result([])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("principal", [ADMIN, CONTRIBUTOR], ids=["admin", "contrib"])
+async def test_a_status_reads_the_viewers_grades_in_one_statement(
+    monkeypatch: pytest.MonkeyPatch, principal: Principal
+) -> None:
+    """`_status` reads `trial_grades` once, after its build check, and both stats come
+    from those rows."""
+    run_a, run_b, job = uuid4(), uuid4(), uuid4()
+    grades = [
+        _grade(run_a, run_a, job, 0.5),
+        _grade(run_a, uuid4(), job, 0.7, retry_of_trial_id=run_a),
+        _grade(run_b, run_b, job, None),
+    ]
+    session = _Session(grades)
+
+    async def building(*_: Any) -> bool:
+        """The build check, recorded among the statements in the order it ran."""
+        session.sql.append("_building")
+        return False
+
+    for name, value in (
+        ("scores_state", (False, False)),
+        ("marks_of", {}),
+        ("board_invented_claims", {}),
+    ):
+        monkeypatch.setattr(analyze_stats, name, AsyncMock(return_value=value))
+    monkeypatch.setattr(analyze_stats, "_building", building)
+    monkeypatch.setattr(
+        analyze_judging, "judge_selectors_for_jobs", AsyncMock(return_value={})
+    )
+    stored = SimpleNamespace(
+        board_id=uuid4(),
+        computed_at=datetime(2026, 12, 13, tzinfo=UTC),
+        trial_ids=[run_a, run_b],
+    )
+    status = await analyze_stats._status(
+        session, principal, stored, None, sa.select(sa.literal(uuid4())), False
+    )
+    [grade_read] = [
+        i for i, sql in enumerate(session.sql) if "FROM trial_grades" in sql
+    ]
+    # The build check runs first, so `_served` never pairs these trial ids with parts
+    # built while the grade read ran.
+    assert session.sql.index("_building") < grade_read
+    assert status["regrades"] == {"regraded": 1, "graded": 2}
+    assert [(j["judge"], j["grades"]) for j in status["judging"]["judges"]] == [
+        ("no judge", 2)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_null_rewards_count_as_grades_but_never_judge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A null reward counts toward the regrade counts and nowhere in judging: no label,
+    no selector lookup, no root source, no contract and no count."""
+    task = uuid4()
+    run_a, run_b, run_c = uuid4(), uuid4(), uuid4()
+    luna_a, haiku_a, agy_b, agy_c, luna_c, haiku_c = (uuid4() for _ in range(6))
+    src_a, src_c, src_from_null_root = uuid4(), uuid4(), uuid4()
+    grades = [
+        # Run A: two judges, both rewarded.
+        _grade(run_a, run_a, luna_a, 0.9, task_id=task, source_agent_job_id=src_a),
+        _grade(
+            run_a,
+            uuid4(),
+            haiku_a,
+            0.4,
+            task_id=task,
+            retry_of_trial_id=run_a,
+            source_agent_job_id=src_a,
+        ),
+        # Run B: one grade, its reward null.
+        _grade(run_b, run_b, agy_b, None, task_id=task),
+        # Run C: a null-reward root grade and two legacy regrades with rewards.
+        _grade(
+            run_c,
+            run_c,
+            agy_c,
+            None,
+            task_id=task,
+            source_agent_job_id=src_from_null_root,
+        ),
+        _grade(run_c, uuid4(), luna_c, 0.8, task_id=task, retry_of_trial_id=run_c),
+        _grade(
+            run_c,
+            uuid4(),
+            haiku_c,
+            0.7,
+            task_id=task,
+            retry_of_trial_id=run_c,
+            task_version=2,
+        ),
+    ]
+    selectors = AsyncMock(
+        return_value={
+            luna_a: JudgeSelectorsRead(backend="codex", model="gpt-6-luna"),
+            luna_c: JudgeSelectorsRead(backend="codex", model="gpt-6-luna"),
+            haiku_a: JudgeSelectorsRead(
+                backend="claude-code", model="claude-haiku-5-5"
+            ),
+            haiku_c: JudgeSelectorsRead(
+                backend="claude-code", model="claude-haiku-5-5"
+            ),
+        }
+    )
+    legacy = AsyncMock(return_value={run_c: src_c})
+    contracts = AsyncMock(return_value={})
+    monkeypatch.setattr(analyze_judging, "judge_selectors_for_jobs", selectors)
+    monkeypatch.setattr(analyze_judging, "_legacy_root_source_jobs", legacy)
+    monkeypatch.setattr(analyze_judging, "reward_rows", contracts)
+    monkeypatch.setattr(
+        analyze_judging,
+        "run_configs",
+        AsyncMock(return_value={run_a: {"cA"}, run_b: {"cB"}, run_c: {"cC"}}),
+    )
+    session = SimpleNamespace()
+
+    assert analyze_stats._regrades(grades) == {"regraded": 2, "graded": 3}
+    out = await board_judging(session, uuid4(), grades)
+
+    assert out["judges"] == [
+        {"judge": HAIKU, "grades": 2, "runs": 2},
+        {"judge": LUNA, "grades": 2, "runs": 2},
+    ]
+    assert out["groups"] == [{"config": "cA", "runs": 1}, {"config": "cC", "runs": 1}]
+    selectors.assert_awaited_once_with(session, {luna_a, haiku_a, luna_c, haiku_c})
+    # Run C's root grade has no reward, so its source comes from the legacy lookup.
+    legacy.assert_awaited_once_with(session, {run_c})
+    contracts.assert_awaited_once_with(session, {task})
+
+
+@pytest.mark.asyncio
+async def test_the_grade_read_keeps_both_visibility_predicates_and_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One statement: the viewer's job and trial predicates, the roots of the trials
+    read inside it, every reward, in submission order."""
+    seen: list[Any] = []
+
+    def marker(name: str):
+        """A predicate stand-in that records the viewer it was built for."""
+
+        def build(principal: Principal) -> sa.ColumnElement[bool]:
+            """A marker clause for *principal*."""
+            seen.append((name, principal))
+            return sa.literal_column(name, sa.Boolean)
+
+        return build
+
+    monkeypatch.setattr(analyze_judging, "job_visible_to", marker("job_marker"))
+    monkeypatch.setattr(analyze_judging, "trial_visible_to", marker("trial_marker"))
+    session = _Session([])
+    trial_ids = [uuid4(), uuid4()]
+
+    assert await visible_grades(session, CONTRIBUTOR, trial_ids) == []
+
+    [sql] = session.sql
+    assert seen == [("job_marker", CONTRIBUTOR), ("trial_marker", CONTRIBUTOR)]
+    assert "job_marker AND trial_marker" in sql
+    assert (
+        "trial_grades.run_trial_id = ANY (array((SELECT DISTINCT "
+        "trial_outcomes.root_trial_id \nFROM trial_outcomes \n"
+        "WHERE trial_outcomes.trial_id = ANY (%(param_1)s::UUID[]))))"
+    ) in sql
+    assert "reward IS NOT NULL" not in sql
+    assert sql.endswith(
+        "ORDER BY trial_grades.submitted_at ASC NULLS LAST, trial_grades.grade_trial_id"
+    )

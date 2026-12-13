@@ -19,6 +19,7 @@ from ge_api.services.analyze_judging import (
     named_judge_label,
     reference_agreement,
     summarize,
+    visible_grades,
 )
 from ge_core.ports.identity import Principal
 from ge_core.reward_map import DEFAULT_ROW, RewardMapRow
@@ -653,7 +654,8 @@ def test_reference_agreement_marks_zero_denominator_and_single_class_unavailable
 async def test_board_judging_compiles_for_both_roles_and_resolves_legacy_lineage(
     monkeypatch: pytest.MonkeyPatch, role: str
 ):
-    """`board_judging` compiles cleanly with aliased Task and pairs legacy regrades."""
+    """`visible_grades` compiles cleanly with aliased Task, and `board_judging` pairs
+    legacy regrades from its rows."""
     board_id, task_id = uuid4(), uuid4()
     run1, run2, run_unindexed = uuid4(), uuid4(), uuid4()
     src1, src2, src_unindexed = uuid4(), uuid4(), uuid4()
@@ -789,9 +791,10 @@ async def test_board_judging_compiles_for_both_roles_and_resolves_legacy_lineage
         "ge_api.services.analyze_judging.reward_rows",
         AsyncMock(return_value={task_id: DEFAULT_ROW}),
     )
-    out = await board_judging(
-        session, Principal(user_id="u1", role=role), board_id, [run1, run2]
+    grades = await visible_grades(
+        session, Principal(user_id="u1", role=role), [run1, run2]
     )
+    out = await board_judging(session, board_id, grades)
     by_ref = {entry["reference"]: entry for entry in out["reference_agreement"]}
     [cand] = by_ref[LUNA]["candidates"]
     assert cand == {

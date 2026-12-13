@@ -78,7 +78,8 @@ Show coverage of each measure. Do not require labels from a second judge.
 
 Use the existing `trial_grades` rows, including additional and counted grades,
 joined to their grading jobs and grade trials. Reuse the board's authorized
-judging read in `analyze_judging.board_judging`. Grade identity comes from
+grade read, `analyze_judging.visible_grades`, whose rows with a reward
+`analyze_judging.board_judging` summarizes (STA-894). Grade identity comes from
 `grade_trial_id` and `grading_job_id`; the launch's backend, model and effort
 come from `judge_selectors_for_jobs`. Use those frozen selectors rather than the
 current model registry or a guess based on the agent's model.

@@ -1311,8 +1311,15 @@ The board build adds three sections to the document, and the status read adds on
   equal both ways on three passes. A row is shown under `analyze_cells.public_keys`, the
   `config_keys` prefix rule over a sha256 of the same input, never under its config key.
 - **`stats.judging`**, added per viewer by the status read (`analyze_judging.board_judging`),
-  as `regrades` is. It reads every `trial_grades` row of the board's runs the viewer may read,
-  counted and additional, and names each grade's judge by its grading job's `REWARDKIT_JUDGE`,
+  as `regrades` is. Since STA-894 both come from one statement, `analyze_judging.visible_grades`:
+  every `trial_grades` row of the board's runs the viewer may read (`job_visible_to`,
+  `trial_visible_to`), counted and additional, null rewards included, in `submitted_at` order.
+  The runs are the roots of the board's trial ids, read in the same statement as
+  `run_trial_id = ANY(ARRAY(SELECT DISTINCT root_trial_id ...))`, so the roots, the grades and
+  the viewer's access come from one snapshot; the trial ids themselves come from the board's
+  own earlier read. `regrades` counts every row; `board_judging` uses only the rows with a
+  reward, so a null reward names no judge and adds no lookup, source, contract or count. It
+  names each grade's judge by its grading job's `REWARDKIT_JUDGE`,
   `REWARDKIT_MODEL` and `AGY_MODEL_EFFORT` (`jobs.judge_selectors_for_jobs`); a job that names
   no judge is labelled "no judge". It reports:
   - each judge's grades and runs;
@@ -1328,7 +1335,7 @@ The board build adds three sections to the document, and the status read adds on
   - `reference_agreement` (ADR-0034 option B, STA-111): per-viewer ROC-AUC (unthresholded
     SciPy Mann-Whitney U divided by `n_pos * n_neg`, half credit for ties), precision and
     recall at `PASS_LINE` (0.5 inclusive) for each named candidate judge against each named
-    reference judge on comparable scored runs. `board_judging` joins an aliased `Task`
+    reference judge on comparable scored runs. `visible_grades` joins an aliased `Task`
     (`grade_task = aliased(Task)` so `trial_visible_to` subqueries never auto-correlate) and
     matches non-nullable `(run_trial_id, source_agent_job_id, task_id, task_digest,
     task_version, scoring_contract)` where `scoring_contract` is the task's resolved
@@ -1346,8 +1353,14 @@ The board build adds three sections to the document, and the status read adds on
     section renders these in the **Agreement with a reference judge** card (`j-reference-agreement`)
     with a reference selector, upright bars for ROC-AUC/Precision/Recall and a counts table.
 
-  On production (read-only, 2026-11-04)
-  it reads in 70 to 140 ms.
+  On production (read-only, 2026-11-04) it read in 70 to 140 ms. On 2026-12-12 a
+  contributor's two grade reads (`_regrades`, then `board_judging`'s) took about 28 and 30 s
+  each per status (STA-863 ledgers; which is which is inferred from statement order). On a
+  scratch database shaped like production (14,342 jobs; a board of 1,386 runs, 360 tasks and
+  21 groups), the one statement took 0.01 to 0.70 of the two reads' time for an admin, the
+  owner, a shared reader and a stranger, under forced generic and custom plans, with the
+  same rows (STA-894). The literal single read with `IN (subquery)` took up to 1.66 of their
+  time under a generic plan, which looped every grade in the table against the roots.
 - **`stats.invented_claims`**, added per viewer by the status read
   (`analyze_invented_claims.board_invented_claims`), as `regrades` and `judging` are (STA-111,
   ADR-0034 H1). Its runs are the board's scored ones (`analyze_judging.run_configs` with
@@ -1522,9 +1535,10 @@ saved order.
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
 `scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two
 documents stay open mappings keyed by the registry). It reads the stored rows and
-calculates nothing but `stats.regrades`, which counts only the grades the viewer may read
-(`job_visible_to`, `trial_visible_to`), as the leaderboard's grade counts do, so another
-user's private grade of a run is neither shown nor counted. A group the benchmark no
+calculates nothing but the viewer's `stats` (`regrades`, `judging`, `invented_claims`). The
+first two come from the one `visible_grades` read, which holds only the grades the viewer
+may read (`job_visible_to`, `trial_visible_to`), as the leaderboard's grade counts do, so
+another user's private grade of a run is neither shown nor counted. A group the benchmark no
 longer saves is a 404. With no `partition_id` it returns the `group.default` partition.
 The two flags cover the board's and the judge's trials and every current member's task the
 group compares, trial or not, as the leaderboard's flags cover its member tasks.
