@@ -25,7 +25,7 @@ import { FourRowScroll } from "@/components/four-row-scroll";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { analysisCursor, analyzedTarget, benchmarkAnalysesKey, fetchAnalyses, fetchAnalysis, fetchBenchmarkAnalyses, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
-import { fetchRunGroup, fetchRunGroups, type RunGroup, type BenchmarkSource } from "@/data/run-groups-client";
+import { fetchRunGroups, type RunGroup, type BenchmarkSource } from "@/data/run-groups-client";
 import { analyzeReportKey } from "@/lib/comparison-query-keys";
 import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderboard-group-bar";
 import type { BenchmarkLeaderboardPage, BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
@@ -40,7 +40,7 @@ import { displayModelName } from "@/lib/self-hosted";
 import { replaceUrl } from "@/lib/url-view";
 import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { analysesQuery, analysisQuery, launchOptionsQuery } from "@/data/analysis-queries";
-import { runGroupsQuery } from "@/data/run-groups-hooks";
+import { useAnalyzeRunOwnership } from "@/data/analyze-run-ownership";
 import { ANALYZE_NAME, SITE_SHORT_NAME } from "@/lib/site";
 import { effortLabel, PROVIDER_DEFAULT } from "@/lib/effort-label";
 
@@ -680,16 +680,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   /** The run ids a run candidate names, or every run a model row pools. */
   const runsOf = (c: Candidate) => c.children ? c.children.flatMap((run) => runId(run) ?? []) : runId(c) ? [runId(c)!] : [];
-  const knownRuns = useQuery({ ...runGroupsQuery(identity.userId, source, { limit: 50, offset: 0 }), enabled: false });
-  const owners = new Map(custom ? knownRuns.data?.items.map((run) => [run.groupId, run.submittedBy] as const) : []);
-  const ownerReads = useQueries({ queries: [...new Set(flat.filter((c) => analyzeRows && !capabilities.isAdmin && c.children !== undefined).flatMap(runsOf))].filter((id) => !owners.has(id)).map((groupId) => ({
-    queryKey: ["run-group", identity.userId, groupId], staleTime: Infinity,
-    queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroup(groupId, signal),
-  })) });
-  for (const read of ownerReads) if (read.data) owners.set(read.data.groupId, read.data.submittedBy);
+  const pooledRunIds = new Set(analyzeRows && !capabilities.isAdmin ? flat.flatMap(runsOf) : []);
+  const ownership = useAnalyzeRunOwnership(identity, source, pooledRunIds);
   // A run, or a row of runs, may be launched only by the submitter of every run in it or an admin, as on the run list.
   /** *c* with launch authority from the admin role or its known run submitters. */
-  const withOwner = (c: Candidate) => { const runs = runsOf(c); return custom && runs.length ? { ...c, launchable: capabilities.isAdmin || runs.every((id) => owners.get(id) === identity.userId) } : c; };
+  const withOwner = (c: Candidate) => { const runs = runsOf(c); return custom && runs.length ? { ...c, launchable: capabilities.isAdmin || runs.every((id) => ownership.owned?.has(id)) } : c; };
   const available = flat.filter((c) => selected.includes(c.id)).map(withOwner);
   // Excluded or unavailable runs cannot remain the comparison baseline.
   // Only a public dataset's Compare needs an anchor; each row of a private benchmark states its own score.
@@ -943,6 +938,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       <Button variant="ghost" onClick={/** Refresh histories and retry the read that owns a visible Standard refusal. */ async () => {
         setRefreshes((n) => n + 1);
         void (showsStandardComparison && group.summaryRefused ? group.retry : list.refetch)();
+        void ownership.refresh?.();
         void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] });
         if (group.live.row || modelBoardShown) void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) });
         else if (modelMetrics) void client.invalidateQueries({ queryKey: [...analyzeBoardKey(identity.userId ?? "", source.id), ...boardSourceKey(modelSource)] });
@@ -967,6 +963,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {showsStandardComparison && group.query.data ? <ComparisonScope data={group.query.data} partitionId={group.partitionId} effectiveGroupId={group.effectiveGroupId} chooseComparison={group.chooseComparison} /> : null}
     {standardList && list.isPending ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
     {listError || launch.error || synthesize.error ? <p role="alert">{listError?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
+    {ownership.error ? <p role="alert">Could not check run ownership. {ownership.error.message}</p> : null}
     {standardList && list.data?.length === 0 ? rowsBuilding ? <p role="status">{BUILDING_PAGE}</p>
       : <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}

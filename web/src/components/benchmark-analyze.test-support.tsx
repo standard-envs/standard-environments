@@ -10,16 +10,18 @@ import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import storedBoard from "@/components/analyze-board/fixtures/stored-board.json";
+import type { useZeroRunGroupList } from "@/lib/zero-reads";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 
-const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); },
+const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: undefined as ReturnType<typeof useZeroRunGroupList>, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); },
   // Each board's replicated parts by board id, read when the status says the board is replicated.
   boards: new Map<string, unknown>(), listeners: new Set<() => void>(),
   /** Replace a board's replicated parts, as zero-cache would after a refresh. */
   publishBoard(id: string, parts: unknown) { this.boards.set(id, parts); for (const listener of this.listeners) listener(); } }));
-vi.mock("@/lib/zero-reads", async () => {
+vi.mock("@/lib/zero-reads", async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
-  return { /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, useZeroRunGroupList: () => undefined, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } },
+  const { isZeroRevoked, useZeroReadRevokedAt } = await importOriginal<typeof import("@/lib/zero-reads")>();
+  return { isZeroRevoked, useZeroReadRevokedAt, /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, useZeroRunGroupList: () => syncedState.runGroups, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } },
     useZeroBoardParts: (id: string | undefined) => useSyncExternalStore((listener) => { syncedState.listeners.add(listener); return () => { syncedState.listeners.delete(listener); }; },
       () => (id && syncedState.zero ? syncedState.boards.get(id) : undefined)) };
 });
@@ -30,6 +32,12 @@ export const FIRST = "11111111-1111-4111-8111-111111111111";
 export const XHIGH_ROW = "row:sha256:53109caf75f526c9ea3ae9d26f9cb9abf38a040f99a454907d5f7c29e396d337";
 export const LOW_ROW = "row:sha256:ad55d4efe660b640bb26265318a837946d24e3a3eeb1eb11bf3602372bf5a608";
 export const SECOND = "22222222-2222-4222-8222-222222222222";
+export const OWNED_GROUPS_PATH = "/custom-benchmarks/11111111-1111-4111-8111-111111111111/analyze/owned-run-groups";
+export const RECORDED_RUN_GROUPS = [
+  "a6f63170-5bc1-4773-8131-f7fdfbb0e7d2",
+  "2bb1c913-8002-4c1a-bafc-d2b12f5deedf",
+  "46615ee6-4808-40a9-8ff0-38cb590ce8f1",
+];
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
 vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView, onPick, onLaunched }: { launchable?: boolean; target: unknown; onView?: () => void; onPick?: (id: string) => void; onLaunched?: () => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}{onPick ? <button onClick={() => onPick("55555555-5555-4555-8555-555555555555")}>Pick older</button> : null}{onLaunched ? <button onClick={() => onLaunched()}>Launched</button> : null}</> }));
@@ -62,6 +70,7 @@ const datasetPage = (datasetId: string) => ({ ...groupPage, benchmark_id: datase
   items: groupPage.items.map((item) => ({ ...item, evidence: item.evidence.map((e) => ({ ...e, group_id: datasetId })) })) });
 /** The mocked API by path: a custom benchmark's group summary, a dataset's group list, or a group page. */
 export function groupsResponse(path: string, datasetGroups: unknown = DATASET_GROUPS) {
+  if (path === OWNED_GROUPS_PATH) return RECORDED_RUN_GROUPS;
   if (path.endsWith("/leaderboard/groups/summary")) return groupsSummary;
   // The opening-view answer for an owner with no saved model group, as `/model-groups/default` gives it.
   if (path.endsWith("/leaderboard/model-groups/default")) return { audience: null, settings_ids: {} };
@@ -115,6 +124,7 @@ vi.mock("@/data/analyses-client", async (importOriginal) => ({
 
 beforeEach(() => {
   synced.zero = undefined;
+  synced.runGroups = undefined;
   synced.boards.clear();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   // jsdom has no layout; viewing a SE Analyze report scrolls it into view.

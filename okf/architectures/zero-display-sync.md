@@ -59,6 +59,7 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "web/src/lib/comparison-query-keys.ts"
   - "web/src/components/benchmark-analyze.tsx"
+  - "web/src/data/analyze-run-ownership.ts"
   - "web/src/components/leaderboard-group-bar.tsx"
   - "web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx"
   - "web/src/data/custom-benchmark-keys.ts"
@@ -688,6 +689,13 @@ version 6 worker shape refills old rows. Task visibility, task state, benchmark 
 membership and fork changes still ask for a new row; direct task shares, benchmark shares,
 benchmark ownership and account roles do not. This applies to Docker, GKE and GCP Batch
 groups.
+
+SE Analyze on a custom benchmark uses the same complete source list to check launch
+ownership. It compares the submitted-by field with the viewer and requires a usable
+summary for every pooled run. A missing ID or summary sends it to the benchmark's
+caller-owned ID read. A pending replica is awaited, and a revoked result clears the
+cached response before REST checks access. The submitter-only ownForSource query serves
+campaign retry hints and has no completed ID list for this check.
 
 ## When Zero gives a benchmark Runs tab no answer
 

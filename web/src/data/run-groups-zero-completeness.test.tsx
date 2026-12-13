@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
+import type { Identity } from "@/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { installFakeEventSource } from "@/lib/live-events.test-support";
 import { ZeroReadProvider } from "@/lib/zero-reads";
 import * as api from "./run-groups-client";
 import { useRunGroups } from "./run-groups-hooks";
+import { useAnalyzeRunOwnership } from "./analyze-run-ownership";
 
 const BENCHMARK = "5d0c1e2f-0000-4000-8000-00000000c0de";
 const SAFE = "5d0c1e2f-0000-4000-8000-000000000001";
@@ -284,4 +286,114 @@ it("switches from REST fallback to Zero once a missing summary row arrives", /**
   expect(view.result.current.data?.items.map(/** Extract group ids. */ (g) => g.groupId)).toEqual([MISSING, SAFE]);
   expect(fetchSpy).toHaveBeenCalledTimes(1);
   view.unmount();
+});
+
+const VIEWER = { userId: "viewer", role: "contributor", displayName: "Viewer", canReview: false } as const;
+const OWNED_PATH = "/api/ge/custom-benchmarks/5d0c1e2f-0000-4000-8000-00000000c0de/analyze/owned-run-groups";
+
+/** A source summary containing the submitter ownership reads, including foreign submitters. */
+function ownershipSummary(groupId: string, submittedBy: string = VIEWER.userId) {
+  return { groupId, summary: { ...storedSummary(groupId, false), submitted_by: submittedBy } };
+}
+
+/** Serve the token separately from the single benchmark ownership endpoint. */
+function stubOwnership(answer: () => Promise<Response> | Response) {
+  const ownership = vi.fn(answer);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/ge/sync/token") return Response.json({ token: "sync-jwt" });
+    if (url === OWNED_PATH) return ownership();
+    throw new Error("Unexpected fixture request");
+  }));
+  return ownership;
+}
+
+/** A pending ID view is waited on, while a settled view missing evidence uses compact REST. */
+it.each([true, false])("checks Analyze ownership when evidence is missing from summaries (id listed: %s)", async (listed) => {
+  const request = stubOwnership(() => Response.json([MISSING]));
+  const view = renderHook(() => useAnalyzeRunOwnership(VIEWER, SOURCE, new Set([SAFE, MISSING])), { wrapper: wrapper() });
+  const ids = listed ? [{ groupId: SAFE }, { groupId: MISSING }] : [{ groupId: SAFE }];
+
+  await waitFor(() => expect(sync.views.map(({ name }) => name).sort()).toEqual(["runGroups.forSource", "runGroups.idsForSource"]));
+  act(() => {
+    deliver("runGroups.forSource", [ownershipSummary(SAFE, "foreign-user")], "complete");
+    deliver("runGroups.idsForSource", ids, "unknown");
+  });
+  expect(view.result.current.owned).toBeUndefined();
+  expect(request).not.toHaveBeenCalled();
+
+  act(() => deliver("runGroups.idsForSource", ids, "complete"));
+  await waitFor(() => expect([...(view.result.current.owned ?? [])]).toEqual([MISSING]));
+  expect(request).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    deliver("runGroups.forSource", [ownershipSummary(SAFE, "foreign-user"), ownershipSummary(MISSING)], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }, { groupId: MISSING }], "complete");
+  });
+  await waitFor(() => expect(view.result.current.refresh).toBeUndefined());
+  expect([...(view.result.current.owned ?? [])]).toEqual([MISSING]);
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+/** Losing a complete replica answer clears an earlier REST grant before reauthorization. */
+it("clears cached ownership when the source rows are revoked", async () => {
+  let answerRefusal: ((value: Response) => void) | undefined;
+  const request = stubOwnership(() => new Promise((resolve) => { answerRefusal = resolve; }));
+  request.mockImplementationOnce(() => Response.json([SAFE]));
+  const view = renderHook(() => useAnalyzeRunOwnership(VIEWER, SOURCE, new Set([SAFE])), { wrapper: wrapper() });
+
+  await waitFor(() => expect(sync.views).toHaveLength(2));
+  act(() => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
+  });
+  await waitFor(() => expect(view.result.current.owned?.has(SAFE)).toBe(true));
+
+  act(() => deliver("runGroups.forSource", [ownershipSummary(SAFE)], "complete"));
+  await waitFor(() => expect(view.result.current.refresh).toBeUndefined());
+  expect(view.result.current.owned?.has(SAFE)).toBe(true);
+
+  act(() => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+  expect(view.result.current.owned).toBeUndefined();
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  await act(async () => { answerRefusal?.(Response.json({ detail: "Benchmark read refused" }, { status: 404 })); });
+  await waitFor(() => expect(view.result.current.error?.message).toBe("Benchmark read refused"));
+  expect(view.result.current.owned).toBeUndefined();
+
+  act(() => {
+    deliver("runGroups.forSource", [ownershipSummary(SAFE)], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
+  });
+  expect(view.result.current.owned).toBeUndefined();
+});
+
+/** A new viewer, role, or benchmark starts with no ownership from the earlier cache. */
+it("scopes fallback ownership to the viewer, role and benchmark", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");
+  const request = vi.fn<(url: string) => Promise<Response>>(async () => Response.json([SAFE]));
+  vi.stubGlobal("fetch", request);
+  const second = { kind: "custom", id: "5d0c1e2f-0000-4000-8000-00000000beef" } as const;
+  const initialProps: { viewer: Identity; source: api.BenchmarkSource } = { viewer: VIEWER, source: SOURCE };
+  const view = renderHook(
+    ({ viewer, source }) => useAnalyzeRunOwnership(viewer, source, new Set([SAFE])),
+    { initialProps, wrapper: wrapper() },
+  );
+
+  await waitFor(() => expect(view.result.current.owned?.has(SAFE)).toBe(true));
+  request.mockImplementation(async () => Response.json([]));
+
+  for (const next of [
+    { viewer: { ...VIEWER, role: "lab" as const }, source: SOURCE },
+    { viewer: { ...VIEWER, userId: "another-viewer" }, source: SOURCE },
+    { viewer: VIEWER, source: second },
+  ]) {
+    view.rerender(next);
+    expect(view.result.current.owned?.has(SAFE)).not.toBe(true);
+    await waitFor(() => expect(view.result.current.owned?.has(SAFE)).toBe(false));
+  }
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    OWNED_PATH, OWNED_PATH, OWNED_PATH, "/api/ge/custom-benchmarks/5d0c1e2f-0000-4000-8000-00000000beef/analyze/owned-run-groups",
+  ]);
 });

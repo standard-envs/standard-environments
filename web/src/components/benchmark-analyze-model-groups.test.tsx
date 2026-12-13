@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount } from "./benchmark-analyze.test-support";
+import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount, OWNED_GROUPS_PATH } from "./benchmark-analyze.test-support";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
@@ -55,8 +55,8 @@ const groupingKey = (kind: "custom" | "dataset") => `ge.leaderboard-grouping:${P
 /** Remember *mode* as a click on the switch would, so the page opens on it. */
 const remember = (kind: "custom" | "dataset", mode: "standard" | "models") => localStorage.setItem(groupingKey(kind), mode);
 
-/** Model groups defer their selected row's submitter reads until SE Analyze. */
-it("defers Model group ownership reads until SE Analyze", async () => {
+/** Model Metrics needs no ownership, and SE Analyze can authorize without detail reads. */
+it("resolves Model row ownership without detail reads", async () => {
   remember("custom", "models");
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup();
@@ -64,8 +64,11 @@ it("defers Model group ownership reads until SE Analyze", async () => {
   mount("custom");
   await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`] }));
   expect(fetchRunGroup).not.toHaveBeenCalled();
+  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalledWith(OWNED_GROUPS_PATH, expect.anything());
   await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
-  await waitFor(() => expect(fetchRunGroup).toHaveBeenCalled());
+  await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  expect(fetchRunGroup).not.toHaveBeenCalled();
+  expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => path === OWNED_GROUPS_PATH)).toHaveLength(1);
 });
 
 it("opens Metrics on the setup's board once the benchmark has a saved model group", async () => {

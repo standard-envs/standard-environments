@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CustomBenchmark, StoredBenchmarkRounds
+from ge_api.db.tables import CustomBenchmark, RunGroup, StoredBenchmarkRounds
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
 from ge_api.deps import (
@@ -1067,6 +1067,28 @@ async def read_analyze_board_status(
     except AnalyzeStatsUnavailable as exc:
         raise HTTPException(404, detail=str(exc)) from exc
     return AnalyzeBoardStatus.model_validate(result)
+
+
+@router.get(
+    "/{benchmark_id}/analyze/owned-run-groups",
+    response_model=list[UUID],
+    responses={404: {"description": "No such readable custom benchmark"}},
+)
+async def read_analyze_owned_run_groups(
+    benchmark_id: UUID, principal: CurrentUser, session: DbSession
+) -> list[UUID]:
+    """List the caller's own run group IDs for SE Analyze on a readable benchmark."""
+    try:
+        await load_owned(session, principal, benchmark_id, edit=False)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    owned = await session.scalars(
+        sa.select(RunGroup.group_id).where(
+            RunGroup.custom_benchmark_id == benchmark_id,
+            RunGroup.submitted_by == principal.user_id,
+        )
+    )
+    return list(owned)
 
 
 @router.get(

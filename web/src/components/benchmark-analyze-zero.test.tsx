@@ -16,8 +16,9 @@ import { getSnapshot, PRESETS, setIdentity } from "@/lib/identity-store";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 
-/** Whether a leaderboard page, not the groups summary or the opening-view answer, was read over REST. */
-const pageReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => !String(path).endsWith("/leaderboard/groups/summary") && !String(path).endsWith("/leaderboard/model-groups/default"));
+/** REST reads of leaderboard pages in either grouping. */
+const pageReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) =>
+  /\/leaderboard(?:\/model-groups)?\?/.test(path));
 
 /** Keep the row metadata that a split replica publishes, without its grades. */
 function splitRow(args: Parameters<typeof pageRow>[0], total = groupPage.total, calculation = 1) {

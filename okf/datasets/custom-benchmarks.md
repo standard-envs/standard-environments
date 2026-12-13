@@ -980,10 +980,11 @@ the URL, displays frozen per-configuration metrics, and can queue individual mas
 reports followed by a comparison of their saved outputs. Reports without structured
 metrics remain readable; their dashboards can use current authorized group, job and trial records without another analysis. Automatic primary trace enrichment adds turn-level token charts with explicit coverage.
 
-Analyze reuses the benchmark's loaded run page for submitter checks; runs outside
-that page use the authorized run-detail read, and admins need no ownership reads.
-The fallback observer keeps each run's immutable submitter fresh indefinitely;
-other observers of that shared run-detail query retain their own freshness rules.
+SE Analyze checks launch ownership against the complete Zero run group source list
+when it covers the row's evidence. Otherwise GET /custom-benchmarks/{id}/analyze/owned-run-groups
+checks benchmark read access and returns only this caller's submitted group IDs.
+A contributor must own every pooled run on a Standard or Model row. Operators can
+launch without this read, and Metrics makes no ownership request.
 The [shared analysis reads](../strategy/ge-analyze-implementation.md#shared-analysis-reads)
 keep report controls, in-page results and standalone reports on the same per-user cache.
 

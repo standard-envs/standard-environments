@@ -41520,6 +41520,58 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/analyze/owned-run-groups": {
+      "get": {
+        "description": "List the caller's own run group IDs for SE Analyze on a readable benchmark.",
+        "operationId": "readAnalyzeOwnedRunGroups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "title": "Response Readanalyzeownedrungroups",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such readable custom benchmark"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Analyze Owned Run Groups",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/analyze/status": {
       "get": {
         "description": "A group partition's or a model setup's board ids, score flags and regrade\ncounts under the board read's rule, for a page with the board from elsewhere.",

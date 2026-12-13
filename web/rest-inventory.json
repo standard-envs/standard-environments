@@ -83,6 +83,7 @@
     {"method":"PATCH","path":"/custom-benchmarks/{benchmark_id}","tag":"custom-benchmarks","summary":"Replace a custom benchmark's name, description, taxonomy and tags","kind":"write","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"GET","path":"/custom-benchmarks/{benchmark_id}/analyze","tag":"custom-benchmarks","summary":"Read Analyze Board","kind":"page-read","files":["src/data/analyze-board.ts"]},
     {"method":"GET","path":"/custom-benchmarks/{benchmark_id}/analyze/new-trials","tag":"custom-benchmarks","summary":"Read Analyze New Trials","kind":"page-read","files":["src/data/analyze-board.ts"]},
+    {"method":"GET","path":"/custom-benchmarks/{benchmark_id}/analyze/owned-run-groups","tag":"custom-benchmarks","summary":"Read Analyze Owned Run Groups","kind":"page-read","files":["src/data/analyze-run-ownership.ts"]},
     {"method":"GET","path":"/custom-benchmarks/{benchmark_id}/analyze/status","tag":"custom-benchmarks","summary":"Read Analyze Board Status","kind":"page-read","files":["src/data/analyze-board.ts"]},
     {"method":"POST","path":"/custom-benchmarks/{benchmark_id}/archive","tag":"custom-benchmarks","summary":"Archive a custom benchmark; its runs stay readable","kind":"write","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"GET","path":"/custom-benchmarks/{benchmark_id}/behind-forks","tag":"custom-benchmarks","summary":"Members the caller could update from their origin","kind":"page-read","files":["src/data/custom-benchmarks-client.ts"]},
