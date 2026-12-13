@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, Storage
-from ge_api.routers.source_admission import source_slot, uploaded_archive
+from ge_api.routers.source_admission import source_slot
 from ge_api.routers.source_responses import ARCHIVE_BODY, FILE_BODY, file_response
 from ge_api.services.harness_sources import SourceTree
 from ge_api.services.harness_versions import (
@@ -18,7 +18,7 @@ from ge_api.services.harness_versions import (
     archive_bytes,
     version_files,
 )
-from ge_api.services.harness_workers import source_thread
+from ge_api.services.harness_workers import source_stream
 from ge_api.services.mcp_catalog import (
     README,
     CatalogEntry,
@@ -195,18 +195,17 @@ async def push_mcp_server(
         tool_count=tool_count,
         needs_credentials=needs_credentials,
     )
-    async with uploaded_archive(request, principal.user_id) as content:
-        try:
-            files = await source_thread(unpack, content)
-            await ingest_server(
-                session,
-                storage,
-                entry,
-                files,
-                platform_key_prefix=services.settings.identity.api_key_prefix,
-            )
-        except (ValueError, UnicodeError) as exc:
-            raise HTTPException(422, str(exc)) from exc
+    try:
+        files = await source_stream(unpack, request.stream())
+        await ingest_server(
+            session,
+            storage,
+            entry,
+            files,
+            platform_key_prefix=services.settings.identity.api_key_prefix,
+        )
+    except (ValueError, UnicodeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
     # The upsert bypassed the identity map, which keeps loaded rows past commit.
     row = await session.get(McpCatalogServer, entry.slug, populate_existing=True)
     assert row is not None

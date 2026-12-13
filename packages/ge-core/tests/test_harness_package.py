@@ -131,15 +131,26 @@ def test_hidden_tar_metadata_has_an_expansion_limit(monkeypatch):
         unpack(data.getvalue())
 
 
-@pytest.mark.parametrize("setting", ["MAX_ARCHIVE", "MAX_UNPACKED", "MAX_FILES"])
+@pytest.mark.parametrize("setting", ["MAX_UNPACKED", "MAX_FILES"])
 def test_archive_budgets_refuse_oversized_packages(monkeypatch, setting):
-    """Compressed bytes, expanded bytes and regular files each enforce their cap."""
+    """Expanded bytes and regular files each enforce their cap."""
     from ge_cli_core import harness_package
 
     data = pack({"first.py": b"1234", "second.py": b"5678"})
     monkeypatch.setattr(harness_package, setting, 1)
     with pytest.raises(ValueError, match="exceeds"):
         unpack(data)
+
+
+def test_an_archive_over_32_mib_packs_and_unpacks(monkeypatch):
+    """No compressed-size limit; storing without compression keeps this fast."""
+    from functools import partial
+
+    monkeypatch.setattr(gzip, "GzipFile", partial(gzip.GzipFile, compresslevel=0))
+    files = {"blob.bin": bytes(33 << 20)}
+    data = pack(files)
+    assert len(data) > 32 << 20
+    assert unpack(data) == files
 
 
 def test_unpack_does_not_require_temporary_disk(monkeypatch):

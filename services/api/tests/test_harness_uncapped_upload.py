@@ -1,0 +1,263 @@
+"""Source uploads have no slot, compressed-size or deadline limit and stream in."""
+
+import asyncio
+import threading
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from ge_api import deps
+from ge_api.routers import harnesses, mcp_catalog, source_admission
+from ge_api.services import harness_upstream, repo_sources
+from ge_api.services.harness_workers import source_stream
+from ge_core.ports.identity import Principal, Role
+
+HARNESS = "/harnesses/versions"
+MCP = "/mcp-catalog/servers?name=n&group=g&language=python&transport=http"
+UPLOADS = [HARNESS, MCP]
+MIB = bytes(1 << 20)
+
+
+@pytest.fixture
+def app():
+    """Both upload routers, with database, storage and GitHub left unused."""
+    app = FastAPI()
+    app.include_router(harnesses.router)
+    app.include_router(mcp_catalog.router)
+
+    def principal():
+        """An admin, who may push to either route."""
+        return Principal(user_id="alice", role=Role.ADMIN)
+
+    def unused():
+        """A dependency no refused body reaches."""
+        return None
+
+    def services():
+        """The key prefix the upload routes pass on."""
+        return SimpleNamespace(
+            settings=SimpleNamespace(identity=SimpleNamespace(api_key_prefix="ge-sk-"))
+        )
+
+    app.dependency_overrides[deps.get_current_user] = principal
+    app.dependency_overrides[deps.get_session] = unused
+    app.dependency_overrides[deps.get_object_storage] = unused
+    app.dependency_overrides[deps.get_services] = services
+    return app
+
+
+@pytest.fixture
+def parser(monkeypatch):
+    """Replace both routes' parser; the refusal it raises reports what it read."""
+
+    def use(function):
+        """Install *function* as the harness and the MCP parser."""
+        monkeypatch.setattr(harnesses, "unpack", function)
+        monkeypatch.setattr(mcp_catalog, "unpack", function)
+
+    def length(source):
+        """Read the whole body and refuse it by its length."""
+        raise ValueError(f"read {len(source.read())}")
+
+    use(length)
+    return use
+
+
+def client(app):
+    """An in-process client for *app*."""
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    )
+
+
+@pytest.mark.parametrize("path", UPLOADS)
+async def test_a_body_over_32_mib_reaches_the_parser(app, parser, path):
+    """No compressed-size limit refuses the upload before it is read."""
+
+    async def body():
+        """Send 33 MiB."""
+        for _ in range(33):
+            yield MIB
+
+    async with client(app) as http:
+        response = await http.post(path, content=body())
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == f"read {33 << 20}"
+
+
+@pytest.mark.parametrize("path", UPLOADS)
+async def test_uploads_run_side_by_side(app, parser, path):
+    """One caller's third upload is read while two others are still arriving."""
+    release = asyncio.Event()
+
+    async def body(started):
+        """Send one chunk and hold the rest until released."""
+        started.set()
+        yield b"a"
+        await release.wait()
+
+    async with client(app) as http:
+        started = [asyncio.Event() for _ in range(3)]
+        tasks = [
+            asyncio.create_task(http.post(path, content=body(event)))
+            for event in started
+        ]
+        try:
+            for event, task in zip(started, tasks, strict=True):
+                waiter = asyncio.create_task(event.wait())
+                await asyncio.wait(
+                    [waiter, task], timeout=0.5, return_when=asyncio.FIRST_COMPLETED
+                )
+                waiter.cancel()
+            assert [t.result().status_code for t in tasks if t.done()] == []
+            release.set()
+            responses = await asyncio.gather(*tasks)
+            assert [r.status_code for r in responses] == [422, 422, 422]
+        finally:
+            release.set()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.parametrize("path", UPLOADS)
+async def test_a_busy_source_read_does_not_refuse_an_upload(app, parser, path):
+    """Uploads take no slot, so reads holding both read slots do not stop one."""
+    for _ in range(2):
+        assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
+    try:
+        async with client(app) as http:
+            response = await http.post(path, content=b"abc")
+    finally:
+        for _ in range(2):
+            source_admission._SOURCE_SLOTS.release()
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("path", UPLOADS)
+async def test_a_slow_body_has_no_total_deadline(app, parser, monkeypatch, path):
+    """An hour of event-loop time between two chunks does not end the upload."""
+
+    async def body():
+        """Send a chunk, move the loop's clock an hour on, then send another."""
+        loop = asyncio.get_running_loop()
+        now = loop.time
+        yield b"a"
+        monkeypatch.setattr(loop, "time", lambda: now() + 3600)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        yield b"b"
+
+    async with client(app) as http:
+        response = await http.post(path, content=body())
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == "read 2"
+
+
+@pytest.mark.parametrize("path", UPLOADS)
+async def test_the_parser_reads_while_the_upload_arrives(app, parser, path):
+    """The second chunk is sent only once the parser has read the first."""
+    seen = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def parse(source):
+        """Signal the first chunk, then refuse with the rest of the body."""
+        assert source.read(5) == b"first"
+        loop.call_soon_threadsafe(seen.set)
+        raise ValueError(source.read().decode())
+
+    async def body():
+        """Wait for the parser between two chunks."""
+        yield b"first"
+        await asyncio.wait_for(seen.wait(), 0.5)
+        yield b"second"
+
+    parser(parse)
+    async with client(app) as http:
+        response = await http.post(path, content=body())
+    assert response.json()["detail"] == "second"
+
+
+async def test_the_parser_reads_while_the_repository_archive_arrives(app, monkeypatch):
+    """A repository import parses GitHub's archive without holding it whole."""
+    seen = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    async def archive(token, full_name, revision):
+        """Send the second chunk only once the parser has read the first."""
+        yield b"first"
+        await asyncio.wait_for(seen.wait(), 0.5)
+        yield b"second"
+
+    def parse(source):
+        """Signal the first chunk, then refuse with the rest of the archive."""
+        assert source.read(5) == b"first"
+        loop.call_soon_threadsafe(seen.set)
+        raise ValueError(source.read().decode())
+
+    source = SimpleNamespace(full_name="o/r", default_branch="main")
+    github = Mock(
+        head_commit=AsyncMock(return_value="a" * 40),
+        tree=AsyncMock(return_value=[]),
+        archive=archive,
+    )
+    monkeypatch.setattr(
+        repo_sources, "load_repo_source", AsyncMock(return_value=source)
+    )
+    monkeypatch.setattr(
+        repo_sources, "authorize_source", AsyncMock(return_value="token")
+    )
+    monkeypatch.setattr(harnesses, "unpack_repository", parse)
+    app.dependency_overrides[deps.get_github_app] = lambda: github
+
+    async with client(app) as http:
+        response = await http.post(
+            "/harnesses/imports",
+            json={"source_id": "00000000-0000-0000-0000-000000000001"},
+        )
+    assert response.json()["detail"] == "second"
+
+
+async def test_browsing_reads_a_large_upstream_archive_as_it_arrives(monkeypatch):
+    """An archive over 32 MiB is listed from its own stream, not the tree API."""
+    seen = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    asked = []
+
+    def parse(source):
+        """Signal the first chunk, then read the rest."""
+        assert source.read(5) == b"first"
+        loop.call_soon_threadsafe(seen.set)
+        source.read()
+        return {"a.py": 1}
+
+    async def body():
+        """Send the second chunk only once the parser has read the first."""
+        yield b"first"
+        await asyncio.wait_for(seen.wait(), 0.5)
+        for _ in range(33):
+            yield MIB
+
+    def answer(request):
+        """Serve the codeload archive and record what was asked."""
+        asked.append(request.url.host)
+        return httpx.Response(200, content=body())
+
+    monkeypatch.setattr(harness_upstream, "archive_tree", parse)
+    session = Mock(scalar=AsyncMock(return_value=None), commit=AsyncMock())
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
+        sizes = await harness_upstream.tree_sizes(session, http, "o/r", "a" * 40)
+    assert sizes == {"a.py": 1}
+    assert asked == ["codeload.github.com"]
+
+
+async def test_an_archive_is_parsed_on_an_archive_reader_thread():
+    """Parsing stays off the default pool, on threads named for what they read."""
+
+    async def body():
+        """Send one chunk."""
+        yield b"x"
+
+    name = await source_stream(lambda _: threading.current_thread().name, body())
+    assert name.startswith("archive-reader")

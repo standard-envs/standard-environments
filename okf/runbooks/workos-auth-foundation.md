@@ -308,7 +308,7 @@ SPEC 402 shape under any prefix (`<prefix>-<12 hex>.<secret>`, scheme case-insen
 the web needs no copy of `GE_IDENTITY__API_KEY_PREFIX`. That key is forwarded unchanged,
 without the Origin check, for FastAPI to verify; a session still wins over a key. Each identity
 (session, key or dev user) may have two uploads in flight through the bridge
-(`POST /bundles`, `/harnesses/versions`, `/mcp-catalog/servers` (STA-473, 2026-12-05; 32 MiB, like a harness archive), `/docs/images`, `/docs/videos`, `/skill-overlays`,
+(`POST /bundles`, `/harnesses/versions`, `/mcp-catalog/servers` (STA-473, 2026-12-05), `/docs/images`, `/docs/videos`, `/skill-overlays`,
 `/rounds/{id}/analyses`, `/analyses`, and
 `PUT /uploads/{id}/files/{n}`; `/skill2env/sources/upload` left this list on 2026-11-21 with
 the Skill2Env tile), and six in all (429 past
@@ -319,9 +319,9 @@ proxied request and passes on only its first 10 MB, so an upload through it arri
 route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
 `withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the
 sign-in verifier) on the response, sent when the upload is answered, as the proxy's were. A presented key is not verified until the API reads the body, so on
-every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. Documentation video requests have no size limit in any bridge lane or at the API; the upload deadlines below still apply. The API repeats the per-user limit after
+every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. Documentation video requests have no size limit in any bridge lane or at the API; the upload deadlines below still apply. Harness and MCP server archives (`POST /harnesses/versions`, `/mcp-catalog/servers`; STA-489, 2026-12-12) have no limit on one archive's compressed size in any bridge lane or at the API, but both still unpack to at most 128 MiB and 10,000 files, saved harness versions count against their owner's 1 GiB of compressed bytes, and Cloudflare's edge limits a request body by plan. The API repeats the per-user limit after
 sign-in (`deps.upload_slot`) on bundle, overlay, analysis and upload session routes, including open and finalize, whichever keys
-or sessions they use, so one user's self-issued keys cannot hold every upload reader (429). FastAPI still
+or sessions they use, so one user's self-issued keys cannot hold every upload reader on those routes (429). Harness and MCP archive pushes have no per-user limit in the API (STA-489): only the bridge counts them, per identity, so one user with three keys can fill all six of its slots. FastAPI still
 authenticates every protected call independently. The bridge default is 256 MiB plus 1 MiB
 of framing; narrower route limits apply as above. An
 upload that sends nothing for 60 seconds, or is still sending after 15 minutes, is refused
