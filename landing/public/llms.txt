@@ -152,6 +152,7 @@ The public site. Everything else needs a sign-in.
 - [Home](https://standardenvs.com/): what the platform does, and the early-access form
 - [Benchmarks](https://standardenvs.com/benchmarks/): listed benchmarks with their leaderboards, task lists and graded runs, readable without signing in
 - [About](https://standardenvs.com/about/): what the platform does, how it runs and how to reach the team
+- [CLI reference](https://standardenvs.com/docs/cli/): install and use the Standard Environments command-line tool
 - [Blog](https://standardenvs.com/blog/): posts from the team
 - [Blog RSS feed](https://standardenvs.com/blog/rss.xml): the same posts as a feed
 - [Contact](https://standardenvs.com/contact/): access requests, questions and workflow builds

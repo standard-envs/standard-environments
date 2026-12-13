@@ -14,6 +14,7 @@ related:
   - "okf/adrs/adr-0030-cli-pypi-packaging.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-790"
+  - "https://linear.app/standard-environments/issue/STA-855"
   - "https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/"
   - "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers"
 ---
@@ -29,6 +30,8 @@ GitHub groups runs by event and ref. A newer run can replace a queued run in
 its group while the active run finishes.
 Each build uses a fresh uv cache on the runner and requires hashes for its
 build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
+Both distributions link to the signed-out CLI reference at
+`https://standardenvs.com/docs/cli` and the public contact page for support.
 
 ## One-time setup
 
@@ -56,16 +59,18 @@ build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
 ## Cut and verify a release
 
 1. In a checkout of `main`, choose the merged release commit with the publish
-   workflow. Confirm `cli/pyproject.toml` and
-   `packages/ge-cli-core/pyproject.toml` have the same intended version and that
-   the CLI pins that version of core. After the environment and publisher setup,
-   tag and push the selected commit. This example releases `0.1.0` at the tip of
-   `origin/main` after fetching it.
+   workflow and set `TAG` to its intended `cli-v<version>` release tag.
+   Confirm `cli/pyproject.toml` and `packages/ge-cli-core/pyproject.toml` both
+   match the tag's `VERSION` and that the CLI pins that version of core.
+   After the environment and publisher setup, tag and push the selected commit.
+   This example tags the fetched tip of `origin/main`.
 
    ```bash
+   TAG=cli-v0.1.0
+   VERSION=${TAG#cli-v}
    git fetch origin main
-   git tag -a cli-v0.1.0 origin/main -m "se 0.1.0"
-   git push origin refs/tags/cli-v0.1.0
+   git tag -a "$TAG" origin/main -m "se $VERSION"
+   git push origin "refs/tags/$TAG"
    ```
 
 2. Open **Publish CLI distributions** in GitHub Actions for that tag and copy
@@ -84,11 +89,20 @@ build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
 
 3. After the TestPyPI installation succeeds, select **Review deployments** on
    the same Actions run and approve `pypi`. Confirm both packages appear on
-   PyPI at the tagged version after `publish-pypi` succeeds.
+   PyPI at the tagged version after `publish-pypi` succeeds. Use the same
+   `VERSION` from step 1 for the smoke command.
 
    ```bash
-   uv tool run --isolated --from ge-cli==0.1.0 se --help
+   uv tool run --isolated --from "ge-cli==$VERSION" se --help
    ```
+
+4. After both distributions from the approved release are on PyPI and the smoke
+   command succeeds, update the public CLI reference in `landing/src/pages/docs/cli.astro`.
+   For the first release, replace the pending-release text with
+   `uv tool install ge-cli==<version>` and `pip install ge-cli==<version>`,
+   substituting the verified `VERSION`. For a later release, update both existing
+   pins to that version. Update `landing/tests/landing-build.test.mjs` to expect
+   the same version in either case.
 
 Use the repository checkout instructions in the CLI guide until the first
 release is available on PyPI.

@@ -4,6 +4,11 @@ import { APP_ORIGIN, SITE_NAME } from "../lib/brand";
 import { hasPublicBlog } from "../lib/posts";
 import ThemeToggle from "./ThemeToggle.astro";
 
+interface Props {
+  showSignIn?: boolean;
+}
+
+const { showSignIn = true } = Astro.props;
 const hasBlog = await hasPublicBlog();
 const path = Astro.url.pathname;
 /** `aria-current="page"` for the link whose section holds this page. */
@@ -20,7 +25,7 @@ const current = (prefix: string) => (path.startsWith(prefix) ? "page" : undefine
     <a href="/about/" aria-current={current("/about/")}>About</a>
     {hasBlog && <a href="/blog/" aria-current={current("/blog/")}>Blog</a>}
     <a href="/contact/" aria-current={current("/contact/")}>Contact</a>
-    <a class="signIn" href={`${APP_ORIGIN}/auth/sign-in`}>Developer sign in</a>
+    {showSignIn && <a class="signIn" href={`${APP_ORIGIN}/auth/sign-in`}>Developer sign in</a>}
     <ThemeToggle />
     <a class="button" href="/#access">Get early access</a>
   </nav>
