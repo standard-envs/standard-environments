@@ -2,7 +2,7 @@
 
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
-from typing import Any, cast
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
@@ -656,10 +656,21 @@ async def test_a_rebuilt_month_brings_its_charges(monkeypatch) -> None:
     session.scalars.return_value = []
     rows = [("2026-10", False, None), ("2026-11", False, None)]
     _targeted_pass(monkeypatch, session, AsyncMock(return_value=rows))
-    views: list[Any] = []
     internal = "00000000-0000-4000-8000-000000000009"
+    started = datetime(2026, 10, 12, 15, tzinfo=UTC)
+    views = [
+        _view(
+            AttemptFacts(
+                UUID(int=62), "k", "alice", "runs", "gcpbatch", started, internal
+            ),
+            None,
+            AttemptNumbers(estimate=5),
+            started.date(),
+        )
+    ]
     sync = AsyncMock(return_value=[])
     monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=views))
+    monkeypatch.setattr(stored, "_sync_attempt_views", AsyncMock())
     monkeypatch.setattr(
         stored,
         "organization_facts",
@@ -679,6 +690,8 @@ async def test_a_rebuilt_month_brings_its_charges(monkeypatch) -> None:
         spend_alert_threshold_cents=10_000,
         excluded_organizations={internal},
     )
+    [call] = sync.await_args_list
+    assert call.args[2] is views
 
 
 @pytest.mark.parametrize("commit_fails", [False, True])
