@@ -905,6 +905,9 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
   process is replaced the same way to retry. Restarts wait
   5, 10, 20, then at most 30 seconds, reloading code and configuration on each attempt;
   reaching worker startup resets the delay. Ctrl-C or SIGTERM stops the wait.
+  A refused or dropped database connection that escapes the worker (Cloud SQL's
+  Sunday maintenance restart, 2026-12-13) is replaced the same way and logs ERROR;
+  any other exception logs CRITICAL `worker crashed` and exits.
   Other `WorkerFailFast` faults still exit 1. This applies to local and hosted workers;
   an immutable hosted image needs deployment replacement if its schema is stale.
   Recovery never applies migrations or bypasses the schema check.

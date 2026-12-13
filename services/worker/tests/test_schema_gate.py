@@ -10,8 +10,10 @@ import sys
 from pathlib import Path
 from typing import cast
 
+import asyncpg
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_worker import main as worker_main
@@ -92,24 +94,56 @@ def test_entrypoint_logs_one_fail_fast_line_and_exits(monkeypatch, caplog) -> No
     assert messages == ["worker refused to poll: control lease lost"]
 
 
-def test_entrypoint_logs_an_unexpected_crash_at_critical(monkeypatch, caplog) -> None:
+def _wrapped(
+    orig: Exception, adapted: type[Exception], *, invalidated: bool
+) -> sa.exc.DBAPIError:
+    """An asyncpg error as a session raises it: translated by SQLAlchemy's asyncpg
+    adapter, then wrapped in its DBAPIError."""
+    translated = adapted(f"{type(orig)}: {orig}")
+    translated.__cause__ = orig
+    return sa.exc.DBAPIError.instance(
+        "SELECT 1",
+        {},
+        translated,
+        AsyncAdapt_asyncpg_dbapi.Error,
+        connection_invalidated=invalidated,
+    )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        RuntimeError("event loop exploded"),
+        # An OSError that is no connection fault, such as a host flock.
+        PermissionError(13, "Permission denied"),
+        _wrapped(
+            asyncpg.exceptions.UniqueViolationError("duplicate key"),
+            AsyncAdapt_asyncpg_dbapi.IntegrityError,
+            invalidated=False,
+        ),
+    ],
+)
+def test_entrypoint_logs_an_unexpected_crash_at_critical(
+    monkeypatch, caplog, fault
+) -> None:
     """A crash nobody anticipated reaches the production CRITICAL alert, then exits."""
 
     async def crash() -> None:
-        raise RuntimeError("event loop exploded")
+        raise fault
 
     monkeypatch.setattr(worker_main, "run", crash)
     monkeypatch.setattr(worker_main.logger, "disabled", False)
+    monkeypatch.setattr(os, "execv", lambda *_args: pytest.fail("restarted"))
 
     with (
         caplog.at_level(logging.CRITICAL, logger="ge_worker"),
-        pytest.raises(RuntimeError, match="event loop exploded"),
+        pytest.raises(type(fault)),
     ):
         worker_main.main()
 
     [record] = caplog.records
     assert record.levelno == logging.CRITICAL
-    assert record.getMessage() == "worker crashed: event loop exploded"
+    assert record.getMessage() == f"worker crashed: {fault}"
     assert record.exc_info is not None
 
 
@@ -141,12 +175,26 @@ def test_a_settings_crash_reaches_the_alert_format(tmp_path) -> None:
         # A dropped connection loses the lease; its old session may still hold it.
         ControlLeaseLost("control lease for 'local-djb' lost: connection closed"),
         ControlLeaseHeld("local-djb", "pid 4242 on host-a"),
+        # Cloud SQL's maintenance restart (2026-12-13) refuses, then drops, connections.
+        ConnectionRefusedError(111, "Connect call failed ('10.124.0.3', 3307)"),
+        asyncpg.exceptions.ConnectionDoesNotExistError(
+            "connection was closed in the middle of operation"
+        ),
+        asyncpg.exceptions.InterfaceError(
+            "cannot perform operation: connection is closed"
+        ),
+        _wrapped(
+            asyncpg.exceptions.ConnectionDoesNotExistError("connection was closed"),
+            AsyncAdapt_asyncpg_dbapi.Error,
+            invalidated=True,
+        ),
     ],
 )
 def test_restartable_fault_restarts_the_interpreter_after_backoff(
     monkeypatch, fault
 ) -> None:
-    """A schema or control-lease fault reloads code with the original launch args."""
+    """A schema, control-lease or database-connection fault reloads code with the
+    original launch args."""
     sleeps: list[float] = []
     executions: list[tuple[str, list[str]]] = []
 

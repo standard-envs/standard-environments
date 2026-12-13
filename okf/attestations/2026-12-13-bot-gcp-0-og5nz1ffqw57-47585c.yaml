@@ -1,0 +1,56 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot/gcp-0.og5nz1ffqw57"
+  at: "2026-12-13T08:33:22.550128Z"
+  kind: reread
+  status: pass
+  method: "Read the GE critical log line bullet and the worker-loop restart bullet against ge_worker/main.py (main, _database_unreachable, _restart_after_fault, _backoff_delay) and infra/control-plane/modules/cloud-sql/main.tf (maintenance_window day 7 hour 8); test_schema_gate.py's new restart cases failed before the change and pass after. The rest of each note was not re-read."
+  details: "Alert 0.og5nz1ffqw57 (2026-12-13): a refused or dropped database connection now restarts the worker with backoff at ERROR instead of CRITICAL worker crashed; both notes say so."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/bot/gcp-0.og5nz1ffqw57"
+  at: "2026-12-13T08:33:22.550128Z"
+  kind: reread
+  status: pass
+  method: "Read the GE critical log line bullet and the worker-loop restart bullet against ge_worker/main.py (main, _database_unreachable, _restart_after_fault, _backoff_delay) and infra/control-plane/modules/cloud-sql/main.tf (maintenance_window day 7 hour 8); test_schema_gate.py's new restart cases failed before the change and pass after. The rest of each note was not re-read."
+  details: "Alert 0.og5nz1ffqw57 (2026-12-13): a refused or dropped database connection now restarts the worker with backoff at ERROR instead of CRITICAL worker crashed; both notes say so."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/bot/gcp-0.og5nz1ffqw57"
+  at: "2026-12-13T08:33:25.654204Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ge_worker/main.py changed. Searched each note for worker crashed, refused to poll, restart, execv, GE_WORKER_RESTART and CRITICAL; none describes main()'s exception handling. The notes were not otherwise re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/bot/gcp-0.og5nz1ffqw57"
+  at: "2026-12-13T08:33:25.654204Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ge_worker/main.py changed. Searched each note for worker crashed, refused to poll, restart, execv, GE_WORKER_RESTART and CRITICAL; none describes main()'s exception handling. The notes were not otherwise re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/bot/gcp-0.og5nz1ffqw57"
+  at: "2026-12-13T08:33:25.654204Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ge_worker/main.py changed. Searched each note for worker crashed, refused to poll, restart, execv, GE_WORKER_RESTART and CRITICAL; none describes main()'s exception handling. The notes were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/bot/gcp-0.og5nz1ffqw57"
+  at: "2026-12-13T08:33:25.654204Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ge_worker/main.py changed. Searched each note for worker crashed, refused to poll, restart, execv, GE_WORKER_RESTART and CRITICAL; none describes main()'s exception handling. The notes were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/bot/gcp-0.og5nz1ffqw57"
+  at: "2026-12-13T08:33:25.654204Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ge_worker/main.py changed. Searched each note for worker crashed, refused to poll, restart, execv, GE_WORKER_RESTART and CRITICAL; none describes main()'s exception handling. The notes were not otherwise re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/bot/gcp-0.og5nz1ffqw57"
+  at: "2026-12-13T08:33:25.654204Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ge_worker/main.py changed. Searched each note for worker crashed, refused to poll, restart, execv, GE_WORKER_RESTART and CRITICAL; none describes main()'s exception handling. The notes were not otherwise re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/bot/gcp-0.og5nz1ffqw57"
+  at: "2026-12-13T08:33:25.654204Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ge_worker/main.py changed. Searched each note for worker crashed, refused to poll, restart, execv, GE_WORKER_RESTART and CRITICAL; none describes main()'s exception handling. The notes were not otherwise re-read."

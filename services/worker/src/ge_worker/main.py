@@ -24,6 +24,8 @@ from types import FrameType
 from typing import Any
 from uuid import UUID
 
+import asyncpg
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -1350,8 +1352,8 @@ async def warm_runner_code(runners: Mapping[str, object]) -> None:
 
 
 def main() -> None:
-    """Reload after schema or control-lease faults; leave other fatal errors to the
-    operator."""
+    """Reload after schema, control-lease or database-connection faults; leave other
+    fatal errors to the operator."""
     # Before settings load, so a crash reading them still logs in the alert format.
     configure_process_logging()
     try:
@@ -1368,8 +1370,34 @@ def main() -> None:
         logger.critical("worker refused to poll: %s", exc)
         raise SystemExit(1) from None
     except Exception as exc:
+        if _database_unreachable(exc):
+            _restart_after_fault(exc)
+            return
         logger.critical("worker crashed: %s", exc, exc_info=True)
         raise
+
+
+def _database_unreachable(exc: BaseException) -> bool:
+    """True when *exc*, or a driver error it wraps, is a refused or dropped database
+    connection, as a Cloud SQL maintenance restart raises."""
+    chain: list[BaseException] = []
+    error: BaseException | None = exc
+    while error is not None and error not in chain:
+        chain.append(error)
+        if isinstance(error, sa.exc.DBAPIError):
+            if error.connection_invalidated:
+                return True
+            error = error.orig
+            continue
+        if isinstance(
+            error, (ConnectionError, asyncpg.exceptions.ConnectionDoesNotExistError)
+        ) or (
+            isinstance(error, asyncpg.exceptions.InterfaceError)
+            and "connection is closed" in str(error)
+        ):
+            return True
+        error = error.__cause__
+    return False
 
 
 def _backoff_delay(attempt: int) -> int:
@@ -1377,7 +1405,7 @@ def _backoff_delay(attempt: int) -> int:
     return min(30, 5 * 2 ** min(attempt, 3))
 
 
-def _restart_after_fault(exc: WorkerFailFast) -> None:
+def _restart_after_fault(exc: Exception) -> None:
     """Carry bounded backoff across exec so a checkout update reloads every retry."""
     try:
         attempt = max(0, int(os.environ.get("GE_WORKER_RESTART_ATTEMPT", "0")))
