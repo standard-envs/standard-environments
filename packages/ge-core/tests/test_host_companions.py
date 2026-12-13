@@ -105,6 +105,23 @@ def test_pytorch_index_carries_its_wheel_host():
     assert "download-r2.pytorch.org" not in with_companions(["github.com"])
 
 
+def test_gradle_services_carries_its_release_redirect_hosts():
+    """Gradle distributions redirect through GitHub to its release assets."""
+    assert with_companions(["services.gradle.org"]) == (
+        "services.gradle.org",
+        "github.com",
+        "release-assets.githubusercontent.com",
+    )
+    assert with_companions(
+        ["release-assets.githubusercontent.com", "services.gradle.org"]
+    ) == (
+        "release-assets.githubusercontent.com",
+        "services.gradle.org",
+        "github.com",
+    )
+    assert "github.com" not in with_companions(["downloads.gradle.org"])
+
+
 def test_github_carries_its_release_archive_and_raw_hosts():
     """Archives, releases and `/raw/` links leave github.com for these hosts."""
     assert with_companions(["github.com"]) == (
@@ -154,7 +171,9 @@ def _approved(tmp_path, hosts):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("parent", ["github.com", "huggingface.co", "go.dev"])
+@pytest.mark.parametrize(
+    "parent", ["github.com", "huggingface.co", "go.dev", "services.gradle.org"]
+)
 async def test_download_host_companions_reach_both_build_and_run_proxies(
     tmp_path, parent
 ):

@@ -19,6 +19,8 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "astral.sh": ("releases.astral.sh",),
         "download.pytorch.org": ("download-r2.pytorch.org",),
+        # Gradle 8.7 distributions redirect through GitHub to its release assets.
+        "services.gradle.org": ("github.com", "release-assets.githubusercontent.com"),
         # Archive, release and `/raw/` redirects seen with curl -sIL, all files that
         # github.com itself serves.
         "github.com": (
