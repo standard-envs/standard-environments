@@ -2508,11 +2508,42 @@ describe("platform jobs", () => {
     expect(cleared).toBeNull();
     expect(fetch).toHaveBeenNthCalledWith(
       1,
-      apiUrl("/jobs/active?task_id=138920ac-ccea-4887-b7f7-d8e53cd0d2f3"),
+      apiUrl(
+        "/jobs/active?task_id=138920ac-ccea-4887-b7f7-d8e53cd0d2f3&empty_if_idle=true",
+      ),
       {
         method: "GET",
         signal: undefined,
       },
+    );
+  });
+
+  it("reads an idle task or draft as no active run from an empty answer", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetch);
+
+    const task = await client.fetchActiveJob(
+      "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+    );
+    const draft = await client.fetchActiveJob({
+      draftRevisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+    });
+
+    expect(task).toBeNull();
+    expect(draft).toBeNull();
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      apiUrl(
+        "/jobs/active?task_id=138920ac-ccea-4887-b7f7-d8e53cd0d2f3&empty_if_idle=true",
+      ),
+      { method: "GET", signal: undefined },
+    );
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      apiUrl(
+        "/jobs/active?draft_revision_id=a21c4102-86f0-408d-b39e-00b0a4f3aa42&empty_if_idle=true",
+      ),
+      { method: "GET", signal: undefined },
     );
   });
 
@@ -2552,7 +2583,9 @@ describe("platform jobs", () => {
       ),
     ).resolves.toBeNull();
     expect(fetch).toHaveBeenCalledWith(
-      apiUrl("/jobs/active?draft_revision_id=a21c4102-86f0-408d-b39e-00b0a4f3aa42"),
+      apiUrl(
+        "/jobs/active?draft_revision_id=a21c4102-86f0-408d-b39e-00b0a4f3aa42&empty_if_idle=true",
+      ),
       expect.objectContaining({ method: "GET" }),
     );
   });

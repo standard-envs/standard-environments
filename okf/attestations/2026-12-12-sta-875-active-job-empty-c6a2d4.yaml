@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "grok/sta-875-active-job-empty"
+  at: "2026-12-12T23:20:19.344410Z"
+  kind: reread
+  status: pass
+  method: "Read the run-discovery bullet against get_active_job in services/api/src/ge_api/routers/jobs.py and fetchActiveJob in web/src/data/client.ts, and the new API and client tests. The rest of the note was not re-read."
+  details: "The web active-job lookup asks for 204 when idle; a request without the flag stays 404."
