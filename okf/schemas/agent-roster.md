@@ -251,10 +251,13 @@ pinned CLI reads its API key from a gateway channel (`plugin_runs.plugin_gateway
 `available` when the caller holds a runnable API key the gateway can call
 (`plugin_runs.own_key_gateway_pair`, the rule `_gateway_pair` admits a save and a launch by), and
 the full row adds one `byo_api_key` route per such key whose catalog is fresh or that the
-read did not list (#1784). A route of a key the read names in `credential` also carries that
-key's models, each under its route choice id (`_own_key_choices`), when its list is fresh, is not a
-page of a longer one, and is a stored list with no `fresh_until` (a live read's list has one and
-would age on a card nothing rebuilds); every other own-key route carries choices only (STA-872). Both need
+read did not list (#1784). Every such route `GET /agents` sends carries choices only, whatever
+keys `credential` names, since its caller names keys freely and no REST reader uses a list there
+(STA-872, Codex review on #3962). Only a stored card's build (`for_pick_card`, set by
+`viewer_cards` alone) gives the route of each key its picks name that key's models, each under
+its route choice id (`_own_key_choices`), when its list is fresh, is not a page of a longer one,
+and is a stored list with no `fresh_until` (a live read's list has one and would age on a card
+nothing rebuilds). Both need
 `cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
 natively is left to its credential path. With the flag those are the row's only own-key routes:
 a trial's gateway proof adds none. A CLI API proxy gets its own `byo_api_key`
@@ -530,9 +533,11 @@ one full rebuild took 0.14–0.28 s, one with nothing changed 0.15–0.22 s.
 
 The card a saved plugin pick opens on is stored too, one `agent_pick_cards` row per account
 and harness, and Settings › Plugins reads it through Zero. `card` holds `row`, the item that
-`GET /agents?agent=<harness>&plugin_picks=true&compact_models=true&credential=<keys>` returns;
-`shared_models`, that page's table of repeated model lists; and `credential_ids`, the
-account's own keys its picks name for that harness, whose model lists the row holds.
+`GET /agents?agent=<harness>&plugin_picks=true&compact_models=true&credential=<keys>` returns,
+except that since STA-872 the route of each `credential_ids` key also holds that key's whole
+fresh stored list, which that GET sends as choices only; `shared_models`, that page's table of
+repeated model lists; and `credential_ids`, the account's own keys its picks name for that
+harness, whose model lists the row holds.
 
 An account has a card for each harness its own `user_plugin_picks` name. An admin or dev also
 has one for each harness `plugin_settings` and `plugin_role_settings` name, since only they
@@ -604,7 +609,8 @@ flight or held for that key is dropped, so it does not overlay the card. Re-list
 `user_cli_models`, which marks the card for a rebuild that Zero delivers. A route holding no list
 (a page of a longer OpenRouter list, a list not fresh or with a deadline, a card built before
 STA-872) is read as before. So is any row this tab read over `GET /agents` (`clientReadSequence`
-set), even one naming the key after a route change, because no listing event re-reads that row.
+set), even one naming the key after a route change: that GET sends no list, and the guard keeps
+a REST row from ever counting as stored, because no listing event re-reads that row.
 Run setup and the benchmark launcher take no stored lists.
 
 A row already on the page stays until a card or a GET replaces it, and of the two the later

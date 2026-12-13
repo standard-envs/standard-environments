@@ -337,7 +337,7 @@ def _own_key_route(
             list(catalog.models) if catalog.freshness is CatalogFreshness.FRESH else []
         )
         # This account catalog repeats for every proven harness in the legacy list
-        # envelope, so only a key a saved pick names keeps its objects (STA-872).
+        # envelope, so only a stored card's picked keys keep their objects (STA-872).
         listed = _live_catalog(
             catalog, fresh, state=ModelCatalogState.GATEWAY_PROVEN, include_models=False
         )
@@ -400,8 +400,10 @@ async def viewer_roster(
     credentials: Sequence[UserCredential] | None = None,
     self_hosted_catalog: ModelCatalog | None = None,
     gateway_id: str | None = None,
+    for_pick_card: bool = False,
 ) -> list[AgentRosterRead]:
-    """Build a viewer's roster, reusing the vault snapshot when supplied."""
+    """Build a viewer's roster, reusing the vault snapshot when supplied; only a stored
+    card's build sets `for_pick_card`, which keeps named keys' whole lists (STA-872)."""
     owner_keys_routes = may_spend_owner_keys(principal, reads.settings)
     platform_gateway_models: list[CatalogModel] = []
     # Only the owner's full trial read lists the platform gateway's stored models.
@@ -438,6 +440,7 @@ async def viewer_roster(
         plugin_picks=plugin_picks,
         credential_ids=credential_ids,
         credentials=credentials,
+        for_pick_card=for_pick_card,
     )
 
 
@@ -463,6 +466,7 @@ async def list_agent_roster(
     # an options object would change every caller's shape and no behaviour.
     credential_ids: frozenset[UUID] = frozenset(),
     credentials: Sequence[UserCredential] | None = None,
+    for_pick_card: bool = False,
 ) -> list[AgentRosterRead]:
     """`only` is one agent at `harness_version`; `plugin_picks` adds plugin picks;
     models load for the preferred and `credential_ids`; `credentials` is pre-read."""
@@ -732,7 +736,9 @@ async def list_agent_roster(
                     _own_key_route(
                         cheaper_credential,
                         cheaper,
-                        models=plugin_picks
+                        # Only a stored card keeps it: `GET /agents` names keys freely.
+                        models=for_pick_card
+                        and plugin_picks
                         and cheaper_credential.credential_id in credential_ids,
                     )
                 )

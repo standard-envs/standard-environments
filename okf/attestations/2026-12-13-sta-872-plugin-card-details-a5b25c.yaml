@@ -82,3 +82,10 @@
   status: pass
   method: "Re-read the STA-872 sentence in the launch-gate own-key refusal paragraph after the second edit against useTargetPick's pluginPicks guard, EmptyRun (no storedListings prop) and benchmark-run-launcher.tsx (unchanged from main); the rest of the note not re-read."
   details: "STA-872 review round: stored lists apply on the plugin page only; run setup and the benchmark launcher take none."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T22:58:57.966657Z"
+  kind: reread
+  status: pass
+  method: "Re-read sections 'Plugin picks read their own verdict' (lines 245-262), 'Stored plugin-pick cards' (528-540) and the card-listing paragraph (592-612) against agents.py viewer_roster/list_agent_roster/_own_key_route, agent_pick_cards.viewer_cards and routers/agents.list_agents at this head; the rest of the note was not re-read in this round"
+  details: "GET /agents own-key routes carry choices only whatever credential names; only a stored card build (for_pick_card, set by viewer_cards) keeps a picked key's whole list; card row = GET item except those lists; clientReadSequence guard kept as provenance (Codex review on #3962)"

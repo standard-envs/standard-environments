@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -123,8 +124,10 @@ def _cards(session: Any) -> dict[str, dict[str, Any]]:
     return cards
 
 
-async def _rest_body(reads: Any, harness: str, credential_ids: list[UUID]) -> Any:
-    """The body `GET /agents` sends the page for one saved pick."""
+async def _rest_body(
+    reads: Any, harness: str | None, credential_ids: list[UUID]
+) -> Any:
+    """The body `GET /agents` sends the page for one saved pick, or every harness."""
     page = await agents_router.list_agents(
         Principal(user_id="viewer", role=Role.CONTRIBUTOR),
         _rebuild_session("contributor", None, []),
@@ -221,8 +224,8 @@ def _route(body: dict[str, Any], key: Any) -> dict[str, Any]:
 async def test_a_card_keeps_the_picked_keys_whole_list_under_its_choice_ids(
     monkeypatch,
 ) -> None:
-    """The key a pick names carries its models on the card, as the page names them,
-    and the REST read naming it gets the same row; other keys' routes keep choices."""
+    """The key a pick names carries its models on the card, as the page names them; the
+    REST read naming it gets the same row less that list; other keys keep choices."""
     picked = _credential(CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, 1)
     default = _credential(CredentialProvider.OPENAI, CredentialKind.API_KEY, 2)
     default.is_default = True
@@ -250,11 +253,41 @@ async def test_a_card_keeps_the_picked_keys_whole_list_under_its_choice_ids(
         "anthropic/model-2",
     ]
     assert "models" not in _route(card["row"], default)
+    without = deepcopy(card["row"])
+    del _route(without, picked)["models"]
     named = await _rest_body(reads, "langgraph", [picked.credential_id])
-    assert named["items"][0] == card["row"]
+    assert named["items"][0] == without
     unnamed = (await _rest_body(reads, "langgraph", []))["items"][0]
     assert "models" not in _route(unnamed, picked)
     assert _route(unnamed, picked)["choices"] == stored["choices"]
+
+
+async def test_a_rest_read_of_every_harness_keeps_a_named_keys_routes_choices_only(
+    monkeypatch,
+) -> None:
+    """`GET /agents` naming a key lists its choices on each harness it routes, never
+    its models inline or shared: only a stored card holds the list (STA-872)."""
+    picked = _credential(CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, 1)
+    _roster(monkeypatch, [picked])
+    listed = AsyncMock(return_value=[(picked, _own_list(picked, 3))])
+    monkeypatch.setattr(agents_service, "own_key_catalogs", listed)
+
+    every = await _rest_body(_reads(), None, [picked.credential_id])
+
+    routed = [
+        route["catalog"]
+        for item in every["items"]
+        for route in item.get("model_routes", [])
+        if route.get("credential_id") == str(picked.credential_id)
+    ]
+    assert len(routed) > 1
+    assert {tuple(catalog["choices"]) for catalog in routed} == {
+        ("anthropic/model-0", "anthropic/model-1", "anthropic/model-2")
+    }
+    assert not [
+        catalog for catalog in routed if {"models", "models_ref"} & set(catalog)
+    ]
+    assert "anthropic/model-0" not in str(every.get("shared_models", {}))
 
 
 @pytest.mark.parametrize(

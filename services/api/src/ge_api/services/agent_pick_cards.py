@@ -70,6 +70,7 @@ async def viewer_cards(
                 plugin_picks=True,
                 credential_ids=frozenset(keys),
                 credentials=credentials,
+                for_pick_card=True,
             )
             rows, shared = dedupe_roster_models(roster)
         except SQLAlchemyError:
