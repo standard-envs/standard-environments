@@ -545,6 +545,12 @@ Status text colors meet the same 4.5:1 contrast threshold as neutral text on the
 ### Harbor trial analysis
 
 The trial toolbar and the task page's Runs section share a one-click Harbor Analyze control.
+Its latest-analysis lookup (`fetchTrialAnalysis`) sends `empty_if_absent=true` on
+`GET /trials/{trial_id}/analysis` so a visible trial with no analysis returns HTTP 204
+instead of logging a 404 console error. The API still returns 404 for missing or
+invisible trials, and `fetchTrialAnalysis` continues to map any 404 (including older API
+deployments and access loss) alongside 204 to `null` for compatibility while keeping other
+non-2xx refusals and server errors explicit.
 A small History link opens timestamped attempts inline, with saved Markdown rendering
 and download. Existing reports never replace the launch action. Clicking an active
 analysis reopens it; a terminal attempt permits a new run. Missing credentials or

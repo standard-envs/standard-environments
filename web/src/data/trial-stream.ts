@@ -81,10 +81,10 @@ export async function fetchTrialAnalysis(
   trialId: string,
 ): Promise<TrialAnalysis | null> {
   const response = await fetch(
-    `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analysis`,
+    `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analysis?empty_if_absent=true`,
     { cache: "no-store" },
   );
-  if (response.status === 404) return null;
+  if (response.status === 204 || response.status === 404) return null;
   if (!response.ok)
     throw new ApiRequestError(`Analysis read failed (${response.status}).`, response.status);
   return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));

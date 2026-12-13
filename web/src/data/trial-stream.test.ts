@@ -70,6 +70,30 @@ it("reads a completed trial analysis report from its trial-owned endpoint", asyn
   );
 });
 
+it("opts into empty_if_absent=true and maps 204 and legacy 404 to null", async () => {
+  const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+  const emptyFetch = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", emptyFetch);
+
+  expect(await fetchTrialAnalysis(trialId)).toBeNull();
+  expect(emptyFetch).toHaveBeenCalledWith(
+    apiUrl(`/trials/${trialId}/analysis?empty_if_absent=true`),
+    { cache: "no-store" },
+  );
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({ detail: "no analysis" }), { status: 404 })),
+  );
+  expect(await fetchTrialAnalysis(trialId)).toBeNull();
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("server error", { status: 500 })),
+  );
+  await expect(fetchTrialAnalysis(trialId)).rejects.toMatchObject({ status: 500 });
+});
+
 describe("parseRecordedTrajectoryText", () => {
   it("accepts complete ATIF documents and rejects raw or invalid JSON", () => {
     expect(
