@@ -370,11 +370,42 @@ async def visible_grades(
 ) -> Sequence[Any]:
     """Every grade of the trials' runs *principal* may read, null rewards included, in
     submission order, in one statement: roots, grades and access share a snapshot."""
+    if not trial_ids:
+        return []
+    # Join distinct roots instead of `= ANY(array(roots))`, which PG estimated at
+    # 10 rows and nested-looped against every visible trial (STA-949).
     roots = (
         sa.select(TrialOutcome.root_trial_id)
         .where(TrialOutcome.trial_id == sa.any_(uuid_array(list(trial_ids))))
         .distinct()
-        .scalar_subquery()
+        .subquery("grade_roots")
+    )
+    # Fence each visibility lookup by grade PK so PG probes only candidate grades,
+    # staying immune to generic plans and avoiding full job/trial scans (STA-949).
+    visible_trial = (
+        sa.select(Trial.task_id, Trial.task_digest)
+        .where(
+            Trial.trial_id == TrialGrade.grade_trial_id,
+            trial_visible_to(principal),
+        )
+        .correlate(TrialGrade)
+        .offset(0)
+        .lateral("visible_trial")
+    )
+    visible_job = (
+        sa.select(
+            JobSubmission.retry_of_trial_id,
+            JobSubmission.source_agent_job_id,
+            JobSubmission.retained_output_ref,
+            JobSubmission.source_evidence_digest,
+        )
+        .where(
+            JobSubmission.job_id == TrialGrade.grading_job_id,
+            job_visible_to(principal),
+        )
+        .correlate(TrialGrade)
+        .offset(0)
+        .lateral("visible_job")
     )
     # Alias Task so `trial_visible_to` subqueries never auto-correlate with this join.
     grade_task = aliased(Task)
@@ -386,26 +417,19 @@ async def visible_grades(
                 TrialGrade.grading_job_id,
                 TrialGrade.reward,
                 TrialGrade.status,
-                Trial.task_id,
-                Trial.task_digest,
+                visible_trial.c.task_id,
+                visible_trial.c.task_digest,
                 grade_task.version.label("task_version"),
                 grade_task.digest.label("task_row_digest"),
-                JobSubmission.retry_of_trial_id,
-                JobSubmission.source_agent_job_id,
-                JobSubmission.retained_output_ref,
-                JobSubmission.source_evidence_digest,
+                visible_job.c.retry_of_trial_id,
+                visible_job.c.source_agent_job_id,
+                visible_job.c.retained_output_ref,
+                visible_job.c.source_evidence_digest,
             )
-            .join(Trial, Trial.trial_id == TrialGrade.grade_trial_id)
-            .join(JobSubmission, JobSubmission.job_id == TrialGrade.grading_job_id)
-            .outerjoin(grade_task, grade_task.task_id == Trial.task_id)
-            .where(
-                # An array, not `IN (subquery)`, which a generic plan ran as a loop of
-                # every grade in the table against the roots (STA-894).
-                TrialGrade.run_trial_id
-                == sa.any_(sa.func.array(roots, type_=sa.ARRAY(sa.Uuid))),
-                job_visible_to(principal),
-                trial_visible_to(principal),
-            )
+            .join(roots, roots.c.root_trial_id == TrialGrade.run_trial_id)
+            .join(visible_trial, sa.true())
+            .join(visible_job, sa.true())
+            .outerjoin(grade_task, grade_task.task_id == visible_trial.c.task_id)
             # A run's first and second grade are its first and second submitted.
             .order_by(
                 TrialGrade.submitted_at.asc().nulls_last(), TrialGrade.grade_trial_id
