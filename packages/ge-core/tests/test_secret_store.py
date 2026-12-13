@@ -833,9 +833,13 @@ def test_every_variable_a_mapping_touches_is_declared() -> None:
             assert material.unset <= PROVIDER_ENV_SURFACE
 
 
-#: The kinds a run can use. An admin key reads billing only and `env_for` refuses it
-#: (`test_an_admin_key_has_no_run_path_and_reports_unsupported`).
-RUN_KINDS = [kind for kind in CredentialKind if kind is not CredentialKind.ADMIN_KEY]
+#: The kinds `env_for` materialises: it refuses an admin key (billing only) and an API
+#: proxy key (gateway only), as `test_credential.py`'s admin-key and proxy tests pin.
+RUN_KINDS = [
+    kind
+    for kind in CredentialKind
+    if kind not in {CredentialKind.ADMIN_KEY, CredentialKind.API_PROXY}
+]
 
 
 @pytest.mark.parametrize("kind", RUN_KINDS)
