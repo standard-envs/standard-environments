@@ -2007,6 +2007,14 @@ class RunGroupCohortRead(BaseModel):
     members: list[RunGroupCohortMemberRead]
 
 
+class RunGroupCohortIneligibleRead(BaseModel):
+    """A cohort that cannot include the anchor, with the service's reason."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ineligible_reason: str
+
+
 class RunGroupQuotaPacedRead(BaseModel):
     """The placement decision cannot yet take every sibling at once (180);
     `headroom`/`limit` are in `metric`'s unit (fobSq)."""

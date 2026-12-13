@@ -1814,8 +1814,10 @@ job's graded trials against its current slots: a retried slot's superseded trial
 does not bar the group, even when that source job failed. A finished group
 that leaves any current slot without a complete grade is in no cohort, on any lane:
 `GET /run-groups/{id}/cohort` answers 409 with "Not comparable: every run must
-finish with a graded result.", and the runs table shows that sentence in
-the cohort box as plain text, not as an error (2026-10-07).
+finish with a graded result." by default. With `include_ineligible=true`, it
+instead answers 200 with that sentence in `ineligible_reason`; the runs table
+requests this form and shows the sentence as plain text (2026-12-13). A group
+without a frozen fingerprint receives its own existing reason by the same rules.
 
 A cohort lists only groups its viewer may read, on every lane. A dataset group's
 cohort pools every account's groups that are not owner-only, for its submitter or an

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { afterEach, expect, it, vi } from "vitest";
 
-import { HarnessVersionRequestError } from "./client";
+import { ApiRequestError, HarnessVersionRequestError } from "./client";
 import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   RUN_GROUP_RETRY_REASONS,
@@ -159,9 +159,37 @@ it("reads graded pooled cohort membership through the owner boundary", async () 
     ],
   });
   expect(fetchMock).toHaveBeenCalledWith(
-    apiUrl(`/run-groups/${GROUP_ID}/cohort?limit=25&offset=0`),
+    apiUrl(`/run-groups/${GROUP_ID}/cohort?limit=25&offset=0&include_ineligible=true`),
     { signal: undefined },
   );
+});
+
+it.each([
+  "run group has no frozen comparison fingerprint",
+  "Not comparable: every run must finish with a graded result.",
+])("reads a reason-only ineligible cohort: %s", async (reason) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ ineligible_reason: reason }), { status: 200 }),
+  ));
+  await expect(fetchRunGroupCohort(GROUP_ID)).resolves.toEqual({ ineligibleReason: reason });
+});
+
+it("rejects ambiguous or malformed ineligible cohort responses", async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ineligible_reason: "reason", run_count: 1 })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ineligible_reason: 42 })));
+  vi.stubGlobal("fetch", fetchMock);
+  await expect(fetchRunGroupCohort(GROUP_ID)).rejects.toThrow();
+  await expect(fetchRunGroupCohort(GROUP_ID)).rejects.toThrow();
+});
+
+it("keeps access refusals as typed errors", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ detail: "refused" }), { status: 403 }),
+  ));
+  await expect(fetchRunGroupCohort(GROUP_ID)).rejects.toMatchObject({
+    name: "ApiRequestError", status: 403, message: "refused",
+  } satisfies Partial<ApiRequestError>);
 });
 
 it("reads a finished group the cohort does not count as a state, and throws on a failure", async () => {

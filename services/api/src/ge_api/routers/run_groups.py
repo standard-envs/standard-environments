@@ -38,6 +38,7 @@ from ge_api.schemas import (
     RunGroupAdditionalGradingRead,
     RunGroupAdditionalGradingRequest,
     RunGroupAttemptExecutionRead,
+    RunGroupCohortIneligibleRead,
     RunGroupCohortRead,
     RunGroupComparisonRead,
     RunGroupComparisonSubmitRequest,
@@ -1056,7 +1057,7 @@ async def get_run_group_verdicts(
 
 @router.get(
     "/{group_id}/cohort",
-    response_model=RunGroupCohortRead,
+    response_model=RunGroupCohortRead | RunGroupCohortIneligibleRead,
     summary="Read graded comparable run-group membership",
 )
 async def get_run_group_cohort(
@@ -1066,7 +1067,9 @@ async def get_run_group_cohort(
     group_id: UUID,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
-) -> RunGroupCohortRead:
+    include_ineligible: bool = False,
+) -> RunGroupCohortRead | RunGroupCohortIneligibleRead:
+    """Read a cohort or, when requested, its ineligibility reason."""
     limit = min(limit, settings.max_page_size)
     try:
         return await read_run_group_cohort(
@@ -1077,6 +1080,8 @@ async def get_run_group_cohort(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
     except RunGroupCohortIneligible as exc:
+        if include_ineligible:
+            return RunGroupCohortIneligibleRead(ineligible_reason=str(exc))
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc

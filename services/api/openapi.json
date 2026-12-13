@@ -26830,6 +26830,21 @@
         "title": "RunGroupChildRead",
         "type": "object"
       },
+      "RunGroupCohortIneligibleRead": {
+        "additionalProperties": false,
+        "description": "A cohort that cannot include the anchor, with the service's reason.",
+        "properties": {
+          "ineligible_reason": {
+            "title": "Ineligible Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ineligible_reason"
+        ],
+        "title": "RunGroupCohortIneligibleRead",
+        "type": "object"
+      },
       "RunGroupCohortMemberRead": {
         "properties": {
           "created_at": {
@@ -55097,6 +55112,7 @@
     },
     "/run-groups/{group_id}/cohort": {
       "get": {
+        "description": "Read a cohort or, when requested, its ineligibility reason.",
         "operationId": "getRunGroupCohort",
         "parameters": [
           {
@@ -55130,6 +55146,16 @@
               "title": "Offset",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_ineligible",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Ineligible",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -55137,7 +55163,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunGroupCohortRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RunGroupCohortRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RunGroupCohortIneligibleRead"
+                    }
+                  ],
+                  "title": "Response Getrungroupcohort"
                 }
               }
             },

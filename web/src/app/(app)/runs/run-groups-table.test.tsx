@@ -2012,7 +2012,7 @@ it("removes retry controls after the eligible failed set is exhausted", async ()
   ).toHaveLength(1);
 });
 
-it("shows a finished group the cohort does not count as a state, and a failed read as an error", async () => {
+it("replaces a cohort with its ineligibility reason or a refusal", async () => {
   const reason = "Not comparable: every run must finish with a graded result.";
   const finished = groupWire({
     comparison_fingerprint: {
@@ -2036,13 +2036,22 @@ it("shows a finished group the cohort does not count as a state, and a failed re
       cancelled_count: 0,
     },
   });
-  let cohortStatus = 409;
+  let cohortStatus = 200;
+  const eligibleCohort = {
+    comparison_fingerprint: { version: "ge.comparison-fingerprint/v1", digest: `sha256:${"c".repeat(64)}` },
+    contributor_count: 2,
+    run_count: 3,
+    limit: 50,
+    offset: 0,
+    members: [],
+  };
+  let cohortBody: object = eligibleCohort;
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("/cohort?")) {
       return Promise.resolve(
         new Response(
-          JSON.stringify({ detail: cohortStatus === 409 ? reason : "database unavailable" }),
+          JSON.stringify(cohortBody),
           { status: cohortStatus, headers: { "content-type": "application/json" } },
         ),
       );
@@ -2055,15 +2064,39 @@ it("shows a finished group the cohort does not count as a state, and a failed re
   });
   renderTable(queryClient, GROUP_ID);
 
+  expect(await screen.findByText(/3 graded runs/)).toBeVisible();
+  cohortBody = { ineligible_reason: reason };
+  await queryClient.invalidateQueries({ queryKey: ["run-group-cohort"] });
   const state = await screen.findByText(reason);
   expect(state).toBeVisible();
   expect(state).not.toHaveAttribute("role", "alert");
   expect(state).not.toHaveClass("text-err");
+  expect(screen.queryByText(/3 graded runs/)).not.toBeInTheDocument();
+
+  cohortBody = eligibleCohort;
+  await queryClient.invalidateQueries({ queryKey: ["run-group-cohort"] });
+  expect(await screen.findByText(/3 graded runs/)).toBeVisible();
+  cohortStatus = 403;
+  cohortBody = { detail: "access refused" };
+  await queryClient.invalidateQueries({ queryKey: ["run-group-cohort"] });
+  const failure = await screen.findByText("access refused");
+  expect(failure).toHaveAttribute("role", "alert");
+  expect(screen.queryByText(reason)).not.toBeInTheDocument();
+  expect(screen.queryByText(/3 graded runs/)).not.toBeInTheDocument();
+
+  cohortStatus = 409;
+  cohortBody = { detail: reason };
+  await queryClient.invalidateQueries({ queryKey: ["run-group-cohort"] });
+  const legacyState = await screen.findByText(reason);
+  expect(legacyState).toBeVisible();
+  expect(legacyState).not.toHaveAttribute("role", "alert");
+  expect(legacyState).not.toHaveClass("text-err");
 
   cohortStatus = 500;
+  cohortBody = { detail: "database unavailable" };
   await queryClient.invalidateQueries({ queryKey: ["run-group-cohort"] });
-  const failure = await screen.findByText("database unavailable");
-  expect(failure).toHaveAttribute("role", "alert");
+  expect(await screen.findByText("database unavailable")).toHaveAttribute("role", "alert");
+  expect(screen.queryByText(reason)).not.toBeInTheDocument();
 });
 
 it("prices the retry from the retry-state and shows each refusal in its own words", async () => {

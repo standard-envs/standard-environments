@@ -4183,8 +4183,11 @@ comparison's rows on one measure only when the reader may open every group in th
 every contributing trial, since each row's Holm-adjusted p carries its siblings'; one unreadable
 sibling withholds the whole measure ([measured verdicts](../strategy/ge-analyze-implementation.md)).
 `GET /run-groups/{id}/cohort` lists a member only when the reader can open every contributing
-trial, since membership shows that the group finished and was fully graded; a withheld anchor
-answers 409, as an ungraded one does; the group's own submitter still finds it in the cohort.
+trial, since membership shows that the group finished and was fully graded. An initially
+unreadable anchor answers 404. An anchor that passes that check but fails the later cohort
+eligibility check answers 409 by default or 200 with `ineligible_reason` when requested via
+`include_ineligible=true`; that check also includes trial visibility. The group's own submitter
+still finds it in the cohort when it is eligible.
 An expanded replica row
 whose REST re-read fails drops the earlier read and shows the error, so an old visibility
 marker no longer keeps lineage on screen. An expanded replica row whose Zero row says

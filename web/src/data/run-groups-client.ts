@@ -275,6 +275,8 @@ const cohortWireSchema = z.object({
   ),
 });
 
+const cohortIneligibleWireSchema = z.object({ ineligible_reason: z.string() }).strict();
+
 const laneWireSchema = z.object({
   provider: z.string().min(1),
   label: z.string().min(1),
@@ -1093,18 +1095,22 @@ export async function fetchRunGroupCohort(
   const params = new URLSearchParams({
     limit: String(Math.min(page.limit ?? 50, 200)),
     offset: String(page.offset ?? 0),
+    include_ineligible: "true",
   });
   const response = await fetch(
     `${API_BASE_URL}/run-groups/${groupId}/cohort?${params}`,
     { signal },
   );
   const payload: unknown = await response.json().catch(() => null);
-  // The API answers 409 for a finished group with failed runs; the panel shows it as a state.
+  // Older APIs return 409 for this state.
   if (response.status === 409) {
     return { ineligibleReason: requestErrorDetail(payload, 409, "Run group") };
   }
   if (!response.ok) {
     throw new ApiRequestError(requestErrorDetail(payload, response.status, "Run group"), response.status);
+  }
+  if (payload !== null && typeof payload === "object" && "ineligible_reason" in payload) {
+    return { ineligibleReason: cohortIneligibleWireSchema.parse(payload).ineligible_reason };
   }
   const wire = cohortWireSchema.parse(payload);
   return {
