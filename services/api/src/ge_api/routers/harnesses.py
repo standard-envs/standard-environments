@@ -109,6 +109,9 @@ async def upload(
 ) -> HarnessVersion:
     """Parse the caller's source archive as it arrives, then store it."""
     try:
+        # Review note: no upload slot or body deadline here or on the MCP push, on
+        # purpose (STA-489): neither had a dated incident (CLAUDE.md Code rules 12, 14).
+        # Leaving mid-body ends the parse; after the whole body it runs on, as before.
         files = await source_stream(unpack, request.stream())
         return await ingest(
             session,

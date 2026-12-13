@@ -34,6 +34,9 @@ async def source_stream[Result](
 
     async def parse(reader: IO[bytes]) -> Result:
         """Run the parser off the loop and the default pool."""
+        # Review note: no bound on readers here, on purpose (STA-489): no dated incident
+        # asks for one (CLAUDE.md Code rules 12 and 14). The two pushes take no slot;
+        # the import and tree-browsing routes still hold `source_slot` (STA-892).
         work = asyncio.get_running_loop().run_in_executor(
             ARCHIVE_READERS, parse_all, reader
         )

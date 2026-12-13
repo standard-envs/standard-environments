@@ -77,9 +77,9 @@ made too freely is the easiest way into an account. Three facts bound the design
   the API cannot tell a fresh sign-in from a long-lived or replayed session.
 - The `dev_header` identity backend (local development) keeps its own guessable
   `<prefix><user>` keys and never reads the `api_keys` table (`factory.build_identity_provider`).
-- Uploads stream into a bundle reader of their own per API process (`bundle_stream._READERS`;
-  eight shared ones until 2026-10-29), and production runs one uvicorn process
-  (`infra/main-vm/compose.yaml`).
+- Uploads stream into a bundle reader of their own per API process
+  (`bundle_stream.ARCHIVE_READERS`; eight shared ones until 2026-10-29), and production runs one
+  uvicorn process (`infra/main-vm/compose.yaml`).
 
 ## Decision
 
@@ -105,9 +105,11 @@ available for CLI identity lookup. This applies to existing keys as well as new 
 6. **Two uploads at once per user.** `deps.upload_slot` holds one of two slots per user id on
    every streaming upload route (bundles, skill overlays and analyses; Skill2Env sources
    until that route was removed on 2026-11-21),
-   whatever key or session the user presents. The web bridge keeps its own per-bearer and
-   total counts in front of it. The count lives in the API process, so it is service-wide only
-   while the API runs as one process.
+   whatever key or session the user presents. The harness and MCP catalogue pushes are the
+   exception: they take no slot since STA-489 (2026-12-12, no recorded incident). The web
+   bridge keeps its own per-bearer and total counts in front of the slot, and counts those two
+   pushes too. The count lives in the API process, so it is service-wide only while the API
+   runs as one process.
 
 7. **The same key calls models (2026-11-09).** A key made after this date also reaches every API
    key its owner saved, through the gateway (`okf/architectures/platform-gateway.md`). The text
