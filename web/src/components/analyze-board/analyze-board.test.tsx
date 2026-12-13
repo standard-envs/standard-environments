@@ -41,7 +41,7 @@ vi.mock("./echart", () => ({
 }));
 
 beforeEach(() => { localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 /** The status read's fields, which the board read carries too (regrade counts inside the board). */
 const STATUS = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null, computed_at: "2026-10-23T14:00:00+00:00",
@@ -543,6 +543,18 @@ it("omits the agent metrics card when the board has no qualifying native measure
 /** The viewer's invented-claim counts as the status read returns them: run group A assessed, B never. */
 const CLAIMS = { configs: [{ config: A.key, invented: 1, assessed: 4, unknown: 2, rate: 0.25 }, { config: B.key, invented: 0, assessed: 0, unknown: 3, rate: null }],
   total: { invented: 1, assessed: 4, unknown: 5, rate: 0.25 } };
+
+it("keeps a single bar fitted without narrowing its missing-value caption", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  serve({ invented_claims: CLAIMS });
+  mount([row(A), row(B)]);
+  const chart = await screen.findByRole("img", { name: "Model-judged hallucination (invented-claim) rate" });
+  const caption = within(chart.closest("article")!).getByText(/^No value here for:/);
+  const frame = chart.parentElement!;
+  expect(frame.style.width).toBe("80px");
+  expect(frame).not.toContainElement(caption);
+  expect(caption.parentElement).toHaveAttribute("data-bars-row");
+});
 
 it("draws each run group's invented-claim rate from the viewer's status, its totals under (i)", async () => {
   // Only the status carries the counts: the stored board's stats hold none, as for every viewer-only stat.

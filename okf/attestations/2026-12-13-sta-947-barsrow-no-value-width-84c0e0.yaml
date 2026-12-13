@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-947"
+  at: "2026-12-13T22:03:40.972369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for board-bars, BarsRow, No value here for, caption, upright and bar chart; no matches. Did not read the full note."
