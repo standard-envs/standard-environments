@@ -142,6 +142,17 @@ def test_archive_budgets_refuse_oversized_packages(monkeypatch, setting):
         unpack(data)
 
 
+def test_an_archive_over_32_mib_packs_and_unpacks(monkeypatch):
+    """Nothing limits the compressed size; storing without compression keeps this fast."""
+    from functools import partial
+
+    monkeypatch.setattr(gzip, "GzipFile", partial(gzip.GzipFile, compresslevel=0))
+    files = {"blob.bin": bytes(33 << 20)}
+    data = pack(files)
+    assert len(data) > 32 << 20
+    assert unpack(data) == files
+
+
 def test_unpack_does_not_require_temporary_disk(monkeypatch):
     """Source ingestion works without an operating-system temporary directory."""
     import tempfile
