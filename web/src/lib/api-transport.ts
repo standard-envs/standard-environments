@@ -71,34 +71,13 @@ async function forwardIdentifiedRequest(
       headerDeadline.abort(new DOMException("API response headers timed out", "TimeoutError"));
     }, 240_000);
   };
-  // An upload that stops sending, or never ends, gives up the API's bundle reader.
-  const uploadDeadline = new AbortController();
-  let stalled = false;
-  let uploadStream: TransformStreamDefaultController<Uint8Array> | undefined;
-  const giveUp = () => {
-    stalled = true;
-    const reason = new DOMException("Upload stalled", "TimeoutError");
-    uploadStream?.error(reason);
-    uploadDeadline.abort(reason);
-  };
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
-  let totalTimer: ReturnType<typeof setTimeout> | undefined;
   const body = request.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    start(controller) {
-      uploadStream = controller;
-      idleTimer = setTimeout(giveUp, 60_000);
-      totalTimer = setTimeout(giveUp, 15 * 60_000);
-    },
     transform(chunk, controller) {
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(giveUp, 60_000);
       received += chunk.byteLength;
       if (received > maxBodyBytes) { exceeded = true; controller.error(new Error("Request too large")); }
       else controller.enqueue(chunk);
     },
     flush() {
-      clearTimeout(idleTimer);
-      clearTimeout(totalTimer);
       startDeadline();
     },
   }));
@@ -107,7 +86,7 @@ async function forwardIdentifiedRequest(
   try {
     const init: RequestInit & { duplex?: "half" } = {
       method: request.method, headers, cache: "no-store", redirect: "manual",
-      signal: AbortSignal.any([request.signal, headerDeadline.signal, uploadDeadline.signal, ...(lifetimeSignal ? [lifetimeSignal] : [])]),
+      signal: AbortSignal.any([request.signal, headerDeadline.signal, ...(lifetimeSignal ? [lifetimeSignal] : [])]),
     };
     if (sendsBody) { init.body = body; init.duplex = "half"; }
     const upstreamStarted = performance.now();
@@ -136,15 +115,12 @@ async function forwardIdentifiedRequest(
     return new Response(upstream.body, { status: upstream.status, headers: outgoing });
   } catch (cause) {
     if (exceeded) return error(413, "Request body is too large");
-    if (stalled) return error(408, "Upload stalled or took too long");
     // A client that walked away is not an outage; only log when the upstream failed us.
     if (!request.signal.aborted && !lifetimeSignal?.aborted) console.error(`GE API bridge could not reach ${configuration.upstream}`, cause);
     const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(configuration.upstream).hostname);
     return error(502, loopback ? `${SITE_SHORT_NAME} API is unavailable at ${configuration.upstream}` : `${SITE_SHORT_NAME} API is unavailable`);
   } finally {
     clearTimeout(headerTimer);
-    clearTimeout(idleTimer);
-    clearTimeout(totalTimer);
   }
 }
 
@@ -255,9 +231,9 @@ export async function forwardAuthenticatedRequest(
   }
   let streaming = false;
   try {
-    const response = await withUploadSlot(request, path, `session:${accessToken}`, /** Forward with the live credential deadline. */ () => forwardIdentifiedRequest(
+    const response = await forwardIdentifiedRequest(
       request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher, { ambient: true, maxBodyBytes: uploadBodyLimit(request, path), lifetimeSignal: deadline?.signal },
-    ));
+    );
     if (!deadline || !response.ok || !response.body || !response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) return response;
     streaming = true;
     return new Response(withLiveDeadline(response.body, clear, expiry!, /** Schedule the one-shot expiry notice. */ (send) => {
@@ -281,13 +257,8 @@ export function presentedApiKey(request: Request): string | null {
 /** POST uploads streamed through the bridge: bundles, overlays, analyses, harness and
  *  MCP server archives, and documentation images and videos. */
 const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^bundles$/, /^docs\/images$/, /^docs\/videos$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/];
-
-/** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
-const MAX_UPLOADS_PER_IDENTITY = 2;
-/** All bridge uploads at once; more get a 429 to retry. */
-const MAX_UPLOADS_TOTAL = 6;
-const uploadsInFlight = new Map<string, number>();
-let uploadsTotal = 0;
+// No replacement upload cap: the old 2-per-identity and 6-total counts had no dated
+// incident (STA-499, 2026-12-12). Harness and MCP pushes have no API slot either (STA-489).
 
 /** Routes whose PUT streams one task file of an upload session: only a store that signs
  *  no upload URL (a local one) names them; on GCS a file never comes this way. */
@@ -306,8 +277,6 @@ function isUpload(request: Request, path: string[]): boolean {
   return routes.some((upload) => upload.test(route));
 }
 
-// Reviewed: the 15-minute upload limit holds for this PUT as for every upload here; only a
-// store that signs nothing (local development) takes a file this way, never GCS.
 /** Mirrors MAX_BUNDLE_DECOMPRESSED_BYTES in packages/ge-core/src/ge_core/bundle.py: one file's cap. */
 const MAX_SESSION_FILE_BYTES = 2 * 1024 ** 3;
 
@@ -332,29 +301,6 @@ function uploadBodyLimit(request: Request, path: string[]): number | undefined {
 /** Body bytes a not-yet-verified key may send to any route but an upload (the API parses first). */
 const API_KEY_BODY_BYTES = 1024 * 1024;
 
-/** Runs *forward* holding an upload slot when the request is an upload, else directly. */
-async function withUploadSlot(
-  request: Request, path: string[], identity: string, forward: () => Promise<Response>,
-): Promise<Response> {
-  if (!isUpload(request, path)) return forward();
-  const active = uploadsInFlight.get(identity) ?? 0;
-  if (active >= MAX_UPLOADS_PER_IDENTITY || uploadsTotal >= MAX_UPLOADS_TOTAL) {
-    return Response.json({ detail: "Too many uploads in flight; retry shortly" }, {
-      status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "30" },
-    });
-  }
-  uploadsInFlight.set(identity, active + 1);
-  uploadsTotal += 1;
-  try {
-    return await forward();
-  } finally {
-    uploadsTotal -= 1;
-    const left = (uploadsInFlight.get(identity) ?? 1) - 1;
-    if (left > 0) uploadsInFlight.set(identity, left);
-    else uploadsInFlight.delete(identity);
-  }
-}
-
 /** API-key bridge (TM-01): forwards the CLI's own key unchanged; the API verifies it. */
 export async function forwardApiKeyRequest(
   request: Request, path: string[],
@@ -363,9 +309,9 @@ export async function forwardApiKeyRequest(
   fetcher: typeof fetch = fetch,
 ): Promise<Response> {
   const limit = isUpload(request, path) ? uploadBodyLimit(request, path) : API_KEY_BODY_BYTES;
-  return withUploadSlot(request, path, `key:${apiKey}`, () => forwardIdentifiedRequest(
+  return forwardIdentifiedRequest(
     request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, { ambient: false, maxBodyBytes: limit },
-  ));
+  );
 }
 
 /**
@@ -383,9 +329,9 @@ export async function forwardDevHeaderRequest(
       status: 400, headers: { "Cache-Control": "no-store" },
     });
   }
-  return withUploadSlot(request, path, `dev:${devUserId}`, () => forwardIdentifiedRequest(
+  return forwardIdentifiedRequest(
     request, path, configuration, ["X-Dev-User", devUserId], fetcher, { ambient: true, maxBodyBytes: uploadBodyLimit(request, path) },
-  ));
+  );
 }
 
 /**

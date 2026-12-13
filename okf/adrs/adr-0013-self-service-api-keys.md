@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0013: Self-Service CLI Keys Expire, Need OIDC and a Push-Capable Role"
-description: "Users make their own `ge` CLI keys in Settings: browser session only, OIDC deployments only, push-capable roles only, every key expiring within a year (90 days unless chosen); the API also caps each user at two uploads at once, harness and MCP archive pushes excepted, per process, which is the whole service while it runs as one process."
+description: "Users make their own `ge` CLI keys in Settings: browser session only, OIDC deployments only, push-capable roles only, every key expiring within a year (90 days unless chosen); the API caps each user at two uploads at once on routes that take deps.upload_slot (not a harness or MCP push), per process, which is the whole service while it runs as one process."
 resource: "services/api/src/ge_api/services/api_keys.py"
 tags:
   - adr
@@ -77,8 +77,8 @@ made too freely is the easiest way into an account. Three facts bound the design
   the API cannot tell a fresh sign-in from a long-lived or replayed session.
 - The `dev_header` identity backend (local development) keeps its own guessable
   `<prefix><user>` keys and never reads the `api_keys` table (`factory.build_identity_provider`).
-- Uploads stream into a bundle reader of their own per API process
-  (`bundle_stream.ARCHIVE_READERS`; eight shared ones until 2026-10-29), and production runs one
+- Uploads stream into a reader of their own per API process (`bundle_stream.ARCHIVE_READERS`,
+  bundle and source uploads; eight shared ones until 2026-10-29), and production runs one
   uvicorn process (`infra/main-vm/compose.yaml`).
 
 ## Decision
@@ -107,9 +107,9 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    until that route was removed on 2026-11-21),
    whatever key or session the user presents. The harness and MCP catalogue pushes are the
    exception: they take no slot since STA-489 (2026-12-12, no recorded incident). The web
-   bridge keeps its own per-bearer and total counts in front of the slot, and counts those two
-   pushes too. The count lives in the API process, so it is service-wide only while the API
-   runs as one process.
+   bridge does not add a concurrency count or a body-duration deadline in front of the slot
+   (STA-499, 2026-12-12). The count lives in the API process, so it is service-wide only
+   while the API runs as one process.
 
 7. **The same key calls models (2026-11-09).** A key made after this date also reaches every API
    key its owner saved, through the gateway (`okf/architectures/platform-gateway.md`). The text

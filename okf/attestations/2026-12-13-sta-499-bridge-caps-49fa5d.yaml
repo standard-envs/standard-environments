@@ -1,0 +1,75 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:10.118202Z"
+  kind: reread
+  status: pass
+  method: "Read the upload sentences against web/src/lib/api-transport.ts (no withUploadSlot, no idle or total body timer; the 240s header deadline and uploadBodyLimit remain) and deps.py upload_slot (MAX_UPLOADS_PER_USER = 2). The rest of each note was not re-read."
+  details: "STA-499: the bridge no longer counts uploads in flight or stops a body for idle or duration. The API still holds two uploads per user."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:10.118202Z"
+  kind: reread
+  status: pass
+  method: "Read the upload sentences against web/src/lib/api-transport.ts (no withUploadSlot, no idle or total body timer; the 240s header deadline and uploadBodyLimit remain) and deps.py upload_slot (MAX_UPLOADS_PER_USER = 2). The rest of each note was not re-read."
+  details: "STA-499: the bridge no longer counts uploads in flight or stops a body for idle or duration. The API still holds two uploads per user."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:10.118202Z"
+  kind: reread
+  status: pass
+  method: "Read the upload sentences against web/src/lib/api-transport.ts (no withUploadSlot, no idle or total body timer; the 240s header deadline and uploadBodyLimit remain) and deps.py upload_slot (MAX_UPLOADS_PER_USER = 2). The rest of each note was not re-read."
+  details: "STA-499: the bridge no longer counts uploads in flight or stops a body for idle or duration. The API still holds two uploads per user."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:10.118202Z"
+  kind: reread
+  status: pass
+  method: "Read the upload sentences against web/src/lib/api-transport.ts (no withUploadSlot, no idle or total body timer; the 240s header deadline and uploadBodyLimit remain) and deps.py upload_slot (MAX_UPLOADS_PER_USER = 2). The rest of each note was not re-read."
+  details: "STA-499: the bridge no longer counts uploads in flight or stops a body for idle or duration. The API still holds two uploads per user."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:57.496428Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for upload deadline, per-identity, and uploads in flight (no matches) and live-events.md for those phrases plus api-transport (only resource links in the front matter). Neither note was read."
+- note: "okf/architectures/live-events.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:57.496428Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for upload deadline, per-identity, and uploads in flight (no matches) and live-events.md for those phrases plus api-transport (only resource links in the front matter). Neither note was read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T02:04:20.508655Z"
+  kind: reread
+  status: pass
+  method: "Re-read decision 6 after naming that harness and MCP pushes take no upload slot (STA-489). Checked UploadSlot dependents in the routers. The rest of the note was not re-read."
+  details: "Decision 6 no longer says every streaming upload route takes the slot."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T02:09:43.442413Z"
+  kind: reread
+  status: pass
+  method: "Re-read the bridge upload paragraph against api-transport.ts, node http.Server requestTimeout (300000 on this Node 24), and images/web/reuse-port.cjs, which only sets reusePort. The rest of the note was not re-read."
+  details: "The bridge paragraph now names Node's default 300 s request timeout."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T02:09:44.876834Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reader sentence against bundle_stream.ARCHIVE_READERS. The rest of the note was not re-read."
+  details: "The context line names ARCHIVE_READERS, which serves bundle and source uploads."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T02:14:12.841237Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ADR description and the MCP bridge sentence against deps.upload_slot (harness and MCP routers take none) and node http.Server requestTimeout 300000. The rest of each note was not re-read."
+  details: "The ADR description no longer says every upload is capped. The MCP note names the Node 300 s request timeout."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T02:14:12.841237Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ADR description and the MCP bridge sentence against deps.upload_slot (harness and MCP routers take none) and node http.Server requestTimeout 300000. The rest of each note was not re-read."
+  details: "The ADR description no longer says every upload is capped. The MCP note names the Node 300 s request timeout."
