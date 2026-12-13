@@ -39,11 +39,7 @@ def _client(monkeypatch: pytest.MonkeyPatch, lookup: AsyncMock) -> TestClient:
 def test_an_idle_lookup_stays_404_unless_the_caller_asks_for_empty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No active job is 404 with its detail, and 204 with an empty body on request.
-
-    Both subject forms opt in the same way. Dropping the flag, or answering 204
-    with a body, fails this.
-    """
+    """No job is 404 with its detail, and 204 with an empty body when asked."""
     client = _client(monkeypatch, AsyncMock(return_value=None))
 
     for params in ({"task_id": str(TASK)}, {"draft_revision_id": str(REVISION)}):

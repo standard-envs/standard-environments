@@ -522,10 +522,7 @@ async def get_active_job(
     draft_revision_id: UUID | None = None,
     empty_if_idle: bool = False,
 ) -> JobSubmissionRead | Response:
-    """Resolve one nonterminal ordinary job without a browser-owned pointer.
-
-    No job is 404. ``empty_if_idle`` answers that one case with 204 instead.
-    """
+    """One ordinary job; none is 404, or 204 when empty_if_idle is set."""
     if (task_id is None) == (draft_revision_id is None):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

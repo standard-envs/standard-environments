@@ -51557,7 +51557,7 @@
     },
     "/jobs/active": {
       "get": {
-        "description": "Resolve one nonterminal ordinary job without a browser-owned pointer.\n\nNo job is 404. ``empty_if_idle`` answers that one case with 204 instead.",
+        "description": "One ordinary job; none is 404, or 204 when empty_if_idle is set.",
         "operationId": "getActiveJob",
         "parameters": [
           {
