@@ -1,0 +1,21 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/t4-img-publish-rev"
+  at: "2026-12-13T00:09:01.614572Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited auto-publish passages with the accepted or duplicate publication receipt in dataset_activities.py, child start and patch markers in dataset_workflow.py, and the inventory selector in image_activities.py and dataset_images.py. Scope is the edited passages."
+  details: "Automatic image publication keys the detached child by publication UUID. The inventory activity reads the current publication for the catalog name."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/t4-img-publish-rev"
+  at: "2026-12-13T00:09:01.614572Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited auto-publish passages with the accepted or duplicate publication receipt in dataset_activities.py, child start and patch markers in dataset_workflow.py, and the inventory selector in image_activities.py and dataset_images.py. Scope is the edited passages."
+  details: "Automatic image publication keys the detached child by publication UUID. The inventory activity reads the current publication for the catalog name."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/t4-img-publish-rev"
+  at: "2026-12-13T00:09:03.396462Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for dataset-loading-pipeline, DatasetPublishWorkflow, DatasetImagesWorkflow, and image publication. Compared the dataset workflow registration and task queue passages with the child start. The rest of the Temporal note was outside this read."
+  details: "The dataset-loading dependency documents the automatic child identity. The Temporal note describes the registered workflows and their shared queue."

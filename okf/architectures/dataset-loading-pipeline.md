@@ -833,8 +833,12 @@ Reported by the orchestrator's investigation on the same day but not re-derivabl
 The registered publication workflow checks inventory/conversion/curation totals,
 publishes and verifies, optionally starts image publication, then replays and
 cleans up. Automatic image publication defaults off behind a versioned workflow
-gate. Publication success alone does not establish image readiness. The separate
-[image readiness runbook](../runbooks/dataset-image-readiness.md) owns that check.
+gate. When enabled, the detached child ID is `dataset-images/auto/<publication UUID>`,
+so an earlier revision's open child cannot suppress a later revision's start.
+The child inventories the catalog name, which resolves to its current publication
+when inventory runs. Publication success alone does not establish image readiness.
+The [image readiness runbook](../runbooks/dataset-image-readiness.md) explains
+how to check.
 The 2026-09-02 inventory and listening-port observations above remain historical;
 this follow-up did not contact beast or recount the catalog.
 

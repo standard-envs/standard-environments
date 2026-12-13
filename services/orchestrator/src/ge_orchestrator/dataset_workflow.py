@@ -119,7 +119,7 @@ async def _finalize_cancel(request: DatasetWorkflowInput) -> None:
     )
 
 
-async def _start_image_publish(request: DatasetWorkflowInput) -> None:
+async def _start_image_publish(request: DatasetWorkflowInput, dataset_id: str) -> None:
     """Publish the dataset's images as soon as it lands, so a first run never
     bounces on a local-only image (166). Detached: a cold build can take an hour."""
     # Versioned so a pre-patch history that already recorded the child start
@@ -131,11 +131,16 @@ async def _start_image_publish(request: DatasetWorkflowInput) -> None:
     dataset = request.definition.get("catalog_dataset_id")
     if not isinstance(dataset, str) or not dataset:
         return
+    child_id = (
+        f"dataset-images/auto/{dataset_id}"
+        if workflow.patched("dataset-auto-image-publish-revision")
+        else f"dataset-images/plain/{dataset}"
+    )
     try:
         await workflow.start_child_workflow(
             "DatasetImagesWorkflow",
             {"dataset": dataset, "force": False},
-            id=f"dataset-images/plain/{dataset}",
+            id=child_id,
             task_queue=workflow.info().task_queue,
             parent_close_policy=ParentClosePolicy.ABANDON,
         )
@@ -259,7 +264,7 @@ class DatasetPublishWorkflow:
                     )
             published = await _activity("dataset_publish", request, PublishResult)
             await _activity("dataset_verify", request, type(None))
-            await _start_image_publish(request)
+            await _start_image_publish(request, published.dataset_id)
             await _activity("dataset_replay", request, type(None))
             await _activity("dataset_cleanup", request, type(None))
             return DatasetWorkflowResult(

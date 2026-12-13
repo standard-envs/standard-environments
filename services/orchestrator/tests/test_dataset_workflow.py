@@ -6,15 +6,20 @@ from datetime import timedelta
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from images_stub import RecordingImagesWorkflow
-from temporalio import activity
+from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType, TimeoutType
 from temporalio.client import WorkflowFailureError, WorkflowHistory
-from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
-from temporalio.service import RPCError
+from temporalio.exceptions import (
+    ActivityError,
+    ApplicationError,
+    CancelledError,
+    WorkflowAlreadyStartedError,
+)
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
@@ -154,10 +159,10 @@ class SuccessfulActivities:
 async def _run_workflow(
     activities: SuccessfulActivities,
     *,
-    child_id: str | None = None,
     auto_publish_images: bool = False,
-    child_absent: bool = False,
+    check_no_image_child: bool = False,
 ) -> DatasetWorkflowResult:
+    """Run the parent and check image child starts when requested."""
     async with await WorkflowEnvironment.start_time_skipping() as env:
         task_queue = f"dataset-test-{uuid4()}"
         async with Worker(
@@ -166,22 +171,24 @@ async def _run_workflow(
             workflows=[DatasetPublishWorkflow, RecordingImagesWorkflow],
             activities=activities.all(),
         ):
-            result = await env.client.execute_workflow(
+            handle = await env.client.start_workflow(
                 DatasetPublishWorkflow.run,
                 _workflow_input(auto_publish_images=auto_publish_images),
                 id=f"dataset-publish-{uuid4()}",
                 task_queue=task_queue,
                 execution_timeout=timedelta(minutes=5),
             )
-            if child_id is not None:
-                child = env.client.get_workflow_handle(child_id)
-                if child_absent:
-                    # A never-started child has no execution to fetch.
-                    with pytest.raises(RPCError):
-                        await child.result()
-                else:
-                    prefix = "dataset-images/plain/"
-                    assert await child.result() == child_id.removeprefix(prefix)
+            result = await handle.result()
+            if auto_publish_images:
+                child = env.client.get_workflow_handle(
+                    f"dataset-images/auto/{result.dataset_id}"
+                )
+                assert await child.result() == _definition().catalog_dataset_id
+            elif check_no_image_child:
+                assert not _activity_events(
+                    await handle.fetch_history(),
+                    EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED,
+                )
             return result
 
 
@@ -676,14 +683,64 @@ async def test_cancelling_an_id_with_no_execution_is_a_missing_workflow() -> Non
             await control.cancel(workflow_id=f"dataset-publish-{uuid4()}")
 
 
+async def test_each_publication_revision_can_start_its_image_publish(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two accepted revisions of the same catalog can publish images concurrently."""
+    first_id, second_id = str(uuid4()), str(uuid4())
+    publications = iter(
+        [
+            PublishResult("accepted", first_id),
+            PublishResult("accepted", second_id),
+            PublishResult("duplicate", second_id),
+        ]
+    )
+    activity_results = {
+        "dataset_stop_before_prepare": False,
+        "dataset_prepare": 4,
+        "dataset_convert": 4,
+        "dataset_curate": CurationResult("sha256:" + "a" * 64, 4, 0),
+        "dataset_classify": ClassificationResult("sha256:" + "c" * 64, 4, 0),
+        "dataset_verify": None,
+        "dataset_replay": None,
+        "dataset_cleanup": None,
+    }
+    started: list[str] = []
+
+    def execute(name: str, _request: object, **_options: object) -> Any:
+        """Return the publication receipts and successful stage results."""
+        if name == "dataset_publish":
+            return next(publications)
+        return activity_results[name]
+
+    def start(
+        workflow_type: str, _request: object, *, id: str, **_options: object
+    ) -> None:
+        """Keep every accepted child open for the duration of the test."""
+        if id in started:
+            raise WorkflowAlreadyStartedError(id, workflow_type)
+        started.append(id)
+
+    monkeypatch.setattr(workflow, "patched", lambda _patch_id: True)
+    monkeypatch.setattr(workflow, "info", lambda: SimpleNamespace(task_queue="dataset"))
+    monkeypatch.setattr(workflow, "execute_activity", AsyncMock(side_effect=execute))
+    monkeypatch.setattr(workflow, "start_child_workflow", AsyncMock(side_effect=start))
+
+    for _ in range(3):
+        await DatasetPublishWorkflow().run(_workflow_input(auto_publish_images=True))
+
+    assert started == [
+        f"dataset-images/auto/{first_id}",
+        f"dataset-images/auto/{second_id}",
+    ]
+
+
 async def test_a_published_dataset_starts_its_image_publish_detached() -> None:
     """When auto image publish is opted in, the pipeline hands the images
     workflow its dataset the moment it lands (166)."""
     activities = SuccessfulActivities()
-    dataset = _definition().catalog_dataset_id
     result = await _run_workflow(
         activities,
-        child_id=f"dataset-images/plain/{dataset}",
         auto_publish_images=True,
     )
     assert result.status == "succeeded"
@@ -694,12 +751,7 @@ async def test_auto_image_publish_is_off_by_default() -> None:
     """The auto build runs a dataset's build.sh on the build host, so it stays
     dormant unless opted in; a default publish starts no images child (175)."""
     activities = SuccessfulActivities()
-    dataset = _definition().catalog_dataset_id
-    result = await _run_workflow(
-        activities,
-        child_id=f"dataset-images/plain/{dataset}",
-        child_absent=True,
-    )
+    result = await _run_workflow(activities, check_no_image_child=True)
     assert result.status == "succeeded"
     assert activities.calls[-3:] == ["verify", "replay", "cleanup"]
 
