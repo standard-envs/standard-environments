@@ -1,0 +1,40 @@
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-489-uncap-upload"
+  at: "2026-12-13T00:36:31.294934Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against routers/harnesses.py, routers/mcp_catalog.py, routers/source_admission.py, services/harness_workers.py, services/harness_upstream.py, github_app.archive and web/src/lib/api-transport.ts uploadBodyLimit; the rest of each note was not re-read."
+  details: "STA-489: removed the undocumented upload slots, 32 MiB compressed cap and 60 s body deadline from harness and MCP push, repository import and the browsing download, which now parse archives as they arrive; source read slots stay."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "claude/sta-489-uncap-upload"
+  at: "2026-12-13T00:36:31.294934Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against routers/harnesses.py, routers/mcp_catalog.py, routers/source_admission.py, services/harness_workers.py, services/harness_upstream.py, github_app.archive and web/src/lib/api-transport.ts uploadBodyLimit; the rest of each note was not re-read."
+  details: "STA-489: removed the undocumented upload slots, 32 MiB compressed cap and 60 s body deadline from harness and MCP push, repository import and the browsing download, which now parse archives as they arrive; source read slots stay."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-489-uncap-upload"
+  at: "2026-12-13T00:36:31.294934Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against routers/harnesses.py, routers/mcp_catalog.py, routers/source_admission.py, services/harness_workers.py, services/harness_upstream.py, github_app.archive and web/src/lib/api-transport.ts uploadBodyLimit; the rest of each note was not re-read."
+  details: "STA-489: removed the undocumented upload slots, 32 MiB compressed cap and 60 s body deadline from harness and MCP push, repository import and the browsing download, which now parse archives as they arrive; source read slots stay."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-489-uncap-upload"
+  at: "2026-12-13T00:36:31.294934Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against routers/harnesses.py, routers/mcp_catalog.py, routers/source_admission.py, services/harness_workers.py, services/harness_upstream.py, github_app.archive and web/src/lib/api-transport.ts uploadBodyLimit; the rest of each note was not re-read."
+  details: "STA-489: removed the undocumented upload slots, 32 MiB compressed cap and 60 s body deadline from harness and MCP push, repository import and the browsing download, which now parse archives as they arrive; source read slots stay."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-489-uncap-upload"
+  at: "2026-12-13T00:36:32.687747Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for the harness limits table and upload caps, and live-events.md for bundle_stream and api-transport lines (its bundle_stream text about queue waits still holds; the change there is a rename). Neither note was read whole."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-489-uncap-upload"
+  at: "2026-12-13T00:36:32.687747Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for the harness limits table and upload caps, and live-events.md for bundle_stream and api-transport lines (its bundle_stream text about queue waits still holds; the change there is a rename). Neither note was read whole."

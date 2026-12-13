@@ -134,23 +134,6 @@ async def test_source_reads_share_the_harness_source_slots(
     storage.open_reader.assert_not_called()
 
 
-async def test_a_push_while_the_source_slots_are_busy_is_never_expanded(
-    client, busy_sources, monkeypatch
-):
-    """The push takes the harness upload admission, so it is refused unexpanded."""
-    unpack = Mock(side_effect=AssertionError("must not expand before admission"))
-    monkeypatch.setattr(mcp_catalog, "unpack", unpack)
-    async with client:
-        response = await client.post(
-            "/mcp-catalog/servers",
-            params=_push_params(),
-            content=ARCHIVE,
-            headers={"x-test-role": "admin"},
-        )
-    assert response.status_code == 429
-    unpack.assert_not_called()
-
-
 async def test_the_list_is_bare_and_names_the_group_field_group(client):
     """M3's contract: a bare list whose rows carry `group`, never `group_name`."""
     async with client:
@@ -390,22 +373,6 @@ async def test_a_push_whose_names_have_no_letter_or_digit_is_refused(client):
             headers={"x-test-role": "admin"},
         )
     assert response.status_code == 422
-
-
-async def test_an_oversized_push_names_a_source_archive(client, monkeypatch):
-    """The shared upload reader's refusal names no harness on the MCP route."""
-    from ge_api.routers import source_admission
-
-    monkeypatch.setattr(source_admission, "MAX_ARCHIVE", 8)
-    async with client:
-        response = await client.post(
-            "/mcp-catalog/servers",
-            params=_push_params(),
-            content=ARCHIVE,
-            headers={"x-test-role": "admin"},
-        )
-    assert response.status_code == 413
-    assert response.json()["detail"] == "Source archive exceeds 32 MiB"
 
 
 @pytest.mark.parametrize("path", ["/mcp-catalog", "/mcp-catalog/x/file"])

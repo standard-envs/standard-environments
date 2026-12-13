@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Collection
+from typing import IO
 from urllib.parse import quote
 
 import httpx
@@ -13,9 +14,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import HarnessUpstreamTree
-from ge_api.services.harness_workers import source_thread
+from ge_api.services.harness_workers import source_stream, source_thread
 from ge_cli_core.harness_package import (
-    MAX_ARCHIVE,
     MAX_FILES,
     MAX_UNPACKED,
     SourceBudgetExceeded,
@@ -55,7 +55,7 @@ async def head_commit(client: httpx.AsyncClient, repo: str) -> str:
     return match[1].decode("ascii")
 
 
-def archive_tree(data: bytes) -> dict[str, int]:
+def archive_tree(data: bytes | IO[bytes]) -> dict[str, int]:
     """Read bounded GitHub archive metadata; never execute or extract its files."""
     sizes: dict[str, int] = {}
     total = 0
@@ -117,10 +117,11 @@ async def tree_sizes(
     # The connection goes back to the pool for the download, as harness versions do.
     await session.commit()
     try:
-        data = await read_bounded(
-            client, f"https://codeload.github.com/{repo}/tar.gz/{revision}", MAX_ARCHIVE
-        )
-        sizes = await source_thread(archive_tree, data)
+        async with client.stream(
+            "GET", f"https://codeload.github.com/{repo}/tar.gz/{revision}"
+        ) as response:
+            response.raise_for_status()
+            sizes = await source_stream(archive_tree, response.aiter_bytes())
     except SourceBudgetExceeded:
         # Large media-heavy repos need only their metadata, not their full archive.
         data = await read_bounded(

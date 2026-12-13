@@ -475,21 +475,6 @@ describe("API-key bridge (TM-01)", () => {
     expect((await second).status).toBe(201);
   });
 
-  it("lets a key push an MCP server archive up to the 32 MiB the API accepts", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 201 }));
-    /** Push an MCP server archive of `bytes` through the key bridge. */
-    const push = (bytes: number) => forwardApiKeyRequest(
-      new Request("https://ge.test/api/ge/mcp-catalog/servers", {
-        method: "POST",
-        headers: { authorization: "Bearer ge-sk-0123456789ab.secret", "content-length": String(bytes) },
-      }),
-      ["mcp-catalog", "servers"], configuration, "ge-sk-0123456789ab.secret", fetcher,
-    );
-    expect((await push(2 * 1024 * 1024)).status).toBe(201);
-    expect((await push(33 * 1024 * 1024)).status).toBe(413);
-    expect(fetcher).toHaveBeenCalledTimes(1);
-  });
-
   it("caps one key's uploads in flight", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
@@ -578,8 +563,8 @@ describe("API-key bridge (TM-01)", () => {
     expect((await send(trust, 2 * 1024 * 1024, false)).status).toBe(413);
     expect((await send(trust, 4096)).status).toBe(200);
     expect((await send(["harnesses", "versions"], 12 * 1024 * 1024)).status).toBe(200);
-    expect((await send(["harnesses", "versions"], 33 * 1024 * 1024)).status).toBe(413);
-    expect((await send(["harnesses", "versions"], 33 * 1024 * 1024, false)).status).toBe(413);
+    expect((await send(["harnesses", "versions"], 33 * 1024 * 1024)).status).toBe(200);
+    expect((await send(["harnesses", "versions"], 33 * 1024 * 1024, false)).status).toBe(200);
     expect((await send(["bundles"], 2 * 1024 * 1024)).status).toBe(200);
     expect((await send(["skill-overlays"], 2 * 1024 * 1024)).status).toBe(200);
     // An upload session's file, which a local store takes through the API, streams as an
@@ -868,4 +853,27 @@ it("passes a docs video upload of any declared size on every bridge", /** Check 
     (bytes: number) => forwardDevHeaderRequest(make(bytes), path, configuration, "dev-user", fetcher),
   ];
   for (const lane of lanes) expect((await lane(4 * 1024 ** 3)).status).toBe(201);
+});
+
+it("passes a harness or MCP server archive of any declared size on every bridge", /** Check that no bridge refuses a source archive by its size. */ async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Consume the forwarded upload. */ async (_url, init) => {
+    await new Response(init?.body).arrayBuffer();
+    return new Response("{}", { status: 201 });
+  });
+  for (const path of [["harnesses", "versions"], ["mcp-catalog", "servers"]]) {
+    // Only the declared length is checked up front, so no body of that size is built here.
+    /** Build an upload that declares *bytes* bytes. */
+    const make = (bytes: number) => new Request(`https://ge.test/api/ge/${path.join("/")}`, {
+      method: "POST", headers: { origin: configuration.origin, "content-length": String(bytes) }, body: "x",
+    });
+    const lanes = [
+      /** Forward with a presented API key. */
+      (bytes: number) => forwardApiKeyRequest(make(bytes), path, configuration, "ge-sk-0123456789ab.secret", fetcher),
+      /** Forward with the browser session token. */
+      (bytes: number) => forwardAuthenticatedRequest(make(bytes), path, configuration, "token", fetcher),
+      /** Forward with a local development identity. */
+      (bytes: number) => forwardDevHeaderRequest(make(bytes), path, configuration, "dev-user", fetcher),
+    ];
+    for (const lane of lanes) expect((await lane(4 * 1024 ** 3)).status).toBe(201);
+  }
 });

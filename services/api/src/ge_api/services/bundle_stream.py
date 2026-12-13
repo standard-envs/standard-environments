@@ -44,7 +44,7 @@ _QUEUE_CHUNKS = 2
 # Review (PR 1278, re-cap readers) does not hold: a 12.5 MiB eval folder peaks near
 # 7 MiB per reader, so 100 import activities is ~0.7 GiB of the VM's 5.9 GiB free, and
 # a capped pool makes queued folders wait inside their transaction and 15-minute limit.
-_READERS = ThreadPoolExecutor(
+ARCHIVE_READERS = ThreadPoolExecutor(
     max_workers=sys.maxsize, thread_name_prefix="bundle-upload"
 )
 #: Small writes overlapping later reads, each holding <= SMALL_OBJECT_BYTES until
@@ -425,7 +425,7 @@ async def store_streamed_bundle(
     def consume(reader: IO[bytes]) -> Awaitable[_Collected]:
         """Read the archive off *reader* in a thread of its own."""
         return loop.run_in_executor(
-            _READERS,
+            ARCHIVE_READERS,
             _consume,
             reader,
             storage,

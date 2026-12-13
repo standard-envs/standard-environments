@@ -14,11 +14,7 @@ from starlette.responses import RedirectResponse
 
 from ge_api.db.tables import HarnessVersion
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Github, Storage
-from ge_api.routers.source_admission import (
-    public_file_slot,
-    source_slot,
-    uploaded_archive,
-)
+from ge_api.routers.source_admission import public_file_slot, source_slot
 from ge_api.routers.source_responses import ARCHIVE_BODY, FILE_BODY, file_response
 from ge_api.services.harness_catalog import default_view
 from ge_api.services.harness_sources import (
@@ -37,10 +33,9 @@ from ge_api.services.harness_versions import (
     owned,
     version_files,
 )
-from ge_api.services.harness_workers import source_thread
+from ge_api.services.harness_workers import source_stream, source_thread
 from ge_api.services.repo_sources import SourceUnavailable
 from ge_cli_core.harness_package import (
-    MAX_ARCHIVE,
     MAX_FILES,
     MAX_UNPACKED,
     entrypoint_path,
@@ -112,20 +107,19 @@ async def upload(
     services: CoreServices,
     settings: ApiConfig,
 ) -> HarnessVersion:
-    """Bound body ingress separately, then admit archive work without waiting."""
-    async with uploaded_archive(request, principal.user_id) as content:
-        try:
-            files = await source_thread(unpack, content)
-            return await ingest(
-                session,
-                storage,
-                principal.user_id,
-                files,
-                platform_key_prefix=services.settings.identity.api_key_prefix,
-                settings=settings,
-            )
-        except (ValueError, UnicodeError) as exc:
-            raise HTTPException(422, str(exc)) from exc
+    """Parse the caller's source archive as it arrives, then store it."""
+    try:
+        files = await source_stream(unpack, request.stream())
+        return await ingest(
+            session,
+            storage,
+            principal.user_id,
+            files,
+            platform_key_prefix=services.settings.identity.api_key_prefix,
+            settings=settings,
+        )
+    except (ValueError, UnicodeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.get(
@@ -417,8 +411,9 @@ async def import_repository(
                 "Repository exceeds the harness package limit; "
                 "push a selected folder with the CLI"
             )
-        archive = await github.archive(token, source.full_name, revision, MAX_ARCHIVE)
-        files = await source_thread(unpack_repository, archive)
+        files = await source_stream(
+            unpack_repository, github.archive(token, source.full_name, revision)
+        )
         expected = {entry.path: entry for entry in entries}
         if set(files) != set(expected):
             raise ValueError("Repository archive differs from its commit tree")

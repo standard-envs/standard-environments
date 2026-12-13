@@ -15,6 +15,7 @@ import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import IO
 
 import pathspec
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -22,7 +23,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ge_cli_core.bounded_tar import BoundedTarInfo
 from ge_cli_core.repo_manifest import DEFAULT_MANIFEST_PATH, manifest_candidates
 
-MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
 MAX_FILES = 10000
 MAX_PATH_BYTES = 1024
@@ -44,7 +44,7 @@ def is_exact_commit(revision: object) -> bool:
 
 
 class SourceBudgetExceeded(ValueError):
-    """A source archive exceeded its compressed, expanded or member budget."""
+    """A source archive exceeded its expanded or member budget."""
 
 
 class CredentialsFound(ValueError):
@@ -122,13 +122,13 @@ class _ArchiveReader(io.BufferedIOBase):
 
 
 @contextmanager
-def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
+def source_archive(data: bytes | IO[bytes]) -> Iterator[tarfile.TarFile]:
     """Stream bounded tar content without temporary disk or path extraction."""
-    if len(data) > MAX_ARCHIVE:
-        raise SourceBudgetExceeded("Source archive exceeds 32 MiB")
     try:
         with (
-            gzip.GzipFile(fileobj=io.BytesIO(data)) as zipped,
+            gzip.GzipFile(
+                fileobj=io.BytesIO(data) if isinstance(data, bytes) else data
+            ) as zipped,
             tarfile.open(
                 fileobj=_ArchiveReader(zipped), mode="r|", tarinfo=_HarnessTarInfo
             ) as archive,
@@ -138,15 +138,13 @@ def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
         raise ValueError("Expected a complete .tar.gz source archive") from None
 
 
-def unpack(data: bytes) -> SourceFiles:
+def unpack(data: bytes | IO[bytes]) -> SourceFiles:
     """Read bounded regular files without extracting onto the API filesystem."""
     return _unpack(data, repository=False)
 
 
-def _unpack(data: bytes, *, repository: bool) -> SourceFiles:
+def _unpack(data: bytes | IO[bytes], *, repository: bool) -> SourceFiles:
     """Apply package limits to relative files after optional repository wrapping."""
-    if len(data) > MAX_ARCHIVE:
-        raise SourceBudgetExceeded("Source archive exceeds 32 MiB")
     result = SourceFiles()
     root: str | None = None
     size = 0
@@ -222,10 +220,7 @@ def pack(files: dict[str, bytes]) -> bytes:
                 else 0o644
             )
             archive.addfile(info, io.BytesIO(content))
-    data = buffer.getvalue()
-    if len(data) > MAX_ARCHIVE:
-        raise SourceBudgetExceeded("Source archive exceeds 32 MiB")
-    return data
+    return buffer.getvalue()
 
 
 def manifest(files: dict[str, bytes]) -> HarnessManifest:
@@ -355,7 +350,7 @@ def repository_name(url: str) -> str:
     return name
 
 
-def unpack_repository(data: bytes) -> SourceFiles:
+def unpack_repository(data: bytes | IO[bytes]) -> SourceFiles:
     """Strip one validated GitHub archive root before checking source path limits."""
     return _unpack(data, repository=True)
 
