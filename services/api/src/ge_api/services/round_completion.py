@@ -731,6 +731,9 @@ async def _caller_credential(
         )
 
 
+# Review finding (stored read ignores caller's private/org trials) shown invalid:
+# `dataset_leaderboard` scores `community_scope` only, never private/org trials;
+# `visible_to(principal)` gates missing tasks only, which `public_task_clause` implies.
 async def _stored_round_gap(
     session: AsyncSession,
     dataset_id: UUID,
@@ -741,7 +744,7 @@ async def _stored_round_gap(
     round_key: DatasetRoundKey | None,
 ) -> tuple[DatasetLeaderboardProgressRead, list[UUID]] | None:
     """The settled stored public round and all missing tasks in one snapshot, or None
-    when building, updating, stale, queued, or holding any non-public pinned member."""
+    when building, updating, stale, marked, queued, or holding a non-public member."""
     board = await stored_dataset_leaderboard(
         session,
         dataset_id,
@@ -751,17 +754,13 @@ async def _stored_round_gap(
         missing_limit=ALL_ROWS,
         missing_offset=0,
         section="progress",
-        require_all_public_members=True,
+        require_settled_public=True,
     )
     if (
         board.building
         or board.scores_updating
         or board.scores_stale
         or board.stored_at is None
-    ):
-        return None
-    if await session.scalar(
-        sa.select(_dataset_queued(sa.literal(dataset_id, sa.Uuid)))
     ):
         return None
     page = board.nearest_incomplete_round

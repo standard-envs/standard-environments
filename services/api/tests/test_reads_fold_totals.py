@@ -872,7 +872,11 @@ async def test_dataset_completion_uses_settled_stored_board_without_live_scoring
     )
     live = AsyncMock(side_effect=AssertionError("live scoring must not run"))
     completion = AsyncMock(return_value=object())
-    session = SimpleNamespace(scalar=AsyncMock(return_value=False))
+    session = SimpleNamespace(
+        scalar=AsyncMock(
+            side_effect=AssertionError("separate _dataset_queued query must not run")
+        )
+    )
     monkeypatch.setattr(round_completion, "stored_dataset_leaderboard", stored)
     monkeypatch.setattr(round_completion, "dataset_leaderboard", live)
     monkeypatch.setattr(round_completion, "complete_gap", completion)
@@ -899,7 +903,7 @@ async def test_dataset_completion_uses_settled_stored_board_without_live_scoring
         missing_limit=ALL_ROWS,
         missing_offset=0,
         section="progress",
-        require_all_public_members=True,
+        require_settled_public=True,
     )
     live.assert_not_awaited()
     gap = completion.await_args.args[2]
@@ -917,7 +921,6 @@ async def test_dataset_completion_uses_settled_stored_board_without_live_scoring
         "updating",
         "stale",
         "no_stored_at",
-        "queued_fork",
         "partial_coverage",
         "short_window",
         "duplicate_task",
@@ -1009,7 +1012,11 @@ async def test_dataset_completion_falls_back_to_live_when_stored_board_cannot_an
     ]
     live = AsyncMock(side_effect=live_pages)
     completion = AsyncMock(return_value=object())
-    session = SimpleNamespace(scalar=AsyncMock(return_value=case == "queued_fork"))
+    session = SimpleNamespace(
+        scalar=AsyncMock(
+            side_effect=AssertionError("separate _dataset_queued query must not run")
+        )
+    )
     monkeypatch.setattr(
         round_completion,
         "stored_dataset_leaderboard",
@@ -1073,7 +1080,11 @@ async def test_dataset_completion_refuses_absent_and_changed_rounds_from_settled
         )
     )
     live = AsyncMock(side_effect=AssertionError("live scoring must not run"))
-    session = SimpleNamespace(scalar=AsyncMock(return_value=False))
+    session = SimpleNamespace(
+        scalar=AsyncMock(
+            side_effect=AssertionError("separate _dataset_queued query must not run")
+        )
+    )
     monkeypatch.setattr(round_completion, "stored_dataset_leaderboard", stored)
     monkeypatch.setattr(round_completion, "dataset_leaderboard", live)
 
@@ -1131,7 +1142,11 @@ async def test_dataset_completion_settled_repeated_digest_optional_round_key(
     )
     live = AsyncMock(side_effect=AssertionError("live scoring must not run"))
     completion = AsyncMock(return_value=object())
-    session = SimpleNamespace(scalar=AsyncMock(return_value=False))
+    session = SimpleNamespace(
+        scalar=AsyncMock(
+            side_effect=AssertionError("separate _dataset_queued query must not run")
+        )
+    )
     monkeypatch.setattr(round_completion, "stored_dataset_leaderboard", stored)
     monkeypatch.setattr(round_completion, "dataset_leaderboard", live)
     monkeypatch.setattr(round_completion, "complete_gap", completion)
@@ -1183,7 +1198,9 @@ async def test_convertible_dataset_round_uses_settled_stored_board_or_falls_back
     live_board = DatasetLeaderboard([], 0, 2, progress)
     live = AsyncMock(return_value=live_board)
     session = SimpleNamespace(
-        scalar=AsyncMock(return_value=False),
+        scalar=AsyncMock(
+            side_effect=AssertionError("separate _dataset_queued query must not run")
+        ),
         execute=AsyncMock(return_value=[(covered_task, trial_id)]),
     )
     monkeypatch.setattr(

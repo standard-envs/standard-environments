@@ -18,6 +18,7 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     Analysis,
+    AnalyzeBoardPart,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CompletedRound,
@@ -30,7 +31,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.schemas import DatasetLeaderboardProgressRead, DatasetRoundKey
-from ge_api.services.analyze_parts import marks_of, serves_stored_page
+from ge_api.services.analyze_parts import MARK, marks_of, serves_stored_page
 from ge_api.services.dataset_leaderboard import (
     ROUND_KEYS,
     DatasetLeaderboard,
@@ -412,6 +413,26 @@ def _has_hidden_pinned_member(dataset_id: UUID) -> sa.ColumnElement[bool]:
     )
 
 
+def _has_board_mark() -> sa.ColumnElement[bool]:
+    """Whether this stored board currently holds any pending rebuild mark."""
+    return sa.exists(
+        sa.select(sa.literal(1))
+        .select_from(AnalyzeBoardPart)
+        .where(
+            AnalyzeBoardPart.board_id == StoredDatasetRounds.board_id,
+            AnalyzeBoardPart.part == MARK,
+        )
+    )
+
+
+def _has_queued_scores(dataset_id: UUID) -> sa.ColumnElement[bool]:
+    """Whether any direct or returned-fork family of `dataset_id` is queued."""
+    # Deferred to break `analyze_stats -> stored_dataset_rounds -> leaderboard_totals`.
+    from ge_api.services.leaderboard_totals import _dataset_queued
+
+    return _dataset_queued(sa.literal(dataset_id, sa.Uuid))
+
+
 def _dependencies_revoked_expr() -> sa.ColumnElement[bool]:
     """Whether any stored dependency trial lost public visibility or was purged."""
     unpurged = ~sa.exists().where(
@@ -546,7 +567,7 @@ def _stored_snapshot_query(
     section: Literal["all", "completed", "progress"],
     held_round: DatasetRoundKey | None,
     held_digests: list[str],
-    require_all_public_members: bool = False,
+    require_settled_public: bool = False,
 ) -> sa.Select[Any]:
     """One SQL statement reading header, dependency validity, counts, completed page,
     nearest incomplete round and SQL-paged public missing tasks in one snapshot."""
@@ -671,8 +692,12 @@ def _stored_snapshot_query(
             StoredDatasetRounds.task_count,
             _dependencies_revoked_expr().label("dependencies_revoked"),
             *(
-                [_has_hidden_pinned_member(dataset_id).label("has_hidden_member")]
-                if require_all_public_members
+                [
+                    _has_hidden_pinned_member(dataset_id).label("has_hidden_member"),
+                    _has_queued_scores(dataset_id).label("has_queued_scores"),
+                    _has_board_mark().label("has_board_mark"),
+                ]
+                if require_settled_public
                 else []
             ),
             complete_total.label("total"),
@@ -761,7 +786,7 @@ async def stored_dataset_leaderboard(
     missing_offset: int,
     section: Literal["all", "completed", "progress"] = "all",
     held_round: DatasetRoundKey | None = None,
-    require_all_public_members: bool = False,
+    require_settled_public: bool = False,
 ) -> DatasetLeaderboard:
     """Read a public dataset's Standard leaderboard from stored rows only, or answer
     Building when unbuilt, definition-marked or revoked; every reader gets one board."""
@@ -778,7 +803,7 @@ async def stored_dataset_leaderboard(
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
     has_mark = bool(marks)
-    if header.task_count == 0 and not require_all_public_members:
+    if header.task_count == 0 and not require_settled_public:
         return DatasetLeaderboard(
             [],
             0,
@@ -820,7 +845,7 @@ async def stored_dataset_leaderboard(
             section=section,
             held_round=held_round,
             held_digests=held_digests,
-            require_all_public_members=require_all_public_members,
+            require_settled_public=require_settled_public,
         )
     )
     fetched = list(result.mappings().all())
@@ -839,7 +864,11 @@ async def stored_dataset_leaderboard(
             "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
-    if require_all_public_members and first["has_hidden_member"]:
+    if require_settled_public and (
+        first["has_hidden_member"]
+        or first["has_queued_scores"]
+        or first["has_board_mark"]
+    ):
         return DatasetLeaderboard([], 0, 0, None, building=True)
     snapshot_stored_at: datetime = first["stored_at"]
     snapshot_task_count = int(first["task_count"])

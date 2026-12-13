@@ -1174,8 +1174,9 @@ both REST routes and the Benchmarks Library Standard view on every lane); a `dat
 lands. Since 2026-12-12 (STA-862), public dataset completion and Library campaign conversion
 (`round_completion._round_gap`) also read the settled stored board in one snapshot via
 `stored_dataset_leaderboard(..., missing_limit=ALL_ROWS, section="progress",
-require_all_public_members=True)` while `_dataset_queued` is false and every pinned member is
-public in the same snapshot; `dataset_leaderboard` remains as the logged live fallback
+require_settled_public=True)` while `_has_hidden_pinned_member`, `_dataset_queued` (direct and
+returned-fork families), and `_has_board_mark` are all false in the same SQL snapshot;
+`dataset_leaderboard` remains as the logged live fallback
 (`leaderboard_live_read reason=round_gap`) when the stored board cannot answer, and for build
 parity tests.
 The shared round statement still carries the representative rule, and a score drain reads it

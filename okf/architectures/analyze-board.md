@@ -1503,14 +1503,15 @@ model-group ones log `reason=round_gap` when they score live (a benchmark's othe
 `viewer`). Since 2026-12-12 (STA-862), public dataset Standard completion and Library campaign
 conversion (`round_completion._round_gap` -> `_stored_round_gap`) also read their settled
 stored board whole in one snapshot (`stored_dataset_leaderboard(..., missing_limit=ALL_ROWS,
-section="progress", require_all_public_members=True)`), checking `_dataset_queued` (returned
-forks included) and checking in the same snapshot that no pinned member is missing or
-non-public (`_has_hidden_pinned_member`), so a partly hidden earlier round cannot shift
-`incomplete_offset` and a concurrent rebuild cannot tear missing-task windows; when building,
-updating, stale, queued, or holding any non-public pinned member, `_round_gap` falls back to
-the existing multi-page live `dataset_leaderboard` read and logs `leaderboard_live_read
-reason=round_gap` once (normal dataset leaderboard reads keep `require_all_public_members=False`
-unchanged). Custom and dataset groups are both scored by `group_page`,
+section="progress", require_settled_public=True)`), checking in the same snapshot that no
+pinned member is missing or non-public (`_has_hidden_pinned_member`), no direct or returned-fork
+score is queued (`_dataset_queued`), and no board mark is pending (`_has_board_mark`), so a
+drain racing between `marks_of` and the read cannot serve an unsettled board, a partly hidden
+earlier round cannot shift `incomplete_offset`, and a concurrent rebuild cannot tear
+missing-task windows; when building, updating, stale, marked, queued, or holding any non-public
+pinned member, `_round_gap` falls back to the existing multi-page live `dataset_leaderboard`
+read and logs `leaderboard_live_read reason=round_gap` once (normal dataset leaderboard reads
+keep `require_settled_public=False` unchanged). Custom and dataset groups are both scored by `group_page`,
 so every row of either lists evidence in the group's saved task order. `_keep_page` marks
 each page it stores with `saved_order`. A custom or dataset group page without that key may
 still list its keys and evidence in task id order, so `backfill_board_sections` has it
