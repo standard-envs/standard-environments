@@ -145,3 +145,10 @@
   status: pass
   method: "Read step 4's webhook sentence against the cutover ordering; the rest of the note was not re-read."
   details: "The GitHub App still names dev until the 2026-12-11 cutover repoints it."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/agent5-sta-836"
+  at: "2026-12-13T20:00:03.444273Z"
+  kind: reread
+  status: pass
+  method: "Read the changed account paragraph against identity_lifecycle.py map_owners, migrate_workos_identities.py and the explicit owner mapping runbook; the rest was not re-read."
+  details: "Reviewed Production subjects can map existing hosted users while preserving their Staging identities; new or unmapped users have separate accounts."

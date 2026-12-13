@@ -20,8 +20,12 @@ Create an account at
 [app.standardenvs.com](https://app.standardenvs.com/auth/sign-in), which runs the
 hosted app on the WorkOS Production application once the 2026-12-11 cutover
 lands. A local stack signs in to the invite-only Staging application instead
-(section 4), so it is a different GE account. After first sign-in, ask the owner
-to grant your hosted GE account the Dev role through Settings → People if your
+(section 4); new or unmapped users have a separate GE account there. Before the
+cutover, the owner maps reviewed Production subjects to existing hosted accounts
+with `uv run python services/api/scripts/migrate_workos_identities.py reviewed-mapping.json --apply` as described in
+[Explicit owner mapping](okf/runbooks/workos-identity-lifecycle.md#explicit-owner-mapping),
+keeping their Staging and Production identities on the same GE account. After
+first sign-in, ask the owner to grant your hosted GE account the Dev role through Settings → People if your
 work needs developer permissions. First login otherwise creates a contributor
 account. WorkOS authentication does not assign GE roles.
 
@@ -177,8 +181,9 @@ salt when writing to the shared database.
 Local stacks use the WorkOS staging application, which the hosted app no longer
 uses: the hosted app runs WorkOS Production (section 1). WorkOS issues a user per
 environment and GE keys identity on that user (`identities` in the shared
-database), so a local sign-in is its own GE account, separate from your hosted one;
-saved credentials belong to one account. WorkOS staging permits HTTP localhost
+database); new or unmapped users have separate local and hosted GE accounts,
+while a reviewed cutover mapping keeps an existing user's identities together.
+Saved credentials belong to one account. WorkOS staging permits HTTP localhost
 callbacks; Production has different redirect requirements; see
 [WorkOS environments](https://workos.com/docs/authkit/environments).
 

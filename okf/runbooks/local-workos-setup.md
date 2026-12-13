@@ -58,8 +58,12 @@ that explicit IPv4 API address. Public PKCE sign-in and refresh require no admin
 
 Ask the owner for repository access, your own WorkOS invitation, and the
 existing staging application's public client ID. The 2026-12-11 cutover puts the
-hosted app on WorkOS Production at `app.standardenvs.com`, so a local Staging
-sign-in is its own GE account against the shared database, not the hosted one.
+hosted app on WorkOS Production at `app.standardenvs.com`; new or unmapped users
+have separate Staging and Production GE accounts in the shared database. Before
+cutover, the owner maps reviewed Production subjects to existing hosted accounts
+with `uv run python services/api/scripts/migrate_workos_identities.py reviewed-mapping.json --apply` as described in
+[Explicit owner mapping](workos-identity-lifecycle.md#explicit-owner-mapping),
+keeping their Staging and Production identities on the same GE account.
 Developers' model API keys and OAuth tokens belong in **Settings → Credentials**
 after sign-in.
 Local OIDC users need the owner role to spend the owner's model keys. Developers
