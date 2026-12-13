@@ -1,0 +1,40 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:10.118202Z"
+  kind: reread
+  status: pass
+  method: "Read the upload sentences against web/src/lib/api-transport.ts (no withUploadSlot, no idle or total body timer; the 240s header deadline and uploadBodyLimit remain) and deps.py upload_slot (MAX_UPLOADS_PER_USER = 2). The rest of each note was not re-read."
+  details: "STA-499: the bridge no longer counts uploads in flight or stops a body for idle or duration. The API still holds two uploads per user."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:10.118202Z"
+  kind: reread
+  status: pass
+  method: "Read the upload sentences against web/src/lib/api-transport.ts (no withUploadSlot, no idle or total body timer; the 240s header deadline and uploadBodyLimit remain) and deps.py upload_slot (MAX_UPLOADS_PER_USER = 2). The rest of each note was not re-read."
+  details: "STA-499: the bridge no longer counts uploads in flight or stops a body for idle or duration. The API still holds two uploads per user."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:10.118202Z"
+  kind: reread
+  status: pass
+  method: "Read the upload sentences against web/src/lib/api-transport.ts (no withUploadSlot, no idle or total body timer; the 240s header deadline and uploadBodyLimit remain) and deps.py upload_slot (MAX_UPLOADS_PER_USER = 2). The rest of each note was not re-read."
+  details: "STA-499: the bridge no longer counts uploads in flight or stops a body for idle or duration. The API still holds two uploads per user."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:10.118202Z"
+  kind: reread
+  status: pass
+  method: "Read the upload sentences against web/src/lib/api-transport.ts (no withUploadSlot, no idle or total body timer; the 240s header deadline and uploadBodyLimit remain) and deps.py upload_slot (MAX_UPLOADS_PER_USER = 2). The rest of each note was not re-read."
+  details: "STA-499: the bridge no longer counts uploads in flight or stops a body for idle or duration. The API still holds two uploads per user."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:57.496428Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for upload deadline, per-identity, and uploads in flight (no matches) and live-events.md for those phrases plus api-transport (only resource links in the front matter). Neither note was read."
+- note: "okf/architectures/live-events.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T01:53:57.496428Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for upload deadline, per-identity, and uploads in flight (no matches) and live-events.md for those phrases plus api-transport (only resource links in the front matter). Neither note was read."

@@ -428,7 +428,7 @@ describe("API-key bridge (TM-01)", () => {
     expect(presentedApiKey(request("Bearer eyJhbGci.eyJzdWIi.c2ln"))).toBeNull();
   });
 
-  it("refuses an upload that stalls, freeing the API's reader", async () => {
+  it("keeps an upload open through an idle minute and fifteen minutes of sending", async () => {
     vi.useFakeTimers();
     try {
       let push!: ReadableStreamDefaultController<Uint8Array>;
@@ -445,14 +445,18 @@ describe("API-key bridge (TM-01)", () => {
       const pending = forwardApiKeyRequest(request, ["bundles"], configuration, "ge-sk-0123456789ab.secret", fetcher);
       push.enqueue(new Uint8Array(8));
       await vi.advanceTimersByTimeAsync(61_000);
-      expect(signal?.aborted).toBe(true);
-      expect((await pending).status).toBe(408);
+      expect(signal?.aborted).toBe(false);
+      push.enqueue(new Uint8Array(8));
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      expect(signal?.aborted).toBe(false);
+      push.close();
+      expect((await pending).status).toBe(201);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("holds every streamed-archive upload in the same slots as a bundle", async () => {
+  it("forwards harness, MCP, bundle, and video uploads together", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
       await new Promise<void>((resolve) => holds.push(resolve));
@@ -464,18 +468,20 @@ describe("API-key bridge (TM-01)", () => {
       }),
       path, configuration, "ge-sk-0123456789ab.secret", fetcher,
     );
-    const first = upload(["skill-overlays"]);
-    const second = upload(["rounds", "4f0c", "analyses"]);
-    await vi.waitFor(() => expect(holds).toHaveLength(2));
-
-    expect((await upload(["bundles"])).status).toBe(429);
-    expect((await upload(["skill-overlays"])).status).toBe(429);
+    const pending = [
+      upload(["skill-overlays"]),
+      upload(["rounds", "4f0c", "analyses"]),
+      upload(["bundles"]),
+      upload(["harnesses", "versions"]),
+      upload(["mcp-catalog", "servers"]),
+      upload(["docs", "videos"]),
+    ];
+    await vi.waitFor(() => expect(holds).toHaveLength(pending.length));
     holds.forEach((release) => release());
-    expect((await first).status).toBe(201);
-    expect((await second).status).toBe(201);
+    expect((await Promise.all(pending)).every((response) => response.status === 201)).toBe(true);
   });
 
-  it("caps one key's uploads in flight", async () => {
+  it("forwards a third concurrent upload from the same key", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
       await new Promise<void>((resolve) => holds.push(resolve));
@@ -487,42 +493,76 @@ describe("API-key bridge (TM-01)", () => {
       }),
       ["bundles"], configuration, "ge-sk-0123456789ab.secret", fetcher,
     );
-    const first = upload();
-    const second = upload();
-    await vi.waitFor(() => expect(holds).toHaveLength(2));
-    expect((await upload()).status).toBe(429);
-    holds.forEach((release) => release());
-    expect((await first).status).toBe(201);
-    expect((await second).status).toBe(201);
-    const after = upload();
+    const pending = [upload(), upload(), upload()];
     await vi.waitFor(() => expect(holds).toHaveLength(3));
-    holds[2]();
-    expect((await after).status).toBe(201);
+    holds.forEach((release) => release());
+    expect((await Promise.all(pending)).map((response) => response.status)).toEqual([201, 201, 201]);
   });
 
-  it("caps uploads for every sign-in lane, per identity and across all of them", async () => {
+  it("forwards three concurrent uploads to a local HTTP upstream", async () => {
+    const { createServer } = await import("node:http");
+    let seen = 0;
+    const pending: Array<() => void> = [];
+    const server = createServer((req, res) => {
+      req.resume();
+      seen += 1;
+      const release = new Promise<void>((resolve) => { pending.push(resolve); });
+      if (seen === 3) pending.splice(0).forEach((go) => go());
+      void release.then(() => {
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end("{}");
+      });
+    });
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", () => resolve()); });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no port");
+    const upstream = { origin: "https://ge.test", upstream: `http://127.0.0.1:${address.port}` };
+    try {
+      const upload = () => forwardApiKeyRequest(
+        new Request("https://ge.test/api/ge/bundles", {
+          method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: "payload",
+        }),
+        ["bundles"], upstream, "ge-sk-0123456789ab.secret",
+      );
+      const responses = await Promise.all([upload(), upload(), upload()]);
+      await Promise.all(responses.map((response) => response.arrayBuffer()));
+      expect(seen).toBe(3);
+      expect(responses.map((response) => response.status)).toEqual([201, 201, 201]);
+    } finally {
+      await new Promise<void>((resolve, reject) => { server.close((error) => (error ? reject(error) : resolve())); });
+    }
+  });
+
+  it("forwards more than two uploads on one session and more than six in all", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
       await new Promise<void>((resolve) => holds.push(resolve));
       return new Response("{}", { status: 201 });
     });
+    const bundle = (headers: Record<string, string>) => new Request("https://ge.test/api/ge/bundles", {
+      method: "POST", headers, body: "x",
+    });
     const sessionUpload = (token: string) => forwardAuthenticatedRequest(
-      new Request("https://ge.test/api/ge/bundles", {
-        method: "POST", headers: { origin: "https://ge.test" }, body: "x",
-      }),
-      ["bundles"], configuration, token, fetcher,
+      bundle({ origin: "https://ge.test" }), ["bundles"], configuration, token, fetcher,
     );
-    const pending = [sessionUpload("session-a"), sessionUpload("session-a")];
-    await vi.waitFor(() => expect(holds).toHaveLength(2));
-    expect((await sessionUpload("session-a")).status).toBe(429);
-    for (const token of ["session-b", "session-b", "session-c", "session-c"]) pending.push(sessionUpload(token));
-    await vi.waitFor(() => expect(holds).toHaveLength(6));
-    expect((await sessionUpload("session-d")).status).toBe(429);
+    const keyUpload = () => forwardApiKeyRequest(
+      bundle({ authorization: "Bearer ge-sk-0123456789ab.secret" }),
+      ["bundles"], configuration, "ge-sk-0123456789ab.secret", fetcher,
+    );
+    const devUpload = () => forwardDevHeaderRequest(
+      bundle({ origin: "https://ge.test" }), ["harnesses", "versions"], configuration, "dev-user", fetcher,
+    );
+    const pending = [
+      sessionUpload("session-a"), sessionUpload("session-a"), sessionUpload("session-a"),
+      keyUpload(), keyUpload(), keyUpload(),
+      devUpload(), devUpload(), devUpload(),
+    ];
+    await vi.waitFor(() => expect(holds).toHaveLength(pending.length));
     holds.forEach((release) => release());
-    await Promise.all(pending);
+    expect((await Promise.all(pending)).every((response) => response.status === 201)).toBe(true);
   });
 
-  it("counts a round-analysis upload against the same upload slots", async () => {
+  it("forwards a third round-analysis upload while two are in flight", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
       await new Promise<void>((resolve) => holds.push(resolve));
@@ -534,11 +574,10 @@ describe("API-key bridge (TM-01)", () => {
       }),
       ["rounds", "r-1", "analyses"], configuration, "ge-sk-0123456789ab.secret", fetcher,
     );
-    const pending = [analysis(), analysis()];
-    await vi.waitFor(() => expect(holds).toHaveLength(2));
-    expect((await analysis()).status).toBe(429);
+    const pending = [analysis(), analysis(), analysis()];
+    await vi.waitFor(() => expect(holds).toHaveLength(3));
     holds.forEach((release) => release());
-    await Promise.all(pending);
+    expect((await Promise.all(pending)).every((response) => response.status === 201)).toBe(true);
   });
 
   it("keeps an unverified key's body small on every route but an upload", async () => {
@@ -615,7 +654,7 @@ describe("API-key bridge (TM-01)", () => {
     expect((await declare(["bundles"], "POST", GIB)).status).toBe(413);
   });
 
-  it("counts an upload session's file against the same upload slots", async () => {
+  it("forwards a third upload-session file while two are in flight", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
       await new Promise<void>((resolve) => holds.push(resolve));
@@ -628,11 +667,10 @@ describe("API-key bridge (TM-01)", () => {
       }),
       ["uploads", "s1", "files", "0"], configuration, "ge-sk-0123456789ab.secret", fetcher,
     );
-    const pending = [file(), file()];
-    await vi.waitFor(() => expect(holds).toHaveLength(2));
-    expect((await file()).status).toBe(429);
+    const pending = [file(), file(), file()];
+    await vi.waitFor(() => expect(holds).toHaveLength(3));
     holds.forEach((release) => release());
-    await Promise.all(pending);
+    expect((await Promise.all(pending)).every((response) => response.status === 204)).toBe(true);
   });
 
   it("leaves other API-key mutations alone while uploads are in flight", async () => {

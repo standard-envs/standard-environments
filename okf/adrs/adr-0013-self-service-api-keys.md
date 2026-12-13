@@ -107,9 +107,9 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    until that route was removed on 2026-11-21),
    whatever key or session the user presents. The harness and MCP catalogue pushes are the
    exception: they take no slot since STA-489 (2026-12-12, no recorded incident). The web
-   bridge keeps its own per-bearer and total counts in front of the slot, and counts those two
-   pushes too. The count lives in the API process, so it is service-wide only while the API
-   runs as one process.
+   bridge does not add a concurrency count or a body-duration deadline in front of the slot
+   (STA-499, 2026-12-12). The count lives in the API process, so it is service-wide only
+   while the API runs as one process.
 
 7. **The same key calls models (2026-11-09).** A key made after this date also reaches every API
    key its owner saved, through the gateway (`okf/architectures/platform-gateway.md`). The text
