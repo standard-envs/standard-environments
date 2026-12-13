@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-930-dataset-leaderboard-groups-500"
+  at: "2026-12-13T20:53:17.608395Z"
+  kind: reread
+  status: pass
+  method: "Read analyze-board.md L1-900 (updated L60-61 and L548-560) against dataset_groups.py (read in full, L1-630), leaderboard_groups.py (read in full, L1-1347), leaderboard_model_groups.py (L1-600), analyze_stats.py (L1-145, L215-268, L1970-2040, L2385-2435, L3415-3460, L3860-4220), and test_dataset_groups_large.py (read in full). Verified 4/4 new mock unit tests and 213/213 targeted pytest tests pass. The rest of analyze-board.md (L901-2928) was not read."
+  details: "STA-930: single-bind family lookups in dataset_groups.read_dataset_groups and analyze_stats (_checked_group, _checked_dataset, _holdings, _dataset_holdings, returned_parents); added test_dataset_groups_large.py to covers"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-930-dataset-leaderboard-groups-500"
+  at: "2026-12-13T20:53:19.792526Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named through analyze_stats.py. Searched zero-display-sync.md with rg for read_dataset_groups, dataset_groups, _checked_dataset, _checked_group, _holdings, _dataset_holdings, returned_parents, tuple_, selected_family_rows, and in_arrays: zero matches. The body was not read."
+  details: "STA-930: dependency-only check for analyze_stats.py SQL family-binding change"
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-930-dataset-leaderboard-groups-500"
+  at: "2026-12-13T20:53:21.977806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named through dataset_groups.py. Searched live-events.md with rg for read_dataset_groups, dataset_groups, _checked_dataset, _checked_group, _holdings, _dataset_holdings, returned_parents, tuple_, selected_family_rows, and in_arrays: matched L62 (covers) and L452 (read L445-465; _holdings lookup semantics by (Task.org, Task.name) are unchanged). The rest of the body was not read."
+  details: "STA-930: dependency-only check for dataset_groups.py and analyze_stats.py SQL family-binding change"
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-930-dataset-leaderboard-groups-500"
+  at: "2026-12-13T20:55:48.393794Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named through analyze-board.md. Searched campaigns.md with rg for read_dataset_groups, dataset_groups, _checked_dataset, _checked_group, _holdings, _dataset_holdings, returned_parents, tuple_, selected_family_rows, and in_arrays: matched L148 (lock_dataset_groups / publish_campaign_group, semantics unchanged). The rest of the body was not read."
+  details: "STA-930: dependency-only check for analyze-board.md update"

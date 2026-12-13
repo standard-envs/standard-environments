@@ -58,6 +58,7 @@ covers:
   - "services/worker/tests/test_analyze_rebuild.py"
   - "web/src/data/analyze-board.test.ts"
   - "services/api/src/ge_api/services/dataset_groups.py"
+  - "services/api/tests/test_dataset_groups_large.py"
   - "services/api/src/ge_api/services/stored_leaderboard.py"
   - "services/api/src/ge_api/services/leaderboard_totals.py"
   - "services/api/src/ge_api/db/tables/leaderboard_totals.py"
@@ -549,7 +550,13 @@ The `Community` group is the one public group no admin saves. When a campaign on
 dataset completes under one digest, `publish_campaign_group` adds its (harness, version,
 provider, model) to that group, found by `leaderboard_groups.system_key` so a rename keeps it; an admin's public group
 already named community is adopted. A new one spans the dataset's current tasks and versions
-and starts from the setups that already have a complete round. `analyze_stats` imports
+and starts from the setups that already have a complete round. Since STA-930 (2026-12-13),
+`dataset_groups.read_dataset_groups` looks up member task versions by joining
+`selected_family_rows` (one JSONB parameter, matching `leaderboard_model_groups.read_model_settings`),
+and `analyze_stats` binds compared families via `selected_family_rows` (`_checked_group`,
+`_checked_dataset`) and family sets via `in_arrays` (`_holdings`, `_dataset_holdings`,
+`returned_parents`) rather than expanding `sa.tuple_(Task.org, Task.name).in_(...)`, which
+overflowed PostgreSQL's `max_stack_depth` (2048 kB) on 7k–22k-task datasets. `analyze_stats` imports
 `dataset_groups`, so `publish_campaign_outcome` / campaign reconcile marks the changed group's boards, inside a
 savepoint, after the publish returns its id. Group writes serialize on `lock_dataset_groups`,
 an advisory lock per dataset, which the sweep takes before the publish and holds through the
