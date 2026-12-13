@@ -1009,6 +1009,20 @@ tab lets its stream drop and holds recovery reads until shown.
 The bridge rejects a missing, expired or unrepresentable expiry for this stream. API-key,
 development-identity, other API requests and other streams retain their existing lifetime.
 
+When the API server begins shutting down (`_GracefulServer.shutdown` in `services/api/src/ge_api/serve.py`),
+it sets `app.state.stream_shutdown` before uvicorn waits for active tasks to finish, so open SSE streams
+(`/live/stream`, `/trials/{id}/stream`, `/task-qa/sessions/{id}/stream`, and `/task-qa/runtime/{id}/{gen}/events`)
+return cleanly and finish their HTTP/1.1 chunked responses instead of blocking until Docker sends `SIGKILL`.
+On the web bridge (`web/src/lib/api-transport.ts`), a single `SIGTERM` listener installed while any SSE stream
+is open (`closeEventStreamsForShutdown`) cancels active upstream SSE readers and closes their downstream
+`ReadableStream`s so Next.js's `server.close()` drains without `SIGKILL`, and both `withLiveDeadline` and
+`withEventStreamShutdown` close the downstream stream cleanly (`controller.close()`) rather than erroring it
+when an AuthKit expiry deadline fires or the upstream socket terminates while the client is still connected
+(client-aborted disconnects still propagate the abort error). Clean EOF lets Next.js finish chunked framing
+(`res.end()`) instead of destroying the response socket (`res.destroy()`), so Cloudflare closes HTTP/2 streams
+with `END_STREAM` rather than `RST_STREAM` (`net::ERR_HTTP2_PROTOCOL_ERROR`) and `EventSource` or
+`trial-stream.ts` reconnects cleanly.
+
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
 the delay starts over once a stream sends `ready`. `web/src/lib/stream-backoff.ts` holds that

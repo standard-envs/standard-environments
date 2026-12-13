@@ -24,6 +24,7 @@ from ge_api.services.task_qa import (
     runtime_allowed,
     session_for,
 )
+from ge_api.services.worker_wakes import wait_for_change
 
 COMMAND_CHANNEL = "ge_task_qa_commands"
 KEEPALIVE_SECONDS = HEARTBEAT_SECONDS
@@ -188,9 +189,16 @@ async def command_frames(
     """Reauthorize on changes and expiry; wire keepalives never read the database."""
     # Review 4485005440: command_snapshot owns authorization without Request.
     # This helper owns HTTP framing and uses Request only for transport lifecycle.
+    shutdown: asyncio.Event | None = getattr(request.app.state, "stream_shutdown", None)
+    if shutdown is not None and shutdown.is_set():
+        yield "event: reconnect\ndata: {}\n\n"
+        return
     with command_wakes.subscribe(session_id) as wake:
         first = True
         while True:
+            if shutdown is not None and shutdown.is_set():
+                yield "event: reconnect\ndata: {}\n\n"
+                return
             wake.clear()
             try:
                 async with factory() as db:
@@ -212,18 +220,23 @@ async def command_frames(
             while not wake.is_set():
                 if await request.is_disconnected():
                     return
+                if shutdown is not None and shutdown.is_set():
+                    yield "event: reconnect\ndata: {}\n\n"
+                    return
                 remaining = (
                     (expires - datetime.now(UTC)).total_seconds() if expires else None
                 )
                 if remaining is not None and remaining <= 0:
                     break
-                try:
-                    await asyncio.wait_for(
-                        wake.wait(),
-                        min(KEEPALIVE_SECONDS, remaining)
-                        if remaining is not None
-                        else KEEPALIVE_SECONDS,
-                    )
-                except TimeoutError:
+                delay = (
+                    min(KEEPALIVE_SECONDS, remaining)
+                    if remaining is not None
+                    else KEEPALIVE_SECONDS
+                )
+                await wait_for_change(wake, shutdown or wake, delay)
+                if shutdown is not None and shutdown.is_set():
+                    yield "event: reconnect\ndata: {}\n\n"
+                    return
+                if not wake.is_set():
                     # Review 4485005450: approved wire heartbeat; no state read occurs.
                     yield ": keepalive\n\n"

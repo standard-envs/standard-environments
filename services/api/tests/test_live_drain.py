@@ -414,3 +414,97 @@ async def test_idle_stream_emits_end_on_retirement_marker(monkeypatch):
             await asyncio.wait_for(anext(frames), 0.5)
     finally:
         await frames.aclose()
+
+
+@pytest.mark.asyncio
+async def test_idle_stream_closes_cleanly_on_server_shutdown(monkeypatch):
+    """Server shutdown ends an idle live stream cleanly without waiting for SIGKILL."""
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import live as router
+
+    wakes = LiveWakes()
+    monkeypatch.setattr(router, "live_wakes", wakes)
+    subjects = frozenset({"docs"})
+    monkeypatch.setattr(router, "readable_subjects", AsyncMock(return_value=subjects))
+    monkeypatch.setattr(
+        router, "refresh_privileged_subjects", AsyncMock(return_value=subjects)
+    )
+
+    @asynccontextmanager
+    async def factory():
+        """Supply an unused mock session."""
+        yield SimpleNamespace()
+
+    shutdown = asyncio.Event()
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(sessionmaker=factory, stream_shutdown=shutdown)
+        ),
+        headers={},
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    response = await router.stream_changes(
+        request, SimpleNamespace(user_id="alice"), s=["docs"], drain=True
+    )
+    frames = aiter(response.body_iterator)
+    try:
+        assert (await asyncio.wait_for(anext(frames), 0.5)).startswith("event: stream")
+        assert (
+            await asyncio.wait_for(anext(frames), 0.5)
+            == 'event: ready\ndata: ["docs"]\n\n'
+        )
+        pending = asyncio.create_task(anext(frames))
+        await asyncio.sleep(0)
+        assert not pending.done()
+        shutdown.set()
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(pending, 0.5)
+    finally:
+        await frames.aclose()
+
+
+@pytest.mark.asyncio
+async def test_stream_closes_immediately_when_shutdown_already_set(monkeypatch):
+    """A stream accepted during shutdown ends immediately instead of blocking drain."""
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import live as router
+
+    wakes = LiveWakes()
+    monkeypatch.setattr(router, "live_wakes", wakes)
+    subjects = frozenset({"docs"})
+    monkeypatch.setattr(router, "readable_subjects", AsyncMock(return_value=subjects))
+    monkeypatch.setattr(
+        router, "refresh_privileged_subjects", AsyncMock(return_value=subjects)
+    )
+
+    @asynccontextmanager
+    async def factory():
+        """Supply an unused mock session."""
+        yield SimpleNamespace()
+
+    shutdown = asyncio.Event()
+    shutdown.set()
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(sessionmaker=factory, stream_shutdown=shutdown)
+        ),
+        headers={},
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    response = await router.stream_changes(
+        request, SimpleNamespace(user_id="alice"), s=["docs"], drain=True
+    )
+    frames = aiter(response.body_iterator)
+    try:
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(anext(frames), 0.5)
+    finally:
+        await frames.aclose()

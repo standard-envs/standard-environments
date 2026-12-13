@@ -286,6 +286,7 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
     core_settings = get_settings()
 
     app.state.api_settings = api_settings
+    app.state.stream_shutdown = asyncio.Event()
     app.state.sessionmaker = get_sessionmaker(api_settings)
     workos_users = None
     if core_settings.identity.backend == "oidc" and api_settings.workos_api_key:
@@ -751,6 +752,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         ),
     )
     app.state.api_settings = settings
+    app.state.stream_shutdown = asyncio.Event()
 
     app.add_middleware(
         CORSMiddleware,
