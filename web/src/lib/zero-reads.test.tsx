@@ -246,6 +246,7 @@ async function awaitListenerCount(count: number): Promise<void> {
   if (sync.listeners.length >= count) return;
   const origPush = sync.listeners.push;
   const ready = new Promise<void>((resolve) => {
+    /** Resolve once `sync.listeners` reaches *count* and restore the original `push`. */
     sync.listeners.push = function pushAndNotify(...items) {
       const len = origPush.apply(this, items);
       if (len >= count) {
