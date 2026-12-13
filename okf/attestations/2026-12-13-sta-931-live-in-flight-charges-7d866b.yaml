@@ -138,3 +138,17 @@
   status: pass
   method: "Re-read lines 1020-1045 of okf/architectures/two-vm-gcp-batch.md against updated _phase_starts in gcp_batch_runner.py and updated lines 1032-1037. Rest of note not re-read."
   details: "Updated RunnerLaunchMetering paragraph for idempotent _phase_starts retries on running phases."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T22:34:12.589767Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes against record_missing_starts in metering.py and mark_cloud_run_looks / mark_batch_looks in service.py after the unified missed-start recovery redesign."
+  details: "Documented batched fail-open record_missing_starts joining compute_usage_active WHERE running_at IS NULL in mark_cloud_run_looks and mark_batch_looks."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T22:34:12.589767Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes against record_missing_starts in metering.py and mark_cloud_run_looks / mark_batch_looks in service.py after the unified missed-start recovery redesign."
+  details: "Documented batched fail-open record_missing_starts joining compute_usage_active WHERE running_at IS NULL in mark_cloud_run_looks and mark_batch_looks."

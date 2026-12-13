@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import (
     ComputeMonthClose,
     ComputePrice,
+    ComputeUsageActive,
     ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageClose,
@@ -360,29 +361,41 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
     )
 
 
+async def record_missing_starts(
+    session: AsyncSession, starts: Mapping[str, datetime]
+) -> int:
+    """Bulk-record *running_at* for open attempts in `compute_usage_active` whose
+    `running_at` is still NULL, skipping already-started and closed attempts."""
+    if not starts:
+        return 0
+    rows = (
+        await session.execute(
+            sa.select(ComputeUsageAttempt.attempt_id, ComputeUsageAttempt.attempt_key)
+            .join(
+                ComputeUsageActive,
+                ComputeUsageActive.attempt_id == ComputeUsageAttempt.attempt_id,
+            )
+            .where(
+                ComputeUsageAttempt.attempt_key.in_(starts.keys()),
+                ComputeUsageActive.running_at.is_(None),
+            )
+        )
+    ).all()
+    if not rows:
+        return 0
+    await session.execute(
+        pg_insert(ComputeUsageStart)
+        .values([{"attempt_id": aid, "running_at": starts[key]} for aid, key in rows])
+        .on_conflict_do_nothing(index_elements=["attempt_id"])
+    )
+    return len(rows)
+
+
 async def record_start(
     session: AsyncSession, attempt_key: str, running_at: datetime
 ) -> bool:
-    """Record *running_at* once for *attempt_key*; False if unknown or already set."""
-    attempt_id = await session.scalar(
-        sa.select(ComputeUsageAttempt.attempt_id)
-        .outerjoin(
-            ComputeUsageStart,
-            ComputeUsageStart.attempt_id == ComputeUsageAttempt.attempt_id,
-        )
-        .where(
-            ComputeUsageAttempt.attempt_key == attempt_key,
-            ComputeUsageStart.attempt_id.is_(None),
-        )
-    )
-    if attempt_id is None:
-        return False
-    await session.execute(
-        pg_insert(ComputeUsageStart)
-        .values(attempt_id=attempt_id, running_at=running_at)
-        .on_conflict_do_nothing(index_elements=["attempt_id"])
-    )
-    return True
+    """Record *running_at* once for *attempt_key*; False if closed, unknown, or set."""
+    return bool(await record_missing_starts(session, {attempt_key: running_at}))
 
 
 async def record_close(
@@ -1058,5 +1071,6 @@ __all__ = [
     "record_close",
     "record_cloud_run_start",
     "record_launch",
+    "record_missing_starts",
     "record_start",
 ]

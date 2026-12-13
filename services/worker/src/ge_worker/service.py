@@ -303,6 +303,7 @@ from ge_core.bundle import (
     task_reference_digest,
 )
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
+from ge_core.gcp_batch.client import TERMINAL_STATES, event_times
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.gcp_batch.manifest import (
     AGENT_DISK_PEAK,
@@ -450,6 +451,10 @@ from ge_worker.metering import (
     close_terminal_attempts,
     measured_agent_disk,
     measured_grader_peak,
+    plugin_run_attempt_key,
+    record_missing_starts,
+    task_qa_attempt_key,
+    trace_conversion_attempt_key,
 )
 from ge_worker.phases import (
     PREPARE_WAIT_REASONS,
@@ -8102,6 +8107,12 @@ class JobService:
             if unseen and self._event_lost(at, now, subscription):
                 logger.warning("batch event missed: job %s changed at %s", job_id, at)
             due.append(job_id)
+        missing_starts: dict[str, datetime] = {}
+        for view in views.values():
+            if view.state not in TERMINAL_STATES:
+                running_at, _ = event_times(view)
+                if running_at is not None:
+                    missing_starts[view.name.rsplit("/", 1)[-1]] = running_at
         with pass_lap("batch_marks"):
             async with self._sessionmaker() as session:
                 if due:
@@ -8110,6 +8121,16 @@ class JobService:
                         .where(JobSubmission.job_id.in_(due))
                         .values(look_at=sa.func.now())
                     )
+                healed = 0
+                if missing_starts:
+                    try:
+                        async with session.begin_nested():
+                            healed = await record_missing_starts(
+                                session, missing_starts
+                            )
+                    except Exception:  # noqa: BLE001 -- metering never blocks looks
+                        logger.warning("batch missing-start heal failed", exc_info=True)
+                if due or healed:
                     await session.commit()
         pass_count("due", len(due))
         return due
@@ -8235,16 +8256,25 @@ class JobService:
             return []
         now = datetime.now(UTC)
         subscription = self._settings.run_events_subscription
-        targets: tuple[tuple[Any, Any, sa.ColumnElement[bool]], ...] = (
-            (Analysis, Analysis.analysis_id, Analysis.status == AnalysisStatus.QUEUED),
+        targets: tuple[
+            tuple[Any, Any, tuple[Any, ...], sa.ColumnElement[bool]], ...
+        ] = (
+            (
+                Analysis,
+                Analysis.analysis_id,
+                (),
+                Analysis.status == AnalysisStatus.QUEUED,
+            ),
             (
                 TaskQaSession,
                 TaskQaSession.session_id,
+                (TaskQaSession.generation,),
                 TaskQaSession.status.in_(("starting", "running")),
             ),
             (
                 TraceGroup,
                 TraceGroup.group_id,
+                (),
                 TraceGroup.status == TraceGroupStatus.CONVERTING,
             ),
         )
@@ -8256,7 +8286,9 @@ class JobService:
                     key,
                     (
                         await session.execute(
-                            sa.select(key, model.execution, model.look_at).where(
+                            sa.select(
+                                key, model.execution, model.look_at, *extra
+                            ).where(
                                 model.deployment == self.deployment,
                                 model.execution.is_not(None),
                                 live,
@@ -8264,18 +8296,30 @@ class JobService:
                         )
                     ).all(),
                 )
-                for model, key, live in targets
+                for model, key, extra, live in targets
             ]
         # The listing pages a network API, so no transaction stays open across it.
         views = await jobs.executions(
             {row[1] for _, _, rows in running for row in rows}
         )
+        missing_starts: dict[str, datetime] = {}
         async with self._sessionmaker() as session:
             for model, key, rows in running:
                 ended = []
-                for row_id, execution, look_at in rows:
+                for row in rows:
+                    row_id, execution, look_at = row[0], row[1], row[2]
                     view = views.get(execution)
                     if view is not None and view.state is ExecutionState.RUNNING:
+                        if view.start_time is not None:
+                            if model is Analysis:
+                                attempt_key = plugin_run_attempt_key(
+                                    str(row_id), execution
+                                )
+                            elif model is TaskQaSession:
+                                attempt_key = task_qa_attempt_key(str(row_id), row[3])
+                            else:
+                                attempt_key = trace_conversion_attempt_key(str(row_id))
+                            missing_starts[attempt_key] = view.start_time
                         continue
                     at = view.completion_time if view is not None else None
                     if look_at is None and self._event_lost(at, now, subscription):
@@ -8290,6 +8334,12 @@ class JobService:
                         .values(look_at=sa.func.now())
                     )
                     due.extend(ended)
+            if missing_starts:
+                try:
+                    async with session.begin_nested():
+                        await record_missing_starts(session, missing_starts)
+                except Exception:  # noqa: BLE001 -- metering never blocks looks
+                    logger.warning("cloud run missing-start heal failed", exc_info=True)
             await session.commit()
         return due
 
