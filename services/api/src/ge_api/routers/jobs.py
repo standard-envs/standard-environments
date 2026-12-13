@@ -25,7 +25,7 @@ from typing import cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 
 from ge_api.db.tables import (
     DraftRevision,
@@ -510,14 +510,19 @@ async def create_job(
     "/active",
     response_model=JobSubmissionRead,
     summary="The caller's active ordinary Harbor run for one task",
+    responses={
+        204: {"description": "No active job, when empty_if_idle is set"},
+        404: {"description": "No active job"},
+    },
 )
 async def get_active_job(
     principal: CurrentUser,
     session: DbSession,
     task_id: UUID | None = None,
     draft_revision_id: UUID | None = None,
-) -> JobSubmissionRead:
-    """Resolve one nonterminal ordinary job without a browser-owned pointer."""
+    empty_if_idle: bool = False,
+) -> JobSubmissionRead | Response:
+    """One ordinary job; none is 404, or 204 when empty_if_idle is set."""
     if (task_id is None) == (draft_revision_id is None):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -540,6 +545,8 @@ async def get_active_job(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     if job is None:
+        if empty_if_idle:
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="no active job for this principal and run subject",

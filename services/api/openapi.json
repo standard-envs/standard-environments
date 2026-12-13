@@ -51557,7 +51557,7 @@
     },
     "/jobs/active": {
       "get": {
-        "description": "Resolve one nonterminal ordinary job without a browser-owned pointer.",
+        "description": "One ordinary job; none is 404, or 204 when empty_if_idle is set.",
         "operationId": "getActiveJob",
         "parameters": [
           {
@@ -51593,6 +51593,16 @@
               ],
               "title": "Draft Revision Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "empty_if_idle",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Empty If Idle",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -51605,6 +51615,12 @@
               }
             },
             "description": "Successful Response"
+          },
+          "204": {
+            "description": "No active job, when empty_if_idle is set"
+          },
+          "404": {
+            "description": "No active job"
           },
           "422": {
             "content": {

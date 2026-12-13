@@ -866,11 +866,15 @@ export async function fetchActiveJob(
     typeof subject === "string"
       ? `task_id=${encodeURIComponent(subject)}`
       : `draft_revision_id=${encodeURIComponent(subject.draftRevisionId)}`;
-  const response = await fetch(`${API_BASE_URL}/jobs/active?${query}`, {
-    method: "GET",
-    signal,
-  });
-  if (response.status === 404) return null;
+  const response = await fetch(
+    `${API_BASE_URL}/jobs/active?${query}&empty_if_idle=true`,
+    {
+      method: "GET",
+      signal,
+    },
+  );
+  // 204 is the idle answer this client asks for; 404 is an older deployment's.
+  if (response.status === 204 || response.status === 404) return null;
   return parsedJobResponse(response);
 }
 
