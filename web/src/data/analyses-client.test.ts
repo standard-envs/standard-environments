@@ -182,6 +182,28 @@ it("reads why the caller may not launch", async () => {
   });
 });
 
+it("opts in to an empty answer for a named chat plugin", async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetch);
+  expect(await fetchAnalysisLaunchOptions(undefined, "trace-to-skill", true)).toBeNull();
+  expect(fetch.mock.calls[0][0]).toBe("/api/ge/analyses/launch-options?plugin=trace-to-skill&empty_if_absent=true");
+});
+
+it.each([
+  ["server failure", new Response(JSON.stringify({ detail: "down" }), { status: 503 })],
+  ["malformed success", new Response("null", { status: 200 })],
+])("does not treat %s as a missing plugin", async (_description, response) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+  await expect(fetchAnalysisLaunchOptions(undefined, "trace-to-skill", true)).rejects.toThrow();
+});
+
+it("leaves the default Analyze request unchanged", async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ plugin: "run-analysis", version: "0.3.0", targets: [], refusal: null }), { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+  expect((await fetchAnalysisLaunchOptions()).plugin).toBe("run-analysis");
+  expect(fetch.mock.calls[0][0]).toBe("/api/ge/analyses/launch-options");
+});
+
 it("previews and confirms a delete on the analysis's own routes", async () => {
   const id = "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10";
   const fetch = vi.fn()

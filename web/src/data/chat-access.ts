@@ -27,7 +27,7 @@ export function useChatAccess(plugin: string, benchmarkId?: string): ChatAccess 
   const { identity } = useIdentity();
   const options = useQuery({
     queryKey: pluginLaunchOptionsKey(identity.userId, identity.role, plugin),
-    queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal, plugin),
+    queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal, plugin, true),
     staleTime: 60_000,
   });
   const refusal = options.data?.refusal ?? null;
@@ -43,10 +43,11 @@ export function useChatAccess(plugin: string, benchmarkId?: string): ChatAccess 
   // A 404 is the API's `unknown_plugin`: no such plugin ships here, an answer that hides the entry point.
   // Review note: the status alone names it, since `launch_options` 404s only through `load`'s
   // `unknown_plugin` (`plugin_runs.py`); `target_missing` comes from the launch paths, not this read.
-  const absent = options.error instanceof DatasetRequestError && options.error.status === 404;
+  const absent = (options.isSuccess && options.data === null) ||
+    (options.error instanceof DatasetRequestError && options.error.status === 404);
   return {
     known: absent || (options.isSuccess && (!keptOut || saved.isSuccess)),
-    shown: options.isSuccess && (!keptOut || closed),
+    shown: options.isSuccess && !absent && (!keptOut || closed),
     needsPick: refusal === "not_picked",
     closed,
     failed: (options.isError && !absent) || (keptOut && saved.isError),

@@ -152,8 +152,10 @@ it("says a group is missing when the API answers 404, as it does for a group the
   expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
-it("says traces are not open, not loading, when this deployment does not ship the trace-to-skill plugin", async () => {
-  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("unknown_plugin", 404));
+it.each(["legacy 404", "empty 204"])("says traces are not open when the plugin is absent (%s)", async (response) => {
+  const read = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions");
+  if (response === "legacy 404") read.mockRejectedValue(new DatasetRequestError("unknown_plugin", 404));
+  else read.mockResolvedValue(null);
   const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
 
   renderGroup();

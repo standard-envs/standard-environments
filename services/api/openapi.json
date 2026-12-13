@@ -38422,6 +38422,16 @@
               "title": "Plugin",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "empty_if_absent",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Empty If Absent",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -38434,6 +38444,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "204": {
+            "description": "No such plugin, when empty_if_absent is set"
           },
           "422": {
             "content": {

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -7,12 +7,13 @@ import * as analysesApi from "@/data/analyses-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import * as qaApi from "@/data/task-qa-client";
 import { useChatAccess } from "./chat-access";
+import { createQueryClient } from "@/lib/query-client";
 
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "dev-contributor", role: "contributor" } }),
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 /** A fresh query cache for one hook render. */
 function wrapper({ children }: { children: ReactNode }) {
@@ -33,7 +34,7 @@ it.each([
 
   expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: false, keptOut: false });
   await waitFor(() => expect(result.current).toEqual(access));
-  expect(options).toHaveBeenCalledWith(expect.anything(), "benchmark-builder");
+  expect(options).toHaveBeenCalledWith(expect.anything(), "benchmark-builder", true);
 });
 
 it("says the answer failed instead of staying unknown", async () => {
@@ -50,6 +51,24 @@ it("reads a plugin this deployment does not ship (404) as a known answer that hi
   const { result } = renderHook(() => useChatAccess("trace-to-skill"), { wrapper });
 
   await waitFor(() => expect(result.current).toEqual({ known: true, shown: false, needsPick: false, closed: false, failed: false, keptOut: false }));
+});
+
+it("hides previously shown access when a refetch finds the plugin absent, without retrying", async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ plugin: "trace-to-skill", version: "0.2.0", targets: [], refusal: null }), { status: 200 }))
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetch);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+  const { result } = renderHook(() => useChatAccess("trace-to-skill"), {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+
+  await waitFor(() => expect(result.current.shown).toBe(true));
+  await act(async () => { await client.refetchQueries({ queryKey: ["analyses", "launch-options"] }); });
+  await waitFor(() => expect(result.current).toEqual({ known: true, shown: false, needsPick: false, closed: false, failed: false, keptOut: false }));
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[1][0]).toBe("/api/ge/analyses/launch-options?plugin=trace-to-skill&empty_if_absent=true");
 });
 
 it("keeps a caller the switch shuts out in, closed, while they have conversations to read", async () => {

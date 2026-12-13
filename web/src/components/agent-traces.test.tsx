@@ -76,6 +76,7 @@ it.each([
   ["the switch is admins only", () => launchSwitch("admins_only")],
   ["the switch is off though the caller saved a trace-to-skill conversation", () => launchSwitch("off", true)],
   ["the plugin is not installed", () => vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("unknown_plugin", 404))],
+  ["the plugin is absent on a server that returns 204", () => vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue(null)],
 ])("shows nothing and reads no traces when %s", async (_case, arrange) => {
   arrange();
   const folders = vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);

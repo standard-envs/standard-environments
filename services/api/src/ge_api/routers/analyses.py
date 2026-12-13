@@ -11,7 +11,7 @@ from typing import Annotated
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, AnalysisStatus
@@ -488,6 +488,7 @@ def _refused(exc: PluginRunRefused) -> HTTPException:
 @router.get(
     "/launch-options",
     response_model=PluginLaunchOptionsRead,
+    responses={204: {"description": "No such plugin, when empty_if_absent is set"}},
     summary="Whether the caller may run a plugin, and on which targets",
 )
 async def read_launch_options(
@@ -495,11 +496,14 @@ async def read_launch_options(
     session: DbSession,
     services: CoreServices,
     plugin: Annotated[str, Query(min_length=1, max_length=63)] = ANALYZE_PLUGIN,
-) -> PluginLaunchOptionsRead:
+    empty_if_absent: bool = False,
+) -> PluginLaunchOptionsRead | Response:
     """The plugin's targets and, when the caller may not launch it, why."""
     try:
         options = await launch_options(session, principal, plugin)
     except PluginRunRefused as exc:
+        if empty_if_absent and exc.code == "unknown_plugin":
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
         raise _refused(exc) from exc
     return PluginLaunchOptionsRead(
         plugin=options.plugin,
