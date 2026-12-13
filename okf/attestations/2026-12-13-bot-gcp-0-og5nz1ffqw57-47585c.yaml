@@ -54,3 +54,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because ge_worker/main.py changed. Searched each note for worker crashed, refused to poll, restart, execv, GE_WORKER_RESTART and CRITICAL; none describes main()'s exception handling. The notes were not otherwise re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/bot/gcp-0.og5nz1ffqw57"
+  at: "2026-12-13T08:52:44.576751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because cli/tests/test_repo_tooling.py changed: four suite-lock tests now expect the account's home cache (pwd) that scripts/suite_lock.py already uses, instead of $HOME. Searched the note for ge-gate, ge-gate-tmp, HOME and the account's home; its ~/.cache/ge-gate paths still describe the code, which did not change. The rest of the note was not re-read."
