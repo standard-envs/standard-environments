@@ -77,8 +77,8 @@ made too freely is the easiest way into an account. Three facts bound the design
   the API cannot tell a fresh sign-in from a long-lived or replayed session.
 - The `dev_header` identity backend (local development) keeps its own guessable
   `<prefix><user>` keys and never reads the `api_keys` table (`factory.build_identity_provider`).
-- Uploads stream into a bundle reader of their own per API process
-  (`bundle_stream.ARCHIVE_READERS`; eight shared ones until 2026-10-29), and production runs one
+- Uploads stream into a reader of their own per API process (`bundle_stream.ARCHIVE_READERS`,
+  bundle and source uploads; eight shared ones until 2026-10-29), and production runs one
   uvicorn process (`infra/main-vm/compose.yaml`).
 
 ## Decision

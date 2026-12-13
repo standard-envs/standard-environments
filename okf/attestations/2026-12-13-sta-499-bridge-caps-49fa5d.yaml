@@ -45,3 +45,17 @@
   status: pass
   method: "Re-read decision 6 after naming that harness and MCP pushes take no upload slot (STA-489). Checked UploadSlot dependents in the routers. The rest of the note was not re-read."
   details: "Decision 6 no longer says every streaming upload route takes the slot."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T02:09:43.442413Z"
+  kind: reread
+  status: pass
+  method: "Re-read the bridge upload paragraph against api-transport.ts, node http.Server requestTimeout (300000 on this Node 24), and images/web/reuse-port.cjs, which only sets reusePort. The rest of the note was not re-read."
+  details: "The bridge paragraph now names Node's default 300 s request timeout."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T02:09:44.876834Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reader sentence against bundle_stream.ARCHIVE_READERS. The rest of the note was not re-read."
+  details: "The context line names ARCHIVE_READERS, which serves bundle and source uploads."

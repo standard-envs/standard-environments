@@ -257,10 +257,8 @@ export function presentedApiKey(request: Request): string | null {
 /** POST uploads streamed through the bridge: bundles, overlays, analyses, harness and
  *  MCP server archives, and documentation images and videos. */
 const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^bundles$/, /^docs\/images$/, /^docs\/videos$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/];
-// Review finding shown invalid: harness and MCP pushes have no bridge count and no API
-// upload slot, so many at once can fill one API process. Stop 1 refused a replacement
-// cap (STA-499, 2026-12-12); STA-489 already dropped those routes' slots, and no dated
-// incident requires the old 2-per-identity or 6-total counts.
+// No replacement upload cap: the old 2-per-identity and 6-total counts had no dated
+// incident (STA-499, 2026-12-12). Harness and MCP pushes have no API slot either (STA-489).
 
 /** Routes whose PUT streams one task file of an upload session: only a store that signs
  *  no upload URL (a local one) names them; on GCS a file never comes this way. */

@@ -309,6 +309,7 @@ the web needs no copy of `GE_IDENTITY__API_KEY_PREFIX`. That key is forwarded un
 without the Origin check, for FastAPI to verify; a session still wins over a key. The bridge
 does not cap how many of these uploads one identity, or everyone, may have in flight, and it
 does not stop a body for being idle or for how long it has been sending (STA-499, 2026-12-12).
+The Node server still uses its default 300 s request timeout; `images/web/reuse-port.cjs` does not change it.
 The streamed upload paths are `POST /bundles`, `/harnesses/versions`, `/mcp-catalog/servers`
 (STA-473, 2026-12-05), `/docs/images`, `/docs/videos`, `/skill-overlays`,
 `/rounds/{id}/analyses`, `/analyses`, and `PUT /uploads/{id}/files/{n}`
