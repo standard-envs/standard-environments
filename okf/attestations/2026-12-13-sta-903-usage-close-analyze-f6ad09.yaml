@@ -1,0 +1,14 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agy/sta-903"
+  at: "2026-12-13T02:25:46.348940Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited lines 35-60 (covers) and 250-280 (reconcile and rollout passages) after editing against 20261213_usage_close_pending_stats.py (lines 1-19), 20261212_usage_close_marks.py, 20261212_usage_close_backfill.py, env.py, migration_retry.py, and ge_worker/metering.py. The rest of the body was not re-read after the edit."
+  details: "Added 20261213_usage_close_pending_stats.py to covers and documented the follow-up transactional ANALYZE job_submissions (usage_close_pending) revision."
+- note: "okf/adrs/adr-0041-terminal-compute-usage-recovery.md"
+  by: "agy/sta-903"
+  at: "2026-12-13T02:25:49.327390Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 1-39 in full after editing against 20261213_usage_close_pending_stats.py (lines 1-19), 20261212_usage_close_marks.py, 20261212_usage_close_backfill.py, and ge_worker/metering.py."
+  details: "Added 20261213_usage_close_pending_stats.py to sources and documented the follow-up transactional column ANALYZE revision."

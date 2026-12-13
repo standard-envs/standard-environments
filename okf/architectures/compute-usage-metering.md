@@ -43,6 +43,7 @@ covers:
   - "services/api/migrations/versions/20261208_compute_charges.py"
   - "services/api/migrations/versions/20261212_usage_close_marks.py"
   - "services/api/migrations/versions/20261212_usage_close_backfill.py"
+  - "services/api/migrations/versions/20261213_usage_close_pending_stats.py"
   - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/src/ge_api/routers/charges.py"
@@ -263,9 +264,11 @@ close keeps the flag. A complete pass clears it in the close savepoint, includin
 when a direct close already wrote the last row. The existing report fallback marks
 `report_unavailable` if the final read still fails.
 
-During rollout the migration marks existing open terminal jobs by key. Older
-workers still write attempts, closes and status with the same SQL, which fires the
-new triggers where applicable. Their direct closes can leave a mark for the next
+During rollout the migration marks existing open terminal jobs by key, and a
+follow-up transactional revision (`20261213_usage_close_pending_stats.py`) runs
+`ANALYZE job_submissions (usage_close_pending)` so PostgreSQL has column
+statistics for the partial index. Older workers still write attempts, closes and
+status with the same SQL, which fires the new triggers where applicable. Their direct closes can leave a mark for the next
 reconcile to clear. The append-only books and the single-close ledger rule stay
 in `record_close`.
 
