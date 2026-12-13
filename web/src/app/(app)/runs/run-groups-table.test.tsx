@@ -2083,6 +2083,20 @@ it("replaces a cohort with its ineligibility reason or a refusal", async () => {
   expect(failure).toHaveAttribute("role", "alert");
   expect(screen.queryByText(reason)).not.toBeInTheDocument();
   expect(screen.queryByText(/3 graded runs/)).not.toBeInTheDocument();
+
+  cohortStatus = 409;
+  cohortBody = { detail: reason };
+  await queryClient.invalidateQueries({ queryKey: ["run-group-cohort"] });
+  const legacyState = await screen.findByText(reason);
+  expect(legacyState).toBeVisible();
+  expect(legacyState).not.toHaveAttribute("role", "alert");
+  expect(legacyState).not.toHaveClass("text-err");
+
+  cohortStatus = 500;
+  cohortBody = { detail: "database unavailable" };
+  await queryClient.invalidateQueries({ queryKey: ["run-group-cohort"] });
+  expect(await screen.findByText("database unavailable")).toHaveAttribute("role", "alert");
+  expect(screen.queryByText(reason)).not.toBeInTheDocument();
 });
 
 it("prices the retry from the retry-state and shows each refusal in its own words", async () => {
