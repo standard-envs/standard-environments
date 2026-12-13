@@ -21,6 +21,9 @@ BEGIN
 END $$
 """
 
+# Review finding (a missing billing row fails a whole close pass at commit) shown
+# invalid: no code deletes an organization, the jobs and analyses it charges hold
+# RESTRICT keys on it, and a retried pass reads charges_from again and posts nothing.
 # 'organization:' is 13 characters, so the id starts at the 14th.
 _BALANCE = """
 CREATE FUNCTION organization_balance_from_ledger() RETURNS trigger

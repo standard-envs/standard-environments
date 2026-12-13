@@ -156,7 +156,7 @@ async def require_billing_owner(
     if kind is None or role is None:
         raise OrganizationNotFound("no such organization")
     if kind is OrganizationKind.INTERNAL:
-        raise OrganizationRefused("the internal organization has no balance")
+        raise OrganizationRefused("the internal organization is not billed")
     if role is not OrganizationRole.OWNER:
         raise OrganizationRefused("only an owner of the organization can do that")
 
