@@ -9,7 +9,7 @@ tags:
   - wheels
   - pin
   - smoke-proofs
-timestamp: "2026-10-11T17:38:32Z"
+timestamp: "2026-12-13T01:22:09Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -44,6 +44,7 @@ supersedes: []
 commit of the private fork (`git+…@<40-hex sha>`). `harbor_pin()` in
 `ge_cli_core/harbor/pin.py` reads that declaration from ge-core's installed
 metadata, refuses a branch or tag, and refuses entries that name two commits.
+The published module now omits internal references; pin and proof behavior is unchanged.
 
 ## Wheels
 
