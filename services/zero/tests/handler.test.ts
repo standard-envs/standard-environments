@@ -832,9 +832,10 @@ test('a runs list starts from its key holding fewest runs unless reading in wind
       asked.push(keys);
       return {[`cb:open:${benchmarkId}`]: 9000, [`dataset:${dataset}`]: 3000, [`user:${ACCOUNT}`]: 3};
     },
-    fills: /** The benchmark's runs fill a window read newest first; the dataset's, all older, do not. */ async (walk, within) => {
-      walked.push([walk, within]);
-      return walk.sets[0][0] !== `dataset:${dataset}`;
+    fills: /** The benchmark's runs fill a window read newest first; the dataset's, all older, do not. */ async (walks, keys) => {
+      assert.deepEqual(keys, KEYS);
+      walked.push(...walks.map(({walk, within}): [RunWalk, number] => [walk, within]));
+      return walks.map(({walk}) => walk.sets[0][0] !== `dataset:${dataset}`);
     },
   };
   const scope = {customBenchmarkId: benchmarkId};
@@ -844,8 +845,8 @@ test('a runs list starts from its key holding fewest runs unless reading in wind
     {name: 'runs.list', args: {}}, ...unsized.map(args => ({name: 'runs.list', args: {scope, ...args}}))], KEYS, {...access(), counts});
   assert.deepEqual(asked, [[`cb:open:${benchmarkId}`, `user:${ACCOUNT}`, `dataset:${dataset}`]], 'every list\'s keys are counted in one read');
   const walk = {order: 'desc', since: undefined, start: undefined, grouped: undefined, includePurged: false};
-  assert.deepEqual(walked, [[{...walk, sets: [[`cb:open:${benchmarkId}`], KEYS]}, 9000], [{...walk, sets: [[`cb:open:${benchmarkId}`], KEYS], since: 1}, 9000],
-    [{...walk, sets: [[`dataset:${dataset}`], KEYS], grouped: false}, 3000]], 'each walk stops at its fewest key\'s count, and a key holding under a window needs none');
+  assert.deepEqual(walked, [[{...walk, sets: [[`cb:open:${benchmarkId}`]]}, 9000], [{...walk, sets: [[`cb:open:${benchmarkId}`]], since: 1}, 9000],
+    [{...walk, sets: [[`dataset:${dataset}`]], grouped: false}, 3000]], 'each walk stops at its fewest key\'s count, and a key holding under a window needs none');
   assert.deepEqual(keyJoinsOf(mine), [[`cb:open:${benchmarkId}`, false], [`user:${ACCOUNT}`, true], [KEYS, false]]);
   assert.deepEqual(keyJoinsOf(all), [[`cb:open:${benchmarkId}`, false], [KEYS, false]], 'the runs, read newest first, start the whole benchmark');
   assert.deepEqual(keyJoinsOf(recent), keyJoinsOf(all));
@@ -861,7 +862,7 @@ test('lists that share a walk read it once', async () => {
   const walked: number[] = [], scope = {customBenchmarkId: benchmarkId};
   const counts: RunCountReader = {
     keys: /** The benchmark holds more than a window. */ async () => ({[`cb:open:${benchmarkId}`]: 9000}),
-    fills: /** Every walk fills a window. */ async (_walk, within) => (walked.push(within), true),
+    fills: /** Every walk fills a window. */ async walks => walks.map(({within}) => (walked.push(within), true)),
   };
   const chosen = await runDrivers(counts, [{scope}, {scope, sort: 'submittedAt'}, {scope}, {scope, since: 1}], {userId: 'someone', keys: KEYS});
   assert.deepEqual(walked, [9000, 9000], 'the three lists with no since share one walk, and the one with since reads its own');
@@ -874,7 +875,7 @@ test('only keys the viewer holds size a list by its submitter or agent', async (
   const asked: string[][] = [], scope = {customBenchmarkId: benchmarkId};
   const counts: RunCountReader = {
     keys: /** Record the keys asked, each holding more than a window. */ async keys => (asked.push(keys), Object.fromEntries(keys.map(key => [key, 9000]))),
-    fills: /** No walk fills a window. */ async () => false,
+    fills: /** No walk fills a window. */ async walks => walks.map(() => false),
   };
   const lists = [{scope, submittedBy: ACCOUNT}, {scope, submittedBy: 'someone-else'}, {scope, agent: 'codex'}];
   const chosen = await runDrivers(counts, lists, {userId: ACCOUNT, keys: KEYS});
@@ -886,14 +887,16 @@ test('only keys the viewer holds size a list by its submitter or agent', async (
 test('a count or walk read that fails sends the planner\'s query, with no retry and one log line naming only the error', async t => {
   const logged = t.mock.method(console, 'error', () => {});
   const args = {scope: {customBenchmarkId: benchmarkId}, submittedBy: ACCOUNT};
-  const {asts: [uncounted]} = await runsAsts([{name: 'runs.list', args}]);
+  const asked = [{name: 'runs.list', args}, {name: 'runs.list', args: {...args, since: 1}}];
+  const {asts: uncounted} = await runsAsts(asked);
   let reads = 0;
   const timedOut = Object.assign(new Error('canceling statement due to statement timeout'), {name: 'PostgresError', code: '57014'});
   /** A read the database ends. */
   const ended = async (): Promise<never> => {reads++; throw timedOut;};
   const held = /** Both keys hold more than a window, so the walk is read. */ async () => ({[`cb:open:${benchmarkId}`]: 9000, [`user:${ACCOUNT}`]: 900});
-  for (const counts of [{keys: ended, fills: async () => true}, {keys: held, fills: ended}]) {
-    const {asts: [listed]} = await runsAsts([{name: 'runs.list', args}], KEYS, {...access(), counts});
+  const filled: RunCountReader['fills'] = /** Every walk fills a window. */ async walks => walks.map(() => true);
+  for (const counts of [{keys: ended, fills: filled}, {keys: held, fills: ended}]) {
+    const {asts: listed} = await runsAsts(asked, KEYS, {...access(), counts});
     assert.deepEqual(listed, uncounted);
   }
   assert.equal(reads, 2);
@@ -907,7 +910,7 @@ test('a request logs one line of its phase times and counts, and a refused one o
   const scope = {customBenchmarkId: benchmarkId};
   const counts: RunCountReader = {
     keys: /** The benchmark holds more than a window. */ async () => ({[`cb:open:${benchmarkId}`]: 9000}),
-    fills: /** A walk that takes 30 ms and fills a window. */ () => new Promise(resolve => setTimeout(resolve, 30, true)),
+    fills: /** A walk that takes 30 ms and fills a window. */ () => new Promise(resolve => setTimeout(resolve, 30, [true])),
   };
   await runsAsts([{name: 'runs.list', args: {scope}}, {name: 'runs.active', args: {scope}}], KEYS, {...access(), counts});
   await handleRequest(request('runs.list', {scope}), {secret: SECRET, held: async () => {throw new Error('database unreachable');}, counts});

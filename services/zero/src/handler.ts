@@ -49,17 +49,17 @@ async function runListDrivers(access: Access, asked: {name: string; args: unknow
 type PhaseTimes = {queries: number; lists: number; walks: number; permission?: number; count?: number; walk?: number; build?: number; total?: number};
 /** Whole milliseconds since *start*. */
 const elapsed = (start: number) => Math.round(performance.now() - start);
-/** *counts*, timing its key read into `count` and each walk into `walk`, which holds the longest walk because a request's walks run at the same time. */
+/** *counts*, timing its key read into `count` and its batched walk read into `walk`. */
 function timedCounts(counts: RunCountReader, phases: PhaseTimes): RunCountReader {
   return {
     keys: /** Count the keys and time the read. */ async keys => {
       const start = performance.now();
       try {return await counts.keys(keys);} finally {phases.count = elapsed(start);}
     },
-    fills: /** Walk the runs, count the walk and keep the longest walk's time. */ async (walk, within) => {
+    fills: /** Count the distinct walks and time their shared read. */ async (walks, viewerKeys) => {
       const start = performance.now();
-      phases.walks++;
-      try {return await counts.fills(walk, within);} finally {phases.walk = Math.max(phases.walk ?? 0, elapsed(start));}
+      phases.walks = walks.length;
+      try {return await counts.fills(walks, viewerKeys);} finally {phases.walk = elapsed(start);}
     },
   };
 }
