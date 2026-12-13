@@ -143,7 +143,7 @@ def test_archive_budgets_refuse_oversized_packages(monkeypatch, setting):
 
 
 def test_an_archive_over_32_mib_packs_and_unpacks(monkeypatch):
-    """Nothing limits the compressed size; storing without compression keeps this fast."""
+    """No compressed-size limit; storing without compression keeps this fast."""
     from functools import partial
 
     monkeypatch.setattr(gzip, "GzipFile", partial(gzip.GzipFile, compresslevel=0))

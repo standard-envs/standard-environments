@@ -1,4 +1,4 @@
-"""Source uploads have no slot, size or deadline limit and are parsed as they arrive."""
+"""Source uploads have no slot, compressed-size or deadline limit and stream in."""
 
 import asyncio
 import threading
