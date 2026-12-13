@@ -10,6 +10,7 @@ import { apiUrl } from "@/data/test-support";
 import { analyzeBoardKey, boardSourceKey } from "@/data/analyze-board";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
+import { appears } from "@/test/events";
 import { AnalyzeBoard } from "./analyze-board";
 import { SECTORS } from "./board-cards";
 import { labelFor } from "./board-model";
@@ -450,7 +451,7 @@ it("asks a refused board again when it mounts again, keeping the refusal shown u
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
 });
 
-it.each(["custom", "dataset"] as const)("clears a cached %s model setup board on a typed refusal", async (kind) => {
+it.each(["custom", "dataset"] as const)("hides the %s model setup board on a typed refusal", async (kind) => {
   const source = { kind, id: BENCHMARK, settingsId: GROUP } as const;
   const scope = [...analyzeBoardKey("owner", BENCHMARK), ...boardSourceKey(source)];
   const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
@@ -460,20 +461,23 @@ it.each(["custom", "dataset"] as const)("clears a cached %s model setup board on
     ? Response.json(readable ? STATUS : { kind: "refused", detail: "Trials unavailable" })
     : Response.json({ ...STATUS, board: stored, judge: null }));
   render(<QueryClientProvider client={client}><AnalyzeBoard source={source} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
-  expect(await screen.findByRole("region", { name: "Lineup" })).toBeVisible();
+  await appears(() => screen.queryByRole("region", { name: "Lineup" }));
+  expect(screen.getByRole("region", { name: "Lineup" })).toBeVisible();
 
   readable = false;
   const statusReads = urls(fetchMock).filter((url) => url.includes("/status")).length;
   await act(async () => {
     await client.refetchQueries({ queryKey: scope, predicate: (query) => query.queryKey.includes("status") });
   });
-  expect(await screen.findByRole("alert")).toHaveTextContent("Trials unavailable");
+  await appears(() => screen.queryByRole("alert"));
+  expect(screen.getByRole("alert")).toHaveTextContent("Trials unavailable");
   expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
   expect(urls(fetchMock).filter((url) => url.includes("/status"))).toHaveLength(statusReads + 1);
 
   readable = true;
   await act(async () => { await client.invalidateQueries({ queryKey: scope }); });
-  expect(await screen.findByRole("region", { name: "Lineup" })).toBeVisible();
+  await appears(() => screen.queryByRole("region", { name: "Lineup" }));
+  expect(screen.getByRole("region", { name: "Lineup" })).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
