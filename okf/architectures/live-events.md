@@ -52,6 +52,7 @@ covers:
   - "services/api/migrations/versions/20261114_live_run_group_retry.py"
   - "services/api/migrations/versions/20261127_live_lane_readiness.py"
   - "web/src/data/run-groups-hooks.ts"
+  - "web/src/data/analyze-run-ownership.ts"
   - "services/api/migrations/versions/20261115_retry_state_missed_wakes.py"
   - "services/api/tests/test_studio_in_use_events.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
@@ -635,6 +636,10 @@ stale, so enabling the read fetches once instead of showing an older group list.
 Analyze's active Model rows query listens to the same definition subject as its summary
 and to the owner's leaderboard completion. Both can re-read the rows key, even if the
 last page was settled. A completion during the definition read is carried into its next read.
+When custom SE Analyze uses REST for ownership, the one read follows the viewer's
+recipient definition subject and user_runs subject. Ready catch-up and changed subjects
+use the shared one-at-a-time reread. A complete Zero source list carries ownership
+changes through its own row updates.
 
 Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
 `user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in

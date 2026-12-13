@@ -67,6 +67,10 @@ The web client reads the names and IDs when a network control opens. Creating,
 replacing and removing a key use POST, PUT and DELETE. The gateway's private
 stream is internal and does not appear in the public API inventory.
 
+STA-919 adds GET /custom-benchmarks/{benchmark_id}/analyze/owned-run-groups.
+The inventory lists it as a page-read called by web/src/data/analyze-run-ownership.ts.
+It reads one benchmark's caller-owned group IDs when the replica cannot answer.
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.
