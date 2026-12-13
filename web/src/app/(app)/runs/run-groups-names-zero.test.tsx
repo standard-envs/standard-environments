@@ -10,6 +10,8 @@ import { ZeroReadProvider } from "@/lib/zero-reads";
 import { DATASET_ID, GROUP_ID, groupWire } from "./run-groups.test-support";
 import { RunGroupsTable } from "./run-groups-table";
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
 type Listener = (rows: unknown, resultType: string) => void;
 // Review finding (callbacks without docstrings), shown invalid for one-statement `act`/`waitFor`/`find` wrappers: each only
 // carries the call or assertion on its line, as across web's tests; mocks, hooks and the test case are documented.

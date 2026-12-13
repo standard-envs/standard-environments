@@ -6,8 +6,12 @@ import { fetchPersonNames } from "@/data/person-names-client";
 import { customBenchmarkSource, datasetSource } from "@/data/run-groups-client";
 import { runGroupsQuery } from "@/data/run-groups-hooks";
 import * as identityStore from "@/lib/identity-store";
+import { appears } from "@/test/events";
 import { RunGroupsTable } from "./run-groups-table";
 import { DATASET_ID, GROUP_ID, groupWire, pageOf, renderTable } from "./run-groups.test-support";
+
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 // The names request has its own fetch-level test; here it answers with no names.
 vi.mock("@/data/person-names-client", () => ({ fetchPersonNames: vi.fn() }));
@@ -75,7 +79,7 @@ it.each(["viewer", "source kind", "source ID"])("resets scroll when the %s chang
   expect(nextViewport.scrollTop).toBe(0);
 });
 
-/** Long Harbor metric lists retain every task link and measure four rows with their gaps. */
+/** Long Harbor metric lists retain every authorized action and measure four rows with their gaps. */
 it("keeps a group's Harbor metrics in a measured four-row scroll viewport", async () => {
   const sourceGroup = groupWire();
   const terminalChildren = sourceGroup.children.map((child) => ({
@@ -126,23 +130,34 @@ it("keeps a group's Harbor metrics in a measured four-row scroll viewport", asyn
     const index = this.getAttribute("data-aggregate-row");
     return { height: index === null ? 0 : rowHeights[Number(index)] } as DOMRect;
   });
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageOf([group])));
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith(`/run-groups/${GROUP_ID}`)) {
+      return Response.json({
+        ...group,
+        workbench_targets: { tasks: terminalChildren.map(({ task_id }) => task_id), jobs: {} },
+      });
+    }
+    return pageOf([group]);
+  }));
   renderTable();
 
-  fireEvent.click(await screen.findByText("63e9790c"));
+  fireEvent.click(await appears(() => screen.queryByText("63e9790c")));
 
-  const metrics = await screen.findByRole("region", {
+  const metrics = await appears(() => screen.queryByRole("region", {
     name: `Harbor metrics of group ${GROUP_ID.slice(0, 8)}`,
-  });
+  }));
   const aggregateRows = metrics.querySelectorAll("div[data-aggregate-row]");
-  const links = within(metrics).getAllByRole("link");
+  const actions = await appears(() => {
+    const buttons = within(metrics).queryAllByRole("button");
+    return buttons.length ? buttons : null;
+  });
   expect(aggregateRows).toHaveLength(6);
   expect(within(metrics).getByText("grok-build__benchmark-6")).toBeInTheDocument();
-  expect(links).toHaveLength(6);
+  expect(actions).toHaveLength(6);
   expect(metrics).toHaveProperty("tabIndex", 0);
-  expect(links[5]).toHaveProperty("tabIndex", 0);
-  links[5].focus();
-  expect(document.activeElement).toBe(links[5]);
+  expect(actions[5]).toHaveProperty("tabIndex", 0);
+  actions[5].focus();
+  expect(document.activeElement).toBe(actions[5]);
   expect(metrics).toHaveStyle({ maxHeight: "208px" });
 
   const aggregateList = metrics.querySelector(":scope > div")!;
@@ -150,6 +165,11 @@ it("keeps a group's Harbor metrics in a measured four-row scroll viewport", asyn
   rowHeights[0] = 48;
   act(() => observer.callback([], {} as ResizeObserver));
   expect(metrics).toHaveStyle({ maxHeight: "225px" });
+
+  const destination = Promise.withResolvers<string>();
+  push.mockImplementationOnce(destination.resolve);
+  await act(async () => { fireEvent.click(actions[5]); await destination.promise; });
+  expect(await destination.promise).toBe(`/tasks/${terminalChildren[2].task_id}`);
 });
 
 /** The linked group leads the scrollable page and expanded details keep their measured height. */
