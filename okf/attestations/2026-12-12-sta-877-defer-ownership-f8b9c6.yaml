@@ -1,0 +1,25 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-877-defer-ownership"
+  at: "2026-12-13T00:00:00.257311Z"
+  kind: reread
+  status: pass
+  method: "Read the grouping and selection passages around the changed paragraph against benchmark-analyze.tsx rowCandidates, ownerReads, withOwner, handoff and workspace controls, and worth-analyzing.tsx; the rest of the note was not reread."
+  details: "Metrics no longer starts selected-row ownership reads; SE Analyze still checks pooled submitters on Standard and Model groups."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-877-defer-ownership"
+  at: "2026-12-13T00:01:45.335418Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names these through analyze-board.md or benchmark-analyze.tsx. Searched for ownerReads, fetchRunGroup, pooled runs, run submitter and SE Analyze; read the matching SE Analyze and batched-read passages in ge-analyze-implementation. The change schedules owner reads later and does not alter those rules; the note bodies were not reread."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-877-defer-ownership"
+  at: "2026-12-13T00:01:45.335418Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names these through analyze-board.md or benchmark-analyze.tsx. Searched for ownerReads, fetchRunGroup, pooled runs, run submitter and SE Analyze; read the matching SE Analyze and batched-read passages in ge-analyze-implementation. The change schedules owner reads later and does not alter those rules; the note bodies were not reread."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/sta-877-defer-ownership"
+  at: "2026-12-13T00:01:45.335418Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names these through analyze-board.md or benchmark-analyze.tsx. Searched for ownerReads, fetchRunGroup, pooled runs, run submitter and SE Analyze; read the matching SE Analyze and batched-read passages in ge-analyze-implementation. The change schedules owner reads later and does not alter those rules; the note bodies were not reread."

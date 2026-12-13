@@ -7,6 +7,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
+import { fetchRunGroup } from "@/data/run-groups-client";
 import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
@@ -53,6 +54,19 @@ const groupingKey = (kind: "custom" | "dataset") => `ge.leaderboard-grouping:${P
 
 /** Remember *mode* as a click on the switch would, so the page opens on it. */
 const remember = (kind: "custom" | "dataset", mode: "standard" | "models") => localStorage.setItem(groupingKey(kind), mode);
+
+/** Model groups defer their selected row's submitter reads until SE Analyze. */
+it("defers Model group ownership reads until SE Analyze", async () => {
+  remember("custom", "models");
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup();
+  const user = userEvent.setup();
+  mount("custom");
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`] }));
+  expect(fetchRunGroup).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  await waitFor(() => expect(fetchRunGroup).toHaveBeenCalled());
+});
 
 it("opens Metrics on the setup's board once the benchmark has a saved model group", async () => {
   window.history.replaceState(null, "", "/?view=analyze");

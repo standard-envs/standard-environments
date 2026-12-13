@@ -21,6 +21,17 @@ import { emitChange, installFakeEventSource, markReady } from "@/lib/live-events
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 
+/** Metrics does not need the selected row's run submitters. */
+it("defers Standard row ownership reads until SE Analyze", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const user = userEvent.setup();
+  mount("custom");
+  expect(await screen.findByRole("button", { name: /Export CSV/ })).toBeEnabled();
+  expect(fetchRunGroup).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  await waitFor(() => expect(fetchRunGroup).toHaveBeenCalled());
+});
+
 /** Loaded parent submitters authorize model rows without extra ownership reads. */
 it("uses the parent run list for model-row ownership without fetching each full run", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");

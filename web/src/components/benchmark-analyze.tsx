@@ -682,7 +682,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const runsOf = (c: Candidate) => c.children ? c.children.flatMap((run) => runId(run) ?? []) : runId(c) ? [runId(c)!] : [];
   const knownRuns = useQuery({ ...runGroupsQuery(identity.userId, source, { limit: 50, offset: 0 }), enabled: false });
   const owners = new Map(custom ? knownRuns.data?.items.map((run) => [run.groupId, run.submittedBy] as const) : []);
-  const ownerReads = useQueries({ queries: [...new Set(flat.filter((c) => custom && !capabilities.isAdmin && (analyzeRows ? c.children !== undefined : selected.includes(c.id))).flatMap(runsOf))].filter((id) => !owners.has(id)).map((groupId) => ({
+  const ownerReads = useQueries({ queries: [...new Set(flat.filter((c) => analyzeRows && !capabilities.isAdmin && c.children !== undefined).flatMap(runsOf))].filter((id) => !owners.has(id)).map((groupId) => ({
     queryKey: ["run-group", identity.userId, groupId], staleTime: Infinity,
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroup(groupId, signal),
   })) });
