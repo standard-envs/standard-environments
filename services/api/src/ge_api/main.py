@@ -89,6 +89,7 @@ from ge_api.routers import (
     run_purge,
     runs,
     skill_overlays,
+    stripe_billing,
     sync_reads,
     task_deletion,
     task_qa,
@@ -847,6 +848,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(relay_plugin_router.router)
     app.include_router(internal_gateway_router.router)
     app.include_router(workos_webhook.router)
+    app.include_router(stripe_billing.router)
     app.include_router(review_runners.router)
     app.include_router(plugin_slack.router)
     app.include_router(plugin_sign_in.router)

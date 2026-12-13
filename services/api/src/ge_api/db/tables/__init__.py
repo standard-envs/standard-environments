@@ -348,6 +348,7 @@ from ge_api.db.tables.runner_preparation import (
     RunnerContractCheck,
     RunnerPreparationPolicy,
 )
+from ge_api.db.tables.stripe_billing import StripeCheckoutSession, StripeLedgerEvent
 from ge_api.db.tables.studio_load_jobs import StudioLoadJob
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
@@ -612,6 +613,8 @@ __all__ = [
     "LeaderboardModelGroup",
     "LeaderboardModelSettings",
     "LedgerEntry",
+    "StripeCheckoutSession",
+    "StripeLedgerEvent",
     "Listing",
     "ListingDomainTag",
     "ListingSampleTask",

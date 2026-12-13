@@ -363,6 +363,23 @@ its submitter every value.
   asking about the internal organization get 403; someone outside it gets 404. No page reads it
   yet; the top-up page in spec 3 will.
 
+## Stripe Checkout (STA-937)
+
+[ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md) adds two owner-only browser
+session calls for personal and shared organizations. Create a Checkout with
+`POST /organizations/{organization_id}/billing/checkout` and `amount_usd_cents`
+as an integer of at least 500. Follow the returned Stripe URL. After payment,
+`POST /organizations/{organization_id}/billing/checkout/{session_id}/confirm`
+returns its state. A plain member gets 403. Unknown organizations and Checkouts
+outside the requested organization get 404. Checkout needs the Stripe API key
+and a configured return origin. A payment with mismatched Stripe details gets 409.
+
+The signed `/api/stripe/webhook` relay applies Stripe payment, expiry, refund and
+dispute events. An open Checkout can expire and a paid Checkout is credited once.
+Each succeeded refund or created dispute debits the balance once, including a
+partial amount or a delivery that comes before payment confirmation. The Stripe
+Customer mapping, Checkout sessions and Stripe ledger keys stay private to the API.
+
 ## Members and invitations (step 3, STA-65)
 
 `services/api/src/ge_api/routers/organizations.py` answers a browser session only;

@@ -90,6 +90,16 @@ describe("proxy matcher", () => {
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
   });
 
+  it.each([
+    ["/api/stripe/webhook", false],
+    ["/api/stripe/webhookx", true],
+    ["/api/stripe/webhook/more", true],
+    ["/api/stripe/other", true],
+  ] as const)("exempts the exact signed Stripe webhook route: %s", async (url, matched) => {
+    const { config } = await import("./proxy");
+    expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
+  });
+
   it.each([["/api/slack/interactions", false], ["/api/slack/interactionsx", true], ["/api/slack/other", true]] as const)("exempts only the Slack button relay, which Slack reaches with a signature and no session: %s", async (url, matched) => {
     const { config } = await import("./proxy");
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);

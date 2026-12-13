@@ -404,6 +404,16 @@ class Organization(Base):
             "kind <> 'personal' OR created_by IS NOT NULL",
             name="personal_has_creator",
         ),
+        sa.CheckConstraint(
+            "stripe_customer_id IS NULL OR kind <> 'internal'",
+            name="stripe_customer_billable",
+        ),
+        sa.Index(
+            "uq_organizations_stripe_customer_id",
+            "stripe_customer_id",
+            unique=True,
+            postgresql_where=sa.text("stripe_customer_id IS NOT NULL"),
+        ),
         sa.Index(
             "uq_organizations_personal_owner",
             "created_by",
@@ -436,6 +446,7 @@ class Organization(Base):
     #: Attempts launched from here on post ledger charges; NULL is not enrolled, and a
     #: trigger refuses a time already past (ADR-0039).
     charges_from: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    stripe_customer_id: Mapped[str | None] = mapped_column(sa.Text)
 
 
 class OrganizationBilling(Base):

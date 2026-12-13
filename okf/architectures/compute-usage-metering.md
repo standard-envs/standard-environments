@@ -563,8 +563,9 @@ posts it once. It posts only for an organization whose `organizations.charges_fr
 or before the attempt's launch, and never 0 cents. Every organization's `charges_from` is NULL
 until one is enrolled, and a trigger refuses one before the clock at that write (`clock_timestamp()`), so no charge shown before
 enrollment becomes an entry. Since STA-920 ([ADR-0043](../adrs/adr-0043-organization-balance-and-grants.md))
-each entry moves its organization's `organization_billing.balance_cents` at commit; no gate or
-payment reads it yet ([organizations](organizations.md#plans-balances-and-starting-grants-sta-920)).
+each entry moves its organization's `organization_billing.balance_cents` at commit.
+[Stripe Checkout](organizations.md#stripe-checkout-sta-937) funds that same balance, and
+each Stripe refund or dispute lowers it.
 
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
 unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them. Both leave out launches before
