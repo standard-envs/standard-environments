@@ -812,13 +812,8 @@ function WorkbenchJudgePanel({ toolbar, onEscape, children }: {
   );
 }
 
-/**
- * The Outputs tab's own fetch, not the host's: mounted only while this tab
- * is selected (`ModuleHost` renders inactive `additionalTabs` content lazily),
- * so a trial view does not fetch artifacts by default. Reads the same
- * `/trials/{id}/artifacts` listing the trial page's `TrialOutputs` does. The
- * run folder is read only for the reader the API serves it to (STA-876).
- */
+/** The Outputs tab's own lazy reads: the `/trials/{id}/artifacts` listing the trial
+ *  page's `TrialOutputs` reads, plus, for the run's submitter and admins, its folder. */
 export function WorkbenchOutputsTab({
   trialId,
   devUserId,

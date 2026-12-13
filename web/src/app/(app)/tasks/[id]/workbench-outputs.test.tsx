@@ -273,6 +273,7 @@ async function renderActiveWorkbench(options: {
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   installFakeEventSource();
+  /** Supply the live query client, and the fixture identity when the caller names one. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <LiveQueryProvider client={client}>
       {options.identity ? (
@@ -861,6 +862,7 @@ const ADMIN: Identity = {
 /** Every URL the page fetched, in order, while answering from *respond*. */
 function recordingFetch(respond: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
   const urls: string[] = [];
+  /** Record the URL of every read the page makes, then answer from *respond*. */
   const impl = async (input: RequestInfo | URL, init?: RequestInit) => {
     urls.push(String(input));
     return respond(input, init);
