@@ -1298,7 +1298,7 @@ progress, errors, and history inline. A default request returns an active attemp
 terminal attempts permit a new analysis. Explicit conflicting targets keep the API's
 existing conflict response. The default target is the last analysis, then the source trial.
 History lists attempts newest first and links each original timestamp to its saved
-Markdown report. The source trial's visibility applies to listing, detail, and download.
+Markdown report. The source trial's visibility applies to listing, detail, and download; `GET /trials/{trial_id}/analysis` preserves its default 404 when no attempt exists and returns HTTP 204 only when `empty_if_absent=true` after the visibility check.
 Historical JSON reports gain Markdown on first report read; CLI replay invalidates the
 Markdown reference if its public report changes. Harbor Analyze remains separate from GE Analyze.
 

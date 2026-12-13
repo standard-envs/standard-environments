@@ -63810,6 +63810,7 @@
     },
     "/trials/{trial_id}/analysis": {
       "get": {
+        "description": "Return the newest retained trial analysis, or 204 when opted in and absent.",
         "operationId": "getTrialAnalysis",
         "parameters": [
           {
@@ -63820,6 +63821,16 @@
               "format": "uuid",
               "title": "Trial Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "empty_if_absent",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Empty If Absent",
+              "type": "boolean"
             }
           }
         ],
@@ -63833,6 +63844,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "204": {
+            "description": "No analysis attempt exists for this trial"
           },
           "422": {
             "content": {

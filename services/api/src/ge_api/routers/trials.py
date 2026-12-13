@@ -1129,11 +1129,16 @@ async def analyze_trial(
 @router.get(
     "/{trial_id}/analysis",
     response_model=TrialAnalysisRead,
+    responses={204: {"description": "No analysis attempt exists for this trial"}},
     summary="Latest analysis of a retained trial trajectory",
 )
 async def get_trial_analysis(
-    principal: CurrentUser, session: DbSession, trial_id: UUID
-) -> TrialAnalysisRead:
+    principal: CurrentUser,
+    session: DbSession,
+    trial_id: UUID,
+    empty_if_absent: bool = False,
+) -> TrialAnalysisRead | Response:
+    """Return the newest retained trial analysis, or 204 when opted in and absent."""
     trial = await _get_visible_trial(session, principal, trial_id)
     analysis = await session.scalar(
         sa.select(TrialAnalysis)
@@ -1142,6 +1147,8 @@ async def get_trial_analysis(
         .limit(1)
     )
     if analysis is None:
+        if empty_if_absent:
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
         raise HTTPException(status_code=404, detail=f"no analysis for trial {trial_id}")
     return await _analysis_read(session, analysis)
 
