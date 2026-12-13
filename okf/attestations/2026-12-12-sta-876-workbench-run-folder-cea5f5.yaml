@@ -12,3 +12,17 @@
   status: pass
   method: "Read ui-lab-consoles.md 280-291 (the run pane's Outputs tab paragraph) and docs-authoring.md 309-312 (the Workbench guide's Runs paragraph) against workbench.tsx WorkbenchOutputsTab/controlsRun and run-folder.tsx RunFolder, and rewrote both to the new viewer gate (STA-876). No other section of either note was re-read."
   details: "The Outputs tab reads the run folder only for the run's submitter or an admin; docs-authoring.md's Workbench Runs sentence now says so."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/sta-876-workbench-run-folder"
+  at: "2026-12-13T00:03:38.075731Z"
+  kind: reread
+  status: pass
+  method: "Re-read ui-lab-consoles.md 280-291 and docs-authoring.md 309-313 after the local review's wording finding: both now name the private-skill-evidence exception to the admin's folder access. Read against visibility.py job_evidence_allowed, trial_artifacts.py owned_run_folder_trial and workbench.tsx's controlsRun gate. No other section of either note was re-read."
+  details: "The admin exception is stated; no other content changed."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent10/sta-876-workbench-run-folder"
+  at: "2026-12-13T00:03:38.075731Z"
+  kind: reread
+  status: pass
+  method: "Re-read ui-lab-consoles.md 280-291 and docs-authoring.md 309-313 after the local review's wording finding: both now name the private-skill-evidence exception to the admin's folder access. Read against visibility.py job_evidence_allowed, trial_artifacts.py owned_run_folder_trial and workbench.tsx's controlsRun gate. No other section of either note was re-read."
+  details: "The admin exception is stated; no other content changed."

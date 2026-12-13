@@ -912,3 +912,19 @@ it.each([
     expect(runFolderReads(urls).filter((url) => url.includes("directory="))).toHaveLength(1),
   );
 });
+
+it("offers the run folder to its submitter on a retained trial before the run ends", /** STA-876: Outputs opens as soon as the trial is retained, so an unfinished run keeps its folder. */ async () => {
+  const user = userEvent.setup();
+  const { urls, impl } = recordingFetch(defaultFetchImpl());
+  await renderActiveWorkbench({
+    job: { status: "running", stage: "grading", trialIds: [TRIAL_ID], liveTrialIds: [] },
+    transcript: { status: "running" },
+    fetchImpl: impl,
+  });
+
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  expect(await screen.findByRole("heading", { name: "run folder" })).toBeInTheDocument();
+  await waitFor(() =>
+    expect(runFolderReads(urls).filter((url) => url.includes("directory="))).toHaveLength(1),
+  );
+});
