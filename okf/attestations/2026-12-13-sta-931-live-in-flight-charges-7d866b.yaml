@@ -110,3 +110,17 @@
   status: unknown
   method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
   details: "No behavior documented by these 12 notes changed."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:19:53.824903Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0004-two-vm-isolated-execution.md in full (lines 1-95) against the gcp_batch_runner.py diff (_write_handle + _phase_starts). The two-VM isolation invariant and credential separation are unchanged."
+  details: "Verified unaffected by STA-931 live in-flight start reporting in GcpBatchRunner._write_handle."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:19:56.151378Z"
+  kind: reread
+  status: pass
+  method: "Searched okf/architectures/two-vm-gcp-batch.md for RunnerLaunchMetering, _write_handle, _phase_endings, LaunchMeter, and meter; read lines 1020-1045 against gcp_batch_runner.py (_write_handle, _phase_starts) and updated lines 1032-1036. The rest of the note was not re-read."
+  details: "Updated the RunnerLaunchMetering paragraph to include _phase_starts -> started() alongside _phase_endings -> ended()."

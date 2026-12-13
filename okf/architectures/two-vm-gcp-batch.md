@@ -1031,8 +1031,9 @@ version stays 9; a handle saved before them has neither, and its later phases ru
 
 The runner also reports to the compute usage books through the record-only
 `RunnerLaunchMetering` port: each phase attempt before `_create_job`, and from
-`_write_handle` each phase the new handle shows succeeded or replaced. A failed record
-is logged and never stops the launch (`compute-usage-metering.md`).
+`_write_handle` each phase that first reports `running_at` (`_phase_starts` -> `started`)
+and each phase the new handle shows succeeded or replaced (`_phase_endings` -> `ended`).
+A failed record is logged and never stops the launch (`compute-usage-metering.md`).
 
 ## The batch bucket is the record (453)
 
