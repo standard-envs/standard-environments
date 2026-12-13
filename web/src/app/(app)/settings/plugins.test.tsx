@@ -14,6 +14,7 @@ import * as identityStore from "@/lib/identity-store";
 import { clearPendingWrites } from "@/lib/pending-writes";
 import { paletteForEntity } from "@/components/ui/entity-chip";
 import { loads, visitFresh } from "@/test/beacons";
+import { appears } from "@/test/events";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 
@@ -42,6 +43,19 @@ vi.mock("next/navigation", async () => {
   };
 });
 
+/** The stored cards Zero answers for a test that opens on one; unset, the real (off) read answers. */
+const zeroCards = vi.hoisted(() => ({ answer: undefined as unknown }));
+vi.mock("@/lib/zero-reads", async (original) => {
+  const real = await original<typeof import("@/lib/zero-reads")>();
+  return {
+    ...real,
+    useZeroAgentPickCards: (...args: Parameters<typeof real.useZeroAgentPickCards>) => {
+      const read = real.useZeroAgentPickCards(...args);
+      return zeroCards.answer ?? read;
+    },
+  };
+});
+
 import { Plugins } from "./plugins";
 
 afterEach(() => {
@@ -50,6 +64,7 @@ afterEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 beforeEach(() => {
+  zeroCards.answer = undefined;
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue(NO_CHECKER);
@@ -669,6 +684,87 @@ it("reads only the saved pick's key on open and sends no catalog search", async 
 
   expect(listings.mock.calls.map(([id]) => id)).toEqual([ANTHROPIC_KEY_ID]);
   expect(search).not.toHaveBeenCalled();
+});
+
+/** A card carries the whole list of the key its picks name, so two roles on that key open on
+ *  their models with no listing read, and a listed but unavailable pick is refused at once (STA-872). */
+it("opens two roles on a card's whole key list with no listing read", async () => {
+  const triage = {
+    agent: "langgraph",
+    model: "anthropic/claude-haiku-5-5",
+    credentialId: ANTHROPIC_KEY_ID,
+    agentOptions: {},
+    pickedModel: "anthropic/claude-haiku-5-5",
+  };
+  const reviewer = { ...triage, model: "anthropic/claude-sonnet-5-5", pickedModel: "anthropic/claude-sonnet-5-5" };
+  const roled: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: "alert-triage",
+    title: "Alert triage",
+    launch: "admins",
+    clis: ["langgraph"],
+    roles: [
+      { role: "triage", clis: ["langgraph"], ...triage, gateway: "litellm" },
+      { role: "reviewer", clis: ["langgraph"], ...reviewer, gateway: "litellm" },
+    ],
+  };
+  // The stored card as Zero serves it: the key's route holds each model under its choice id.
+  const [haiku, sonnet] = ANTHROPIC_LISTING.items;
+  const stored = (model: AgentCatalogModel, available = true) => ({
+    provider_model_id: model.harborModelName,
+    harbor_model_name: model.harborModelName,
+    display_name: model.displayName,
+    is_free: false,
+    available,
+    ...(available ? {} : { availability_reason: "provider_unavailable" }),
+  });
+  const card = {
+    row: {
+      name: "langgraph", state: "available", credential_provider: null, credential_kinds: [],
+      satisfying_credential_id: null, satisfying_credential_source: null, reason: null,
+      routing: {
+        classification: "unproven", routing_mechanism: "undetermined", accepted_providers: [],
+        model_name_separator: "/", credential_channel: "undetermined", source_sha256: "langgraph-fixture",
+        gateway_blocker: null, gateway_smoke_proven: false, gateway_smoke_model: null,
+        evidence_freshness: "fresh", evidence_error: null,
+      },
+      model_catalog: { state: "unknown", choices: [] },
+      model_routes: [{
+        provider: "anthropic", credential_id: ANTHROPIC_KEY_ID, credential_label: "anthropic_api_key_main", gateway: "litellm",
+        catalog: {
+          state: "gateway_proven", choices: [haiku.harborModelName, sonnet.harborModelName], freshness: "fresh",
+          provider_total: 2, truncated: false, models: [stored(haiku), stored(sonnet, false)],
+        },
+      }],
+    },
+    shared_models: {},
+    credential_ids: [ANTHROPIC_KEY_ID],
+  };
+  zeroCards.answer = [{ userId: "dev-admin", dirtyVersion: null, arrivedAt: Date.now(), cards: [{ userId: "dev-admin", harness: "langgraph", card }] }];
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([roled]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
+  const listings = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
+  const roster = stubAgentRoster({ items: [LANGGRAPH_ROSTER] });
+  nav.go("/settings?section=plugins&plugin=alert-triage");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const saved = await appears(() => screen.queryByRole("group", { name: "How the triage role runs" }));
+  expect(await appears(() => within(saved).queryByRole("option", { name: /Claude Haiku 5\.5/, selected: true }))).toBeInTheDocument();
+  const unavailable = screen.getByRole("group", { name: "How the reviewer role runs" });
+  expect(
+    await appears(() => within(unavailable).queryByText(
+      "anthropic_api_key_main does not offer anthropic/claude-sonnet-5-5; pick a model it lists or another key.",
+    )),
+  ).toBeInTheDocument();
+  await act(async () => {});
+
+  expect(within(saved).queryByRole("alert")).not.toBeInTheDocument();
+  expect(listings).not.toHaveBeenCalled();
+  expect(roster.models).not.toHaveBeenCalled();
 });
 
 /** The one lookup that confirms a saved pick past the embedded page stays on: a model the

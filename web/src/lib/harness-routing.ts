@@ -110,6 +110,38 @@ export function rosterWithListings(
   });
 }
 
+/** Each own key the targets' stored card rows list whole (fresh, every model, STA-872) as its
+ *  listing; a key a REST-read row names (no listing event re-reads it) or an id-only route names is left out. */
+export function storedListings(
+  rows: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+): ReadonlyMap<string, CredentialModelListing> {
+  const listings = new Map<string, CredentialModelListing>();
+  const partial = new Set<string>();
+  for (const target of targets) {
+    const row = cardRow(rows, target);
+    for (const route of row?.modelRoutes ?? []) {
+      if (!isByokRoute(route)) continue;
+      const { catalog } = route;
+      const read = row?.clientReadSequence !== undefined;
+      if (read || catalog.freshness !== "fresh" || catalog.truncated || !catalog.models?.length) {
+        partial.add(route.credentialId);
+        continue;
+      }
+      // The API stores only a list with no deadline, so it changes only with a rebuilt card.
+      listings.set(route.credentialId, {
+        items: catalog.models,
+        total: catalog.models.length,
+        freshness: "fresh",
+        ...(catalog.reason ? { reason: catalog.reason } : {}),
+        ...(catalog.observedAt ? { observedAt: catalog.observedAt } : {}),
+      });
+    }
+  }
+  for (const id of partial) listings.delete(id);
+  return listings;
+}
+
 /** True when the roster observed a credential's models at `seen`, after a fresh
  *  `listing` did, so the roster read is the later word. */
 export function rosterReadAfter(

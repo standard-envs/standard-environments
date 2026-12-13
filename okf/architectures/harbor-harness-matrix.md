@@ -357,9 +357,12 @@ list and starts the live search at the first query, Free only change or Show mor
 embedded `modelCatalog` or `gatewayModels` is `truncated` it offers Show more before any
 search, and pressing it runs the first page (offset 0). `useDelistedTargetConfirmation` is
 unchanged: a saved pick past the embedded page still does its one `limit=1` lookup, and a
-confirmed-delisted model is still refused as "no longer offered". A stored plugin card holds
-an own-key route's `choices` only (`_own_key_route`, `include_models=False`), so the selected
-key's display names, prices and efforts still come from its listing until a card carries them.
+confirmed-delisted model is still refused as "no longer offered". Since STA-872 a stored plugin
+card's route on each own key its picks name holds that key's whole fresh stored list, each model
+under its choice id (`_own_key_route(models=True)`); `storedListings` (harness-routing.ts) hands it
+to the plugin page and its selector as that key's listing, so no listing read is sent for it and a
+held or in-flight one is dropped. A page of a longer list, a list not fresh or with a deadline and
+an older card carry `choices` only; they and every `GET /agents` row are read as above.
 A failed first search puts Show more back (the combobox clears its asked state), so pressing it asks again.
 An own-key route the roster emitted unread (no freshness, models or choices, as `_own_key_route` does for a key the
 card did not pick) proves no absence: `ownKeyRouteUnread` (harness-routing.ts) keeps `ownKeyRouteLacksModel` false for it and

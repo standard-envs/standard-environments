@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentRosterEntry, ModelEndpoint, RunTargetSelection } from "@/contracts";
+import type { AgentCatalogModel, AgentModelRoute, AgentRosterEntry, ModelEndpoint, RunTargetSelection } from "@/contracts";
 import {
   judgeEnvironment,
   judgeConfigurationRefusal,
@@ -26,6 +26,7 @@ import {
   nativeRouteLabel,
   rosterObservedAt,
   rosterWithListings,
+  storedListings,
   studioLoadNoticeText,
   studioLoadNotices,
   samplingPendingRefusal,
@@ -1316,5 +1317,67 @@ describe("ownKeyRouteLacksModel on a route never read (STA-866)", () => {
     expect(
       ownKeyRouteLacksModel(withRoute({ state: "gateway_proven", choices: [], freshness: "unavailable" }), "anthropic/haiku", "cred-a"),
     ).toBe(false);
+  });
+});
+
+describe("storedListings (STA-872)", () => {
+  const KEY = "cred-own";
+  /** One model of the key's list as `GET /settings/credentials/{id}/models` sends it. */
+  const listed = (i: number, available = true): AgentCatalogModel => ({
+    providerModelId: `model-${i}`,
+    harborModelName: `anthropic/model-${i}`,
+    displayName: `Model ${i}`,
+    contextLength: 200_000,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: ["tools"],
+    price: null,
+    efforts: [],
+    isFree: false,
+    available,
+  });
+  const items = [listed(0), listed(1, false), listed(2)];
+  const choices = items.map((model) => model.harborModelName);
+  /** langgraph with one own-key route, as `GET /agents?plugin_picks=true` sends it. */
+  const row = (catalog: Partial<AgentModelRoute["catalog"]>, name = "langgraph"): AgentRosterEntry =>
+    agent({
+      name,
+      selfHostedModels: undefined,
+      modelRoutes: [
+        {
+          provider: "anthropic",
+          credentialId: KEY,
+          credentialLabel: "main key",
+          gateway: "litellm",
+          catalog: { state: "gateway_proven", choices, freshness: "fresh", providerTotal: 3, truncated: false, ...catalog },
+        },
+      ],
+    });
+  // The card keeps the list under the route's choice ids (`_own_key_choices`).
+  const whole = { models: items.map((model) => ({ ...model, providerModelId: model.harborModelName })) };
+  const pick = (providerModelId: string, harness = "langgraph"): RunTargetSelection => ({
+    harness,
+    providerModelId,
+    gateway: "litellm",
+    credentialId: KEY,
+    credentialSource: "byo_api_key",
+  });
+
+  it("leaves out a page, a list not fresh, a route named only by ids and a row no pick reads", () => {
+    for (const catalog of [{}, { ...whole, truncated: true }, { ...whole, freshness: "stale" as const }]) {
+      expect(storedListings([row(catalog)], [pick(choices[0])]).size).toBe(0);
+    }
+    // One pick's row lists the key whole and another's only by id: the key is still read.
+    const mixed = [row(whole), row({}, "aider")];
+    expect(storedListings(mixed, [pick(choices[0]), pick(choices[0], "aider")]).size).toBe(0);
+    expect(storedListings(mixed, [pick(choices[0])]).get(KEY)?.items).toEqual(whole.models);
+    expect(storedListings([row(whole)], [pick(choices[0], "aider")]).size).toBe(0);
+  });
+
+  it("leaves out a key a REST read lists whole, since no listing event re-reads that row", () => {
+    expect(storedListings([{ ...row(whole), clientReadSequence: 7 }], [pick(choices[0])]).size).toBe(0);
+    // A card row and a REST row naming one key: the key is still read.
+    const both = [row(whole), { ...row(whole, "aider"), clientReadSequence: 8 }];
+    expect(storedListings(both, [pick(choices[0]), pick(choices[0], "aider")]).size).toBe(0);
   });
 });

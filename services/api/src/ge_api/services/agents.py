@@ -324,33 +324,37 @@ def _compaction_facts(harness: str) -> dict[str, Any]:
 
 
 def _own_key_route(
-    credential: UserCredential, catalog: ModelCatalog | None
+    credential: UserCredential, catalog: ModelCatalog | None, *, models: bool = False
 ) -> AgentModelRouteRead:
-    """The gateway route one of the caller's API keys funds, with that key's models,
-    or none when this read did not list them (#1784)."""
+    """The gateway route one of the caller's API keys funds, with that key's models, or
+    none when this read did not list them (#1784); `models` keeps a whole fresh list."""
+    if catalog is None:
+        listed = AgentModelCatalogRead(
+            state=ModelCatalogState.GATEWAY_PROVEN, choices=[]
+        )
+    else:
+        fresh = (
+            list(catalog.models) if catalog.freshness is CatalogFreshness.FRESH else []
+        )
+        # This account catalog repeats for every proven harness in the legacy list
+        # envelope, so only a stored card's picked keys keep their objects (STA-872).
+        listed = _live_catalog(
+            catalog, fresh, state=ModelCatalogState.GATEWAY_PROVEN, include_models=False
+        )
+        # A live list's deadline would pass on a card nothing rebuilds; a stored one has
+        # none and changes only when re-listed, which rebuilds the card (STA-872).
+        if models and fresh and catalog.fresh_until is None and not listed.truncated:
+            listed = listed.model_copy(
+                update={"models": [_catalog_model(model) for model in fresh]}
+            )
+        listed = _own_key_choices(listed)
     return AgentModelRouteRead(
         funding_route="byo_api_key",
         provider=credential.provider,
         credential_id=credential.credential_id,
         credential_label=credential.label,
         gateway="litellm",
-        catalog=AgentModelCatalogRead(
-            state=ModelCatalogState.GATEWAY_PROVEN, choices=[]
-        )
-        if catalog is None
-        else _own_key_choices(
-            _live_catalog(
-                catalog,
-                list(catalog.models)
-                if catalog.freshness is CatalogFreshness.FRESH
-                else [],
-                state=ModelCatalogState.GATEWAY_PROVEN,
-                # This account catalog repeats for every proven harness in the
-                # legacy list envelope. Choices preserve selection without
-                # multiplying full price/capability objects across every row.
-                include_models=False,
-            )
-        ),
+        catalog=listed,
     )
 
 
@@ -396,8 +400,10 @@ async def viewer_roster(
     credentials: Sequence[UserCredential] | None = None,
     self_hosted_catalog: ModelCatalog | None = None,
     gateway_id: str | None = None,
+    for_pick_card: bool = False,
 ) -> list[AgentRosterRead]:
-    """Build a viewer's roster, reusing the vault snapshot when supplied."""
+    """Build a viewer's roster, reusing the vault snapshot when supplied; only a stored
+    card's build sets `for_pick_card`, which keeps named keys' whole lists (STA-872)."""
     owner_keys_routes = may_spend_owner_keys(principal, reads.settings)
     platform_gateway_models: list[CatalogModel] = []
     # Only the owner's full trial read lists the platform gateway's stored models.
@@ -434,6 +440,7 @@ async def viewer_roster(
         plugin_picks=plugin_picks,
         credential_ids=credential_ids,
         credentials=credentials,
+        for_pick_card=for_pick_card,
     )
 
 
@@ -459,6 +466,7 @@ async def list_agent_roster(
     # an options object would change every caller's shape and no behaviour.
     credential_ids: frozenset[UUID] = frozenset(),
     credentials: Sequence[UserCredential] | None = None,
+    for_pick_card: bool = False,
 ) -> list[AgentRosterRead]:
     """`only` is one agent at `harness_version`; `plugin_picks` adds plugin picks;
     models load for the preferred and `credential_ids`; `credentials` is pre-read."""
@@ -724,7 +732,16 @@ async def list_agent_roster(
                 continue  # this harness takes that provider's key natively
             # A plugin pick lists only the keys a save admits, never a trial's proof.
             if cheaper_credential in plugin_keys if plugin_picks else gateway_routes:
-                model_routes.append(_own_key_route(cheaper_credential, cheaper))
+                model_routes.append(
+                    _own_key_route(
+                        cheaper_credential,
+                        cheaper,
+                        # Only a stored card keeps it: `GET /agents` names keys freely.
+                        models=for_pick_card
+                        and plugin_picks
+                        and cheaper_credential.credential_id in credential_ids,
+                    )
+                )
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
         elif gateway_proven:

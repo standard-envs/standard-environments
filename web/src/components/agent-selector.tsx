@@ -199,6 +199,7 @@ function targetFor(
 
 const NO_ROW_ERRORS: ReadonlyMap<string, Error> = new Map();
 const NO_UNREADABLE: readonly UnreadableAgent[] = [];
+const NO_LISTINGS: ReadonlyMap<string, CredentialModelListing> = new Map();
 
 function selectionUsesOrderedRoute(
   targets: readonly RunTargetSelection[],
@@ -609,6 +610,7 @@ export function AgentSelector({
   harnessVersionError,
   ownRoutesOnly = false,
   onDemandReads = false,
+  storedListings = NO_LISTINGS,
   targetLocked = false,
   onLoadAgentModels: loadAgentModels,
   rows,
@@ -682,6 +684,8 @@ export function AgentSelector({
   ownRoutesOnly?: boolean;
   /** A plugin pick: only the selected keys are listed on open, and the model search waits for the viewer. */
   onDemandReads?: boolean;
+  /** Listings the rows carry whole (`storedListings`, STA-872): used as read ones, never read. */
+  storedListings?: ReadonlyMap<string, CredentialModelListing>;
   /** A join: the card stays as its host seeded it, and only the route can change. */
   targetLocked?: boolean;
   /** Reads a picked agent in full at `version`, with the list of the sign-in it names; a
@@ -727,6 +731,9 @@ export function AgentSelector({
       (devUserId ? (credentialId, signal) => fetchCredentialModels(credentialId, signal) : undefined),
     [loadCredentialModels, devUserId],
   );
+  // By content: a new map of the same keys starts no read and publishes nothing new.
+  const storedKeys = [...storedListings.keys()].sort().join(",");
+  const storedIds = useMemo(() => new Set(storedKeys ? storedKeys.split(",") : []), [storedKeys]);
   // The selected targets' own credentials lead, so they are asked first (r8).
   const targetCredentialIds = useMemo(() => {
     const active = new Set<string>();
@@ -746,8 +753,8 @@ export function AgentSelector({
     const rest = Array.from(ids)
       .filter((id) => !active.has(id) && (!onDemandReads || named.has(id)))
       .sort();
-    return [...Array.from(active).sort(), ...rest].join(",");
-  }, [rows, targets, onDemandReads]);
+    return [...Array.from(active).sort(), ...rest].filter((id) => !storedIds.has(id)).join(",");
+  }, [rows, targets, onDemandReads, storedIds]);
   // `listing` is absent for a rejected request (network, non-2xx, bad
   // payload): the id-only fallback stays and the request is retried (r3).
   const [listingRecords, setListingRecords] = useState<ReadonlyMap<string, ListingRecord>>(
@@ -768,18 +775,39 @@ export function AgentSelector({
     };
   }, []);
   // The clock marks aged listings stale; an event or newer roster read asks again.
-  const credentialListings = useMemo(
+  const readListings = useMemo(
     () =>
       new Map(
         Array.from(listingRecords).flatMap(([id, record]) =>
-          record.listing ? [[id, publishedListing(record, clock)] as const] : [],
+          record.listing && !storedIds.has(id) ? [[id, publishedListing(record, clock)] as const] : [],
         ),
       ),
-    [listingRecords, clock],
+    [listingRecords, clock, storedIds],
   );
+  const credentialListings = useMemo(
+    () => (storedListings.size ? new Map([...readListings, ...storedListings]) : readListings),
+    [readListings, storedListings],
+  );
+  // The caller merges the stored ones itself, so a row that stops listing a key drops it at once.
   useEffect(() => {
-    onCredentialListingsChange?.(credentialListings);
-  }, [credentialListings, onCredentialListingsChange]);
+    onCredentialListingsChange?.(readListings);
+  }, [readListings, onCredentialListingsChange]);
+  // A key the rows list whole is not read: its read in flight stops and its held record goes.
+  // Review (this drops a read another card needs), shown invalid: a key is stored only while
+  // every selected row naming it holds it whole, so no selected card reads it, and one that
+  // stops being stored is read again at once (agent-selector-credential-reads.test.tsx).
+  useEffect(() => {
+    const held = [...storedIds].filter((id) => inFlightRef.current.has(id) || listingRecords.has(id));
+    if (held.length === 0) return;
+    for (const id of held) {
+      inFlightRef.current.get(id)?.abort();
+      inFlightRef.current.delete(id);
+      inFlightRosterRef.current.delete(id);
+    }
+    if (held.some((id) => listingRecords.has(id))) {
+      setListingRecords((current) => new Map([...current].filter(([id]) => !held.includes(id))));
+    }
+  }, [storedIds, listingRecords]);
   // Re-renders do not restart a fetch in flight. A failed HTTP read may retry;
   // a stored listing waits for a listing event or a newer roster read.
   useEffect(() => {
