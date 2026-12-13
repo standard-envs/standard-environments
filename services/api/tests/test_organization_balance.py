@@ -8,7 +8,9 @@ from uuid import UUID
 
 import pytest
 from fastapi import HTTPException
+from fastapi.routing import APIRoute
 
+from ge_api.deps import require_session
 from ge_api.routers import charges as routes
 from ge_core.ports.identity import (
     BillingPlan,
@@ -75,3 +77,14 @@ async def test_an_owner_reads_the_plan_and_balance(kind: OrganizationKind) -> No
     [statement] = session.execute.await_args.args
     assert LAB in statement.compile().params.values()
     assert set(statement.selected_columns.keys()) == set(row)
+
+
+def test_an_api_key_cannot_read_a_balance() -> None:
+    """The route takes a browser session only, so no key or CLI reaches it."""
+    (route,) = (
+        each
+        for each in routes.router.routes
+        if isinstance(each, APIRoute)
+        and each.endpoint is routes.read_organization_balance
+    )
+    assert require_session in {each.call for each in route.dependant.dependencies}
