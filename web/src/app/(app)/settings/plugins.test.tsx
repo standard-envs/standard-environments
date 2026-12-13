@@ -671,6 +671,72 @@ it("reads only the saved pick's key on open and sends no catalog search", async 
   expect(search).not.toHaveBeenCalled();
 });
 
+/** A card carries the whole list of the key its picks name, so two roles on that key open on
+ *  their models with no listing read, and a listed but unavailable pick is refused at once (STA-872). */
+it("opens two roles on a card's whole key list with no listing read", async () => {
+  const triage = {
+    agent: "langgraph",
+    model: "anthropic/claude-haiku-5-5",
+    credentialId: ANTHROPIC_KEY_ID,
+    agentOptions: {},
+    pickedModel: "anthropic/claude-haiku-5-5",
+  };
+  const reviewer = { ...triage, model: "anthropic/claude-sonnet-5-5", pickedModel: "anthropic/claude-sonnet-5-5" };
+  const roled: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: "alert-triage",
+    title: "Alert triage",
+    launch: "admins",
+    clis: ["langgraph"],
+    roles: [
+      { role: "triage", clis: ["langgraph"], ...triage, gateway: "litellm" },
+      { role: "reviewer", clis: ["langgraph"], ...reviewer, gateway: "litellm" },
+    ],
+  };
+  // The card's route, as `_own_key_choices` stores it: each model under its choice id.
+  const [haiku, sonnet] = ANTHROPIC_LISTING.items;
+  const card: AgentRosterEntry = {
+    ...LANGGRAPH_ROSTER,
+    modelRoutes: [
+      {
+        ...LANGGRAPH_ROSTER.modelRoutes![0],
+        catalog: {
+          ...LANGGRAPH_ROSTER.modelRoutes![0].catalog,
+          providerTotal: 2,
+          truncated: false,
+          models: [
+            { ...haiku, providerModelId: haiku.harborModelName },
+            { ...sonnet, providerModelId: sonnet.harborModelName, available: false, availabilityReason: "provider_unavailable" },
+          ],
+        },
+      },
+    ],
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([roled]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
+  const listings = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
+  stubAgentRoster({ items: [card] });
+  nav.go("/settings?section=plugins&plugin=alert-triage");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const saved = await screen.findByRole("group", { name: "How the triage role runs" });
+  expect(await within(saved).findByRole("option", { name: /Claude Haiku 5\.5/, selected: true })).toBeInTheDocument();
+  const unavailable = screen.getByRole("group", { name: "How the reviewer role runs" });
+  expect(
+    await within(unavailable).findByText(
+      "anthropic_api_key_main does not offer anthropic/claude-sonnet-5-5; pick a model it lists or another key.",
+    ),
+  ).toBeInTheDocument();
+  await act(async () => {});
+
+  expect(within(saved).queryByRole("alert")).not.toBeInTheDocument();
+  expect(listings).not.toHaveBeenCalled();
+});
+
 /** The one lookup that confirms a saved pick past the embedded page stays on: a model the
  *  catalog no longer has is still named, on the plugin page as on the launcher (STA-866). */
 it("still confirms a saved pick past the embedded page and names a delisted model", async () => {

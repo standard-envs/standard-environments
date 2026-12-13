@@ -35,6 +35,7 @@ import { queryKeys, useCorpusTasks, usePickerRoster, useVault, useVersionFallbac
 import {
   credentialListingRefusal,
   rosterWithListings,
+  storedListings,
   selectorVerdictsWithCatalog,
   studioLoadNoticeText,
   studioLoadNotices,
@@ -320,11 +321,17 @@ function BenchmarkRunLauncherIntent({
   const [credentialListings, setCredentialListings] = useState<
     ReadonlyMap<string, CredentialModelListing>
   >(new Map());
+  // A row listing a key whole is that key's listing from the first render (STA-872).
+  const stored = useMemo(() => storedListings([...agents.rows.values()], rawTargets), [agents.rows, rawTargets]);
+  const listings = useMemo(
+    () => (stored.size ? new Map([...credentialListings, ...stored]) : credentialListings),
+    [credentialListings, stored],
+  );
   // The picker's live listings ride the roster (424, Codex r6); memoised so
   // the delisted-target lookup sees one roster per refresh (Codex r7).
   const roster = useMemo(
-    () => rosterWithListings([...agents.rows.values()], credentialListings),
-    [agents.rows, credentialListings],
+    () => rosterWithListings([...agents.rows.values()], listings),
+    [agents.rows, listings],
   );
   const pickerRows = useMemo(
     () => new Map(roster.map((agent) => [rowKeyOf(agent), agent])),
@@ -470,7 +477,7 @@ function BenchmarkRunLauncherIntent({
       .find(Boolean) ??
     // Raw (possibly-undefined) resource, not the `[]` fallback below: the
     // gate must distinguish "still loading" from "resolved, none registered".
-    credentialListingRefusal(roster, targets, credentialListings) ??
+    credentialListingRefusal(roster, targets, listings) ??
     studioLoadRefusal(roster, targets, vault.resources.endpoints ? endpoints : undefined, activeStudioLoads) ??
     samplingPendingRefusal(targets, pendingSampling) ??
     judge.judgeCatalogRefusal ??
@@ -1119,6 +1126,7 @@ function BenchmarkRunLauncherIntent({
               rowErrors={agents.rowErrors}
               versionFallbackRows={versionFallbackRows}
               unreadable={agents.unreadable}
+              storedListings={stored}
               targets={targets}
               onTargetsChange={(next, keysChosen) =>
                 changeIntent(() => setTargets(asPickedCards(next, targets, rawTargets, keysChosen)))}

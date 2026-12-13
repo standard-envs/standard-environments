@@ -1,0 +1,63 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:20:45.980757Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Plugin picks read their own verdict' and 'Stored plugin-pick cards' after the edit against _own_key_route, _own_key_choices and the list_agent_roster call site (agents.py), viewer_cards (agent_pick_cards.py), storedListings (harness-routing.ts), useTargetPick (run-setup.tsx), the selector's storedIds handling (agent-selector.tsx) and listedCredential (harness-versions.ts); other sections not re-read."
+  details: "STA-872: a route of a key the read names in credential carries that key's whole fresh list under its choice ids; a card's whole list is the key's listing in the picker, no listing read is sent, a listed-unavailable model is refused from the first render, held or in-flight reads are dropped, pages, non-fresh lists, older cards and a saved pick's GET /agents row are read as before."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:20:48.379546Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Plugin picks read on demand (STA-866)' paragraph after the edit against _own_key_route(models=True), storedListings and the selector's read and drop of stored keys; the rest of the note not re-read."
+  details: "STA-872: the sentence saying a card holds an own-key route's choices only is replaced: a card's route on each key its picks name holds the whole fresh list under choice ids and is that key's listing; pages, non-fresh lists, older cards and the GET /agents fallback are read as before."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:20:50.667419Z"
+  kind: reread
+  status: pass
+  method: "Re-read the in-app guides paragraph naming settings-plugins-pick-your-own-lists against the edited block in docs_seed/settings-plugins.json; the rest of the note not re-read."
+  details: "STA-872: the Pick your own lists paragraph now also says the card holds the whole list of each key the saved picks name, a listed-but-unavailable model is refused from the start, and a key with only a first page or no list is listed on open."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:20:52.996326Z"
+  kind: reread
+  status: pass
+  method: "Re-read the launch-gate own-key refusal paragraph (gateway pick past the page through the unread own-key route text) against runTargetRefusal, useTargetPick, the benchmark launcher's listings merge and _own_key_route's models flag; the rest of the note not re-read."
+  details: "STA-872: one sentence: a row carrying a key's whole fresh list is that key's listing in the form and sends no listing read; a launch read's own-key routes carry choices only, so both launchers still read each key."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:20:55.308569Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for plugins.tsx, the launchers or run-submission.md. Searched the body for credentials/<id>/models, own-key route, _own_key_route, pick card, agent_pick_cards, storedListings, rosterWithListings, credentialListing, onDemandReads, AgentSelector and PickSelector: no body passage describes the picker's listing reads (campaigns.md's CredentialListingHold and worker-loop.md's CLI listing consumer are other mechanisms); the note was not re-read in full."
+  details: "STA-872 changes how the plugin picker reads an own key's list a card already holds; no claim in this note moves."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:20:57.599864Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for plugins.tsx, the launchers or run-submission.md. Searched the body for credentials/<id>/models, own-key route, _own_key_route, pick card, agent_pick_cards, storedListings, rosterWithListings, credentialListing, onDemandReads, AgentSelector and PickSelector: no body passage describes the picker's listing reads (campaigns.md's CredentialListingHold and worker-loop.md's CLI listing consumer are other mechanisms); the note was not re-read in full."
+  details: "STA-872 changes how the plugin picker reads an own key's list a card already holds; no claim in this note moves."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:20:59.862539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for plugins.tsx, the launchers or run-submission.md. Searched the body for credentials/<id>/models, own-key route, _own_key_route, pick card, agent_pick_cards, storedListings, rosterWithListings, credentialListing, onDemandReads, AgentSelector and PickSelector: no body passage describes the picker's listing reads (campaigns.md's CredentialListingHold and worker-loop.md's CLI listing consumer are other mechanisms); the note was not re-read in full."
+  details: "STA-872 changes how the plugin picker reads an own key's list a card already holds; no claim in this note moves."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:21:02.133054Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for plugins.tsx, the launchers or run-submission.md. Searched the body for credentials/<id>/models, own-key route, _own_key_route, pick card, agent_pick_cards, storedListings, rosterWithListings, credentialListing, onDemandReads, AgentSelector and PickSelector: no body passage describes the picker's listing reads (campaigns.md's CredentialListingHold and worker-loop.md's CLI listing consumer are other mechanisms); the note was not re-read in full."
+  details: "STA-872 changes how the plugin picker reads an own key's list a card already holds; no claim in this note moves."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:21:04.401173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for plugins.tsx, the launchers or run-submission.md. Searched the body for credentials/<id>/models, own-key route, _own_key_route, pick card, agent_pick_cards, storedListings, rosterWithListings, credentialListing, onDemandReads, AgentSelector and PickSelector: no body passage describes the picker's listing reads (campaigns.md's CredentialListingHold and worker-loop.md's CLI listing consumer are other mechanisms); the note was not re-read in full."
+  details: "STA-872 changes how the plugin picker reads an own key's list a card already holds; no claim in this note moves."

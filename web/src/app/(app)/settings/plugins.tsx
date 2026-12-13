@@ -443,6 +443,7 @@ function PickSelector({
           maxTargets={1}
           ownRoutesOnly
           onDemandReads
+          storedListings={pick.picker.storedListings}
           onCredentialListingsChange={setListings}
           onLoadAgentModels={pick.agents.loadAgentModels}
         />

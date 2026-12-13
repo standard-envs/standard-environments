@@ -180,6 +180,111 @@ async def test_a_saved_picks_card_is_the_body_the_page_gets(monkeypatch) -> None
     }
 
 
+def _own_list(
+    key: Any, count: int, *, freshness: CatalogFreshness = CatalogFreshness.FRESH
+) -> ModelCatalog:
+    """*key*'s stored own-key list of *count* models, ids as its provider names them."""
+    prefix = "acme/" if key.provider is CredentialProvider.OPENROUTER else ""
+    harbor = f"{key.provider.value}/{prefix}"
+    return ModelCatalog(
+        provider=key.provider,
+        credential_id=key.credential_id,
+        endpoint="stored",
+        freshness=freshness,
+        models=tuple(
+            CatalogModel(
+                provider_model_id=f"{prefix}model-{i}",
+                harbor_model_name=f"{harbor}model-{i}",
+                display_name=f"Model {i}",
+            )
+            for i in range(count)
+        ),
+        observed_at=NOW,
+        fresh_until=None,
+        stale_until=None,
+        provider_total=count,
+    )
+
+
+def _route(body: dict[str, Any], key: Any) -> dict[str, Any]:
+    """The langgraph row's route through *key*."""
+    (route,) = [
+        route
+        for route in body["model_routes"]
+        if route["credential_id"] == str(key.credential_id)
+    ]
+    return route["catalog"]
+
+
+async def test_a_card_keeps_the_picked_keys_whole_list_under_its_choice_ids(
+    monkeypatch,
+) -> None:
+    """The key a pick names carries its models on the card, as the page names them,
+    and the REST read naming it gets the same row; other keys' routes keep choices."""
+    picked = _credential(CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, 1)
+    default = _credential(CredentialProvider.OPENAI, CredentialKind.API_KEY, 2)
+    default.is_default = True
+    _roster(monkeypatch, [picked, default])
+    listed = AsyncMock(
+        return_value=[(picked, _own_list(picked, 3)), (default, _own_list(default, 3))]
+    )
+    monkeypatch.setattr(agents_service, "own_key_catalogs", listed)
+    reads, version = _reads(), uuid4()
+    session = _rebuild_session(
+        "contributor", version, [], picks=[("langgraph", picked.credential_id)]
+    )
+
+    await rebuild_viewer(session, reads, "viewer", version, now=NOW)
+
+    card = _cards(session)["langgraph"]
+    assert card["credential_ids"] == [str(picked.credential_id)]
+    stored = _route(card["row"], picked)
+    assert [model["provider_model_id"] for model in stored["models"]] == stored[
+        "choices"
+    ]
+    assert stored["choices"] == [
+        "anthropic/model-0",
+        "anthropic/model-1",
+        "anthropic/model-2",
+    ]
+    assert "models" not in _route(card["row"], default)
+    named = await _rest_body(reads, "langgraph", [picked.credential_id])
+    assert named["items"][0] == card["row"]
+    unnamed = (await _rest_body(reads, "langgraph", []))["items"][0]
+    assert "models" not in _route(unnamed, picked)
+    assert _route(unnamed, picked)["choices"] == stored["choices"]
+
+
+@pytest.mark.parametrize(
+    ("provider", "count", "freshness"),
+    [
+        (CredentialProvider.OPENROUTER, 201, CatalogFreshness.FRESH),
+        (CredentialProvider.ANTHROPIC, 3, CatalogFreshness.STALE),
+    ],
+)
+async def test_a_page_or_a_stale_list_keeps_its_route_choices_only(
+    monkeypatch, provider: CredentialProvider, count: int, freshness: CatalogFreshness
+) -> None:
+    """A searchable list past its page, or one not fresh, is not the whole list: the
+    page still reads the key's listing, so the card stores none of it."""
+    picked = _credential(provider, CredentialKind.API_KEY, 1)
+    _roster(monkeypatch, [picked])
+    listed = AsyncMock(
+        return_value=[(picked, _own_list(picked, count, freshness=freshness))]
+    )
+    monkeypatch.setattr(agents_service, "own_key_catalogs", listed)
+    version = uuid4()
+    session = _rebuild_session(
+        "contributor", version, [], picks=[("langgraph", picked.credential_id)]
+    )
+
+    await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    route = _route(_cards(session)["langgraph"]["row"], picked)
+    assert "models" not in route
+    assert route["truncated"] is (count > 200)
+
+
 def _marker_update(session: Any) -> dict[str, Any]:
     """What the rebuild set on the viewer's marker."""
     (update,) = [s for s in _statements(session) if isinstance(s, sa.Update)]

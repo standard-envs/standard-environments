@@ -81,8 +81,9 @@ async def viewer_cards(
             cards[row.name] = {
                 "row": row.model_dump(mode="json", exclude_unset=True),
                 # Review (store shared lists once per viewer), shown invalid: a card is
-                # 12 to 31 KB in a stand-in build (2026-12-08). Only grok-build on an
-                # OpenRouter key is 220 KB, and no other card repeats its list.
+                # 12 to 31 KB in a stand-in build (2026-12-08), 220 KB for grok-build
+                # on an OpenRouter key. A key its picks name adds about 1 KB a model
+                # (STA-872), and only cards whose picks name that key repeat its list.
                 "shared_models": {
                     ref: [
                         model.model_dump(mode="json", exclude_unset=True)

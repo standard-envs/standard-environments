@@ -324,33 +324,35 @@ def _compaction_facts(harness: str) -> dict[str, Any]:
 
 
 def _own_key_route(
-    credential: UserCredential, catalog: ModelCatalog | None
+    credential: UserCredential, catalog: ModelCatalog | None, *, models: bool = False
 ) -> AgentModelRouteRead:
-    """The gateway route one of the caller's API keys funds, with that key's models,
-    or none when this read did not list them (#1784)."""
+    """The gateway route one of the caller's API keys funds, with that key's models, or
+    none when this read did not list them (#1784); `models` keeps a whole fresh list."""
+    if catalog is None:
+        listed = AgentModelCatalogRead(
+            state=ModelCatalogState.GATEWAY_PROVEN, choices=[]
+        )
+    else:
+        fresh = (
+            list(catalog.models) if catalog.freshness is CatalogFreshness.FRESH else []
+        )
+        # This account catalog repeats for every proven harness in the legacy list
+        # envelope, so only a key a saved pick names keeps its objects (STA-872).
+        listed = _live_catalog(
+            catalog, fresh, state=ModelCatalogState.GATEWAY_PROVEN, include_models=False
+        )
+        if models and fresh and not listed.truncated:
+            listed = listed.model_copy(
+                update={"models": [_catalog_model(model) for model in fresh]}
+            )
+        listed = _own_key_choices(listed)
     return AgentModelRouteRead(
         funding_route="byo_api_key",
         provider=credential.provider,
         credential_id=credential.credential_id,
         credential_label=credential.label,
         gateway="litellm",
-        catalog=AgentModelCatalogRead(
-            state=ModelCatalogState.GATEWAY_PROVEN, choices=[]
-        )
-        if catalog is None
-        else _own_key_choices(
-            _live_catalog(
-                catalog,
-                list(catalog.models)
-                if catalog.freshness is CatalogFreshness.FRESH
-                else [],
-                state=ModelCatalogState.GATEWAY_PROVEN,
-                # This account catalog repeats for every proven harness in the
-                # legacy list envelope. Choices preserve selection without
-                # multiplying full price/capability objects across every row.
-                include_models=False,
-            )
-        ),
+        catalog=listed,
     )
 
 
@@ -724,7 +726,14 @@ async def list_agent_roster(
                 continue  # this harness takes that provider's key natively
             # A plugin pick lists only the keys a save admits, never a trial's proof.
             if cheaper_credential in plugin_keys if plugin_picks else gateway_routes:
-                model_routes.append(_own_key_route(cheaper_credential, cheaper))
+                model_routes.append(
+                    _own_key_route(
+                        cheaper_credential,
+                        cheaper,
+                        models=plugin_picks
+                        and cheaper_credential.credential_id in credential_ids,
+                    )
+                )
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
         elif gateway_proven:

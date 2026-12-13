@@ -56,6 +56,7 @@ import {
   credentialListingRefusal,
   nativeListIsWhole,
   rosterWithListings,
+  storedListings,
   studioLoadNoticeText,
   studioLoadNotices,
   selectorVerdictsWithCatalog,
@@ -297,6 +298,8 @@ export interface PickerView {
   readonly rows: ReadonlyMap<string, AgentRosterEntry>;
   readonly rowErrors: ReadonlyMap<string, Error>;
   readonly unreadable: readonly UnreadableAgent[];
+  /** The listings the rows carry whole (`storedListings`), which the picker never reads. */
+  readonly storedListings?: ReadonlyMap<string, CredentialModelListing>;
 }
 
 /** A target is judged only against its full row: until it arrives the run
@@ -602,11 +605,20 @@ export function useTargetPick(
 ) {
   const agents = usePickerRoster(devUserId, chosenTargets ?? NO_CHOSEN_TARGETS, pluginPicks);
   const catalog = useAgentCatalog(devUserId, !pluginPicks);
+  // A row listing a key whole is that key's listing from the first render (STA-872).
+  const stored = useMemo(
+    () => storedListings([...agents.rows.values()], chosenTargets ?? NO_CHOSEN_TARGETS),
+    [agents.rows, chosenTargets],
+  );
+  const listings = useMemo(
+    () => (stored.size ? new Map([...credentialListings, ...stored]) : credentialListings),
+    [credentialListings, stored],
+  );
   // The picker's live listings ride the roster (424, Codex r6), so route
   // recognition, target validation and defaults all see the same catalog.
   const roster = useMemo(
-    () => rosterWithListings([...agents.rows.values()], credentialListings),
-    [agents.rows, credentialListings],
+    () => rosterWithListings([...agents.rows.values()], listings),
+    [agents.rows, listings],
   );
   const selectorAgents = useMemo(
     /** Append unavailable catalog harnesses once the roster settles or keeps cached rows. */
@@ -629,8 +641,9 @@ export function useTargetPick(
       rows: new Map(roster.map((agent) => [rowKeyOf(agent), agent])),
       rowErrors: agents.rowErrors,
       unreadable: agents.unreadable,
+      storedListings: stored,
     }),
-    [selectorAgents, agents.rowErrors, agents.unreadable, roster],
+    [selectorAgents, agents.rowErrors, agents.unreadable, roster, stored],
   );
   const confirmedDelisted = useDelistedTargetConfirmation(
     devUserId,
@@ -645,13 +658,13 @@ export function useTargetPick(
     () =>
       pickedRowRefusal(chosenTargets ?? NO_CHOSEN_TARGETS, agents.rows, agents.rowErrors) ??
       resolveRunTargetRefusal(roster, chosenTargets, confirmedDelisted, vaultCredentials) ??
-      credentialListingRefusal(roster, selectedTargets, credentialListings),
+      credentialListingRefusal(roster, selectedTargets, listings),
     [
       agents.rowErrors,
       agents.rows,
       chosenTargets,
       confirmedDelisted,
-      credentialListings,
+      listings,
       vaultCredentials,
       roster,
       selectedTargets,
@@ -1354,6 +1367,7 @@ export function EmptyRun({
               rows={picker.rows}
               rowErrors={picker.rowErrors}
               unreadable={picker.unreadable}
+              storedListings={picker.storedListings}
               targets={target ? [target] : []}
               onTargetsChange={(next) => onTargetChange(next[0] ?? null)}
               isLoading={agentsLoading}

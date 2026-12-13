@@ -251,7 +251,9 @@ pinned CLI reads its API key from a gateway channel (`plugin_runs.plugin_gateway
 `available` when the caller holds a runnable API key the gateway can call
 (`plugin_runs.own_key_gateway_pair`, the rule `_gateway_pair` admits a save and a launch by), and
 the full row adds one `byo_api_key` route per such key whose catalog is fresh or that the
-read did not list (#1784). Both need
+read did not list (#1784). A route of a key the read names in `credential` also carries that
+key's models, each under its route choice id (`_own_key_choices`), when its list is fresh and
+not a page of a longer one; every other own-key route carries choices only (STA-872). Both need
 `cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
 natively is left to its credential path. With the flag those are the row's only own-key routes:
 a trial's gateway proof adds none. A CLI API proxy gets its own `byo_api_key`
@@ -591,6 +593,15 @@ send that GET. It sends the GET when:
   unsaved switch to another key (`cardCovers` in `web/src/lib/harness-versions.ts`). A key the
   card offers nowhere is another account's, and a GET would add nothing for it;
 - Zero is off or disconnected, its read was revoked, or it shows no clean marker by its deadline.
+
+A card's route on each key in `credential_ids` holds that key's whole fresh list, so the picker
+takes it as the key's listing (`storedListings` in `web/src/lib/harness-routing.ts`) and sends no
+`GET /settings/credentials/<id>/models` for it (STA-872). The page then judges the pick as it does
+once that read lands: a model the key lists as unavailable is refused from the first render,
+whatever lane the plugin runs on. A read in flight or held for that key is dropped, so it does
+not overlay the card. A route holding no list (a page of a longer OpenRouter list, a list not
+fresh, a card built before STA-872) is read as before, and so is a saved pick's `GET /agents`
+row, whose read names no gateway key (`listedCredential`).
 
 A row already on the page stays until a card or a GET replaces it, and of the two the later
 arrival shows. A card that arrives while its pick's GET is running cancels that GET, whose answer

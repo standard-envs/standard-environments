@@ -110,6 +110,37 @@ export function rosterWithListings(
   });
 }
 
+/** Each own key the targets' rows list whole (fresh, every model: a plugin card, STA-872) as
+ *  the listing its read returns; a key any of those rows names only by id is left out. */
+export function storedListings(
+  rows: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+): ReadonlyMap<string, CredentialModelListing> {
+  const listings = new Map<string, CredentialModelListing>();
+  const partial = new Set<string>();
+  for (const target of targets) {
+    for (const route of cardRow(rows, target)?.modelRoutes ?? []) {
+      if (!isByokRoute(route)) continue;
+      const { catalog } = route;
+      if (catalog.freshness !== "fresh" || catalog.truncated || !catalog.models?.length) {
+        partial.add(route.credentialId);
+        continue;
+      }
+      listings.set(route.credentialId, {
+        items: catalog.models,
+        total: catalog.models.length,
+        freshness: "fresh",
+        ...(catalog.reason ? { reason: catalog.reason } : {}),
+        ...(catalog.observedAt ? { observedAt: catalog.observedAt } : {}),
+        ...(catalog.freshUntil ? { freshUntil: catalog.freshUntil } : {}),
+        ...(catalog.staleUntil ? { staleUntil: catalog.staleUntil } : {}),
+      });
+    }
+  }
+  for (const id of partial) listings.delete(id);
+  return listings;
+}
+
 /** True when the roster observed a credential's models at `seen`, after a fresh
  *  `listing` did, so the roster read is the later word. */
 export function rosterReadAfter(

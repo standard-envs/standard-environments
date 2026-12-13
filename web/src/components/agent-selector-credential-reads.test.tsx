@@ -363,6 +363,48 @@ describe("AgentSelector own-key route picks", () => {
     expect(within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", { name: /Personal CI/ })).toBeDisabled();
     expect(asked(load)).toEqual([CREDENTIAL_ID]);
   });
+  /** The default key's list as its plugin card carries it whole (STA-872). */
+  const stored = new Map([[CREDENTIAL_ID, { items: [model(listedModel)], total: 1, freshness: "fresh" as const }]]);
+  const unavailable = { items: [], total: 0, freshness: "unavailable" as const, reason: "provider_unavailable" as const };
+
+  it("reads no key its card lists whole, and stops a read in flight when the card comes (STA-872)", async () => {
+    const signals: AbortSignal[] = [];
+    const answers: Array<(listing: typeof unavailable) => void> = [];
+    const load = vi.fn((_id: string, signal?: AbortSignal) => {
+      if (signal) signals.push(signal);
+      return new Promise<typeof unavailable>((resolve) => answers.push(resolve));
+    });
+    const published = vi.fn();
+    const props = { ...selectorRoster([twoKeyRow()]), targets: [savedPick], onTargetsChange: vi.fn(), loadCredentialModels: load, onCredentialListingsChange: published, onDemandReads: true };
+    const view = render(<AgentSelector {...props} />);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+
+    view.rerender(<AgentSelector {...props} storedListings={stored} />);
+    await waitFor(() => expect(signals[0].aborted).toBe(true));
+    await act(async () => answers[0](unavailable));
+
+    expect(published.mock.lastCall?.[0].has(CREDENTIAL_ID)).toBe(false);
+    expect(asked(load)).toEqual([CREDENTIAL_ID]);
+    const fresh = vi.fn(freshListing);
+    render(<AgentSelector {...props} loadCredentialModels={fresh} storedListings={stored} />);
+    await act(async () => {});
+    expect(fresh).not.toHaveBeenCalled();
+  });
+
+  it("drops a held listing for a card that lists its key whole, and reads again once one stops (STA-872)", async () => {
+    const load = vi.fn(async () => unavailable);
+    const published = vi.fn();
+    const props = { ...selectorRoster([twoKeyRow()]), targets: [savedPick], onTargetsChange: vi.fn(), loadCredentialModels: load, onCredentialListingsChange: published, onDemandReads: true };
+    const view = render(<AgentSelector {...props} />);
+    await waitFor(() => expect(published.mock.lastCall?.[0].get(CREDENTIAL_ID)).toEqual(unavailable));
+
+    view.rerender(<AgentSelector {...props} storedListings={stored} />);
+    await waitFor(() => expect(published.mock.lastCall?.[0].has(CREDENTIAL_ID)).toBe(false));
+    expect(within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", { name: /Default CI/ })).toBeEnabled();
+
+    view.rerender(<AgentSelector {...props} />);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  });
 });
 
 describe("AgentSelector OpenRouter search on demand", () => {

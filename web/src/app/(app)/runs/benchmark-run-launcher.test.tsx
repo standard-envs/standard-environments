@@ -3131,7 +3131,9 @@ describe("BenchmarkRunLauncher", () => {
   it("clears a live unavailable launch overlay after a later raw harness read (2594)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
     const base = rosterEntry();
-    const route = { provider: "openrouter" as const, credentialId: CREDENTIAL_ID, credentialLabel: "Own key", gateway: "litellm" as const, catalog: base.modelCatalog };
+    // A launch read's own-key route names its models only (`_own_key_route`); their objects come from the listing.
+    const catalog = { state: "gateway_proven" as const, choices: base.modelCatalog.choices, freshness: "fresh" as const };
+    const route = { provider: "openrouter" as const, credentialId: CREDENTIAL_ID, credentialLabel: "Own key", gateway: "litellm" as const, catalog };
     const routed = { ...base, credentialProvider: undefined, satisfyingCredentialId: undefined, satisfyingCredentialSource: undefined, modelCatalog: { state: "gateway_proven" as const, choices: [] }, modelRoutes: [route] };
     const roster = stubAgentRoster({ items: [routed, { ...routed, name: "goose" }] });
     const listing = vi.spyOn(api, "fetchCredentialModels")

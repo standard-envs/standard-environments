@@ -132,9 +132,19 @@ def _platform_gateway_catalog(
 def _own_key_choices(catalog: AgentModelCatalogRead) -> AgentModelCatalogRead:
     """An own-key route names its models by gateway selection id, so OpenRouter's
     stay bare as on its other routes and the launch ids it offers are admissible."""
-    return catalog.model_copy(
-        update={"choices": [gateway_selection_id(c) for c in catalog.choices]}
-    )
+    update: dict[str, object] = {
+        "choices": [gateway_selection_id(c) for c in catalog.choices]
+    }
+    if "models" in catalog.model_fields_set:
+        update["models"] = [
+            model.model_copy(
+                update={
+                    "provider_model_id": gateway_selection_id(model.harbor_model_name)
+                }
+            )
+            for model in catalog.models
+        ]
+    return catalog.model_copy(update=update)
 
 
 def _deferred_catalog(definition: NativeAgentDefinition) -> AgentModelCatalogRead:
