@@ -19,3 +19,10 @@
   status: pass
   method: "Reread the public-site sentence of decision 2 against landing/src/pages/index.astro (hero and no #access section), landing/src/components/Header.astro and landing/README.md (the cutover check now names app.standardenvs.com and the /blog/draft-access and /api/blog/* traffic APP_ORIGIN also moves). The rest of the ADR was not reread."
   details: "Decision 2's public-site sentence no longer says the landing page carries an early-access form: the landing now offers Create account and Sign in at the app origin instead."
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/sta-837-public-site-create-account"
+  at: "2026-12-13T20:09:59.105698Z"
+  kind: reread
+  status: pass
+  method: "Reread that sentence against landing/src/components/Header.astro (class=\"signIn\" on the Sign in link), landing/src/styles/landing.css (.signIn carries padding-left and border-left) and landing/tests/footer-style.mjs (dividerless takes those two declarations out). The rest of the runbook was not reread."
+  details: "The footer-style header paragraph's last sentence now names the Sign in link's .signIn divider (it read Developer sign in, the label the header no longer shows)."
