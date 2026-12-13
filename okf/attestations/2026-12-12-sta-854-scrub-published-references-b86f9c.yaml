@@ -54,3 +54,45 @@
   status: unknown
   method: "Dependency-only: Searched for task_layout, MAX_BUNDLE_BYTES and bundle limits; inspected the image-policy passage and source diff, not the rest of the note."
   details: "The task layout code and image policy are unchanged."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."
