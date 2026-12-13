@@ -274,9 +274,12 @@ def _spec_for_environment_test() -> JobSpec:
 async def _trace_harbor_single_step_verifier_kind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> str:
+    """Return the key Harbor's single-step verifier passes its separate runner."""
     observed: list[str] = []
 
     class RuntimeTrace:
+        """Stand-in for the Trial whose attributes Harbor's `_run_verifier` reads."""
+
         agent_environment = SimpleNamespace(egress_policy_failed=False)
         config = SimpleNamespace(verifier=SimpleNamespace(disable=False))
         task = SimpleNamespace(
@@ -312,7 +315,7 @@ async def _trace_harbor_single_step_verifier_kind(
         "resolve_task_verifier_mode",
         lambda _config: VerifierEnvironmentMode.SEPARATE,
     )
-    await harbor_single_step.SingleStepTrial._run_verifier(RuntimeTrace())  # type: ignore[arg-type]
+    await harbor_single_step.SingleStepTrial._run_verifier(RuntimeTrace())
     [session_kind] = observed
     return session_kind
 
