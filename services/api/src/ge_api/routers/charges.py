@@ -54,9 +54,9 @@ async def _check_owner(
         ) from exc
 
 
-# Review finding (document the balance in the in-app guide) shown invalid: it takes a
-# browser session only and no page calls it yet, so no user reaches it; #3771 shipped
-# the /charges reads the same way, and their guide section came with the page in #3789.
+# Review finding (document the balance in the in-app guide) shown invalid: no page or
+# API key reads it yet, only a signed-in owner typing its URL, as with the /charges
+# reads #3771 shipped until their page and guide section came together in #3789.
 @router.get(
     "/organizations/{organization_id}/balance",
     responses={
