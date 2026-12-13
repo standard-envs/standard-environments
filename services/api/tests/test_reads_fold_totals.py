@@ -3,7 +3,7 @@
 import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -730,6 +730,19 @@ async def test_dataset_completion_round_gap_reads_live_and_logs_it(monkeypatch, 
         return_value=SimpleNamespace(nearest_incomplete_round=progress)
     )
     completion = AsyncMock(return_value=object())
+    monkeypatch.setattr(
+        round_completion,
+        "stored_dataset_leaderboard",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                building=True,
+                scores_updating=False,
+                scores_stale=False,
+                stored_at=None,
+                nearest_incomplete_round=None,
+            )
+        ),
+    )
     monkeypatch.setattr(round_completion, "dataset_leaderboard", leaderboard)
     monkeypatch.setattr(round_completion, "complete_gap", completion)
 
@@ -761,6 +774,452 @@ async def test_dataset_completion_round_gap_reads_live_and_logs_it(monkeypatch, 
     assert caplog.messages == [
         f"leaderboard_live_read kind=dataset owner={dataset_id} reason=round_gap"
     ]
+
+
+def _dataset_progress(
+    config_digest: str,
+    task_ids: list[UUID],
+    *,
+    stored_digest: str | None = None,
+    round_number: int = 1,
+    task_count: int | None = None,
+    covered_task_count: int = 1,
+    missing_task_total: int | None = None,
+    missing_limit: int = 20,
+    missing_offset: int = 0,
+):
+    """Build a real `DatasetLeaderboardProgressRead` for dataset completion tests."""
+    from datetime import UTC, datetime
+
+    from ge_api.schemas import (
+        DatasetLeaderboardMissingTaskRead,
+        DatasetLeaderboardProgressConfigurationRead,
+        DatasetLeaderboardProgressRead,
+        DatasetRoundKey,
+    )
+
+    configuration = DatasetLeaderboardProgressConfigurationRead(
+        digest=config_digest,
+        model_provider="openai",
+        model_name="gpt-5",
+        harness="codex",
+        harness_version="0.155.0",
+        reasoning_effort="high",
+        judges=[],
+    )
+    configuration._stored_digest = stored_digest or config_digest
+    total_missing = len(task_ids) if missing_task_total is None else missing_task_total
+    total_tasks = (
+        covered_task_count + total_missing if task_count is None else task_count
+    )
+    return DatasetLeaderboardProgressRead(
+        configuration=configuration,
+        contributors=[],
+        round_number=round_number,
+        round_key=DatasetRoundKey(
+            config_digest=config_digest,
+            round_pool="community",
+            round_number=round_number,
+        ),
+        covered_task_count=covered_task_count,
+        older_version_task_count=0,
+        task_count=total_tasks,
+        latest_completed_at=datetime(2026, 12, 12, 12, 0, tzinfo=UTC),
+        score_so_far=0.75,
+        missing_task_total=total_missing,
+        missing_task_limit=missing_limit,
+        missing_task_offset=missing_offset,
+        missing_tasks=[
+            DatasetLeaderboardMissingTaskRead(
+                task_id=tid, name=f"task-{index}", task_version=1
+            )
+            for index, tid in enumerate(task_ids)
+        ],
+    )
+
+
+async def test_dataset_completion_uses_settled_stored_board_without_live_scoring_or_log(
+    monkeypatch, caplog
+):
+    """A settled stored board answers a multi-page-sized dataset round in one atomic
+    snapshot with exact ordinal task IDs, no live scoring and no `round_gap` log."""
+    from datetime import UTC, datetime
+
+    from ge_api.services import round_completion
+    from ge_api.services.analyze_stats import ALL_ROWS
+    from ge_api.services.dataset_leaderboard import DatasetLeaderboard
+
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+    dataset_id = uuid4()
+    t1, t2, t3 = uuid4(), uuid4(), uuid4()
+    digest = "sha256:" + "4" * 64
+    progress = _dataset_progress(
+        digest, [t1, t2, t3], round_number=2, missing_limit=ALL_ROWS
+    )
+    stored = AsyncMock(
+        return_value=DatasetLeaderboard(
+            [],
+            0,
+            4,
+            progress,
+            incomplete_round_total=2,
+            incomplete_round_offset=1,
+            scores_updating=False,
+            scores_stale=False,
+            building=False,
+            stored_at=datetime(2026, 12, 12, 12, 5, tzinfo=UTC),
+        )
+    )
+    live = AsyncMock(side_effect=AssertionError("live scoring must not run"))
+    completion = AsyncMock(return_value=object())
+    session = SimpleNamespace(scalar=AsyncMock(return_value=False))
+    monkeypatch.setattr(round_completion, "stored_dataset_leaderboard", stored)
+    monkeypatch.setattr(round_completion, "dataset_leaderboard", live)
+    monkeypatch.setattr(round_completion, "complete_gap", completion)
+
+    result = await round_completion.round_completion(
+        session,
+        OWNER,
+        dataset_id,
+        config_digest=digest,
+        incomplete_offset=1,
+        page_size=2,
+        harness_versions_enabled=True,
+        storage=object(),
+        round_key=progress.round_key,
+    )
+
+    assert result is completion.return_value
+    stored.assert_awaited_once_with(
+        session,
+        dataset_id,
+        limit=1,
+        offset=0,
+        incomplete_offset=1,
+        missing_limit=ALL_ROWS,
+        missing_offset=0,
+        section="progress",
+        require_all_public_members=True,
+    )
+    live.assert_not_awaited()
+    gap = completion.await_args.args[2]
+    assert gap.missing == [t1, t2, t3]
+    assert gap.progress.missing_task_total == 3
+    assert gap.progress.missing_task_limit == 2
+    assert [task.task_id for task in gap.progress.missing_tasks] == [t1, t2]
+    assert caplog.messages == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "building",
+        "updating",
+        "stale",
+        "no_stored_at",
+        "queued_fork",
+        "partial_coverage",
+        "short_window",
+        "duplicate_task",
+    ],
+)
+async def test_dataset_completion_falls_back_to_live_when_stored_board_cannot_answer(
+    monkeypatch, caplog, case
+):
+    """Any unsettled, queued, or inconsistent stored answer falls back to the existing
+    multi-page live read and logs `leaderboard_live_read reason=round_gap` once."""
+    from datetime import UTC, datetime
+
+    from ge_api.services import round_completion
+    from ge_api.services.analyze_stats import ALL_ROWS
+    from ge_api.services.dataset_leaderboard import DatasetLeaderboard
+
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+    dataset_id = uuid4()
+    t1, t2, t3 = uuid4(), uuid4(), uuid4()
+    digest = "sha256:" + "5" * 64
+    built_at = datetime(2026, 12, 12, 12, 5, tzinfo=UTC)
+    stored_progress = _dataset_progress(digest, [t1, t2, t3], missing_limit=ALL_ROWS)
+    if case == "partial_coverage":
+        stored_progress = _dataset_progress(
+            digest,
+            [t1, t2],
+            task_count=4,
+            covered_task_count=1,
+            missing_task_total=2,
+            missing_limit=ALL_ROWS,
+        )
+    elif case == "short_window":
+        stored_progress = _dataset_progress(
+            digest,
+            [t1, t2],
+            task_count=4,
+            covered_task_count=1,
+            missing_task_total=3,
+            missing_limit=ALL_ROWS,
+        )
+    elif case == "duplicate_task":
+        stored_progress = _dataset_progress(
+            digest,
+            [t1, t1, t2],
+            task_count=4,
+            covered_task_count=1,
+            missing_task_total=3,
+            missing_limit=ALL_ROWS,
+        )
+    stored_board = DatasetLeaderboard(
+        [],
+        0,
+        4,
+        None if case == "building" else stored_progress,
+        scores_updating=case == "updating",
+        scores_stale=case == "stale",
+        building=case == "building",
+        stored_at=None if case == "no_stored_at" else built_at,
+    )
+    live_pages = [
+        DatasetLeaderboard(
+            [],
+            0,
+            4,
+            _dataset_progress(
+                digest,
+                [t1, t2],
+                task_count=4,
+                covered_task_count=1,
+                missing_task_total=3,
+                missing_limit=2,
+                missing_offset=0,
+            ),
+        ),
+        DatasetLeaderboard(
+            [],
+            0,
+            4,
+            _dataset_progress(
+                digest,
+                [t3],
+                task_count=4,
+                covered_task_count=1,
+                missing_task_total=3,
+                missing_limit=2,
+                missing_offset=2,
+            ),
+        ),
+    ]
+    live = AsyncMock(side_effect=live_pages)
+    completion = AsyncMock(return_value=object())
+    session = SimpleNamespace(scalar=AsyncMock(return_value=case == "queued_fork"))
+    monkeypatch.setattr(
+        round_completion,
+        "stored_dataset_leaderboard",
+        AsyncMock(return_value=stored_board),
+    )
+    monkeypatch.setattr(round_completion, "dataset_leaderboard", live)
+    monkeypatch.setattr(round_completion, "complete_gap", completion)
+
+    await round_completion.round_completion(
+        session,
+        OWNER,
+        dataset_id,
+        config_digest=digest,
+        incomplete_offset=0,
+        page_size=2,
+        harness_versions_enabled=True,
+        storage=object(),
+    )
+
+    assert live.await_count == 2
+    assert completion.await_args.args[2].missing == [t1, t2, t3]
+    assert caplog.messages == [
+        f"leaderboard_live_read kind=dataset owner={dataset_id} reason=round_gap"
+    ]
+
+
+@pytest.mark.parametrize("kind", ["absent", "digest_changed", "round_key_changed"])
+async def test_dataset_completion_refuses_absent_and_changed_rounds_from_settled_store(
+    monkeypatch, caplog, kind
+):
+    """A settled stored board refuses absent, moved or stale requests with the existing
+    messages without falling back to live scoring."""
+    from datetime import UTC, datetime
+
+    from ge_api.schemas import DatasetRoundKey
+    from ge_api.services import round_completion
+    from ge_api.services.analyze_stats import ALL_ROWS
+    from ge_api.services.dataset_leaderboard import DatasetLeaderboard
+
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+    dataset_id = uuid4()
+    digest = "sha256:" + "6" * 64
+    other_digest = "sha256:" + "7" * 64
+    progress = (
+        None
+        if kind == "absent"
+        else _dataset_progress(
+            other_digest if kind == "digest_changed" else digest,
+            [uuid4()],
+            round_number=2,
+            missing_limit=ALL_ROWS,
+        )
+    )
+    stored = AsyncMock(
+        return_value=DatasetLeaderboard(
+            [],
+            0,
+            2,
+            progress,
+            stored_at=datetime(2026, 12, 12, 12, 5, tzinfo=UTC),
+        )
+    )
+    live = AsyncMock(side_effect=AssertionError("live scoring must not run"))
+    session = SimpleNamespace(scalar=AsyncMock(return_value=False))
+    monkeypatch.setattr(round_completion, "stored_dataset_leaderboard", stored)
+    monkeypatch.setattr(round_completion, "dataset_leaderboard", live)
+
+    asked_key = (
+        DatasetRoundKey(config_digest=digest, round_pool="community", round_number=1)
+        if kind == "round_key_changed"
+        else None
+    )
+    expected = (
+        "complete or no longer offered"
+        if kind == "absent"
+        else round_completion.ROUNDS_CHANGED
+    )
+    with pytest.raises(round_completion.RoundCompletionRefused, match=expected):
+        await round_completion.round_completion(
+            session,
+            OWNER,
+            dataset_id,
+            config_digest=digest,
+            incomplete_offset=0,
+            page_size=20,
+            harness_versions_enabled=True,
+            storage=object(),
+            round_key=asked_key,
+        )
+
+    live.assert_not_awaited()
+    assert caplog.messages == []
+
+
+@pytest.mark.parametrize("with_key", [False, True])
+async def test_dataset_completion_settled_repeated_digest_optional_round_key(
+    monkeypatch, with_key
+):
+    """Repeated digests at an offset match both with `round_key=None` and with the
+    explicit round key on a settled stored board."""
+    from datetime import UTC, datetime
+
+    from ge_api.services import round_completion
+    from ge_api.services.analyze_stats import ALL_ROWS
+    from ge_api.services.dataset_leaderboard import DatasetLeaderboard
+
+    dataset_id = uuid4()
+    t1 = uuid4()
+    digest = "sha256:" + "8" * 64
+    progress = _dataset_progress(digest, [t1], round_number=2, missing_limit=ALL_ROWS)
+    stored = AsyncMock(
+        return_value=DatasetLeaderboard(
+            [],
+            0,
+            2,
+            progress,
+            stored_at=datetime(2026, 12, 12, 12, 5, tzinfo=UTC),
+        )
+    )
+    live = AsyncMock(side_effect=AssertionError("live scoring must not run"))
+    completion = AsyncMock(return_value=object())
+    session = SimpleNamespace(scalar=AsyncMock(return_value=False))
+    monkeypatch.setattr(round_completion, "stored_dataset_leaderboard", stored)
+    monkeypatch.setattr(round_completion, "dataset_leaderboard", live)
+    monkeypatch.setattr(round_completion, "complete_gap", completion)
+
+    await round_completion.round_completion(
+        session,
+        OWNER,
+        dataset_id,
+        config_digest=digest,
+        incomplete_offset=1,
+        page_size=20,
+        harness_versions_enabled=True,
+        storage=object(),
+        round_key=progress.round_key if with_key else None,
+    )
+
+    assert completion.await_args.args[2].missing == [t1]
+    assert completion.await_args.args[2].progress.round_number == 2
+    live.assert_not_awaited()
+
+
+@pytest.mark.parametrize("settled", [True, False])
+async def test_convertible_dataset_round_uses_settled_stored_board_or_falls_back_logged(
+    monkeypatch, caplog, settled
+):
+    """Library campaign conversion shares `_round_gap`'s settled stored read and logs
+    `round_gap` only when falling back to live."""
+    from datetime import UTC, datetime
+
+    from ge_api.services import round_completion
+    from ge_api.services.analyze_stats import ALL_ROWS
+    from ge_api.services.dataset_leaderboard import DatasetLeaderboard
+
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+    dataset_id = uuid4()
+    missing_task, covered_task, trial_id = uuid4(), uuid4(), uuid4()
+    digest = "sha256:" + "9" * 64
+    progress = _dataset_progress(
+        digest, [missing_task], missing_limit=ALL_ROWS if settled else 20
+    )
+    stored_board = DatasetLeaderboard(
+        [],
+        0,
+        2,
+        progress if settled else None,
+        building=not settled,
+        stored_at=datetime(2026, 12, 12, 12, 5, tzinfo=UTC) if settled else None,
+    )
+    live_board = DatasetLeaderboard([], 0, 2, progress)
+    live = AsyncMock(return_value=live_board)
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=False),
+        execute=AsyncMock(return_value=[(covered_task, trial_id)]),
+    )
+    monkeypatch.setattr(
+        round_completion,
+        "stored_dataset_leaderboard",
+        AsyncMock(return_value=stored_board),
+    )
+    monkeypatch.setattr(round_completion, "dataset_leaderboard", live)
+    monkeypatch.setattr(
+        round_completion, "_unheld", AsyncMock(side_effect=lambda _s, _p, gap: gap)
+    )
+
+    ref = round_completion.CampaignDatasetRound(
+        kind="dataset",
+        config_digest=digest,
+        incomplete_offset=0,
+        round_key=progress.round_key,
+    )
+    gap = await round_completion.convertible_round(
+        session,
+        OWNER,
+        round_completion.TaskSource(dataset_id=dataset_id),
+        ref,
+        page_size=20,
+    )
+
+    assert gap.missing == [missing_task]
+    assert gap.covered == ((covered_task, trial_id, None),)
+    if settled:
+        live.assert_not_awaited()
+        assert caplog.messages == []
+    else:
+        live.assert_awaited_once()
+        assert caplog.messages == [
+            f"leaderboard_live_read kind=dataset owner={dataset_id} reason=round_gap"
+        ]
 
 
 async def test_a_new_private_trial_between_drains_never_yields_a_folded_page_missing_it(

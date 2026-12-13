@@ -1171,7 +1171,13 @@ serving the same shared board to every viewer and answering `building: true` whe
 header is missing, unbuilt (`stored_at` null), or carries a `definition` mark (affecting
 both REST routes and the Benchmarks Library Standard view on every lane); a `data` or held
 `score` mark serves the stored rows with `scores_updating: true` until the run-end rebuild
-lands. `dataset_leaderboard` remains for the completion panel action and build parity tests.
+lands. Since 2026-12-12 (STA-862), public dataset completion and Library campaign conversion
+(`round_completion._round_gap`) also read the settled stored board in one snapshot via
+`stored_dataset_leaderboard(..., missing_limit=ALL_ROWS, section="progress",
+require_all_public_members=True)` while `_dataset_queued` is false and every pinned member is
+public in the same snapshot; `dataset_leaderboard` remains as the logged live fallback
+(`leaderboard_live_read reason=round_gap`) when the stored board cannot answer, and for build
+parity tests.
 The shared round statement still carries the representative rule, and a score drain reads it
 through `family_round_rows`.
 

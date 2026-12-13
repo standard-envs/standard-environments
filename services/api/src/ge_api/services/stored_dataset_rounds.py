@@ -399,6 +399,19 @@ def _has_public_missing_task(dataset_id: UUID) -> sa.ColumnElement[bool]:
     )
 
 
+def _has_hidden_pinned_member(dataset_id: UUID) -> sa.ColumnElement[bool]:
+    """Whether any pinned dataset member is missing or no longer public."""
+    return sa.exists(
+        sa.select(sa.literal(1))
+        .select_from(CanonicalDatasetTask)
+        .outerjoin(Task, pinned_task())
+        .where(
+            CanonicalDatasetTask.dataset_id == dataset_id,
+            sa.or_(Task.task_id.is_(None), ~public_task_clause()),
+        )
+    )
+
+
 def _dependencies_revoked_expr() -> sa.ColumnElement[bool]:
     """Whether any stored dependency trial lost public visibility or was purged."""
     unpurged = ~sa.exists().where(
@@ -533,6 +546,7 @@ def _stored_snapshot_query(
     section: Literal["all", "completed", "progress"],
     held_round: DatasetRoundKey | None,
     held_digests: list[str],
+    require_all_public_members: bool = False,
 ) -> sa.Select[Any]:
     """One SQL statement reading header, dependency validity, counts, completed page,
     nearest incomplete round and SQL-paged public missing tasks in one snapshot."""
@@ -656,6 +670,11 @@ def _stored_snapshot_query(
             StoredDatasetRounds.stored_at,
             StoredDatasetRounds.task_count,
             _dependencies_revoked_expr().label("dependencies_revoked"),
+            *(
+                [_has_hidden_pinned_member(dataset_id).label("has_hidden_member")]
+                if require_all_public_members
+                else []
+            ),
             complete_total.label("total"),
             incomplete_total_sq.label("progress_total"),
             ranked_page.c.config_digest,
@@ -742,6 +761,7 @@ async def stored_dataset_leaderboard(
     missing_offset: int,
     section: Literal["all", "completed", "progress"] = "all",
     held_round: DatasetRoundKey | None = None,
+    require_all_public_members: bool = False,
 ) -> DatasetLeaderboard:
     """Read a public dataset's Standard leaderboard from stored rows only, or answer
     Building when unbuilt, definition-marked or revoked; every reader gets one board."""
@@ -758,7 +778,7 @@ async def stored_dataset_leaderboard(
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
     has_mark = bool(marks)
-    if header.task_count == 0:
+    if header.task_count == 0 and not require_all_public_members:
         return DatasetLeaderboard(
             [],
             0,
@@ -800,6 +820,7 @@ async def stored_dataset_leaderboard(
             section=section,
             held_round=held_round,
             held_digests=held_digests,
+            require_all_public_members=require_all_public_members,
         )
     )
     fetched = list(result.mappings().all())
@@ -817,6 +838,8 @@ async def stored_dataset_leaderboard(
         logger.info(
             "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
         )
+        return DatasetLeaderboard([], 0, 0, None, building=True)
+    if require_all_public_members and first["has_hidden_member"]:
         return DatasetLeaderboard([], 0, 0, None, building=True)
     snapshot_stored_at: datetime = first["stored_at"]
     snapshot_task_count = int(first["task_count"])

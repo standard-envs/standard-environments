@@ -121,6 +121,7 @@ from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.score_state import scores_state
 from ge_api.services.skill_overlays import own_overlay_like
+from ge_api.services.stored_dataset_rounds import stored_dataset_leaderboard
 from ge_api.services.stored_leaderboard import (
     benchmark_read_evidence,
     reads_live,
@@ -361,7 +362,6 @@ async def round_completion(
 ) -> RoundCompletion:
     """Requests that run every missing task with the round's model configuration, under
     `judge` and the agent credential when given; a mismatch is refused with why."""
-    reads_live(("dataset", dataset_id), "round_gap")
     progress, missing = await _round_gap(
         session,
         principal,
@@ -731,7 +731,68 @@ async def _caller_credential(
         )
 
 
-async def _round_gap(
+async def _stored_round_gap(
+    session: AsyncSession,
+    dataset_id: UUID,
+    incomplete_offset: int,
+    page_size: int,
+    *,
+    config_digest: str,
+    round_key: DatasetRoundKey | None,
+) -> tuple[DatasetLeaderboardProgressRead, list[UUID]] | None:
+    """The settled stored public round and all missing tasks in one snapshot, or None
+    when building, updating, stale, queued, or holding any non-public pinned member."""
+    board = await stored_dataset_leaderboard(
+        session,
+        dataset_id,
+        limit=1,
+        offset=0,
+        incomplete_offset=incomplete_offset,
+        missing_limit=ALL_ROWS,
+        missing_offset=0,
+        section="progress",
+        require_all_public_members=True,
+    )
+    if (
+        board.building
+        or board.scores_updating
+        or board.scores_stale
+        or board.stored_at is None
+    ):
+        return None
+    if await session.scalar(
+        sa.select(_dataset_queued(sa.literal(dataset_id, sa.Uuid)))
+    ):
+        return None
+    page = board.nearest_incomplete_round
+    if page is None:
+        raise RoundCompletionRefused(
+            "this round is complete or no longer offered; refresh the leaderboard"
+        )
+    if page.configuration.digest != config_digest or (
+        round_key is not None and page.round_key != round_key
+    ):
+        raise RoundCompletionRefused(ROUNDS_CHANGED)
+    expected = page.task_count - page.covered_task_count
+    missing = [task.task_id for task in page.missing_tasks]
+    if (
+        expected <= 0
+        or page.missing_task_total != expected
+        or len(missing) != expected
+        or len(set(missing)) != len(missing)
+    ):
+        return None
+    progress = page.model_copy(
+        update={
+            "missing_task_limit": page_size,
+            "missing_task_offset": 0,
+            "missing_tasks": page.missing_tasks[:page_size],
+        }
+    )
+    return progress, missing
+
+
+async def _live_round_gap(
     session: AsyncSession,
     principal: Principal,
     dataset_id: UUID,
@@ -741,7 +802,7 @@ async def _round_gap(
     config_digest: str,
     round_key: DatasetRoundKey | None,
 ) -> tuple[DatasetLeaderboardProgressRead, list[UUID]]:
-    """The round at this panel position and every task it misses, all pages."""
+    """The round at this panel position and every task it misses, scored live."""
     missing: list[UUID] = []
     progress: DatasetLeaderboardProgressRead | None = None
     while progress is None or len(missing) < progress.missing_task_total:
@@ -781,6 +842,41 @@ async def _round_gap(
     if not missing:
         raise RoundCompletionRefused("this round has no missing tasks left")
     return progress, missing
+
+
+async def _round_gap(
+    session: AsyncSession,
+    principal: Principal,
+    dataset_id: UUID,
+    incomplete_offset: int,
+    page_size: int,
+    *,
+    config_digest: str,
+    round_key: DatasetRoundKey | None,
+) -> tuple[DatasetLeaderboardProgressRead, list[UUID]]:
+    """The round at this panel position and every task it misses, from the settled
+    stored board when it can answer, else scored live and logged `round_gap`."""
+    if (
+        settled := await _stored_round_gap(
+            session,
+            dataset_id,
+            incomplete_offset,
+            page_size,
+            config_digest=config_digest,
+            round_key=round_key,
+        )
+    ) is not None:
+        return settled
+    reads_live(("dataset", dataset_id), "round_gap")
+    return await _live_round_gap(
+        session,
+        principal,
+        dataset_id,
+        incomplete_offset,
+        page_size,
+        config_digest=config_digest,
+        round_key=round_key,
+    )
 
 
 async def convertible_round(

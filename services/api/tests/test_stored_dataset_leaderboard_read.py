@@ -139,6 +139,7 @@ def _snapshot_rows(
     nearest_position: int | None = None,
     missing_tasks: list[dict[str, Any]] | None = None,
     missing_total: int | None = None,
+    has_hidden_member: bool | None = None,
 ) -> Any:
     """Build the single-statement mappings result for `stored_dataset_leaderboard`."""
     entries = ranked or []
@@ -164,6 +165,8 @@ def _snapshot_rows(
         "progress_missing_tasks": (missing_tasks or []) if nearest else None,
         "progress_missing_total": resolved_missing if nearest else 0,
     }
+    if has_hidden_member is not None:
+        base["has_hidden_member"] = has_hidden_member
     rows = [
         {**base, **_row_fields(row), "round_id": rid, "latest_analysis_id": aid}
         for row, rid, aid in entries
@@ -698,3 +701,105 @@ async def test_missing_header_data_mark_single_snapshot_and_public_gap_paging(
         [],
         0,
     )
+
+
+async def test_stored_dataset_leaderboard_all_public_guard_runs_in_snapshot(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The completion-only snapshot flag checks pinned member publicity in one SQL
+    statement and signals building without logging `leaderboard_building`."""
+    import logging
+
+    _wire_stored_read(monkeypatch)
+    caplog.set_level(logging.INFO, logger=stored_dataset_rounds.__name__)
+    dataset_id = uuid4()
+    header = _header(dataset_id, task_count=4)
+    incomplete = _stored_row(
+        dataset_id,
+        digest=DIGEST_A,
+        complete=False,
+        score=0.5,
+        covered_tasks=2,
+        missing_ordinals=[2, 3],
+    )
+    missing = [
+        {"task_id": uuid4(), "name": "t2", "task_version": 1},
+        {"task_id": uuid4(), "name": "t3", "task_version": 1},
+    ]
+
+    hidden_session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        executed=[
+            _snapshot_rows(
+                task_count=4,
+                total=0,
+                progress_total=1,
+                nearest=incomplete,
+                missing_tasks=missing,
+                missing_total=2,
+                has_hidden_member=True,
+            )
+        ],
+    )
+    hidden_board = await _read(
+        hidden_session,
+        dataset_id,
+        section="progress",
+        require_all_public_members=True,
+    )
+    assert hidden_board.building is True
+    assert hidden_board.nearest_incomplete_round is None
+    assert caplog.messages == []
+    guarded_sql = str(
+        hidden_session.executed_statements[-1].compile(dialect=postgresql.dialect())
+    )
+    assert "AS has_hidden_member" in guarded_sql
+    assert "LEFT OUTER JOIN tasks" in guarded_sql
+    assert "tasks.task_id IS NULL" in guarded_sql
+
+    clear_session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        executed=[
+            _snapshot_rows(
+                task_count=4,
+                total=0,
+                progress_total=1,
+                nearest=incomplete,
+                missing_tasks=missing,
+                missing_total=2,
+                has_hidden_member=False,
+            )
+        ],
+    )
+    clear_board = await _read(
+        clear_session,
+        dataset_id,
+        section="progress",
+        require_all_public_members=True,
+    )
+    assert clear_board.building is False
+    assert clear_board.nearest_incomplete_round is not None
+    assert len(clear_board.nearest_incomplete_round.missing_tasks) == 2
+
+    default_session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        executed=[
+            _snapshot_rows(
+                task_count=4,
+                total=0,
+                progress_total=1,
+                nearest=incomplete,
+                missing_tasks=missing,
+                missing_total=2,
+            )
+        ],
+    )
+    default_board = await _read(default_session, dataset_id, section="progress")
+    assert default_board.building is False
+    default_sql = str(
+        default_session.executed_statements[-1].compile(dialect=postgresql.dialect())
+    )
+    assert "AS has_hidden_member" not in default_sql
