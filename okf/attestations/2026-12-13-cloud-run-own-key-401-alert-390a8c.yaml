@@ -5,3 +5,10 @@
   status: pass
   method: "Read the new 2026-12-13 paragraph under GE Cloud Run error log line in the Alerts section against infra/control-plane/dev/alerting.tf (cloud_run_errors matches every severity>=ERROR line from cloud_run_revision or cloud_run_job, with no text filter), platform-gateway.md's 'One SE key reaches every saved API key' section (ge-sk-cred-* credential, ge-sk-<provider>/<model> group, no fallback to the gateway's key), platform-gateway-cloud-run.md section 6 (deleting or blanking a ge-sk-cred-* row revokes nothing) and docs_seed/settings-credentials.json (saved API keys live in Settings > Credentials). The firing's times, revision, 401s, traffic counts and the earlier openings come from the triage's log and metric search and were not re-read; no Google Cloud credential was held. The rest of the runbook was not re-read."
   details: "Alerts section records the 2026-12-13 firing as a caller's saved Anthropic key refused with 401 on a ge-sk- route, how the owner fixes it, why alerting.tf cannot filter it out, and the prior day's openings on 00014-cx5."
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.og5g3uiqrdrg"
+  at: "2026-12-13T02:46:56.784113Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-12-13 paragraph after review: the filter sentence now says alerting.tf stays because no text match on the ERROR tracebacks picks out an own key and dropping every Anthropic auth failure would hide a refused platform key; the earlier openings carry their dates, and the 00:36Z signal line is compared with the 2026-11-27 scale-in paragraph above it. Its log details come from the triage search and were not re-read."
+  details: "Review fixes: the filter reasoning, dates on the prior openings, and the signal line's link to the 2026-11-27 case."
