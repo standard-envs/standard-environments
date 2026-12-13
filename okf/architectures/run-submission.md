@@ -1638,7 +1638,10 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   replays. That frozen ceiling is extra spend on top of the launch's own attempts (194).
   A slot's automatic retry is refused as `spend_ceiling_exceeded` when the group's
   retained spend plus the replacement's estimate would pass the ceiling plus the launch's
-  own spend (`_retained_group_spend`). Since STA-101 a measured job's retained spend is
+  own spend (`_retained_group_spend`). Since STA-950 an automatic retry of a failure the customer
+  pays for (`payer_for(FAILED, failure_reason)` is `Payer.USER`) is also refused as
+  `replacement_refused` when its organization's prepaid balance is spent; one the platform
+  pays for is not gated ([organizations](organizations.md#prepaid-launch-gate-sta-950)). Since STA-101 a measured job's retained spend is
   its `cost_usd` plus its `judge_cost_usd` when the platform pays for its judge: the job's
   `job_env` `REWARDKIT_JUDGE` passes `_billed_gateway_judge`, the same test by which
   `_launch_estimate_usd` budgets a judge share into the estimate the ceiling derives from.
@@ -1780,12 +1783,15 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   stamps `terminal_result_processing_failed` (stage from `job_demotion.retry_failure_stage`,
   `failure_retryable` false) when nothing classified the job, so a failed run never
   reads "classification pending" for ever.
-- **A rerun is held to the account ceiling.** The retry route puts the summed estimate
-  of the replacements it just created, per submitter, to `enforce_ceiling` (the same
-  meter call a first submit makes) inside one savepoint, so a refusal answers 402 and
-  leaves no replacement behind (`replacement_estimates`,
-  `test_an_operator_rerun_is_held_to_the_account_ceiling` (deleted in STA-107); Codex security, PR 441). The
-  account ceiling is the only spend bound on a rerun.
+- **A rerun is held to the account ceiling and the prepaid gate.** The retry route puts the
+  summed estimate of the replacements it just created, per submitter, to `enforce_ceiling`
+  (the same meter call a first submit makes) inside one savepoint, so a refusal answers 402
+  and leaves no replacement behind (`replacement_estimates`,
+  `test_an_operator_rerun_is_held_to_the_account_ceiling` (deleted in STA-107); Codex security, PR 441).
+  Since STA-950 the same savepoint reads the prepaid launch gate once per submitter and
+  organization of those replacements, with the same 402
+  ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)). The account ceiling and, for an
+  enrolled prepaid organization, its balance are the only spend bounds on a rerun.
 - **Result recovery is the free rung.** `POST /run-groups/{id}/recover-results`
   (`recover_run_group_results`) selects current slots that are `FAILED` with
   `terminal_status` `SUCCEEDED`, not cancelled, and no ingested result, and resets each to

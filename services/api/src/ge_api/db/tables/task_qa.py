@@ -75,6 +75,11 @@ class TaskQaSession(Base):
     artifacts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     next_sequence: Mapped[int] = mapped_column(sa.BigInteger, default=1)
     error: Mapped[str | None] = mapped_column(sa.Text)
+    #: The owner's organization when its latest execution was queued, which that
+    #: execution is charged to; NULL for sessions from before the launch gate.
+    organization_id: Mapped[UUID | None] = mapped_column(
+        sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT")
+    )
     created_at: Mapped[datetime] = timestamp_column()
     updated_at: Mapped[datetime] = timestamp_column()
 

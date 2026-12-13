@@ -77,6 +77,8 @@ The launch switch decides this, in one function (`plugin_runs.launch_picks`), fo
 
 No plugin runs on the owner's keys: every launch wants a credential on each pick (`_refusal`). So the plugin pickers in Settings → Plugins (`PickSelector`, `ownRoutesOnly` on `AgentSelector`) offer no owner's-key route and block a pick with a CLI but no credential. A person's own save (`PUT /settings/plugins/mine/{name}`, and Harbor checks' `PUT /settings/harbor-checks`) refuses such a pick (`own_credential_required`, 2026-11-12). An admin's save under Access stays tolerant, so the switch can still be saved over an older keyless pick.
 
+Since STA-950 every launch path, after its pick, credential and replay checks, also reads the prepaid launch gate for the launcher. An enrolled prepaid organization with no credit left is refused as `balance_exhausted` (`plugin_runs.BALANCE_EXHAUSTED`), which `POST /analyses` and the refinement launch answer with 402 and a trigger or Slack order reports as any other refusal ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)).
+
 `GET /settings/plugins/mine` lists only plugins on Everyone, each with the caller's own pick, so a non-admin never reads an admin's credential, an Admins-only plugin, the switch or the recent runs.
 
 ## Cards stored for Zero (2026-12-03, STA-229)

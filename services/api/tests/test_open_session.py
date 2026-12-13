@@ -13,8 +13,10 @@ from ge_api.services import task_qa
 
 
 def chat(plugin: str, status: str, error: str | None = None) -> SimpleNamespace:
-    """A session row with only the fields open reads."""
-    return SimpleNamespace(plugin=plugin, status=status, error=error)
+    """A session row with only the fields open reads and writes."""
+    return SimpleNamespace(
+        plugin=plugin, status=status, error=error, owner_id="ann", organization_id=None
+    )
 
 
 @pytest.fixture
@@ -131,3 +133,78 @@ async def test_a_chat_this_principal_does_not_own_is_not_opened(
     assert caught.value.status_code == 404
     assert opened == []
     assert db.asked
+
+
+LAB = uuid4()
+
+
+async def test_opening_files_the_runtime_under_the_organization_read(
+    allowed: list[object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner's organization as the gate read it is the one the execution pays."""
+    asked: list[str] = []
+
+    async def gate(db: object, *, user_id: str) -> object:
+        """The prepaid gate finds credit in the owner's organization."""
+        asked.append(user_id)
+        return LAB
+
+    monkeypatch.setattr(task_qa, "require_prepaid_launch_balance", gate)
+    row = chat("benchmark-builder", "failed", "launch failed")
+    await task_qa.open_session(None, None, row)
+    assert (row.status, row.organization_id, asked) == ("queued", LAB, ["ann"])
+
+
+async def test_a_spent_organization_does_not_queue_the_runtime(
+    allowed: list[object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused gate answers 402 and leaves the chat idle with its organization."""
+    from ge_core.ports.meter import CeilingDecision, SpendRefused
+
+    async def refuse(db: object, *, user_id: str) -> object:
+        """The owner's organization has no prepaid credit left."""
+        raise SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+
+    monkeypatch.setattr(task_qa, "require_prepaid_launch_balance", refuse)
+    row = chat("benchmark-builder", "idle", "old")
+    with pytest.raises(HTTPException) as caught:
+        await task_qa.open_session(None, None, row)
+    assert caught.value.status_code == 402
+    assert (row.status, row.error, row.organization_id) == ("idle", "old", None)
+
+
+@pytest.mark.parametrize(
+    ("status", "gated"),
+    [
+        ("idle", True),
+        ("failed", True),
+        ("queued", False),
+        ("starting", False),
+        ("running", False),
+    ],
+)
+async def test_only_a_message_that_starts_the_runtime_is_gated(
+    monkeypatch: pytest.MonkeyPatch, status: str, gated: bool
+) -> None:
+    """A message to a queued or live runtime is accepted work and is never refused."""
+    from ge_core.ports.meter import CeilingDecision, SpendRefused
+
+    async def passes(*args: object, **kwargs: object) -> None:
+        """Every check before the gate passes."""
+
+    async def refuse(db: object, *, user_id: str) -> object:
+        """The owner's organization has no prepaid credit left."""
+        raise SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+
+    monkeypatch.setattr(task_qa, "existing_message", passes)
+    monkeypatch.setattr(task_qa, "validate_execution_capacity", passes)
+    monkeypatch.setattr(task_qa, "runtime_allowed", passes)
+    monkeypatch.setattr(task_qa, "require_prepaid_launch_balance", refuse)
+    row = chat("benchmark-builder", status)
+    row.context, row.context_revision = {}, 1
+    request = SimpleNamespace(context_revision=2)
+    with pytest.raises(HTTPException) as caught:
+        await task_qa.submit_message(None, None, row, request)
+    # A stale revision is the next refusal, so reaching it means the gate let it by.
+    assert caught.value.status_code == (402 if gated else 409)
+    assert row.status == status

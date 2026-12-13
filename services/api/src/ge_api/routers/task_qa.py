@@ -719,7 +719,11 @@ async def launch_refinement(
     """Authorize the prepared induction job through the ordinary plugin launcher."""
     from ge_api.analysis_targets import AnalysisTarget
     from ge_api.services.analyses import AnalysisTargetSpec
-    from ge_api.services.plugin_runs import PluginRunRefused, launch_plugin_run
+    from ge_api.services.plugin_runs import (
+        BALANCE_EXHAUSTED,
+        PluginRunRefused,
+        launch_plugin_run,
+    )
     from ge_api.services.skill_refinement import (
         PLUGIN,
         authorized_refinement,
@@ -749,7 +753,9 @@ async def launch_refinement(
             catalogs=catalogs,
         )
     except PluginRunRefused as exc:
-        raise HTTPException(409, str(exc)) from exc
+        raise HTTPException(
+            402 if exc.code == BALANCE_EXHAUSTED else 409, str(exc)
+        ) from exc
     row.analysis_id, row.status = analysis.analysis_id, "queued"
     return refinement_record(row, analysis)
 

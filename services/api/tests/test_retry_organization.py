@@ -1,7 +1,7 @@
 """Retry attribution follows the source only for its own submitter."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 from uuid import UUID
 
 import pytest
@@ -120,9 +120,9 @@ def test_group_retry_builders_copy_source_organization(monkeypatch, builder, all
     assert constructor.call_args.kwargs["organization_id"] == allowed
 
 
-@pytest.mark.parametrize("allowed", [UUID(int=1), None])
-async def test_group_retry_passes_entitlement_to_replacement(monkeypatch, allowed):
-    """The coordinator passes the live authorization result into the job builder."""
+def _replacement_harness(monkeypatch, allowed, failure_reason=None):
+    """An automatic retry of a failed source run up to its job builder, which raises
+    "captured"; returns the call, the builder and the entitlement read."""
     from datetime import UTC, datetime
     from decimal import Decimal
 
@@ -148,6 +148,7 @@ async def test_group_retry_passes_entitlement_to_replacement(monkeypatch, allowe
         source_agent_job_id=None,
         gateway_route=None,
         credentials=[],
+        failure_reason=failure_reason,
     )
     current = SimpleNamespace(job_id=source.job_id, attempt_number=0)
     session = MagicMock()
@@ -180,8 +181,9 @@ async def test_group_retry_passes_entitlement_to_replacement(monkeypatch, allowe
     monkeypatch.setattr(retries, "retry_organization", entitlement)
     monkeypatch.setattr(retries, "_build_frozen_replacement", builder)
 
-    with pytest.raises(RuntimeError, match="captured"):
-        await retries._create_run_group_attempt_replacement(
+    def call():
+        """Create the replacement as the automatic retry drain does."""
+        return retries._create_run_group_attempt_replacement(
             session,
             slot.slot_id,
             SimpleNamespace(user_id="alice"),
@@ -191,8 +193,50 @@ async def test_group_retry_passes_entitlement_to_replacement(monkeypatch, allowe
             operator_request_id=None,
             acquire_idempotency_lock=False,
         )
+
+    return call, builder, entitlement
+
+
+@pytest.mark.parametrize("allowed", [UUID(int=1), None])
+async def test_group_retry_passes_entitlement_to_replacement(monkeypatch, allowed):
+    """The coordinator passes the live authorization result into the job builder."""
+    call, builder, entitlement = _replacement_harness(monkeypatch, allowed)
+    with pytest.raises(RuntimeError, match="captured"):
+        await call()
     assert builder.call_args.kwargs["organization_id"] == allowed
     entitlement.assert_awaited_once()
+
+
+@pytest.mark.parametrize("reason", ["rate_limit", "provider_unavailable", None])
+async def test_automatic_retry_of_a_customer_paid_failure_is_gated(monkeypatch, reason):
+    """A failure the customer pays for is retried only while their organization has
+    prepaid credit, and the refusal is the decision the drain records."""
+    from ge_core.ports.meter import CeilingDecision, SpendRefused
+
+    call, builder, _ = _replacement_harness(monkeypatch, UUID(int=1), reason)
+    gate = AsyncMock(
+        side_effect=SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+    )
+    monkeypatch.setattr(retries, "require_prepaid_launch_balance", gate)
+    with pytest.raises(retries.RunGroupRefused):
+        await call()
+    gate.assert_awaited_once_with(ANY, user_id="alice", organization_id=UUID(int=1))
+    builder.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "reason", ["capacity_unavailable", "startup_timeout", "run_result_missing"]
+)
+async def test_automatic_retry_of_a_platform_paid_failure_is_not_gated(
+    monkeypatch, reason
+):
+    """Recovery from the platform's own failure never reads the balance."""
+    call, builder, _ = _replacement_harness(monkeypatch, UUID(int=1), reason)
+    gate = AsyncMock()
+    monkeypatch.setattr(retries, "require_prepaid_launch_balance", gate)
+    with pytest.raises(RuntimeError, match="captured"):
+        await call()
+    gate.assert_not_awaited()
 
 
 @pytest.mark.parametrize("kind", ["group", "comparison", "campaign"])
@@ -325,6 +369,11 @@ async def test_group_fanout_passes_organization_to_group_and_child(monkeypatch):
         UUID(int=1),
         UUID(int=1),
     ]
+    # The group read the balance once, so no child reads it again.
+    assert [call.kwargs["balance_checked"] for call in submit.await_args_list] == [
+        True,
+        True,
+    ]
     assert finalize.await_args.kwargs["organization_id"] == UUID(int=1)
 
 
@@ -382,8 +431,10 @@ async def test_finalized_group_writes_organization(monkeypatch):
     assert constructor.call_args.kwargs["organization_id"] == UUID(int=1)
 
 
-async def test_submitted_child_job_writes_organization(monkeypatch):
-    """A group's child job stores its organization on the job row itself."""
+@pytest.mark.parametrize("balance_checked", [False, True])
+async def test_submitted_child_job_writes_organization(monkeypatch, balance_checked):
+    """A group's child job stores its organization on the job row itself, and a job
+    reads that organization's prepaid balance unless its group already did."""
     task = SimpleNamespace(task_id=UUID(int=2), draft_revision_id=None)
     session = MagicMock()
     admission = AsyncMock(return_value={})
@@ -403,6 +454,8 @@ async def test_submitted_child_job_writes_organization(monkeypatch):
     monkeypatch.setattr(jobs, "task_job_config", lambda *args, **kwargs: {})
     monkeypatch.setattr(jobs, "plan_continuation", lambda *_: None)
     monkeypatch.setattr(jobs, "enforce_ceiling", ceiling)
+    gate = AsyncMock()
+    monkeypatch.setattr(jobs, "require_prepaid_launch_balance", gate)
 
     with pytest.raises(RuntimeError, match="captured"):
         await jobs.submit_task_job(
@@ -416,9 +469,16 @@ async def test_submitted_child_job_writes_organization(monkeypatch):
             run_group_id=UUID(int=3),
             may_spend_owner_keys=False,
             model_admission=admission,
+            balance_checked=balance_checked,
         )
 
     assert constructor.call_args.kwargs["organization_id"] == UUID(int=1)
+    if balance_checked:
+        gate.assert_not_awaited()
+    else:
+        gate.assert_awaited_once_with(
+            session, user_id="alice", organization_id=UUID(int=1)
+        )
 
 
 @pytest.mark.parametrize("allowed", [UUID(int=1), None])
@@ -500,6 +560,8 @@ async def test_individual_agent_retry_writes_source_organization(monkeypatch, al
     monkeypatch.setattr(jobs, "enforce_ceiling", AsyncMock())
     monkeypatch.setattr(jobs, "_retry_gateway_route", AsyncMock(return_value=None))
     monkeypatch.setattr(jobs, "replacement_images", images)
+    gate = AsyncMock()
+    monkeypatch.setattr(jobs, "require_prepaid_launch_balance", gate)
 
     await jobs.retry_agent_job(
         session,
@@ -510,15 +572,19 @@ async def test_individual_agent_retry_writes_source_organization(monkeypatch, al
     )
 
     assert constructor.call_args.kwargs["organization_id"] == allowed
+    # The balance read is the one the replacement is filed under.
+    gate.assert_awaited_once_with(session, user_id="alice", organization_id=allowed)
 
 
+@pytest.mark.parametrize("balance_checked", [False, True])
 @pytest.mark.parametrize(
     "submitter, expected", [("alice", UUID(int=1)), ("alice", None), ("bob", None)]
 )
 async def test_individual_regrade_uses_its_submitters_organization(
-    monkeypatch, submitter, expected
+    monkeypatch, submitter, expected, balance_checked
 ):
-    """A different user's added grade cannot inherit the graded job's organization."""
+    """A different user's added grade cannot inherit the graded job's organization,
+    and the grade reads that organization's balance unless its fan-out already did."""
     source = MagicMock()
     source.job_id = UUID(int=2)
     source.submitted_by = "alice"
@@ -589,6 +655,8 @@ async def test_individual_regrade_uses_its_submitters_organization(
     monkeypatch.setattr(jobs, "_regrade_judge_route", gateway)
     monkeypatch.setattr(jobs, "_regrade_source_judge_route", gateway)
     monkeypatch.setattr(jobs, "source_agent_provenance", AsyncMock(return_value=None))
+    gate = AsyncMock()
+    monkeypatch.setattr(jobs, "require_prepaid_launch_balance", gate)
 
     await jobs.retry_grading_job(
         session,
@@ -599,6 +667,13 @@ async def test_individual_regrade_uses_its_submitters_organization(
         env={"REWARDKIT_JUDGE": "judge"},
         may_spend_owner_keys=False,
         purpose=jobs.ADDITIONAL_GRADING,
+        balance_checked=balance_checked,
     )
 
     assert constructor.call_args.kwargs["organization_id"] == expected
+    if balance_checked:
+        gate.assert_not_awaited()
+    else:
+        gate.assert_awaited_once_with(
+            session, user_id=submitter, organization_id=expected
+        )

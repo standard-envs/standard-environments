@@ -35,6 +35,8 @@ from ge_api.services.jobs import (
     retry_grading_job,
     run_scored,
 )
+from ge_api.services.launch_gate import require_prepaid_launch_balance
+from ge_api.services.launch_organization import OrganizationCache, retry_organization
 from ge_api.services.regrade import RegradeEligibilityUnavailable
 from ge_api.services.run_group_retries import GradingRegrade
 from ge_api.services.run_groups import (
@@ -242,11 +244,25 @@ async def add_judge_to_run_group(
             refused_reasons=dict(refused),
             estimated_usd=estimate,
         )
+    organization_cache: OrganizationCache = {}
     if candidates:
         # As a group submit or retry does: each job may fit, but the press is the sum.
         await enforce_ceiling(
             regrade.meter, user_id=principal.user_id, estimated_usd=float(estimate)
         )
+        # The balance is read once per organization the gradings are filed under.
+        organizations = set()
+        for trial in candidates:
+            grading = await session.get_one(JobSubmission, trial.job_id)
+            organizations.add(
+                await retry_organization(
+                    session, grading, principal.user_id, cache=organization_cache
+                )
+            )
+        for organization_id in organizations:
+            await require_prepaid_launch_balance(
+                session, user_id=principal.user_id, organization_id=organization_id
+            )
     queued: list[JobSubmission] = []
     for trial in candidates:
         try:
@@ -269,6 +285,8 @@ async def add_judge_to_run_group(
                     may_spend_owner_keys=regrade.may_spend_owner_keys,
                     lane_refusal=regrade.lane_refusal,
                     purpose=ADDITIONAL_GRADING,
+                    organization_cache=organization_cache,
+                    balance_checked=True,
                 )
         except (
             JobSubmissionRefused,

@@ -137,8 +137,9 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
   `user_id`, populated on insert by `trg_compute_usage_attempts_fill_organization`
   (`attempt_organization(NEW.subject_kind, NEW.subject_id, NEW.user_id)::text` when
   `NEW.organization_id IS NULL AND NEW.user_id IS NOT NULL`, copying the parent
-  `job_submissions` or `analyses` `organization_id` first and falling back to
-  `launch_organization(NEW.user_id)`);
+  `job_submissions`, `analyses`, `task_qa_sessions` or `trace_groups` `organization_id`
+  first and falling back to `launch_organization(NEW.user_id)`); since STA-950 the Task QA
+  and trace conversion recorders also pass the organization their row was admitted under;
   the migration backfilled historical attempts by disabling and re-enabling
   `trg_compute_usage_attempts_append_only` inside the same transaction.
 - `compute_usage_starts` (since 2026-12-13, STA-931, [ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), written once (`ON CONFLICT DO NOTHING`) when an open attempt enters its billable running state (`running_at`). Batch trial phases emit starts from `GcpBatchRunner._write_handle` (`_phase_starts` -> `LaunchMeter.started` -> `JobUsageMeter.started` / `record_start`); Cloud Run jobs and Batch plugin runs (`BatchPluginJobs`) call `record_cloud_run_start` from their `poll` activities (`plugin_runs.poll`, `task_qa.poll`, `trace_conversions.poll`) once `ExecutionState.RUNNING` carries `view.start_time`. To heal Cloud Run cold starts (initial `poll` before `start_time`), transient DB errors, and pre-migration running jobs without new timers or provider API calls, both `mark_cloud_run_looks` and `mark_batch_looks` in `reconcile_remote_lanes` pass still-running views to batched fail-open `record_missing_starts()` (joining `compute_usage_active WHERE running_at IS NULL`).
@@ -573,6 +574,9 @@ enrollment becomes an entry. Since STA-920 ([ADR-0043](../adrs/adr-0043-organiza
 each entry moves its organization's `organization_billing.balance_cents` at commit.
 [Stripe Checkout](organizations.md#stripe-checkout-sta-937) funds that same balance, and
 successful refunds and dispute withdrawals lower it. A failed or canceled refund restores its posted debit.
+Since STA-950 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)) the launch gate reads it
+and refuses new work for an enrolled prepaid organization at 0 cents or less
+([organizations](organizations.md#prepaid-launch-gate-sta-950)).
 
 With [Stripe usage enrollment](../adrs/adr-0047-stripe-usage-meter-delivery.md),
 the close also writes a meter delivery in the ledger transaction. The launch

@@ -5,7 +5,11 @@ from __future__ import annotations
 import importlib.util
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
+
+import pytest
 
 from ge_api.db.tables import (
     HarborCheckRun,
@@ -14,11 +18,13 @@ from ge_api.db.tables import (
     UserCredential,
     UserPluginPick,
 )
+from ge_api.services import harbor_checks
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import write_bundle
 from ge_core.harbor_checks import LineItem
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import RunStatus
 
 MIGRATION = (
@@ -139,3 +145,49 @@ async def test_a_saved_native_pick_readmits_its_catalog_bound_option() -> None:
     )
     kwargs = await _checker_kwargs(None, None, "codex", pick, None)  # type: ignore[arg-type]
     assert kwargs == {"reasoning_effort": "high"}
+
+
+async def test_a_spent_organization_admits_no_harbor_checks(monkeypatch) -> None:
+    """The prepaid gate reads the pick owner's balance after the spend ceiling, and its
+    refusal comes before the lane is admitted or any row is added."""
+    key = uuid4()
+    ceiling = AsyncMock()
+    gate = AsyncMock(
+        side_effect=SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+    )
+    for name, value in {
+        "_latest": AsyncMock(return_value=None),
+        "_ladder_active": AsyncMock(return_value=False),
+        "checker_of": lambda _pick: ("claude-code", "sonnet", key),
+        "read_credential": AsyncMock(return_value=SimpleNamespace(credential_id=key)),
+        "picked_model": lambda *_: SimpleNamespace(cli_model="sonnet", name="sonnet"),
+        "picks_through_gateway": lambda *_: False,
+        "select_credentials_for_job": AsyncMock(
+            return_value={CredentialRole.AGENT: SimpleNamespace(credential_id=key)}
+        ),
+        "_checker_kwargs": AsyncMock(return_value={}),
+        "enforce_ceiling": ceiling,
+        "require_prepaid_launch_balance": gate,
+    }.items():
+        monkeypatch.setattr(harbor_checks, name, value)
+    session, admit, meter = MagicMock(), AsyncMock(), object()
+
+    with pytest.raises(SpendRefused):
+        await harbor_checks.enqueue_harbor_checks(
+            session,
+            SimpleNamespace(
+                task_id=uuid4(), draft_revision_id=None, archive_digest="d"
+            ),
+            submitted_by="owner",
+            pressed_by="owner",
+            meter=meter,
+            environment="gcpbatch",
+            admit=admit,
+            pick=SimpleNamespace(picked_model=None),
+            estimated_usd=1.5,
+        )
+
+    ceiling.assert_awaited_once_with(meter, user_id="owner", estimated_usd=1.5)
+    gate.assert_awaited_once_with(session, user_id="owner")
+    admit.assert_not_awaited()
+    session.add.assert_not_called()

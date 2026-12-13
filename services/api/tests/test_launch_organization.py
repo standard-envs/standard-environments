@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -226,3 +226,61 @@ async def test_a_rerun_keeps_its_source_payer(payers: list[UUID | None]) -> None
 def test_an_older_groups_digest_is_unchanged() -> None:
     """A repeat of a launch recorded before still finds its group."""
     assert request_intent_digest(_group()) == RECORDED_DIGEST
+
+
+GROUP_LAUNCHES = pytest.mark.parametrize(
+    "kind", ["group", "comparison", "campaign start", "campaign join"]
+)
+
+
+@GROUP_LAUNCHES
+async def test_a_group_launch_reads_the_balance_once(
+    kind: str, payers: list[UUID | None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One prepaid read for the launch, under the payer its children are given."""
+    gate = AsyncMock(return_value=None)
+    monkeypatch.setattr(group_router, "require_prepaid_launch_balance", gate)
+    await _launch(kind)
+    gate.assert_awaited_once()
+    assert gate.await_args.kwargs == {"user_id": "alice", "organization_id": None}
+
+
+@GROUP_LAUNCHES
+async def test_a_spent_organization_launches_no_group(
+    kind: str, payers: list[UUID | None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal is a 402 before any group or child job is written."""
+    from fastapi import HTTPException
+
+    from ge_core.ports.meter import CeilingDecision, SpendRefused
+
+    refused = SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+    monkeypatch.setattr(
+        group_router, "require_prepaid_launch_balance", AsyncMock(side_effect=refused)
+    )
+    with pytest.raises(HTTPException) as caught:
+        await _launch(kind)
+    assert caught.value.status_code == 402
+    assert payers == []
+
+
+async def test_a_rerun_reads_its_source_payers_balance(
+    payers: list[UUID | None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rerun kept under its source's organization reads that organization."""
+    gate = AsyncMock(return_value=ORGANIZATION)
+    monkeypatch.setattr(group_router, "require_prepaid_launch_balance", gate)
+    await group_router.submit_group(
+        ALICE,
+        _session(),
+        services=MagicMock(),
+        settings=MagicMock(),
+        catalogs=MagicMock(),
+        harness_registry=MagicMock(),
+        body=_group(),
+        image_publisher=None,
+        image_liveness=None,
+        model_admission=MagicMock(),
+        organization_id=ORGANIZATION,
+    )
+    gate.assert_awaited_once_with(ANY, user_id="alice", organization_id=ORGANIZATION)

@@ -1,0 +1,170 @@
+"""The prepaid launch gate: who is refused, and the one read it makes."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
+
+from ge_api.routers import analyses as analyses_router
+from ge_api.routers import task_qa as task_qa_router
+from ge_api.services.launch_gate import prepaid_refusal, require_prepaid_launch_balance
+from ge_api.services.plugin_runs import BALANCE_EXHAUSTED, PluginRunRefused
+from ge_core.ports.identity import BillingPlan
+from ge_core.ports.meter import SpendRefused
+
+NOW = datetime(2026, 12, 13, 12, tzinfo=UTC)
+LAB = UUID("00000000-0000-4000-8000-0000000000aa")
+
+
+def _session(row: SimpleNamespace | None) -> AsyncMock:
+    """A session whose one gate read returns *row*."""
+    session = AsyncMock()
+    result = MagicMock()
+    result.one_or_none.return_value = row
+    session.execute.return_value = result
+    return session
+
+
+def _row(
+    *,
+    charges_from: datetime | None = NOW - timedelta(days=1),
+    plan: object = BillingPlan.PREPAID,
+    balance_cents: int | None = 0,
+) -> SimpleNamespace:
+    """The organization and billing columns the gate selects."""
+    return SimpleNamespace(
+        organization_id=LAB,
+        charges_from=charges_from,
+        plan=plan,
+        balance_cents=balance_cents,
+    )
+
+
+async def test_enrolled_prepaid_org_at_zero_balance_is_refused() -> None:
+    """An enrolled prepaid organization with nothing left starts no new work."""
+    with pytest.raises(SpendRefused) as refused:
+        await require_prepaid_launch_balance(
+            _session(_row()), user_id="ann", organization_id=LAB, now=NOW
+        )
+    assert refused.value.decision.allowed is False
+
+
+@pytest.mark.parametrize(
+    ("charges_from", "plan", "available", "refused"),
+    [
+        pytest.param(None, BillingPlan.PREPAID, -500, False, id="not enrolled"),
+        pytest.param(NOW + timedelta(seconds=1), BillingPlan.PREPAID, -500, False,
+                     id="enrolled from later"),
+        pytest.param(NOW, BillingPlan.PREPAID, 0, True, id="enrolled from now"),
+        pytest.param(NOW, "invoice", -500, False, id="another plan"),
+        pytest.param(NOW, None, -500, False, id="no billing row"),
+        pytest.param(NOW, BillingPlan.PREPAID, 1, False, id="one cent left"),
+        pytest.param(NOW, BillingPlan.PREPAID, -1, True, id="overdrawn"),
+    ],
+)  # fmt: skip
+def test_prepaid_refusal_rule(
+    charges_from: datetime | None, plan: object, available: int, refused: bool
+) -> None:
+    """Only an enrolled prepaid organization at or below zero is refused."""
+    reason = prepaid_refusal(
+        charges_from=charges_from, plan=plan, available_cents=available, now=NOW
+    )
+    assert (reason is not None) is refused
+
+
+async def test_refusal_names_no_amount() -> None:
+    """A plain member may be refused, and may not read the balance (ADR-0043)."""
+    with pytest.raises(SpendRefused) as refused:
+        await require_prepaid_launch_balance(
+            _session(_row(balance_cents=-1234)), user_id="ann", now=NOW
+        )
+    message = str(refused.value)
+    assert not any(character.isdigit() for character in message)
+    assert "$" not in message
+    assert refused.value.decision.remaining_usd is None
+
+
+async def test_allowed_launch_returns_the_organization_it_read() -> None:
+    """The caller files the work under the organization whose balance was read."""
+    session = _session(_row(balance_cents=500))
+    assert await require_prepaid_launch_balance(session, user_id="ann", now=NOW) == LAB
+
+
+async def test_an_organization_with_no_billing_row_is_still_returned() -> None:
+    """The billing row is joined optionally, so attribution never loses the id."""
+    session = _session(_row(charges_from=None, plan=None, balance_cents=None))
+    assert await require_prepaid_launch_balance(session, user_id="ann", now=NOW) == LAB
+    [statement] = session.execute.await_args.args
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "LEFT OUTER JOIN organization_billing" in sql
+
+
+async def test_no_user_and_no_organization_reads_nothing() -> None:
+    """A platform launch has no payer to check."""
+    session = _session(None)
+    assert await require_prepaid_launch_balance(session, user_id=None) is None
+    session.execute.assert_not_awaited()
+
+
+async def test_no_organization_found_allows() -> None:
+    """A user with no organization yet is not refused."""
+    assert await require_prepaid_launch_balance(_session(None), user_id="ann") is None
+
+
+async def test_one_read_resolves_the_launch_organization() -> None:
+    """With no organization given, the same read resolves the user's default one."""
+    session = _session(_row(charges_from=None))
+    await require_prepaid_launch_balance(session, user_id="ann")
+    [statement] = session.execute.await_args.args
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "launch_organization(" in sql
+    assert "FOR UPDATE" not in sql
+    assert "ann" in statement.compile().params.values()
+
+
+async def test_a_given_organization_is_read_as_is() -> None:
+    """A retry's kept organization is checked, not the user's current default."""
+    session = _session(_row(charges_from=None))
+    await require_prepaid_launch_balance(session, user_id="ann", organization_id=LAB)
+    [statement] = session.execute.await_args.args
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "launch_organization(" not in sql
+    assert LAB in statement.compile().params.values()
+
+
+@pytest.mark.parametrize(("code", "status"), [(BALANCE_EXHAUSTED, 402), ("busy", 409)])
+def test_a_plugin_launch_answers_a_spent_organization_402(code: str, status: int):
+    """Analyze's launch answers the gate's refusal 402; other refusals keep theirs."""
+    answer = analyses_router._refused(PluginRunRefused("no credit", code=code))
+    assert answer.status_code == status
+    assert answer.detail == {"code": code, "message": "no credit"}
+
+
+@pytest.mark.parametrize(("code", "status"), [(BALANCE_EXHAUSTED, 402), ("busy", 409)])
+async def test_a_refinement_launch_answers_a_spent_organization_402(
+    code: str, status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refinement launch answers the gate's refusal 402 and leaves the row alone."""
+    from ge_api.services import plugin_runs, skill_refinement
+
+    session_id = UUID(int=7)
+    row = SimpleNamespace(session_id=session_id, status="prepared", analysis_id=LAB)
+    monkeypatch.setattr(
+        skill_refinement, "authorized_refinement", AsyncMock(return_value=row)
+    )
+    refused = PluginRunRefused("no credit", code=code)
+    monkeypatch.setattr(
+        plugin_runs, "launch_plugin_run", AsyncMock(side_effect=refused)
+    )
+    with pytest.raises(HTTPException) as answer:
+        await task_qa_router.launch_refinement(
+            session_id, UUID(int=8), *(MagicMock() for _ in range(5))
+        )
+    assert answer.value.status_code == status
+    assert row.status == "prepared"

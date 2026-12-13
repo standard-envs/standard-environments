@@ -977,6 +977,37 @@ async def test_enqueue_gate_run_idempotent_enforces_ceiling_and_creates_job(
     ]
 
 
+async def test_only_a_first_rung_reads_the_prepaid_balance(monkeypatch) -> None:
+    """A spent organization refuses a new gate run, not the oracle chained behind it."""
+    refused = SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+    gate = AsyncMock(side_effect=refused)
+    monkeypatch.setattr(gate_svc, "require_prepaid_launch_balance", gate)
+    task_id = uuid4()
+    first = _session()
+    first.execute.return_value = _ExecuteResult(rows=[])
+    with pytest.raises(SpendRefused):
+        await gate_svc.enqueue_gate_run_idempotent(
+            first, _subject(task_id=task_id), meter=_meter(), submitted_by="user-1"
+        )
+    gate.assert_awaited_once_with(first, user_id="user-1")
+    assert first.added == []
+
+    pred_id = uuid4()
+    nop = _gate_run(job_id=pred_id, task_id=task_id, rung=GateRung.NOP)
+    chained = _session({(ValidityGateRun, pred_id): nop})
+    chained.execute.side_effect = [_ExecuteResult(), _ExecuteResult(rows=[])]
+    result = await gate_svc.enqueue_gate_run_idempotent(
+        chained,
+        _subject(task_id=task_id),
+        meter=_meter(),
+        submitted_by="user-1",
+        rung=GateRung.ORACLE,
+        predecessor_job_id=pred_id,
+    )
+    assert result.created is True
+    gate.assert_awaited_once()
+
+
 async def test_enqueue_gate_run_idempotent_replays_active_and_predecessor() -> None:
     """Matching active jobs (or recovering oracle) and predecessor replays reuse job."""
     task_id = uuid4()

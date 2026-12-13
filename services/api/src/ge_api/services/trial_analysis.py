@@ -39,6 +39,7 @@ from ge_api.services.credentials import (
     select_credentials_for_job,
     unusable_reason,
 )
+from ge_api.services.launch_gate import require_prepaid_launch_balance
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trial_artifacts import (
     TrialArtifactContent,
@@ -354,6 +355,7 @@ async def enqueue_trial_analysis(
         usd_per_million_tokens=blended_usd_per_million_tokens,
     )
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+    await require_prepaid_launch_balance(session, user_id=submitted_by)
     job_id = uuid4()
     route = None
     channel = None

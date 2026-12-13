@@ -61,6 +61,7 @@ from ge_api.services.jobs import (
     sandbox_columns,
     source_build_environment,
 )
+from ge_api.services.launch_gate import require_prepaid_launch_balance
 from ge_api.services.model_catalogs import user_listed_catalog
 from ge_api.services.plugin_runs import (
     PluginPick,
@@ -596,6 +597,7 @@ async def enqueue_harbor_checks(
         raise HarborChecksRefused(str(exc)) from exc
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+    await require_prepaid_launch_balance(session, user_id=submitted_by)
     # Admit last: the lane's admission may start an image publish, so every refusal
     # (pick, key, options, judge, env, spend) comes before it.
     try:

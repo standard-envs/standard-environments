@@ -9,6 +9,7 @@ related:
   - "okf/adrs/adr-0014-private-means-organization.md"
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
   - "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  - "okf/adrs/adr-0046-prepaid-launch-gate.md"
   - "okf/architectures/task-orgs.md"
   - "okf/runbooks/workos-auth-foundation.md"
 depends_on: []
@@ -21,14 +22,19 @@ covers:
   - "services/api/migrations/versions/20261208_one_shared_organization.py"
   - "services/api/migrations/versions/20261212_ledger_compute_charge.py"
   - "services/api/migrations/versions/20261213_organization_billing.py"
+  - "services/api/migrations/versions/20261213_launch_gate_attribution.py"
   - "services/api/migrations/versions/20261208_task_organization.py"
   - "services/api/migrations/versions/20261208_member_access_keys.py"
   - "services/api/migrations/versions/20261208_organization_runs.py"
   - "services/api/src/ge_api/routers/organizations.py"
+  - "services/api/src/ge_api/services/launch_gate.py"
   - "services/api/src/ge_api/services/launch_organization.py"
   - "services/api/src/ge_api/services/organization_access.py"
   - "services/api/src/ge_api/services/organizations.py"
   - "services/api/tests/test_drop_last_launch_organization_migration.py"
+  - "services/api/tests/test_additional_gradings.py"
+  - "services/api/tests/test_launch_gate.py"
+  - "services/api/tests/test_launch_gate_attribution_migration.py"
   - "services/api/tests/test_launch_organization.py"
   - "services/api/tests/test_member_access_keys_migration.py"
   - "services/api/tests/test_organization_access.py"
@@ -149,12 +155,15 @@ can itemize by user name.
   or their `personal` one (`created_by = p_user_id`) when they are in none. The
   `shared` branch came with `20261208_one_shared_organization.py` (STA-598), which
   moved no existing row. `attempt_organization` first copies the
-  saved `organization_id` from the parent `job_submissions` (`subject_kind = 'job'`)
-  or `analyses` (`subject_kind = 'analysis'`) row when `subject_id` is a valid
-  UUID, falling back to `launch_organization(p_user_id)` only when no saved
-  launch organization applies (e.g. `task_qa_session` or a deleted launch), so a
-  post-submission role change never splits a job and its attempts across
-  different organizations.
+  saved `organization_id` from the parent `job_submissions` (`subject_kind = 'job'`),
+  `analyses` (`'analysis'`), `task_qa_sessions` (`'task_qa_session'`) or `trace_groups`
+  (`'trace_group'`) row when `subject_id` is a valid UUID, falling back to
+  `launch_organization(p_user_id)` only when no saved launch organization applies (a
+  row from before it was saved, or a deleted launch), so a post-submission role change
+  never splits a launch and its attempts across different organizations. The last two
+  kinds came with revision `200c049c7344` (STA-950), which adds a nullable
+  `organization_id` (`FOREIGN KEY` `ON DELETE RESTRICT`, not indexed) to both tables;
+  the [launch gate](#prepaid-launch-gate-sta-950) writes it, and nothing backfills it.
 - **Fill-on-insert triggers:** `BEFORE INSERT` triggers on all four tables
   (`trg_run_groups_fill_organization`, `trg_job_submissions_fill_organization`,
   `trg_analyses_fill_organization`, `trg_compute_usage_attempts_fill_organization`)
@@ -345,7 +354,7 @@ for live owner balance reads since `STA-951`:
 | Column | Holds |
 | --- | --- |
 | `plan` | `prepaid` (`organization_billing_plan`); invoice plans come later as their own value |
-| `balance_cents` | Credits less debits on `organization:<id>` in `ledger_entries`; below zero until the launch gate |
+| `balance_cents` | Credits less debits on `organization:<id>` in `ledger_entries`; work already running can take it below zero |
 
 - **Provisioning.** `trg_organizations_billing` adds the row when an organization is inserted,
   whoever inserts it, and revision `4ae6095e95ee` added one for every organization then, with
@@ -403,6 +412,47 @@ own organization enrollment, `stripe_usage_from`. Billable organizations can
 enroll from a future date. The worker sends the ledger cents for launches
 covered by both charge and Stripe enrollment. Enrollment and the delivery log
 stay outside Zero.
+
+## Prepaid launch gate (STA-950)
+
+[ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md): `require_prepaid_launch_balance`
+(`services/launch_gate.py`) reads the payer organization's `charges_from`, plan and balance
+in one statement (`organizations` left-joined to `organization_billing`, no lock), keyed by
+the organization the caller names or else `launch_organization(user_id)`, and returns that
+organization. It refuses new work with `SpendRefused` when all three hold:
+
+- `charges_from` is set and not after now (the organization is enrolled);
+- its plan is `prepaid`;
+- `balance_cents` is 0 or less.
+
+Anything else is allowed: no organization, no billing row, a later `charges_from`, any other
+plan, or 1 cent left. The refusal says the organization has no prepaid credit left and that an
+owner must add some; it names no amount, because a plain member may not read the balance.
+
+| Entry point | Where the gate runs | Answer |
+| --- | --- | --- |
+| `POST /jobs`, `ge ingest` | `submit_task_job` | 402 |
+| Run groups, comparisons, campaign launch and join, reruns | once in `submit_group` / `submit_comparison`, before any child | 402 |
+| Agent retry, grading retry | `retry_agent_job`, `retry_grading_job`, on the retry's organization | 402 |
+| Operator run-group retry | once per (submitter, organization) of the replacements | 402 |
+| Add a judge to a run group | once per organization the gradings are filed under | 402 |
+| Automatic run-group retry the customer pays for | `_create_run_group_attempt_replacement` | `replacement_refused` |
+| Validity gate, first rung | `enqueue_gate_run_idempotent` without a predecessor | 402 |
+| Harbor checks | `enqueue_harbor_checks`, on the pick's owner | 402 |
+| Trial analysis | `enqueue_trial_analysis` | 402 |
+| Plugin runs: Analyze, refinements, triggers, Slack | `launch_plugin_run`, after its replay | `balance_exhausted`, 402 on the routes |
+| Task QA and Benchmark Builder | creating a session, opening one, or a message to an idle or failed one | 402 |
+| Trace upload | finalizing a trace group, on the folder owner | 402 |
+
+Not gated, as work already accepted: an oracle rung chained behind its nop, the quality
+check, Spot and placement replacements, an automatic retry the platform pays for
+(`payer_for(FAILED, failure_reason)` is `Payer.PLATFORM`), a message to a Task QA session
+already queued, starting or running, and the conversion of a trace group already
+finalized. `JobService.submit` in the worker has no production caller and is not gated.
+
+A Task QA session stores the organization the gate returned each time its runtime starts;
+a trace group stores it once, at finalize. The worker passes it to `cloud_run_recorder`.
+Since no organization is enrolled, nothing is refused yet.
 
 ## Members and invitations (step 3, STA-65)
 
