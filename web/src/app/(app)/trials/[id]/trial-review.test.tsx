@@ -1057,6 +1057,28 @@ it("cancels an open trace's read when the list unmounts", async () => {
   await waitFor(() => expect(signals[0]?.aborted).toBe(true));
 });
 
+it("reads an opted-in 204 trajectory preview as a file no longer on disk, never as a failure", async () => {
+  const previews: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (!url.includes("/artifacts/")) return new Response(null, { status: 404 });
+    previews.push(url);
+    return new Response(null, { status: 204 });
+  }));
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Traces trialId={TRIAL} devUserId="dev-contributor" rows={[ROW]} isPending={false} transcript={BASE_TRANSCRIPT} capabilities={CAPS} />
+    </QueryClientProvider>,
+  );
+
+  await user.click(screen.getByRole("button", { name: /trajectory\.json/ }));
+
+  expect(await screen.findByText("This file is no longer on disk.")).toBeInTheDocument();
+  expect(screen.queryByText(/Failed to read/)).not.toBeInTheDocument();
+  expect(previews).toEqual([expect.stringMatching(/\/artifacts\/agent\/trajectory\.json\?empty_if_unavailable=true$/)]);
+});
+
 it("labels a cut row by what the view shows: a log's tail, an output's head, an agent trace whole", () => {
   // read_artifact serves a log's last MAX_ARTIFACT_BYTES and an output's first; agent traces load whole.
   const rows: TrialTrace[] = [

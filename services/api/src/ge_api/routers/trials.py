@@ -1721,6 +1721,12 @@ async def download_trial_artifact(
 @router.get(
     "/{trial_id}/artifacts/{name:path}",
     response_model=TrialArtifactContent,
+    responses={
+        204: {
+            "description": "A trajectory scope this viewer may read has no readable "
+            "preview; sent only when `empty_if_unavailable` is true"
+        }
+    },
     summary="One trace, scrubbed: whole, or its tail with `truncated` set",
 )
 async def get_trial_artifact(
@@ -1732,7 +1738,15 @@ async def get_trial_artifact(
     lane_outputs: LaneOutputs,
     trial_id: UUID,
     name: str,
-) -> TrialArtifactContent:
+    empty_if_unavailable: Annotated[
+        bool,
+        Query(
+            description="For the combined, root or per-step trajectory of a trial "
+            "you may read, answer 204 with no body instead of 404 when no preview "
+            "is readable"
+        ),
+    ] = False,
+) -> TrialArtifactContent | Response:
     """One named trace as scrubbed text, or its tail when it is larger than one read.
 
     `name` is matched against the closed catalog the listing route returns, so
@@ -1755,6 +1769,10 @@ async def get_trial_artifact(
         )
     artifact = await _read_resolved_artifact(resolved, read_artifact, name)
     if artifact is None:
+        from ge_api.services.trial_display import valid_artifact_path
+
+        if empty_if_unavailable and not resolved.purged and valid_artifact_path(name):
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"no artifact {name!r} for trial {trial_id}",

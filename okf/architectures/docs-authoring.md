@@ -201,6 +201,11 @@ page grades that answer again; the trial guide says a regrade that failed at any
 offer Regrade. Since the Harbor 0.28 pin (STA-378) the trial guide names every agent error that
 gets no Retry agent: a time limit, a refusal, an agent version too old for the task, model
 settings the provider rejects, and a judge CLI that failed its check or is out of date.
+Since STA-902 (2026-12-13) the trial guide has a paragraph (`read-a-trial-no-trajectory`) saying a trial with no
+retained trajectory shows No steps recorded, and that `empty_if_unavailable=true` on the artifact preview gives an
+empty 204 instead of a 404 for the combined, root or step trajectory of a trial the caller may read, while other files,
+a purged run, an unreadable trial and server errors answer as before (`prepared-display-reads.md`);
+`test_docs_seed_content.py` checks the option, the step path and those unchanged answers.
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` checks that the Run setup
 guide's harness options table lists each pinned harness's user-facing options. The test loads
 Harbor's LiteLLM dependency during collection, then reads the installed declarations. At 0.28 the

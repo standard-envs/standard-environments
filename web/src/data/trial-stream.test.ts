@@ -579,7 +579,9 @@ describe("trial traces", () => {
 
   function routed(routes: Record<string, unknown>) {
     return vi.fn((url: string) => {
-      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
+      const full = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
+      // A route may name its query; the opted-in preview's flag need not be repeated.
+      const path = full in routes ? full : full.split("?")[0] as string;
       if (!(path in routes)) {
         return Promise.resolve(new Response("null", { status: 404 }));
       }
@@ -1053,7 +1055,7 @@ describe("trial traces", () => {
        re-derives folded steps from the raw transcript, and that must win
        over downloading and parsing the giant sealed document. */
     const fetchMock = vi.fn(async (url: string) => {
-      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
+      const path = (url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url).split("?")[0];
       const payloads: Record<string, unknown> = {
         [`/trials/${TRIAL}`]: { harbor_payload: null },
         [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
@@ -1126,7 +1128,7 @@ describe("trial traces", () => {
   it("reads a projected transcript of any size, never refusing it", async () => {
     const message = "z".repeat(9 * 1024 * 1024);
     const fetchMock = vi.fn(async (url: string) => {
-      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
+      const path = (url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url).split("?")[0];
       if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
       if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
         return Response.json({
@@ -1430,4 +1432,62 @@ it.each(["detail", "artifact", "projection", "refold"])("aborts a pending %s tra
     pending.reject?.(controller.signal.reason);
     await result;
   }
+});
+
+describe("empty trajectory preview opt-in", () => {
+  const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+  const SCOPES = ["agent/trajectory.json", "agent/root-trajectory.json", "steps/security/agent/trajectory.json"];
+  const previewUrl = (name: string) => `${API_BASE}/trials/${TRIAL}/artifacts/${name}?empty_if_unavailable=true`;
+
+  function stub(response: () => Response) {
+    const fetchMock = vi.fn<(url: string) => Promise<Response>>(async () => response());
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it.each(SCOPES)("reads a 204 as no preview, without parsing a body (%s)", async (name) => {
+    const fetchMock = stub(() => new Response(null, { status: 204 }));
+
+    await expect(fetchTrialTrace(TRIAL, name)).resolves.toBeNull();
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([previewUrl(name)]);
+  });
+
+  it.each(SCOPES)("hands a recorded read the same null for a 204 with one request (%s)", async (name) => {
+    const fetchMock = stub(() => new Response(null, { status: 204 }));
+
+    await expect(fetchRecordedTrajectory(TRIAL, undefined, name, { hasEmbeddedTrajectory: false })).resolves.toBeNull();
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([previewUrl(name)]);
+  });
+
+  it("still reads an older server's 404 as no preview", async () => {
+    const fetchMock = stub(() => new Response("null", { status: 404 }));
+
+    await expect(fetchTrialTrace(TRIAL, SCOPES[0] as string)).resolves.toBeNull();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a server error an error", async () => {
+    const fetchMock = stub(() => new Response("down", { status: 503 }));
+
+    await expect(fetchTrialTrace(TRIAL, SCOPES[0] as string)).rejects.toMatchObject({
+      name: "ApiRequestError",
+      status: 503,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the listing and the download without the opt-in", async () => {
+    const fetchMock = stub(() => Response.json([]));
+    await fetchTrialTraces(TRIAL);
+    fetchMock.mockImplementation(async () => new Response("x", { status: 200 }));
+    await fetchTrialTraceDownload(TRIAL, SCOPES[0] as string);
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `${API_BASE}/trials/${TRIAL}/artifacts`,
+      `${API_BASE}/trials/${TRIAL}/artifacts/${SCOPES[0]}/download`,
+    ]);
+  });
 });

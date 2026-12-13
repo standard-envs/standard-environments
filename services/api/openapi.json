@@ -64128,6 +64128,18 @@
               "title": "Name",
               "type": "string"
             }
+          },
+          {
+            "description": "For the combined, root or per-step trajectory of a trial you may read, answer 204 with no body instead of 404 when no preview is readable",
+            "in": "query",
+            "name": "empty_if_unavailable",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "For the combined, root or per-step trajectory of a trial you may read, answer 204 with no body instead of 404 when no preview is readable",
+              "title": "Empty If Unavailable",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -64140,6 +64152,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "204": {
+            "description": "A trajectory scope this viewer may read has no readable preview; sent only when `empty_if_unavailable` is true"
           },
           "422": {
             "content": {
