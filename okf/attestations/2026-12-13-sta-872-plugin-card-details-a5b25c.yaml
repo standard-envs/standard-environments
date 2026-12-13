@@ -61,3 +61,24 @@
   status: unknown
   method: "Dependency-only: Named by the impact check for plugins.tsx, the launchers or run-submission.md. Searched the body for credentials/<id>/models, own-key route, _own_key_route, pick card, agent_pick_cards, storedListings, rosterWithListings, credentialListing, onDemandReads, AgentSelector and PickSelector: no body passage describes the picker's listing reads (campaigns.md's CredentialListingHold and worker-loop.md's CLI listing consumer are other mechanisms); the note was not re-read in full."
   details: "STA-872 changes how the plugin picker reads an own key's list a card already holds; no claim in this note moves."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:39:55.023795Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited 'Plugin picks read their own verdict' route sentence and the 'Stored plugin-pick cards' STA-872 paragraph after the second edit against _own_key_route's fresh_until condition (agents.py), the user_cli_models card trigger (test_every_pick_and_list_a_card_reads_marks_it), storedListings' clientReadSequence exclusion (harness-routing.ts) and useTargetPick's pluginPicks guard (run-setup.tsx); other sections not re-read."
+  details: "STA-872 review round: only a stored list with no fresh_until is kept on a route; only a Zero-served card row's list is a listing on the plugin page; any GET /agents row is read as before; run setup and the benchmark launcher take no stored lists."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:39:57.277852Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Plugin picks read on demand (STA-866)' STA-872 sentences after the second edit against _own_key_route's fresh_until condition and storedListings' clientReadSequence exclusion; the rest of the note not re-read."
+  details: "STA-872 review round: a list with a deadline carries choices only, and every GET /agents row is read as before."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-872-plugin-card-details"
+  at: "2026-12-13T21:39:59.458472Z"
+  kind: reread
+  status: pass
+  method: "Re-read the STA-872 sentence in the launch-gate own-key refusal paragraph after the second edit against useTargetPick's pluginPicks guard, EmptyRun (no storedListings prop) and benchmark-run-launcher.tsx (unchanged from main); the rest of the note not re-read."
+  details: "STA-872 review round: stored lists apply on the plugin page only; run setup and the benchmark launcher take none."

@@ -1373,4 +1373,11 @@ describe("storedListings (STA-872)", () => {
     expect(storedListings(mixed, [pick(choices[0])]).get(KEY)?.items).toEqual(whole.models);
     expect(storedListings([row(whole)], [pick(choices[0], "aider")]).size).toBe(0);
   });
+
+  it("leaves out a key a REST read lists whole, since no listing event re-reads that row", () => {
+    expect(storedListings([{ ...row(whole), clientReadSequence: 7 }], [pick(choices[0])]).size).toBe(0);
+    // A card row and a REST row naming one key: the key is still read.
+    const both = [row(whole), { ...row(whole, "aider"), clientReadSequence: 8 }];
+    expect(storedListings(both, [pick(choices[0]), pick(choices[0], "aider")]).size).toBe(0);
+  });
 });

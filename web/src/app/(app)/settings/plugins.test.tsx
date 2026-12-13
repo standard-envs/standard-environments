@@ -42,6 +42,19 @@ vi.mock("next/navigation", async () => {
   };
 });
 
+/** The stored cards Zero answers for a test that opens on one; unset, the real (off) read answers. */
+const zeroCards = vi.hoisted(() => ({ answer: undefined as unknown }));
+vi.mock("@/lib/zero-reads", async (original) => {
+  const real = await original<typeof import("@/lib/zero-reads")>();
+  return {
+    ...real,
+    useZeroAgentPickCards: (...args: Parameters<typeof real.useZeroAgentPickCards>) => {
+      const read = real.useZeroAgentPickCards(...args);
+      return zeroCards.answer ?? read;
+    },
+  };
+});
+
 import { Plugins } from "./plugins";
 
 afterEach(() => {
@@ -50,6 +63,7 @@ afterEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 beforeEach(() => {
+  zeroCards.answer = undefined;
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue(NO_CHECKER);
@@ -693,29 +707,43 @@ it("opens two roles on a card's whole key list with no listing read", async () =
       { role: "reviewer", clis: ["langgraph"], ...reviewer, gateway: "litellm" },
     ],
   };
-  // The card's route, as `_own_key_choices` stores it: each model under its choice id.
+  // The stored card as Zero serves it: the key's route holds each model under its choice id.
   const [haiku, sonnet] = ANTHROPIC_LISTING.items;
-  const card: AgentRosterEntry = {
-    ...LANGGRAPH_ROSTER,
-    modelRoutes: [
-      {
-        ...LANGGRAPH_ROSTER.modelRoutes![0],
-        catalog: {
-          ...LANGGRAPH_ROSTER.modelRoutes![0].catalog,
-          providerTotal: 2,
-          truncated: false,
-          models: [
-            { ...haiku, providerModelId: haiku.harborModelName },
-            { ...sonnet, providerModelId: sonnet.harborModelName, available: false, availabilityReason: "provider_unavailable" },
-          ],
-        },
+  const stored = (model: AgentCatalogModel, available = true) => ({
+    provider_model_id: model.harborModelName,
+    harbor_model_name: model.harborModelName,
+    display_name: model.displayName,
+    is_free: false,
+    available,
+    ...(available ? {} : { availability_reason: "provider_unavailable" }),
+  });
+  const card = {
+    row: {
+      name: "langgraph", state: "available", credential_provider: null, credential_kinds: [],
+      satisfying_credential_id: null, satisfying_credential_source: null, reason: null,
+      routing: {
+        classification: "unproven", routing_mechanism: "undetermined", accepted_providers: [],
+        model_name_separator: "/", credential_channel: "undetermined", source_sha256: "langgraph-fixture",
+        gateway_blocker: null, gateway_smoke_proven: false, gateway_smoke_model: null,
+        evidence_freshness: "fresh", evidence_error: null,
       },
-    ],
+      model_catalog: { state: "unknown", choices: [] },
+      model_routes: [{
+        provider: "anthropic", credential_id: ANTHROPIC_KEY_ID, credential_label: "anthropic_api_key_main", gateway: "litellm",
+        catalog: {
+          state: "gateway_proven", choices: [haiku.harborModelName, sonnet.harborModelName], freshness: "fresh",
+          provider_total: 2, truncated: false, models: [stored(haiku), stored(sonnet, false)],
+        },
+      }],
+    },
+    shared_models: {},
+    credential_ids: [ANTHROPIC_KEY_ID],
   };
+  zeroCards.answer = [{ userId: "dev-admin", dirtyVersion: null, arrivedAt: Date.now(), cards: [{ userId: "dev-admin", harness: "langgraph", card }] }];
   vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([roled]);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
   const listings = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
-  stubAgentRoster({ items: [card] });
+  const roster = stubAgentRoster({ items: [LANGGRAPH_ROSTER] });
   nav.go("/settings?section=plugins&plugin=alert-triage");
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -735,6 +763,7 @@ it("opens two roles on a card's whole key list with no listing read", async () =
 
   expect(within(saved).queryByRole("alert")).not.toBeInTheDocument();
   expect(listings).not.toHaveBeenCalled();
+  expect(roster.models).not.toHaveBeenCalled();
 });
 
 /** The one lookup that confirms a saved pick past the embedded page stays on: a model the

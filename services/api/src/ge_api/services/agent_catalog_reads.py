@@ -136,6 +136,9 @@ def _own_key_choices(catalog: AgentModelCatalogRead) -> AgentModelCatalogRead:
         "choices": [gateway_selection_id(c) for c in catalog.choices]
     }
     if "models" in catalog.model_fields_set:
+        # Review (a stored id differs from the listing read's bare id), shown invalid:
+        # every page check matches a listed model by this id or its Harbor name, which
+        # this id is built from, so stored and read lists judge a pick alike (STA-872).
         update["models"] = [
             model.model_copy(
                 update={

@@ -793,6 +793,9 @@ export function AgentSelector({
     onCredentialListingsChange?.(readListings);
   }, [readListings, onCredentialListingsChange]);
   // A key the rows list whole is not read: its read in flight stops and its held record goes.
+  // Review (this drops a read another card needs), shown invalid: a key is stored only while
+  // every selected row naming it holds it whole, so no selected card reads it, and one that
+  // stops being stored is read again at once (agent-selector-credential-reads.test.tsx).
   useEffect(() => {
     const held = [...storedIds].filter((id) => inFlightRef.current.has(id) || listingRecords.has(id));
     if (held.length === 0) return;

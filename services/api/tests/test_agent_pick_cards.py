@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
@@ -256,22 +258,31 @@ async def test_a_card_keeps_the_picked_keys_whole_list_under_its_choice_ids(
 
 
 @pytest.mark.parametrize(
-    ("provider", "count", "freshness"),
+    ("provider", "count", "freshness", "deadline"),
     [
-        (CredentialProvider.OPENROUTER, 201, CatalogFreshness.FRESH),
-        (CredentialProvider.ANTHROPIC, 3, CatalogFreshness.STALE),
+        (CredentialProvider.OPENROUTER, 201, CatalogFreshness.FRESH, None),
+        (CredentialProvider.ANTHROPIC, 3, CatalogFreshness.STALE, None),
+        (
+            CredentialProvider.ANTHROPIC,
+            3,
+            CatalogFreshness.FRESH,
+            NOW + timedelta(hours=1),
+        ),
     ],
 )
 async def test_a_page_or_a_stale_list_keeps_its_route_choices_only(
-    monkeypatch, provider: CredentialProvider, count: int, freshness: CatalogFreshness
+    monkeypatch,
+    provider: CredentialProvider,
+    count: int,
+    freshness: CatalogFreshness,
+    deadline: datetime | None,
 ) -> None:
-    """A searchable list past its page, or one not fresh, is not the whole list: the
-    page still reads the key's listing, so the card stores none of it."""
+    """A searchable list past its page, one not fresh, or a live one that ages is not
+    a whole list a card keeps: the page still reads the key's listing."""
     picked = _credential(provider, CredentialKind.API_KEY, 1)
     _roster(monkeypatch, [picked])
-    listed = AsyncMock(
-        return_value=[(picked, _own_list(picked, count, freshness=freshness))]
-    )
+    own = replace(_own_list(picked, count, freshness=freshness), fresh_until=deadline)
+    listed = AsyncMock(return_value=[(picked, own)])
     monkeypatch.setattr(agents_service, "own_key_catalogs", listed)
     version = uuid4()
     session = _rebuild_session(

@@ -341,7 +341,9 @@ def _own_key_route(
         listed = _live_catalog(
             catalog, fresh, state=ModelCatalogState.GATEWAY_PROVEN, include_models=False
         )
-        if models and fresh and not listed.truncated:
+        # A live list's deadline would pass on a card nothing rebuilds; a stored one has
+        # none and changes only when re-listed, which rebuilds the card (STA-872).
+        if models and fresh and catalog.fresh_until is None and not listed.truncated:
             listed = listed.model_copy(
                 update={"models": [_catalog_model(model) for model in fresh]}
             )

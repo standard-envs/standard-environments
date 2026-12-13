@@ -73,6 +73,7 @@ const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
 const NO_LONGER_OFFERED_REFUSAL = "no longer offered";
 const NO_CONFIRMED_DELISTED: ReadonlySet<string> = new Set();
 const NO_CHOSEN_TARGETS: readonly RunTargetSelection[] = [];
+const NO_STORED: ReadonlyMap<string, CredentialModelListing> = new Map();
 
 /** Composite key for a confirmed-delisted target (ticket 169, Codex thread
  *  PRRT_kwDOT8sw5c6fmk6r) -- scoped per harness so ids never collide. */
@@ -298,7 +299,7 @@ export interface PickerView {
   readonly rows: ReadonlyMap<string, AgentRosterEntry>;
   readonly rowErrors: ReadonlyMap<string, Error>;
   readonly unreadable: readonly UnreadableAgent[];
-  /** The listings the rows carry whole (`storedListings`), which the picker never reads. */
+  /** A plugin card's whole own-key lists (`storedListings`), which the picker never reads. */
   readonly storedListings?: ReadonlyMap<string, CredentialModelListing>;
 }
 
@@ -605,10 +606,10 @@ export function useTargetPick(
 ) {
   const agents = usePickerRoster(devUserId, chosenTargets ?? NO_CHOSEN_TARGETS, pluginPicks);
   const catalog = useAgentCatalog(devUserId, !pluginPicks);
-  // A row listing a key whole is that key's listing from the first render (STA-872).
+  // A plugin card listing a key whole is that key's listing from the first render (STA-872).
   const stored = useMemo(
-    () => storedListings([...agents.rows.values()], chosenTargets ?? NO_CHOSEN_TARGETS),
-    [agents.rows, chosenTargets],
+    () => (pluginPicks ? storedListings([...agents.rows.values()], chosenTargets ?? NO_CHOSEN_TARGETS) : NO_STORED),
+    [agents.rows, chosenTargets, pluginPicks],
   );
   const listings = useMemo(
     () => (stored.size ? new Map([...credentialListings, ...stored]) : credentialListings),
@@ -1367,7 +1368,6 @@ export function EmptyRun({
               rows={picker.rows}
               rowErrors={picker.rowErrors}
               unreadable={picker.unreadable}
-              storedListings={picker.storedListings}
               targets={target ? [target] : []}
               onTargetsChange={(next) => onTargetChange(next[0] ?? null)}
               isLoading={agentsLoading}
