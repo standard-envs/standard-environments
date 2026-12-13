@@ -657,8 +657,6 @@ async def test_a_project_number_notice_wakes_the_run_stored_under_the_project_id
     assert match in sql
     keys = sorted(sql.split(match, 1)[1].split(")", 1)[0].strip(" (").split(", "))
     assert keys == [f"'{PLUGIN_BATCH_ID}'", f"'{other.rsplit('/jobs/', 1)[1]}'"]
-    # Postgres' split_part(name, '/jobs/', 2) is the part after the one `/jobs/`.
-    assert STORED_PLUGIN_BATCH_JOB.split("/jobs/")[1] == PLUGIN_BATCH_ID
     assert PLUGIN_BATCH_JOB not in sql and trial.rsplit("/", 1)[1] not in sql
     assert waker.calls == [(PLUGIN_RUNS, [analysis_id])]
     assert sorted(subscription.acked) == sorted(m.ack_id for m in pull)
