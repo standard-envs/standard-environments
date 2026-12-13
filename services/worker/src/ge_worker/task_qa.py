@@ -50,6 +50,7 @@ from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
     conversation_feature,
+    record_cloud_run_start,
     task_qa_attempt_key,
 )
 from ge_worker.plugin_runs import (
@@ -328,6 +329,12 @@ class TaskQaActivities:
             # No event reaches a row past `running`: `finish` waits out the stop.
             return Seen(state=ExecutionState.CANCELLED, message=view.message)
         live = not stop and view is not None and view.state is ExecutionState.RUNNING
+        if live and view is not None and view.start_time is not None:
+            await record_cloud_run_start(
+                self.deps.sessions,
+                task_qa_attempt_key(session_id, generation),
+                view.start_time,
+            )
         return Seen(
             state=view.state if view else ExecutionState.FAILED,
             message=view.message if view else "Conversation runtime is gone",

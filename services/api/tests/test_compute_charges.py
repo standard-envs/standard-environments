@@ -12,7 +12,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
-from ge_api.db.tables import ComputeCharge, ComputeChargeTotal
+from ge_api.db.tables import ComputeCharge, ComputeChargeTotal, ComputeUsageActive
 from ge_api.routers import charges as routes
 from ge_api.services import compute_charges as charges
 from ge_api.services.compute_usage import (
@@ -24,6 +24,7 @@ from ge_api.services.compute_usage import (
     _view,
 )
 from ge_core.metering.payer import AttemptOutcome, Payer
+from ge_core.metering.usage import BILL_DAY, month_of
 from ge_core.ports.identity import OrganizationKind, OrganizationRole, Principal, Role
 
 #: 2026-12-08 10:00 in Los Angeles, the bill's day.
@@ -309,6 +310,9 @@ async def test_only_an_owner_reads_an_organizations_charges(
         lambda session: routes.read_charge_runs(
             "2026-12", session, ANN, organization_id=lab
         ),
+        lambda session: routes.read_in_flight_charges(
+            session, ANN, organization_id=lab
+        ),
     ):
         session = _organization(kind, role)
         with pytest.raises(HTTPException) as refused:
@@ -322,11 +326,14 @@ async def test_an_owner_reads_every_persons_total() -> None:
     """Each field sent, so one that tells what a run cost us fails here."""
     session = _organization(OrganizationKind.SHARED, OrganizationRole.OWNER)
     row = _total(7, 2, 1, user_id="bob")
-    session.scalars.return_value = [ComputeChargeTotal(**row)]
+    session.scalars.side_effect = [[ComputeChargeTotal(**row)], []]
     read = await routes.read_organization_charges(UUID(LAB), session, ANN)
-    assert read.model_dump() == {"totals": [row]}
-    [statement] = session.scalars.await_args.args
-    assert LAB in statement.compile().params.values()
+    assert read.model_dump() == {"totals": [{**row, "in_flight_cents": 0}]}
+    [totals_stmt, active_stmt] = [
+        call.args[0] for call in session.scalars.await_args_list
+    ]
+    assert LAB in totals_stmt.compile().params.values()
+    assert LAB in active_stmt.compile().params.values()
 
 
 async def test_an_account_reads_its_own_charges() -> None:
@@ -335,19 +342,182 @@ async def test_an_account_reads_its_own_charges() -> None:
     total, run = _total(7, 2, 1), _run("run", 7, "charged")
     session.scalars.side_effect = [
         [ComputeChargeTotal(**total)],
+        [],
         [ComputeCharge(**run)],
+        [],
     ]
     session.scalar.return_value = 51
     own = await routes.read_charges(session, ANN)
-    assert own.model_dump() == {"totals": [total]}
+    assert own.model_dump() == {"totals": [{**total, "in_flight_cents": 0}]}
     page = await routes.read_charge_runs("2026-12", session, ANN, user_id="bob", page=2)
-    assert page.model_dump() == {"runs": [run], "page": 2, "page_size": 50, "total": 51}
-    [totals, runs] = [
+    assert page.model_dump() == {
+        "runs": [{**run, "in_flight_cents": 0}],
+        "page": 2,
+        "page_size": 50,
+        "total": 51,
+    }
+    [totals, active, runs, runs_active] = [
         set(call.args[0].compile().params.values())
         for call in session.scalars.await_args_list
     ]
     assert "ann" in totals
+    assert "ann" in active
     assert {"ann", "bob"} <= runs
+    assert "ann" in runs_active
+
+
+def _active(
+    subject: str = "run-1",
+    *,
+    user: str | None = "ann",
+    organization: str | None = LAB,
+    feature: str = "harbor_run",
+    lane: str = "gcpbatch",
+    started: datetime = LAUNCHED,
+    running: datetime | None = LAUNCHED,
+    charge_rate: Decimal | None = Decimal(1000),
+    cost_rate: Decimal | None = Decimal(800),
+    attempt_int: int = 1,
+) -> ComputeUsageActive:
+    """One active attempt matching `compute_usage_active` schema constraints."""
+    return ComputeUsageActive(
+        attempt_id=UUID(int=attempt_int),
+        organization_id=organization,
+        user_id=user,
+        feature=feature,
+        lane=lane,
+        subject_kind="job",
+        subject_id=subject,
+        started_at=started,
+        running_at=running,
+        charge_micros_per_second=charge_rate,
+        cost_micros_per_second=cost_rate,
+    )
+
+
+def test_compute_in_flight_handles_edges_and_grouping() -> None:
+    """Pure in-flight aggregation filters edge rows and sums multi-attempt runs."""
+    now = LAUNCHED + timedelta(seconds=100)
+    rows = [
+        _active("run-1", attempt_int=1, running=LAUNCHED, charge_rate=Decimal(1000)),
+        _active(
+            "run-1",
+            attempt_int=2,
+            running=LAUNCHED + timedelta(seconds=90),
+            charge_rate=Decimal(1000),
+        ),
+        _active("queued", attempt_int=3, running=None, charge_rate=Decimal(1000)),
+        _active("platform-user", attempt_int=4, user=None, running=LAUNCHED),
+        _active(
+            "old", attempt_int=5, started=LAUNCHED - timedelta(days=2), running=LAUNCHED
+        ),
+        _active(
+            "other-month",
+            attempt_int=6,
+            started=LAUNCHED + timedelta(days=35),
+            running=LAUNCHED + timedelta(days=35),
+        ),
+        _active(
+            "platform-org",
+            attempt_int=7,
+            organization=None,
+            feature="task_qa",
+            lane="cloudrun",
+            running=LAUNCHED,
+            charge_rate=Decimal(200),
+        ),
+    ]
+    summary = charges.compute_in_flight(
+        rows, now=now, month="2026-12", include_people=True
+    )
+    # run-1: 100s->10c + 10s (60s min)->6c = 16c; queued: 0c; cloudrun 100s->2c
+    assert summary.total_in_flight_cents == 18
+    assert summary.by_feature_cents == {"harbor_run": 16, "task_qa": 2}
+    assert summary.by_person_cents == {"ann": 18}
+    assert summary.by_run == {
+        ("2026-12", LAB, "ann", "harbor_run", "job", "run-1"): 16,
+        ("2026-12", LAB, "ann", "harbor_run", "job", "queued"): 0,
+        ("2026-12", "platform", "ann", "task_qa", "job", "platform-org"): 2,
+    }
+    viewer_only = charges.compute_in_flight(
+        rows, now=now, month="2026-12", include_people=False
+    )
+    assert viewer_only.by_person_cents == {}
+
+
+async def test_in_flight_endpoint_exposes_only_integer_cents() -> None:
+    """`GET /charges/in-flight` leaks zero cost, rate, markup, timestamp, or shape."""
+    session = _organization(OrganizationKind.SHARED, OrganizationRole.OWNER)
+    started = datetime.now(UTC) - timedelta(seconds=100)
+    active = _active(
+        "run-live",
+        user="bob",
+        started=started,
+        running=started,
+        charge_rate=Decimal(1000),
+        cost_rate=Decimal(800),
+    )
+    session.scalars.return_value = [active]
+    resp = await routes.read_in_flight_charges(
+        session,
+        ANN,
+        organization_id=UUID(LAB),
+        month=month_of(started.astimezone(BILL_DAY)),
+    )
+    payload = resp.model_dump()
+    assert set(payload.keys()) == {
+        "as_of",
+        "total_in_flight_cents",
+        "by_feature_cents",
+        "by_person_cents",
+        "by_run",
+    }
+    assert payload["total_in_flight_cents"] >= 10
+    assert payload["by_person_cents"]["bob"] == payload["total_in_flight_cents"]
+    [item] = payload["by_run"]
+    assert set(item.keys()) == {
+        "month",
+        "organization_id",
+        "user_id",
+        "feature",
+        "subject_kind",
+        "subject_id",
+        "in_flight_cents",
+    }
+    forbidden = {
+        "cost_micros_per_second",
+        "charge_micros_per_second",
+        "markup",
+        "running_at",
+        "machine_type",
+        "region",
+    }
+    assert forbidden.isdisjoint(payload.keys())
+    assert forbidden.isdisjoint(item.keys())
+
+
+async def test_rest_charges_include_in_flight_even_when_projection_lags() -> None:
+    """REST `/charges` and `/charges/runs` attach live in-flight cents even if persisted
+    totals/runs still show running=0 or non-running state before `sync_charges` runs."""
+    started = datetime.now(UTC) - timedelta(seconds=100)
+    month = month_of(started.astimezone(BILL_DAY))
+    active = _active(
+        "run-live", started=started, running=started, charge_rate=Decimal(1000)
+    )
+    session = AsyncMock()
+    lagging_total = _total(7, 1, 0, month=month)
+    session.scalars.side_effect = [[ComputeChargeTotal(**lagging_total)], [active]]
+    resp = await routes.read_charges(session, ANN)
+    assert resp.totals[0].in_flight_cents >= 10
+    assert session.scalars.await_count == 2
+
+    session2 = AsyncMock()
+    running_row = _run("run-live", 4, "running", month=month)
+    session2.scalar.return_value = 1
+    session2.scalars.side_effect = [[ComputeCharge(**running_row)], [active]]
+    page = await routes.read_charge_runs(month, session2, ANN, page=1)
+    assert page.runs[0].charge_cents == 4
+    assert page.runs[0].in_flight_cents >= 10
 
 
 async def test_a_page_past_the_last_run_is_empty() -> None:

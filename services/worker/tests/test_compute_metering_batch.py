@@ -29,6 +29,9 @@ from ge_worker.metering import (
     JobUsageMeter,
     close_cloud_run,
     cloud_run_recorder,
+    record_cloud_run_start,
+    record_missing_starts,
+    record_start,
 )
 
 NOW = datetime(2026, 9, 14, 12, tzinfo=UTC)
@@ -372,3 +375,261 @@ async def test_launched_execution_asks_on_when_one_lane_refuses(caplog):
 
     assert found == name
     assert "a1" in caplog.text
+
+
+async def test_record_start_inserts_idempotently_and_returns_false_when_unknown():
+    """`record_start` joins active unstarted attempts and inserts once."""
+    from uuid import UUID
+
+    session = AsyncMock()
+    session.execute.return_value = MagicMock(all=MagicMock(return_value=[]))
+    assert await record_start(session, "missing-key", NOW) is False
+    assert session.execute.await_count == 1
+    select_sql = str(session.execute.await_args.args[0].compile())
+    assert "JOIN compute_usage_active" in select_sql
+    assert "compute_usage_active.running_at IS NULL" in select_sql
+
+    aid = UUID(int=42)
+    session.execute.reset_mock()
+    session.execute.side_effect = [
+        MagicMock(all=MagicMock(return_value=[(aid, "known-key")])),
+        MagicMock(),
+    ]
+    assert await record_start(session, "known-key", NOW) is True
+    stmt = session.execute.await_args_list[1].args[0]
+    sql = str(stmt.compile())
+    assert "INSERT INTO compute_usage_starts" in sql
+    assert "ON CONFLICT" in sql
+
+
+async def test_record_missing_starts_batches_only_unrecorded_attempts():
+    """`record_missing_starts` skips empty/started sets and bulk-inserts gaps."""
+    from uuid import UUID
+
+    session = AsyncMock()
+    assert await record_missing_starts(session, {}) == 0
+    session.execute.assert_not_awaited()
+
+    session.execute.return_value = MagicMock(all=MagicMock(return_value=[]))
+    assert await record_missing_starts(session, {"k1": NOW, "k2": NOW}) == 0
+    assert session.execute.await_count == 1
+
+    a1, a2 = UUID(int=1), UUID(int=2)
+    t1, t2 = NOW, NOW + timedelta(seconds=30)
+    session.execute.reset_mock()
+    session.execute.side_effect = [
+        MagicMock(all=MagicMock(return_value=[(a1, "k1"), (a2, "k2")])),
+        MagicMock(),
+    ]
+    healed = await record_missing_starts(session, {"k1": t1, "k2": t2, "closed": t1})
+    assert healed == 2
+    assert session.execute.await_count == 2
+    insert_stmt = session.execute.await_args_list[1].args[0]
+    assert "INSERT INTO compute_usage_starts" in str(insert_stmt.compile())
+    assert "ON CONFLICT" in str(insert_stmt.compile())
+
+
+async def test_mark_cloud_run_looks_heals_missing_starts_across_all_three_tables():
+    """`mark_cloud_run_looks` heals missing starts for Cloud Run, BatchPluginJobs,
+    Task QA, and trace conversions without waking running rows."""
+    from types import SimpleNamespace
+
+    from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
+    from ge_worker.service import JobService
+
+    a_cr, a_batch, qa_id, tg_id = uuid4(), uuid4(), uuid4(), uuid4()
+    cr_exec = "projects/p/locations/us-east1/jobs/ge-plugin-run/executions/e1"
+    batch_exec = "projects/p/locations/us-east1/jobs/ge-plugin-batch-abc123"
+    qa_exec = "projects/p/locations/us-east1/jobs/ge-task-qa/executions/e2"
+    tg_exec = "projects/p/locations/us-east1/jobs/ge-trace/executions/e3"
+    queued_exec = "projects/p/locations/us-east1/jobs/ge-trace/executions/e4"
+    ended_id = uuid4()
+    ended_exec = "projects/p/locations/us-east1/jobs/ge-trace/executions/e5"
+
+    @asynccontextmanager
+    async def nested():
+        """Async savepoint context manager."""
+        yield
+
+    session = AsyncMock()
+    session.begin_nested = MagicMock(side_effect=nested)
+    session.execute.side_effect = [
+        MagicMock(
+            all=MagicMock(
+                return_value=[(a_cr, cr_exec, None), (a_batch, batch_exec, None)]
+            )
+        ),
+        MagicMock(all=MagicMock(return_value=[(qa_id, qa_exec, None, 3)])),
+        MagicMock(
+            all=MagicMock(
+                return_value=[
+                    (tg_id, tg_exec, None),
+                    (uuid4(), queued_exec, None),
+                    (ended_id, ended_exec, None),
+                ]
+            )
+        ),
+        MagicMock(),  # UPDATE trace_groups SET look_at = now()
+    ]
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield mocked worker session."""
+        yield session
+
+    t_cr = NOW
+    t_batch = NOW + timedelta(seconds=10)
+    t_qa = NOW + timedelta(seconds=20)
+    t_tg = NOW + timedelta(seconds=30)
+    jobs = AsyncMock()
+    jobs.executions.return_value = {
+        cr_exec: ExecutionView(cr_exec, ExecutionState.RUNNING, start_time=t_cr),
+        batch_exec: ExecutionView(
+            batch_exec, ExecutionState.RUNNING, start_time=t_batch
+        ),
+        qa_exec: ExecutionView(qa_exec, ExecutionState.RUNNING, start_time=t_qa),
+        tg_exec: ExecutionView(tg_exec, ExecutionState.RUNNING, start_time=t_tg),
+        queued_exec: ExecutionView(
+            queued_exec, ExecutionState.RUNNING, start_time=None
+        ),
+        ended_exec: ExecutionView(
+            ended_exec, ExecutionState.SUCCEEDED, start_time=t_tg
+        ),
+    }
+
+    svc = object.__new__(JobService)
+    svc._sessionmaker = sessions  # type: ignore[assignment]
+    svc.cloud_run_jobs = jobs
+    svc._settings = SimpleNamespace(deployment="dev", run_events_subscription="")
+    svc._services = SimpleNamespace(settings=svc._settings)
+
+    with patch(
+        "ge_worker.service.record_missing_starts", new=AsyncMock(return_value=4)
+    ) as heal:
+        due = await svc.mark_cloud_run_looks()
+    assert due == [ended_id]
+    assert heal.await_args is not None
+    assert heal.await_args.args[1] == {
+        f"plugin_run:{a_cr}": t_cr,
+        "ge-plugin-batch-abc123": t_batch,
+        f"task_qa:{qa_id}:3": t_qa,
+        f"trace_conversion:{tg_id}": t_tg,
+    }
+
+    # Fail-open: a DB error in record_missing_starts still marks ended look_at rows.
+    session.execute.side_effect = [
+        MagicMock(all=MagicMock(return_value=[(a_cr, cr_exec, None)])),
+        MagicMock(all=MagicMock(return_value=[])),
+        MagicMock(all=MagicMock(return_value=[(ended_id, ended_exec, None)])),
+        MagicMock(),
+    ]
+    with patch(
+        "ge_worker.service.record_missing_starts",
+        new=AsyncMock(side_effect=ConnectionError("db down")),
+    ):
+        assert await svc.mark_cloud_run_looks() == [ended_id]
+
+
+async def test_mark_batch_looks_heals_missing_starts_even_when_batch_look_is_none():
+    """`mark_batch_looks` heals missing starts for steady-state RUNNING Batch trials
+    even when `batch_look` returns None and skips terminal or queued jobs."""
+    from types import SimpleNamespace
+
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+    from ge_core.gcp_batch.client import BatchEvent, BatchJobView
+    from ge_worker.service import JobService
+
+    run_job = uuid4()
+    run_name = f"projects/p/locations/us-east1/jobs/ge-{run_job}-agent"
+    queued_name = f"projects/p/locations/us-east1/jobs/ge-{uuid4()}-agent"
+    done_name = f"projects/p/locations/us-east1/jobs/ge-{uuid4()}-agent"
+    t_run = NOW + timedelta(seconds=15)
+
+    runner = MagicMock(spec=GcpBatchRunner)
+    runner.batch_look = MagicMock(return_value=None)
+    runner.batch_views = AsyncMock(
+        return_value={
+            run_name: BatchJobView(
+                name=run_name,
+                uid="u1",
+                state="RUNNING",
+                create_time=NOW,
+                events=(
+                    BatchEvent(
+                        type="STATUS_CHANGED",
+                        description="Job state is set from SCHEDULED to RUNNING",
+                        time=t_run,
+                    ),
+                ),
+            ),
+            queued_name: BatchJobView(
+                name=queued_name, uid="u2", state="QUEUED", create_time=NOW, events=()
+            ),
+            done_name: BatchJobView(
+                name=done_name,
+                uid="u3",
+                state="SUCCEEDED",
+                create_time=NOW,
+                events=(
+                    BatchEvent(
+                        type="STATUS_CHANGED",
+                        description="Job state is set from SCHEDULED to RUNNING",
+                        time=t_run,
+                    ),
+                ),
+            ),
+        }
+    )
+
+    @asynccontextmanager
+    async def nested():
+        """Async savepoint context manager."""
+        yield
+
+    session = AsyncMock()
+    session.begin_nested = MagicMock(side_effect=nested)
+    session.execute.return_value = MagicMock(
+        all=MagicMock(return_value=[(run_job, "{}", None)])
+    )
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield mocked worker session."""
+        yield session
+
+    svc = object.__new__(JobService)
+    svc._sessionmaker = sessions  # type: ignore[assignment]
+    svc._settings = SimpleNamespace(
+        deployment="dev",
+        reconcile_interval_seconds=300,
+        batch_events_subscription="",
+    )
+    svc._services = SimpleNamespace(
+        settings=svc._settings, runners={"gcpbatch": runner}
+    )
+
+    with patch(
+        "ge_worker.service.record_missing_starts", new=AsyncMock(return_value=1)
+    ) as heal:
+        due = await svc.mark_batch_looks()
+    assert due == []
+    assert heal.await_args is not None
+    assert heal.await_args.args[1] == {f"ge-{run_job}-agent": t_run}
+    session.commit.assert_awaited_once()
+
+
+async def test_job_usage_meter_and_cloud_run_start_fail_open_on_db_error(caplog):
+    """Start hooks never fail a launch or poll when the database is unavailable."""
+
+    @asynccontextmanager
+    async def broken_sessions():
+        """Simulate a database outage."""
+        raise ConnectionError("db down")
+        yield  # pragma: no cover
+
+    meter = JobUsageMeter(broken_sessions)  # type: ignore[arg-type]
+    with caplog.at_level(logging.WARNING, logger="ge_worker.metering"):
+        await meter.started("ge-job-agent", NOW)
+        await record_cloud_run_start(broken_sessions, "plugin_run:a1", NOW)  # type: ignore[arg-type]
+    assert "ge-job-agent" in caplog.text
+    assert "plugin_run:a1" in caplog.text

@@ -960,7 +960,11 @@ async def test_group_cancel_at_grader_handoff_keeps_the_agents_output(
         monkeypatch.setattr(h.handles, "save", cancel_on_create_intent)
     elif cancel_at == "meter":
         h.runner.use_launch_meter(
-            SimpleNamespace(launched=cancel_during_meter_write, ended=AsyncMock())
+            SimpleNamespace(
+                launched=cancel_during_meter_write,
+                started=AsyncMock(),
+                ended=AsyncMock(),
+            )
         )
     else:
         observer.group_cancelled = True

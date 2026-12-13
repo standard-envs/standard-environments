@@ -1115,6 +1115,8 @@ class GcpBatchRunner:
             handle.job_id, PROVIDER, handle.model_dump_json(indent=2)
         )
         if self._meter is not None:
+            for attempt_key, running_at in _phase_starts(handle):
+                await self._meter.started(attempt_key, running_at)
             for ending in _phase_endings(prior, handle, self._clock()):
                 await self._meter.ended(ending)
 
@@ -5089,6 +5091,21 @@ def _launch_record(
         gpu_count=gpu.gpus if gpu else 0,
         external_ip=request.external_ip,
     )
+
+
+def _phase_starts(current: GcpBatchHandle) -> list[tuple[str, datetime]]:
+    """Active running phases on *current*; idempotent repeats recover failed writes."""
+    starts: list[tuple[str, datetime]] = []
+    for record in (current.agent, current.grader):
+        if (
+            record is not None
+            and record.job_name
+            and record.running_at is not None
+            and record.ended_at is None
+            and record.state not in TERMINAL_STATES
+        ):
+            starts.append((record.job_name.rsplit("/", 1)[-1], record.running_at))
+    return starts
 
 
 def _phase_endings(

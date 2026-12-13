@@ -22,10 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import (
     ComputeMonthClose,
     ComputePrice,
+    ComputeUsageActive,
     ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageClose,
     ComputeUsageMeasurement,
+    ComputeUsageStart,
     JobSubmission,
     LedgerEntry,
     Organization,
@@ -359,6 +361,43 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
     )
 
 
+async def record_missing_starts(
+    session: AsyncSession, starts: Mapping[str, datetime]
+) -> int:
+    """Bulk-record *running_at* for open attempts in `compute_usage_active` whose
+    `running_at` is still NULL, skipping already-started and closed attempts."""
+    if not starts:
+        return 0
+    rows = (
+        await session.execute(
+            sa.select(ComputeUsageAttempt.attempt_id, ComputeUsageAttempt.attempt_key)
+            .join(
+                ComputeUsageActive,
+                ComputeUsageActive.attempt_id == ComputeUsageAttempt.attempt_id,
+            )
+            .where(
+                ComputeUsageAttempt.attempt_key.in_(starts.keys()),
+                ComputeUsageActive.running_at.is_(None),
+            )
+        )
+    ).all()
+    if not rows:
+        return 0
+    await session.execute(
+        pg_insert(ComputeUsageStart)
+        .values([{"attempt_id": aid, "running_at": starts[key]} for aid, key in rows])
+        .on_conflict_do_nothing(index_elements=["attempt_id"])
+    )
+    return len(rows)
+
+
+async def record_start(
+    session: AsyncSession, attempt_key: str, running_at: datetime
+) -> bool:
+    """Record *running_at* once for *attempt_key*; False if closed, unknown, or set."""
+    return bool(await record_missing_starts(session, {attempt_key: running_at}))
+
+
 async def record_close(
     session: AsyncSession,
     attempt_key: str,
@@ -592,6 +631,13 @@ class JobUsageMeter:
                 "usage record failed for %s", record.attempt_key, exc_info=True
             )
 
+    async def started(self, attempt_key: str, running_at: datetime) -> None:
+        """Record when *attempt_key* entered RUNNING; a failure is logged."""
+        try:
+            await self._started(attempt_key, running_at)
+        except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
+            logger.warning("usage start failed for %s", attempt_key, exc_info=True)
+
     async def ended(self, ending: PhaseEnding) -> None:
         """Close a phase that succeeded, or an attempt the runner replaced; a failure
         is logged and the terminal sweep closes it."""
@@ -635,6 +681,12 @@ class JobUsageMeter:
                 ),
             )
             await session.commit()
+
+    async def _started(self, attempt_key: str, running_at: datetime) -> None:
+        """Persist *running_at* for *attempt_key*."""
+        async with self._sessionmaker() as session:
+            if await record_start(session, attempt_key, running_at):
+                await session.commit()
 
     async def _ended(self, ending: PhaseEnding) -> None:
         """Close *ending*'s attempt."""
@@ -896,6 +948,21 @@ _EXECUTION_OUTCOMES = {
 }
 
 
+async def record_cloud_run_start(
+    sessions: async_sessionmaker[AsyncSession],
+    attempt_key: str,
+    running_at: datetime,
+) -> None:
+    """Record *running_at* for a Cloud Run or Batch plugin execution; errors are
+    logged so a books error never holds back a launch or poll."""
+    try:
+        async with sessions() as session:
+            if await record_start(session, attempt_key, running_at):
+                await session.commit()
+    except Exception:  # noqa: BLE001 -- the usage books never fail a run
+        logger.warning("usage start failed for %s", attempt_key, exc_info=True)
+
+
 async def close_cloud_run(
     sessions: async_sessionmaker[AsyncSession],
     jobs: _Executions,
@@ -1002,5 +1069,8 @@ __all__ = [
     "insert_estimate_amounts",
     "load_closed_months",
     "record_close",
+    "record_cloud_run_start",
     "record_launch",
+    "record_missing_starts",
+    "record_start",
 ]

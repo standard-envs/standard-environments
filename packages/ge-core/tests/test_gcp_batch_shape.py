@@ -1864,6 +1864,9 @@ class _Endings:
     async def launched(self, _record) -> None:
         """Launches are not what these tests read."""
 
+    async def started(self, _attempt_key, _running_at) -> None:
+        """Starts are not what these tests read."""
+
     async def ended(self, ending) -> None:
         """Keep *ending*."""
         self.endings.append(ending)
