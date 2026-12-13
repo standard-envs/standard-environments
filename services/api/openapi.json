@@ -50628,7 +50628,7 @@
         ]
       },
       "post": {
-        "description": "Bound body ingress separately, then admit archive work without waiting.",
+        "description": "Parse the caller's source archive as it arrives, then store it.",
         "operationId": "upload",
         "requestBody": {
           "content": {
