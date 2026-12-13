@@ -4,7 +4,7 @@
   kind: reread
   status: pass
   method: "Read lines 615-720 and 1465-1525 against round_completion._stored_round_gap, _live_round_gap, _round_gap and stored_dataset_rounds.stored_dataset_leaderboard; the rest of the note was not re-read."
-  details: "Public dataset Standard completion and Library campaign conversion read the settled stored board in one snapshot with require_settled_public=True (_has_hidden_pinned_member, _dataset_queued, and _has_board_mark checked in the same SQL snapshot), falling back to live logged round_gap when unsettled, marked, queued, or hidden."
+  details: "Public dataset Standard completion and Library campaign conversion read the settled stored board in one snapshot with require_all_public_members=True and _dataset_queued guard, falling back to live logged round_gap when unsettled or hidden."
 - note: "okf/architectures/campaigns.md"
   by: "antigravity/sta-862-stored-dataset-completion"
   at: "2026-12-12T23:32:11.717472Z"
@@ -18,10 +18,37 @@
   kind: reread
   status: pass
   method: "Read lines 735-765 and 1148-1182 against stored_dataset_rounds.py and round_completion.py; the rest of the note was not re-read."
-  details: "Updated Stored dataset rounds section to note settled single-snapshot completion reads via stored_dataset_leaderboard(require_settled_public=True) checking hidden members, _dataset_queued, and _has_board_mark in one snapshot, with dataset_leaderboard as the logged live fallback."
+  details: "Updated Stored dataset rounds section to note settled single-snapshot completion reads via stored_dataset_leaderboard(require_all_public_members=True) with dataset_leaderboard as the logged live fallback."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "antigravity/sta-862-stored-dataset-completion"
   at: "2026-12-12T23:32:16.345770Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched for round_completion, _round_gap, stored_dataset_leaderboard, stored_dataset_rounds, require_settled_public, dataset_leaderboard and read lines 1980-2015 (private_round_gap and model_group_round_gap only, unaffected by public dataset _round_gap changes); the rest of the note was not re-read."
+  method: "Dependency-only: searched for round_completion, _round_gap, stored_dataset_leaderboard, stored_dataset_rounds, require_all_public_members, dataset_leaderboard and read lines 1980-2015 (private_round_gap and model_group_round_gap only, unaffected by public dataset _round_gap changes); the rest of the note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-862-stored-dataset-completion"
+  at: "2026-12-13T00:23:26.216236Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 1495-1525 against df0220baa round_completion._stored_round_gap and stored_dataset_rounds._stored_snapshot_query/stored_dataset_leaderboard; the rest of the note was not re-read."
+  details: "Updated for require_settled_public=True checking _has_hidden_pinned_member, _dataset_queued, and _has_board_mark in one SQL snapshot."
+- note: "okf/architectures/campaigns.md"
+  by: "antigravity/sta-862-stored-dataset-completion"
+  at: "2026-12-13T00:23:31.099178Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 60-68 (line 63 Converting a round) against df0220baa round_completion.convertible_round and _round_gap; the rest of the note was not re-read."
+  details: "Confirmed Library campaign conversion shares _round_gap settled single-snapshot read and live fallback."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "antigravity/sta-862-stored-dataset-completion"
+  at: "2026-12-13T00:23:34.322768Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 1165-1189 against df0220baa stored_dataset_rounds.py and round_completion.py; the rest of the note was not re-read."
+  details: "Updated Stored dataset rounds section for require_settled_public=True checking _has_hidden_pinned_member, _dataset_queued, and _has_board_mark in one SQL snapshot."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "antigravity/sta-862-stored-dataset-completion"
+  at: "2026-12-13T00:23:38.791043Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for round_completion, _round_gap, stored_dataset_leaderboard, stored_dataset_rounds, require_settled_public, dataset_leaderboard and re-read lines 1980-2015 (private_round_gap and model_group_round_gap only, unaffected by public dataset _round_gap changes); the rest of the note was not re-read."
