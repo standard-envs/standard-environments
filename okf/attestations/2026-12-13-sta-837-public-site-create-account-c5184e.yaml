@@ -12,3 +12,10 @@
   status: pass
   method: "Reread the landing-page sentence of the product section against landing/src/pages/index.astro (hero ctas: Create account to ${APP_ORIGIN}/auth/start?screen=sign-up, Sign in to ${APP_ORIGIN}/auth/sign-in; the #access section and its script are gone), landing/src/components/Header.astro (the same two links) and landing/wrangler.jsonc (APP_ORIGIN). The rest of the note was not reread."
   details: "The landing-page sentence now says a Create account button opens the app's sign-up screen with Sign in beside it, instead of an early-access form folded behind a Request early access button that posted to the contact endpoint under the access request type."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "deepseek/sta-837-public-site-create-account"
+  at: "2026-12-13T20:07:57.145661Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-site sentence of decision 2 against landing/src/pages/index.astro (hero and no #access section), landing/src/components/Header.astro and landing/README.md (the cutover check now names app.standardenvs.com and the /blog/draft-access and /api/blog/* traffic APP_ORIGIN also moves). The rest of the ADR was not reread."
+  details: "Decision 2's public-site sentence no longer says the landing page carries an early-access form: the landing now offers Create account and Sign in at the app origin instead."

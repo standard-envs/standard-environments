@@ -307,7 +307,10 @@ newer `landing/` on `main` steps aside for that change's own run.
 Before moving the apex hostname:
 
 1. Check that `https://app.standardenvs.com/auth/sign-in` responds from
-   the app. Its tunnel DNS and ingress are configured, but the VM must connect.
+   the app. Its tunnel DNS and ingress are configured, but the VM must connect. The same
+   host serves `/blog/draft-access` and the `/api/blog/*` bridge, so `APP_ORIGIN` also moves
+   the drafts sign-in redirect, the draft reviews and the blog comments onto it: open
+   `/blog/drafts/` signed in as an admin and post one comment before merging.
 2. The apex CNAME to the tunnel is removed first; `routes` in `wrangler.jsonc` then
    attaches `standardenvs.com` as the Worker's custom domain on deploy.
    ADR-0011 decision 2 and the main-VM runbook record the routing.
