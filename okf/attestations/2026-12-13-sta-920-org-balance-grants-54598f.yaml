@@ -1,0 +1,63 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:10:26.998253Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py changed: that diff exports two new models, OrganizationBilling and StarterGrant. Searched each note for organization_billing, starter_grant, balance, ledger, BillingPlan and charges; the only hits are the upload ledger, taxonomy budget ledger and unbalanced attempts, none about these tables. The notes were not reread."
+  details: "No text changed: the export of two billing models moves no claim in these notes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:10:26.998253Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py changed: that diff exports two new models, OrganizationBilling and StarterGrant. Searched each note for organization_billing, starter_grant, balance, ledger, BillingPlan and charges; the only hits are the upload ledger, taxonomy budget ledger and unbalanced attempts, none about these tables. The notes were not reread."
+  details: "No text changed: the export of two billing models moves no claim in these notes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:10:26.998253Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py changed: that diff exports two new models, OrganizationBilling and StarterGrant. Searched each note for organization_billing, starter_grant, balance, ledger, BillingPlan and charges; the only hits are the upload ledger, taxonomy budget ledger and unbalanced attempts, none about these tables. The notes were not reread."
+  details: "No text changed: the export of two billing models moves no claim in these notes."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:10:29.330571Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/schemas.py changed: that diff adds OrganizationBalanceRead and imports BillingPlan. Searched each note for OrganizationBalanceRead, BillingPlan, balance, ledger and charges; the only hits are balanced rounds and the taxonomy budget ledger, unrelated to organization balances. The notes were not reread."
+  details: "No text changed: one new read schema for the organization balance route moves no claim in these notes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:10:29.330571Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/schemas.py changed: that diff adds OrganizationBalanceRead and imports BillingPlan. Searched each note for OrganizationBalanceRead, BillingPlan, balance, ledger and charges; the only hits are balanced rounds and the taxonomy budget ledger, unrelated to organization balances. The notes were not reread."
+  details: "No text changed: one new read schema for the organization balance route moves no claim in these notes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:10:29.330571Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/schemas.py changed: that diff adds OrganizationBalanceRead and imports BillingPlan. Searched each note for OrganizationBalanceRead, BillingPlan, balance, ledger and charges; the only hits are balanced rounds and the taxonomy budget ledger, unrelated to organization balances. The notes were not reread."
+  details: "No text changed: one new read schema for the organization balance route moves no claim in these notes."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:10:44.020314Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked the charges_from bullet and the new Plans, balances and starting grants section against migration 4ae6095e95ee, db/tables/identity.py, services/organizations.py (require_billing_owner, organization_balance) and routers/charges.py, and against a real run of that migration on a scratch Postgres 18 (provisioning, deferred balance trigger, guard, starter grant, reversal rules, owner read). Other sections were read but not re-verified against the code."
+  details: "Adds the Plans, balances and starting grants (STA-920) section: organization_billing, its provisioning and backfill, the ledger trigger and guard, the starter grant at enrollment, pilot credit grants, reversals once by mirror, and the owner-only balance read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:10:46.333711Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-180, 275-395 and the What accounts are charged section (523-576) to the end; checked the ledger paragraph of that section against services/worker/src/ge_worker/metering.py _record_charge and migration 4ae6095e95ee. Lines 180-275 and 395-520 were not read."
+  details: "The ledger paragraph now says each compute_charge entry moves its organization's balance at commit (ADR-0043) and that no gate or payment reads it yet."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:10:48.729686Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against migration 20261212_ledger_compute_charge.py and metering._record_charge; decision 4 checked against migration 4ae6095e95ee."
+  details: "Decision 4 no longer says no balance reads the entries: since ADR-0043 each entry moves its organization's stored balance, which only its owners read; related links ADR-0043."

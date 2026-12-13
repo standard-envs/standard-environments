@@ -16,6 +16,7 @@ related:
   - "okf/architectures/compute-usage-metering.md"
   - "okf/architectures/organizations.md"
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  - "okf/adrs/adr-0043-organization-balance-and-grants.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-831"
   - "https://linear.app/standard-environments/issue/STA-741"
@@ -64,8 +65,9 @@ each organization owes, written once per close.
    so no charge already shown and no backfilled history becomes a debt. A
    backfill that recovers a close missed after enrollment does post it,
    because that attempt launched after the boundary.
-4. Nobody is charged yet: no balance, grant, gate or Stripe call reads the
-   entries, and nothing a user sees changes.
+4. Nobody is charged yet: no gate or Stripe call reads the entries, and
+   nothing a user sees changes. Since ADR-0043 each entry moves its
+   organization's stored balance, which only that organization's owners read.
 
 ## Options not taken
 

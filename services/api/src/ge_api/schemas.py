@@ -148,6 +148,7 @@ from ge_core.models.trial import (
     validate_reward_outcome,
 )
 from ge_core.ports.identity import (
+    BillingPlan,
     Capability,
     OrganizationKind,
     OrganizationRole,
@@ -5827,6 +5828,16 @@ class ChargesRead(BaseModel):
     """An account's or an organization's totals, newest month first."""
 
     totals: list[ChargeTotalRead]
+
+
+class OrganizationBalanceRead(BaseModel):
+    """An organization's plan and balance in cents, credits less charges (ADR-0043)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    organization_id: UUID
+    plan: BillingPlan
+    balance_cents: int
 
 
 class ChargeRunRead(BaseModel):

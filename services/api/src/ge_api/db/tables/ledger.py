@@ -47,6 +47,13 @@ class LedgerEntry(Base):
         sa.Index("ix_ledger_entries_transaction_id", "transaction_id"),
         sa.Index("ix_ledger_entries_debit_account", "debit_account"),
         sa.Index("ix_ledger_entries_credit_account", "credit_account"),
+        #: An entry is reversed at most once, and only by its mirror (ADR-0043).
+        sa.Index(
+            "uq_ledger_entries_reverses_entry_id",
+            "reverses_entry_id",
+            unique=True,
+            postgresql_where=sa.text("reverses_entry_id IS NOT NULL"),
+        ),
     )
 
     entry_id: Mapped[UUID] = mapped_column(
