@@ -1,6 +1,7 @@
 """Source uploads have no slot, size or deadline limit and are parsed as they arrive."""
 
 import asyncio
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -11,6 +12,7 @@ from fastapi import FastAPI
 from ge_api import deps
 from ge_api.routers import harnesses, mcp_catalog, source_admission
 from ge_api.services import harness_upstream, repo_sources
+from ge_api.services.harness_workers import source_stream
 from ge_core.ports.identity import Principal, Role
 
 HARNESS = "/harnesses/versions"
@@ -248,3 +250,14 @@ async def test_browsing_reads_a_large_upstream_archive_as_it_arrives(monkeypatch
         sizes = await harness_upstream.tree_sizes(session, http, "o/r", "a" * 40)
     assert sizes == {"a.py": 1}
     assert asked == ["codeload.github.com"]
+
+
+async def test_an_archive_is_parsed_on_an_archive_reader_thread():
+    """Parsing stays off the default pool, on threads named for what they read."""
+
+    async def body():
+        """Send one chunk."""
+        yield b"x"
+
+    name = await source_stream(lambda _: threading.current_thread().name, body())
+    assert name.startswith("archive-reader")
