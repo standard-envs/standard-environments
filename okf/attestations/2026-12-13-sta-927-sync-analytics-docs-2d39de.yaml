@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "codex/sta-927"
+  at: "2026-12-13T20:34:02.274214Z"
+  kind: reread
+  status: unknown
+  method: "Read ADR-0034 against analyze_judging.py including current retained-evidence pairing, analyze_invented_claims.py, analysis_findings.py, ra_check.py, metric_registry.py, and board-cards.tsx; historical production inventory was not remeasured."
+  details: "Updated shipped status and retained-evidence pairing; prior production inventory remains dated.\nRetraction: Retract premature reread claim; two named files had only been searched at that time."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "codex/sta-927"
+  at: "2026-12-13T20:35:34.042102Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0034 against analyze_judging.py, analyze_invented_claims.py, relevant analysis_findings.py and metric_registry.py sections, and full ra_check.py and board-cards.tsx; historical production inventory not remeasured."
+  details: "Updated shipped status and retained-evidence pairing; prior production inventory remains dated."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-927"
+  at: "2026-12-13T20:36:07.636648Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0033 against the changed Analyze section of llms.txt; did not recheck unrelated llms.txt feature sections or deployment."
+  details: "Analyze additions follow the existing hand-written feature description."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-927"
+  at: "2026-12-13T20:36:09.847120Z"
+  kind: reread
+  status: pass
+  method: "Read the llms.txt paragraph in the runbook against the changed Analyze section of the file; the rest of the runbook and live deployment were not re-read."
+  details: "The file remains a hand-written static feature description."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-927"
+  at: "2026-12-13T20:36:12.063777Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for Analyze board references and read the changed board introduction; campaign conversion and runtime code were not re-read."
+  details: "The changed board introduction concerns analytics cards, not campaign conversion."

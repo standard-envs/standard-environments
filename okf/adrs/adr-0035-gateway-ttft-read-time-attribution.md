@@ -26,7 +26,9 @@ links:
 ## Status
 
 Accepted for [STA-121](https://linear.app/standard-environments/issue/STA-121) on 2026-12-11
-(decision 1, option A, and decision 2, per model).
+(decision 1, option A, and decision 2, per model). Decision 3 builds no judge-model
+backfill: 0 of 3,511 rows had a job judge route, and sampled stored reward files
+named `judge.agent` but no `judge.model`.
 
 ## Context
 

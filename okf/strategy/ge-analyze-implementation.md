@@ -313,7 +313,7 @@ Other report readers keep the REST walk inside `fetchAnalysis`.
 | Optional ATIF fields | Reasoning and cache-write token fields where recorded | Harness-specific extensions and compaction events |
 | Saved analysis | Per-execution strengths, weaknesses and failure diagnoses | Cross-run recurring-failure charts and recommendation verdict dashboard |
 | Verifier artifacts | Existing grades remain authoritative | Criterion/dimension comparison and judge explanations in Analyze |
-| Runtime instrumentation | No new instrumentation in this change | Exact TTFT/tool latency, provider retries, rate limits, CPU/RAM/GPU and infrastructure cost |
+| Runtime instrumentation | Gateway-routed TTFT p50/p90 shipped in [#3891](https://github.com/davidbzyk/general-environments/pull/3891) ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md)) | Non-gateway TTFT, exact tool latency, provider retries, rate limits, CPU/RAM/GPU and infrastructure cost |
 
 Missing measurements remain unknown. A partial sum carries its coverage. Input
 tokens include cached tokens. Primary-session totals are not added to child-session
