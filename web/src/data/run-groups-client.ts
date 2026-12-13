@@ -163,7 +163,13 @@ const progressWireSchema = z.object({
   grader_running_count: z.number().int().nonnegative().nullable().default(0),
 });
 
+const workbenchTargetsSchema = z.object({
+  tasks: z.array(z.string().uuid()),
+  jobs: z.record(z.string().uuid(), z.string().uuid()),
+});
+
 export const groupWireSchema = z.object({
+  workbench_targets: workbenchTargetsSchema.nullish(),
   group_id: z.string().uuid(),
   dataset_id: z.string().uuid().nullable(),
   custom_benchmark_id: z.string().uuid().nullable().default(null),
@@ -318,6 +324,7 @@ export const lineageWireSchema = z.object({
 });
 
 const lineagePageWireSchema = z.object({
+  workbench_targets: workbenchTargetsSchema.optional(),
   items: z.array(lineageWireSchema),
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
@@ -469,6 +476,7 @@ export function groupBelongsTo(group: RunGroup, source: BenchmarkSource): boolea
 }
 
 export interface RunGroup {
+  readonly workbenchTargets?: z.infer<typeof workbenchTargetsSchema>;
   readonly groupId: string;
   readonly datasetId: string | null;
   readonly customBenchmarkId: string | null;
@@ -656,6 +664,7 @@ export interface RunGroupAttemptExecution {
 }
 
 export interface RunGroupLineagePage {
+  readonly workbenchTargets?: z.infer<typeof workbenchTargetsSchema>;
   readonly items: readonly RunGroupAttemptExecution[];
   readonly total: number;
   readonly limit: number;
@@ -837,6 +846,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     taskSetDigest: wire.task_set_digest,
     comparisonFingerprint: wire.comparison_fingerprint,
     comparisonId: wire.comparison_id,
+    workbenchTargets: wire.workbench_targets ?? undefined,
     skillOverlay: runSkillOverlayFromWire(wire.skill_overlay),
     selectedTaskCount: wire.selected_task_count,
     totalTaskCount: wire.total_task_count,
@@ -1149,6 +1159,7 @@ export async function fetchRunGroupLineage(
   }
   const wire = lineagePageWireSchema.parse(payload);
   return {
+    workbenchTargets: wire.workbench_targets,
     items: wire.items.map((item) => ({
       slotId: item.slot_id,
       taskId: item.task_id,

@@ -133,6 +133,7 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
+from ge_api.services.visibility import workbench_targets
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -1030,8 +1031,18 @@ async def submit_comparison(
 async def get_run_group(
     principal: CurrentUser, session: DbSession, group_id: UUID
 ) -> RunGroupRead:
+    """Read group evidence and the exact workbenches this viewer may open."""
     try:
-        return await read_stored_run_group(session, group_id, principal)
+        read = await read_stored_run_group(session, group_id, principal)
+        children = read.children if read.trial_data_visible else ()
+        aggregates = read.harbor_aggregates if read.trial_data_visible else ()
+        targets = await workbench_targets(
+            session,
+            principal,
+            {row.task_id for row in (*children, *aggregates)},
+            {row.current_job_id for row in children if row.current_job_id is not None},
+        )
+        return read.model_copy(update={"workbench_targets": targets})
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -1115,6 +1126,12 @@ async def list_run_group_lineage(
         ]
         return RunGroupLineagePage(
             items=items,
+            workbench_targets=await workbench_targets(
+                session,
+                principal,
+                {row.task_id for row in items},
+                {row.job_id for row in items},
+            ),
             total=total,
             limit=limit,
             next_cursor=_encode_lineage_cursor(next_cursor),

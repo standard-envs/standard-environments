@@ -20,7 +20,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { TranscriptReadContext, usePreparedDisplay } from "@/data/prepared-display-hooks";
 import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
@@ -71,6 +71,7 @@ const TRIAL_PANE_FLOORS = { left: 360, right: 380 };
 import type { ModuleCapabilities } from "@/modules/types";
 import type { Transcript } from "@/contracts";
 import { trialDetailQuery } from "@/data/trial-detail-query";
+import { useWorkbenchNavigation } from "@/lib/workbench-navigation";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 
 const TRAJECTORY = "agent/trajectory.json";
@@ -117,17 +118,28 @@ export function TrialReview({ trialId }: { trialId: string }) {
   const apiTrial = isApiTrialId(trialId);
   const association = useTrialAssociation(trialId, identity.userId, apiTrial);
   const associatedTaskId = apiTrial ? association.data?.taskId ?? undefined : TASK_ID;
+  const detailQuery = trialDetailQuery(trialId, identity.userId);
+  const detail = useQuery({ ...detailQuery, enabled: apiTrial });
+  const { open, notice } = useWorkbenchNavigation(detailQuery.queryKey, detail.refetch, apiTrial);
+  const taskTarget = apiTrial
+    ? (detail.isSuccess && detail.fetchStatus === "idle" ? detail.data.navigation_task_id : null)
+    : TASK_ID;
+  /** Recheck the trial's exact task before either task action. */
+  const openTask = useCallback((suffix = "") => {
+    if (!apiTrial) router.push(`/tasks/${TASK_ID}${suffix}`);
+    else if (taskTarget) {
+      void open((read) => read.navigation_task_id ? `/tasks/${read.navigation_task_id}${suffix}` : null);
+    }
+  }, [apiTrial, open, router, taskTarget]);
   const paneRow = useRef<HTMLDivElement>(null);
   const panes = usePaneShare("ge.trial-pane-share", TRIAL_PANE_FLOORS);
 
   const intents = useMemo(
     () => ({
       openTrial: (id: string) => router.push(`/trials/${id}`),
-      openCriterion: (criterionId: string) =>
-        associatedTaskId &&
-        router.push(`/tasks/${associatedTaskId}?criterion=${criterionId}`),
+      openCriterion: (criterionId: string) => openTask(`?criterion=${encodeURIComponent(criterionId)}`),
     }),
-    [associatedTaskId, router],
+    [openTask, router],
   );
 
   const { resources, actions, isLoading, error, transcriptRead } = useWorkspace(
@@ -143,9 +155,6 @@ export function TrialReview({ trialId }: { trialId: string }) {
     ...trialVerifierQuery(queryClient, trialId, identity.userId),
     enabled: apiTrial,
   });
-  // The page's one detail read; it declares the launch's result role.
-  const detail = useQuery({ ...trialDetailQuery(trialId, identity.userId), enabled: apiTrial });
-
   /* "you see all traces available in the run" (principal, round 2). */
   const traces = useQuery({
     queryKey: ["trial", trialId, "traces", identity.userId],
@@ -260,10 +269,11 @@ export function TrialReview({ trialId }: { trialId: string }) {
             title="Download the recorded trajectory as ATIF JSON."
           />
         ) : null}
-        {associatedTaskId ? (
+        {notice && <span role="alert" className="text-err">{notice}</span>}
+        {taskTarget ? (
           <Button
             variant="ghost"
-            onClick={() => router.push(`/tasks/${associatedTaskId}`)}
+            onClick={() => openTask()}
           >
             Open task ↗
           </Button>

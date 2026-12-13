@@ -8,6 +8,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
+import { useWorkbenchNavigation } from "@/lib/workbench-navigation";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { FailureTrace } from "@/components/failure-trace";
 import { PersonName } from "@/components/person-name";
@@ -65,6 +66,8 @@ function targetMetaLine(
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 import {
+  runGroupKey,
+  runGroupLineageKey,
   useRunGroup,
   useRunGroupCohort,
   useRunGroupLineage,
@@ -85,14 +88,15 @@ const GROUP_COLUMNS = ["Status", "Tasks", "Target", "Rounds", "Progress", "Owner
 /** A trial count with its noun, e.g. "1 trial" or "2 trials". */
 const trialCount = (n: number): string => `${n} ${n === 1 ? "trial" : "trials"}`;
 
-/** Link a job to its actual task, using the slot task only for older responses. */
-function GroupJobLink({ jobId, jobTaskId, slotTaskId }: {
-  jobId: string;
-  jobTaskId: string | null | undefined;
-  slotTaskId: string;
+/** Keep the run label when there is no authorized workbench action. */
+function WorkbenchAction({ label, open, inactiveLabel = label }: {
+  label: string;
+  open?: () => void;
+  inactiveLabel?: string;
 }) {
-  const href = taskJobHref(jobId, jobTaskId === undefined ? slotTaskId : jobTaskId);
-  return href ? <RowLink href={href} className="hover:underline">job {jobId.slice(0, 8)}</RowLink> : <span>job {jobId}</span>;
+  return open ? (
+    <button type="button" className="text-accent hover:underline" onClick={open}>{label}</button>
+  ) : <span>{inactiveLabel}</span>;
 }
 
 /** A benchmark's run groups, one page at a time; ticking groups (or select-all) opens Add a judge for them. */
@@ -322,8 +326,8 @@ function GroupRow({
   // Review note: a change committed between the panel's first reads and the stream's ready then waits
   // for the group's next frame; the STA-757 ruling (2026-12-11) accepted that window to read once.
   const catchUp = !listed.summaryFacts || listed.summaryFacts.hasNonterminalChild;
-  // A row from the replica carries no children, so an expanded one reads them over REST.
-  const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined, catchUp);
+  const detail = useRunGroup(devUserId, expanded ? listed.groupId : undefined, Boolean(listed.summaryFacts) && catchUp);
+  const detailNavigation = useWorkbenchNavigation(runGroupKey(devUserId, listed.groupId), detail.refetch, expanded);
   // Review finding (cached detail shown while refetching) shown invalid: those bytes came from
   // a read authorized when it arrived, and the refetch replaces them with the withheld read.
   /** The last detail read, or undefined once a re-read fails, so an old visibility marker is not trusted. */
@@ -348,13 +352,28 @@ function GroupRow({
   /** A cohort exists once every trial of a fingerprinted group is graded; both the fetch and the box read it. */
   const showCohort = group.trialDataVisible && !hasNonterminalChild && group.comparisonFingerprint != null;
   const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort, catchUp);
-  const lineage = useRunGroupLineage(
-    devUserId,
-    group.groupId,
-    { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
+  const lineagePage = { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null };
+  const lineage = useRunGroupLineage(devUserId, group.groupId, lineagePage, expanded && lineageVisible, catchUp);
+  const lineageNavigation = useWorkbenchNavigation(
+    runGroupLineageKey(devUserId, group.groupId, lineagePage.limit, lineagePage.cursor),
+    lineage.refetch,
     expanded && lineageVisible,
-    catchUp,
   );
+
+  /** Offer a deliberate recheck of the same page that supplied the target. */
+  function workbenchAction(taskId: string, jobId: string | null = null, fromLineage = false) {
+    const source = fromLineage ? lineage : detail;
+    const navigation = fromLineage ? lineageNavigation : detailNavigation;
+    /** Read only the explicit viewer targets supplied for this snapshot. */
+    function destination(read: { workbenchTargets?: RunGroup["workbenchTargets"] }) {
+      const targets = read.workbenchTargets;
+      if (jobId) return taskJobHref(jobId, targets?.jobs[jobId]);
+      return targets?.tasks.includes(taskId) ? `/tasks/${taskId}` : null;
+    }
+    return source.isSuccess && source.fetchStatus === "idle" && destination(source.data)
+      ? () => { void navigation.open(destination); }
+      : undefined;
+  }
   // Retry state describes owner/operator actions; shared evidence uses lineage.
   const retryState = useRunGroupRetryState(
     devUserId,
@@ -663,6 +682,9 @@ function GroupRow({
       <tr data-group-panel className={cn("border-b border-border-soft align-top", expanded ? null : "hidden")}>
         <td id={panelId} colSpan={GROUP_COLUMNS.length + 1} className="px-3.5 pb-2.5 font-mono text-[11.5px] text-faint [overflow-wrap:anywhere]">
           <div className="[contain:inline-size]">
+            {detailNavigation.notice && (
+              <p role="alert" className="text-err">{detailNavigation.notice}</p>
+            )}
             <div className="mt-1">
               <RowLink
                 href={`${sourceHref(source)}?view=runs&group=${group.groupId}`}
@@ -745,12 +767,7 @@ function GroupRow({
                           className="flex flex-wrap gap-2 text-muted"
                           aria-label={`Harbor aggregate for ${taskLabel(aggregate.taskId)}, eval ${aggregate.evalName}, job ${aggregate.jobId.slice(0, 8)}`}
                         >
-                          <RowLink
-                            href={`/tasks/${aggregate.taskId}`}
-                            className="hover:underline"
-                          >
-                            {taskLabel(aggregate.taskId)}
-                          </RowLink>
+                          <WorkbenchAction label={taskLabel(aggregate.taskId)} open={workbenchAction(aggregate.taskId)} />
                           <span>{aggregate.evalName}</span>
                           <span>job {aggregate.jobId.slice(0, 8)}</span>
                         </div>
@@ -1110,16 +1127,12 @@ function GroupRow({
             <ul className="grid gap-1">
               {group.children.map((child) => (
                 <li key={child.jobId} data-child-row className="flex flex-wrap gap-2">
-                  <RowLink href={`/tasks/${child.taskId}`} className="hover:underline">
-                    {taskLabel(child.taskId)}
-                  </RowLink>
-                  {child.currentJobId === null ? (
-                    <RowLink href={`/tasks/${child.taskId}`} className="hover:underline">
-                      executions of {child.jobId.slice(0, 8)}
-                    </RowLink>
-                  ) : (
-                    <GroupJobLink jobId={child.currentJobId} jobTaskId={child.currentJobTaskId} slotTaskId={child.taskId} />
-                  )}
+                  <WorkbenchAction label={taskLabel(child.taskId)} open={workbenchAction(child.taskId)} />
+                  <WorkbenchAction
+                    label={child.currentJobId === null ? `executions of ${child.jobId.slice(0, 8)}` : `job ${child.currentJobId.slice(0, 8)}`}
+                    inactiveLabel={child.currentJobId ? `job ${child.currentJobId}` : undefined}
+                    open={workbenchAction(child.taskId, child.currentJobId)}
+                  />
                   <Chip tone={child.status === null ? "neutral" : stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
                     {child.stage ?? child.status ?? "—"}
                   </Chip>
@@ -1152,6 +1165,7 @@ function GroupRow({
             {lineageVisible ? (
             <div className="mt-3 border-t border-border-soft pt-2">
               <span className="section-label">execution lineage</span>
+              {lineageNavigation.notice && <p role="alert" className="text-err">{lineageNavigation.notice}</p>}
               {lineage.error ? (
                 <p role="alert" className="mt-1 text-err">
                   {lineage.error.message}
@@ -1175,15 +1189,14 @@ function GroupRow({
                             {execution.isCurrent ? "current" : "replaced"} · {execution.status}
                           </Chip>
                           <span>
-                            <RowLink
-                              href={`/tasks/${execution.taskId}`}
-                              className="hover:underline"
-                            >
-                              {taskLabel(execution.taskId)}
-                            </RowLink>{" "}
+                            <WorkbenchAction label={taskLabel(execution.taskId)} open={workbenchAction(execution.taskId, null, true)} />{" "}
                             · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
                           </span>
-                          <GroupJobLink jobId={execution.jobId} jobTaskId={execution.jobTaskId} slotTaskId={execution.taskId} />
+                          <WorkbenchAction
+                            label={`job ${execution.jobId.slice(0, 8)}`}
+                            inactiveLabel={`job ${execution.jobId}`}
+                            open={workbenchAction(execution.taskId, execution.jobId, true)}
+                          />
                           {outcomeSummary(execution.jobOutcomes) === "" ? null : (
                             <Chip tone={execution.jobOutcomes.void > 0 ? "warn" : undefined}>
                               {outcomeSummary(execution.jobOutcomes)}

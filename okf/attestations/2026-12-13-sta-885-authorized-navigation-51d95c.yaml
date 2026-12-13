@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-885"
+  at: "2026-12-13T22:16:44.856473Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited group, live-event, prepared-display and trial passages against the target projection, cache keys and activation handler. Reread the guide paragraphs against their seed blocks. Did not reread the rest of these notes."
+  details: "Exact navigation targets, deliberate scoped rechecks and retained trial reads."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-885"
+  at: "2026-12-13T22:16:44.856473Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited group, live-event, prepared-display and trial passages against the target projection, cache keys and activation handler. Reread the guide paragraphs against their seed blocks. Did not reread the rest of these notes."
+  details: "Exact navigation targets, deliberate scoped rechecks and retained trial reads."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-885"
+  at: "2026-12-13T22:16:44.856473Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited group, live-event, prepared-display and trial passages against the target projection, cache keys and activation handler. Reread the guide paragraphs against their seed blocks. Did not reread the rest of these notes."
+  details: "Exact navigation targets, deliberate scoped rechecks and retained trial reads."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-885"
+  at: "2026-12-13T22:16:44.856473Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited group, live-event, prepared-display and trial passages against the target projection, cache keys and activation handler. Reread the guide paragraphs against their seed blocks. Did not reread the rest of these notes."
+  details: "Exact navigation targets, deliberate scoped rechecks and retained trial reads."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-885"
+  at: "2026-12-13T22:16:44.856473Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited group, live-event, prepared-display and trial passages against the target projection, cache keys and activation handler. Reread the guide paragraphs against their seed blocks. Did not reread the rest of these notes."
+  details: "Exact navigation targets, deliberate scoped rechecks and retained trial reads."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-885"
+  at: "2026-12-13T22:16:47.262121Z"
+  kind: reread
+  status: pass
+  method: "Reread the recorded trial response passage against load_trial_detail and fetchApiTrial. Verified the field is added only by standalone GET, and retry choices still follow the original projection. Did not reread the rest of the note."
+  details: "Plugin staging still uses its existing trial projection."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-885"
+  at: "2026-12-13T22:16:49.505849Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for trial navigation, run-group scope, workbench targets and live-event references. The changes describe the browser action, with no changes to the documented campaign, review, worker, orchestration or docs notification paths. Did not reread these notes."
+  details: "Named through the run-submission and live-events notes."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-885"
+  at: "2026-12-13T22:16:49.505849Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for trial navigation, run-group scope, workbench targets and live-event references. The changes describe the browser action, with no changes to the documented campaign, review, worker, orchestration or docs notification paths. Did not reread these notes."
+  details: "Named through the run-submission and live-events notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-885"
+  at: "2026-12-13T22:16:49.505849Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for trial navigation, run-group scope, workbench targets and live-event references. The changes describe the browser action, with no changes to the documented campaign, review, worker, orchestration or docs notification paths. Did not reread these notes."
+  details: "Named through the run-submission and live-events notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-885"
+  at: "2026-12-13T22:16:49.505849Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for trial navigation, run-group scope, workbench targets and live-event references. The changes describe the browser action, with no changes to the documented campaign, review, worker, orchestration or docs notification paths. Did not reread these notes."
+  details: "Named through the run-submission and live-events notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-885"
+  at: "2026-12-13T22:16:49.505849Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for trial navigation, run-group scope, workbench targets and live-event references. The changes describe the browser action, with no changes to the documented campaign, review, worker, orchestration or docs notification paths. Did not reread these notes."
+  details: "Named through the run-submission and live-events notes."

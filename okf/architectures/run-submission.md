@@ -4981,7 +4981,14 @@ A group with an unfinished task shows no Harbor-metrics or comparable-cohort box
 finished group with no Harbor aggregates shows none; on every lane, each appears once it has content.
 Expanded Harbor metrics, child jobs and
 execution lineage each show four entries and scroll the rest through `FourRowScroll`,
-including wrapped text and row gaps. Every loaded entry and its links remain available.
+including wrapped text and row gaps.
+
+STA-885 scopes workbench actions to the expanded group detail and the current execution
+lineage page, for both REST and replica lists. Each batches the exact task-version read
+checks, including returned forks, and checks job detail access before returning a job's
+actual task target. Retained slot references and trial links keep their evidence rules.
+An absent target leaves the label as text. The collapsed list and stored summary carry
+no viewer-specific targets. Direct task and job URLs authorize on their own read.
 
 Task QA's `skill-refinement` plugin uses a `refinement` target whose inputs are owned
 by its conversation. Generated revisions stay inactive until a fixed-arm evaluation

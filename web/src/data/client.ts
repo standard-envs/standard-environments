@@ -253,6 +253,7 @@ export const trialWireSchema = z.object({
   /* The run (job) the trial belongs to; GE analyze on the trial page analyzes it. */
   job_id: z.string().uuid().nullable().optional().default(null),
   task_id: z.string().uuid().nullable(),
+  navigation_task_id: z.string().uuid().nullable().optional(),
   /* The task version the trial ran on; the trial list fills it and the single-trial read leaves it null. */
   task_version: z.number().int().positive().nullable().optional().default(null),
   agent_name: z.string().min(1),
