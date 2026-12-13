@@ -321,12 +321,21 @@ export function pluginLaunchOptionsKey(userId: string | undefined, role: string,
 }
 
 /** Whether the caller may run the analysis plugin, and on which targets. */
+export function fetchAnalysisLaunchOptions(signal?: AbortSignal, plugin?: string): Promise<AnalysisLaunchOptions>;
+/** Chat callers may opt in to a null answer for a missing plugin. */
+export function fetchAnalysisLaunchOptions(signal: AbortSignal | undefined, plugin: string, emptyIfAbsent: true): Promise<AnalysisLaunchOptions | null>;
 export async function fetchAnalysisLaunchOptions(
   signal?: AbortSignal,
   plugin?: string,
-): Promise<AnalysisLaunchOptions> {
-  const query = plugin ? `?${new URLSearchParams({ plugin })}` : "";
-  const wire = launchOptionsWireSchema.parse(await datasetJson(`/analyses/launch-options${query}`, signal));
+  emptyIfAbsent = false,
+): Promise<AnalysisLaunchOptions | null> {
+  const params = new URLSearchParams();
+  if (plugin) params.set("plugin", plugin);
+  if (emptyIfAbsent) params.set("empty_if_absent", "true");
+  const query = params.size ? `?${params}` : "";
+  const payload = await datasetJson(`/analyses/launch-options${query}`, signal, emptyIfAbsent);
+  if (emptyIfAbsent && payload === undefined) return null;
+  const wire = launchOptionsWireSchema.parse(payload);
   return { plugin: wire.plugin, version: wire.version, targets: wire.targets, refusal: wire.refusal };
 }
 

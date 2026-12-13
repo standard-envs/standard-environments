@@ -215,8 +215,8 @@ out, but they open no trace section or group page, so `traceAccess` reads only t
 switch (`useChatAccess`'s `keptOut`): a kept-out caller whose saved-conversation read
 fails still gets no section and the group page's "not open" line, never the
 check-failed alert. While no plugin has that name,
-`/analyses/launch-options` answers 404 `unknown_plugin`, which `useChatAccess`
-reads as an answer rather than a failure, so the section is hidden from everyone
+`useChatAccess` opts in to a 204 from `/analyses/launch-options` for an unknown plugin,
+and accepts a legacy 404 for the same case, so the section is hidden from everyone
 without an error. Any other failed read of the switch shows the section with an
 alert saying the check failed, and the group page says the same.
 The section also hides itself when `GET /trace-folders` answers 404, which is how

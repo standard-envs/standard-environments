@@ -741,9 +741,10 @@ starting, never reading: a caller with no pick keeps their conversations, and th
 shows Set up where Start conversation would be. A caller the switch keeps out is asked once
 whether they have conversations in that workspace (`GET /task-qa/sessions`); with any, the
 entry point stays and the start panel says the plugin is off or limited to admins, and with
-none it is hidden. A 404 from launch-options (`unknown_plugin`: this deployment ships no
-plugin of that name) is an answer that hides every entry point without an error (2026-12-04,
-STA-284); any other failed read sets `failed`, and the entry point says the check failed.
+none it is hidden. Chat reads opt in to `empty_if_absent`, which answers 204 when the plugin
+is unknown; older servers answer 404. Both hide every entry point without an error, while
+other failed reads set `failed` and the entry point says the check failed. Without the flag,
+the launch-options API keeps its 404 for an unknown plugin.
 The two trace views do not follow the saved-conversation rules. They read the switch's own
 answer (`ChatAccess.keptOut` through `traceAccess`, `trace-data.md`), so saved conversations
 never open them. A caller the switch keeps out gets no section and the group page's
