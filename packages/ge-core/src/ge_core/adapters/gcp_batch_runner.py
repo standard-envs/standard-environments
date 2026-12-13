@@ -1115,7 +1115,7 @@ class GcpBatchRunner:
             handle.job_id, PROVIDER, handle.model_dump_json(indent=2)
         )
         if self._meter is not None:
-            for attempt_key, running_at in _phase_starts(prior, handle):
+            for attempt_key, running_at in _phase_starts(handle):
                 await self._meter.started(attempt_key, running_at)
             for ending in _phase_endings(prior, handle, self._clock()):
                 await self._meter.ended(ending)
@@ -5093,22 +5093,18 @@ def _launch_record(
     )
 
 
-def _phase_starts(
-    prior: GcpBatchHandle | None, current: GcpBatchHandle
-) -> list[tuple[str, datetime]]:
-    """Attempts that first report `running_at` on this handle write."""
+def _phase_starts(current: GcpBatchHandle) -> list[tuple[str, datetime]]:
+    """Active running phases on *current*; idempotent repeats recover failed writes."""
     starts: list[tuple[str, datetime]] = []
-    for old, new in (
-        (prior.agent if prior else None, current.agent),
-        (prior.grader if prior else None, current.grader),
-    ):
+    for record in (current.agent, current.grader):
         if (
-            new is not None
-            and new.job_name
-            and new.running_at is not None
-            and (old is None or old.job_name != new.job_name or old.running_at is None)
+            record is not None
+            and record.job_name
+            and record.running_at is not None
+            and record.ended_at is None
+            and record.state not in TERMINAL_STATES
         ):
-            starts.append((new.job_name.rsplit("/", 1)[-1], new.running_at))
+            starts.append((record.job_name.rsplit("/", 1)[-1], record.running_at))
     return starts
 
 

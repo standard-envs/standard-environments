@@ -65,6 +65,9 @@ export function useInFlightCharges(viewer: string, organizationId: string | unde
   useEffect(() => {
     const prev = seen.current;
     seen.current = { scopeKey, eventKey, enabled };
+    // Review note (PR 3956): periodic/accrual ticking violates Code rule 10 (no polling)
+    // and ADR-0020 (no client rates); unsolicited "as-of" captions violate UI rule 2.
+    // Users refresh live figures on demand via the explicit Refresh button (ADR-0044).
     if (enabled && prev.enabled && prev.scopeKey === scopeKey && prev.eventKey !== eventKey) {
       void client.invalidateQueries({ queryKey: ["charges", viewer, "in-flight", organizationId ?? null, month] });
     }

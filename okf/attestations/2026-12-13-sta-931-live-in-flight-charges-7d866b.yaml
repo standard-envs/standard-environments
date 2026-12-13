@@ -124,3 +124,17 @@
   status: pass
   method: "Searched okf/architectures/two-vm-gcp-batch.md for RunnerLaunchMetering, _write_handle, _phase_endings, LaunchMeter, and meter; read lines 1020-1045 against gcp_batch_runner.py (_write_handle, _phase_starts) and updated lines 1032-1036. The rest of the note was not re-read."
   details: "Updated the RunnerLaunchMetering paragraph to include _phase_starts -> started() alongside _phase_endings -> ended()."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:55:05.695748Z"
+  kind: reread
+  status: pass
+  method: "Re-checked okf/adrs/adr-0004-two-vm-isolated-execution.md (lines 1-95) after updating _phase_starts in gcp_batch_runner.py to retry active running phases; two-VM isolation invariant is unchanged."
+  details: "Verified unaffected by PR 3956 round 1 Codex P2 retry fix in _phase_starts."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:55:07.929503Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 1020-1045 of okf/architectures/two-vm-gcp-batch.md against updated _phase_starts in gcp_batch_runner.py and updated lines 1032-1037. Rest of note not re-read."
+  details: "Updated RunnerLaunchMetering paragraph for idempotent _phase_starts retries on running phases."

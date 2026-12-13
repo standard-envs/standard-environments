@@ -363,10 +363,16 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
 async def record_start(
     session: AsyncSession, attempt_key: str, running_at: datetime
 ) -> bool:
-    """Record *running_at* once for *attempt_key*; False when the attempt is unknown."""
+    """Record *running_at* once for *attempt_key*; False if unknown or already set."""
     attempt_id = await session.scalar(
-        sa.select(ComputeUsageAttempt.attempt_id).where(
-            ComputeUsageAttempt.attempt_key == attempt_key
+        sa.select(ComputeUsageAttempt.attempt_id)
+        .outerjoin(
+            ComputeUsageStart,
+            ComputeUsageStart.attempt_id == ComputeUsageAttempt.attempt_id,
+        )
+        .where(
+            ComputeUsageAttempt.attempt_key == attempt_key,
+            ComputeUsageStart.attempt_id.is_(None),
         )
     )
     if attempt_id is None:

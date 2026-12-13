@@ -767,6 +767,10 @@ class PluginRunActivities:
             # No event reaches a row past `queued`: `finish` waits out the stop.
             await deps.jobs.cancel(execution)
             return Seen(state=ExecutionState.CANCELLED)
+        # Review note (PR 3956): terminal/stop views immediately run finish ->
+        # close_cloud_run -> record_close(running_at=view.start_time), settling the
+        # charge and deleting compute_usage_active; writing compute_usage_starts then
+        # adds a dead write with no effect on live in-flight charges.
         if view.state is ExecutionState.RUNNING and view.start_time is not None:
             await record_cloud_run_start(
                 deps.sessions,

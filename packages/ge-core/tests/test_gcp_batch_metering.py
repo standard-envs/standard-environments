@@ -204,3 +204,34 @@ async def test_a_disk_peak_is_held_to_the_disk_its_phase_launched_on(
         stored.append(PhaseUsage.model_validate(ending.usage).disk_peak_gib)
 
     assert stored == [70, 30]
+
+
+async def test_running_phase_retries_start_on_subsequent_handle_write(
+    tmp_path: Path,
+) -> None:
+    """Codex P2: a running phase retries start reporting on later handle writes so a
+    transient error or pre-migration handle recovers, and stops once ended."""
+    h, meter = _metered(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(agent, RUNNING)
+    handle = await h.runner.status(handle)
+    assert len(meter.starts) == 1
+    expected_key, expected_running_at = meter.starts[0]
+
+    # Simulate a later handle write while the phase is still RUNNING (e.g. retry after
+    # transient start write failure, or a handle already running before rollout).
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None
+    await h.runner._write_handle(typed)
+    assert meter.starts == [
+        (expected_key, expected_running_at),
+        (expected_key, expected_running_at),
+    ]
+
+    # Once the phase succeeds, no further start is emitted for that ended phase.
+    h.batch.set_state(agent, SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    await h.runner.status(handle)
+    assert len(meter.starts) == 2

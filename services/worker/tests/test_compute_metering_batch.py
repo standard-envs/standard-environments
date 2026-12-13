@@ -377,13 +377,16 @@ async def test_launched_execution_asks_on_when_one_lane_refuses(caplog):
 
 
 async def test_record_start_inserts_idempotently_and_returns_false_when_unknown():
-    """`record_start` writes running_at via ON CONFLICT DO NOTHING, skipping unknown."""
+    """`record_start` skips unknown or already-started keys and inserts once."""
     from uuid import UUID
 
     session = AsyncMock()
     session.scalar.return_value = None
     assert await record_start(session, "missing-key", NOW) is False
     session.execute.assert_not_awaited()
+    select_sql = str(session.scalar.await_args.args[0].compile())
+    assert "LEFT OUTER JOIN compute_usage_starts" in select_sql
+    assert "compute_usage_starts.attempt_id IS NULL" in select_sql
 
     aid = UUID(int=42)
     session.scalar.return_value = aid
