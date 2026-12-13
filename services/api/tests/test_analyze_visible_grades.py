@@ -61,12 +61,16 @@ class _Session:
 
     def __init__(self, grades: list[Any]) -> None:
         """Answer a `trial_grades` read with *grades*."""
-        self.grades, self.sql = grades, []
+        self.grades = grades
+        self.sql: list[str] = []
+        self.params: list[dict[str, Any]] = []
 
     async def execute(self, stmt: Any, *_: Any) -> _Result:
         """Run one statement against the recorded rows."""
-        sql = str(stmt.compile(dialect=postgresql.dialect()))
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        sql = str(compiled)
         self.sql.append(sql)
+        self.params.append(dict(compiled.params))
         return _Result(self.grades if "FROM trial_grades" in sql else [])
 
     async def scalars(self, stmt: Any, *_: Any) -> _Result:
@@ -210,8 +214,8 @@ async def test_null_rewards_count_as_grades_but_never_judge(
 async def test_the_grade_read_keeps_both_visibility_predicates_and_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One statement: the viewer's job and trial predicates, the roots of the trials
-    read inside it, every reward, in submission order."""
+    """One statement: distinct roots joined to grades, lateral visibility fences,
+    aliased outer task join, every reward, in submission order."""
     seen: list[Any] = []
 
     def marker(name: str):
@@ -232,15 +236,84 @@ async def test_the_grade_read_keeps_both_visibility_predicates_and_order(
     assert await visible_grades(session, CONTRIBUTOR, trial_ids) == []
 
     [sql] = session.sql
-    assert seen == [("job_marker", CONTRIBUTOR), ("trial_marker", CONTRIBUTOR)]
-    assert "job_marker AND trial_marker" in sql
-    assert re.search(
-        r"trial_grades\.run_trial_id = ANY \(array\(\(SELECT DISTINCT "
-        r"trial_outcomes\.root_trial_id FROM trial_outcomes "
-        r"WHERE trial_outcomes\.trial_id = ANY \(%\(\w+\)s::UUID\[\]\)\)\)\)",
-        " ".join(sql.split()),
+    [params] = session.params
+    flat = " ".join(sql.split())
+    assert len(seen) == 2
+    assert dict(seen) == {"trial_marker": CONTRIBUTOR, "job_marker": CONTRIBUTOR}
+    assert "ANY (array(" not in flat
+    roots_match = re.search(
+        r"FROM trial_grades JOIN \(SELECT DISTINCT "
+        r"trial_outcomes\.root_trial_id(?: AS root_trial_id)? "
+        r"FROM trial_outcomes WHERE trial_outcomes\.trial_id = ANY "
+        r"\(%\((\w+)\)s::UUID\[\]\)\) AS grade_roots ON "
+        r"grade_roots\.root_trial_id = trial_grades\.run_trial_id",
+        flat,
     )
-    assert "reward IS NOT NULL" not in sql
-    assert sql.endswith(
+    assert roots_match is not None
+    assert params[roots_match.group(1)] == trial_ids
+    trial_match = re.search(
+        r"JOIN LATERAL \(SELECT trials\.task_id(?: AS task_id)?, "
+        r"trials\.task_digest(?: AS task_digest)? FROM trials WHERE "
+        r"trials\.trial_id = trial_grades\.grade_trial_id AND trial_marker "
+        r"LIMIT ALL OFFSET %\((\w+)\)s\) AS visible_trial ON true",
+        flat,
+    )
+    assert trial_match is not None
+    assert params[trial_match.group(1)] == 0
+    job_match = re.search(
+        r"JOIN LATERAL \(SELECT job_submissions\.retry_of_trial_id"
+        r"(?: AS retry_of_trial_id)?, job_submissions\.source_agent_job_id"
+        r"(?: AS source_agent_job_id)?, job_submissions\.retained_output_ref"
+        r"(?: AS retained_output_ref)?, job_submissions\.source_evidence_digest"
+        r"(?: AS source_evidence_digest)? FROM job_submissions WHERE "
+        r"job_submissions\.job_id = trial_grades\.grading_job_id AND job_marker "
+        r"LIMIT ALL OFFSET %\((\w+)\)s\) AS visible_job ON true",
+        flat,
+    )
+    assert job_match is not None
+    assert params[job_match.group(1)] == 0
+    assert re.search(
+        r"LEFT OUTER JOIN tasks AS tasks_1 "
+        r"ON tasks_1\.task_id = visible_trial\.task_id",
+        flat,
+    )
+    assert "reward IS NOT NULL" not in flat
+    assert flat.endswith(
         "ORDER BY trial_grades.submitted_at ASC NULLS LAST, trial_grades.grade_trial_id"
+    )
+
+
+@pytest.mark.asyncio
+async def test_visible_grades_skips_database_on_empty_trial_ids() -> None:
+    """An empty board trial list returns no grades without issuing SQL."""
+    session = _Session([])
+    assert await visible_grades(session, CONTRIBUTOR, []) == []
+    assert session.sql == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "role", [Role.CONTRIBUTOR, Role.DEV, Role.ADMIN], ids=["contrib", "dev", "admin"]
+)
+async def test_visible_grades_compiles_real_visibility_predicates_for_every_role(
+    role: Role,
+) -> None:
+    """Real job and trial visibility predicates compile cleanly inside the lateral
+    joins with an aliased Task for contributor, dev, and admin viewers."""
+    session = _Session([])
+    principal = Principal(user_id="user-1", role=role)
+    assert await visible_grades(session, principal, [uuid4(), uuid4()]) == []
+    [sql] = session.sql
+    flat = " ".join(sql.split())
+    assert "ANY (array(" not in flat
+    assert (
+        "AS grade_roots ON grade_roots.root_trial_id = trial_grades.run_trial_id"
+        in flat
+    )
+    assert "JOIN LATERAL (" in flat
+    assert ") AS visible_trial ON true" in flat
+    assert ") AS visible_job ON true" in flat
+    assert (
+        "LEFT OUTER JOIN tasks AS tasks_1 ON tasks_1.task_id = visible_trial.task_id"
+        in flat
     )

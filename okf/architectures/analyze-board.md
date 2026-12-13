@@ -1326,10 +1326,14 @@ The board build adds three sections to the document, and the status read adds on
   as `regrades` is. Since STA-894 both come from one statement, `analyze_judging.visible_grades`:
   every `trial_grades` row of the board's runs the viewer may read (`job_visible_to`,
   `trial_visible_to`), counted and additional, null rewards included, in `submitted_at` order.
-  The runs are the roots of the board's trial ids, read in the same statement as
-  `run_trial_id = ANY(ARRAY(SELECT DISTINCT root_trial_id ...))`, so the roots, the grades and
-  the viewer's access come from one snapshot; the trial ids themselves come from the board's
-  own earlier read. `regrades` counts every row; `board_judging` uses only the rows with a
+  The runs are the roots of the board's trial ids: `visible_grades` returns `[]` without
+  querying when `trial_ids` is empty, and otherwise joins a `DISTINCT`
+  `trial_outcomes.root_trial_id` subquery (`grade_roots`) on `trial_grades.run_trial_id`
+  with correlated `OFFSET 0` `LATERAL` lookups for `Trial` (`visible_trial`, applying
+  `trial_visible_to`) and `JobSubmission` (`visible_job`, applying `job_visible_to`), so
+  the roots, the grades and the viewer's access come from one snapshot; the trial ids
+  themselves come from the board's own earlier read. `regrades` counts every row;
+  `board_judging` uses only the rows with a
   reward, so a null reward names no judge and adds no lookup, source, contract or count. It
   names each grade's judge by its grading job's `REWARDKIT_JUDGE`,
   `REWARDKIT_MODEL` and `AGY_MODEL_EFFORT` (`jobs.judge_selectors_for_jobs`); a job that names
@@ -1373,6 +1377,15 @@ The board build adds three sections to the document, and the status read adds on
   owner, a shared reader and a stranger, under forced generic and custom plans, with the
   same rows (STA-894). The literal single read with `IN (subquery)` took up to 1.66 of their
   time under a generic plan, which looped every grade in the table against the roots.
+  In STA-949 (2026-12-13, dev Cloud SQL PG 18.7), `ANY(ARRAY(...))` was estimated at 10
+  rows for RandomBench's 5,666 contributor-visible grades (5,761 board trials, 5,712 roots),
+  causing a nested loop against visible trials (7.8–8.0 s warm with STA-946's hashed
+  `_shared_job_ids`; 6.1–9.1 s on pre-STA-946 main), while plain `JOIN`/`IN` regressed to
+  5.3–13.2 s under `force_generic_plan` and 33.5–45.1 s before STA-946. Joining `grade_roots`
+  with correlated `OFFSET 0` `LATERAL` visibility fences drives from candidate grades by PK
+  under both custom and generic plans, dropping RandomBench contributor reads to ~0.5–0.9 s
+  with STA-946 (and Writing Output Bench to ~0.4–0.6 s) with no regression before STA-946
+  and exact row parity across `contributor`, `dev` and `admin`.
 - **`stats.invented_claims`**, added per viewer by the status read
   (`analyze_invented_claims.board_invented_claims`), as `regrades` and `judging` are (STA-111,
   ADR-0034 H1). Its runs are the board's scored ones (`analyze_judging.run_configs` with
