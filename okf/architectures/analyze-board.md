@@ -2448,6 +2448,11 @@ outside the viewer's own and public tasks' (none on a public board): evaluated w
 run's history on each read. Since 2026-11-13 `shared_job` reads from each job outward (the
 sharing section of `okf/datasets/custom-benchmarks.md`): one run's 346 trials checked whole
 took 241 ms on production against 631 ms with the earlier form in the same minutes.
+On 2026-12-13 a contributor's check of RandomBench's board (5,761 trials, 5,287 of them
+outside those) took 4,968-5,322 ms, and Writing Output Bench's (24 trials) 5,729-9,460 ms, on
+the shared database, because Postgres rescanned `shared_job`'s set for each trial instead of
+hashing it. With the set read through `job_submissions` (STA-946) they took 630-850 ms and
+528-675 ms, with every viewer's decisions unchanged.
 
 Measured on 2026-10-28 on the production copy over loopback, with Postgres 18.6
 (`wal_level=logical`), the real API and `zero-cache` 1.10 and a Node client: APEX's 1,926

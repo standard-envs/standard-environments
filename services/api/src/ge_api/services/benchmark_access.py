@@ -611,9 +611,12 @@ def _shared_job_ids(
         direct_jobs = direct_jobs.join(
             JobSubmission, JobSubmission.job_id == direct.c.job_id
         ).where(JobSubmission.task_id.in_(sa.select(family_tasks.c.task_id)))
-    descended = sa.select(chain.c.origin_job_id).where(
+    reached = sa.select(chain.c.origin_job_id).where(
         _in_shared_run(shared_all, chain.c.job_id)
     )
+    # Through the table: sized from the walk, the set was estimated at 2.35M jobs for
+    # 13,258, too big to hash, and rescanned per trial row (STA-946, 2026-12-13).
+    descended = sa.select(JobSubmission.job_id).where(JobSubmission.job_id.in_(reached))
     return direct_jobs.union(descended)
 
 
