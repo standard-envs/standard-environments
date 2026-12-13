@@ -59,7 +59,7 @@ scrubs one complete step at a time, and inserts at most 32 chunks per batch.
 Scopes that exceed a preparation limit publish `unavailable` with `display_limit`;
 they are never truncated, and retained original files remain downloadable. A source the
 artifact reader refuses before those checks (over its own 512 MiB bound, unsafe, unreadable or
-withheld by the scrubber) never reaches them and publishes the generic `unavailable` with
+not valid JSON) never reaches them and publishes the generic `unavailable` with
 `trajectory_absent_or_refused`.
 An absent step stays pending while the trial's preparation request is active;
 only a completed preparation can establish that the step artifact is absent. The
@@ -228,7 +228,8 @@ whether a file exists, so no page skips the raw read on it. The raw preview
 `GET /trials/{id}/artifacts/{name}` takes `empty_if_unavailable=true` (default false). For
 the combined, explicit root or per-step trajectory it answers a bodyless 204 where an
 authorized, resolved, unpurged trial's current scrubbed read returns the reader's one
-unavailable value (absent, withheld and out-of-catalog alike). An unresolved or denied trial,
+unavailable value (`read_artifact` answers not in the catalog, not on disk and refused by its
+safety checks alike, so an unreadable trajectory is a 204 too). An unresolved or denied trial,
 a purged run, a thrown error (503 included), any other artifact and every download keep their
 status, with `private, no-store` on all of them. `fetchTracePreview` always sends the flag and
 reads a 204 or an older server's 404 as `null`, so the recorded fallback of the workbench and
