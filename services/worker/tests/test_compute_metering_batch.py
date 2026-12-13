@@ -29,6 +29,8 @@ from ge_worker.metering import (
     JobUsageMeter,
     close_cloud_run,
     cloud_run_recorder,
+    record_cloud_run_start,
+    record_start,
 )
 
 NOW = datetime(2026, 9, 14, 12, tzinfo=UTC)
@@ -372,3 +374,38 @@ async def test_launched_execution_asks_on_when_one_lane_refuses(caplog):
 
     assert found == name
     assert "a1" in caplog.text
+
+
+async def test_record_start_inserts_idempotently_and_returns_false_when_unknown():
+    """`record_start` writes running_at via ON CONFLICT DO NOTHING, skipping unknown."""
+    from uuid import UUID
+
+    session = AsyncMock()
+    session.scalar.return_value = None
+    assert await record_start(session, "missing-key", NOW) is False
+    session.execute.assert_not_awaited()
+
+    aid = UUID(int=42)
+    session.scalar.return_value = aid
+    assert await record_start(session, "known-key", NOW) is True
+    [stmt] = session.execute.await_args.args
+    sql = str(stmt.compile())
+    assert "INSERT INTO compute_usage_starts" in sql
+    assert "ON CONFLICT" in sql
+
+
+async def test_job_usage_meter_and_cloud_run_start_fail_open_on_db_error(caplog):
+    """Start hooks never fail a launch or poll when the database is unavailable."""
+
+    @asynccontextmanager
+    async def broken_sessions():
+        """Simulate a database outage."""
+        raise ConnectionError("db down")
+        yield  # pragma: no cover
+
+    meter = JobUsageMeter(broken_sessions)  # type: ignore[arg-type]
+    with caplog.at_level(logging.WARNING, logger="ge_worker.metering"):
+        await meter.started("ge-job-agent", NOW)
+        await record_cloud_run_start(broken_sessions, "plugin_run:a1", NOW)  # type: ignore[arg-type]
+    assert "ge-job-agent" in caplog.text
+    assert "plugin_run:a1" in caplog.text

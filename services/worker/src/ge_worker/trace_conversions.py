@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -40,6 +41,7 @@ from ge_worker.lost_launches import launched_execution
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
+    record_cloud_run_start,
     trace_conversion_attempt_key,
 )
 from ge_worker.plugin_runs import (
@@ -276,6 +278,11 @@ class TraceConversionActivities:
             raise ApplicationError(
                 message, execution, type=failure_type, non_retryable=True
             ) from exc
+        await record_cloud_run_start(
+            deps.sessions,
+            trace_conversion_attempt_key(group_id),
+            datetime.now(UTC),
+        )
         return execution
 
     @activity.defn(name="trace_conversion_poll")

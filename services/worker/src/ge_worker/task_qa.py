@@ -50,6 +50,7 @@ from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
     conversation_feature,
+    record_cloud_run_start,
     task_qa_attempt_key,
 )
 from ge_worker.plugin_runs import (
@@ -288,6 +289,11 @@ class TaskQaActivities:
             raise ApplicationError(
                 message, execution, type=failure_type, non_retryable=True
             ) from exc
+        await record_cloud_run_start(
+            deps.sessions,
+            task_qa_attempt_key(session_id, generation),
+            datetime.now(UTC),
+        )
         return execution
 
     @activity.defn(name="task_qa_poll")

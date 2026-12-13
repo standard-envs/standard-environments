@@ -21,12 +21,19 @@ const runs: ChargeRun[] = [
   { month: "2026-12", organizationId: "org", userId: "me", feature: "future_feature", subjectKind: "job", subjectId: "older-run", launchedAt: Date.UTC(2026, 11, 9), chargeCents: 900, state: "charged" },
   { month: "2027-01", organizationId: "org", userId: "bob", feature: "harbor_run", subjectKind: "job", subjectId: "bob-run", launchedAt: Date.UTC(2027, 0, 6), chargeCents: 1000, state: "charged" },
 ];
+const inFlightMock = vi.hoisted(() => ({ refetch: vi.fn(), data: undefined as unknown }));
 vi.mock("@/data/charges-hooks", () => ({
   useChargeTotals: (_viewer: string, organizationId?: string) => ({ data: organizationId ? [own[1], own[2], other] : own }),
   useChargeRuns: (_viewer: string, request: ChargeRunRequest) => {
     const matching = runs.filter((run) => run.month === request.month && (request.organizationId ? run.organizationId === request.organizationId : run.userId === "me") && (!request.userId || run.userId === request.userId) && (!request.feature || run.feature === request.feature));
     return { data: { total: matching.length, page: request.page, pageSize: 50, runs: matching } };
   },
+  useInFlightCharges: (_viewer: string, _organizationId: string | undefined, _month: string, running: number) => ({
+    data: running > 0 ? inFlightMock.data : undefined,
+    isFetching: false,
+    error: null,
+    refetch: inFlightMock.refetch,
+  }),
 }));
 
 it("shows the latest month's own charges across organizations with running and zero-cent rows", () => {
@@ -41,7 +48,7 @@ it("shows the latest month's own charges across organizations with running and z
   expect(within(runs).getAllByText("Harbor run")).toHaveLength(3);
   expect(within(runs).getByText("Running")).toBeInTheDocument();
   expect(within(runs).getByText("$0.17")).toBeInTheDocument();
-  expect(within(runs).getByText("$0.00")).toBeInTheDocument();
+  expect(within(runs).getAllByText("$0.00")).toHaveLength(2); // running in-flight $0.00 and charged zero-cent run-2
   expect(within(runs).getAllByText("Charged")).toHaveLength(3); // header and two charged runs
   expect(screen.queryByText(/markup|cost per second/i)).toBeNull();
   fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-12" } });
@@ -82,4 +89,26 @@ it("keeps the chosen organization while the organizations read is pending or fai
     expect(screen.getByLabelText("Scope")).toHaveValue("org");
     expect(screen.getByRole("table", { name: "People" })).toBeInTheDocument();
   }
+});
+
+it("displays live in-flight cents and manual refresh when runs are active and hides them on idle months", () => {
+  data.organizations = [{ organizationId: "org", kind: "shared", role: "member", name: "Team" }];
+  inFlightMock.refetch.mockClear();
+  inFlightMock.data = {
+    asOf: "2027-01-09T00:05:00Z",
+    totalInFlightCents: 35,
+    byFeatureCents: { harbor_run: 35 },
+    byPersonCents: {},
+    byRun: [{ month: "2027-01", organizationId: "platform", userId: "me", feature: "harbor_run", subjectKind: "job", subjectId: "run-1", inFlightCents: 35 }],
+  };
+  render(<Charges />);
+  expect(within(screen.getByRole("region", { name: "Monthly total" })).getByText("$0.35")).toBeInTheDocument();
+  expect(within(screen.getByRole("table", { name: "Kinds of work" })).getByText("$0.35")).toBeInTheDocument();
+  expect(within(screen.getByRole("table", { name: "Runs" })).getByText("$0.35")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(inFlightMock.refetch).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-12" } });
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  expect(screen.queryByText("$0.35")).toBeNull();
+  inFlightMock.data = undefined;
 });

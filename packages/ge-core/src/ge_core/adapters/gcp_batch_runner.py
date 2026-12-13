@@ -1115,6 +1115,8 @@ class GcpBatchRunner:
             handle.job_id, PROVIDER, handle.model_dump_json(indent=2)
         )
         if self._meter is not None:
+            for attempt_key, running_at in _phase_starts(prior, handle):
+                await self._meter.started(attempt_key, running_at)
             for ending in _phase_endings(prior, handle, self._clock()):
                 await self._meter.ended(ending)
 
@@ -5089,6 +5091,25 @@ def _launch_record(
         gpu_count=gpu.gpus if gpu else 0,
         external_ip=request.external_ip,
     )
+
+
+def _phase_starts(
+    prior: GcpBatchHandle | None, current: GcpBatchHandle
+) -> list[tuple[str, datetime]]:
+    """Attempts that first report `running_at` on this handle write."""
+    starts: list[tuple[str, datetime]] = []
+    for old, new in (
+        (prior.agent if prior else None, current.agent),
+        (prior.grader if prior else None, current.grader),
+    ):
+        if (
+            new is not None
+            and new.job_name
+            and new.running_at is not None
+            and (old is None or old.job_name != new.job_name or old.running_at is None)
+        ):
+            starts.append((new.job_name.rsplit("/", 1)[-1], new.running_at))
+    return starts
 
 
 def _phase_endings(

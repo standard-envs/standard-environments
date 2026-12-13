@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useChargeRuns, useChargeTotals } from "./charges-hooks";
+import { useChargeRuns, useChargeTotals, useInFlightCharges } from "./charges-hooks";
 
 const replica = vi.hoisted(() => ({ totals: undefined as unknown, runs: undefined as unknown, args: undefined as unknown }));
 vi.mock("@/lib/zero-reads", () => ({
@@ -18,8 +18,8 @@ function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-const total = { month: "2026-12", organizationId: "org", userId: "viewer", feature: "harbor_run", chargeCents: 17, runs: 51, running: 1 };
-const run = { month: "2026-12", organizationId: "org", userId: "viewer", feature: "harbor_run", subjectKind: "job", subjectId: "run-1", launchedAt: Date.UTC(2026, 11, 9), chargeCents: 17, state: "running" };
+const total = { month: "2026-12", organizationId: "org", userId: "viewer", feature: "harbor_run", chargeCents: 17, inFlightCents: 0, runs: 51, running: 1 };
+const run = { month: "2026-12", organizationId: "org", userId: "viewer", feature: "harbor_run", subjectKind: "job", subjectId: "run-1", launchedAt: Date.UTC(2026, 11, 9), chargeCents: 17, inFlightCents: 0, state: "running" };
 afterEach(() => { client.clear(); vi.unstubAllGlobals(); replica.totals = undefined; replica.runs = undefined; });
 
 it("waits for Zero and treats its empty answer as authoritative", () => {
@@ -79,4 +79,38 @@ it("requests the selected organization, person, feature and page over REST", asy
   const hook = renderHook(() => useChargeRuns("viewer", { month: "2026-12", organizationId: "org", userId: "viewer", feature: "harbor_run", page: 2 }, 0), { wrapper });
   await waitFor(() => expect(hook.result.current.data).toEqual({ runs: [run], page: 2, pageSize: 50, total: 51 }));
   expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/charges/runs?month=2026-12&page=2&organization_id=org&user_id=viewer&feature=harbor_run"), expect.anything());
+});
+
+it("skips /charges/in-flight when running is zero and fetches only on transitions or manual refresh with no timers", async () => {
+  const payload = {
+    as_of: "2026-12-09T00:05:00Z",
+    total_in_flight_cents: 12,
+    by_feature_cents: { harbor_run: 12 },
+    by_person_cents: { viewer: 12 },
+    by_run: [{ month: "2026-12", organization_id: "org", user_id: "viewer", feature: "harbor_run", subject_kind: "job", subject_id: "run-1", in_flight_cents: 12 }],
+  };
+  const fetch = vi.fn(async () => new Response(JSON.stringify(payload)));
+  vi.stubGlobal("fetch", fetch);
+
+  const idle = renderHook(
+    ({ running, key }: { running: number; key: string }) => useInFlightCharges("viewer", "org", "2026-12", running, key),
+    { wrapper, initialProps: { running: 0, key: "1:17" } },
+  );
+  expect(idle.result.current.data).toBeUndefined();
+  expect(fetch).not.toHaveBeenCalled();
+
+  idle.rerender({ running: 1, key: "2:17" });
+  await waitFor(() => expect(idle.result.current.data?.totalInFlightCents).toBe(12));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/charges/in-flight?month=2026-12&organization_id=org"), expect.anything());
+
+  idle.rerender({ running: 1, key: "3:25" });
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+
+  await idle.result.current.refetch();
+  expect(fetch).toHaveBeenCalledTimes(3);
+
+  idle.rerender({ running: 0, key: "3:25" });
+  expect(idle.result.current.data).toBeUndefined();
+  expect(fetch).toHaveBeenCalledTimes(3);
 });

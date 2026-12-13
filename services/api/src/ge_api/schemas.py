@@ -5829,6 +5829,7 @@ class ChargeTotalRead(BaseModel):
     charge_cents: int
     runs: int
     running: int
+    in_flight_cents: int = 0
 
 
 class ChargesRead(BaseModel):
@@ -5861,6 +5862,7 @@ class ChargeRunRead(BaseModel):
     launched_at: datetime
     charge_cents: int
     state: Literal["running", "charged", "not_charged"]
+    in_flight_cents: int = 0
 
 
 class ChargeRunsRead(BaseModel):
@@ -5870,6 +5872,28 @@ class ChargeRunsRead(BaseModel):
     page: int
     page_size: int
     total: int
+
+
+class InFlightRunChargeRead(BaseModel):
+    """Live in-flight charge in whole cents for one active run (ADR-0020)."""
+
+    month: str
+    organization_id: str
+    user_id: str
+    feature: str
+    subject_kind: str
+    subject_id: str
+    in_flight_cents: int
+
+
+class InFlightChargesRead(BaseModel):
+    """Server-computed live in-flight integer cents for active runs (ADR-0020)."""
+
+    as_of: datetime
+    total_in_flight_cents: int
+    by_feature_cents: dict[str, int]
+    by_person_cents: dict[str, int]
+    by_run: list[InFlightRunChargeRead]
 
 
 class ComputeAccuracyRead(BaseModel):

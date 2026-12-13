@@ -47,6 +47,7 @@ covers:
   - "services/api/migrations/versions/20261212_usage_close_backfill.py"
   - "services/api/migrations/versions/20261213_usage_close_pending_stats.py"
   - "services/api/migrations/versions/20261213_compute_usage_attempt_sort_indexes.py"
+  - "services/api/migrations/versions/20261213_compute_usage_active.py"
   - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/db/tables/__init__.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
@@ -57,6 +58,7 @@ covers:
   - "services/api/src/ge_api/services/compute_usage_projection.py"
   - "services/api/src/ge_api/services/compute_usage_stored.py"
   - "services/api/tests/test_compute_charges.py"
+  - "services/api/tests/test_compute_usage_active_migration.py"
   - "services/api/tests/test_compute_usage_api.py"
   - "services/api/tests/test_compute_usage_projection.py"
   - "services/api/tests/test_compute_usage_stored.py"
@@ -112,7 +114,7 @@ month rollups only distinguish `platform:compute` from non-platform accounts.
 
 ## The books
 
-Eight append-only tables (`services/api/src/ge_api/db/tables/compute_usage.py`), each
+Nine append-only tables (`services/api/src/ge_api/db/tables/compute_usage.py`), each
 refusing `UPDATE` and `DELETE` through `compute_usage_append_only()`, with soft
 references only, so a deleted job, analysis or user keeps its usage (R20):
 
@@ -133,6 +135,7 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
   `launch_organization(NEW.user_id)`);
   the migration backfilled historical attempts by disabling and re-enabling
   `trg_compute_usage_attempts_append_only` inside the same transaction.
+- `compute_usage_starts` (since 2026-12-13, STA-931, [ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), written once (`ON CONFLICT DO NOTHING`) when an open attempt enters its billable running state (`running_at`). Batch trial phases emit starts from `GcpBatchRunner._write_handle` (`_phase_starts` -> `LaunchMeter.started` -> `JobUsageMeter.started` / `record_start`); Cloud Run launches call `record_cloud_run_start` right after `:run` succeeds; Batch plugin runs (`BatchPluginJobs`) call `record_cloud_run_start` in `PluginRunActivities.poll` when `ExecutionState.RUNNING` first carries `view.start_time`.
 - `compute_usage_closes`, written once when the attempt stops, carrying the outcome,
   the payer and the payer rule's version.
 - `compute_usage_measurements` (since 2026-11-01), written with the close of an attempt
@@ -580,6 +583,9 @@ the charge of its finished attempts. An attempt with no organization is under `p
 | an account's totals | `charges.mine` | `GET /charges` |
 | an organization's totals by person | `charges.organization` | `GET /organizations/{organization_id}/charges` |
 | a month's runs, of either | `charges.runs` | `GET /charges/runs` |
+| live in-flight cents for active runs | — (server-only, ADR-0020) | `GET /charges/in-flight` |
+
+Since STA-931 ([ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), migration `f3a8c6d21e94` also maintains a server-only `compute_usage_active` table (never replicated to Zero) holding currently open attempts, updated by `AFTER INSERT` triggers on `compute_usage_attempts`, `compute_usage_starts` (filling `running_at` while open), and `compute_usage_closes` (deleting closed attempts). `running_charge_cents` (`ge_core/metering/charges.py`) evaluates each active attempt's fixed `charge_micros_per_second` against elapsed running time using `estimate_from_rate` (returning `0` while queued with `running_at IS NULL`, unpriced, or before `CHARGES_FROM`, and applying Compute Engine's 60-second minimum once running). `GET /charges/in-flight` (optional `organization_id` owner-checked via `_check_owner`, optional Pacific `BILL_DAY` `month`) returns integer cents only (`as_of`, `total_in_flight_cents`, `by_feature_cents`, `by_person_cents` for org owners, and `by_run`), and the three REST charge routes include `in_flight_cents: int = 0` when running rows are present. On Settings → Charges, `useInFlightCharges` skips fetching when `running === 0` and refreshes only on mount, scope/month switch, Zero `running`/`runs`/`chargeCents` transitions, or the manual **Refresh** button (zero timers or polling), showing live `In flight` amounts in Monthly total, Kinds of work, People, and Running rows of Runs.
 
 The organization reads are for its current owners. REST answers 404 to someone not in it, and 403
 to a plain member and for a personal or the internal organization. Zero sends those viewers no

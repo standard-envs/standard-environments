@@ -7,10 +7,22 @@ import { detailMessage } from "./request-detail";
 const totalWire = z.object({
   month: z.string(), organization_id: z.string(), user_id: z.string(), feature: z.string(),
   charge_cents: z.number().int(), runs: z.number().int(), running: z.number().int(),
+  in_flight_cents: z.number().int().default(0),
 });
 const runWire = totalWire.omit({ runs: true, running: true }).extend({
   subject_kind: z.string(), subject_id: z.string(), launched_at: z.string(),
   state: z.enum(["running", "charged", "not_charged"]),
+});
+const inFlightRunWire = z.object({
+  month: z.string(), organization_id: z.string(), user_id: z.string(), feature: z.string(),
+  subject_kind: z.string(), subject_id: z.string(), in_flight_cents: z.number().int(),
+});
+const inFlightWire = z.object({
+  as_of: z.string(),
+  total_in_flight_cents: z.number().int(),
+  by_feature_cents: z.record(z.string(), z.number().int()),
+  by_person_cents: z.record(z.string(), z.number().int()),
+  by_run: z.array(inFlightRunWire),
 });
 const totalsWire = z.object({ totals: z.array(totalWire) });
 const runsWire = z.object({ runs: z.array(runWire), page: z.number().int(), page_size: z.number().int(), total: z.number().int() });
@@ -24,6 +36,7 @@ export interface ChargeTotal {
   chargeCents: number;
   runs: number;
   running: number;
+  inFlightCents?: number;
 }
 
 /** One run's charge, including the finished attempts of a running run. */
@@ -32,6 +45,26 @@ export interface ChargeRun extends Omit<ChargeTotal, "runs" | "running"> {
   subjectId: string;
   launchedAt: number;
   state: string;
+}
+
+/** Live in-flight charge for one active run, in integer cents. */
+export interface InFlightRunCharge {
+  month: string;
+  organizationId: string;
+  userId: string;
+  feature: string;
+  subjectKind: string;
+  subjectId: string;
+  inFlightCents: number;
+}
+
+/** Server-computed live in-flight charges in integer cents only. */
+export interface InFlightCharges {
+  asOf: string;
+  totalInFlightCents: number;
+  byFeatureCents: Record<string, number>;
+  byPersonCents: Record<string, number>;
+  byRun: readonly InFlightRunCharge[];
 }
 
 /** Filters for one page of the account's own or a shared organization's runs. */
@@ -74,7 +107,14 @@ async function chargeJson(url: string, signal: AbortSignal): Promise<unknown> {
 
 /** Convert the dimensions shared by total and run rows. */
 function chargeFromWire(row: Omit<z.infer<typeof totalWire>, "runs" | "running">) {
-  return { month: row.month, organizationId: row.organization_id, userId: row.user_id, feature: row.feature, chargeCents: row.charge_cents };
+  return {
+    month: row.month,
+    organizationId: row.organization_id,
+    userId: row.user_id,
+    feature: row.feature,
+    chargeCents: row.charge_cents,
+    inFlightCents: row.in_flight_cents,
+  };
 }
 
 /** Own totals, or those of a shared organization the viewer owns. */
@@ -94,5 +134,27 @@ export async function fetchChargeRuns(request: ChargeRunRequest, signal: AbortSi
   return {
     runs: result.runs.map((row) => ({ ...chargeFromWire(row), subjectKind: row.subject_kind, subjectId: row.subject_id, launchedAt: Date.parse(row.launched_at), state: row.state })),
     page: result.page, pageSize: result.page_size, total: result.total,
+  };
+}
+
+/** Live in-flight integer cents for the viewer's or owned organization's active runs. */
+export async function fetchInFlightCharges(organizationId: string | undefined, month: string, signal: AbortSignal): Promise<InFlightCharges> {
+  const params = new URLSearchParams({ month });
+  if (organizationId) params.set("organization_id", organizationId);
+  const result = inFlightWire.parse(await chargeJson(`${API_BASE_URL}/charges/in-flight?${params}`, signal));
+  return {
+    asOf: result.as_of,
+    totalInFlightCents: result.total_in_flight_cents,
+    byFeatureCents: result.by_feature_cents,
+    byPersonCents: result.by_person_cents,
+    byRun: result.by_run.map((row) => ({
+      month: row.month,
+      organizationId: row.organization_id,
+      userId: row.user_id,
+      feature: row.feature,
+      subjectKind: row.subject_kind,
+      subjectId: row.subject_id,
+      inFlightCents: row.in_flight_cents,
+    })),
   };
 }

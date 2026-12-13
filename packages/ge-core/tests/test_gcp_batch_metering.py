@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from ge_core.gcp_batch.client import CANCELLED, RUNNING, SCHEDULED, SUCCEEDED
@@ -19,11 +19,16 @@ class RecordingMeter:
         """Watch *harness*'s fake Batch."""
         self.harness = harness
         self.launched_at: list[tuple[LaunchRecord, int]] = []
+        self.starts: list[tuple[str, datetime]] = []
         self.endings: list[PhaseEnding] = []
 
     async def launched(self, record: LaunchRecord) -> None:
         """Note the launch and the creates already made."""
         self.launched_at.append((record, len(self.harness.batch.requests)))
+
+    async def started(self, attempt_key: str, running_at: datetime) -> None:
+        """Note the start timestamp."""
+        self.starts.append((attempt_key, running_at))
 
     async def ended(self, ending: PhaseEnding) -> None:
         """Note the ending."""
@@ -62,11 +67,16 @@ async def test_each_phase_is_recorded_before_its_create(tmp_path: Path) -> None:
         REGION,
     )
     assert first.provisioning_model == "STANDARD"
+    # The agent phase reports its start once when entering RUNNING.
+    assert [key for key, _ in meter.starts] == [
+        batch_job_id(spec.job_id, BatchPhase.AGENT)
+    ]
     # The agent phase's close lands before the grader runs, with its own times.
     (ending,) = meter.endings
     assert ending.attempt_key == batch_job_id(spec.job_id, BatchPhase.AGENT)
     assert ending.completed and ending.running_at is not None
     assert ending.machine_type == h.batch.requests[0].machine_type
+    assert meter.starts[0][1] == ending.running_at
 
 
 async def test_a_replaced_attempt_is_closed_and_the_new_one_recorded(

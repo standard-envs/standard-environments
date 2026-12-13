@@ -5503,6 +5503,11 @@
             "title": "Feature",
             "type": "string"
           },
+          "in_flight_cents": {
+            "default": 0,
+            "title": "In Flight Cents",
+            "type": "integer"
+          },
           "launched_at": {
             "format": "date-time",
             "title": "Launched At",
@@ -5594,6 +5599,11 @@
           "feature": {
             "title": "Feature",
             "type": "string"
+          },
+          "in_flight_cents": {
+            "default": 0,
+            "title": "In Flight Cents",
+            "type": "integer"
           },
           "month": {
             "title": "Month",
@@ -16291,6 +16301,94 @@
           "verdicts"
         ],
         "title": "ImprovementIssueRead",
+        "type": "object"
+      },
+      "InFlightChargesRead": {
+        "description": "Server-computed live in-flight integer cents for active runs (ADR-0020).",
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "by_feature_cents": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Feature Cents",
+            "type": "object"
+          },
+          "by_person_cents": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Person Cents",
+            "type": "object"
+          },
+          "by_run": {
+            "items": {
+              "$ref": "#/components/schemas/InFlightRunChargeRead"
+            },
+            "title": "By Run",
+            "type": "array"
+          },
+          "total_in_flight_cents": {
+            "title": "Total In Flight Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "as_of",
+          "total_in_flight_cents",
+          "by_feature_cents",
+          "by_person_cents",
+          "by_run"
+        ],
+        "title": "InFlightChargesRead",
+        "type": "object"
+      },
+      "InFlightRunChargeRead": {
+        "description": "Live in-flight charge in whole cents for one active run (ADR-0020).",
+        "properties": {
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "in_flight_cents": {
+            "title": "In Flight Cents",
+            "type": "integer"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "organization_id": {
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "subject_id": {
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_kind": {
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "organization_id",
+          "user_id",
+          "feature",
+          "subject_kind",
+          "subject_id",
+          "in_flight_cents"
+        ],
+        "title": "InFlightRunChargeRead",
         "type": "object"
       },
       "InstructionOutcome": {
@@ -40949,6 +41047,80 @@
           }
         },
         "summary": "Read Charges",
+        "tags": [
+          "charges"
+        ]
+      }
+    },
+    "/charges/in-flight": {
+      "get": {
+        "description": "Live in-flight cents for the caller's or owned organization's active runs.",
+        "operationId": "readInFlightCharges",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "organization_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InFlightChargesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller does not own that shared organization"
+          },
+          "404": {
+            "description": "The caller is not in that organization, or it does not exist"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read In Flight Charges",
         "tags": [
           "charges"
         ]

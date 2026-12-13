@@ -1,0 +1,112 @@
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:24.398575Z"
+  kind: reread
+  status: pass
+  method: "Read all four notes in full against 20261213_compute_usage_active.py, compute_usage.py, charges.py, runner.py, gcp_batch_runner.py, metering.py, plugin_runs.py, task_qa.py, trace_conversions.py, compute_charges.py, schemas.py, routers/charges.py, charges-client.ts, charges-hooks.ts, charges.tsx, and web/rest-inventory.json."
+  details: "Added ADR-0044 and updated ADR-0020, compute-usage-metering.md, and rest-inventory.md for compute_usage_starts, compute_usage_active, running_charge_cents, GET /charges/in-flight, REST in_flight_cents parity, and zero-polling Settings -> Charges UI."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:24.398575Z"
+  kind: reread
+  status: pass
+  method: "Read all four notes in full against 20261213_compute_usage_active.py, compute_usage.py, charges.py, runner.py, gcp_batch_runner.py, metering.py, plugin_runs.py, task_qa.py, trace_conversions.py, compute_charges.py, schemas.py, routers/charges.py, charges-client.ts, charges-hooks.ts, charges.tsx, and web/rest-inventory.json."
+  details: "Added ADR-0044 and updated ADR-0020, compute-usage-metering.md, and rest-inventory.md for compute_usage_starts, compute_usage_active, running_charge_cents, GET /charges/in-flight, REST in_flight_cents parity, and zero-polling Settings -> Charges UI."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:24.398575Z"
+  kind: reread
+  status: pass
+  method: "Read all four notes in full against 20261213_compute_usage_active.py, compute_usage.py, charges.py, runner.py, gcp_batch_runner.py, metering.py, plugin_runs.py, task_qa.py, trace_conversions.py, compute_charges.py, schemas.py, routers/charges.py, charges-client.ts, charges-hooks.ts, charges.tsx, and web/rest-inventory.json."
+  details: "Added ADR-0044 and updated ADR-0020, compute-usage-metering.md, and rest-inventory.md for compute_usage_starts, compute_usage_active, running_charge_cents, GET /charges/in-flight, REST in_flight_cents parity, and zero-polling Settings -> Charges UI."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:24.398575Z"
+  kind: reread
+  status: pass
+  method: "Read all four notes in full against 20261213_compute_usage_active.py, compute_usage.py, charges.py, runner.py, gcp_batch_runner.py, metering.py, plugin_runs.py, task_qa.py, trace_conversions.py, compute_charges.py, schemas.py, routers/charges.py, charges-client.ts, charges-hooks.ts, charges.tsx, and web/rest-inventory.json."
+  details: "Added ADR-0044 and updated ADR-0020, compute-usage-metering.md, and rest-inventory.md for compute_usage_starts, compute_usage_active, running_charge_cents, GET /charges/in-flight, REST in_flight_cents parity, and zero-polling Settings -> Charges UI."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."
+- note: "okf/architectures/organizations.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."
+- note: "okf/architectures/trace-data.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T21:01:26.711443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via shared files (db/tables/__init__.py, schemas.py, plugin_runs.py, task_qa.py, trace_conversions.py, settings-billing-organizations.json). Ran git grep across all 12 notes for compute_usage_starts, compute_usage_active, record_cloud_run_start, ChargeTotalRead, ChargeRunRead, in_flight_cents, /charges/in-flight, settings-charges, Settings -> Charges, cloud_run_recorder, and close_cloud_run; only organizations.md lines 312 and 532 matched and remain accurate. The rest of these 12 notes were not read."
+  details: "No behavior documented by these 12 notes changed."

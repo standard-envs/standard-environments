@@ -74,6 +74,7 @@
     {"method":"GET","path":"/catalog/components","tag":"catalog","summary":"List registry components","kind":"api-read","files":[]},
     {"method":"POST","path":"/catalog/components","tag":"catalog","summary":"Publish a component","kind":"write","files":[]},
     {"method":"GET","path":"/charges","tag":"charges","summary":"Read Charges","kind":"page-read","files":["src/data/charges-client.ts"]},
+    {"method":"GET","path":"/charges/in-flight","tag":"charges","summary":"Read In Flight Charges","kind":"page-read","files":["src/data/charges-client.ts"]},
     {"method":"GET","path":"/charges/runs","tag":"charges","summary":"Read Charge Runs","kind":"page-read","files":["src/data/charges-client.ts"]},
     {"method":"GET","path":"/custom-benchmarks","tag":"custom-benchmarks","summary":"My live benchmarks","kind":"page-read","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"POST","path":"/custom-benchmarks","tag":"custom-benchmarks","summary":"Create a private custom benchmark","kind":"write","files":["src/data/custom-benchmarks-client.ts"]},

@@ -4,7 +4,7 @@ import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/reac
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import { isZeroRevoked, useZeroChargeRuns, useZeroChargeTotals } from "@/lib/zero-reads";
-import { CHARGE_PAGE_SIZE, fetchChargeRuns, fetchChargeTotals, type ChargeRunRequest } from "./charges-client";
+import { CHARGE_PAGE_SIZE, fetchChargeRuns, fetchChargeTotals, fetchInFlightCharges, type ChargeRunRequest } from "./charges-client";
 
 /** Prefer a completed replica read, including empty, and retire superseded REST cache entries. */
 function useChargeRead<T>(key: QueryKey, fetch: (signal: AbortSignal) => Promise<T>, live: T | undefined, pending: boolean, revoked: boolean, enabled: boolean) {
@@ -44,4 +44,23 @@ export function useChargeRuns(viewer: string, request: ChargeRunRequest | undefi
   const live = Array.isArray(rows) ? { runs: rows.slice((page - 1) * CHARGE_PAGE_SIZE, page * CHARGE_PAGE_SIZE), page, pageSize: CHARGE_PAGE_SIZE, total } : undefined;
   return useChargeRead(["charges", viewer, "runs", filters, page], (signal) => fetchChargeRuns(request!, signal),
     live, rows === ZERO_PENDING, isZeroRevoked(rows), enabled);
+}
+
+/** Event-driven live in-flight charges; skipped when no runs are active and never polled. */
+export function useInFlightCharges(viewer: string, organizationId: string | undefined, month: string, runningCount: number, transitionKey: string) {
+  const enabled = !!viewer && !!month && runningCount > 0;
+  const query = useQuery({
+    queryKey: ["charges", viewer, "in-flight", organizationId ?? null, month, runningCount, transitionKey],
+    queryFn: ({ signal }) => fetchInFlightCharges(organizationId, month, signal),
+    enabled,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchInterval: false,
+  });
+  return {
+    data: enabled ? query.data : undefined,
+    isFetching: enabled && query.isFetching,
+    error: enabled ? query.error : null,
+    refetch: query.refetch,
+  };
 }
