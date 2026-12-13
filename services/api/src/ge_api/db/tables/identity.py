@@ -39,6 +39,7 @@ from ge_core.models.user import (
     OrganizationRole,
     Role,
 )
+from ge_core.ports.identity import BillingPlan
 
 
 class User(Base):
@@ -435,6 +436,44 @@ class Organization(Base):
     #: Attempts launched from here on post ledger charges; NULL is not enrolled, and a
     #: trigger refuses a time already past (ADR-0039).
     charges_from: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+
+class OrganizationBilling(Base):
+    """An organization's plan and balance; a trigger adds the row with the organization,
+    and only `ledger_entries` moves the balance (ADR-0043)."""
+
+    __tablename__ = "organization_billing"
+
+    organization_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("organizations.organization_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    plan: Mapped[BillingPlan] = mapped_column(
+        pg_enum(BillingPlan, "organization_billing_plan"),
+        nullable=False,
+        server_default=BillingPlan.PREPAID.value,
+    )
+    #: Credits less debits on `organization:<id>`; below zero until the launch gate.
+    balance_cents: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default="0"
+    )
+
+
+class StarterGrant(Base):
+    """The one stored starter amount a personal organization gets at enrollment;
+    no row, no grant (ADR-0043)."""
+
+    __tablename__ = "starter_grant"
+    __table_args__ = (
+        sa.CheckConstraint("singleton", name="one_row"),
+        sa.CheckConstraint("amount_cents > 0", name="amount_positive"),
+    )
+
+    singleton: Mapped[bool] = mapped_column(
+        sa.Boolean, primary_key=True, server_default=sa.true()
+    )
+    amount_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
 
 
 class OrganizationMember(Base):

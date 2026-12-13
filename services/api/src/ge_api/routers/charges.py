@@ -10,11 +10,18 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.deps import DbSession, SessionUser
-from ge_api.schemas import ChargeRunRead, ChargeRunsRead, ChargesRead, ChargeTotalRead
+from ge_api.schemas import (
+    ChargeRunRead,
+    ChargeRunsRead,
+    ChargesRead,
+    ChargeTotalRead,
+    OrganizationBalanceRead,
+)
 from ge_api.services.compute_charges import charge_runs, charge_totals
 from ge_api.services.organizations import (
     OrganizationNotFound,
     OrganizationRefused,
+    organization_balance,
     require_owner_to_read,
 )
 
@@ -45,6 +52,28 @@ async def _check_owner(
             status.HTTP_403_FORBIDDEN,
             "only an owner of a shared organization can see its charges",
         ) from exc
+
+
+# Review finding (document the balance in the in-app guide) shown invalid: no page or
+# API key reads it yet, only a signed-in owner typing its URL, as with the /charges
+# reads #3771 shipped until their page and guide section came together in #3789.
+@router.get(
+    "/organizations/{organization_id}/balance",
+    responses={
+        **_OWNERS,
+        403: {"description": "A plain member, or the internal organization"},
+    },
+)
+async def read_organization_balance(
+    organization_id: UUID, session: DbSession, principal: SessionUser
+) -> OrganizationBalanceRead:
+    """A personal or shared organization's plan and balance, for its owners."""
+    try:
+        return await organization_balance(session, principal.user_id, organization_id)
+    except OrganizationNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except OrganizationRefused as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
 
 
 @router.get("/charges")

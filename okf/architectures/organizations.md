@@ -8,6 +8,7 @@ related:
   - "okf/architectures/compute-usage-metering.md"
   - "okf/adrs/adr-0014-private-means-organization.md"
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  - "okf/adrs/adr-0043-organization-balance-and-grants.md"
   - "okf/architectures/task-orgs.md"
   - "okf/runbooks/workos-auth-foundation.md"
 depends_on: []
@@ -19,6 +20,7 @@ covers:
   - "services/api/migrations/versions/20261207_organization_invitations.py"
   - "services/api/migrations/versions/20261208_one_shared_organization.py"
   - "services/api/migrations/versions/20261212_ledger_compute_charge.py"
+  - "services/api/migrations/versions/20261213_organization_billing.py"
   - "services/api/migrations/versions/20261208_task_organization.py"
   - "services/api/migrations/versions/20261208_member_access_keys.py"
   - "services/api/migrations/versions/20261208_organization_runs.py"
@@ -30,6 +32,8 @@ covers:
   - "services/api/tests/test_launch_organization.py"
   - "services/api/tests/test_member_access_keys_migration.py"
   - "services/api/tests/test_organization_access.py"
+  - "services/api/tests/test_organization_balance.py"
+  - "services/api/tests/test_organization_billing_migration.py"
   - "services/api/tests/test_organization_members.py"
   - "services/api/tests/test_organization_runs.py"
   - "services/api/tests/test_organizations_automatic_filing.py"
@@ -327,6 +331,37 @@ its submitter every value.
   (`clock_timestamp()`), so enrollment names a time ahead of the write; clearing
   it, or an update that leaves it unchanged, passes. Zero does not publish it, since the
   publication lists the other four columns by name.
+
+## Plans, balances and starting grants (STA-920)
+
+[ADR-0043](../adrs/adr-0043-organization-balance-and-grants.md) gives each organization one
+`organization_billing` row, which no publication lists:
+
+| Column | Holds |
+| --- | --- |
+| `plan` | `prepaid` (`organization_billing_plan`); invoice plans come later as their own value |
+| `balance_cents` | Credits less debits on `organization:<id>` in `ledger_entries`; below zero until the launch gate |
+
+- **Provisioning.** `trg_organizations_billing` adds the row when an organization is inserted,
+  whoever inserts it, and revision `4ae6095e95ee` added one for every organization then, with
+  its balance summed from the ledger.
+- **Only the ledger moves it.** `trg_ledger_entries_balance`, a constraint trigger deferred to
+  commit, adds each entry's amount to the organization it credits and takes it from the one it
+  debits. An entry naming an organization with no row fails its commit. A statement no trigger
+  issued may not insert a balance other than 0 or change one (`refuse_balance_write`).
+- **Starter grant.** `starter_grant` holds one amount (no row: no grant). Enrolling a
+  `personal` organization, with `charges_from` going from NULL to a time, posts one
+  `starter_grant` entry of that amount from `platform:grants`, unless it had one before.
+  Shared organizations get none; joining, leaving and moving a boundary post nothing.
+- **Pilots** get a `credit_grant` entry posted on purpose, as SQL ([ADR-0043](../adrs/adr-0043-organization-balance-and-grants.md) decision 4).
+- **Reversals.** `uq_ledger_entries_reverses_entry_id` lets an entry be reversed once, and
+  `trg_ledger_entries_reversal` refuses one that is not its mirror (same kind and amount,
+  accounts swapped) or that reverses a reversal.
+- **Who reads it.** `GET /organizations/{organization_id}/balance` (`routers/charges.py`,
+  browser session) answers an owner of a personal or shared organization with its plan and
+  balance (`require_billing_owner`, `services/organizations.py`). A plain member and anyone
+  asking about the internal organization get 403; someone outside it gets 404. No page reads it
+  yet; the top-up page in spec 3 will.
 
 ## Members and invitations (step 3, STA-65)
 

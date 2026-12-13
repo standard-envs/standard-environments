@@ -3970,6 +3970,14 @@
         "title": "BenchmarkShareWrite",
         "type": "object"
       },
+      "BillingPlan": {
+        "description": "How a billing organization pays: prepaid credit in USD; invoice comes later.",
+        "enum": [
+          "prepaid"
+        ],
+        "title": "BillingPlan",
+        "type": "string"
+      },
       "BlockIn": {
         "description": "One commentable block as the draft page renders it.",
         "properties": {
@@ -19762,6 +19770,30 @@
           "members"
         ],
         "title": "OrgRead",
+        "type": "object"
+      },
+      "OrganizationBalanceRead": {
+        "description": "An organization's plan and balance in cents, credits less charges (ADR-0043).",
+        "properties": {
+          "balance_cents": {
+            "title": "Balance Cents",
+            "type": "integer"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/BillingPlan"
+          }
+        },
+        "required": [
+          "organization_id",
+          "plan",
+          "balance_cents"
+        ],
+        "title": "OrganizationBalanceRead",
         "type": "object"
       },
       "OrganizationCreate": {
@@ -52933,6 +52965,56 @@
         "summary": "Decline Organization Invitation",
         "tags": [
           "organizations"
+        ]
+      }
+    },
+    "/organizations/{organization_id}/balance": {
+      "get": {
+        "description": "A personal or shared organization's plan and balance, for its owners.",
+        "operationId": "readOrganizationBalance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationBalanceRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "A plain member, or the internal organization"
+          },
+          "404": {
+            "description": "The caller is not in that organization, or it does not exist"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Organization Balance",
+        "tags": [
+          "charges"
         ]
       }
     },
