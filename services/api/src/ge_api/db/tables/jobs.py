@@ -370,6 +370,11 @@ class JobSubmission(Base):
         ),
         sa.Index("ix_job_submissions_status", "status"),
         sa.Index(
+            "ix_job_submissions_usage_close_pending",
+            "job_id",
+            postgresql_where=sa.text("usage_close_pending IS true"),
+        ),
+        sa.Index(
             "ix_job_submissions_look_at",
             "look_at",
             postgresql_where=sa.text("look_at IS NOT NULL"),
@@ -523,6 +528,10 @@ class JobSubmission(Base):
         pg_enum(RunStatus, "run_status"),
         nullable=False,
         default=RunStatus.PENDING,
+    )
+    #: Terminal status and late-attempt writes mark usage recovery on this job.
+    usage_close_pending: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
     )
     #: Harbor's `--env` provider: "docker" locally, "gke" in cloud (D12).
     environment: Mapped[str] = mapped_column(

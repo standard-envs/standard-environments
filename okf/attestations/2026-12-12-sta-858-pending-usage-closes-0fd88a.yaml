@@ -1,0 +1,77 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T22:59:50.249251Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited metering and reconcile passages against the status and insert triggers, the locked job selection, the close savepoint and close_usage_attempts. Read these passages and their adjacent context."
+  details: "Terminal usage recovery starts from a pending-job index and closes through record_close."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T22:59:50.249251Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited metering and reconcile passages against the status and insert triggers, the locked job selection, the close savepoint and close_usage_attempts. Read these passages and their adjacent context."
+  details: "Terminal usage recovery starts from a pending-job index and closes through record_close."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T22:59:50.249251Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited metering and reconcile passages against the status and insert triggers, the locked job selection, the close savepoint and close_usage_attempts. Read these passages and their adjacent context."
+  details: "Terminal usage recovery starts from a pending-job index and closes through record_close."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T22:59:50.249251Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited metering and reconcile passages against the status and insert triggers, the locked job selection, the close savepoint and close_usage_attempts. Read these passages and their adjacent context."
+  details: "Terminal usage recovery starts from a pending-job index and closes through record_close."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T22:59:52.473269Z"
+  kind: reread
+  status: pass
+  method: "Read launch attribution and metering account sections against the organization trigger and record_launch and record_close. The diff changes recovery discovery and leaves organization resolution and enrollment fields in the shared close path. Other sections were outside that read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T22:59:54.670633Z"
+  kind: reread
+  status: pass
+  method: "Read the billing attribution and runner-state passages alongside JobSubmission, store.ack and claim_and_launch. The recovery flag lives on the existing state row and stays outside runner inputs and run storage. Other sections were outside that read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T22:59:56.891419Z"
+  kind: reread
+  status: pass
+  method: "Read the revocation and data-contract sections against the job status and credential columns and the status marker trigger. The trigger consumes committed terminal state and introduces no launch authority or credential field. Other sections were outside that read."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T22:59:59.145716Z"
+  kind: reread
+  status: pass
+  method: "Read the rate-fixing and close charging decisions against record_launch, record_close and close_terminal_attempts. A recovery close uses the same launch rate, enrollment boundary and close-insert guard."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T22:59:59.145716Z"
+  kind: reread
+  status: pass
+  method: "Read the rate-fixing and close charging decisions against record_launch, record_close and close_terminal_attempts. A recovery close uses the same launch rate, enrollment boundary and close-insert guard."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T23:01:42.838046Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for usage_close, usage close and metering. The impact check named their live-events and temporal-orchestration dependencies. The in-app guide and capacity note bodies were outside the read."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T23:01:42.838046Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for usage_close, usage close and metering. The impact check named their live-events and temporal-orchestration dependencies. The in-app guide and capacity note bodies were outside the read."
+- note: "okf/adrs/adr-0041-terminal-compute-usage-recovery.md"
+  by: "codex/sta-858"
+  at: "2026-12-12T23:53:26.635126Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR against both migrations and the worker recovery savepoint. Replayed the migrations and worker on scratch PostgreSQL at 6c956e9a1. Exercised late inserts, status writes, rollout backfill, rollback and idle selection, and matched normalized outcomes including the ledger."
+  details: "The index was valid and ready. Three idle passes read neither book. Both paths wrote six closes, six estimates and four charges."

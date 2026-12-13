@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -706,6 +707,44 @@ async def test_close_sweep_queries_closed_months_once() -> None:
     )
     assert sum("compute_month_closes" in s for s in job_session.selects) == 1
     assert len(_estimate_rows(job_session)) == 2
+
+
+async def test_usage_close_retries_a_failed_job_without_losing_its_mark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed final close retains its mark, and the next successful pass clears it."""
+    end = LAUNCH_AT + timedelta(seconds=120)
+    job = JobSubmission(
+        job_id=uuid4(),
+        status=RunStatus.SUCCEEDED,
+        finished_at=end,
+        usage_close_pending=True,
+    )
+    stale = JobSubmission(
+        job_id=uuid4(),
+        status=RunStatus.SUCCEEDED,
+        finished_at=end,
+        usage_close_pending=True,
+    )
+    attempt = _attempt_orm(subject_id=str(job.job_id))
+    session = _FakeSession(
+        jobs=[job, stale],
+        attempts={attempt.attempt_key: attempt},
+        open_attempts_by_job={str(job.job_id): [attempt]},
+    )
+    no_report = AsyncMock(return_value=None)
+    with monkeypatch.context() as patches:
+        close = AsyncMock(side_effect=RuntimeError("storage failed"))
+        patches.setattr("ge_worker.metering.record_close", close)
+        assert await close_terminal_attempts(session, no_report, end) == 2  # type: ignore[arg-type]
+
+    close.assert_awaited_once()
+    assert job.usage_close_pending is True
+    assert stale.usage_close_pending is False
+    session.jobs = [job]
+    assert await close_terminal_attempts(session, no_report, end) == 1  # type: ignore[arg-type]
+    assert session.closed_ids == {attempt.attempt_id}
+    assert job.usage_close_pending is False
 
 
 async def test_worker_pricing_preserves_compute_price_source_precedence() -> None:

@@ -1399,7 +1399,8 @@ authorization and durable evidence rules.
   verdicts, and overdue starts/claims past 15 minutes as an expiry fallback if
   `campaign_expiries` lost `LISTEN`), `orphans` via `reconcile_orphans` (one read when idle),
   `usage_close` via `close_usage_attempts` (returns `0` immediately when `usage_close_enabled`
-  is false, else one read with zero commits when idle), remote provider scans,
+  is false, else one indexed read of pending terminal jobs with zero commits when idle),
+  remote provider scans,
   `review_runners` via `relaunch_review_runners` (returns `0` immediately when review-runner
   settings are unset), and
   `human-review-repair` via `prepare_human_reviews` as isolated steps so tenant-amplifiable
