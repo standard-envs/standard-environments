@@ -105,8 +105,17 @@ def with_platform_hosts(hosts: Iterable[str]) -> tuple[str, ...]:
 
 
 def without_companions(hosts: Iterable[str]) -> list[str]:
-    """Remove companions only when their parent is also present."""
+    """Remove companions without losing hosts contributed by nested parents."""
     ordered = list(hosts)
     present = set(ordered)
-    added = {c for parent, row in COMPANIONS.items() if parent in present for c in row}
-    return [host for host in ordered if host not in added]
+    parents = [host for host in dict.fromkeys(ordered) if host in COMPANIONS]
+    nested = {c for parent in parents for c in COMPANIONS[parent]}
+    kept = {parent for parent in parents if parent not in nested}
+    for parent in parents:
+        if parent in kept or not set(COMPANIONS[parent]) <= present:
+            continue
+        covered = kept | {c for root in kept for c in COMPANIONS[root]}
+        if set(COMPANIONS[parent]) - covered:
+            kept.add(parent)
+    added = {c for parent in kept for c in COMPANIONS[parent]}
+    return [host for host in ordered if host in kept or host not in added]

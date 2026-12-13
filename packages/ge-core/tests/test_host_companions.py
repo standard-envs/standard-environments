@@ -219,6 +219,38 @@ def test_only_attached_companions_are_removed(parent, companion):
     ]
 
 
+@pytest.mark.parametrize(
+    ("hosts", "expected"),
+    [
+        (with_companions(["services.gradle.org"]), ["services.gradle.org"]),
+        (
+            with_companions(["services.gradle.org", "github.com"]),
+            ["services.gradle.org", "github.com"],
+        ),
+        (
+            ["services.gradle.org", "github.com", "codeload.github.com"],
+            ["services.gradle.org", "codeload.github.com"],
+        ),
+        (with_companions(["github.com"]), ["github.com"]),
+        (
+            ["codeload.github.com", "example.com", "github.com", "services.gradle.org"],
+            ["codeload.github.com", "example.com", "services.gradle.org"],
+        ),
+    ],
+)
+def test_normalization_keeps_nested_companion_access(hosts, expected):
+    """Removing an implicit parent must not remove its independent hosts."""
+    normalized = without_companions(hosts)
+    assert normalized == expected
+    assert set(hosts) <= set(with_companions(normalized))
+
+
+def test_partial_nested_row_does_not_add_other_hosts():
+    """An incomplete GitHub row keeps codeload without adding raw."""
+    hosts = ["services.gradle.org", "github.com", "codeload.github.com"]
+    assert "raw.githubusercontent.com" not in with_companions(without_companions(hosts))
+
+
 @pytest.mark.parametrize("host", sorted(COMPANIONS))
 def test_every_companion_is_a_valid_exact_build_host(host):
     """Rows obey the build allowlist's own hostname rule, so none can widen it."""

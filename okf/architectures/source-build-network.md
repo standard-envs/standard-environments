@@ -63,7 +63,8 @@ cargo it installs reads `index.crates.io` and `static.crates.io`; a task that li
 module with no prebuilt;
 the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pytorch.org`.
 Gradle 8.7 distributions from `services.gradle.org` redirect via `github.com` to
-`release-assets.githubusercontent.com`, so its row carries both hosts.
+`release-assets.githubusercontent.com`, so its row carries both hosts. A task listing
+`services.gradle.org` gains host-wide access to both through the proxy's matchers.
 `go.dev`'s row holds `proxy.golang.org` and `sum.golang.org`, which the `go` it installs
 reaches on its first build (job 37f0ec2b). `playwright.azureedge.net` (older Playwright's
 browser CDN) and `cdn.playwright.dev` (newer Playwright's FFmpeg path) each 307 to
