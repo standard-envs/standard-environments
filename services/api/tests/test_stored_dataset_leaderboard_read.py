@@ -139,6 +139,9 @@ def _snapshot_rows(
     nearest_position: int | None = None,
     missing_tasks: list[dict[str, Any]] | None = None,
     missing_total: int | None = None,
+    has_hidden_member: bool | None = None,
+    has_queued_scores: bool | None = None,
+    has_board_mark: bool | None = None,
 ) -> Any:
     """Build the single-statement mappings result for `stored_dataset_leaderboard`."""
     entries = ranked or []
@@ -164,6 +167,12 @@ def _snapshot_rows(
         "progress_missing_tasks": (missing_tasks or []) if nearest else None,
         "progress_missing_total": resolved_missing if nearest else 0,
     }
+    if has_hidden_member is not None:
+        base["has_hidden_member"] = has_hidden_member
+    if has_queued_scores is not None:
+        base["has_queued_scores"] = has_queued_scores
+    if has_board_mark is not None:
+        base["has_board_mark"] = has_board_mark
     rows = [
         {**base, **_row_fields(row), "round_id": rid, "latest_analysis_id": aid}
         for row, rid, aid in entries
@@ -698,3 +707,124 @@ async def test_missing_header_data_mark_single_snapshot_and_public_gap_paging(
         [],
         0,
     )
+
+
+@pytest.mark.parametrize(
+    "flag",
+    ["has_hidden_member", "has_queued_scores", "has_board_mark"],
+)
+async def test_stored_dataset_leaderboard_settled_public_guard_runs_in_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    flag: str,
+) -> None:
+    """The completion-only snapshot flag checks hidden members, queued direct/fork
+    scores, and board marks in one snapshot without logging `leaderboard_building`."""
+    import logging
+
+    _wire_stored_read(monkeypatch)
+    caplog.set_level(logging.INFO, logger=stored_dataset_rounds.__name__)
+    dataset_id = uuid4()
+    header = _header(dataset_id, task_count=4)
+    incomplete = _stored_row(
+        dataset_id,
+        digest=DIGEST_A,
+        complete=False,
+        score=0.5,
+        covered_tasks=2,
+        missing_ordinals=[2, 3],
+    )
+    missing = [
+        {"task_id": uuid4(), "name": "t2", "task_version": 1},
+        {"task_id": uuid4(), "name": "t3", "task_version": 1},
+    ]
+
+    # Even when pre-snapshot marks_of={} and scores_state=(False, False) (drain raced
+    # before snapshot), any True snapshot guard returns building without logging.
+    guarded_session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        executed=[
+            _snapshot_rows(
+                task_count=4,
+                total=0,
+                progress_total=1,
+                nearest=incomplete,
+                missing_tasks=missing,
+                missing_total=2,
+                has_hidden_member=flag == "has_hidden_member",
+                has_queued_scores=flag == "has_queued_scores",
+                has_board_mark=flag == "has_board_mark",
+            )
+        ],
+    )
+    guarded_board = await _read(
+        guarded_session,
+        dataset_id,
+        section="progress",
+        require_settled_public=True,
+    )
+    assert guarded_board.building is True
+    assert guarded_board.nearest_incomplete_round is None
+    assert caplog.messages == []
+    guarded_sql = str(
+        guarded_session.executed_statements[-1].compile(dialect=postgresql.dialect())
+    )
+    assert "AS has_hidden_member" in guarded_sql
+    assert "LEFT OUTER JOIN tasks" in guarded_sql
+    assert "tasks.task_id IS NULL" in guarded_sql
+    assert "AS has_queued_scores" in guarded_sql
+    assert "score_refresh_queue" in guarded_sql
+    assert "task_run_returns" in guarded_sql
+    assert "AS has_board_mark" in guarded_sql
+    assert "analyze_board_parts" in guarded_sql
+
+    clear_session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        executed=[
+            _snapshot_rows(
+                task_count=4,
+                total=0,
+                progress_total=1,
+                nearest=incomplete,
+                missing_tasks=missing,
+                missing_total=2,
+                has_hidden_member=False,
+                has_queued_scores=False,
+                has_board_mark=False,
+            )
+        ],
+    )
+    clear_board = await _read(
+        clear_session,
+        dataset_id,
+        section="progress",
+        require_settled_public=True,
+    )
+    assert clear_board.building is False
+    assert clear_board.nearest_incomplete_round is not None
+    assert len(clear_board.nearest_incomplete_round.missing_tasks) == 2
+
+    default_session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        executed=[
+            _snapshot_rows(
+                task_count=4,
+                total=0,
+                progress_total=1,
+                nearest=incomplete,
+                missing_tasks=missing,
+                missing_total=2,
+            )
+        ],
+    )
+    default_board = await _read(default_session, dataset_id, section="progress")
+    assert default_board.building is False
+    default_sql = str(
+        default_session.executed_statements[-1].compile(dialect=postgresql.dialect())
+    )
+    assert "AS has_hidden_member" not in default_sql
+    assert "AS has_queued_scores" not in default_sql
+    assert "AS has_board_mark" not in default_sql
