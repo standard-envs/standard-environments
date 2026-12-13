@@ -38,3 +38,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched docs-authoring.md for upload deadline, per-identity, and uploads in flight (no matches) and live-events.md for those phrases plus api-transport (only resource links in the front matter). Neither note was read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent8/sta-499-bridge-caps"
+  at: "2026-12-13T02:04:20.508655Z"
+  kind: reread
+  status: pass
+  method: "Re-read decision 6 after naming that harness and MCP pushes take no upload slot (STA-489). Checked UploadSlot dependents in the routers. The rest of the note was not re-read."
+  details: "Decision 6 no longer says every streaming upload route takes the slot."

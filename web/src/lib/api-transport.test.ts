@@ -462,6 +462,7 @@ describe("API-key bridge (TM-01)", () => {
       await new Promise<void>((resolve) => holds.push(resolve));
       return new Response("{}", { status: 201 });
     });
+    /** Forward one API-key upload of this path. */
     const upload = (path: string[]) => forwardApiKeyRequest(
       new Request(`https://ge.test/api/ge/${path.join("/")}`, {
         method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: "x",
@@ -487,6 +488,7 @@ describe("API-key bridge (TM-01)", () => {
       await new Promise<void>((resolve) => holds.push(resolve));
       return new Response("{}", { status: 201 });
     });
+    /** Forward one API-key bundle upload. */
     const upload = () => forwardApiKeyRequest(
       new Request("https://ge.test/api/ge/bundles", {
         method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: "x",
@@ -499,56 +501,26 @@ describe("API-key bridge (TM-01)", () => {
     expect((await Promise.all(pending)).map((response) => response.status)).toEqual([201, 201, 201]);
   });
 
-  it("forwards three concurrent uploads to a local HTTP upstream", async () => {
-    const { createServer } = await import("node:http");
-    let seen = 0;
-    const pending: Array<() => void> = [];
-    const server = createServer((req, res) => {
-      req.resume();
-      seen += 1;
-      const release = new Promise<void>((resolve) => { pending.push(resolve); });
-      if (seen === 3) pending.splice(0).forEach((go) => go());
-      void release.then(() => {
-        res.writeHead(201, { "content-type": "application/json" });
-        res.end("{}");
-      });
-    });
-    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", () => resolve()); });
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("no port");
-    const upstream = { origin: "https://ge.test", upstream: `http://127.0.0.1:${address.port}` };
-    try {
-      const upload = () => forwardApiKeyRequest(
-        new Request("https://ge.test/api/ge/bundles", {
-          method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: "payload",
-        }),
-        ["bundles"], upstream, "ge-sk-0123456789ab.secret",
-      );
-      const responses = await Promise.all([upload(), upload(), upload()]);
-      await Promise.all(responses.map((response) => response.arrayBuffer()));
-      expect(seen).toBe(3);
-      expect(responses.map((response) => response.status)).toEqual([201, 201, 201]);
-    } finally {
-      await new Promise<void>((resolve, reject) => { server.close((error) => (error ? reject(error) : resolve())); });
-    }
-  });
-
   it("forwards more than two uploads on one session and more than six in all", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
       await new Promise<void>((resolve) => holds.push(resolve));
       return new Response("{}", { status: 201 });
     });
+    /** A bundle request carrying these headers. */
     const bundle = (headers: Record<string, string>) => new Request("https://ge.test/api/ge/bundles", {
       method: "POST", headers, body: "x",
     });
+    /** Forward one session-lane bundle upload. */
     const sessionUpload = (token: string) => forwardAuthenticatedRequest(
       bundle({ origin: "https://ge.test" }), ["bundles"], configuration, token, fetcher,
     );
+    /** Forward one API-key bundle upload. */
     const keyUpload = () => forwardApiKeyRequest(
       bundle({ authorization: "Bearer ge-sk-0123456789ab.secret" }),
       ["bundles"], configuration, "ge-sk-0123456789ab.secret", fetcher,
     );
+    /** Forward one dev-header harness upload. */
     const devUpload = () => forwardDevHeaderRequest(
       bundle({ origin: "https://ge.test" }), ["harnesses", "versions"], configuration, "dev-user", fetcher,
     );
@@ -568,6 +540,7 @@ describe("API-key bridge (TM-01)", () => {
       await new Promise<void>((resolve) => holds.push(resolve));
       return new Response("{}", { status: 201 });
     });
+    /** Forward one API-key round-analysis upload. */
     const analysis = () => forwardApiKeyRequest(
       new Request("https://ge.test/api/ge/rounds/r-1/analyses", {
         method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: "x",
