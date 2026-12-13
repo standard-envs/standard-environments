@@ -445,8 +445,13 @@ export function gatewayListLoaded(agent: AgentRosterEntry): boolean {
   return freshness !== undefined && freshness !== "unavailable";
 }
 
+/** True when an own-key route was never read: no freshness, no models and no choices. */
+export function ownKeyRouteUnread(route: NonNullable<AgentRosterEntry["modelRoutes"]>[number]): boolean {
+  return route.catalog.freshness === undefined && !route.catalog.models?.length && route.catalog.choices.length === 0;
+}
+
 /** True when the own-key route on `credentialId` read its catalog and lacks the model;
- *  an unreadable catalog proves no absence (PR 2688 r5). */
+ *  an unreadable or unread catalog proves no absence (PR 2688 r5, STA-866). */
 export function ownKeyRouteLacksModel(
   agent: AgentRosterEntry | undefined,
   providerModelId: string | undefined,
@@ -462,6 +467,7 @@ export function ownKeyRouteLacksModel(
   return (
     route !== undefined &&
     route.catalog.freshness !== "unavailable" &&
+    !ownKeyRouteUnread(route) &&
     !routeListsModel(route, providerModelId)
   );
 }

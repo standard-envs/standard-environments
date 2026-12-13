@@ -614,6 +614,206 @@ it("names the model a saved pick's key does not list", async () => {
   expect(save).not.toHaveBeenCalled();
 });
 
+const SPARE_KEY_ID = "5c1d3a40-7b2e-4e0f-9a64-3f0b8e2d1c77";
+
+/** A saved pick lists its own key's models on open; the harness's other key and the catalog
+ *  search wait for the viewer (STA-866). */
+it("reads only the saved pick's key on open and sends no catalog search", async () => {
+  const triage = {
+    agent: "langgraph",
+    model: "anthropic/claude-haiku-5-5",
+    credentialId: ANTHROPIC_KEY_ID,
+    agentOptions: {},
+    pickedModel: "anthropic/claude-haiku-5-5",
+  };
+  const roled: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: "alert-triage",
+    title: "Alert triage",
+    launch: "admins",
+    clis: ["langgraph"],
+    roles: [{ role: "triage", clis: ["langgraph"], ...triage, gateway: "litellm" }],
+  };
+  const spare: Credential = { ...ANTHROPIC_KEY, id: SPARE_KEY_ID, label: "anthropic_api_key_spare", isDefault: false };
+  const twoKeys: AgentRosterEntry = {
+    ...LANGGRAPH_ROSTER,
+    modelRoutes: [
+      ...LANGGRAPH_ROSTER.modelRoutes!,
+      {
+        provider: "anthropic",
+        credentialId: SPARE_KEY_ID,
+        credentialLabel: "anthropic_api_key_spare",
+        gateway: "litellm",
+        catalog: { state: "gateway_proven", choices: ["anthropic/claude-haiku-5-5"], freshness: "fresh" },
+      },
+    ],
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([roled]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY, spare]);
+  const listings = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
+  const search = vi
+    .spyOn(api, "fetchOpenRouterModelSearch")
+    .mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0, providerTotal: 0 });
+  stubAgentRoster({ items: [twoKeys] });
+  nav.go("/settings?section=plugins&plugin=alert-triage");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const saved = await screen.findByRole("group", { name: "How the triage role runs" });
+  expect(await within(saved).findByRole("option", { name: /Claude Haiku 5\.5/, selected: true })).toBeInTheDocument();
+  // Past the combobox's own 250 ms debounce, which is when an on-open search would go out.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
+
+  expect(listings.mock.calls.map(([id]) => id)).toEqual([ANTHROPIC_KEY_ID]);
+  expect(search).not.toHaveBeenCalled();
+});
+
+/** The one lookup that confirms a saved pick past the embedded page stays on: a model the
+ *  catalog no longer has is still named, on the plugin page as on the launcher (STA-866). */
+it("still confirms a saved pick past the embedded page and names a delisted model", async () => {
+  const openRouterKeyId = "0e6f4b52-1f9d-4a38-8c1e-7d2a9b5c3e14";
+  const openRouterKey: Credential = { ...ANTHROPIC_KEY, id: openRouterKeyId, provider: "openrouter", label: "openrouter_main" };
+  const aider: AgentRosterEntry = {
+    ...LANGGRAPH_ROSTER,
+    name: "aider",
+    credentialProvider: "openrouter",
+    credentialKinds: ["api_key"],
+    satisfyingCredentialId: openRouterKeyId,
+    satisfyingCredentialSource: "byo_api_key",
+    routing: { ...LANGGRAPH_ROSTER.routing, classification: "shared-routing", acceptedProviders: ["openrouter"], credentialChannel: "model_connection" },
+    modelCatalog: {
+      state: "credential_derived",
+      choices: ["acme/one"],
+      freshness: "fresh",
+      models: [{ ...AGY_MODEL, providerModelId: "acme/one", harborModelName: "openrouter/acme/one", displayName: "acme/one" }],
+    },
+    modelRoutes: [],
+  };
+  const gone = { agent: "aider", model: "acme/gone", credentialId: openRouterKeyId, agentOptions: {}, pickedModel: "acme/gone" };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{ ...UNSET, clis: ["aider"], ...gone }]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([openRouterKey]);
+  const search = vi
+    .spyOn(api, "fetchOpenRouterModelSearch")
+    .mockResolvedValue({ items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh" });
+  stubAgentRoster({ items: [aider] });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("no longer offered")).toBeInTheDocument();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
+
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(search).toHaveBeenCalledWith({ q: "acme/gone", limit: 1 });
+});
+
+/** Alert triage saved on the anthropic key, switched onto a spare key whose own-key route is unread
+ *  (no freshness or choices, as a stored card carries it); `listing` answers its listing read (STA-866). */
+async function switchOntoUnreadSpareKey(spareProvider: "anthropic" | "openai", listing: () => Promise<api.CredentialModelListing>) {
+  const user = userEvent.setup();
+  const triage = {
+    agent: "langgraph",
+    model: "anthropic/claude-haiku-5-5",
+    credentialId: ANTHROPIC_KEY_ID,
+    agentOptions: {},
+    pickedModel: "anthropic/claude-haiku-5-5",
+  };
+  const roled: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: "alert-triage",
+    title: "Alert triage",
+    launch: "admins",
+    clis: ["langgraph"],
+    roles: [{ role: "triage", clis: ["langgraph"], ...triage, gateway: "litellm" }],
+  };
+  const label = `${spareProvider}_api_key_spare`;
+  const spare: Credential = { ...ANTHROPIC_KEY, id: SPARE_KEY_ID, provider: spareProvider, label, isDefault: false };
+  const twoKeys: AgentRosterEntry = {
+    ...LANGGRAPH_ROSTER,
+    modelRoutes: [
+      ...LANGGRAPH_ROSTER.modelRoutes!,
+      { provider: spareProvider, credentialId: SPARE_KEY_ID, credentialLabel: label, gateway: "litellm", catalog: { state: "gateway_proven", choices: [] } },
+    ],
+  };
+  vi.spyOn(api, "fetchCredentialModels").mockImplementation(async (id) => (id === SPARE_KEY_ID ? listing() : ANTHROPIC_LISTING));
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([roled]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY, spare]);
+  stubAgentRoster({ items: [twoKeys] });
+  nav.go("/settings?section=plugins&plugin=alert-triage");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+  const saved = await screen.findByRole("group", { name: "How the triage role runs" });
+  await within(saved).findByRole("option", { name: /Claude Haiku 5\.5/, selected: true });
+  await user.selectOptions(within(saved).getByRole("combobox", { name: /route/ }), `byok:${SPARE_KEY_ID}`);
+  return { saved, label };
+}
+
+/** A key's listing held until the test lets it land. */
+function heldListing() {
+  let land!: (listing: api.CredentialModelListing) => void;
+  const held = new Promise<api.CredentialModelListing>((resolve) => { land = resolve; });
+  return { held, land };
+}
+
+/** A switch onto a key whose list is still being read says the list has not loaded, then clears
+ *  once the list offers the pick; Save waits meanwhile (STA-866, review finding 4). */
+it("says a switched-to key's list has not loaded, then clears when it offers the pick", async () => {
+  const { held, land } = heldListing();
+  const { saved, label } = await switchOntoUnreadSpareKey("anthropic", () => held);
+
+  expect(await within(saved).findByText(`${label}'s model list has not loaded; try again shortly or pick another key.`)).toBeInTheDocument();
+  expect(saved).not.toHaveTextContent("does not offer");
+  expect(saved).not.toHaveTextContent("not offered");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  await act(async () => { land(ANTHROPIC_LISTING); });
+
+  expect(saved).not.toHaveTextContent("has not loaded");
+  expect(saved).not.toHaveTextContent("does not offer");
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+});
+
+/** The same switch onto a key that really lacks the pick ends refused, naming the model. */
+it("names the pick a switched-to key's list lacks once it has loaded", async () => {
+  const { held, land } = heldListing();
+  const { saved, label } = await switchOntoUnreadSpareKey("openai", () => held);
+  expect(await within(saved).findByText(`${label}'s model list has not loaded; try again shortly or pick another key.`)).toBeInTheDocument();
+
+  await act(async () => {
+    land({ total: 1, freshness: "fresh", items: [{ ...AGY_MODEL, providerModelId: "gpt-5", harborModelName: "openai/gpt-5", displayName: "GPT 5", efforts: [], isFree: false }] });
+  });
+
+  expect(await within(saved).findByText(`${label} does not offer anthropic/claude-haiku-5-5; pick a model it lists or another key.`)).toBeInTheDocument();
+  expect(saved).not.toHaveTextContent("has not loaded");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+/** A listing the provider could not read is named by its own reason, never as an absent model. */
+it("names the provider's reason when a switched-to key's list cannot be read", async () => {
+  const { saved, label } = await switchOntoUnreadSpareKey("anthropic", async () => ({ total: 0, items: [], freshness: "unavailable", reason: "provider_timeout" }));
+
+  expect(await within(saved).findByText(new RegExp(`^${label}: .*timed out`))).toBeInTheDocument();
+  expect(saved).not.toHaveTextContent("does not offer");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+/** A listing request that fails leaves the list unloaded, which stays true and keeps Save off. */
+it("keeps saying the list has not loaded when a switched-to key's listing request fails", async () => {
+  const { saved, label } = await switchOntoUnreadSpareKey("anthropic", async () => { throw new Error("offline"); });
+
+  expect(await within(saved).findByText(`${label}'s model list has not loaded; try again shortly or pick another key.`)).toBeInTheDocument();
+  expect(saved).not.toHaveTextContent("does not offer");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
 /** An admin opens a run under recent runs and saves one of its kept files. */
 /** A plugin runs on the viewer's own sign-in or API key, so a harness whose gateway smoke
  *  is proven (codex's routing on 2026-11-12) still offers no platform-key route to pick. */

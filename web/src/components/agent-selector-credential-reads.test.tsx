@@ -1,9 +1,10 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
+import type { AgentModelRoute, AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
+import * as client from "@/data/client";
 import { verdictOf } from "@/data/roster.test-support";
 import {
   emitChange,
@@ -16,6 +17,7 @@ import { AgentSelector } from "./agent-selector";
 import {
   CREDENTIAL_ID,
   OTHER_CREDENTIAL_ID,
+  model,
   nativeRouteFixtures,
   openRouterAgent,
   selectorRoster,
@@ -37,7 +39,7 @@ describe("AgentSelector own-key route picks", () => {
     },
   });
   /** Goose's row offering exactly `routes`. */
-  const gooseRow = (routes: ReturnType<typeof ownKey>[]): AgentRosterEntry => ({
+  const gooseRow = (routes: readonly AgentModelRoute[]): AgentRosterEntry => ({
     ...openRouterAgent("goose", []),
     credentialProvider: undefined,
     satisfyingCredentialId: undefined,
@@ -274,6 +276,144 @@ describe("AgentSelector own-key route picks", () => {
         }),
       ]),
     );
+  });
+
+  const otherModel = "cheaperinference/other-model";
+  /** Goose's row with both keys listed, as a plugin card holds them. */
+  const twoKeyRow = () =>
+    gooseRow([
+      ownKey(CREDENTIAL_ID, "Default CI", [listedModel]),
+      ownKey(OTHER_CREDENTIAL_ID, "Personal CI", [otherModel]),
+    ]);
+  /** A saved plugin pick as the page reopens it: its key named, with no credential source. */
+  const savedPick: RunTargetSelection = {
+    harness: "goose",
+    providerModelId: listedModel,
+    gateway: "litellm",
+    credentialId: CREDENTIAL_ID,
+  };
+  /** A fake listing transport answering an empty fresh list. */
+  const freshListing = async () => ({ items: [], total: 0, freshness: "fresh" as const });
+  /** The key ids a fake listing transport was asked for, in order. */
+  const asked = (load: { mock: { calls: unknown[][] } }) => load.mock.calls.map(([id]) => id);
+
+  it("lists only the selected key when plugin picks read on demand", async () => {
+    const load = vi.fn(freshListing);
+    render(<AgentSelector {...selectorRoster([twoKeyRow()])} targets={[savedPick]} onTargetsChange={vi.fn()} loadCredentialModels={load} onDemandReads />);
+    await waitFor(() => expect(load).toHaveBeenCalledWith(CREDENTIAL_ID, expect.any(AbortSignal)));
+    await act(async () => {});
+
+    expect(asked(load)).toEqual([CREDENTIAL_ID]);
+  });
+
+  it("lists the other key instead when that is the selected one", async () => {
+    const load = vi.fn(freshListing);
+    const onOther: RunTargetSelection = { ...savedPick, providerModelId: otherModel, credentialId: OTHER_CREDENTIAL_ID };
+    render(<AgentSelector {...selectorRoster([twoKeyRow()])} targets={[onOther]} onTargetsChange={vi.fn()} loadCredentialModels={load} onDemandReads />);
+    await waitFor(() => expect(load).toHaveBeenCalledWith(OTHER_CREDENTIAL_ID, expect.any(AbortSignal)));
+    await act(async () => {});
+
+    expect(asked(load)).toEqual([OTHER_CREDENTIAL_ID]);
+  });
+
+  it("still lists every own key for a launch, which judges each key's live verdict", async () => {
+    const load = vi.fn(freshListing);
+    render(<AgentSelector {...selectorRoster([twoKeyRow()])} targets={[gooseCard]} onTargetsChange={vi.fn()} loadCredentialModels={load} />);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+
+    expect(asked(load).sort()).toEqual([CREDENTIAL_ID, OTHER_CREDENTIAL_ID].sort());
+  });
+
+  it("lists a key once the viewer switches the card onto its route", async () => {
+    const user = userEvent.setup();
+    const load = vi.fn(freshListing);
+    const row = twoKeyRow();
+    /** The selector holding its own card, as the plugin page does. */
+    function Switching() {
+      const [targets, setTargets] = useState<readonly RunTargetSelection[]>([savedPick]);
+      return (
+        <AgentSelector
+          {...selectorRoster([row])}
+          onLoadAgentModels={async () => row}
+          targets={targets}
+          onTargetsChange={setTargets}
+          loadCredentialModels={load}
+          onDemandReads
+        />
+      );
+    }
+    render(<Switching />);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "goose route" }), `byok:${OTHER_CREDENTIAL_ID}`);
+
+    await waitFor(() => expect(asked(load)).toEqual([CREDENTIAL_ID, OTHER_CREDENTIAL_ID]));
+  });
+
+  it("shows an unselected key's stored refusal with no listing read for it", async () => {
+    const revoked: AgentModelRoute = {
+      ...ownKey(OTHER_CREDENTIAL_ID, "Personal CI", []),
+      catalog: { state: "gateway_proven" as const, choices: [], freshness: "unavailable" as const, reason: "credential_unusable" as const },
+    };
+    const load = vi.fn(freshListing);
+    render(<AgentSelector {...selectorRoster([gooseRow([ownKey(CREDENTIAL_ID, "Default CI", [listedModel]), revoked])])} targets={[savedPick]} onTargetsChange={vi.fn()} loadCredentialModels={load} onDemandReads />);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    expect(within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", { name: /Personal CI/ })).toBeDisabled();
+    expect(asked(load)).toEqual([CREDENTIAL_ID]);
+  });
+});
+
+describe("AgentSelector OpenRouter search on demand", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const pick: RunTargetSelection = {
+    harness: "aider",
+    providerModelId: "acme/one",
+    credentialId: CREDENTIAL_ID,
+    credentialSource: "byo_api_key",
+  };
+  /** The search transport, answering one empty page. */
+  const stubSearch = () =>
+    vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0, providerTotal: 0 });
+  /** Mounts the aider card, reading on demand or not. */
+  const renderPick = (onDemandReads: boolean) =>
+    render(
+      <AgentSelector
+        {...selectorRoster([openRouterAgent("aider", [model("acme/one")])])}
+        targets={[pick]}
+        onTargetsChange={vi.fn()}
+        devUserId="dev-user"
+        loadCredentialModels={async () => ({ items: [], total: 0, freshness: "fresh" as const })}
+        onDemandReads={onDemandReads}
+      />,
+    );
+
+  it("sends no catalog search until the viewer types", async () => {
+    vi.useFakeTimers();
+    const search = stubSearch();
+    renderPick(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(search).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "aider model" }), { target: { value: "gp" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(search).toHaveBeenCalledWith({ q: "gp", freeOnly: false, limit: 20, offset: 0 }, expect.anything());
+  });
+
+  it("still searches on open for a launch", async () => {
+    vi.useFakeTimers();
+    const search = stubSearch();
+    renderPick(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(search).toHaveBeenCalledWith({ q: undefined, freeOnly: false, limit: 20, offset: 0 }, expect.anything());
   });
 });
 

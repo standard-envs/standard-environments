@@ -167,6 +167,8 @@ export interface OpenRouterModelComboboxProps {
    *  (ticket 424, Codex r1): shared across every target's combobox. */
   readonly credentialListings?: ReadonlyMap<string, CredentialModelListing>;
   readonly debounceMs?: number;
+  /** A stored card opens on its embedded list: the live search waits for a query, Free only or Show more. */
+  readonly searchOnDemand?: boolean;
   /** The picked key does not list `value`, which the card keeps for Run to name (PR 2688 r3). */
   readonly notOffered?: boolean;
 }
@@ -202,6 +204,7 @@ export function OpenRouterModelCombobox({
   searchModels,
   credentialListings,
   debounceMs = 250,
+  searchOnDemand = false,
   notOffered = false,
 }: OpenRouterModelComboboxProps) {
   const listboxId = `${id}-listbox`;
@@ -247,9 +250,12 @@ export function OpenRouterModelCombobox({
   // A failed "Show more" page, distinct from `liveError` (PR 236, Codex P2,
   // PRRT_kwDOT8sw5c6fmsff): never discards already-loaded live items.
   const [loadMoreError, setLoadMoreError] = useState(false);
-  // Searching starts true whenever a live transport exists: render-time
+  // Review finding declined (STA-866): `searchAsked` is not reset per agent, as the typed `query`
+  // is not; a failed search does reset it, so Show more asks again.
+  const [searchAsked, setSearchAsked] = useState(!searchOnDemand);
+  // Searching starts true whenever a live transport exists, false on demand: render-time
   // state, not a setState in the effect, says so from the very first run.
-  const [isSearching, setIsSearching] = useState(() => Boolean(fetcher));
+  const [isSearching, setIsSearching] = useState(() => Boolean(fetcher) && !searchOnDemand);
   const [focusNonce, setFocusNonce] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestId = useRef(0);
@@ -267,7 +273,7 @@ export function OpenRouterModelCombobox({
   }
 
   useEffect(() => {
-    if (!fetcher) return undefined;
+    if (!fetcher || !searchAsked) return undefined;
     const requestGeneration = ++requestId.current;
     const requestKey = currentLiveKey;
     const controller = new AbortController();
@@ -286,6 +292,8 @@ export function OpenRouterModelCombobox({
         .catch(() => {
           if (requestGeneration !== requestId.current) return;
           setLiveError(true);
+          // On demand, a failed search offers Show more again, which asks again.
+          if (searchOnDemand) setSearchAsked(false);
         })
         .finally(() => {
           if (requestGeneration !== requestId.current) return;
@@ -296,7 +304,7 @@ export function OpenRouterModelCombobox({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [fetcher, query, freeOnly, debounceMs, currentLiveKey]);
+  }, [fetcher, searchAsked, searchOnDemand, query, freeOnly, debounceMs, currentLiveKey]);
   const liveItemsCurrent = liveItemsKey === currentLiveKey;
 
   const loadMore = useCallback(() => {
@@ -676,11 +684,17 @@ export function OpenRouterModelCombobox({
     return speaksForCatalog && matchTotal !== undefined ? `${shown} of ${matchTotal}` : `${shown}`;
   }
   // "Show more" only extends the live catalog's own source (Codex P2, PR 413).
+  // Before any search, a truncated embedded page offers it, and pressing it runs the first page.
+
+  // Review finding declined (STA-866): a gateway-truncated list gets the OpenRouter search the
+  // open-time effect always ran for it, so Show more asks what the page already asked on open.
   const hasMore =
-    haveLiveResult &&
-    liveItemsCurrent &&
-    liveItems.length < liveResult!.total &&
-    catalogSourceActive;
+    (Boolean(fetcher) && !searchAsked && catalogSourceActive &&
+      Boolean(agent.modelCatalog.truncated || agent.gatewayModels?.truncated)) ||
+    (haveLiveResult &&
+      liveItemsCurrent &&
+      liveItems.length < liveResult!.total &&
+      catalogSourceActive);
 
   return (
     <div className="grid min-w-0 gap-1">
@@ -727,6 +741,7 @@ export function OpenRouterModelCombobox({
           onChange={(event) => {
             setQuery(event.target.value);
             setActive(0);
+            setSearchAsked(true);
             if (fetcher) setIsSearching(true);
           }}
           onKeyDown={(event) => {
@@ -752,6 +767,7 @@ export function OpenRouterModelCombobox({
             disabled={disabled}
             onChange={(event) => {
               setFreeOnly(event.target.checked);
+              setSearchAsked(true);
               if (fetcher) setIsSearching(true);
             }}
           />
@@ -854,7 +870,7 @@ export function OpenRouterModelCombobox({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={loadMore}
+            onClick={searchAsked ? loadMore : () => { setSearchAsked(true); setIsSearching(true); }}
             disabled={isLoadingMore}
             className="justify-self-start font-mono text-[10px] text-faint hover:text-accent disabled:opacity-50"
           >
