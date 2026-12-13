@@ -18,6 +18,7 @@ def _test_child_env() -> dict[str, str]:
 
 
 def test_temporal_dev_refuses_unsupported_operating_system(tmp_path: Path) -> None:
+    """Reject operating systems other than Linux."""
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     uname = fake_bin / "uname"
