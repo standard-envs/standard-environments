@@ -10,6 +10,7 @@ sources:
   - "okf/architectures/gcp-control-plane.md"
 depends_on: []
 covers:
+  - "infra/control-plane/dev/tests/org_spend_threshold.tftest.hcl"
   - "packages/ge-core/src/ge_core/metering/__init__.py"
   - "packages/ge-core/src/ge_core/metering/charges.py"
   - "packages/ge-core/src/ge_core/metering/cost_classes.py"
@@ -41,10 +42,12 @@ covers:
   - "services/api/migrations/versions/20261203_compute_usage_attempt_views.py"
   - "services/api/migrations/versions/20261207_compute_markup_125.py"
   - "services/api/migrations/versions/20261208_compute_charges.py"
+  - "services/api/migrations/versions/20261213_compute_spend_alerts.py"
   - "services/api/migrations/versions/20261212_usage_close_marks.py"
   - "services/api/migrations/versions/20261212_usage_close_backfill.py"
   - "services/api/migrations/versions/20261213_usage_close_pending_stats.py"
   - "services/api/src/ge_api/db/tables/jobs.py"
+  - "services/api/src/ge_api/db/tables/__init__.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/src/ge_api/routers/charges.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
@@ -434,7 +437,9 @@ and one day's 11,458 bill lines took 0.45 s in one insert. A new bill line asks
 for its booked month and its usage month. Each ask wakes `queue:compute-usage`, and
 the worker's control consumer (`services/compute_usage_stored.py`) rewrites the asked rows with
 `attempt_numbers` and `month_lines`, the same calculators a read used before, then deletes the
-asks it answered. The consumer drains what waits at start, retries a failed pass on a backoff
+asks it answered. On Cloud SQL the control worker with `usage_close_enabled` owns that consumer.
+Local workers on shared Cloud SQL leave the asks for it, and isolated Postgres workers still
+rebuild their own views. The consumer drains what waits at start, retries a failed pass on a backoff
 that doubles with no ceiling, and no reconcile row wakes it (the `compute-usage-asks` row went
 with PR 35a, 2026-11-17): the next ask's insert ends a long wait. A pass that finds another
 worker holding its rewrite lock counts as failed too, so a holder that exits before its commit
@@ -569,6 +574,13 @@ to a plain member and for a personal or the internal organization. Zero sends th
 rows, and takes an owner's rows away when they are removed.
 
 Settings → Charges defaults to the viewer’s own charges and newest month with runs. Current owners of shared organizations can select their organization; that scope shows totals by person as well as kind of work. Each month lists the total, run and running counts, then runs newest first, optionally filtered by person or feature, 50 per page: `PAGE_SIZE` in `routers/charges.py` and the browser's `CHARGE_PAGE_SIZE` are held equal by `test_the_browser_uses_the_api_charge_runs_page_size`, so Zero and REST pages list the same runs. The page sums cents from the charge-only reads. A running run can have a nonzero charge, and a charged run can be zero. Both Settings billing pages use `computeFeatureLabel` for feature labels, retaining unrecognized ids and using raw ids for filters. All lanes represented in the charge tables use the same display; launches before the cutoff are absent. Zero answers first, with REST fallback when it cannot. Losing ownership removes the scope once the organizations list settles without it; while that read is pending or failed the page shows the viewer's own charges and keeps the choice for when the list returns.
+
+The enabled worker sums those same charge totals by organization during the view
+rebuild. When the total exceeds `GE_WORKER_SPEND_ALERT_USD` (default $100), it
+inserts into `compute_spend_alerts` in the view transaction, once per month,
+organization and threshold. The internal organization and the `platform` group
+are excluded. Each new committed row yields one warning for the platform owner's
+Cloud Monitoring email. See [ADR-0042](../adrs/adr-0042-monthly-organization-spend-alerts.md).
 
 The platform owner's reads carry the same amounts: `charge_cents` on each attempt and
 `charged_cents` in each sum. They can differ from the amounts at the markup, which apply today's

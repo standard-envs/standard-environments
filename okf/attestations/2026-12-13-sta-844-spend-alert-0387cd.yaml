@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0042-monthly-organization-spend-alerts.md"
+  by: "codex/sta-844-spend-alert"
+  at: "2026-12-13T20:01:55.650849Z"
+  kind: reread
+  status: pass
+  method: "Read the alert and ownership passages against the spend alert model and migration, compute_charges.py, compute_usage_stored.py, the worker settings and startup, and the Terraform policy. The remainder of the metering architecture was not reverified."
+  details: "The monthly view commit claims each organization and threshold once, and the Cloud SQL consumer logs newly committed crossings."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-844-spend-alert"
+  at: "2026-12-13T20:01:55.650849Z"
+  kind: reread
+  status: pass
+  method: "Read the alert and ownership passages against the spend alert model and migration, compute_charges.py, compute_usage_stored.py, the worker settings and startup, and the Terraform policy. The remainder of the metering architecture was not reverified."
+  details: "The monthly view commit claims each organization and threshold once, and the Cloud SQL consumer logs newly committed crossings."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-844-spend-alert"
+  at: "2026-12-13T20:01:58.027426Z"
+  kind: reread
+  status: pass
+  method: "Read the new Alerts entry against alerting.tf, the existing notification channel in main.tf and the worker setting and warning. The rest of the runbook and live delivery were not reverified."
+  details: "Cloud Monitoring opens an incident for each organization, month and threshold and emails the existing channel on open."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-844-spend-alert"
+  at: "2026-12-13T20:02:00.306399Z"
+  kind: reread
+  status: pass
+  method: "Read the new consumer ownership text against main.py, settings.py, the deployment switch and the example local Cloud SQL configuration. The rest of each runbook was not reverified."
+  details: "The VM owns shared Cloud SQL usage asks while isolated control workers keep their own view consumer."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/sta-844-spend-alert"
+  at: "2026-12-13T20:02:00.306399Z"
+  kind: reread
+  status: pass
+  method: "Read the new consumer ownership text against main.py, settings.py, the deployment switch and the example local Cloud SQL configuration. The rest of each runbook was not reverified."
+  details: "The VM owns shared Cloud SQL usage asks while isolated control workers keep their own view consumer."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-844-spend-alert"
+  at: "2026-12-13T20:02:02.657811Z"
+  kind: reread
+  status: pass
+  method: "Read the new Admin guide coverage sentence against settings-admin.json and its Compute usage Organizations heading. No other guide contents were reverified."
+  details: "The operator guide covers the spend email, default, exclusions and where to read monthly charges."

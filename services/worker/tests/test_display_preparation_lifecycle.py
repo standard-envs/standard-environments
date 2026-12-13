@@ -5,6 +5,7 @@ import logging
 import re
 import signal
 from collections.abc import Callable
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, Mock
@@ -31,6 +32,7 @@ async def lifecycle(monkeypatch, tmp_path):
     """Keep the real worker lifecycle and replace its external startup services."""
     events = []
     signals: dict[signal.Signals, Callable[[], None]] = {}
+    monkeypatch.delenv("GE_WORKER_SPEND_ALERT_USD", raising=False)
     settings = WorkerSettings(_env_file=None, serves=["control"])  # type: ignore[call-arg]
     core = SimpleNamespace(
         runner_work_dir=tmp_path,
@@ -851,15 +853,38 @@ async def test_gateway_sync_consumer_runs_on_a_control_worker_with_a_gateway(
         await asyncio.gather(running, return_exceptions=True)
 
 
-@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+@pytest.mark.parametrize(
+    ("scope", "cloud_sql", "usage_close", "spend_alert_usd", "starts", "threshold"),
+    [
+        ("control", False, False, None, True, None),
+        ("control", True, False, None, False, None),
+        ("control", True, True, None, True, 10_000),
+        ("control", True, True, "125.01", True, 12_501),
+        ("shared", True, True, None, False, None),
+    ],
+)
 async def test_only_a_control_worker_drains_compute_usage_asks_until_shutdown(
-    lifecycle, monkeypatch, scope, starts
+    lifecycle,
+    monkeypatch,
+    scope,
+    cloud_sql,
+    usage_close,
+    spend_alert_usd,
+    starts,
+    threshold,
 ):
-    """A control worker runs the compute usage consumer on its own sessions until the
-    shutdown signal; no other scope starts it."""
+    """Cloud SQL asks belong to the usage-close worker and isolated asks stay local."""
     import ge_api.services.compute_usage_stored as compute_usage_stored
 
     lifecycle.settings.serves = [scope]
+    lifecycle.settings.usage_close_enabled = usage_close
+    if spend_alert_usd:
+        monkeypatch.setenv("GE_WORKER_SPEND_ALERT_USD", spend_alert_usd)
+        configured = WorkerSettings(_env_file=None)  # type: ignore[call-arg]
+        assert configured.spend_alert_usd == Decimal(spend_alert_usd)
+        lifecycle.settings.spend_alert_usd = configured.spend_alert_usd
+    if cloud_sql:
+        lifecycle.api.cloud_sql_instance = "project:region:instance"
     started = asyncio.Event()
     finished = asyncio.Event()
     startup_complete = asyncio.Event()
@@ -867,9 +892,10 @@ async def test_only_a_control_worker_drains_compute_usage_asks_until_shutdown(
         startup_complete.set()
     )
 
-    async def consume(factory, stop):
+    async def consume(factory, stop, *, spend_alert_threshold_cents=None):
         """Check the consumer's sessions and run until the worker stops."""
         assert factory is lifecycle.sessionmaker
+        assert spend_alert_threshold_cents == threshold
         started.set()
         await stop.wait()
         finished.set()

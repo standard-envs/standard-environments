@@ -198,8 +198,9 @@ async def test_the_consumer_passes_on_a_notice_and_retries_only_a_failure(
     ran = asyncio.Event()
     outcomes = iter([False, True, False])
 
-    async def _drain(_factory) -> bool:  # noqa: ANN001
+    async def _drain(_factory, *, spend_alert_threshold_cents) -> bool:  # noqa: ANN001
         """Record the pass and report the next scripted outcome."""
+        assert spend_alert_threshold_cents is None
         failed = next(outcomes, False)
         passes.append(failed)
         ran.set()

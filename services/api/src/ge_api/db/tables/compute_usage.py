@@ -595,3 +595,14 @@ class ComputeCharge(Base):
     charge_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     #: "running", "charged" or "not_charged".
     state: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+
+class ComputeSpendAlert(Base):
+    """The first alertable charge for an organization, month and threshold."""
+
+    __tablename__ = "compute_spend_alerts"
+
+    month: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    organization_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    threshold_cents: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True)
+    charged_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
