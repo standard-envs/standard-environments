@@ -39,9 +39,7 @@ export function BarsRow({ build, draw }: { build: (fit: Fit) => Built; draw: (bu
   // Review (local, STA-109), shown invalid: the width-0 build is never painted, as the layout effect measures before paint
   // and the observer measures a hidden row again once shown; `SectorMix` sized its row this way before STA-109.
   const built = useMemo(() => build((n, chars) => rowFit(n, width, { ringed: false, chars })), [build, width]);
-  return <div ref={row} data-bars-row className="flex flex-col items-center">
-    <div className={barsWrapper(built, false)} style={built.fit ? { width: built.fit.bars } : undefined}>{draw(built)}</div>
-  </div>;
+  return <div ref={row} data-bars-row className="w-full">{draw(built)}</div>;
 }
 
 /** By task's chart, as on the public page: a search box over a task select, the tasks where the run groups drawn differ most

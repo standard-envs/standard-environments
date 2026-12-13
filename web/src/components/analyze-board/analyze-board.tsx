@@ -102,8 +102,10 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
   /** A built chart with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
   const draw = (b: Built) => <>
-    <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
-      configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
+    <div className={b.fit ? "mx-auto max-w-full" : undefined} style={b.fit ? { width: b.fit.bars } : undefined}>
+      <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
+        configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
+    </div>
     {b.key?.length ? <ChartKey items={b.key.map((k) => ({ ...k, text: say(v.m, k.text) }))} /> : null}
     {b.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {b.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
     {b.missing?.length ? <p className="text-xs text-muted">No value here for: {b.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}

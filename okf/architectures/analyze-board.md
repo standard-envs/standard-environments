@@ -2527,8 +2527,10 @@ the axis prints org/name less the start every such org shares, so Writing Output
 states, tables and the lineup bar. Every chart's (i) explains the chart where the card
 names one (`card.info`), and the measure it draws otherwise. A card that draws some lineup
 run groups but not others names the missing ones under it ("No value here for: …"), and
-so does a card that draws none of them. A Ranked row of a run group scored on only some tasks
-prints no coverage note beside its value; its hover card's subtitle carries "(n/N tasks)". One whose
+so does a card that draws none of them. Upright bar rows give these notes the row's width while
+the chart keeps its fitted width, so a single bar does not narrow the text. A Ranked row of a run
+group scored on only some tasks prints no coverage note beside its value; its hover card's subtitle
+carries "(n/N tasks)". One whose
 measure covers fewer tasks than it was scored on (368 stored rows of complete run groups, mostly cost and
 grader criteria, 2026-11-01) prints "recorded on n of N tasks" (`board-charts.shortOf`, from `covered_tasks`).
 Every run group keeps one colour on every card, set by its place on the board, so joining
