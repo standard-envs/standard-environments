@@ -55,6 +55,10 @@ services:
       # is set as GE_API_LANDING_KV_TOKEN in control-plane.env.
       GE_API_LANDING_KV_ACCOUNT_ID: d923e70dc1ffa79a72b0b5356e6e66bd
       GE_API_LANDING_KV_NAMESPACE_ID: 22a17586ef10451ba5accba8a8155af6
+      # 2026-12-13: the default 10 + 5 pool ran out and /health/api failed in every region;
+      # sizing against ge-dev-pg's memory is in okf/runbooks/main-vm.md, Alerts.
+      GE_API_DATABASE_POOL_SIZE: "20"
+      GE_API_DATABASE_MAX_OVERFLOW: "10"
     volumes:
       - /etc/ge/temporal/main-api:/etc/ge/temporal:ro
       - type: bind
