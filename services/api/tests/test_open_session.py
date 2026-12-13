@@ -173,6 +173,47 @@ async def test_a_spent_organization_does_not_queue_the_runtime(
     assert (row.status, row.error, row.organization_id) == ("idle", "old", None)
 
 
+def _message_scene(
+    monkeypatch: pytest.MonkeyPatch, status: str
+) -> tuple[SimpleNamespace, SimpleNamespace]:
+    """An owner whose organization has no prepaid credit left, and a session whose
+    every other check passes, as (row, db)."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from ge_core.ports.meter import CeilingDecision, SpendRefused
+
+    async def passes(*args: object, **kwargs: object) -> None:
+        """Every other check passes."""
+
+    async def refuse(db: object, *, user_id: str) -> object:
+        """The owner's organization has no prepaid credit left."""
+        raise SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+
+    async def context(db, principal, benchmark_id, context):  # noqa: ANN001, ANN202
+        """The evidence the sender saw is still readable."""
+        return context
+
+    monkeypatch.setattr(task_qa, "existing_message", passes)
+    monkeypatch.setattr(task_qa, "validate_execution_capacity", passes)
+    monkeypatch.setattr(task_qa, "runtime_allowed", passes)
+    monkeypatch.setattr(task_qa, "authorize_context", context)
+    monkeypatch.setattr(task_qa, "append_event", passes)
+    monkeypatch.setattr(task_qa, "require_prepaid_launch_balance", refuse)
+    row = chat("benchmark-builder", status)
+    row.session_id, row.benchmark_id, row.context, row.context_revision = 1, 2, {}, 1
+    db = SimpleNamespace(
+        scalar=AsyncMock(return_value=None), add=MagicMock(), flush=AsyncMock()
+    )
+    return row, db
+
+
+def _message(revision: int = 1) -> SimpleNamespace:
+    """A message sent at evidence *revision*."""
+    return SimpleNamespace(
+        context_revision=revision, message="hi", request_id=uuid4(), intent=None
+    )
+
+
 @pytest.mark.parametrize(
     ("status", "gated"),
     [
@@ -187,24 +228,25 @@ async def test_only_a_message_that_starts_the_runtime_is_gated(
     monkeypatch: pytest.MonkeyPatch, status: str, gated: bool
 ) -> None:
     """A message to a queued or live runtime is accepted work and is never refused."""
-    from ge_core.ports.meter import CeilingDecision, SpendRefused
+    row, db = _message_scene(monkeypatch, status)
+    if gated:
+        with pytest.raises(HTTPException) as caught:
+            await task_qa.submit_message(db, None, row, _message())
+        assert caught.value.status_code == 402
+        db.add.assert_not_called()
+        assert row.status == status
+    else:
+        await task_qa.submit_message(db, None, row, _message())
+        db.add.assert_called_once()
 
-    async def passes(*args: object, **kwargs: object) -> None:
-        """Every check before the gate passes."""
 
-    async def refuse(db: object, *, user_id: str) -> object:
-        """The owner's organization has no prepaid credit left."""
-        raise SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
-
-    monkeypatch.setattr(task_qa, "existing_message", passes)
-    monkeypatch.setattr(task_qa, "validate_execution_capacity", passes)
-    monkeypatch.setattr(task_qa, "runtime_allowed", passes)
-    monkeypatch.setattr(task_qa, "require_prepaid_launch_balance", refuse)
-    row = chat("benchmark-builder", status)
-    row.context, row.context_revision = {}, 1
-    request = SimpleNamespace(context_revision=2)
+async def test_a_message_refused_anyway_is_refused_before_the_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale evidence revision answers its own 409 to a spent organization, and the
+    session keeps the organization it was last admitted under."""
+    row, db = _message_scene(monkeypatch, "idle")
     with pytest.raises(HTTPException) as caught:
-        await task_qa.submit_message(None, None, row, request)
-    # A stale revision is the next refusal, so reaching it means the gate let it by.
-    assert caught.value.status_code == (402 if gated else 409)
-    assert row.status == status
+        await task_qa.submit_message(db, None, row, _message(revision=2))
+    assert caught.value.status_code == 409
+    assert row.organization_id is None

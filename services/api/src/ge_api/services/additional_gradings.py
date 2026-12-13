@@ -253,6 +253,9 @@ async def add_judge_to_run_group(
         # The balance is read once per organization the gradings are filed under.
         organizations = set()
         for trial in candidates:
+            # Review finding (local review, N+1) shown invalid: the loop above loaded
+            # each grading in this session, so `get_one` answers from the identity map
+            # and sends no query (SQLAlchemy 2.0.52: 3 gets, then 0 SELECTs for 3 more).
             grading = await session.get_one(JobSubmission, trial.job_id)
             organizations.add(
                 await retry_organization(

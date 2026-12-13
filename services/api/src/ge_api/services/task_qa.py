@@ -896,9 +896,6 @@ async def submit_message(
     context = row.context if context is None else context
     await validate_execution_capacity(db, context, principal)
     await runtime_allowed(db, row, principal)
-    # A message to a queued or live runtime is accepted work; one that starts it is not.
-    if row.status not in ("queued", "starting", "running"):
-        await admit_execution(db, row)
     if row.context_revision != request.context_revision:
         raise HTTPException(409, "Evidence selection changed; review it before sending")
     if await db.scalar(
@@ -909,6 +906,9 @@ async def submit_message(
         raise HTTPException(409, "Wait for the current turn or stop it before sending")
     context = await authorize_context(db, principal, row.benchmark_id, context)
     await validate_execution_capacity(db, context, principal)
+    # A message to a queued or live runtime is accepted work; one that starts it is not.
+    if row.status not in ("queued", "starting", "running"):
+        await admit_execution(db, row)
     if not await db.scalar(
         sa.select(TaskQaTurn.turn_id)
         .where(TaskQaTurn.session_id == row.session_id)

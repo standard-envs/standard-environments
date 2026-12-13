@@ -448,7 +448,8 @@ Not gated, as work already accepted: an oracle rung chained behind its nop, the 
 check, Spot and placement replacements, an automatic retry the platform pays for
 (`payer_for(FAILED, failure_reason)` is `Payer.PLATFORM`), a message to a Task QA session
 already queued, starting or running, and the conversion of a trace group already
-finalized. `JobService.submit` in the worker has no production caller and is not gated.
+finalized. A retry or rerun someone presses is gated whatever caused the failure, since it
+is new work. `JobService.submit` in the worker has no production caller and is not gated.
 
 A Task QA session stores the organization the gate returned each time its runtime starts;
 a trace group stores it once, at finalize. The worker passes it to `cloud_run_recorder`.

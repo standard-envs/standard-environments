@@ -531,6 +531,9 @@ def prepaid_credit_left(monkeypatch: pytest.MonkeyPatch) -> None:
         return None
 
     gate = launch_gate.require_prepaid_launch_balance
+    # Review finding (local review, lazy imports) shown invalid: every call site imports
+    # the gate at module level, and one imported in a function would fail its wiring
+    # test's `monkeypatch.setattr` and mock-session tests loudly, never pass silently.
     for name, module in tuple(sys.modules.items()):
         if (
             name.startswith("ge_api.")

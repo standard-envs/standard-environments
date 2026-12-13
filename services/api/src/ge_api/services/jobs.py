@@ -2457,12 +2457,12 @@ async def retry_grading_job(
     purpose: str = REPLACE_GRADING,
     walked_root: Trial | None = None,
     organization_cache: OrganizationCache | None = None,
+    # True when a fan-out already ran the prepaid gate once for every grading.
     balance_checked: bool = False,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
     pick another reviewed judge, *task_id* pin a version, *environment* pick a lane;
-    an `additional` *purpose* grades beside the counted grade and never replaces it.
-    *balance_checked* skips the prepaid gate a fan-out already ran once for all."""
+    an `additional` *purpose* grades beside the counted grade and never replaces it."""
     if purpose not in GRADING_PURPOSES:
         raise JobSubmissionRefused(f"unknown grading purpose {purpose}")
     # Another version or lane is admitted like a fresh run, through *admit_version*
@@ -4760,6 +4760,7 @@ async def submit_task_job(
     skill_overlay: Mapping[str, Any] | None = None,
     team: TeamLaunchConfig | None = None,
     flush: bool = True,
+    # True when its group already ran the prepaid gate once for every child.
     balance_checked: bool = False,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
@@ -4768,7 +4769,6 @@ async def submit_task_job(
     (422); `sandbox_preflight_pending` on the worker's registry probe (427).
     `task_continuation` alone decides continue-until-budget; no launch sets it.
     `keeps_default_effort` replays a round recorded at the CLI's default: no level.
-    `balance_checked` skips the prepaid gate a group already ran once for all children.
     """
     require_stored_archive(task)
     normalized_targets = tuple(targets or ())
