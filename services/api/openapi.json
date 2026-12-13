@@ -1916,6 +1916,26 @@
         "title": "AnalyzeNewTrials",
         "type": "object"
       },
+      "AnalyzeSetupRefusalRead": {
+        "description": "A visible setup's covered trials or runs cannot all be read.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "const": "refused",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "title": "AnalyzeSetupRefusalRead",
+        "type": "object"
+      },
       "ApiKeyCreate": {
         "description": "A key the caller makes for themselves; the name is how they tell keys apart.",
         "properties": {
@@ -41761,6 +41781,16 @@
               ],
               "title": "Settings Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -41768,7 +41798,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnalyzeBoardStatus"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AnalyzeBoardStatus"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnalyzeSetupRefusalRead"
+                    }
+                  ],
+                  "title": "Response Readanalyzeboardstatus"
                 }
               }
             },
@@ -45639,6 +45677,16 @@
               ],
               "title": "Settings Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -45646,7 +45694,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnalyzeBoardStatus"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AnalyzeBoardStatus"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnalyzeSetupRefusalRead"
+                    }
+                  ],
+                  "title": "Response Readdatasetanalyzestatus"
                 }
               }
             },

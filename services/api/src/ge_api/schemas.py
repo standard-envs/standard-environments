@@ -4870,6 +4870,12 @@ class AnalyzeBoardQuery(BaseModel):
         return self
 
 
+class AnalyzeBoardStatusQuery(AnalyzeBoardQuery):
+    """A status read can opt in to the refusal of an otherwise visible setup."""
+
+    include_refusal: bool = False
+
+
 class AnalyzeBoardRead(BaseModel):
     """A group's or model setup's stored Analyze board and a group's judge pairing; its
     documents are keyed by the metric registry, so they stay open mappings."""
@@ -4905,6 +4911,13 @@ class AnalyzeBoardStatus(BaseModel):
     replicated: bool
     #: A group saved or published whose first board is not built yet.
     building: bool = False
+
+
+class AnalyzeSetupRefusalRead(BaseModel):
+    """A visible setup's covered trials or runs cannot all be read."""
+
+    kind: Literal["refused"]
+    detail: str
 
 
 class AnalyzeNewTrials(BaseModel):

@@ -450,6 +450,33 @@ it("asks a refused board again when it mounts again, keeping the refusal shown u
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
 });
 
+it.each(["custom", "dataset"] as const)("clears a cached %s model setup board on a typed refusal", async (kind) => {
+  const source = { kind, id: BENCHMARK, settingsId: GROUP } as const;
+  const scope = [...analyzeBoardKey("owner", BENCHMARK), ...boardSourceKey(source)];
+  const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+  let readable = true;
+  const fetchMock = serve();
+  fetchMock.mockImplementation(async (input) => String(input).includes("/status")
+    ? Response.json(readable ? STATUS : { kind: "refused", detail: "Trials unavailable" })
+    : Response.json({ ...STATUS, board: stored, judge: null }));
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={source} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  expect(await screen.findByRole("region", { name: "Lineup" })).toBeVisible();
+
+  readable = false;
+  const statusReads = urls(fetchMock).filter((url) => url.includes("/status")).length;
+  await act(async () => {
+    await client.refetchQueries({ queryKey: scope, predicate: (query) => query.queryKey.includes("status") });
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Trials unavailable");
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  expect(urls(fetchMock).filter((url) => url.includes("/status"))).toHaveLength(statusReads + 1);
+
+  readable = true;
+  await act(async () => { await client.invalidateQueries({ queryKey: scope }); });
+  expect(await screen.findByRole("region", { name: "Lineup" })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("sweeps effort alone in an every-effort preset, leaving out another version of the agent", async () => {
   /** A stored codex configuration of model-a at *version* and *effort*, keyed *key*. */
   const cfg = (key: string, version: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness: "codex", harness_version: version, effort });
