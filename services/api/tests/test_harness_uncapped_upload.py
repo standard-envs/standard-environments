@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -10,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 
 from ge_api import deps
-from ge_api.routers import harnesses, mcp_catalog, source_admission
+from ge_api.routers import harnesses, mcp_catalog
 from ge_api.services import harness_upstream, repo_sources
 from ge_api.services.harness_workers import source_stream
 from ge_core.ports.identity import Principal, Role
@@ -121,18 +122,36 @@ async def test_uploads_run_side_by_side(app, parser, path):
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-@pytest.mark.parametrize("path", UPLOADS)
-async def test_a_busy_source_read_does_not_refuse_an_upload(app, parser, path):
-    """Uploads take no slot, so reads holding both read slots do not stop one."""
-    for _ in range(2):
-        assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
+@asynccontextmanager
+async def pending_source_tree(http, monkeypatch):
+    """Hold an actual tree request at its lookup while the caller sends another."""
+    started = asyncio.Event()
+
+    async def lookup(*args):
+        """Suspend the tree handler at its lookup until cancellation."""
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(harnesses, "source_tree", lookup)
+    pending = asyncio.create_task(http.get("/harnesses/aider/tree"))
     try:
-        async with client(app) as http:
-            response = await http.post(path, content=b"abc")
+        await asyncio.wait_for(started.wait(), 0.5)
+        yield
+        assert not pending.done()
     finally:
-        for _ in range(2):
-            source_admission._SOURCE_SLOTS.release()
+        pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+
+
+@pytest.mark.parametrize("path", UPLOADS)
+async def test_a_busy_source_read_does_not_refuse_an_upload(
+    app, parser, monkeypatch, path
+):
+    """The caller's upload reaches the parser while its tree lookup waits."""
+    async with client(app) as http, pending_source_tree(http, monkeypatch):
+        response = await http.post(path, content=b"abc")
     assert response.status_code == 422, response.text
+    assert response.json()["detail"] == "read 3"
 
 
 @pytest.mark.parametrize("path", UPLOADS)
@@ -180,7 +199,7 @@ async def test_the_parser_reads_while_the_upload_arrives(app, parser, path):
 
 
 async def test_the_parser_reads_while_the_repository_archive_arrives(app, monkeypatch):
-    """A repository import parses GitHub's archive without holding it whole."""
+    """A repository import streams the archive while a tree lookup is pending."""
     seen = asyncio.Event()
     loop = asyncio.get_running_loop()
 
@@ -211,11 +230,12 @@ async def test_the_parser_reads_while_the_repository_archive_arrives(app, monkey
     monkeypatch.setattr(harnesses, "unpack_repository", parse)
     app.dependency_overrides[deps.get_github_app] = lambda: github
 
-    async with client(app) as http:
+    async with client(app) as http, pending_source_tree(http, monkeypatch):
         response = await http.post(
             "/harnesses/imports",
             json={"source_id": "00000000-0000-0000-0000-000000000001"},
         )
+    assert response.status_code == 422, response.text
     assert response.json()["detail"] == "second"
 
 

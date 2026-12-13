@@ -1,0 +1,35 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:43:32.977866Z"
+  kind: reread
+  status: pass
+  method: "Read the changed browsing and archive paragraphs against the harness router, worker cancellation helpers and web source query conditions."
+  details: "Remove process and caller source admission and describe client-side read sequencing."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:43:35.460166Z"
+  kind: reread
+  status: pass
+  method: "Read the source route paragraph against tree, file and both archive methods in the MCP router."
+  details: "MCP catalogue reads no longer take shared admission slots."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:43:37.005085Z"
+  kind: reread
+  status: pass
+  method: "Read the harness import paragraph against the import_repository decorator and source authorization."
+  details: "Repository imports can overlap with source reads and other imports."
+- note: "okf/adrs/adr-0027-harness-catalog-through-zero.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:43:38.469299Z"
+  kind: reread
+  status: pass
+  method: "Read default-view decision 4 and the tab-click consequence against source.tsx query enablement and source.test.tsx."
+  details: "Attribute the wait on an early tree read to the page."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:43:39.979485Z"
+  kind: reread
+  status: pass
+  method: "Read the guide descriptions against the modified MCP and Harnesses guide blocks and their source route registrations."
+  details: "Describe the two guides\u2019 updated browsing and import instructions."

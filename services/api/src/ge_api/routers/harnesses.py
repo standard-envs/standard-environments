@@ -8,13 +8,12 @@ from uuid import UUID
 
 import httpx
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import RedirectResponse
 
 from ge_api.db.tables import HarnessVersion
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Github, Storage
-from ge_api.routers.source_admission import public_file_slot, source_slot
 from ge_api.routers.source_responses import (
     ARCHIVE_BODY,
     FILE_BODY,
@@ -148,7 +147,6 @@ async def upload(
 
 @router.get(
     "/versions/{version_id}/archive",
-    dependencies=[Depends(source_slot)],
     response_class=Response,
     responses=ARCHIVE_BODY,
 )
@@ -176,7 +174,6 @@ async def download(
 
 @router.head(
     "/versions/{version_id}/archive",
-    dependencies=[Depends(source_slot)],
     response_class=Response,
 )
 async def download_head(
@@ -201,7 +198,6 @@ class SourceUnavailableView(BaseModel):
 @router.get(
     "/{name}/tree",
     response_model=SourceTree | SourceUnavailableView,
-    dependencies=[Depends(source_slot)],
 )
 async def tree(
     principal: CurrentUser,
@@ -236,7 +232,6 @@ async def tree(
 
 @router.get(
     "/{name}/archive",
-    dependencies=[Depends(source_slot)],
     response_class=Response,
     responses=ARCHIVE_BODY,
 )
@@ -284,9 +279,7 @@ async def source_archive(
     return archive_response(archive, f"{name}-{view}.tar.gz", transfer)
 
 
-@router.head(
-    "/{name}/archive", dependencies=[Depends(source_slot)], response_class=Response
-)
+@router.head("/{name}/archive", response_class=Response)
 async def source_archive_head(
     principal: CurrentUser,
     session: DbSession,
@@ -301,7 +294,6 @@ async def source_archive_head(
 
 @router.get(
     "/{name}/file",
-    dependencies=[Depends(public_file_slot)],
     response_class=Response,
     responses=FILE_BODY,
 )
@@ -362,7 +354,6 @@ async def version(
 @router.get(
     "/versions/{version_id}/tree",
     response_model=SourceTree,
-    dependencies=[Depends(source_slot)],
 )
 async def private_tree(
     principal: CurrentUser,
@@ -388,7 +379,6 @@ async def private_tree(
 
 @router.get(
     "/versions/{version_id}/file",
-    dependencies=[Depends(source_slot)],
     response_class=Response,
     responses=FILE_BODY,
 )
@@ -426,7 +416,6 @@ class RepositoryImport(BaseModel):
     "/imports",
     response_model=VersionRead,
     status_code=201,
-    dependencies=[Depends(source_slot)],
 )
 async def import_repository(
     principal: CurrentUser,

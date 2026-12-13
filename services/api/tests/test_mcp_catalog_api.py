@@ -1,5 +1,6 @@
 """MCP catalogue routes: who may call them and the shapes M3 builds against."""
 
+import asyncio
 import io
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from ge_api import deps
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.main import _apply_private_cache_boundary
-from ge_api.routers import harnesses, mcp_catalog, source_admission
+from ge_api.routers import harnesses, mcp_catalog
 from ge_api.services import launch_gate, local_transfer, transfer_metering
 from ge_cli_core.harness_package import pack
 from ge_core.ports.identity import BillingPlan, Principal, Role
@@ -117,27 +118,37 @@ async def test_reads_need_a_signed_in_caller(client, storage):
     storage.open_reader.assert_not_called()
 
 
-@pytest.fixture
-def busy_sources():
-    """Both shared source slots held, as two archive reads in flight would hold them."""
-    for _ in range(2):
-        assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
-    yield
-    for _ in range(2):
-        source_admission._SOURCE_SLOTS.release()
-
-
 @pytest.mark.parametrize(("method", "path"), SOURCE_READS)
-async def test_source_reads_share_the_harness_source_slots(
-    client, storage, busy_sources, method, path
+async def test_source_reads_finish_while_another_read_is_busy(
+    client, session, storage, method, path
 ):
-    """With the shared slots busy, a source read answers 429 before opening CAS."""
+    """A signed-in caller can complete a source read while its first read waits."""
+    started = asyncio.Event()
+    find_row = session.get.side_effect
+
+    async def lookup(*args, **kwargs):
+        """Hold the first lookup and let the overlapping request read its row."""
+        if not started.is_set():
+            started.set()
+            await asyncio.Event().wait()
+        return find_row(*args, **kwargs)
+
+    session.get.side_effect = lookup
     async with client:
-        response = await client.request(
-            method, f"/mcp-catalog{path}", headers=SIGNED_IN
+        pending = asyncio.create_task(
+            client.get("/mcp-catalog/archipelago-calendar/tree", headers=SIGNED_IN)
         )
-    assert response.status_code == 429
-    storage.open_reader.assert_not_called()
+        try:
+            await asyncio.wait_for(started.wait(), 0.5)
+            response = await client.request(
+                method, f"/mcp-catalog{path}", headers=SIGNED_IN
+            )
+            assert response.status_code == 200, response.text
+            storage.open_reader.assert_called_once()
+            assert not pending.done()
+        finally:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
 
 
 async def test_the_list_is_bare_and_names_the_group_field_group(client):
