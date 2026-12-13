@@ -18,3 +18,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only through its source okf/architectures/analyze-board.md. Searched campaigns.md for analyze-board (line 12 source, line 63 cites 'Round completion on a Standard saved group', unchanged by this PR) and for Loading stored, useAnalyzeBoardStatus, scopeRefusal, zero-revocation and analyze/status (no matches). Not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-932-analyze-group-404-hang"
+  at: "2026-12-13T21:37:25.766474Z"
+  kind: reread
+  status: pass
+  method: "After the local review's fixes: read lines 1618-1632 ('Reading a board' refusal paragraph) and 2924-2930 (the refused-placeholders rule's STA-932 sentence) against web/src/components/analyze-board/analyze-board.tsx (holdRefusal on the status read and the REST read, retryOnMount removed); the new analyze-board.test.tsx tests fail on 043018401 and pass after. Not re-read in this pass: the rest of the note (the earlier record covers 1460-1660 and 2755-2921)."
+  details: "A refused board's refusal is held on both the status read and the REST board read while asked again, a remount included; a read that answers replaces it (STA-932 local review findings 1 and 2)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-932-analyze-group-404-hang"
+  at: "2026-12-13T21:37:28.001547Z"
+  kind: reread
+  status: pass
+  method: "After the local review's fixes: read line 447 against analyze-board.tsx holdRefusal (status and REST reads) and zero-revocation-gate.ts scopeRefusal. Not re-read in this pass: the rest of the note."
+  details: "Line 447 now says the status and REST board reads hold the last refusal through a re-read, a remount's included (STA-932)."

@@ -189,6 +189,12 @@ const keepSameBoard = (queryClient: QueryClient, board: readonly unknown[], isSt
     : undefined;
 /** Retry a board read once on a server error; a refusal (no board stored yet, no access) reads the same again. */
 const boardRetry = (count: number, error: Error) => (failedStatus(error) ?? 500) >= 500 && count < 1;
+/** *read*, an enabled read of *board* asked again, answered with the board's last refusal until it answers itself. */
+function holdRefusal<R extends { isPending: boolean }>(queryClient: QueryClient, board: readonly unknown[], read: R, enabled: boolean): R {
+  // A read asked again holds no data, so it is pending with no error and would draw Loading instead.
+  const held = enabled && read.isPending ? scopeRefusal(queryClient, { predicate: boardReads(board) }) : undefined;
+  return held instanceof Error ? { ...read, error: held, isError: true, isPending: false, status: "error" } : read;
+}
 
 /** Build the status query key for one board snapshot. */
 const boardStatusKey = (board: readonly unknown[], revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }) =>
@@ -206,18 +212,13 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   // board itself comes from the replica, or from REST again when its calculation time moves.
   // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
   // (Code rule 10): that viewer's label says to reload, and a read starts the rebuild.
-  const status = useQuery({
+  return holdRefusal(queryClient, board, useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
     placeholderData: keepSameBoard(queryClient, board, true),
     retry: boardRetry,
-    // A remount does not ask a refused board again; a new revision, Refresh or live frame still does.
-    retryOnMount: !isQueryAccessRefused(queryClient.getQueryCache().find({ queryKey: key, exact: true })),
     enabled,
-  });
-  // A read asked again holds no data, so it is pending with no error; the board's last refusal stands until it answers.
-  const held = enabled && status.isPending ? scopeRefusal(queryClient, { predicate: boardReads(board) }) : undefined;
-  return held instanceof Error ? { ...status, error: held, isError: true, isPending: false, status: "error" } as typeof status : status;
+  }), enabled);
 }
 
 /** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
@@ -270,13 +271,13 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   // A replica that will answer is waited for, however large the board (no fixed delay).
   const viaRest = !!ids && !ids.building && !live && (!ids.replicated || restAnswers(parts) || (!!ids.judge_board_id && restAnswers(judgeParts)));
   const restKey = [...board, revision ?? null, ids?.computed_at ?? null] as const;
-  const rest = useQuery({
+  const rest = holdRefusal(queryClient, board, useQuery({
     queryKey: restKey,
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
     enabled: viaRest,
     placeholderData: sameBoard,
     retry: boardRetry,
-  });
+  }), viaRest);
   // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
   // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
   const [kept, setKept] = useState<{ key: string; read: NonNullable<typeof rest.data> }>();

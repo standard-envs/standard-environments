@@ -413,18 +413,41 @@ it("keeps a refusal on screen while a later score revision asks again, until tha
   expect(screen.queryByText("Loading stored statistics…")).toBeNull();
 });
 
-it("does not ask a refused board again when it mounts again", async () => {
+it("keeps a refused board read on screen while a later score revision asks again, until that read answers", async () => {
+  const fetchMock = serve();
+  // As the board read answers once access is lost after the status read passed.
+  fetchMock.mockImplementation(async (input) => String(input).includes("/status")
+    ? new Response(JSON.stringify(STATUS), { status: 200, headers: { "content-type": "application/json" } })
+    : new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 404, headers: { "content-type": "application/json" } }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(boardAt(client, 1));
+  expect((await screen.findByRole("alert")).textContent).toBe("Trials unavailable");
+  fetchMock.mockImplementation(() => new Promise(() => {}));
+  rerender(boardAt(client, 2));
+  await waitFor(() => expect(urls(fetchMock).filter((u) => !u.includes("/status"))).toHaveLength(2));
+  expect(screen.getByRole("alert").textContent).toBe("Trials unavailable");
+  expect(screen.queryByText("Loading stored statistics…")).toBeNull();
+});
+
+it("asks a refused board again when it mounts again, keeping the refusal shown until access returns", async () => {
   const fetchMock = serve({}, 404);
   fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 404, headers: { "content-type": "application/json" } }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { unmount } = render(boardAt(client, 1));
   expect((await screen.findByRole("alert")).textContent).toBe("Trials unavailable");
   unmount();
-  // As Analyze remounts the Standard board when it falls back from Model groups.
+  // As the viewer comes back to Analyze after the owner shared the group's trials.
+  let answer: () => void = () => {};
+  fetchMock.mockImplementation((input) => new Promise((resolve) => { answer = () => resolve(new Response(JSON.stringify(String(input).includes("/status")
+    ? STATUS : { ...STATUS, board: stored, judge: null }), { status: 200, headers: { "content-type": "application/json" } })); }));
   render(boardAt(client, 1));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   expect(screen.getByRole("alert").textContent).toBe("Trials unavailable");
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("Loading stored statistics…")).toBeNull();
+  answer();
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  answer();
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
 });
 
 it("sweeps effort alone in an every-effort preset, leaving out another version of the agent", async () => {

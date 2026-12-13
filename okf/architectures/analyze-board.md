@@ -1645,12 +1645,14 @@ no rows only means the board has not replicated yet (seen on a cold start), so t
 waiting (`useZeroBoardParts` treats that empty answer as pending). A later read that is refused (401, 403 or 404, as when the viewer signed out or
 lost access) replaces the board drawn with the refusal; any other
 failed read keeps the board and says the refresh failed. A refusal stays on screen while
-the board is asked again (a new revision, Refresh or a live frame): until that read answers,
-`useAnalyzeBoardStatus` returns the board's last refusal (`scopeRefusal`) instead of a
-pending read, so the page shows the refusal, not "Loading stored statistics…", and a refused
-model setup keeps its Standard fallback without reading the model rows again. A remount does
-not ask a refused status again. This holds for custom benchmark, public dataset and model
-setup boards (2026-12-13, STA-932: Terra's refused board went back to Loading at each re-read).
+the board is asked again (a new revision, Refresh, a live frame or a remount): until that
+read answers, the status read (`useAnalyzeBoardStatus`) and the REST board read each return
+the board's last refusal (`holdRefusal`, through `scopeRefusal`) instead of a pending read, so
+the page shows the refusal, not "Loading stored statistics…", and a refused model setup keeps
+its Standard fallback without reading the model rows again. A read that answers replaces the
+held refusal, so a viewer given access sees the board. This holds for custom benchmark, public
+dataset and model setup boards (2026-12-13, STA-932: Terra's refused board went back to Loading
+at each re-read).
 
 ## New trials
 
