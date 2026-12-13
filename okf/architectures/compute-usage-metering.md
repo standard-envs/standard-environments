@@ -46,6 +46,7 @@ covers:
   - "services/api/migrations/versions/20261212_usage_close_marks.py"
   - "services/api/migrations/versions/20261212_usage_close_backfill.py"
   - "services/api/migrations/versions/20261213_usage_close_pending_stats.py"
+  - "services/api/migrations/versions/20261213_compute_usage_attempt_sort_indexes.py"
   - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/db/tables/__init__.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
@@ -476,7 +477,16 @@ month with its lines, raw totals, user-paid totals, users, per-user ranked `user
 PK) carrying `organization_id` (migration `c41f7d90b2e6`: the attempt's, or `platform`; null on a
 row not yet rewritten) and its REST sort columns (`month`, `user_id`, `feature`, `started_at_key`,
 `attempt_key`, `has_estimate`, `estimate_cents`, `has_billed`, `billed_cents`, `outcome`) and
-raw JSON `document` before markup. In the same transaction as `compute_usage_month_views`,
+raw JSON `document` before markup. Since migration `c874a1f9e302` (2026-12-13, STA-874), three
+concurrent composite sort indexes (`ix_compute_usage_attempt_views_month_user_{billed,estimate,outcome}`)
+cover `(month, user_id, <sort keys DESC>, started_at_key DESC, attempt_key, attempt_id, organization_id, feature, owner_key)`
+so Zero avoids full SQLite temp B-tree sorts on large user-months and filters trailing scope/owner columns inside
+the index without heap lookups (retaining `month_user` and `month_user_feature` for `started`; rare feature slices
+sorted by `billed`/`estimate`/`outcome` scan the user-month index entries rather than `month_user_feature`).
+Because production Zero runs without PostgreSQL DDL event triggers, the migration calls `zero_publication.notify`
+once after all three concurrent builds succeed, advancing the publication generation and triggering a full Zero
+replica resync (nothing serves `:4848` during the resync and first backup; 3 to 8 minutes for the copy alone in
+2026-12-04–12-06 Cloud SQL logs per `infra/zero/README.md`, while clients fall back to REST). In the same transaction as `compute_usage_month_views`,
 `_sync_attempt_views` compares each attempt's mutable fingerprint (`attempt_fingerprint`)
 against stored rows, fetches and upserts only changed or new attempts in wire-limit batches
 (`32,767 // 15` rows) with `ON CONFLICT (attempt_id) DO UPDATE ... WHERE ... IS DISTINCT FROM ...` so unchanged
