@@ -47,3 +47,10 @@
   status: pass
   method: "Read the new post-publish step against the existing approved publishing workflow, its PyPI smoke command and the rendered guide regression test. Other steps were outside this reread."
   details: "Publish version-pinned installation instructions after the approved PyPI release passes its smoke check."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-855-public-cli-docs"
+  at: "2026-12-13T00:23:48.074115Z"
+  kind: reread
+  status: pass
+  method: "Read the release steps against the tag-version check in the publish workflow and the public guide regression test. Exercised the documented Bash blocks for the first and a later tag with git and uv stubbed."
+  details: "The tag-derived version now flows through the PyPI smoke command and first or later public-guide pin updates."
