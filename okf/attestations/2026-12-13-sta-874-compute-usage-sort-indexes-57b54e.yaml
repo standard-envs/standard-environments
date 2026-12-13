@@ -1,0 +1,42 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-874-compute-usage-sort-indexes"
+  at: "2026-12-13T20:24:27.913520Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited lines 465-500 of okf/architectures/compute-usage-metering.md after editing against 20261213_compute_usage_attempt_sort_indexes.py, compute_usage.py lines 511-585, and infra/zero/README.md line 68; rest of note not re-read."
+  details: "STA-874: added migration c874a1f9e302 to covers and documented the three Option A+ sort indexes, explicit zero_publication.notify resync window, and rare-feature index-scan behavior."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-874-compute-usage-sort-indexes"
+  at: "2026-12-13T20:24:30.156984Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited lines 758-768 of okf/architectures/zero-display-sync.md after editing against 20261213_compute_usage_attempt_sort_indexes.py and queries.ts lines 1031-1041; rest of note not re-read."
+  details: "STA-874: documented the three concurrent Option A+ sort indexes on compute_usage_attempt_views, explicit zero_publication.notify resync window, and rare-feature scan tradeoff in the Compute usage section."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-874-compute-usage-sort-indexes"
+  at: "2026-12-13T20:24:32.367595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped both files for compute_usage_attempt_views, computeUsage.attempts, and c874a1f9e302 (0 matches); neither note was re-read."
+  details: "Flagged by impact check because okf/architectures/zero-display-sync.md changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-874-compute-usage-sort-indexes"
+  at: "2026-12-13T20:24:32.367595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped both files for compute_usage_attempt_views, computeUsage.attempts, and c874a1f9e302 (0 matches); neither note was re-read."
+  details: "Flagged by impact check because okf/architectures/zero-display-sync.md changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-874-compute-usage-sort-indexes"
+  at: "2026-12-13T21:08:57.504018Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited lines 40-55 and 465-510 of okf/architectures/compute-usage-metering.md after rebase onto 52cc36406 against 20261213_compute_usage_attempt_sort_indexes.py, compute_usage.py lines 510-585, and infra/zero/README.md lines 55-80; rest of note not re-read."
+  details: "Post-rebase STA-874 check: confirmed covers line 49 and lines 480-489 remain intact alongside STA-844 spend alerts."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-874-compute-usage-sort-indexes"
+  at: "2026-12-13T21:08:59.800358Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited lines 760-785 of okf/architectures/zero-display-sync.md after rebase onto 52cc36406 against 20261213_compute_usage_attempt_sort_indexes.py and services/zero/src/queries.ts lines 1015-1043; rest of note not re-read."
+  details: "Post-rebase STA-874 check: confirmed Compute usage sort-index passage (now line 769) remains accurate after STA-919 shift."
