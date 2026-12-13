@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-894-agent1"
+  at: "2026-12-13T02:09:38.827290Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: grep -n -i for regrades, judging, visible_grades, board_judging, trial_grades, analyze/status, stats. and status read over all 249 lines found two hits. Line 138: after settlement turns and Analyze mark rows, follow_queued_jobs resolves a campaign's bound cells, carried regrades and open returned tiles. Line 196: a Community campaign's comparison excludes regrades on newer versions other readers cannot open. Neither reads the Analyze status grades, and this change writes no mark rows. The rest of the note was not read."
+  details: "STA-894: the Analyze status reads a viewer's visible grades once (analyze_judging.visible_grades); regrades and judging both come from its rows."

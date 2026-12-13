@@ -169,11 +169,7 @@ async def test_analyze_board_status_schema_covers_every_status_and_replication_k
     )
     monkeypatch.setattr(analyze_stats, "marks_of", AsyncMock(return_value={}))
     monkeypatch.setattr(analyze_stats, "_building", AsyncMock(return_value=False))
-    monkeypatch.setattr(
-        analyze_stats,
-        "_regrades",
-        AsyncMock(return_value={"regraded": 0, "graded": 1}),
-    )
+    monkeypatch.setattr(analyze_stats, "visible_grades", AsyncMock(return_value=[]))
     monkeypatch.setattr(
         analyze_stats, "board_judging", AsyncMock(return_value=SAMPLE_JUDGING)
     )

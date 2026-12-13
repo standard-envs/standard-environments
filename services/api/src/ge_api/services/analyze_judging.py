@@ -363,20 +363,22 @@ async def _legacy_root_source_jobs(
     return resolved
 
 
-async def board_judging(
-    session: AsyncSession,
-    principal: Principal,
-    board_id: UUID,
-    trial_ids: Sequence[UUID],
-) -> dict[str, Any]:
-    """The judging summary of a board's runs, over the grades *principal* may read, as
-    the regrade counts are."""
-    roots = sa.select(TrialOutcome.root_trial_id).where(
-        TrialOutcome.trial_id == sa.any_(uuid_array(list(trial_ids)))
+# Review (`Sequence[Any]` hides the row shape from mypy) does not hold: a `Row[Any]`
+# column read is typed `Any` too (SQLAlchemy 2.0.52), so no check was lost.
+async def visible_grades(
+    session: AsyncSession, principal: Principal, trial_ids: Sequence[UUID]
+) -> Sequence[Any]:
+    """Every grade of the trials' runs *principal* may read, null rewards included, in
+    submission order, in one statement: roots, grades and access share a snapshot."""
+    roots = (
+        sa.select(TrialOutcome.root_trial_id)
+        .where(TrialOutcome.trial_id == sa.any_(uuid_array(list(trial_ids))))
+        .distinct()
+        .scalar_subquery()
     )
     # Alias Task so `trial_visible_to` subqueries never auto-correlate with this join.
     grade_task = aliased(Task)
-    rows = (
+    return (
         await session.execute(
             sa.select(
                 TrialGrade.run_trial_id,
@@ -397,8 +399,10 @@ async def board_judging(
             .join(JobSubmission, JobSubmission.job_id == TrialGrade.grading_job_id)
             .outerjoin(grade_task, grade_task.task_id == Trial.task_id)
             .where(
-                TrialGrade.run_trial_id.in_(roots),
-                TrialGrade.reward.is_not(None),
+                # An array, not `IN (subquery)`, which a generic plan ran as a loop of
+                # every grade in the table against the roots (STA-894).
+                TrialGrade.run_trial_id
+                == sa.any_(sa.func.array(roots, type_=sa.ARRAY(sa.Uuid))),
                 job_visible_to(principal),
                 trial_visible_to(principal),
             )
@@ -408,6 +412,14 @@ async def board_judging(
             )
         )
     ).all()
+
+
+async def board_judging(
+    session: AsyncSession, board_id: UUID, grades: Sequence[Any]
+) -> dict[str, Any]:
+    """The judging summary of a board's runs over `visible_grades`' rows that carry a
+    reward, so a null reward names no judge, source or contract."""
+    rows = [g for g in grades if g.reward is not None]
     selectors = await judge_selectors_for_jobs(
         session, {r.grading_job_id for r in rows}
     )

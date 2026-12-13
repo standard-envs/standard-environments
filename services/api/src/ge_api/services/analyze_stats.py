@@ -7,7 +7,7 @@ import asyncio
 import json
 import logging
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -38,7 +38,6 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
-    JobSubmission,
     LeaderboardGroup,
     LeaderboardModelGroup,
     LeaderboardModelSettings,
@@ -50,7 +49,6 @@ from ge_api.db.tables import (
     Task,
     TaskRunReturn,
     Trial,
-    TrialGrade,
     TrialOutcome,
 )
 from ge_api.db.tables.analyze_stats import StoredBoard, StoredPage
@@ -70,7 +68,7 @@ from ge_api.services.analyze_cells import (
     store_inputs,
 )
 from ge_api.services.analyze_invented_claims import board_invented_claims
-from ge_api.services.analyze_judging import board_judging
+from ge_api.services.analyze_judging import board_judging, visible_grades
 from ge_api.services.analyze_new_trials import new_trials
 from ge_api.services.analyze_parts import (
     BOARD_PART,
@@ -172,7 +170,6 @@ from ge_api.services.pass_timing import (
 from ge_api.services.run_group_reruns import run_going_on
 from ge_api.services.run_visibility import (
     counted_trials,
-    job_visible_to,
     viewer_run_keys,
 )
 from ge_api.services.score_state import scores_state
@@ -190,7 +187,6 @@ from ge_api.services.stored_leaderboard import (
 )
 from ge_api.services.trace_tool_metrics import tool_class
 from ge_api.services.visibility import (
-    trial_visible_to,
     visible_to,
 )
 from ge_api.services.worker_wakes import LIVE_CHANNEL
@@ -3676,34 +3672,14 @@ async def _hidden_tasks(
     return names, cases
 
 
-async def _regrades(
-    session: AsyncSession, principal: Principal, trial_ids: Sequence[UUID]
-) -> dict[str, int]:
-    """How many of the trials' runs have a grade, and more than one, counting only the
-    grades this viewer may read, as the leaderboard's grade counts do."""
-    runs = sa.select(TrialOutcome.root_trial_id).where(
-        TrialOutcome.trial_id == sa.any_(uuid_array(list(trial_ids)))
-    )
-    per_run = (
-        sa.select(TrialGrade.run_trial_id, sa.func.count().label("n"))
-        .join(Trial, Trial.trial_id == TrialGrade.grade_trial_id)
-        .join(JobSubmission, JobSubmission.job_id == TrialGrade.grading_job_id)
-        .where(
-            TrialGrade.run_trial_id.in_(runs),
-            job_visible_to(principal),
-            trial_visible_to(principal),
-        )
-        .group_by(TrialGrade.run_trial_id)
-        .subquery()
-    )
-    regraded, graded = (
-        await session.execute(
-            sa.select(
-                sa.func.count().filter(per_run.c.n > 1), sa.func.count()
-            ).select_from(per_run)
-        )
-    ).one()
-    return {"regraded": regraded, "graded": graded}
+def _regrades(grades: Sequence[Any]) -> dict[str, int]:
+    """How many runs have a grade, and more than one, over `visible_grades`' rows: the
+    grades this viewer may read, null rewards included, as the leaderboard counts."""
+    per_run = Counter(g.run_trial_id for g in grades)
+    return {
+        "regraded": sum(n > 1 for n in per_run.values()),
+        "graded": len(per_run),
+    }
 
 
 async def zero_readable_boards(
@@ -4179,6 +4155,11 @@ async def _status(
     boards = [stored.board_id, *([judge.board_id] if judge else [])]
     marks = await marks_of(session, boards)
     marked = bool(marks)
+    # Check for a placeholder before the grade read, as a build can finish during it.
+    building = await _building(session, stored, pending)
+    # One snapshot of the runs' roots, grades and this viewer's access; the board's
+    # trial ids are from its own earlier read, a window this read does not close.
+    grades = await visible_grades(session, principal, stored.trial_ids)
     return {
         "board_id": str(stored.board_id),
         "judge_board_id": str(judge.board_id) if judge else None,
@@ -4193,15 +4174,12 @@ async def _status(
         # so only a lost run end leaves one, and a run-activity check to cover that
         # adds a query to every status read.
         "run_in_progress": marks.get(stored.board_id, ("", ""))[1] == SCORE,
-        "building": await _building(session, stored, pending),
+        "building": building,
         # Per viewer, so the count reveals no grade from a job this viewer cannot read.
-        "regrades": await _regrades(session, principal, stored.trial_ids),
-        # Per viewer like the regrades, so the shared document cannot hold it. It took
-        # 25 ms warm on the largest board (1,388 trials, 2026-11-04 production copy),
-        # and the page reads status on a replica change, never a timer.
-        "judging": await board_judging(
-            session, principal, stored.board_id, stored.trial_ids
-        ),
+        "regrades": _regrades(grades),
+        # Per viewer like the regrades, so the shared document cannot hold it; the page
+        # reads status on a replica change, never a timer.
+        "judging": await board_judging(session, stored.board_id, grades),
         # Per viewer as well: a label counts only from a report this viewer may read.
         "invented_claims": await board_invented_claims(
             session, principal, stored.board_id, stored.trial_ids
