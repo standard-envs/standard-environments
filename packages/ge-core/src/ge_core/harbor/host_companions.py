@@ -106,7 +106,8 @@ def with_platform_hosts(hosts: Iterable[str]) -> tuple[str, ...]:
 
 
 def without_companions(hosts: Iterable[str]) -> list[str]:
-    """Remove companions while preserving hosts literally present in the input."""
+    """Strip companions covered by kept parents, retaining enough hosts for
+    re-expansion to cover every host literally present in the input."""
     ordered = list(hosts)
     present = set(ordered)
     parents = [host for host in dict.fromkeys(ordered) if host in COMPANIONS]
