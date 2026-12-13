@@ -1417,10 +1417,10 @@ export type ZeroCampaignListRow = ZeroCampaign & {
 /** One replicated tile of a campaign's board. */
 export type ZeroCampaignTask = CampaignTask;
 
-/** A campaign's live row; a missing or revoked replica leaves REST to answer. */
-export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaignDetail | { zeroReadRevokedAt: number } | undefined {
+/** A campaign's live row; pending until the replica answers, and a missing or revoked replica leaves REST to answer. */
+export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaignDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: 60 }), [campaignId]);
-  return settled(useZeroDisplay(campaignId, materialize, enabled)) as ZeroCampaignDetail | { zeroReadRevokedAt: number } | undefined;
+  return useZeroDisplay(campaignId, materialize, enabled) as ZeroCampaignDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** Every campaign the viewer's keys open, with the benchmark its card names; an empty list is an answer. */

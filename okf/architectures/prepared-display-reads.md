@@ -200,7 +200,7 @@ The Community page uses `useZeroCommunityBenchmarks` for the live published list
 
 Zero replicates a column allowlist for metadata and prepared displays. Since 2026-10-28
 `web/src/lib/zero-reads.tsx` also exposes `useZeroBoardParts`, one Analyze board's parts,
-and since 2026-10-31 `useZeroCampaign`, `useZeroCampaignTasks` and `useZeroCampaignCards`, a campaign's row, its tiles and the Campaigns tab's cards (the row carrying `firedAt` since 2026-11-01, and `customBenchmarkId` beside a nullable `datasetId` since 2026-11-06)
+and since 2026-10-31 `useZeroCampaign`, `useZeroCampaignTasks` and `useZeroCampaignCards`, a campaign's row, its tiles and the Campaigns tab's cards (the row carrying `firedAt` since 2026-11-01, and `customBenchmarkId` beside a nullable `datasetId` since 2026-11-06). Since 2026-12-13 (STA-905) `useZeroCampaign` stays pending until the replica answers or the deadline passes, and the board holds its stored detail read for that wait
 (`okf/architectures/zero-display-sync.md`). The Analyze panel's issues read REST since 2026-11-30 (STA-76). The board parts and the tiles share one row hook,
 `useZeroRows`, which returns undefined until rows arrive complete, then a revocation marker if
 they go. Three options, each off unless a reader names it, change that: `emptyIsPending` (board parts: a

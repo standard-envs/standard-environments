@@ -515,6 +515,53 @@ describe("a filling campaign", () => {
     expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
   });
 
+  it("waits for a delayed replica detail before the stored detail read", /** A replica that has not answered yet is not a missing row. */ async () => {
+    zero.campaign = "pending";
+    zero.tiles = "pending";
+    const { redraw } = renderBoard(campaign({ status: "open" }), "pending" as unknown as CampaignTask[]);
+
+    expect(await screen.findByText("loading…")).toBeInTheDocument();
+    expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
+
+    zero.campaign = {
+      ...campaign({ status: "open" }),
+      setup: WIRE_SETUP,
+      dataset: { datasetId: campaign().datasetId, name: "apex-agents/apex-agents", org: "mercor" },
+      starterMayEnd: true,
+      viewers: [{ campaignId: ID, userId: identityStore.PRESETS.contributor.userId, contributorRef: "my-ref", groupIds: [], isStarter: true }],
+    };
+    zero.tiles = [];
+    redraw();
+
+    expect(await screen.findByRole("button", { name: "End campaign" })).toBeInTheDocument();
+    expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
+  });
+
+  it("reads the stored detail when a pending replica is withdrawn", /** A withdrawal outranks a replica that has not answered. */ async () => {
+    zero.campaign = "pending";
+    zero.tiles = "pending";
+    const { redraw } = renderBoard(campaign({ status: "open" }), "pending" as unknown as CampaignTask[]);
+    expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
+    zero.tiles = { zeroReadRevokedAt: 1 };
+    redraw();
+
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1));
+  });
+
+  it("reads the stored detail for a legacy replica row while pending would not", /** A null starter answer is the old column, not a wait. */ async () => {
+    zero.campaign = "pending";
+    zero.tiles = "pending";
+    const { redraw } = renderBoard(campaign({ status: "open" }), "pending" as unknown as CampaignTask[]);
+    expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
+
+    zero.campaign = {
+      ...campaign({ status: "open" }), setup: WIRE_SETUP, starterMayEnd: null, viewers: [],
+      dataset: { datasetId: campaign().datasetId, name: "from-zero", org: "mercor" },
+    };
+    redraw();
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1));
+  });
+
   it("keeps the replica's campaign facts when the viewer row is missing", /** REST only supplies the viewer facts of a non-contributor. */ async () => {
     zero.campaign = {
       ...campaign({ status: "open" }),

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaign, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -239,6 +239,48 @@ it("returns a campaign's tiles once they arrive complete, and a revocation when 
   expect(screen.getByTestId("tiles")).toHaveTextContent("0:finished,1:running");
   act(() => sync.listeners[0]([], "complete"));
   expect(screen.getByTestId("tiles")).toHaveTextContent("revoked");
+});
+
+it("keeps a campaign detail pending until the replica answers, then returns the row", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show what the detail hook returns: pending, the row, rest, or revoked. */
+  function Probe() {
+    const detail = useZeroCampaign("c1", true);
+    return <span data-testid="detail">{detail === ZERO_PENDING ? "pending" : detail === undefined ? "rest" : "campaignId" in detail ? detail.campaignId : "revoked"}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({ campaignId: "c1" });
+  expect(screen.getByTestId("detail")).toHaveTextContent("pending");
+  act(() => sync.listeners[0](undefined, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("rest");
+  act(() => sync.listeners[0]({ campaignId: "c1", status: "open" }, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("c1");
+  act(() => sync.listeners[0](undefined, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("revoked");
+});
+
+it("reads REST for a campaign detail that stays pending past the deadline", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+    /** Show whether the detail is still waiting or has gone to REST. */
+    function Probe() {
+      const detail = useZeroCampaign("c1", true);
+      return <span data-testid="detail">{detail === ZERO_PENDING ? "pending" : detail === undefined ? "rest" : "row"}</span>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    expect(screen.getByTestId("detail")).toHaveTextContent("pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS - 500); });
+    expect(screen.getByTestId("detail")).toHaveTextContent("pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.getByTestId("detail")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("asks for the campaign cards on screen by id", async () => {
