@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any, cast
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from ge_api.db.tables import (
     TaskShare,
     Trial,
 )
+from ge_api.schemas import WorkbenchTargets
 from ge_api.services.benchmark_access import organization_run, shared_job
 from ge_api.services.benchmark_access import ran_a_draft as ran_a_draft
 from ge_api.services.task_access import (
@@ -252,6 +254,51 @@ def campaign_job(
                 Trial.trial_id == CampaignTask.trial_id, signed_in_trial_clause()
             ),
         ),
+    )
+
+
+def job_detail_granted_to(
+    principal: Principal, job_ids: Collection[UUID], *, board: bool
+) -> sa.ColumnElement[bool]:
+    """Grant job detail beyond ownership, including board jobs when requested."""
+    candidates = tuple(job_ids)
+    grants = [
+        shared_job(principal, JobSubmission.job_id, candidate_job_ids=candidates),
+        organization_run(principal, JobSubmission.job_id, candidate_job_ids=candidates),
+    ]
+    if board:
+        grants.append(campaign_job(JobSubmission.job_id))
+    return sa.and_(job_evidence_allowed(principal), sa.or_(*grants))
+
+
+async def workbench_targets(
+    session: AsyncSession, principal: Principal, task_ids: set[UUID], job_ids: set[UUID]
+) -> WorkbenchTargets:
+    """Check exact task and job targets in one batch after authorizing the response."""
+    queries = []
+    if task_ids:
+        queries.append(
+            sa.select(sa.cast(sa.null(), sa.Uuid()), Task.task_id).where(
+                Task.task_id.in_(task_ids), visible_to(principal)
+            )
+        )
+    if job_ids:
+        queries.append(
+            sa.select(JobSubmission.job_id, Task.task_id)
+            .join(Task, Task.task_id == JobSubmission.task_id)
+            .where(
+                JobSubmission.job_id.in_(job_ids),
+                visible_to(principal),
+                sa.or_(
+                    job_owned(principal),
+                    job_detail_granted_to(principal, job_ids, board=True),
+                ),
+            )
+        )
+    rows = (await session.execute(sa.union_all(*queries))).all() if queries else ()
+    return WorkbenchTargets(
+        tasks=[task for job, task in rows if job is None],
+        jobs={job: task for job, task in rows if job is not None},
     )
 
 

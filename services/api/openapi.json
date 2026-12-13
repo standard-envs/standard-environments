@@ -27650,10 +27650,14 @@
             "minimum": 0.0,
             "title": "Total",
             "type": "integer"
+          },
+          "workbench_targets": {
+            "$ref": "#/components/schemas/WorkbenchTargets"
           }
         },
         "required": [
           "items",
+          "workbench_targets",
           "total",
           "limit",
           "next_cursor"
@@ -28419,6 +28423,16 @@
           "trial_data_visible": {
             "title": "Trial Data Visible",
             "type": "boolean"
+          },
+          "workbench_targets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkbenchTargets"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -34329,6 +34343,18 @@
             ],
             "title": "N Reasoning Tokens"
           },
+          "navigation_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Navigation Task Id"
+          },
           "no_answer_counts": {
             "default": false,
             "title": "No Answer Counts",
@@ -36857,6 +36883,36 @@
           "outcome"
         ],
         "title": "VoidTrialRead",
+        "type": "object"
+      },
+      "WorkbenchTargets": {
+        "description": "Exact task IDs the viewer may open directly or with a readable job.",
+        "properties": {
+          "jobs": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Jobs",
+            "type": "object"
+          },
+          "tasks": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tasks",
+          "jobs"
+        ],
+        "title": "WorkbenchTargets",
         "type": "object"
       }
     }
@@ -55146,6 +55202,7 @@
     },
     "/run-groups/{group_id}": {
       "get": {
+        "description": "Read group evidence and the exact workbenches this viewer may open.",
         "operationId": "getRunGroup",
         "parameters": [
           {
@@ -63815,7 +63872,7 @@
     },
     "/trials/{trial_id}": {
       "get": {
-        "description": "Return the shared authorized trial projection.",
+        "description": "Return shared trial evidence and its readable task target.",
         "operationId": "getTrial",
         "parameters": [
           {

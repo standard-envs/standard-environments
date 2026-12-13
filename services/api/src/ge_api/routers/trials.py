@@ -37,6 +37,7 @@ from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     JobSubmission,
+    Task,
     Trial,
     TrialAnalysis,
     TrialOutcome,
@@ -163,7 +164,7 @@ from ge_api.services.trial_stream import (
     resolve_trial_stream,
     trial_stream_subjects,
 )
-from ge_api.services.visibility import trial_visible_to
+from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS, companion_path
@@ -915,11 +916,21 @@ async def get_trial(
     services: CoreServices,
     trial_id: UUID,
 ) -> TrialDetail:
-    """Return the shared authorized trial projection."""
+    """Return shared trial evidence and its readable task target."""
     # The connection is released before the regrade choices' bundle reads.
-    return await load_trial_detail(
+    read = await load_trial_detail(
         session, principal, services, trial_id, before_io=session.close
     )
+    target = (
+        await session.scalar(
+            sa.select(Task.task_id).where(
+                Task.task_id == read.task_id, visible_to(principal)
+            )
+        )
+        if read.task_id is not None
+        else None
+    )
+    return read.model_copy(update={"navigation_task_id": target})
 
 
 @router.post(

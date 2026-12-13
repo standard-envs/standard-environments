@@ -113,9 +113,13 @@ export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page:
   };
 }
 
-/** One run group, re-read whenever it changes; `catchUp` false skips the re-read a newly ready stream asks. */
+/** Cache scope of an expanded group's detail. */
+export const runGroupKey = (viewer: string, groupId?: string) =>
+  ["run-group", viewer, groupId] as const;
+
+/** Re-read the group when it changes, optionally skipping the initial stream catch-up. */
 export function useRunGroup(devUserId: string, groupId?: string, catchUp = true) {
-  const queryKey = ["run-group", devUserId, groupId];
+  const queryKey = runGroupKey(devUserId, groupId);
   useLiveSubjects([liveSubject.runGroup(groupId)], queryKey, catchUp);
   const group = useQuery({
     queryKey,
@@ -147,6 +151,10 @@ export function useRunGroupCohort(
   });
 }
 
+/** The cache scope for the attempt page displayed by a group. */
+export const runGroupLineageKey = (viewer: string, groupId: string, limit: number, cursor: string | null) =>
+  ["run-group-lineage", viewer, groupId, limit, cursor] as const;
+
 /** One page of this group's attempt lineage, re-read when the group changes while `enabled`. */
 export function useRunGroupLineage(
   devUserId: string,
@@ -155,7 +163,7 @@ export function useRunGroupLineage(
   enabled: boolean,
   catchUp = true,
 ) {
-  const queryKey = ["run-group-lineage", devUserId, groupId, page.limit, page.cursor];
+  const queryKey = runGroupLineageKey(devUserId, groupId, page.limit, page.cursor);
   useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey, catchUp);
   return useQuery({
     queryKey,

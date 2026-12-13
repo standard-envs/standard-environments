@@ -1036,8 +1036,16 @@ reopens. Frames, a drop, `resync` and failed-read retries treat it like any othe
 `RunGroupsTable` asks for this on an expanded row whose Zero row says nothing is running, so the
 panel reads its detail, cohort, lineage and retry state once on expand. A change committed
 between those reads and the stream's `ready` (the stream took 0.26 to 0.77 s to open on dev,
-2026-12-11) waits for that group's next frame. Running rows, REST-listed rows and a linked group shown off
-the page keep the catch-up, so their panels still read twice on expand.
+2026-12-11) waits for that group's next frame. Running replica rows and linked groups shown
+off the page keep detail catch-up. A REST-listed row reads detail on expand without
+adding detail catch-up. Its other panel reads keep their existing catch-up.
+
+A direct task-share change can leave a group or trial control visible until its next
+read (STA-885). The controls send no workspace prefetch. Activation waits for any
+in-flight read of that scope, then re-reads just group detail, the current lineage
+page or trial detail. Only a fresh target for the same viewer and scope can open
+the workbench. A task grant change that arrives after the read is checked again
+by the destination, including when opened directly in a new tab.
 
 `web/eslint.config.mjs` refuses a `refetchInterval` that is not `false`, any `setInterval`, a
 sleep inside a loop, and a refetch inside a loop, outside tests. Three lines carry a reasoned

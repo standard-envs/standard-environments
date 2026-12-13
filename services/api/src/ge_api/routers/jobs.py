@@ -55,7 +55,6 @@ from ge_api.schemas import (
     JobSubmissionRead,
     JobSubmitRequest,
 )
-from ge_api.services.benchmark_access import organization_run, shared_job
 from ge_api.services.continuation import read_task_continuation
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -105,8 +104,7 @@ from ge_api.services.skill_overlays import (
     launch_overlay_record,
 )
 from ge_api.services.visibility import (
-    campaign_job,
-    job_evidence_allowed,
+    job_detail_granted_to,
     runnable_to,
 )
 from ge_cli_core.models.job_env import (
@@ -130,19 +128,12 @@ async def _readable_job(
     """Resolve a job readable by ownership, a privacy-safe benchmark grant or team;
     *board* also admits a campaign's job, which never reaches its logs."""
     job = await session.get(JobSubmission, job_id)
-    granted = sa.or_(
-        shared_job(principal, JobSubmission.job_id, candidate_job_ids=(job_id,)),
-        organization_run(principal, JobSubmission.job_id, candidate_job_ids=(job_id,)),
-    )
     if job is None or not (
         viewer_owns(job, principal)
         or await session.scalar(
-            sa.select(
-                sa.and_(
-                    sa.or_(granted, campaign_job(job_id)) if board else granted,
-                    job_evidence_allowed(principal),
-                )
-            ).where(JobSubmission.job_id == job_id)
+            sa.select(job_detail_granted_to(principal, (job_id,), board=board)).where(
+                JobSubmission.job_id == job_id
+            )
         )
     ):
         raise HTTPException(

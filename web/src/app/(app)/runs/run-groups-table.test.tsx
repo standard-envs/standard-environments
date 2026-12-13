@@ -7,6 +7,7 @@ import { fetchPersonNames, type PersonName } from "@/data/person-names-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { customBenchmarkSource, datasetSource } from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
+import { runGroupKey, runGroupLineageKey } from "@/data/run-groups-hooks";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { formatViewerTime } from "@/lib/utils";
@@ -39,6 +40,33 @@ vi.mock("@/components/trial-grading-retry-control", () => ({
 const replica = vi.hoisted(() => ({ rows: undefined as { groupId: string; summary: unknown }[] | undefined }));
 vi.mock("@/lib/zero-reads", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/zero-reads")>()), useZeroRunGroupList: () => replica.rows }));
 
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", async (original) => ({
+  ...await original<typeof import("next/navigation")>(),
+  useRouter: () => ({ push }),
+}));
+
+/** Let the cache and its observers settle on the actual response. */
+async function answered(client: QueryClient, key: readonly unknown[]) {
+  await act(async () => {
+    if (!client.getQueryState(key)?.dataUpdatedAt) {
+      await new Promise<void>((resolve) => {
+        const stop = client.getQueryCache().subscribe(() => {
+          if (client.getQueryState(key)?.dataUpdatedAt) { stop(); resolve(); }
+        });
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+/** Click a protected control and capture the destination after its recheck. */
+async function activated(button: HTMLElement) {
+  const destination = new Promise<string>((resolve) => push.mockImplementationOnce(resolve));
+  await act(async () => { fireEvent.click(button); await destination; });
+  return destination;
+}
+
 const UNNAMED_ID = "7b1c2f6e-0000-4000-8000-000000000001";
 
 function namesAre(names: Readonly<Record<string, PersonName>>) {
@@ -46,6 +74,7 @@ function namesAre(names: Readonly<Record<string, PersonName>>) {
 }
 
 beforeEach(() => {
+  push.mockClear();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.mocked(fetchPersonNames).mockReset();
   namesAre({});
@@ -1284,6 +1313,10 @@ it("shows retained execution lineage with run links and retry scheduling evidenc
                 is_current: true,
               },
             ],
+            workbench_targets: {
+              tasks: ["138920ac-ccea-4887-b7f7-d8e53cd0d2f3"],
+              jobs: { "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10": "238920ac-ccea-4887-b7f7-d8e53cd0d2f3" },
+            },
             total: 51,
             limit: 50,
             next_cursor: "next-lineage-page",
@@ -1303,14 +1336,13 @@ it("shows retained execution lineage with run links and retry scheduling evidenc
   expect(await screen.findByText("replaced · failed")).toBeInTheDocument();
   expect(screen.getByText("current · running")).toBeInTheDocument();
   expect(screen.getByText("rate limit")).toBeInTheDocument();
-  expect(screen.getAllByRole("link", { name: "job 4990fc52" })[0]).toHaveAttribute(
-    "href",
+  const lineageSection = screen.getByText("execution lineage").parentElement!;
+  expect(await activated(within(lineageSection).getByRole("button", { name: "job 4990fc52" }))).toBe(
     "/tasks/238920ac-ccea-4887-b7f7-d8e53cd0d2f3?job=4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
   );
-  const lineageSection = screen.getByText("execution lineage").parentElement!;
-  expect(
-    within(lineageSection).getAllByRole("link", { name: "acme/fix-login" })[0],
-  ).toHaveAttribute("href", "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3");
+  expect(await activated(within(lineageSection).getAllByRole("button", { name: "acme/fix-login" })[0])).toBe(
+    "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+  );
   expect(
     screen.getByText("automatic retry decision: scheduled"),
   ).toBeInTheDocument();
@@ -1358,7 +1390,10 @@ it("opens a durable group target and links every compact child to its task and r
     }
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(
-        new Response(JSON.stringify(groupWire()), {
+        new Response(JSON.stringify(groupWire({ workbench_targets: {
+          tasks: ["138920ac-ccea-4887-b7f7-d8e53cd0d2f3"],
+          jobs: { "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10": "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" },
+        } })), {
           status: 200,
           headers: { "content-type": "application/json" },
         }),
@@ -1372,19 +1407,18 @@ it("opens a durable group target and links every compact child to its task and r
     );
   });
   vi.stubGlobal("fetch", fetchMock);
-  renderTable(undefined, GROUP_ID);
+  const client = renderTable(undefined, GROUP_ID);
+  await answered(client, runGroupKey("dev-contributor", GROUP_ID));
 
   expect(await screen.findByText("3 selected tasks · historical total not retained")).toBeVisible();
   expect(screen.getByRole("link", { name: `run group ${GROUP_ID}` })).toHaveAttribute(
     "href",
     `/benchmarks/${DATASET_ID}?view=runs&group=${GROUP_ID}`,
   );
-  expect(screen.getByRole("link", { name: "acme/fix-login" })).toHaveAttribute(
-    "href",
+  expect(await activated(screen.getByRole("button", { name: "acme/fix-login" }))).toBe(
     "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
   );
-  expect(screen.getByRole("link", { name: "job 3990fc52" })).toHaveAttribute(
-    "href",
+  expect(await activated(screen.getByRole("button", { name: "job 3990fc52" }))).toBe(
     "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
   );
 });
@@ -1394,6 +1428,7 @@ it.each(["938920ac-ccea-4887-b7f7-d8e53cd0d2f3", null])("links a slot's regrade 
   const slotTask = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
   const regrade = "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
   const wire = groupWire({
+    workbench_targets: { tasks: [slotTask], jobs: jobTask ? { [regrade]: jobTask } : {} },
     children: [
       {
         task_id: slotTask,
@@ -1429,7 +1464,7 @@ it.each(["938920ac-ccea-4887-b7f7-d8e53cd0d2f3", null])("links a slot's regrade 
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     const body = url.includes("/lineage?")
-      ? { items: [lineage], total: 1, limit: 50, next_cursor: null }
+      ? { items: [lineage], total: 1, limit: 50, next_cursor: null, workbench_targets: { tasks: [slotTask], jobs: jobTask ? { [regrade]: jobTask } : {} } }
       : url === apiUrl(`/run-groups/${GROUP_ID}`)
         ? wire
         : { items: [], total: 0, limit: 50, offset: 0 };
@@ -1441,25 +1476,28 @@ it.each(["938920ac-ccea-4887-b7f7-d8e53cd0d2f3", null])("links a slot's regrade 
     );
   });
   vi.stubGlobal("fetch", fetchMock);
-  renderTable(undefined, GROUP_ID);
-
-  await screen.findByText("execution lineage");
+  const client = renderTable(undefined, GROUP_ID);
+  await answered(client, runGroupKey("dev-contributor", GROUP_ID));
+  await answered(client, runGroupLineageKey("dev-contributor", GROUP_ID, 50, null));
   if (jobTask === null) {
-    await waitFor(() => expect(screen.getAllByText(`job ${regrade}`)).toHaveLength(2));
-    expect(screen.queryByRole("link", { name: /job 7990fc52/ })).not.toBeInTheDocument();
+    expect(screen.getAllByText(`job ${regrade}`)).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /job 7990fc52/ })).not.toBeInTheDocument();
     return;
   }
-  await waitFor(() =>
-    expect(screen.getAllByRole("link", { name: "job 7990fc52" })).toHaveLength(2),
-  );
-  for (const link of screen.getAllByRole("link", { name: "job 7990fc52" })) {
-    expect(link).toHaveAttribute("href", `/tasks/${jobTask}?job=${regrade}`);
+  const actions = screen.getAllByRole("button", { name: "job 7990fc52" });
+  expect(actions).toHaveLength(2);
+  for (const action of actions) {
+    expect(await activated(action)).toBe(`/tasks/${jobTask}?job=${regrade}`);
   }
 });
 
 it("links a replaced child to its current execution, and to the task when several are current", async () => {
   const replacement = "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
   const wire = groupWire({
+    workbench_targets: {
+      tasks: ["238920ac-ccea-4887-b7f7-d8e53cd0d2f3"],
+      jobs: { [replacement]: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" },
+    },
     children: [
       {
         task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
@@ -1503,15 +1541,13 @@ it("links a replaced child to its current execution, and to the task when severa
     );
   });
   vi.stubGlobal("fetch", fetchMock);
-  renderTable(undefined, GROUP_ID);
-
-  expect(await screen.findByRole("link", { name: "job 7990fc52" })).toHaveAttribute(
-    "href",
+  const client = renderTable(undefined, GROUP_ID);
+  await answered(client, runGroupKey("dev-contributor", GROUP_ID));
+  expect(await activated(screen.getByRole("button", { name: "job 7990fc52" }))).toBe(
     `/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3?job=${replacement}`,
   );
-  expect(screen.queryByRole("link", { name: "job 3990fc52" })).toBeNull();
-  expect(screen.getByRole("link", { name: "executions of 4990fc52" })).toHaveAttribute(
-    "href",
+  expect(screen.queryByRole("button", { name: "job 3990fc52" })).toBeNull();
+  expect(await activated(screen.getByRole("button", { name: "executions of 4990fc52" }))).toBe(
     "/tasks/238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
   );
 });
@@ -3173,10 +3209,8 @@ it("labels a child with no recorded name by its short task id", async () => {
   vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(pageResponse(wire))));
   renderTable(undefined, GROUP_ID);
 
-  expect(await screen.findByRole("link", { name: "task 138920ac" })).toHaveAttribute(
-    "href",
-    "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-  );
+  expect(await screen.findByText("task 138920ac")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "task 138920ac" })).toBeNull();
 });
 
 /** A group's job list and lineage render inside their labelled four-row scroll regions. */
@@ -3213,7 +3247,7 @@ it("keeps a group's jobs and its execution lineage in four-row scroll viewports"
   fireEvent.click(await screen.findByText("63e9790c"));
 
   const jobs = await screen.findByRole("region", { name: `Jobs in group ${GROUP_ID.slice(0, 8)}` });
-  expect(within(jobs).getByRole("link", { name: "acme/add-cache" })).toBeInTheDocument();
+  expect(within(jobs).getByText("acme/add-cache")).toBeInTheDocument();
   const lineage = await screen.findByRole("region", { name: `Execution lineage of group ${GROUP_ID.slice(0, 8)}` });
   expect(await within(lineage).findByText("current · pending")).toBeInTheDocument();
 });
@@ -3594,7 +3628,7 @@ it("re-reads a settled Zero row's cached panel at ready after a collapse, since 
 it.each([
   ["a running Zero row", true, undefined],
   ["a REST-listed row", false, expandGroupWire(false)],
-] as const)("keeps the ready re-read for %s's panel", async (_case, running, listed) => {
+] as const)("keeps the existing ready re-reads for %s", async (_case, running, listed) => {
   installFakeEventSource();
   replica.rows = listed ? undefined : [zeroGroupRow(running)];
   const counts = stubExpandReads(running, undefined, listed);
@@ -3603,7 +3637,7 @@ it.each([
 
   await act(async () => { markReady(); });
   await waitFor(() => expect(counts).toEqual({
-    detail: before.detail * 2,
+    detail: listed ? 1 : before.detail * 2,
     cohort: before.cohort * 2,
     retryState: 2,
     lineage: 2,

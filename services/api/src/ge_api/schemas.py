@@ -28,6 +28,7 @@ from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
+    MISSING,
     AfterValidator,
     AliasChoices,
     BaseModel,
@@ -39,6 +40,7 @@ from pydantic import (
     StrictInt,
     StrictStr,
     StringConstraints,
+    WithJsonSchema,
     computed_field,
     field_serializer,
     field_validator,
@@ -2071,6 +2073,13 @@ class RetainedMetricsRead(BaseModel):
     pricing_basis: str | None = None
 
 
+class WorkbenchTargets(BaseModel):
+    """Exact task IDs the viewer may open directly or with a readable job."""
+
+    tasks: list[UUID]
+    jobs: dict[UUID, UUID]
+
+
 class RunGroupRead(BaseModel):
     """Run-group configuration, execution progress and retained usage coverage."""
 
@@ -2125,6 +2134,10 @@ class RunGroupRead(BaseModel):
     #: Null unless the decided region has recent stock-outs for the decided shape
     #: and the group still has queued or running work.
     stockout: RunGroupStockoutRead | None = None
+    #: Group detail only. Keep viewer-specific targets out of the stored row schema.
+    workbench_targets: Annotated[
+        WorkbenchTargets | None, WithJsonSchema(None, mode="validation")
+    ] = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RunGroupComparisonRead(BaseModel):
@@ -2303,6 +2316,7 @@ class RunGroupAttemptExecutionRead(BaseModel):
 
 class RunGroupLineagePage(BaseModel):
     items: list[RunGroupAttemptExecutionRead]
+    workbench_targets: WorkbenchTargets
     total: int = Field(ge=0)
     limit: int = Field(ge=1)
     next_cursor: str | None
@@ -3559,6 +3573,8 @@ class TrialDetail(TrialRead):
     latest_version_rerun: TrialLatestVersionRerunRead | None = None
     criterion_results: list[TrialCriterionResultRead] = Field(default_factory=list)
     harbor_payload: dict = Field(default_factory=dict)
+    #: Standalone trial detail only. Null means the viewer cannot open the task.
+    navigation_task_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
 
 
 # --------------------------------------------------------------------------

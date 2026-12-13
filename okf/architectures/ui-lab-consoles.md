@@ -525,6 +525,11 @@ Shared theme tokens use lighter charcoal surfaces in dark mode and darker primar
 
 ## Trial orientation and annotation permissions
 
+Open task on a standalone trial uses the current viewer's task target from trial
+detail. A withheld target leaves the trial, grades and transcript readable under
+their own access rules. The task or criterion action rechecks trial detail before
+opening the workbench (STA-885).
+
 Once the trial page has loaded, a failed re-read of which task the trial belongs to leaves the page as it is, unless the server answered 403 or 404: then the page shows "Failed to load trial" (2026-12-08, STA-598). Trial headers display the task name retained by the trial API, with a secondary copyable trial ID and a wrapping toolbar. Missing task context falls back to Trial. The trajectory download is labeled Download trajectory and retains its ATIF JSON content. Ground-truth annotation controls explain reviewer access where those controls appear; the header no longer implies that visible trial evidence is locked. These presentation rules apply to both Docker and GCP Batch trial pages.
 The trial page's transcript pane (`OutputLinkBoundary`, which takes an optional `docsTarget`), its grades pane and the
 SE analyze control in the header carry `data-docs-target` anchors (`trial-transcript`, `trial-grades` and

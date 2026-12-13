@@ -44,7 +44,7 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
   if (api.isApiTrialId(trialId)) {
     vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { job_id: RUN_JOB, ...detail }));
   }
-  vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
+  vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: typeof detail.task_id === "string" ? detail.task_id : null, jobId: RUN_JOB });
   vi.spyOn(api, "fetchJob").mockResolvedValue({ id: RUN_JOB, status: "succeeded", submittedBy: "dev-contributor" } as api.PlatformJob);
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
     plugin: "run-analysis",
@@ -98,6 +98,19 @@ it("stays open when a re-read of its trial fails for any reason but a refusal", 
   });
   expect(queries.getQueryState(hooks.queryKeys.trialTask(TRIAL, "dev-contributor"))?.status).toBe("error");
   expect(button).toBeInTheDocument();
+});
+
+it("keeps a retained task reference out of task navigation when its target is null", async () => {
+  const { queries } = renderPage(TRIAL, undefined, { task_id: RUN_JOB, navigation_task_id: null });
+  await act(async () => {
+    await queries.fetchQuery(trialDetailQuery(TRIAL, "dev-contributor"));
+    await queries.fetchQuery({
+      queryKey: hooks.queryKeys.trialTask(TRIAL, "dev-contributor"),
+      queryFn: () => api.fetchTrialLinks(TRIAL, "dev-contributor"),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.queryByRole("button", { name: /Open task/ })).not.toBeInTheDocument();
 });
 
 it("uses the page's authorized detail for the retained verifier", async () => {
