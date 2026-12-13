@@ -98,8 +98,11 @@ report) is separate and unchanged.
 for agent precision/recall/F1, judge agreement with a reference judge and model-judged
 hallucination on analyzed attempts. The native agent reward-dimension card
 (ANALYTICS-UI-3) and per-viewer judge agreement with a reference judge
-(ANALYTICS-AUC-DB, option B) are implemented below; derived answer-key metrics and
-hallucination indexing remain separate work.
+(ANALYTICS-AUC-DB, option B) are implemented below. ADR-0034 H1 hallucination indexing
+and its card shipped in [#3909](https://github.com/davidbzyk/general-environments/pull/3909),
+[#3894](https://github.com/davidbzyk/general-environments/pull/3894) and
+[#3913](https://github.com/davidbzyk/general-environments/pull/3913); derived answer-key
+metrics remain separate work.
 
 ## Model-group leaderboard refresh
 

@@ -35,7 +35,12 @@ one. The orchestrator chose option B (existing reference-judge regrades) and
 H1 (SE Analyze's typed invented-claim assessment) following the principal's
 instruction to settle outstanding decisions and proceed.
 
-This record is the decision, not a claim that the metrics have shipped.
+The native agent reward-dimension card shipped in [#3890](https://github.com/davidbzyk/general-environments/pull/3890),
+reference-judge agreement in [#3907](https://github.com/davidbzyk/general-environments/pull/3907),
+and H1 indexing, typed assessments and status delivery in
+[#3909](https://github.com/davidbzyk/general-environments/pull/3909),
+[#3894](https://github.com/davidbzyk/general-environments/pull/3894) and
+[#3913](https://github.com/davidbzyk/general-environments/pull/3913).
 
 ## Context
 
@@ -88,8 +93,9 @@ The reference must be a named judge configuration among the available grades;
 there is no platform-wide default judge or implicit consensus. Pair each
 candidate with that reference on the same agent output. Use the run root
 (`run_trial_id`) and retained regrade lineage to match the source output,
-task version and scoring contract. Distinct agent attempts, unrelated revisions
-and grades of unknown judge identity are not pairs. The board's `no judge` label does not identify a reference judge.
+task version and scoring contract. Retained-output references must agree with each
+other, as must local evidence digests; the two namespaces are not compared to each
+other. Distinct agent attempts, unrelated revisions and grades of unknown judge identity are not pairs. The board's `no judge` label does not identify a reference judge.
 Do not pair a judge with itself. Missing, errored or non-finite rewards do not
 supply labels. A grade that counts toward the leaderboard is not necessarily
 the reference grade.
@@ -190,9 +196,7 @@ and removal events, not polling.
 
 ## Consequences
 
-ANALYTICS-UI-3 can deliver agent precision/recall/F1 separately. The label
-indexing and pairing, judge metrics, and hallucination tickets implement the
-remaining contracts; they must verify missing labels, repeat grades/reports,
-class boundaries, access restrictions and coverage on the same board types.
-Update the in-app guide and the affected OKF architecture notes when each
-feature ships. The ADR itself changes no application code or data.
+The shipped cards and indexing apply these contracts across the board types;
+missing labels, repeated grades and reports, class boundaries, access restrictions
+and coverage remain part of their behavior. Derived answer-key metrics remain
+separate work. The ADR itself changes no application code or data.

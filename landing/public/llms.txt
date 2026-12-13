@@ -95,15 +95,15 @@ Describe what you want to measure, such as a domain, a language or a failure mod
 **Analyze** compares run groups on the evaluations they share, as a tab on every benchmark. Its statistics cover:
 
 - cost and tokens, including reward-versus-cost frontiers;
-- time and speed;
-- outcome and quality;
+- time and speed, including gateway time to first token (p50 and p90);
+- outcome and quality, including agent precision, recall and F1 and the model-judged hallucination (invented-claim) rate;
 - consistency across reruns (pass@k and pass^k);
 - head-to-head comparisons with paired significance tests;
 - tool behavior;
-- grader agreement;
+- grader agreement, including ROC-AUC, precision and recall against a reference judge;
 - per-task and per-sector results, and what the benchmark is made of.
 
-**SE Analyze** runs an agent over a finished trial, run group, round or comparison and writes a report. The report says why attempts passed or failed, whose fault each failure was, and every problem that was not the agent's, such as a broken grader. Each failure gets a tier: domain reasoning, professional conduct or basic reliability.
+**SE Analyze** runs an agent over a finished trial, run group, round or comparison and writes a report. The report says why attempts passed or failed, whose fault each failure was, and every problem that was not the agent's, such as a broken grader. Each failure gets a tier: domain reasoning, professional conduct or basic reliability. Reports also record a typed invented-claim assessment for analyzed attempts.
 
 ### Campaigns
 
