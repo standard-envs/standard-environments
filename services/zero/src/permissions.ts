@@ -20,8 +20,6 @@ export function permissionsReader(sql: postgres.Sql): PermissionsReader {
   };
 }
 
-// Review finding (counts share the permission reads' connections) left as is: a count reads one range of `ix_run_list_keys_key` per key,
-// a walk reads at most as many runs as its fewest key holds, and no measured incident shows the shared pool running short.
 /** Count each key's runs through the key index (`ix_run_list_keys_key`), and walk a list's runs through the submitted index
  *  (`ix_run_list_rows_submitted`) no further than *within* runs, each kept run found by the key table's primary key. */
 export function runCountReader(sql: postgres.Sql): RunCountReader {
@@ -31,19 +29,25 @@ export function runCountReader(sql: postgres.Sql): RunCountReader {
         FROM (SELECT key, count(*) AS held FROM public.run_list_keys WHERE key IN ${sql(keys)} GROUP BY key) AS counted`;
       return row?.keys ?? {};
     },
-    fills: async (/** Whether the walk keeps a window's last run among its first *within*. */ {sets, order, since, start, grouped, includePurged}, within) => {
-      const [direction, bound] = order === 'desc' ? [sql`DESC`, sql`<=`] : [sql`ASC`, sql`>=`];
-      // Review finding (whole-millisecond cursors miss microsecond timestamps) does not hold: Zero reads timestamptz as fractional
-      // milliseconds (`timestampToFpMillis`), and to_timestamp of that over 1000 lands on the stored microsecond (Postgres's rounding, simulated on 2,000,000 timestamps, missed none).
-      const at = /** The stored timestamp a Zero millisecond value names. */ (ms: number) => sql`to_timestamp(${ms}::float8 / 1000)`;
-      const [row] = await sql<{fills: boolean}[]>`SELECT EXISTS (SELECT 1 FROM (SELECT job_id, grouped, purged FROM public.run_list_rows
+    fills: async (/** Send all walks together under the reader's statement timeout. */ walks, viewerKeys) => {
+      const probes = walks.map(/** An indexed walk and its slot in the result array. */ ({walk: {sets, order, since, start, grouped, includePurged}, within}, index) => {
+        const [direction, bound] = order === 'desc' ? [sql`DESC`, sql`<=`] : [sql`ASC`, sql`>=`];
+        // Review finding (whole-millisecond cursors miss microsecond timestamps) does not hold: Zero reads timestamptz as fractional
+        // milliseconds (`timestampToFpMillis`), and to_timestamp of that over 1000 lands on the stored microsecond (Postgres's rounding, simulated on 2,000,000 timestamps, missed none).
+        const at = /** The stored timestamp a Zero millisecond value names. */ (ms: number) => sql`to_timestamp(${ms}::float8 / 1000)`;
+        return sql`${index === 0 ? sql`` : sql`,`} EXISTS (SELECT 1 FROM (SELECT job_id, grouped, purged FROM public.run_list_rows
           WHERE ${since === undefined ? sql`TRUE` : sql`submitted_at >= ${at(since)}`} AND ${start ? sql`submitted_at ${bound} ${at(start.submittedAt)}
             AND (submitted_at <> ${at(start.submittedAt)} OR job_id < ${start.jobId}::uuid)` : sql`TRUE`}
-          ORDER BY submitted_at ${direction}, job_id DESC LIMIT ${within}) AS walked
+          ORDER BY submitted_at ${direction}, job_id DESC LIMIT ${within}) AS walked CROSS JOIN viewer
         WHERE ${grouped === undefined ? sql`TRUE` : sql`walked.grouped = ${grouped}`} AND ${includePurged ? sql`TRUE` : sql`NOT walked.purged`}
           ${sets.map(set => sql`AND EXISTS (SELECT 1 FROM public.run_list_keys AS held
-          WHERE held.job_id = walked.job_id AND held.key IN ${sql(set)})`)} OFFSET ${RUN_WINDOW - 1}) AS fills`;
-      return row?.fills ?? false;
+          WHERE held.job_id = walked.job_id AND ${set.length === 1 ? sql`held.key = ${set[0]}` : sql`held.key = ANY(${sql.array(set)}::text[])`})`)}
+          AND EXISTS (SELECT 1 FROM public.run_list_keys AS held WHERE held.job_id = walked.job_id AND held.key = ANY(viewer.keys))
+          OFFSET ${RUN_WINDOW - 1})`;
+      });
+      const [row] = await sql<{fills: boolean[]}[]>`WITH viewer AS NOT MATERIALIZED (SELECT ${sql.array(viewerKeys)}::text[] AS keys)
+        SELECT ARRAY[${probes}] AS fills`;
+      return row.fills;
     },
   };
 }

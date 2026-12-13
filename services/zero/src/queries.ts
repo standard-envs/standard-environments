@@ -179,8 +179,8 @@ export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start
 }).optional()});
 /** Every query, with its arguments: a verified token and the viewer's stored keys or own id answer each, and none asks the API. */
 // Review finding (keep the old limit of 8 distinct pages a request) does not hold: that limit sized the page list posted to the
-// permission endpoint, which a keyed page query no longer reaches, and it carried no dated incident (Code rule 12). A page query is one of
-// the 100 queries a request may name, as a run or task query is, and the handler answers with the query, never with the page's rows.
+// permission endpoint, which a keyed page query no longer reaches, and it carried no dated incident (Code rule 12). A page query is one
+// query of a transform batch, as a run or task query is, and the handler answers with the query, never with the page's rows.
 // Review finding shown invalid (2026-12-01, keep the endpoint for campaigns because the replica can trail the primary): the replica
 // applies whole commits in order and a campaign's key is rewritten in the commit that changes its rule, so a trailing replica gives a
 // campaign with the key it held at that commit, never later rows under an earlier key. The endpoint's ids filtered rows of this same
@@ -423,50 +423,58 @@ function runDriverKeys(args: z.output<typeof runListArgs>, ctx: SyncContext): {s
   }
   return {scope, user: args.submittedBy && `user:${args.submittedBy}`, agent: args.agent && `agent:${args.agent}`};
 }
-/** A runs list read in window order, submitted time first and job id last: the runs within its bounds, kept when they hold one key of every set,
+/** A runs list read in window order, kept when the runs hold a key of each filter set and one of the viewer's keys,
  *  match *grouped* when it is set and, unless purged runs are asked for, are not purged. */
 export type RunWalk = {sets: string[][]; order: 'asc' | 'desc'; since?: number; start?: {submittedAt: number; jobId: string}; grouped?: boolean;
   includePurged: boolean};
+/** One walk bounded by the count of its smallest candidate key. */
+type BoundedRunWalk = {walk: RunWalk; within: number};
 /** The stored rows that choose what starts a runs list: each key's run count, and whether a list's walk keeps a whole window (`RUN_WINDOW`)
- *  among its first *within* runs (`permissions.ts` reads both in Postgres). */
-export type RunCountReader = {keys: (keys: string[]) => Promise<Record<string, number>>; fills: (walk: RunWalk, within: number) => Promise<boolean>};
+ *  among its first *within* runs, answered in walk order (`permissions.ts` reads both in Postgres). */
+export type RunCountReader = {keys: (keys: string[]) => Promise<Record<string, number>>;
+  fills: (walks: BoundedRunWalk[], viewerKeys: string[]) => Promise<boolean[]>};
 /** The keys that could start a runs list, and its walk. A list no single key could start, one filtered or sorted by a column the walk does not read (status, graded,
  *  task, status rank or reward), or one naming a submitter or agent key the viewer does not hold, whose count's duration reveals runs it cannot read, gets none. */
-function runPlan(args: z.output<typeof runListArgs>, ctx: SyncContext): {drivers: string[]; walk: RunWalk} | undefined {
+function runPlan(args: z.output<typeof runListArgs>, ctx: SyncContext & {keys: string[]}): {drivers: string[]; walk: RunWalk} | undefined {
   const driving = runDriverKeys(args, ctx), drivers = Object.values(driving).filter(key => key !== undefined);
   const {datasetId, customBenchmarkId, taskId, grouped} = args.scope;
-  if (!ctx.keys || !drivers.length || args.statuses || args.gradedOnly || taskId || args.sort !== 'submittedAt') return undefined;
+  if (!drivers.length || args.statuses || args.gradedOnly || taskId || args.sort !== 'submittedAt') return undefined;
   const {keys} = ctx;
   if ([driving.user, driving.agent].some(key => key !== undefined && !keys.includes(key))) return undefined;
   const scope: string[][] = [];
   if (datasetId) scope.push([datasetKey(datasetId)]);
   else if (customBenchmarkId) scope.push(benchmarkKeys(customBenchmarkId, ctx.keys));
   const {order, since, start, includePurged} = args;
-  return {drivers, walk: {sets: [...scope, ...[driving.user, driving.agent].flatMap(key => key ? [[key]] : []), ctx.keys], order, since,
+  return {drivers, walk: {sets: [...scope, ...[driving.user, driving.agent].flatMap(key => key ? [[key]] : [])], order, since,
     start: start && {submittedAt: start.submittedAt, jobId: start.jobId}, grouped, includePurged}};
 }
 /** What starts each runs list in *lists* that one key could start, keyed by its parsed arguments' JSON: the key holding fewest runs, or the runs
  *  (null) when that key holds over a window and the walk keeps a whole window within its count, a bound a replica keeps once it holds the counted runs. */
 export async function runDrivers(reader: RunCountReader, lists: unknown[], ctx: SyncContext): Promise<Record<string, string | null> | undefined> {
+  const {keys} = ctx;
+  if (!keys) return undefined;
+  const context = {...ctx, keys};
   const plans = lists.map(list => runListArgs.parse(list)).flatMap(/** A list one key could start, by its id, or none. */ args => {
-    const plan = runPlan(args, ctx);
+    const plan = runPlan(args, context);
     return plan ? [{id: JSON.stringify(args), ...plan}] : [];
   });
   if (!plans.length) return undefined;
-  const held = await reader.keys([...new Set(plans.flatMap(plan => plan.drivers))]), walks = new Map<string, Promise<boolean>>();
-  // Review finding (bound or refuse the walks one request reads) left as is: a limit is a cap no measured incident backs (Code rule 12)
-  // and a refusal is a new gate (rule 14); lists sharing a walk read it once, each walk reads no more runs than its fewest key holds,
-  // `statement_timeout` ends each read, and a read waits unsent only while its connection opens or every connection is full (`readerClient`).
-  /** Whether *walk* fills a window within *within* runs, read once per request however many lists share it. */
-  const fills = (walk: RunWalk, within: number) => {
-    const id = JSON.stringify([walk, within]);
-    if (!walks.has(id)) walks.set(id, reader.fills(walk, within));
-    return walks.get(id) as Promise<boolean>;
-  };
-  return Object.fromEntries(await Promise.all(plans.map(/** One list's id and what starts it. */ async ({id, drivers, walk}) => {
-    const runs = drivers.map(key => held[key] ?? 0), fewest = Math.min(...runs);
-    return [id, fewest > RUN_WINDOW && await fills(walk, fewest) ? null : drivers[runs.indexOf(fewest)]];
-  })));
+  const held = await reader.keys([...new Set(plans.flatMap(plan => plan.drivers))]);
+  const walks: BoundedRunWalk[] = [], indices = new Map<string, number>();
+  const choices = plans.map(/** One list's least-held key and the index of its walk when it needs one. */ ({id, drivers, walk}) => {
+    const runs = drivers.map(key => held[key] ?? 0), within = Math.min(...runs), driver = drivers[runs.indexOf(within)];
+    if (within <= RUN_WINDOW) return {id, driver};
+    const walkId = JSON.stringify([walk, within]);
+    const index = indices.get(walkId) ?? walks.length;
+    if (index === walks.length) {
+      indices.set(walkId, index);
+      walks.push({walk, within});
+    }
+    return {id, driver, index};
+  });
+  const fills = walks.length ? await reader.fills(walks, keys) : [];
+  return Object.fromEntries(choices.map(/** Use a filled walk ahead of the key that bounded it. */ ({id, driver, index}) =>
+    [id, index !== undefined && fills[index] ? null : driver]));
 }
 /** How each key check of a runs list joins: the key chosen to start it gets `flip: true` and every other check `flip: false` (all of them when
  *  the runs start it), and with no choice made the planner picks. */

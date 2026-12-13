@@ -412,8 +412,8 @@ export function useZeroDatasetFacetCounts(
   return Array.isArray(result) ? result[0] : result;
 }
 
-/** Most words one search asks Zero for: one transform request holds at most 100 queries (`handler.ts`),
- * and 20 word views beside the app's 75 named queries stay under it. A longer search goes to REST. */
+/** Most words one search asks Zero for: 20 word views stay under the 100 a handler deployed before STA-888
+ * still refuses; kept until every handler runs that release (STA-889 retires it), and a longer search reads REST. */
 export const ZERO_SEARCH_WORDS = 20;
 
 /** Read, per search word, the current publications whose stored word set holds it; pending until every
@@ -1102,8 +1102,8 @@ function openPipelinePage<Row, Item, Cursor>(page: PipelinePageRequest, countVie
       stopCount = countView.addListener(/** Apply the scalar count event. */ (value, resultType) => { total = resultType === "complete" && typeof value === "number" ? value : undefined; emit(); });
       if (page.offset === 0) openPage();
       else {
-        // Splitting into bounded windows keeps the same live prefix and can exceed the transform query limit;
-        // the prefix grows with the offset, and a different paging design is tracked in STA-299.
+        // Splitting into bounded windows keeps the same live prefix, and the prefix grows with the offset;
+        // a different paging design is tracked in STA-299.
         const held: Held = { view: window(page.offset), complete: false };
         prefix = held;
         held.stop = held.view.addListener(/** Replace the page when its preceding boundary changes. */ (value, resultType) => {

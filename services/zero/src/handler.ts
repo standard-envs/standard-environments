@@ -49,17 +49,17 @@ async function runListDrivers(access: Access, asked: {name: string; args: unknow
 type PhaseTimes = {queries: number; lists: number; walks: number; permission?: number; count?: number; walk?: number; build?: number; total?: number};
 /** Whole milliseconds since *start*. */
 const elapsed = (start: number) => Math.round(performance.now() - start);
-/** *counts*, timing its key read into `count` and each walk into `walk`, which holds the longest walk because a request's walks run at the same time. */
+/** *counts*, timing its key read into `count` and its batched walk read into `walk`. */
 function timedCounts(counts: RunCountReader, phases: PhaseTimes): RunCountReader {
   return {
     keys: /** Count the keys and time the read. */ async keys => {
       const start = performance.now();
       try {return await counts.keys(keys);} finally {phases.count = elapsed(start);}
     },
-    fills: /** Walk the runs, count the walk and keep the longest walk's time. */ async (walk, within) => {
+    fills: /** Count the distinct walks and time their shared read. */ async (walks, viewerKeys) => {
       const start = performance.now();
-      phases.walks++;
-      try {return await counts.fills(walk, within);} finally {phases.walk = Math.max(phases.walk ?? 0, elapsed(start));}
+      phases.walks = walks.length;
+      try {return await counts.fills(walks, viewerKeys);} finally {phases.walk = elapsed(start);}
     },
   };
 }
@@ -72,11 +72,11 @@ function queryNames(tree: typeof queries | typeof publicQueries): string[] {
 /** The request shape Zero posts to transform queries: the named queries and their arguments. */
 const wireRequest = (names: string[]) => z.tuple([z.literal('transform'), z.array(z.object({
   id: z.string().max(128), name: z.enum(names as [string, ...string[]]), args: z.tuple([z.unknown()]),
-})).max(100)]);
+}))]);
 /** What a request with no token may carry: public names only, with their one argument at most. */
 const publicRequest = z.tuple([z.literal('transform'), z.array(z.object({
   id: z.string().max(128), name: z.enum(queryNames(publicQueries) as [string, ...string[]]), args: z.array(z.unknown()).max(1),
-})).max(100)]);
+}))]);
 // Review finding (no upper bound on chunk, CWE-770) does not hold: a cap still leaves every chunk
 // under it, and one visitor can open more sockets, so it would bound nothing. The control is a rate
 // limit at the edge (threat model, Public Benchmarks page), and no measured load asks for a cap.

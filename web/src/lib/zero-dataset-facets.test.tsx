@@ -335,7 +335,7 @@ it("composes one stored word-set read per search word and answers only once ever
   }
 });
 
-it("reads a search past ZERO_SEARCH_WORDS words from REST, opening no word views", /** Verify an over-long search leaves `useZeroDatasetSearchWords` off, so the transform request stays within its query limit. */ async () => {
+it("reads a search past ZERO_SEARCH_WORDS words from REST, opening no word views", /** Verify an over-long search leaves `useZeroDatasetSearchWords` off, so its caller reads REST instead of opening views past the word limit. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
   const words = Array.from({ length: ZERO_SEARCH_WORDS + 1 }, /** One distinct word. */ (_, i) => `w${i}`);
