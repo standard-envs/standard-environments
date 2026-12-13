@@ -18,17 +18,48 @@ before(() => {
   assert.equal(site.status, 0, site.log);
 });
 
-test("the landing page keeps its hero, the problem, how it works, early access and sign-in", () => {
+test("the landing page keeps its hero, the problem and how it works", () => {
   const html = readBuilt(site.out, "index.html");
   assert.ok(html, "index.html was not built");
   assert.match(html, /Evaluate and refine agentic workflows for any business outcome\./);
   assert.match(html, /id="problem"/);
   assert.match(html, /id="how"/);
-  assert.match(html, /id="access"/);
-  assert.match(html, /<input type="hidden" name="type" value="access"/, "the early-access form does not fix its request type");
   assert.doesNotMatch(html, /Coming soon/);
-  assert.match(html, /href="https:\/\/dev\.standardenvs\.com\/auth\/sign-in"/);
   assert.match(html, /<meta property="og:image" content="https:\/\/standardenvs\.com\/assets\/og-image\.png"/);
+});
+
+/** Reads each link of a built page as its address and the label it shows. */
+function builtLinks(page) {
+  return [...parseHTML(readBuilt(site.out, page)).document.querySelectorAll("a")].map(/** Reads one link's address and label. */ (a) => ({ href: a.getAttribute("href"), label: (a.textContent ?? "").trim() }));
+}
+
+/** Counts the links of one page whose address and label both match. */
+function countLinks(page, href, label) {
+  return builtLinks(page).filter(/** Keeps a link with that address and label. */ (link) => link.href === href && link.label === label).length;
+}
+
+test("the header, hero and end block offer Create account and Sign in at the app origin", /** Checks open self sign-up links on every page a visitor sees, and that the early-access form and the invite-only lines are gone. */ () => {
+  const create = "https://app.standardenvs.com/auth/start?screen=sign-up";
+  const signIn = "https://app.standardenvs.com/auth/sign-in";
+  // The header carries both on every page; the landing's hero adds a second pair.
+  assert.equal(countLinks("index.html", create, "Create account"), 2, "the header and hero do not both offer Create account");
+  assert.equal(countLinks("index.html", signIn, "Sign in"), 2, "the header and hero do not both offer Sign in");
+  for (const page of ["about/index.html", "contact/index.html"]) {
+    assert.equal(countLinks(page, create, "Create account"), 1, `${page} does not offer Create account`);
+    assert.equal(countLinks(page, signIn, "Sign in"), 1, `${page} does not offer Sign in`);
+  }
+  for (const page of ["index.html", "about/index.html", "contact/index.html"]) {
+    assert.doesNotMatch(readBuilt(site.out, page), /dev\.standardenvs\.com/, `${page} still points at the development app`);
+  }
+  const index = readBuilt(site.out, "index.html");
+  assert.doesNotMatch(index, /data-access-fold|Get early access/, "the early-access form is still on the landing page");
+  for (const page of ["about/index.html", "contact/index.html"]) {
+    assert.doesNotMatch(readBuilt(site.out, page), /invite-only|request access/i, `${page} still asks visitors to request access`);
+  }
+  const llms = readBuilt(site.out, "llms.txt") ?? "";
+  assert.ok(llms.includes(create), "llms.txt names no Create account address");
+  assert.ok(llms.includes(signIn), "llms.txt names no Sign in address");
+  assert.doesNotMatch(llms, /invite-only/, "llms.txt still says access is invite-only");
 });
 
 /** Checks the package documentation target and its public index entry. */
@@ -87,13 +118,6 @@ test("the built benchmarks page ships an empty catalog the Worker fills with one
   assert.equal(filled.match(/<main\b/g)?.length, 1);
 });
 
-test("the early-access form stays folded behind its heading until asked for", () => {
-  const html = readBuilt(site.out, "index.html");
-  assert.match(html, /<details[^>]*data-access-fold[^>]*>\s*<summary[^>]*>\s*<h2 id="access-title">Get early access\.<\/h2>[\s\S]*?<\/summary>[\s\S]*?data-contact-form/, "the heading does not open the form");
-  assert.doesNotMatch(html, /<details[^>]*data-access-fold[^>]*\bopen\b/, "the form starts open");
-  assert.match(html, /a\[href\$=(\\?["'`])#access\1\]/, "the Get early access links do not open the form");
-});
-
 test("no text is set in the chart-mark grey, which is under 4.5:1 on the background", () => {
   assert.doesNotMatch(readAssets(site.out, ".css"), /(?<!-)color:\s*var\(--mark-muted\)/, "a text rule uses --mark-muted");
   assert.doesNotMatch(readBuilt(site.out, "index.html"), /<(?:g|text)\b[^>]*fill="var\(--mark-muted\)"/, "diagram text uses --mark-muted");
@@ -147,7 +171,7 @@ test("the diagrams' moving dots stop for readers who ask for reduced motion", ()
 });
 
 test(
-  "the about page names Benchmark builder, Campaigns, configurable plugins, and post-early-access compute billing",
+  "the about page names Benchmark builder, Campaigns, configurable plugins, and hosted-run billing",
   /** Verify shipped capabilities, accurate plugin copy, and vision-plan billing timing on /about/. */
   () => {
     const html = readBuilt(site.out, "about/index.html");
@@ -167,10 +191,7 @@ test(
       /single-step tasks with a separate verifier grade on a second machine from the declared artifacts, while multi-step and shared-verifier tasks grade in place/,
     );
     assert.match(html, /Campaigns let contributors split a run across their own credentials/);
-    assert.match(
-      html,
-      /<p>Access is invite-only while compute grows\. Hosted runs are billed at cost plus a margin once early access ends\.<\/p>/,
-    );
+    assert.match(html, /<p>Anyone can create an account\. Hosted runs are billed at cost plus a margin once early access ends\.<\/p>/);
     assert.doesNotMatch(
       html,
       /free to use on your own Docker/,
@@ -528,12 +549,6 @@ test("the credential copy says where a saved key and sign-in go, and what a revo
   assert.doesNotMatch(html, /sign-in is sent only to/, "the copy says a sign-in reaches nothing beyond runs and refresh");
   assert.doesNotMatch(html, /only to a plugin runner/, "the copy says ordinary runs never receive a sign-in");
   assert.doesNotMatch(html, /within minutes/, "the copy promises a purge time the batched sweep cannot");
-});
-
-test("the opened access form stays closable and its first field comes into view", () => {
-  const html = readBuilt(site.out, "index.html");
-  assert.doesNotMatch(html, /preventScroll/, "focus can land on an off-screen field");
-  assert.doesNotMatch(readAssets(site.out, ".css"), /\.accessFold\[open\]\s*>\s*summary\s*\{\s*display:\s*none/, "the open form hides its only close control");
 });
 
 test("section paragraph styles leave the eyebrow labels alone", () => {

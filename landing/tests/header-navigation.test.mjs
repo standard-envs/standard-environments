@@ -14,16 +14,20 @@ test("attribute lookup reads the attribute itself, not one that ends with its na
   assert.equal(attributeValue('class="button"', "class"), "button");
 });
 
-test("only the early-access header link has button styling", /** Keeps public header navigation plain except for its primary action. */ () => {
+test("only the Create account header link has button styling", /** Keeps public header navigation plain except for its primary action. */ () => {
   const header = readFileSync(new URL("../src/components/Header.astro", import.meta.url), "utf8");
   const navigation = header.match(/<nav aria-label="Main navigation">([\s\S]*?)<\/nav>/)?.[1] ?? "";
   assert.ok(navigation, "main navigation was not found");
 
   const links = [...navigation.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)];
   const buttons = links.filter(/** Whether a link's class attribute lists button. */ ([, attributes]) => attributeValue(attributes, "class")?.split(/\s+/).includes("button") ?? false);
-  // Review note (PR 3170, finding shown invalid): the header nav links (Header.astro) stay plain
-  // text links except Get early access, the one button, which this test pins.
+  // Review note: the header nav links (Header.astro) stay plain text links except Create account, the one button, which this
+  // test pins by its destination, the app's sign-up screen.
   assert.equal(buttons.length, 1, "main navigation should have one button-styled link");
-  assert.equal(attributeValue(buttons[0][1], "href"), "/#access", "the button-styled link should open early access");
-  assert.match(buttons[0][2], /Get early access/, "the button-styled link should be labeled Get early access");
+  assert.match(buttons[0][0], /href=\{`\$\{APP_ORIGIN\}\/auth\/start\?screen=sign-up`\}/, "the button-styled link should open the app's Create account screen");
+  assert.match(buttons[0][2], /Create account/, "the button-styled link should be labeled Create account");
+  assert.ok(
+    links.some(/** Finds the plain Sign in link. */ ([, attributes, label]) => attributeValue(attributes, "class") === "signIn" && label.trim() === "Sign in"),
+    "the header has no plain Sign in link",
+  );
 });

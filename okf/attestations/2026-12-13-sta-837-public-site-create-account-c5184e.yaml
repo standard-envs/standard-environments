@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/sta-837-public-site-create-account"
+  at: "2026-12-13T20:02:23.157490Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-site paragraph and the header paragraph of the footer-style note against landing/wrangler.jsonc (APP_ORIGIN is https://app.standardenvs.com), landing/src/components/Header.astro (Sign in link, Create account button to ${APP_ORIGIN}/auth/start?screen=sign-up), landing/src/pages/index.astro (hero Create account/Sign in, no #access section), landing/src/components/EndBlock.astro, landing/src/pages/about.astro, landing/src/pages/contact.astro, landing/src/components/ContactForm.astro, landing/src/lib/request-types.ts, landing/worker/drafts.ts (env.APP_ORIGIN) and landing/tests/footer-style.mjs (headerNavMarkup exempts the one Create account destination), plus the built dist/ pages from corepack pnpm build. The rest of the runbook was not reread."
+  details: "The public-site paragraph and the header paragraph of the footer-style note now say Create account (to the app's sign-up screen, /auth/start?screen=sign-up) with Sign in beside it: the landing serves no early-access form of its own, the header's Create account is the one button in that nav, the style check exempts the one nav link to that destination (a braced template may name the app origin ahead of it; an unquoted value stops at its '='), the CLI reference's header omits Sign in, draft readers are sent to app.standardenvs.com/blog/draft-access, and the review/comment bridge is APP_ORIGIN/api/blog/*, app.standardenvs.com."
+- note: "okf/strategy/vision-plan.md"
+  by: "deepseek/sta-837-public-site-create-account"
+  at: "2026-12-13T20:02:37.687121Z"
+  kind: reread
+  status: pass
+  method: "Reread the landing-page sentence of the product section against landing/src/pages/index.astro (hero ctas: Create account to ${APP_ORIGIN}/auth/start?screen=sign-up, Sign in to ${APP_ORIGIN}/auth/sign-in; the #access section and its script are gone), landing/src/components/Header.astro (the same two links) and landing/wrangler.jsonc (APP_ORIGIN). The rest of the note was not reread."
+  details: "The landing-page sentence now says a Create account button opens the app's sign-up screen with Sign in beside it, instead of an early-access form folded behind a Request early access button that posted to the contact endpoint under the access request type."

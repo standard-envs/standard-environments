@@ -116,8 +116,9 @@ describe("theme and header", () => {
       const html = readBuilt(site.out, page);
       assert.match(html, /href="\/#how"/, page);
       assert.match(html, /href="\/about\/"/, page);
-      assert.match(html, /href="\/#access"/, page);
       assert.match(html, /href="\/contact\/"/, page);
+      assert.match(html, /href="https:\/\/app\.standardenvs\.com\/auth\/start\?screen=sign-up"/, page);
+      assert.match(html, /href="https:\/\/app\.standardenvs\.com\/auth\/sign-in"/, page);
     }
   });
 
@@ -273,10 +274,10 @@ describe("article and lab note pages", () => {
   function checkPostActions() {
     const html = readBuilt(site.out, "blog/three-sections/index.html");
     const end = html.slice(html.indexOf('class="endBlock"'));
-    for (const href of ["/contact/", "/#how", "https://dev.standardenvs.com/auth/sign-in"]) assert.ok(end.includes(`href="${href}"`), href);
+    for (const href of ["/contact/", "/#how", "https://app.standardenvs.com/auth/start?screen=sign-up", "https://app.standardenvs.com/auth/sign-in"]) assert.ok(end.includes(`href="${href}"`), href);
     assert.doesNotMatch(html, /<a\b[^>]*href="\/blog\/rss\.xml"/);
   }
-  test("every post ends with the contact, workflow and sign-in links", checkPostActions);
+  test("every post ends with the contact, workflow, Create account and Sign in links", checkPostActions);
 
   test("a post in a series links its previous and next parts", () => {
     const series = buildSite("pages-series", "series");

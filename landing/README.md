@@ -1,8 +1,9 @@
 # Standard Environments public site
 
-The public site for `standardenvs.com`: the landing page with its early-access
-form, the About page, the blog and the contact page. It has no application runtime or account signup. Developer
-sign-in links to `https://dev.standardenvs.com/auth/sign-in`. Astro builds it
+The public site for `standardenvs.com`: the landing page, the About page, the blog and the contact page. It has
+no application runtime or account signup: the header, the landing's hero and each post's end block
+link to creating an account at `https://app.standardenvs.com/auth/start?screen=sign-up` and to signing in
+at `https://app.standardenvs.com/auth/sign-in`, both the app origin in `wrangler.jsonc`. Astro builds it
 from `src/` into `dist/`, which the `se-landing` Worker serves as static assets;
 the Worker script itself answers `POST /api/contact` and `/api/blog-comments`, gates
 `/blog/drafts/`, and fills the landing page's counts on `/` (see Counts below).
@@ -305,7 +306,7 @@ newer `landing/` on `main` steps aside for that change's own run.
 
 Before moving the apex hostname:
 
-1. Check that `https://dev.standardenvs.com/auth/sign-in` responds from
+1. Check that `https://app.standardenvs.com/auth/sign-in` responds from
    the app. Its tunnel DNS and ingress are configured, but the VM must connect.
 2. The apex CNAME to the tunnel is removed first; `routes` in `wrangler.jsonc` then
    attaches `standardenvs.com` as the Worker's custom domain on deploy.

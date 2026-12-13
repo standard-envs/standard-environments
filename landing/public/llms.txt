@@ -4,7 +4,7 @@
 
 An agentic workflow changes whenever a prompt, a harness or a model changes, and each change moves both the result and the bill. Public benchmarks don't test your work, and one run of your own proves little: two runs of the same setup often differ by more than two different setups do. So the platform tests your own work with the setups you use, each one repeated, and puts the cost next to the score. When a change helps, it goes back into your code as a pull request and is tested again.
 
-Access is invite-only early access while compute grows. Ask for access with the form at https://standardenvs.com/#access or on the contact page. The app and its in-app guides need a sign-in, so this file describes the features itself. A signed-out visitor can read the public benchmark results at https://standardenvs.com/benchmarks/.
+Access is open: anyone can create an account at https://app.standardenvs.com/auth/start?screen=sign-up and sign in at https://app.standardenvs.com/auth/sign-in. The app and its in-app guides need that sign-in, so this file describes the features itself. A signed-out visitor can read the public benchmark results at https://standardenvs.com/benchmarks/.
 
 Every task is a container in Harbor's task format (https://harborframework.com/docs). Harbor runs and grades the tasks. Standard Environments adds the task library, authoring, credentials, hosting, built-in agent plugins and analysis around them. A task built here also runs under stock `harbor run`, unless it relies on a change the platform has made to Harbor.
 
@@ -149,13 +149,13 @@ For complex enterprise workflows, the team works with yours to put your applicat
 
 The public site. Everything else needs a sign-in.
 
-- [Home](https://standardenvs.com/): what the platform does, and the early-access form
+- [Home](https://standardenvs.com/): what the platform does, with links to create an account and sign in
 - [Benchmarks](https://standardenvs.com/benchmarks/): listed benchmarks with their leaderboards, task lists and graded runs, readable without signing in
 - [About](https://standardenvs.com/about/): what the platform does, how it runs and how to reach the team
 - [CLI reference](https://standardenvs.com/docs/cli/): install and use the Standard Environments command-line tool
 - [Blog](https://standardenvs.com/blog/): posts from the team
 - [Blog RSS feed](https://standardenvs.com/blog/rss.xml): the same posts as a feed
-- [Contact](https://standardenvs.com/contact/): access requests, questions and workflow builds
+- [Contact](https://standardenvs.com/contact/): questions and workflow builds
 - [Security policy](https://standardenvs.com/security-policy/): how to report a security concern, what the credential protections cover, and how to test responsibly
 - [Terms](https://standardenvs.com/terms/): the terms of service
 - [Privacy](https://standardenvs.com/privacy/): the privacy policy
