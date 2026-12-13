@@ -23,6 +23,12 @@ import { API_BASE, apiUrl } from "./test-support";
 
 const encoder = new TextEncoder();
 
+/** A request path with the artifact preview's opt-in dropped; every other query stays in it. */
+function withoutPreviewFlag(url: string): string {
+  const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
+  return path.replace(/(\/artifacts\/[^?]+)\?empty_if_unavailable=true$/, "$1");
+}
+
 function streamedResponse(
   chunks: readonly string[],
   init: ResponseInit = {},
@@ -579,9 +585,7 @@ describe("trial traces", () => {
 
   function routed(routes: Record<string, unknown>) {
     return vi.fn((url: string) => {
-      const full = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
-      // A route may name its query; the opted-in preview's flag need not be repeated.
-      const path = full in routes ? full : full.split("?")[0] as string;
+      const path = withoutPreviewFlag(url);
       if (!(path in routes)) {
         return Promise.resolve(new Response("null", { status: 404 }));
       }
@@ -1055,7 +1059,7 @@ describe("trial traces", () => {
        re-derives folded steps from the raw transcript, and that must win
        over downloading and parsing the giant sealed document. */
     const fetchMock = vi.fn(async (url: string) => {
-      const path = (url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url).split("?")[0];
+      const path = withoutPreviewFlag(url);
       const payloads: Record<string, unknown> = {
         [`/trials/${TRIAL}`]: { harbor_payload: null },
         [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
@@ -1128,7 +1132,7 @@ describe("trial traces", () => {
   it("reads a projected transcript of any size, never refusing it", async () => {
     const message = "z".repeat(9 * 1024 * 1024);
     const fetchMock = vi.fn(async (url: string) => {
-      const path = (url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url).split("?")[0];
+      const path = withoutPreviewFlag(url);
       if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
       if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
         return Response.json({
