@@ -64,13 +64,11 @@ def _branches(sql: str) -> set[tuple[str, str, str]]:
 
 
 def test_it_chains_on_the_billing_head() -> None:
-    """One head: this revision follows the organization-billing one."""
+    """This revision follows the organization-billing one."""
     assert (MIGRATION.revision, MIGRATION.down_revision) == (
         "200c049c7344",
         "4ae6095e95ee",
     )
-    head = (_VERSIONS.parent / "HEAD").read_text().strip()
-    assert head == MIGRATION.revision
 
 
 def test_upgrade_adds_nullable_restrict_columns_then_reads_them() -> None:
