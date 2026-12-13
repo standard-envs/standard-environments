@@ -42,6 +42,7 @@ _MIGRATION_PATH = (
 #: Later migrations that add columns to these tables; the model maps them too.
 _LATER_COLUMN_MIGRATIONS = (
     _MIGRATION_PATH.with_name("20261212_ledger_compute_charge.py"),
+    _MIGRATION_PATH.with_name("20261213_stripe_prepaid.py"),
 )
 
 
@@ -172,11 +173,13 @@ def test_organization_tables_never_collide_with_task_orgs() -> None:
     assert billing_indexes == {
         "uq_organizations_personal_owner",
         "uq_organizations_internal_singleton",
+        "uq_organizations_stripe_customer_id",
         "ix_organization_members_user",
     }
     org_indexes = {str(idx.name): idx for idx in org_table.indexes}
     personal_idx = org_indexes["uq_organizations_personal_owner"]
     internal_idx = org_indexes["uq_organizations_internal_singleton"]
+    stripe_idx = org_indexes["uq_organizations_stripe_customer_id"]
     assert personal_idx.unique is True
     assert str(personal_idx.dialect_options["postgresql"]["where"]) == (
         "kind = 'personal'"
@@ -184,6 +187,12 @@ def test_organization_tables_never_collide_with_task_orgs() -> None:
     assert internal_idx.unique is True
     assert str(internal_idx.dialect_options["postgresql"]["where"]) == (
         "kind = 'internal'"
+    )
+
+    assert stripe_idx.unique is True
+    assert list(stripe_idx.columns.keys()) == ["stripe_customer_id"]
+    assert str(stripe_idx.dialect_options["postgresql"]["where"]) == (
+        "stripe_customer_id IS NOT NULL"
     )
 
     assert isinstance(org_table.c.kind.type, sa.Enum)
@@ -208,15 +217,19 @@ def test_organization_tables_never_collide_with_task_orgs() -> None:
         "organization_id": ("organizations.organization_id", "CASCADE"),
         "user_id": ("users.user_id", "CASCADE"),
     }
-    check_names = {
-        constraint.name
+    checks = {
+        constraint.name: str(constraint.sqltext)
         for constraint in org_table.constraints
         if isinstance(constraint, sa.CheckConstraint)
     }
-    assert check_names == {
+    assert set(checks) == {
         "ck_organizations_name_present",
         "ck_organizations_personal_has_creator",
+        "ck_organizations_stripe_customer_billable",
     }
+    assert checks["ck_organizations_stripe_customer_billable"] == (
+        "stripe_customer_id IS NULL OR kind <> 'internal'"
+    )
 
 
 async def test_ensure_personal_organization_compiles_idempotent_pg_inserts() -> None:

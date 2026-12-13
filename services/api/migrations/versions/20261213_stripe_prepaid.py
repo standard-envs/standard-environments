@@ -120,6 +120,7 @@ def downgrade() -> None:
         "LOCK TABLE organizations, stripe_checkout_sessions, stripe_ledger_events "
         "IN ACCESS EXCLUSIVE MODE"
     )
+    # bounded: three read-only existence checks, with no writes or iteration.
     op.execute("""
         DO $$ BEGIN
           IF EXISTS (SELECT 1 FROM stripe_checkout_sessions)
