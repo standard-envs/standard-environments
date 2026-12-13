@@ -1441,8 +1441,10 @@ it.each(["detail", "artifact", "projection", "refold"])("aborts a pending %s tra
 describe("empty trajectory preview opt-in", () => {
   const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
   const SCOPES = ["agent/trajectory.json", "agent/root-trajectory.json", "steps/security/agent/trajectory.json"];
+  /** The opted-in preview URL of one trajectory scope. */
   const previewUrl = (name: string) => `${API_BASE}/trials/${TRIAL}/artifacts/${name}?empty_if_unavailable=true`;
 
+  /** Stub `fetch` to answer every request with *response* and return the mock. */
   function stub(response: () => Response) {
     const fetchMock = vi.fn<(url: string) => Promise<Response>>(async () => response());
     vi.stubGlobal("fetch", fetchMock);
