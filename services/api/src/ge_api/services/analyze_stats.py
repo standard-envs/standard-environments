@@ -205,6 +205,10 @@ class AnalyzeStatsUnavailable(Exception):
     """No statistics are stored for this group yet."""
 
 
+class AnalyzeSetupTrialsUnavailable(AnalyzeStatsUnavailable):
+    """The viewer can read the stored setup but cannot read all the trials it covers."""
+
+
 @dataclass(frozen=True, slots=True)
 class BoardSource:
     """What differs between a custom group's board and a public dataset's: the scope
@@ -3906,15 +3910,16 @@ async def _checked_setup(
     # No judge pairing: it is built per configuration over all its runs, and groups of
     # one model share a configuration, so it would land on one group arbitrarily.
     covered = set(stored.trial_ids)
-    if benchmark is not None:
+    if benchmark is None:
+        readable = await trial_set_readable(session, principal, frozenset(covered))
+    else:
         # Review finding (PR 1383, a reader's own extra run is missing from the owner's
         # board) is Standard's Analyze rule too (`viewer_reads_all` in its board read):
         # the reader sees less, never more, and refusing them would be a new rule.
         runs = set(stored.run_group_ids)
-        if not await viewer_reads_all(session, principal, benchmark, covered, runs):
-            raise AnalyzeStatsUnavailable("Trials unavailable")
-    else:
-        await authorize_trial_set(session, principal, frozenset(covered))
+        readable = await viewer_reads_all(session, principal, benchmark, covered, runs)
+    if not readable:
+        raise AnalyzeSetupTrialsUnavailable("Trials unavailable")
     # The flags cover every task the setup compares, as its stored page records them.
     compared = sa.select(Task.task_id).where(
         Task.task_id == sa.any_(uuid_array(list(stored.task_ids or ())))

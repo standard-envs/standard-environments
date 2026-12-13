@@ -29,6 +29,7 @@ from ge_api.deps import (
     Storage,
     WorkflowWakerDep,
 )
+from ge_api.routers.analyze_status_http import analyze_status_read
 from ge_api.routers.follow_origin_http import (
     FOLLOW_ORIGIN_ERRORS,
     follow_origin_http_error,
@@ -44,7 +45,9 @@ from ge_api.schemas import (
     AnalyzeBoardQuery,
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
+    AnalyzeBoardStatusQuery,
     AnalyzeNewTrials,
+    AnalyzeSetupRefusalRead,
     BehindForkPage,
     BehindForkRead,
     BehindForkSummary,
@@ -1042,32 +1045,32 @@ async def read_analyze_board(
 
 @router.get(
     "/{benchmark_id}/analyze/status",
-    response_model=AnalyzeBoardStatus,
+    response_model=AnalyzeBoardStatus | AnalyzeSetupRefusalRead,
     responses={**_ERRORS, 404: {"description": "No board stored for the group yet"}},
 )
 async def read_analyze_board_status(
     benchmark_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    board: Annotated[AnalyzeBoardQuery, Query()],
-) -> AnalyzeBoardStatus:
+    board: Annotated[AnalyzeBoardStatusQuery, Query()],
+) -> AnalyzeBoardStatus | AnalyzeSetupRefusalRead:
     """A group partition's or a model setup's board ids, score flags and regrade
     counts under the board read's rule, for a page with the board from elsewhere."""
     try:
         row = await owned_detail(session, principal, benchmark_id)
-        result = await read_group_status(
-            session,
-            principal,
-            row.benchmark,
-            board.group_id,
-            board.partition_id,
-            board.settings_id,
+        return await analyze_status_read(
+            read_group_status(
+                session,
+                principal,
+                row.benchmark,
+                board.group_id,
+                board.partition_id,
+                board.settings_id,
+            ),
+            include_refusal=board.include_refusal,
         )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    except AnalyzeStatsUnavailable as exc:
-        raise HTTPException(404, detail=str(exc)) from exc
-    return AnalyzeBoardStatus.model_validate(result)
 
 
 @router.get(

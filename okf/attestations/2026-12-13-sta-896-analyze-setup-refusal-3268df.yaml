@@ -1,0 +1,81 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:26:37.222997Z"
+  kind: reread
+  status: pass
+  method: "Read Reading a board and the saved Model setup rules against both status handlers, _checked_setup, the status mapper and web status decoder. Other sections were outside this change."
+  details: "Document the status-only opt-in on custom benchmarks and public datasets and how the web client keeps the Standard fallback and refusal in the cache."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:17.526058Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze route paragraphs against both status handlers and the setup read branch. The rest of each dataset note was outside this change."
+  details: "Link readers of each source route to the visible setup refusal result and name the applicable query options."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:17.526058Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze route paragraphs against both status handlers and the setup read branch. The rest of each dataset note was outside this change."
+  details: "Link readers of each source route to the visible setup refusal result and name the applicable query options."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:19.761931Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze status, Model setup and include_refusal, and compared the router, schema, guide and OpenAPI diff to those references. The full campaign, docs, classification, submission, Task QA, sharing, identity and roster notes were outside this review."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:19.761931Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze status, Model setup and include_refusal, and compared the router, schema, guide and OpenAPI diff to those references. The full campaign, docs, classification, submission, Task QA, sharing, identity and roster notes were outside this review."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:19.761931Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze status, Model setup and include_refusal, and compared the router, schema, guide and OpenAPI diff to those references. The full campaign, docs, classification, submission, Task QA, sharing, identity and roster notes were outside this review."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:19.761931Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze status, Model setup and include_refusal, and compared the router, schema, guide and OpenAPI diff to those references. The full campaign, docs, classification, submission, Task QA, sharing, identity and roster notes were outside this review."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:19.761931Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze status, Model setup and include_refusal, and compared the router, schema, guide and OpenAPI diff to those references. The full campaign, docs, classification, submission, Task QA, sharing, identity and roster notes were outside this review."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:19.761931Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze status, Model setup and include_refusal, and compared the router, schema, guide and OpenAPI diff to those references. The full campaign, docs, classification, submission, Task QA, sharing, identity and roster notes were outside this review."
+- note: "okf/adrs/adr-0038-share-suggestions-from-organization.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:19.761931Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze status, Model setup and include_refusal, and compared the router, schema, guide and OpenAPI diff to those references. The full campaign, docs, classification, submission, Task QA, sharing, identity and roster notes were outside this review."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:19.761931Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze status, Model setup and include_refusal, and compared the router, schema, guide and OpenAPI diff to those references. The full campaign, docs, classification, submission, Task QA, sharing, identity and roster notes were outside this review."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:19.761931Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze status, Model setup and include_refusal, and compared the router, schema, guide and OpenAPI diff to those references. The full campaign, docs, classification, submission, Task QA, sharing, identity and roster notes were outside this review."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-896"
+  at: "2026-12-13T23:28:22.062124Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the two generated status operations and regenerated the REST inventory. Its path classifier and output were unchanged. The inventory note as a whole was outside this review."

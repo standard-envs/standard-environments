@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from ge_api.db.tables import CanonicalDatasetPublication
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
+from ge_api.routers.analyze_status_http import analyze_status_read
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
     completion_preview,
@@ -30,7 +31,9 @@ from ge_api.schemas import (
     AnalyzeBoardQuery,
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
+    AnalyzeBoardStatusQuery,
     AnalyzeNewTrials,
+    AnalyzeSetupRefusalRead,
     BenchmarkLeaderboardPage,
     DatasetComponentRead,
     DatasetDetail,
@@ -416,7 +419,7 @@ async def read_dataset_analyze_board(
 
 @router.get(
     "/{dataset_id}/analyze/status",
-    response_model=AnalyzeBoardStatus,
+    response_model=AnalyzeBoardStatus | AnalyzeSetupRefusalRead,
     responses={
         404: {"description": "Unknown dataset or group, or no board stored yet"}
     },
@@ -425,24 +428,23 @@ async def read_dataset_analyze_status(
     dataset_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    board: Annotated[AnalyzeBoardQuery, Query()],
-) -> AnalyzeBoardStatus:
+    board: Annotated[AnalyzeBoardStatusQuery, Query()],
+) -> AnalyzeBoardStatus | AnalyzeSetupRefusalRead:
     """A dataset group's or model setup's board ids, score flags and regrade counts,
     under the board read's rule, for a page that has the board from elsewhere."""
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         raise HTTPException(404, detail="dataset not found")
-    try:
-        result = await read_dataset_status(
+    return await analyze_status_read(
+        read_dataset_status(
             session,
             principal,
             dataset_id,
             board.group_id,
             board.partition_id,
             board.settings_id,
-        )
-    except AnalyzeStatsUnavailable as exc:
-        raise HTTPException(404, detail=str(exc)) from exc
-    return AnalyzeBoardStatus.model_validate(result)
+        ),
+        include_refusal=board.include_refusal,
+    )
 
 
 @router.get(

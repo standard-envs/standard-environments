@@ -12,6 +12,7 @@ sources:
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/analyze_stats.py"
+  - "services/api/src/ge_api/routers/analyze_status_http.py"
   - "services/api/src/ge_api/services/analyze_statistics.py"
   - "services/api/src/ge_api/services/analyze_queries.py"
   - "services/api/src/ge_api/db/tables/analyze_stats.py"
@@ -1633,6 +1634,15 @@ holds a change for a task the group compares or the board carries a mark. The st
 triggers, migration `6e1b9d4a7c25`): it flips when a mark is inserted or deleted, never on
 a bump of its digest, so the published `leaderboardPages` row says updating to every viewer
 Zero serves the page, and the page shows the flag it receives.
+
+Metrics sends `include_refusal=true` on a saved setup's `settings_id` status read, for
+custom benchmarks and public datasets. If the setup is readable and has stored statistics
+but a covered trial or run is unavailable, the status returns HTTP 200 with
+`{"kind":"refused","detail":"Trials unavailable"}`. The browser client raises the same
+source-specific 404 error for the query cache and the Standard fallback note, without a
+failed network resource. Status reads without the flag and the board and new-trials reads
+still answer that refusal with HTTP 404. Other authorization failures, missing setups or
+statistics, and Standard group reads keep their existing status and body.
 
 The page reads the status once per group, partition, calculation time and the shown page's
 `scores_updating`/`scores_stale` flags (a queued or failed refresh flips only the flags), again when

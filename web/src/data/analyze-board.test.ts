@@ -1,7 +1,53 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import stored from "@/components/analyze-board/fixtures/stored-board.json";
 import parts from "@/components/analyze-board/fixtures/stored-board-parts.json";
-import { assembleBoard, boardFromParts, BOARD_MARK, boardSchema, isMarked } from "./analyze-board";
+import { assembleBoard, boardFromParts, BOARD_MARK, boardSchema, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, fetchBoardNewTrials, isMarked } from "./analyze-board";
+import { CustomBenchmarkRequestError } from "./custom-benchmarks-client";
+import { DatasetRequestError } from "./dataset-client";
+import { apiUrl } from "./test-support";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const statusSources = [
+  ["custom", "custom-benchmarks", CustomBenchmarkRequestError],
+  ["dataset", "datasets", DatasetRequestError],
+] as const;
+
+it.each(statusSources)("keeps the source error for a %s setup status refusal", async (kind, route, RequestError) => {
+  const fetchStatus = vi.fn(async () => Response.json({ kind: "refused", detail: "Trials unavailable" }));
+  vi.stubGlobal("fetch", fetchStatus);
+  const { signal } = new AbortController();
+
+  const read = fetchAnalyzeBoardStatus({ kind, id: "source", settingsId: "setup" }, signal);
+  await expect(read).rejects.toBeInstanceOf(RequestError);
+  await expect(read).rejects.toMatchObject({ message: "Trials unavailable", status: 404 });
+  expect(fetchStatus).toHaveBeenCalledExactlyOnceWith(
+    apiUrl(`/${route}/source/analyze/status?settings_id=setup&include_refusal=true`),
+    expect.objectContaining({ signal }),
+  );
+});
+
+it.each(statusSources)("opts in only to %s setup status reads and preserves ordinary errors", async (kind, route, RequestError) => {
+  const fetchStatus = vi.fn<typeof fetch>(async () => Response.json({ detail: "Trials unavailable" }, { status: 404 }));
+  vi.stubGlobal("fetch", fetchStatus);
+  const { signal } = new AbortController();
+  const setup = { kind, id: "source", settingsId: "setup" } as const;
+
+  const reads = [
+    fetchAnalyzeBoardStatus({ kind, id: "source", groupId: "group", partitionId: null }, signal),
+    fetchAnalyzeBoard(setup, signal),
+    fetchBoardNewTrials(setup, signal),
+  ];
+  await Promise.all(reads.map(async (read) => {
+    await expect(read).rejects.toBeInstanceOf(RequestError);
+    await expect(read).rejects.toMatchObject({ message: "Trials unavailable", status: 404 });
+  }));
+  expect(fetchStatus.mock.calls.map(([input]) => input)).toEqual([
+    apiUrl(`/${route}/source/analyze/status?group_id=group`),
+    apiUrl(`/${route}/source/analyze?settings_id=setup`),
+    apiUrl(`/${route}/source/analyze/new-trials?settings_id=setup`),
+  ]);
+});
 
 /** *document* with its split sections' rows in one order, to compare contents. */
 const sorted = (document: Record<string, unknown>) => ({ ...document,

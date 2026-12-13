@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
-import { datasetJson } from "./dataset-client";
+import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
+import { DatasetRequestError, datasetJson } from "./dataset-client";
 
 const num = z.number().nullable();
 const spread = { n: z.number(), median: num, q1: num, q3: num, lo: num, hi: num };
@@ -154,6 +154,7 @@ const statusSchema = z.object({
   // A group saved or published whose first board is not built yet: only its mark is stored.
   building: z.boolean().default(false),
 });
+const setupStatusSchema = statusSchema.or(z.strictObject({ kind: z.literal("refused"), detail: z.string() }));
 const responseSchema = statusSchema.omit({ regrades: true, judging: true, invented_claims: true, replicated: true, building: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
 
 export type Board = z.infer<typeof boardSchema>;
@@ -177,6 +178,7 @@ export const analyzeBoardKey = (userId: string, sourceId: string) => ["analyze-b
 /** One board route of *source* (`""` the board, or a named read of it), through its kind's API client. */
 async function boardJson(source: BoardSource, route: "" | "/status" | "/new-trials", signal: AbortSignal): Promise<unknown> {
   const params = new URLSearchParams("settingsId" in source ? { settings_id: source.settingsId } : { group_id: source.groupId });
+  if (route === "/status" && "settingsId" in source) params.set("include_refusal", "true");
   if ("partitionId" in source && source.partitionId) params.set("partition_id", source.partitionId);
   if (source.kind === "dataset") return datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze${route}?${params}`, signal);
   return fetchCustomBenchmarkJson(`/custom-benchmarks/${source.id}/analyze${route}?${params}`, { signal });
@@ -187,9 +189,14 @@ export async function fetchAnalyzeBoard(source: BoardSource, signal: AbortSignal
   return responseSchema.parse(await boardJson(source, "", signal));
 }
 
-/** A group's board ids, score flags and regrade counts, under the board read's rule. */
+/** Read the board's status, keeping the source's refusal error for an unavailable setup. */
 export async function fetchAnalyzeBoardStatus(source: BoardSource, signal: AbortSignal): Promise<BoardStatus> {
-  return statusSchema.parse(await boardJson(source, "/status", signal));
+  const status = ("settingsId" in source ? setupStatusSchema : statusSchema).parse(await boardJson(source, "/status", signal));
+  if ("kind" in status) {
+    const RequestError = source.kind === "dataset" ? DatasetRequestError : CustomBenchmarkRequestError;
+    throw new RequestError(status.detail, 404);
+  }
+  return status;
 }
 
 const newTrialsSchema = z.object({
