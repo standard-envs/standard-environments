@@ -72,11 +72,11 @@ function queryNames(tree: typeof queries | typeof publicQueries): string[] {
 /** The request shape Zero posts to transform queries: the named queries and their arguments. */
 const wireRequest = (names: string[]) => z.tuple([z.literal('transform'), z.array(z.object({
   id: z.string().max(128), name: z.enum(names as [string, ...string[]]), args: z.tuple([z.unknown()]),
-})).max(100)]);
+}))]);
 /** What a request with no token may carry: public names only, with their one argument at most. */
 const publicRequest = z.tuple([z.literal('transform'), z.array(z.object({
   id: z.string().max(128), name: z.enum(queryNames(publicQueries) as [string, ...string[]]), args: z.array(z.unknown()).max(1),
-})).max(100)]);
+}))]);
 // Review finding (no upper bound on chunk, CWE-770) does not hold: a cap still leaves every chunk
 // under it, and one visitor can open more sockets, so it would bound nothing. The control is a rate
 // limit at the edge (threat model, Public Benchmarks page), and no measured load asks for a cap.

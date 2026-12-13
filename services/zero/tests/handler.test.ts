@@ -1076,6 +1076,64 @@ test('an empty transform stays connected, so revalidation does not drop a visito
   assert.equal(response.status, 200);
 });
 
+/** One transform request of *asked*, as Zero posts it, signed in with *token* or signed out with none. */
+function transformBatch(asked: {id: string; name: string; args: unknown[]}[], token: string | null = TOKEN): Request {
+  return new Request('http://localhost/query', {method: 'POST', headers: token ? {Authorization: `Bearer ${token}`} : {},
+    body: JSON.stringify(['transform', asked])});
+}
+/** Signed-in `people.names` queries, one named account each. */
+const namesBatch = (count: number, start = 0) => Array.from({length: count},
+  (_, i) => ({id: `n${start + i}`, name: 'people.names', args: [{userIds: [`account-${start + i}`]}]}));
+/** Signed-out `publicBenchmark.runs` queries, one chunk each. */
+const publicRunsBatch = (count: number) => Array.from({length: count},
+  (_, i) => ({id: `p${i}`, name: 'publicBenchmark.runs', args: [{listing, chunk: i}]}));
+
+/** A signed-in transform above 100 named queries is answered: no count cap exists (Code rule 12, STA-888), and each query is still transformed on its own. */
+test('a signed-in transform of 101 named queries is answered', async () => {
+  const asked = namesBatch(101);
+  const response = await handleRequest(transformBatch(asked));
+  assert.equal(response.status, 200);
+  const answered: {id: string; name: string; ast: QueryAST}[] = (await response.json()).queries;
+  assert.deepEqual(answered.map(query => query.id), asked.map(query => query.id));
+  for (const [i, query] of answered.entries()) {
+    assert.equal(query.name, 'people.names');
+    assert.equal(query.ast.table, 'users');
+    requireScalar(query.ast, 'user_id', 'IN', [`account-${i}`]);
+  }
+});
+
+/** The public path answers a transform above 100 named queries too: it had the same count cap (STA-888). */
+test('a signed-out transform of 101 named queries is answered', async () => {
+  const asked = publicRunsBatch(101);
+  const response = await handleRequest(transformBatch(asked, null));
+  assert.equal(response.status, 200);
+  const answered: {id: string; name: string; ast: QueryAST}[] = (await response.json()).queries;
+  assert.deepEqual(answered.map(query => query.id), asked.map(query => query.id));
+  for (const [i, query] of answered.entries()) {
+    assert.equal(query.name, 'publicBenchmark.runs');
+    assert.equal(query.ast.table, 'public_benchmark_parts');
+    requireScalar(query.ast, 'part', '=', `runs:${i}`);
+  }
+});
+
+/** Past 100 queries the body bound, per-query argument checks and access handling are unchanged: no count cap stands in for them. */
+test('a 101-query batch keeps its body bound, argument checks and access handling', async () => {
+  const malformed = [...namesBatch(100), {id: 'bad', name: 'people.names', args: [{userIds: []}]}];
+  const signedIn = await handleRequest(transformBatch(malformed));
+  assert.equal(signedIn.status, 400);
+  assert.deepEqual(await signedIn.json(), {error: 'Invalid query arguments'});
+  const badPublicArgs = [...publicRunsBatch(100), {id: 'bad', name: 'publicBenchmark.runs', args: [{listing, chunk: 'x'}]}];
+  const publicRefused = await handleRequest(transformBatch(badPublicArgs, null));
+  assert.equal(publicRefused.status, 400);
+  assert.deepEqual(await publicRefused.json(), {error: 'Invalid query arguments'});
+  const privateLast = [...publicRunsBatch(100), {id: 'bad', name: 'tasks.display', args: [{taskId}]}];
+  const signedOut = await handleRequest(transformBatch(privateLast, null));
+  assert.equal(signedOut.status, 401);
+  assert.deepEqual(await signedOut.json(), {error: 'Unauthorized'});
+  const oversized = await handleRequest(new Request('http://localhost/query', {method: 'POST', body: 'x'.repeat(MAX_REQUEST_BYTES + 1)}));
+  assert.equal(oversized.status, 413);
+});
+
 test('a runs chunk outside the expected shape is refused', async () => {
   for (const args of [{}, {chunk: 0}, {listing: 'x', chunk: 0}, {listing, chunk: -1}, {listing, chunk: 1.5}, {listing, chunk: '1'}, {listing, chunk: 1, extra: true}, {listing, chunk: 2 ** 60}]) {
     const response = await handleRequest(request('publicBenchmark.runs', args, SIGNED_OUT));
