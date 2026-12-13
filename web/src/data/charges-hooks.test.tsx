@@ -105,6 +105,7 @@ it("skips /charges/in-flight when running is zero and fetches only on transition
   expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/charges/in-flight?month=2026-12&organization_id=org"), expect.anything());
 
   idle.rerender({ running: 1, key: "3:25" });
+  expect(idle.result.current.data?.totalInFlightCents).toBe(12);
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
 
   await idle.result.current.refetch();

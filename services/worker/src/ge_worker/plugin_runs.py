@@ -698,12 +698,6 @@ class PluginRunActivities:
                 await deps.jobs.cancel(execution)
             else:
                 await _announce_launch(deps, analysis_id)
-                if found.manifest.lane != "gcpbatch":
-                    await record_cloud_run_start(
-                        deps.sessions,
-                        plugin_run_attempt_key(analysis_id, execution),
-                        datetime.now(UTC),
-                    )
         except BaseException as exc:
             failure_type, message = started_failure(exc, str(exc))
             recovery = Launched(

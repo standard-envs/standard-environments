@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -278,11 +277,6 @@ class TraceConversionActivities:
             raise ApplicationError(
                 message, execution, type=failure_type, non_retryable=True
             ) from exc
-        await record_cloud_run_start(
-            deps.sessions,
-            trace_conversion_attempt_key(group_id),
-            datetime.now(UTC),
-        )
         return execution
 
     @activity.defn(name="trace_conversion_poll")
@@ -300,6 +294,12 @@ class TraceConversionActivities:
             return Seen(
                 state=ExecutionState.FAILED,
                 message="trace conversion execution not found",
+            )
+        if view.state is ExecutionState.RUNNING and view.start_time is not None:
+            await record_cloud_run_start(
+                deps.sessions,
+                trace_conversion_attempt_key(group_id),
+                view.start_time,
             )
         return Seen(state=view.state, message=view.message)
 

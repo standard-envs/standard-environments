@@ -135,7 +135,7 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
   `launch_organization(NEW.user_id)`);
   the migration backfilled historical attempts by disabling and re-enabling
   `trg_compute_usage_attempts_append_only` inside the same transaction.
-- `compute_usage_starts` (since 2026-12-13, STA-931, [ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), written once (`ON CONFLICT DO NOTHING`) when an open attempt enters its billable running state (`running_at`). Batch trial phases emit starts from `GcpBatchRunner._write_handle` (`_phase_starts` -> `LaunchMeter.started` -> `JobUsageMeter.started` / `record_start`); Cloud Run launches call `record_cloud_run_start` right after `:run` succeeds; Batch plugin runs (`BatchPluginJobs`) call `record_cloud_run_start` in `PluginRunActivities.poll` when `ExecutionState.RUNNING` first carries `view.start_time`.
+- `compute_usage_starts` (since 2026-12-13, STA-931, [ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), written once (`ON CONFLICT DO NOTHING`) when an open attempt enters its billable running state (`running_at`). Batch trial phases emit starts from `GcpBatchRunner._write_handle` (`_phase_starts` -> `LaunchMeter.started` -> `JobUsageMeter.started` / `record_start`); Cloud Run jobs and Batch plugin runs (`BatchPluginJobs`) call `record_cloud_run_start` from their `poll` activities (`plugin_runs.poll`, `task_qa.poll`, `trace_conversions.poll`) once `ExecutionState.RUNNING` carries `view.start_time`.
 - `compute_usage_closes`, written once when the attempt stops, carrying the outcome,
   the payer and the payer rule's version.
 - `compute_usage_measurements` (since 2026-11-01), written with the close of an attempt

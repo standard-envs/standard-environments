@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
@@ -49,14 +49,26 @@ export function useChargeRuns(viewer: string, request: ChargeRunRequest | undefi
 /** Event-driven live in-flight charges; skipped when no runs are active and never polled. */
 export function useInFlightCharges(viewer: string, organizationId: string | undefined, month: string, runningCount: number, transitionKey: string) {
   const enabled = !!viewer && !!month && runningCount > 0;
+  const queryKey = ["charges", viewer, "in-flight", organizationId ?? null, month] as const;
   const query = useQuery({
-    queryKey: ["charges", viewer, "in-flight", organizationId ?? null, month, runningCount, transitionKey],
+    queryKey,
     queryFn: ({ signal }) => fetchInFlightCharges(organizationId, month, signal),
     enabled,
     staleTime: 0,
     refetchOnWindowFocus: false,
     refetchInterval: false,
   });
+  const client = useQueryClient();
+  const scopeKey = hashKey(queryKey);
+  const eventKey = `${runningCount}:${transitionKey}`;
+  const seen = useRef({ scopeKey, eventKey, enabled });
+  useEffect(() => {
+    const prev = seen.current;
+    seen.current = { scopeKey, eventKey, enabled };
+    if (enabled && prev.enabled && prev.scopeKey === scopeKey && prev.eventKey !== eventKey) {
+      void client.invalidateQueries({ queryKey: ["charges", viewer, "in-flight", organizationId ?? null, month] });
+    }
+  }, [client, enabled, eventKey, month, organizationId, scopeKey, viewer]);
   return {
     data: enabled ? query.data : undefined,
     isFetching: enabled && query.isFetching,
