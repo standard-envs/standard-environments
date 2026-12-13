@@ -1,0 +1,42 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-906"
+  at: "2026-12-13T21:00:17.867016Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited completion refusal passages against round_completion_http, all four completion handlers and dataset-client; did not re-read the rest of either note."
+  details: "Completion GETs may return mapped refusal details as normal results when opted in; legacy 409 remains."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-906"
+  at: "2026-12-13T21:00:17.867016Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited completion refusal passages against round_completion_http, all four completion handlers and dataset-client; did not re-read the rest of either note."
+  details: "Completion GETs may return mapped refusal details as normal results when opted in; legacy 409 remains."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-906"
+  at: "2026-12-13T21:00:20.210029Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited Benchmarks guide passage against docs_seed/benchmarks.json and round-completion planned state; did not re-read the rest of the note."
+  details: "Benchmark guide describes refusal reasons, alternate judge and holding-campaign link."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-906"
+  at: "2026-12-13T21:00:22.465571Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for round completion, Complete this round, include_refusal and refusal; did not re-read the bodies. Analyze-board stored-page rule is unchanged; other hits do not describe this response."
+  details: "Dependency-only: completion response encoding does not change stored-board or benchmark-builder behavior."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-906"
+  at: "2026-12-13T21:00:22.465571Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for round completion, Complete this round, include_refusal and refusal; did not re-read the bodies. Analyze-board stored-page rule is unchanged; other hits do not describe this response."
+  details: "Dependency-only: completion response encoding does not change stored-board or benchmark-builder behavior."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-906"
+  at: "2026-12-13T21:00:22.465571Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for round completion, Complete this round, include_refusal and refusal; did not re-read the bodies. Analyze-board stored-page rule is unchanged; other hits do not describe this response."
+  details: "Dependency-only: completion response encoding does not change stored-board or benchmark-builder behavior."

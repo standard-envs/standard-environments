@@ -824,11 +824,15 @@ model locked, each task as a re-run or a regrade, and the round's judge (with se
 the one that graded most of the round, since 2026-11-12) or the
 launcher's judge picker; a judge change re-plans inside the open confirm. A refusal only
 the round's judge route causes (the caller holds no credential of its provider and kind)
-answers 409 with `{"reason", "judge_replaceable": true}` instead of a string, and the
+answers 409 by default with `{"reason", "judge_replaceable": true}` instead of a string, and the
 confirm opens with the model locked, that reason shown and "Choose another judge" picked. Since 2026-11-03 the route's admission, deadline, judge parsing and 409/503 shapes live
 in `routers/round_completion_http.py`, which the private and model-group completions share
-and whose `ROUND_COMPLETION_ERRORS` every completion and round-gap route publishes in OpenAPI;
-the response adds `harness_versions` and `harness_version`: an exact round (this route's
+and whose `ROUND_COMPLETION_ERRORS` every completion and round-gap route publishes in OpenAPI.
+All four completion GETs accept `include_refusal=true`, which returns mapped refusals as
+HTTP 200 `{kind: "refused", detail}` with the same string or object detail the default
+409 carries. The web opts in and accepts the legacy 409 from older servers. Other
+errors, round-gap reads and campaign writes keep their status and body on every lane.
+The successful response adds `harness_versions` and `harness_version`: an exact round (this route's
 Standard rows) lists its one source version, while a pooled model-group round lists every CLI
 version the group admits for the model, newest first, and `harness_version` is the planned one.
 The panel moved to `web/src/components/round-completion.tsx` unchanged; since 2026-11-06 its

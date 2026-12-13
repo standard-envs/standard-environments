@@ -175,6 +175,8 @@ It says what a failed round progress refresh shows and retries (2026-11-27; `liv
 a source ref). It also says a round whose Complete this round confirm is open stays on screen
 through those refreshes until Cancel or Done, whatever the launch's result, and that moving to
 another incomplete round or switching the model group audience or comparison group releases it.
+It also says a refused plan shows its reason, offers another judge when that alone is
+missing, and links to a campaign holding the round.
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
 Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.

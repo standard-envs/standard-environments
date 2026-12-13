@@ -1997,7 +1997,7 @@ failed, else live, and a benchmark's other readers live (STA-156b,
 `services/round_completion.py`). A Codex or Grok sign-in remains selectable after its access token
 expires; submission refreshes it and refuses an expired token that cannot be renewed.
 On every lane, a round missing a task the caller cannot read, as a member of the benchmark's
-organization may be, is a 409 on these routes and `round-gap` that does not name the task (`_row_gap`).
+organization may be, is a default 409 on these routes and `round-gap` that does not name the task (`_row_gap`).
 It then plans the way the public completion does: it replays the
 newest replayable run among the row's stored config digests on the caller's own credentials,
 preferring one graded by a judge the round shows when the caller keeps its judge, and run on
@@ -2056,7 +2056,8 @@ keeps the pick. Since 2026-11-28 a failed plan read is the one exception: the sa
 retry keeps the version and credential it was sent with, so a 503 costs no pick, and Done,
 Cancel or the other action still returns the plan to the defaults. The cap follows each re-plan's default until the caller
 types one, so a new judge's subscription cap is not posted as none, and only the newest
-re-plan's answer shows. These are refused with 409
+re-plan's answer shows. These are refused with 409 by default (or a normal refusal result
+when the completion GET opts in, as described in [Complete this round](dataset-taxonomy-publication.md))
 and the reason, never planned:
 - a caller `POST /run-groups` would refuse on this benchmark: a view-only share, or an
   archived or deleting benchmark (`require_launchable`); the page hides `Complete this round`
