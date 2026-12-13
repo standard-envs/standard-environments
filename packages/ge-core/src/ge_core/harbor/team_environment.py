@@ -48,7 +48,9 @@ GE_DOCKER_BACKEND_NAME = "ge-docker"
 TEAM_AGENT_NAME = "team-agent"
 #: Upstream `TeamAgent` import path inside the batch-runner toolchain.
 TEAM_AGENT_IMPORT_PATH = "multi_agent_harness.harbor.agent:TeamAgent"
+#: Public name for the GE-bundled sequential strategy.
 ROLE_RELAY_STRATEGY = "role-relay"
+#: Trusted agent entry point used only for the sequential strategy.
 _ROLE_RELAY_AGENT_IMPORT_PATH = "ge_core.harbor.role_relay_agent:RoleRelayTeamAgent"
 #: GE environment import path that registers `ge-docker` before `TeamEnvironment`.
 TEAM_ENVIRONMENT_IMPORT_PATH = "ge_core.harbor.team_environment:GeTeamEnvironment"

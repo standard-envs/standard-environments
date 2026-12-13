@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -221,3 +222,63 @@ def test_relay_rejects_a_plan_link_outside_team(
     (folder / "team.json").symlink_to(other)
     with pytest.raises(ValueError, match="file must be inside team"):
         role_relay._load_plan(tmp_path, ["one"])
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ('{"passed":true}', "true"),
+        ('{"passed":"pass"}', "pass"),
+        ('{"passed":"pass",', "pass"),
+        ('{"passed":true,', "true"),
+        ('{"passed":truex', None),
+        ('{"other":true}', None),
+    ],
+)
+async def test_checker_normalizes_json_verdict(
+    role_relay: ModuleType, raw: str, expected: str | None
+) -> None:
+    """A JSON scalar uses its JSON spelling in comparisons with verdict.pass."""
+    relay = role_relay.RoleRelay()
+    relay.plan = SimpleNamespace(
+        verdict=role_relay.Verdict.model_validate(
+            {"file": "submission/answer.json", "key": "passed", "pass": "true"}
+        )
+    )
+    team = SimpleNamespace(
+        _env=SimpleNamespace(
+            exec=AsyncMock(return_value=SimpleNamespace(return_code=0, stdout=raw))
+        )
+    )
+    assert await relay._verdict(team) == expected
+
+
+def test_shrink_recovery_keeps_sibling_paths(
+    role_relay: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Restore the saved workspace while keeping the current attestation."""
+    _git(tmp_path, "init", "--initial-branch=main")
+    _git(tmp_path, "config", "user.name", "Role relay")
+    _git(tmp_path, "config", "user.email", "role-relay@example.invalid")
+    work = tmp_path / "workspace"
+    submission = tmp_path / "submission"
+    work.mkdir()
+    submission.mkdir()
+    (work / "project.txt").write_text("saved version of the project\n")
+    (submission / "result.json").write_text("initial\n")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "snapshot")
+    saved = _git(tmp_path, "rev-parse", "main")
+    (work / "project.txt").write_text("x\n")
+    (submission / "result.json").write_text("current\n")
+    _git(tmp_path, "commit", "-am", "fix")
+    monkeypatch.setattr(role_relay, "_HUB_GIT", f"git -C {shlex.quote(str(tmp_path))}")
+    guard = role_relay.Recovery(folder="workspace", ratio=1.1)
+    result = subprocess.check_output(
+        ["sh", "-c", role_relay._recovery_script(guard, [saved])], text=True
+    )
+    assert result.strip() == saved
+    assert _git(tmp_path, "show", "main:workspace/project.txt") == (
+        "saved version of the project"
+    )
+    assert _git(tmp_path, "show", "main:submission/result.json") == "current"

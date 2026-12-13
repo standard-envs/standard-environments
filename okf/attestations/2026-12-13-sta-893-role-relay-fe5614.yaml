@@ -64,3 +64,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Compared the new team passages in lane-contract.md and run-submission.md. Searched the named notes for role-relay, team-agent, multi-sandbox team, separate verifier and Multi-agent team submission. Task QA mentions the unrelated host-authority admission rule for separate verifiers. The dependent notes were not re-verified."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T15:09:37.723895Z"
+  kind: reread
+  status: pass
+  method: "Read the updated Sequential roles paragraph against GCP phase resolve_job_config, materialise_bundle, and Harbor verifier dispatch. The runner materializes the full bundle and resolves the trial path to that root. GCP execution was not exercised."

@@ -1338,8 +1338,10 @@ Team evaluations (`team-agent`) run on a single GCP Batch VM (`graded_in_place=T
 3. **Hub-proxy gateway bridge (`ge_core.harbor.team_environment`, 2026-12-08, STA-571 PR 2a):** When `LocalHarborRunner` prepares a `team-agent` job with `GatewayRuntime`, it writes the gateway payload to a `0600` (`O_CREAT|O_EXCL|O_NOFOLLOW`) `secrets/team-gateway.json` file (kept across multi-trial runs and wiped by `discard_secrets` on terminal cleanup) and passes only its path as `ge_gateway_file` in `environment.kwargs`, keeping `GatewayRuntime.key` out of `agent_env`, non-gateway `verifier_env`, `_child_env`, `job.yaml`, and `agent["extra_allowed_hosts"]`. `GeTeamEnvironment` reads `ge_gateway_file` via `O_NOFOLLOW`, passes `model_upstream` (and explicit `budget_usd`/`agent_budget_usd` when set) into `TeamEnvironment`, binds a coroutine-scoped `ContextVar` around `multi_agent_harness.harbor.upstream.resolve` (with zero `os.environ` writes) so the hub proxy targets GE's OpenAI and Anthropic gateway endpoints with `GatewayRuntime.key`, overlays GE's route pricing onto upstream `proxy/pricing.json` (`PROXY_PRICING=/var/lib/multi-agent-harness/pricing.json`), and locks `/run/multi-agent-harness/*` (`proxy.env`) to `0600 root:root` in `_start_services` while agents hold only per-agent opaque tokens (`multi-agent-harness-...`). Separate verifier mode strips `ge_gateway_file`.
 
 4. **Sequential roles (STA-893).** GE resolves `role-relay` to its installed
-   strategy. Task data assigns roles, prompt files, time limits and writable
-   folders. The hub permits role pushes to main within those folders and checks
+   strategy. Batch materializes the task's whole bundle, including `team/`,
+   and Harbor passes its `environment/` directory to the team runner. Task
+   data assigns roles, prompt files, time limits and writable folders. The
+   hub permits role pushes to main within those folders and checks
    the incoming commits as well as the final tree. Harbor exports main and
    starts a separate `ge-docker` verifier container when the task declares
    separate mode. That container receives the declared artifacts and runs on

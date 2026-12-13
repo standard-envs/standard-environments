@@ -87,8 +87,13 @@ def _load_plan(root: Path, seats: list[str]) -> tuple[Plan, dict[str, str]]:
 
     plan = Plan.model_validate_json(read_file("team.json"))
     roles = plan.roles
-    if len(roles) != len(seats) or len({role.name for role in roles}) != len(roles):
-        raise ValueError("role-relay requires a distinct role per team seat")
+    if len(roles) != len(seats):
+        raise ValueError(
+            f"role-relay declares {len(roles)} roles "
+            f"but the launch has {len(seats)} seats"
+        )
+    if len({role.name for role in roles}) != len(roles):
+        raise ValueError("role-relay role names must be unique")
     folders: set[str] = set()
     prompts = {}
     for role in roles:
@@ -267,7 +272,7 @@ class RoleRelay(Orchestration):
             await self._launch(team, following, following.prompt, fix)
             return
         verdict = await self._verdict(team)
-        result["verdict"] = verdict
+        result["verdict"] = verdict if verdict is not None else "missing"
         if verdict == self.plan.verdict.pass_value:
             self.reason = "verdict_pass"
         elif len(self.snapshots) < self.plan.max_fix_rounds:
@@ -344,16 +349,33 @@ class RoleRelay(Orchestration):
             ),
         )
 
-    async def _verdict(self, team: TeamAgent) -> str:
+    async def _verdict(self, team: TeamAgent) -> str | None:
         """Read the checker's verdict from its committed result file."""
         want = self.plan.verdict
         ref = shlex.quote(f"main:{want.file}")
         raw = await self._hub(team, f"{_HUB_GIT} show {ref} 2>/dev/null || true")
         try:
-            return str(json.loads(raw).get(want.key, "missing"))
-        except (ValueError, AttributeError):
-            found = re.search(rf'"{re.escape(want.key)}"\s*:\s*"(\w+)"', raw)
-            return found.group(1) if found else "missing"
+            verdict = json.loads(raw)
+        except ValueError:
+            # Recover a complete scalar when the checker left trailing JSON unfinished.
+            key = re.escape(json.dumps(want.key))
+            found = re.search(rf"{key}\s*:\s*", raw)
+            if not found:
+                return None
+            try:
+                value, end = json.JSONDecoder().raw_decode(raw, found.end())
+            except ValueError:
+                return None
+            suffix = raw[end:].lstrip()
+            if suffix and not suffix.startswith((",", "}")):
+                return None
+        else:
+            value = verdict.get(want.key) if isinstance(verdict, dict) else None
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (bool, int, float)):
+            return json.dumps(value)
+        return None
 
     async def _hub(self, team: TeamAgent, command: str) -> str:
         """Execute a strategy command on the trusted trial hub."""
