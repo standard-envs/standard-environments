@@ -1476,6 +1476,8 @@ export interface NavigationIntents {
 
 export interface Workspace {
   transcriptRead?: TranscriptReadState;
+  /** The selected trial's successful detail for the current viewer. */
+  recordedTrial?: Pick<Awaited<ReturnType<typeof api.fetchApiTrial>>, "trial_id" | "redacted">;
   isLoading: boolean;
   error: Error | null;
   resources: ResourceEnvelope;
@@ -1963,6 +1965,7 @@ export function useWorkspace(
   const taskQueries = authoringMode ? [authoring] : liveWorkspace ? [previewWorkspace] : [task, criteria];
   return {
     transcriptRead,
+    recordedTrial: recordedDetail.isSuccess ? recordedDetail.data : undefined,
     isLoading: taskQueries.some((query) => query.isPending && query.fetchStatus !== "idle") || taskReauthorizing && !previewWorkspace.error,
     error: (authoringMode ? authoring.error : liveWorkspace ? previewWorkspace.error : task.error) as Error | null,
     resources,

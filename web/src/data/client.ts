@@ -311,7 +311,7 @@ export const trialWireSchema = z.object({
     .enum(["harbor_context", "atif_final_metrics", "model_gateway_snapshot"])
     .nullable()
     .default(null),
-  redacted: z.boolean().default(false),
+  redacted: z.boolean().optional(),
   can_analyze: z.boolean().default(false),
   agent_phase_folder: z.boolean().default(false),
   // Null on the public view of someone else's trial (TrialRead.submitted_by).

@@ -22,6 +22,7 @@ import { stubAgentRoster } from "@/data/roster.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import { queryKeys } from "@/data/hooks";
 import * as runGroupsApi from "@/data/run-groups-client";
+import { trialDetailQuery } from "@/data/trial-detail-query";
 import * as trialStream from "@/data/trial-stream";
 import type { TrialStreamEvent } from "@/data/trial-stream";
 
@@ -48,7 +49,7 @@ vi.mock("@/components/docs/docs-reader", /** Keep the reader's guide fetch out o
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 const TRIAL_ID = "e0500b01-e52e-4635-934f-c329c85a432c";
-const TRIAL_DETAIL = {
+const LEGACY_TRIAL_DETAIL = {
   trial_id: TRIAL_ID,
   task_id: null,
   agent_name: "codex",
@@ -57,7 +58,9 @@ const TRIAL_DETAIL = {
   started_at: "2026-08-27T10:00:00Z",
   finished_at: "2026-08-27T10:01:00Z",
   cost_usd: null,
+  submitted_by: "dev-contributor",
 };
+const TRIAL_DETAIL = { ...LEGACY_TRIAL_DETAIL, redacted: false };
 const ARCHIVE = "artifacts/tmp/apex_final.tar.gz";
 
 const TASK: Task = {
@@ -162,13 +165,15 @@ function stubTrialFetch(
   vi.stubGlobal("fetch", vi.fn(fetchImpl));
 }
 
-/** Default `/artifacts` + `/trials/{id}` responder, used by most tests here. */
+/** Default responder for the Outputs listing, folder and trial detail. */
 function defaultFetchImpl(retryState: Record<string, unknown> = RETRY_STATE_UNAVAILABLE) {
+  /** Serve the fixture for the requested route. */
   return async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith("/artifacts")) {
       return Response.json([archiveRow(DEFAULT_ARCHIVE_MEMBERS)]);
     }
+    if (url.includes("/files?")) return agentPhaseFilesFetch(input);
     return Response.json(retryState);
   };
 }
@@ -221,6 +226,7 @@ async function renderActiveWorkbench(options: {
   job?: Partial<api.PlatformJob>;
   transcript?: Partial<Transcript>;
   identity?: Identity;
+  gcTime?: number;
   fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   streamImpl?: typeof trialStream.streamTrial;
   withDocs?: boolean;
@@ -270,29 +276,30 @@ async function renderActiveWorkbench(options: {
   stubTrialFetch(options.fetchImpl ?? defaultFetchImpl(options.retryState));
 
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    defaultOptions: { queries: { retry: false, gcTime: options.gcTime ?? 0 } },
   });
   installFakeEventSource();
-  /** Supply the live query client, and the fixture identity when the caller names one. */
+  /** Supply the same live query client across viewer changes. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <LiveQueryProvider client={client}>
-      {options.identity ? (
-        <IdentityProvider initialIdentity={options.identity}>{children}</IdentityProvider>
-      ) : (
-        children
-      )}
-    </LiveQueryProvider>
+    <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
   );
-  const workbench = <Workbench taskId={TASK_ID} initialJobId={JOB_ID} />;
-  render(
-    options.withDocs ? <DocsProvider><WorkbenchDocs>{workbench}</WorkbenchDocs></DocsProvider> : workbench,
-    { wrapper: Wrapper },
-  );
+  /** Build the workbench under the requested viewer. */
+  const workbenchFor = (identity?: Identity) => {
+    const workbench = <Workbench taskId={TASK_ID} initialJobId={JOB_ID} />;
+    return (
+      <IdentityProvider initialIdentity={identity}>
+        {options.withDocs ? <DocsProvider><WorkbenchDocs>{workbench}</WorkbenchDocs></DocsProvider> : workbench}
+      </IdentityProvider>
+    );
+  };
+  const { rerender } = render(workbenchFor(options.identity), { wrapper: Wrapper });
   // Transcript is always present once the run slot renders, whether the
   // active trial is a live reference or a retained one; Outputs is not
   // (round 2 finding 1) — callers that need it await it themselves.
   await screen.findByRole("tab", { name: "Transcript" });
-  return { client, fetchJob, fetchTranscript };
+  /** Switch the verified viewer without recreating the query client. */
+  const changeViewer = (identity: Identity) => rerender(workbenchFor(identity));
+  return { client, fetchJob, fetchTranscript, changeViewer };
 }
 
 afterEach(() => {
@@ -871,13 +878,13 @@ function recordingFetch(respond: (input: RequestInfo | URL, init?: RequestInit) 
 }
 
 /** The run-folder reads the page made: the private tree, root or one directory. */
-function runFolderReads(urls: readonly string[]): string[] {
-  return urls.filter((url) => url.includes(`/trials/${TRIAL_ID}/files`));
+function runFolderReads(urls: readonly string[], trialId = TRIAL_ID): string[] {
+  return urls.filter((url) => url.includes(`/trials/${trialId}/files`));
 }
 
 it("shows a shared run's outputs to a viewer who did not launch it, and reads no run folder", /** STA-876: the tab must not request the submitter's private tree. */ async () => {
   const user = userEvent.setup();
-  const { urls, impl } = recordingFetch(defaultFetchImpl());
+  const { urls, impl } = recordingFetch(defaultFetchImpl({ ...TRIAL_DETAIL, redacted: true, submitted_by: null }));
   await renderActiveWorkbench({ identity: TEAMMATE, fetchImpl: impl });
 
   await user.click(await screen.findByRole("tab", { name: "Outputs" }));
@@ -888,9 +895,9 @@ it("shows a shared run's outputs to a viewer who did not launch it, and reads no
 });
 
 it("keeps the empty-outputs state for a viewer who did not launch the run, with no run-folder read", /** STA-876: a denied folder is not drawn as an empty one. */ async () => {
-  const { urls, impl } = recordingFetch(/** Answer the outputs listing with no outputs. */ async () =>
-    Response.json([]),
-  );
+  const shared = defaultFetchImpl({ ...TRIAL_DETAIL, redacted: true, submitted_by: null });
+  const { urls, impl } = recordingFetch(/** Answer the outputs listing with no outputs. */ async (input) =>
+    String(input).endsWith("/artifacts") ? Response.json([]) : shared(input));
   await renderActiveWorkbench({ identity: TEAMMATE, fetchImpl: impl });
 
   const user = userEvent.setup();
@@ -913,11 +920,12 @@ it.each([
   await waitFor(() =>
     expect(runFolderReads(urls).filter((url) => url.includes("directory="))).toHaveLength(1),
   );
+  expect(urls.filter((url) => url.endsWith(`/trials/${TRIAL_ID}`))).toHaveLength(1);
 });
 
 it("offers the run folder to its submitter on a retained trial before the run ends", /** STA-876: Outputs opens as soon as the trial is retained, so an unfinished run keeps its folder. */ async () => {
   const user = userEvent.setup();
-  const { urls, impl } = recordingFetch(defaultFetchImpl());
+  const { urls, impl } = recordingFetch(defaultFetchImpl({ ...TRIAL_DETAIL, finished_at: null, can_analyze: false }));
   await renderActiveWorkbench({
     job: { status: "running", stage: "grading", trialIds: [TRIAL_ID], liveTrialIds: [] },
     transcript: { status: "running" },
@@ -929,4 +937,136 @@ it("offers the run folder to its submitter on a retained trial before the run en
   await waitFor(() =>
     expect(runFolderReads(urls).filter((url) => url.includes("directory="))).toHaveLength(1),
   );
+});
+
+it.each(["missing", "denied"] as const)("keeps public artifacts visible when the admin's trial detail is %s", /** Check the two detail response shapes without changing the artifact response. */ async (detail) => {
+  const user = userEvent.setup();
+  const respond = defaultFetchImpl(LEGACY_TRIAL_DETAIL);
+  const { urls, impl } = recordingFetch(/** Refuse only the trial detail in the denied case. */ async (input) => {
+    if (detail === "denied" && String(input).endsWith(`/trials/${TRIAL_ID}`)) {
+      return Response.json({ detail: `no trial ${TRIAL_ID}` }, { status: 404 });
+    }
+    return respond(input);
+  });
+  const { client } = await renderActiveWorkbench({ identity: ADMIN, fetchImpl: impl });
+
+  const { queryKey } = trialDetailQuery(TRIAL_ID, ADMIN.userId);
+  await waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe(detail === "denied" ? "error" : "success"));
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  await user.click(await screen.findByRole("button", { name: /show 2 outputs/i }));
+  expect(screen.getByRole("button", { name: "app/answer.md" })).toBeVisible();
+  expect(runFolderReads(urls)).toEqual([]);
+  expect(screen.queryByRole("heading", { name: "run folder" })).not.toBeInTheDocument();
+});
+
+it("shows only the public empty state when an admin's readable job lists a private trial", /** Model the API's evidence refusal for detail and artifacts. */ async () => {
+  const user = userEvent.setup();
+  const { urls, impl } = recordingFetch(/** Refuse retained trial reads for this admin. */ async () =>
+    Response.json({ detail: `no trial ${TRIAL_ID}` }, { status: 404 }));
+  const { client } = await renderActiveWorkbench({ identity: ADMIN, fetchImpl: impl });
+
+  const { queryKey } = trialDetailQuery(TRIAL_ID, ADMIN.userId);
+  await waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe("error"));
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  expect(await screen.findByText("This run left no retained outputs.")).toBeVisible();
+  expect(screen.queryByText("This run left no retained files.")).not.toBeInTheDocument();
+  expect(urls.some((url) => url.endsWith(`/trials/${TRIAL_ID}/artifacts`))).toBe(true);
+  expect(runFolderReads(urls)).toEqual([]);
+});
+
+it("uses the regraded trial's access when the viewer did not submit the job", /** Preserve access to the authorized trial and its agent-phase tree. */ async () => {
+  const user = userEvent.setup();
+  const { urls, impl } = recordingFetch(defaultFetchImpl({ ...TRIAL_DETAIL, can_analyze: true, agent_phase_folder: true }));
+  await renderActiveWorkbench({
+    job: { submittedBy: TEAMMATE.userId },
+    transcript: { canAnalyze: true, agentPhaseFolder: true },
+    fetchImpl: impl,
+  });
+
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  expect(await screen.findByRole("heading", { name: "run folder" })).toBeVisible();
+  await user.click(await screen.findByRole("button", { name: "show agent phase folder" }));
+  expect(await screen.findByRole("button", { name: "image-build-environment.jsonl" })).toBeVisible();
+  expect(runFolderReads(urls)).toHaveLength(2);
+});
+
+it("waits for the next retained trial's detail while the previous trial is cached", /** Change the trial on the same job while the detail response is pending. */ async () => {
+  const user = userEvent.setup();
+  const nextTrial = "de0e2380-c526-4dba-bc9c-f2e7571c684b";
+  const pendingDetail = Promise.withResolvers<Response>();
+  const respond = defaultFetchImpl({ ...TRIAL_DETAIL, can_analyze: true, agent_phase_folder: true });
+  const { urls, impl } = recordingFetch(/** Hold only the new trial's detail. */ async (input) =>
+    String(input).endsWith(`/trials/${nextTrial}`) ? pendingDetail.promise : respond(input));
+  const { client, fetchJob } = await renderActiveWorkbench({
+    identity: ADMIN,
+    transcript: { canAnalyze: true, agentPhaseFolder: true },
+    gcTime: Infinity,
+    fetchImpl: impl,
+  });
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  expect(await screen.findByRole("heading", { name: "agent phase folder" })).toBeVisible();
+
+  fetchJob.mockResolvedValue({ ...JOB, trialIds: [nextTrial] });
+  await act(async () => { await client.refetchQueries({ queryKey: queryKeys.job(JOB_ID, ADMIN.userId) }); });
+  await waitFor(() => expect(urls).toContain(`/api/ge/trials/${nextTrial}/artifacts`));
+  expect(await screen.findByRole("button", { name: /show 2 outputs/i })).toBeVisible();
+  expect(client.getQueryData(trialDetailQuery(TRIAL_ID, ADMIN.userId).queryKey)).toMatchObject({ redacted: false });
+  expect(runFolderReads(urls, nextTrial)).toEqual([]);
+  expect(screen.queryAllByRole("heading", { name: /folder$/ })).toHaveLength(0);
+
+  pendingDetail.resolve(Response.json({ ...TRIAL_DETAIL, trial_id: nextTrial }));
+  expect(await screen.findByRole("heading", { name: "run folder" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "agent phase folder" })).not.toBeInTheDocument();
+});
+
+it("removes the folder after the same trial's cached detail is denied on refresh", /** Keep cached data in the test client to exercise query status as well as data. */ async () => {
+  const user = userEvent.setup();
+  let denied = false;
+  const respond = defaultFetchImpl({ ...TRIAL_DETAIL, can_analyze: true, agent_phase_folder: true });
+  const { urls, impl } = recordingFetch(/** Change the response only for the existing detail endpoint. */ async (input) =>
+    denied && String(input).endsWith(`/trials/${TRIAL_ID}`)
+      ? Response.json({ detail: `no trial ${TRIAL_ID}` }, { status: 404 })
+      : respond(input));
+  const { client } = await renderActiveWorkbench({
+    identity: ADMIN, transcript: { canAnalyze: true, agentPhaseFolder: true }, fetchImpl: impl,
+  });
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  expect(await screen.findByRole("heading", { name: "agent phase folder" })).toBeVisible();
+  expect(runFolderReads(urls)).toHaveLength(1);
+
+  denied = true;
+  const { queryKey } = trialDetailQuery(TRIAL_ID, ADMIN.userId);
+  await act(async () => { await client.refetchQueries({ queryKey }); });
+  expect(client.getQueryState(queryKey)).toMatchObject({ status: "error", data: { redacted: false } });
+  await waitFor(() => expect(screen.queryAllByRole("heading", { name: /folder$/ })).toHaveLength(0));
+  expect(screen.getByRole("button", { name: /show 2 outputs/i })).toBeVisible();
+  expect(runFolderReads(urls)).toHaveLength(1);
+});
+
+it("does not reuse a different viewer's detail for the same retained trial", /** Switch viewers while the first one's authorization is still cached. */ async () => {
+  const user = userEvent.setup();
+  const pendingDetail = Promise.withResolvers<Response>();
+  const otherAdmin = { ...ADMIN, userId: "other-admin" };
+  let switched = false;
+  const respond = defaultFetchImpl();
+  const { urls, impl } = recordingFetch(/** Hold the detail response for the second viewer. */ async (input) =>
+    switched && String(input).endsWith(`/trials/${TRIAL_ID}`) ? pendingDetail.promise : respond(input));
+  const { client, changeViewer } = await renderActiveWorkbench({ identity: ADMIN, gcTime: Infinity, fetchImpl: impl });
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  expect(await screen.findByRole("heading", { name: "run folder" })).toBeVisible();
+  expect(runFolderReads(urls)).toHaveLength(1);
+
+  switched = true;
+  changeViewer(otherAdmin);
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  expect(await screen.findByRole("button", { name: /show 2 outputs/i })).toBeVisible();
+  expect(client.getQueryData(trialDetailQuery(TRIAL_ID, ADMIN.userId).queryKey)).toMatchObject({ redacted: false });
+  const { queryKey } = trialDetailQuery(TRIAL_ID, otherAdmin.userId);
+  expect(client.getQueryState(queryKey)?.status).toBe("pending");
+  expect(runFolderReads(urls)).toHaveLength(1);
+
+  pendingDetail.resolve(Response.json({ detail: `no trial ${TRIAL_ID}` }, { status: 404 }));
+  await waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe("error"));
+  expect(screen.queryAllByRole("heading", { name: /folder$/ })).toHaveLength(0);
+  expect(runFolderReads(urls)).toHaveLength(1);
 });

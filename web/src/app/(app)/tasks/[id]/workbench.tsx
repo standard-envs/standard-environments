@@ -186,7 +186,7 @@ export function Workbench({
     }),
     [run.job?.environment, run.job?.lastError],
   );
-  const { resources, actions, isLoading, error, transcriptRead } = useWorkspace(
+  const { resources, actions, isLoading, error, transcriptRead, recordedTrial } = useWorkspace(
     taskId,
     activeTrial,
     intents,
@@ -199,6 +199,7 @@ export function Workbench({
     "preview",
     transcriptContext,
   );
+  const canReadRunFolder = recordedTrial?.redacted === false && recordedTrial.trial_id === retainedTrial;
   /* A finished run buried the setup panel forever ("won't allow me to
      pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);
@@ -605,8 +606,9 @@ export function Workbench({
                     <WorkbenchOutputsTab
                       trialId={retainedTrial}
                       devUserId={identity.userId}
-                      canReadRunFolder={controlsRun}
-                      agentPhaseFolder={shouldOfferAgentPhaseFolder(true, resources.transcript)}
+                      canReadRunFolder={canReadRunFolder}
+                      agentPhaseFolder={resources.transcript?.trialId === retainedTrial &&
+                        shouldOfferAgentPhaseFolder(true, resources.transcript)}
                     />
                   ),
                 }] : []),
@@ -812,8 +814,7 @@ function WorkbenchJudgePanel({ toolbar, onEscape, children }: {
   );
 }
 
-/** The Outputs tab's own lazy reads: the `/trials/{id}/artifacts` listing the trial
- *  page's `TrialOutputs` reads, plus, for the run's submitter and admins, its folder. */
+/** List retained outputs and offer the folder when the selected trial authorizes it. */
 export function WorkbenchOutputsTab({
   trialId,
   devUserId,
@@ -822,8 +823,7 @@ export function WorkbenchOutputsTab({
 }: {
   trialId: string;
   devUserId: string;
-  /** The run's submitter or an admin: the API's own rule for the run folder, so
-   *  another viewer's mount never fires the read that answers 404. */
+  /** The current detail explicitly authorizes the viewer's folder access. */
   canReadRunFolder: boolean;
   agentPhaseFolder?: boolean;
 }) {
@@ -874,8 +874,6 @@ export function WorkbenchOutputsTab({
           This run left no retained outputs.
         </p>
       )}
-      {/* 451: the whole run folder, whatever the agent was asked to retain, to
-          the submitter and admins only, as the four folder routes are. */}
       {canReadRunFolder ? (
         <>
           <RunFolder trialId={trialId} devUserId={devUserId} defaultShown />
