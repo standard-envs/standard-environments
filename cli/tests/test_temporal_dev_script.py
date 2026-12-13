@@ -4,7 +4,17 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parents[2]
+
+
+def _test_child_env() -> dict[str, str]:
+    """Copy the parent environment without shell startup hooks."""
+    env = os.environ.copy()
+    env.pop("BASH_ENV", None)
+    env.pop("ENV", None)
+    return env
 
 
 def test_temporal_dev_refuses_unsupported_operating_system(tmp_path: Path) -> None:
@@ -24,7 +34,7 @@ def test_temporal_dev_refuses_unsupported_operating_system(tmp_path: Path) -> No
     result = subprocess.run(
         ["bash", str(ROOT / "scripts/temporal-dev.sh")],
         cwd=tmp_path,
-        env={**os.environ, "PATH": f"{fake_bin}:/usr/bin:/bin"},
+        env={**_test_child_env(), "PATH": f"{fake_bin}:/usr/bin:/bin"},
         check=False,
         capture_output=True,
         text=True,
@@ -57,19 +67,35 @@ def _linux_run(
         (fake_bin / name).chmod(0o755)
     calls = tmp_path / "calls"
     calls.mkdir()
+    env = {
+        **_test_child_env(),
+        "PATH": f"{fake_bin}:/usr/bin:/bin",
+        "HOME": str(home),
+        "CALLS": str(calls),
+    }
     return subprocess.run(
         ["bash", str(ROOT / "scripts/temporal-dev.sh"), "--version"],
         cwd=tmp_path,
-        env={
-            **os.environ,
-            "PATH": f"{fake_bin}:/usr/bin:/bin",
-            "HOME": str(home),
-            "CALLS": str(calls),
-        },
+        env=env,
         check=False,
         capture_output=True,
         text=True,
     )
+
+
+def test_linux_run_ignores_inherited_bash_startup_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child Bash process must ignore its parent's startup file."""
+    bash_env = tmp_path / "bash_env"
+    bash_env.write_text("exit 1\n")
+    monkeypatch.setenv("BASH_ENV", str(bash_env))
+    home = tmp_path / "home"
+    home.mkdir()
+
+    result = _linux_run(tmp_path, home)
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_the_download_is_staged_outside_the_checkout_and_removed(
