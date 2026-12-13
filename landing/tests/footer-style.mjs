@@ -565,8 +565,8 @@ function valueEnd(text, at) {
   return at + /^[^\s"'=<>`]*/.exec(text.slice(at))[0].length;
 }
 
-/** Matches a value that is exactly the Create account link's destination: bare, quoted, or a braced template whose only other part is the app origin. */
-const CREATE_ACCOUNT = /^(?:\/auth\/start\?screen=sign-up|"\/auth\/start\?screen=sign-up"|'\/auth\/start\?screen=sign-up'|\{\s*`(?:\$\{[^}`]*\})?\/auth\/start\?screen=sign-up`\s*\}|\{\s*(?:"\/auth\/start\?screen=sign-up"|'\/auth\/start\?screen=sign-up')\s*\})$/;
+/** Matches a value that is exactly the Create account link's destination: bare, quoted, a braced string, the `SIGN_UP_URL` constant, or a braced template whose only other part is the app origin. */
+const CREATE_ACCOUNT = /^(?:\/auth\/start\?screen=sign-up|"\/auth\/start\?screen=sign-up"|'\/auth\/start\?screen=sign-up'|\{\s*SIGN_UP_URL\s*\}|\{\s*`(?:\$\{[^}`]*\})?\/auth\/start\?screen=sign-up`\s*\}|\{\s*(?:"\/auth\/start\?screen=sign-up"|'\/auth\/start\?screen=sign-up')\s*\})$/;
 
 /** Tells whether an anchor's attributes give `href` as exactly the Create account destination, so a `data-href` or text inside another value does not count. */
 function isCallToAction(attributes) {
@@ -599,7 +599,7 @@ function withoutComments(markup) {
   return text;
 }
 
-/** Reads a Header.astro nav's markup, attributes included, from `<nav` to `</nav>`, without comments and without its one call to action: the link to the app's Create account screen, the only nav link that may look like a button. */
+/** Reads a Header.astro nav's markup, attributes included, from `<nav` to `</nav>`, without comments and without its one call to action: the link to the app's Create account screen (`SIGN_UP_URL`), the only nav link that may look like a button. */
 export function headerNavMarkup(source) {
   const start = source.indexOf("<nav");
   const end = source.indexOf("</nav>");

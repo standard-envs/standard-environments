@@ -22,9 +22,10 @@ test("only the Create account header link has button styling", /** Keeps public 
   const links = [...navigation.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)];
   const buttons = links.filter(/** Whether a link's class attribute lists button. */ ([, attributes]) => attributeValue(attributes, "class")?.split(/\s+/).includes("button") ?? false);
   // Review note: the header nav links (Header.astro) stay plain text links except Create account, the one button, which this
-  // test pins by its destination, the app's sign-up screen.
+  // test pins by the constant it names, SIGN_UP_URL (the app's sign-up screen, landing/src/lib/brand.ts); the built page's
+  // absolute URLs are checked in landing-build.test.mjs.
   assert.equal(buttons.length, 1, "main navigation should have one button-styled link");
-  assert.match(buttons[0][0], /href=\{`\$\{APP_ORIGIN\}\/auth\/start\?screen=sign-up`\}/, "the button-styled link should open the app's Create account screen");
+  assert.match(buttons[0][0], /href=\{SIGN_UP_URL\}/, "the button-styled link should open the app's Create account screen");
   assert.match(buttons[0][2], /Create account/, "the button-styled link should be labeled Create account");
   assert.ok(
     links.some(/** Finds the plain Sign in link. */ ([, attributes, label]) => attributeValue(attributes, "class") === "signIn" && label.trim() === "Sign in"),

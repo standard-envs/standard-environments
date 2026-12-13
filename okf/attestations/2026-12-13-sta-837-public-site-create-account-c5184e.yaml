@@ -26,3 +26,10 @@
   status: pass
   method: "Reread that sentence against landing/src/components/Header.astro (class=\"signIn\" on the Sign in link), landing/src/styles/landing.css (.signIn carries padding-left and border-left) and landing/tests/footer-style.mjs (dividerless takes those two declarations out). The rest of the runbook was not reread."
   details: "The footer-style header paragraph's last sentence now names the Sign in link's .signIn divider (it read Developer sign in, the label the header no longer shows)."
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/sta-837-public-site-create-account"
+  at: "2026-12-13T20:16:49.414480Z"
+  kind: reread
+  status: pass
+  method: "Reread the sentence against landing/src/lib/brand.ts (SIGN_IN_URL, SIGN_UP_URL built from APP_ORIGIN), landing/src/components/Header.astro (href={SIGN_UP_URL}), landing/tests/footer-style.mjs (CREATE_ACCOUNT accepts the braced SIGN_UP_URL) and landing/tests/footer-style.test.mjs (the case that feeds {SIGN_UP_URL}). The rest of the runbook was not reread."
+  details: "The header paragraph's call-to-action sentence now names SIGN_UP_URL in landing/src/lib/brand.ts, which Header.astro writes as {SIGN_UP_URL}: the destination forms the scanner accepts gain the braced constant beside the quoted, braced-string and app-origin-template ones."

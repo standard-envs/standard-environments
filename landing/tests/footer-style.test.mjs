@@ -480,6 +480,8 @@ test("the call to action's destination is read in single quotes or braces", () =
   assert.deepEqual(headerNavLinks(`<nav><a href={"/auth/start?screen=sign-up"}>Create account</a><a class="button" href="/join/">Join</a></nav>`).map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
   // The header builds the address from the app origin, so the braced template that names it is the call to action too.
   assert.deepEqual(headerNavLinks('<nav><a href={`${APP_ORIGIN}/auth/start?screen=sign-up`}>Create account</a><a class="button" href="/join/">Join</a></nav>').map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
+  // Header.astro names the shared constant, so the braced identifier is the call to action as well.
+  assert.deepEqual(headerNavLinks('<nav><a href={SIGN_UP_URL}>Create account</a><a class="button" href="/join/">Join</a></nav>').map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
   assert.throws(/** Reads a nav whose braced template adds a second expression. */ () => headerNavMarkup('<nav><a href={`${APP_ORIGIN}${PATH}`}>Create account</a><a class="button" href="/join/">Join</a></nav>'), /exactly one link to/);
 });
 

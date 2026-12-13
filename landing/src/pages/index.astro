@@ -1,5 +1,5 @@
 ---
-import { APP_ORIGIN, SITE_NAME } from "../lib/brand";
+import { SIGN_IN_URL, SIGN_UP_URL, SITE_NAME } from "../lib/brand";
 /** The public landing page at the site origin. */
 import BespokeDiagram from "../components/BespokeDiagram.astro";
 import FeatureFrames from "../components/FeatureFrames.astro";
@@ -38,8 +38,8 @@ const devAsOf = import.meta.env.DEV ? "As of Nov 28, 2026" : "";
         <h1 id="hero-title">Evaluate and refine agentic workflows for any business outcome.</h1>
         <p>Build realistic business environments for your workflow, or fork open tasks into a custom benchmark in minutes. Test the model and harness configurations you deploy side by side, <b>with the subscriptions or API keys you already have</b>. Separate real gains from run-to-run noise, see what each point costs, and ship winning skill changes as a pull request.</p>
         <div class="ctas">
-          <a class="button" href={`${APP_ORIGIN}/auth/start?screen=sign-up`}>Create account</a>
-          <a href={`${APP_ORIGIN}/auth/sign-in`}>Sign in</a>
+          <a class="button" href={SIGN_UP_URL}>Create account</a>
+          <a href={SIGN_IN_URL}>Sign in</a>
         </div>
       </div>
       <HeroDiagram />
