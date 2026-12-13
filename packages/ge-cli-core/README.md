@@ -31,5 +31,4 @@ checked on a laptop and on the server is checked by one definition.
 
 `ge-core` and `ge-cli` depend on this package, and the platform imports these modules from
 here. Its runtime dependencies are `packaging`, `pathspec`, `pydantic` and `regex`.
-`packages/ge-cli-core/tests/test_boundary.py` fails if a module here imports anything else
-outside the standard library. Background is in `okf/adrs/adr-0030-cli-pypi-packaging.md`.
+A boundary test checks that modules import only these dependencies and the standard library.

@@ -1,26 +1,5 @@
-"""The validity gate, run from a contributor's laptop (SPEC 3.4, 8.4b).
-
-The same gate ticket 010 runs server-side, against a directory instead of a
-stored bundle. Everything that *decides* anything is imported from `ge-cli-core` --
-`main_score`, `classify_exception`, `gate_passed`, `gate_outcome` -- so the two
-cannot drift: a task that passes here passes there, and a void is a void in both
-places. What lives here is only the part the server does not have, which is
-running `harbor` against a working tree and reading the files it leaves behind.
-
-**A ladder, not a pair** (010). nop runs first and free; oracle is queued behind
-it only when nop came back clean and zero. A task where doing nothing already
-scores is measuring something other than the work, and grading the reference
-solution against it answers no question -- it just spends money confirming a task
-we have already ruled out. Locally that money is a judge call, and locally the
-person paying is the contributor.
-
-**Void is not zero.** A rung that threw, or produced no trustworthy complete
-reward, records an exception and leaves its reward NULL. Writing 0.0 would make
-"the task is broken" indistinguishable from "a do-nothing agent legitimately
-scored nothing", which is the confusion SPEC 8.4b and R9 exist to end -- and
-which the previous rendering here produced, reporting a void as
-`run failed: ...` under a red FAIL mark that reads as a score of zero.
-"""
+"""Run the shared validity gate against a local Harbor task.
+A void means no trustworthy reward was produced."""
 
 from __future__ import annotations
 
@@ -45,10 +24,7 @@ from ge_cli_core.harbor.reward_errors import reward_error_category
 from ge_cli_core.harbor.safe_read import read_confined_text, resolve_chosen_root
 from ge_cli_core.harbor.scoring import NoMainScore, main_score
 
-#: What each outcome *means*, in the words SPEC 8.4b uses. The point of the
-#: four is that each names the defect rather than showing a red mark: "FAIL"
-#: beside a number tells an author nothing about which of three unrelated
-#: things went wrong.
+#: Each outcome names the defect rather than showing an ambiguous FAIL mark.
 OUTCOME_MEANING: dict[GateOutcome, str] = {
     GateOutcome.NOP_POSITIVE: (
         "criteria pass without any work -- the task is not measuring anything"
@@ -135,7 +111,7 @@ class LocalGate:
 
     @property
     def gate_error(self) -> GateError | None:
-        """The first rung that ran and could not answer, in SPEC 3.4's order."""
+        """The first rung that ran and could not answer, in gate order."""
         for rung in (self.nop, self.oracle):
             if rung.ran and not rung.answered:
                 return rung.error or GateError.HARNESS_ERROR
@@ -189,15 +165,7 @@ class LocalGate:
 
     @property
     def meaning(self) -> str:
-        """What the outcome means, in the words SPEC 8.4b uses.
-
-        `CHECKS_FAILED` is the one that needs a caveat rather than a sentence.
-        Reaching it because a check *failed* and reaching it because the
-        operator *skipped* one are different situations with the same code, and
-        the read model has no sixth value for the second -- deliberately, since
-        the database has no way to store "not asked" either. So the code stays
-        009's and the sentence says which it was.
-        """
+        """Describe the outcome, distinguishing skipped from failed checks."""
         failed_checks: list[str] = []
         if not self.canary_present:
             failed_checks.append("instruction canary is missing")
@@ -408,14 +376,7 @@ def run_rung(
 def _trial_exception(
     trial_dir: Path, *, root: Path | None = None
 ) -> TrialException | None:
-    """The exception type Harbor recorded on the trial, if it recorded one.
-
-    Harbor writes one `result.json` per trial directory with an
-    `exception_info` object; the same field `services/api` reads back off the
-    ingested row. Reading it is what lets a local gate say *which* failure
-    voided the rung -- image, timeout, judge, verifier -- instead of reporting
-    every one of them as a missing reward file.
-    """
+    """Read the recorded trial exception, if any, from Harbor output."""
     path = trial_dir / "result.json"
     read_root = (
         root if root is not None and trial_dir.is_relative_to(root) else trial_dir

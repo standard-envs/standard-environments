@@ -1,15 +1,4 @@
-"""The ge profile (SPEC 3.2) -- additive extensions over a stock Harbor task.
-
-The governing constraint is that a ge task must remain runnable by plain
-`harbor run`. So the profile is never a different format: it is an `[ge]` table
-that vanilla Harbor ignores, plus optional sidecar files it never reads. This
-module writes and validates that table, and reading a task also checks any
-human review metadata through the shared ge-cli-core resolver.
-
-Reading uses the stdlib ``tomllib``. Writing appends text rather than
-round-tripping through a TOML writer, because a round-trip would reformat the
-contributor's hand-written task.toml and bury the one line that changed.
-"""
+"""Add the ge profile to tasks while keeping them runnable by Harbor."""
 
 from __future__ import annotations
 
@@ -66,28 +55,11 @@ def profile_block(
     separate_verifier: bool = True,
     no_network: bool = False,
 ) -> str:
-    """Render the ge profile additions for appending to a task.toml.
-
-    Two things are deliberately *not* set here, both learned by running a real
-    task rather than reading the schema:
-
-    - **`docker_image`.** For a separate verifier, harbor builds the verifier
-      container from ``tests/`` as the build context (SPEC 5.3's topology
-      diagram says exactly this). Setting ``docker_image`` instead makes harbor
-      skip uploading ``tests/``, and grading dies with
-      ``/tests/test.sh: No such file or directory``. The platform image is
-      selected by ``tests/Dockerfile`` doing ``FROM ge-verifier:...``.
-    - **`network_mode = "no-network"`** unless asked for. Harbor probes the
-      Docker *daemon's* kernel for the nftables support the policy needs, and
-      rejects the task up front when it is missing -- which is the case on
-      Docker Desktop for macOS. Defaulting it on would make every scaffolded
-      task unrunnable on a Mac. The zero-network-install property comes from
-      the pre-baked image regardless; this flag only *enforces* it, and is
-      worth turning on in Linux CI.
-    """
+    """Render ge profile additions, using the task tests directory for the verifier.
+    Network isolation is optional because Docker Desktop lacks kernel support."""
     lines = [
         "",
-        "# --- ge profile (SPEC 3.2) ---------------------------------------",
+        "# --- ge profile ---------------------------------------",
         "# Vanilla Harbor ignores this table, so the task stays runnable by",
         "# stock `harbor run`.",
         "[ge]",
@@ -97,7 +69,7 @@ def profile_block(
     ]
     if separate_verifier:
         lines += [
-            "# Grade in a separate container off copied artifacts (SPEC D9).",
+            "# Grade in a separate container off copied artifacts.",
             "# Declaring [verifier.environment] at all is what selects separate",
             "# mode -- harbor infers it. Setting environment_mode here too would",
             "# re-declare the [verifier] table harbor's own template emits,",
@@ -118,7 +90,7 @@ def profile_block(
         lines += [
             "",
             "# A separate verifier sees only copied artifacts, never live container",
-            "# state (SPEC 5.2a). List every file the criteria grade, or they will",
+            "# state. List every file the criteria grade, or they will",
             "# all score 0.0 against an empty workspace. Harbor's own template",
             "# already emits an empty `artifacts = []` at the TOP of this file --",
             "# fill *that* in:",
@@ -175,7 +147,7 @@ def write_verifier_dockerfile(
         "# Harbor builds the verifier container from tests/ as the build context.\n"
         "# Basing it on the platform verifier image means ge-rewardkit, ge-criteria,\n"
         "# and every grading dependency are already present, so verification runs\n"
-        "# with zero network installs (SPEC D13 / 5.2a).\n"
+        "# with zero network installs.\n"
         "#\n"
         "# Pin the tag. A task graded by :latest is a task whose grade cannot be\n"
         "# reproduced once the image moves.\n"
@@ -261,7 +233,7 @@ def _check_steps(task_dir: Path, names: list[str]) -> list[Finding]:
 
 
 def check_structure(task_dir: Path) -> list[Finding]:
-    """Check that the task has the files Harbor's format requires (SPEC 3.1)."""
+    """Check that the task has the files Harbor requires."""
     findings = []
     config = read_task_toml(task_dir)
     for name in REQUIRED_FILES:
@@ -301,7 +273,7 @@ def check_structure(task_dir: Path) -> list[Finding]:
 
 
 def check_canary(task_dir: Path) -> Finding:
-    """Check the instruction carries a canary string and a GUID (SPEC 3.4.3)."""
+    """Check the instruction carries a canary string and a GUID."""
     if not has_required_instruction(task_dir):
         return Finding("canary GUID", False, "instruction.md missing")
 
@@ -324,11 +296,8 @@ def check_profile(task_dir: Path) -> list[Finding]:
 
     findings = [Finding("task.toml schema", True, "parses as TOML")]
 
-    # SPEC 3.1 names this `version = "1.0"`, but harbor 0.21 emits
-    # `schema_version` (currently "1.4"). Both are accepted and neither is
-    # pinned to a literal: hard-coding the number would fail the gate on every
-    # harbor bump, and the format drift SPEC 3.1 warns about is caught by
-    # running the example suite against a new harbor, not by this check.
+    # Both version keys are accepted without pinning a literal; the example
+    # suite catches format drift when Harbor changes.
     version = config.get("schema_version") or config.get("version")
     findings.append(
         Finding(
@@ -497,12 +466,7 @@ def _check_step_artifacts(config: dict, steps: list[dict]) -> Finding:
 
 def _check_artifacts(config: dict) -> Finding:
     """Check a separate verifier has artifacts to grade.
-
-    This is the single most likely way to ship a broken task: a separate
-    verifier sees only copied artifacts (SPEC 5.2a/D9), so a task that declares
-    none grades an empty workspace and every criterion scores 0.0 -- which
-    looks exactly like a hard task rather than a misconfigured one.
-    """
+    Without copied artifacts it grades an empty workspace."""
     steps = _declared_steps(config)
     if steps:
         return _check_step_artifacts(config, steps)

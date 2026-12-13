@@ -423,7 +423,7 @@ def _read_checked(
         if not os.path.samestat(os.fstat(handle.fileno()), checked):
             raise ValueError(changed)
         content = handle.read(checked.st_size + 1)
-    # Review (2026-12-06), shown invalid: exact on purpose (STA-502). A fresh fstat
+    # Review (2026-12-06), shown invalid: exact on purpose. A fresh fstat
     # would let a file that shrank after its check pass, and a file whose st_size is
     # not its length (procfs-like) is not source, so it is refused like a resized one.
     if len(content) != checked.st_size:

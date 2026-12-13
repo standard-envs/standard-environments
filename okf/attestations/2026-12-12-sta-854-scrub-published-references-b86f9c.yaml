@@ -1,0 +1,98 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T00:24:23.369417Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for model_shapes, GROK_EFFORT_VALUES, MODEL_JUDGE_EFFORT_ENV, reasoning effort and grok-build; inspected matching routing passages and the source diff, not the rest of each note."
+  details: "The referenced source changes only comments."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T00:24:23.369417Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for model_shapes, GROK_EFFORT_VALUES, MODEL_JUDGE_EFFORT_ENV, reasoning effort and grok-build; inspected matching routing passages and the source diff, not the rest of each note."
+  details: "The referenced source changes only comments."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T00:24:23.369417Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for model_shapes, GROK_EFFORT_VALUES, MODEL_JUDGE_EFFORT_ENV, reasoning effort and grok-build; inspected matching routing passages and the source diff, not the rest of each note."
+  details: "The referenced source changes only comments."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T00:24:25.644214Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for fork, scaffold, task.toml and supervisor; inspected the corresponding passages and source diff, not the rest of each note."
+  details: "Citations are removed from published source and generated comments."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T00:24:25.644214Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for fork, scaffold, task.toml and supervisor; inspected the corresponding passages and source diff, not the rest of each note."
+  details: "Citations are removed from published source and generated comments."
+- note: "okf/schemas/task-toml.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T00:24:25.644214Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for fork, scaffold, task.toml and supervisor; inspected the corresponding passages and source diff, not the rest of each note."
+  details: "Citations are removed from published source and generated comments."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T00:24:25.644214Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for fork, scaffold, task.toml and supervisor; inspected the corresponding passages and source diff, not the rest of each note."
+  details: "Citations are removed from published source and generated comments."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T00:24:27.897548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for task_layout, MAX_BUNDLE_BYTES and bundle limits; inspected the image-policy passage and source diff, not the rest of the note."
+  details: "The task layout code and image policy are unchanged."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-854"
+  at: "2026-12-13T01:28:14.906698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GateError, GateOutcome, GateRung, validity gate, gate_error, gate_outcome, nop_positive and oracle_below_one; inspected matching passages, not the remaining note bodies."
+  details: "OpenAPI changes only three enum descriptions; values and routes are unchanged."

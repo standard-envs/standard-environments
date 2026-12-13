@@ -1,7 +1,7 @@
 """A task's publishable files, chosen as pinned Harbor's `Packager.collect_files` does
 without importing Harbor; `tests/test_publishable_files.py` holds the two in parity."""
 
-# Review (local, STA-802) shown invalid: Harbor moves only with `uv.lock`, and every
+# Review shown invalid: Harbor moves only with `uv.lock`, and every
 # `uv.lock` change runs the parity test through the hook's `HARBOR_READERS`; calling
 # Harbor's `Packager` where importable would give a checkout and a wheel two selectors.
 

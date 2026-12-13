@@ -1,35 +1,4 @@
-"""Shape-based credential scrubbing for captured artifacts (SPEC 8.4j).
-
-**The failure this exists to prevent is documented, not hypothetical.** Harbor's
-own scrubber string-replaces sensitive values everywhere they appear, so a
-credential whose value is `"1"` rewrites every digit `1` in every trial log,
-trajectory, and verifier output the run produced. The artifacts still parse.
-They are simply wrong, in a way nobody notices until someone reads a reward
-value that used to be `0.15` and is now `0.<redacted>5`.
-
-There are two halves to the fix and both are necessary:
-
-1. **Refuse the credential.** A value under `MIN_CREDENTIAL_LENGTH` characters,
-   or one with too few distinct characters to be a token, is rejected at
-   *registration* -- the only point at which refusing costs the user a retype
-   rather than costing us a corpus. `register_secret` raises; the API turns
-   that into a 422 that names the scrubber.
-2. **Key on shape, not on substring.** Known provider prefixes and JWT
-   structure are matched as *patterns*, so a token appearing in an artifact is
-   masked whether or not anyone registered it -- an agent that prints its own
-   environment leaks a credential the vault has never seen. Registered secrets
-   are additionally masked by exact value, which is safe precisely because
-   step 1 guarantees they have credential shape.
-
-The mask is a marker rather than a blank so a reader can tell the difference
-between "this field was empty" and "this field held a credential", and so the
-kind survives for debugging: `[redacted:anthropic-api-key]` is diagnosable,
-`****` is not.
-
-Nothing here logs, echoes, or returns a secret. `fingerprint` and `hint` are
-the only functions that take one and produce something safe to store, and both
-are one-way.
-"""
+"""Scrub credential-shaped values from artifacts without corrupting their content."""
 
 from __future__ import annotations
 
@@ -63,10 +32,7 @@ __all__ = [
     "credential_shape_in",
 ]
 
-#: The floor SPEC 8.4j asks for ("must refuse to register a credential value
-#: under ~8 characters"). Stated as a constant because the API's 422 message
-#: quotes it and a second copy of the number would drift out of the message
-#: before it drifted out of the check.
+#: The minimum length is shared with the API refusal message.
 MIN_CREDENTIAL_LENGTH = 8
 
 #: A second floor, on variety rather than length. `11111111` clears the length
@@ -165,25 +131,20 @@ def without_stray_whitespace(secret: str) -> str:
 
 
 def require_credential_shape(value: str) -> None:
-    """Raise `CredentialTooShort` unless *value* is safe to scrub.
-
-    Called at registration. This is the enforcement point SPEC 8.4j names, and
-    it lives here rather than in the API layer so the CLI import path cannot
-    take a different view of the same question.
-    """
+    """Reject credentials too short or repetitive for safe artifact scrubbing."""
     if len(value) < MIN_CREDENTIAL_LENGTH:
         raise CredentialTooShort(
             f"a credential shorter than {MIN_CREDENTIAL_LENGTH} characters is "
             "refused: the artifact scrubber would replace every occurrence of "
             "it in trial logs, trajectories, and verifier output, corrupting "
-            "them (SPEC 8.4j)"
+            "them"
         )
     if len(set(value)) < MIN_DISTINCT_CHARACTERS:
         raise CredentialTooShort(
             f"a credential with fewer than {MIN_DISTINCT_CHARACTERS} distinct "
             "characters is refused for the same reason a short one is: the "
             "artifact scrubber cannot mask it without corrupting output "
-            "that legitimately contains it (SPEC 8.4j)"
+            "that legitimately contains it"
         )
 
 

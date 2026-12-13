@@ -1,18 +1,4 @@
-"""What "the main score" of a trial means. One definition, for every caller.
-
-The validity gate asks a task two questions -- does nop score 0.0, does oracle
-score 1.0 -- and both are questions about a single number extracted from a
-reward *map*. The CLI asks them from a contributor's laptop against a
-`reward.json` on disk; the worker asks them server-side against `trial_rewards`
-rows. If those two extract the number differently, a task passes the gate
-locally and fails it on the server, and there is no way to tell which answer is
-the real one.
-
-So it lives here rather than in either caller. `ge-cli` declares no dependency
-on the services and `services/worker` declares none on `ge-cli`, which makes
-`ge-cli-core` the only place both can reach -- and the right one anyway, since this
-is an interpretation of Harbor's data model rather than of ours.
-"""
+"""Interpret a Harbor reward map consistently for local and server-side gates."""
 
 from __future__ import annotations
 
