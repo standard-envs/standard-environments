@@ -527,13 +527,15 @@ async def stream_trial(
                         ):
                             yield closing_event
                         return
-                    if await request.is_disconnected():
+                    if await request.is_disconnected() or wakes.shutting_down():
                         return
                     if not wakes.listening():
                         # The listener dropped: this pass authorized once, now close.
                         return
                     if not advanced:
                         await wakes.until_woken()
+                        if wakes.shutting_down():
+                            return
         finally:
             await relay.close()
 
@@ -648,12 +650,14 @@ async def stream_trial(
                         ):
                             yield closing_event
                         return
-                    if await request.is_disconnected():
+                    if await request.is_disconnected() or wakes.shutting_down():
                         return
                     if not wakes.listening():
                         # The listener dropped: this pass authorized once, now close.
                         return
                     await wakes.until_woken(next_change)
+                    if wakes.shutting_down():
+                        return
                     if next_change.done():
                         try:
                             next_change.result()
@@ -665,6 +669,9 @@ async def stream_trial(
 
     async def events():
         """The relay's events, or the live directory's, then the close."""
+        shutdown = getattr(request.app.state, "stream_shutdown", None)
+        if shutdown is not None and shutdown.is_set():
+            return
         if resolved.relay is not None:
             async for event in relay_events(resolved.relay):
                 yield event

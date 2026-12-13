@@ -578,11 +578,18 @@ async def stream(
         revalidate = True
         # polling-allowed: lease-expiry stream.frames keepalive frame, reads nothing
         # polling-allowed: event-batch stream.frames hold after a batch or a hint
+        shutdown: asyncio.Event | None = getattr(
+            request.app.state, "stream_shutdown", None
+        )
+        if shutdown is not None and shutdown.is_set():
+            return
         with (
             task_qa_wakes.subscribe(session_id) as events,
             command_wakes.subscribe(session_id, auth_only=True) as hints,
         ):
-            while not await request.is_disconnected():
+            while not await request.is_disconnected() and not (
+                shutdown is not None and shutdown.is_set()
+            ):
                 hinted = hints.is_set()
                 revalidate = revalidate or hinted
                 # Cleared before the read, so a notice that lands mid-read survives.
@@ -636,13 +643,24 @@ async def stream(
                     continue
                 yield ": heartbeat\n\n"
                 while not (events.is_set() or hints.is_set()):
-                    if await request.is_disconnected():
+                    if await request.is_disconnected() or (
+                        shutdown is not None and shutdown.is_set()
+                    ):
                         return
-                    await wait_for_change(events, hints, HEARTBEAT_SECONDS)
+                    await wait_for_change(
+                        events, hints, HEARTBEAT_SECONDS, shutdown=shutdown
+                    )
+                    if shutdown is not None and shutdown.is_set():
+                        return
                     if not (events.is_set() or hints.is_set()):
                         yield ": heartbeat\n\n"
                 if (hold := next_batch_at - monotonic()) > 0:
-                    await asyncio.sleep(hold)
+                    if shutdown is not None:
+                        await wait_for_change(shutdown, shutdown, hold)
+                        if shutdown.is_set():
+                            return
+                    else:
+                        await asyncio.sleep(hold)
 
     return StreamingResponse(
         frames(),

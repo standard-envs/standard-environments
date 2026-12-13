@@ -62,6 +62,11 @@ async def stream_changes(
     async def frames() -> AsyncIterator[str]:
         """Deliver public wakes and heartbeats during privileged verification."""
         # polling-allowed: event-batch stream_changes.frames one hold per data frame
+        shutdown: asyncio.Event | None = getattr(
+            request.app.state, "stream_shutdown", None
+        )
+        if shutdown is not None and shutdown.is_set():
+            return
         stream_id = str(uuid4())
         with live_wakes.subscribe(
             subjects, user_id=principal.user_id, stream_id=stream_id
@@ -118,6 +123,9 @@ async def stream_changes(
             deferred_public_resync = False
             wake: asyncio.Task[bool] | None = None
             batch: asyncio.Task[None] | None = None
+            stop: asyncio.Task[bool] | None = (
+                asyncio.create_task(shutdown.wait()) if shutdown is not None else None
+            )
             initial = True
             ready = False
             limited_ready = False
@@ -125,11 +133,17 @@ async def stream_changes(
             active: set[str] = set()
             pending_resync = active_resync = False
             try:
+                if shutdown is not None and shutdown.is_set():
+                    return
                 if drain:
                     yield f"event: stream\ndata: {stream_id}\n\n"
-                while not await request.is_disconnected():
+                while not await request.is_disconnected() and not (
+                    shutdown is not None and shutdown.is_set()
+                ):
                     wake = asyncio.create_task(live.wake.wait())
                     waits: set[asyncio.Task] = {wake}
+                    if stop is not None:
+                        waits.add(stop)
                     if auth is not None:
                         waits.add(auth)
                     if account is not None:
@@ -139,6 +153,8 @@ async def stream_changes(
                     done, _ = await asyncio.wait(
                         waits, return_when=asyncio.FIRST_COMPLETED
                     )
+                    if stop is not None and stop in done:
+                        return
                     if batch is not None and batch in done:
                         batch.result()
                         batch = None
@@ -298,7 +314,7 @@ async def stream_changes(
             finally:
                 tasks = [
                     task
-                    for task in (wake, auth, account, batch, retirement)
+                    for task in (wake, auth, account, batch, retirement, stop)
                     if task is not None
                 ]
                 for task in tasks:

@@ -46,3 +46,33 @@ def test_the_app_loads_before_the_port_is_bound(
     serve.main(["--port", "18001"])
 
     assert order == ["load", ("bind", "127.0.0.1", 18001), ("run", ["sock"])]
+
+
+@pytest.mark.asyncio
+async def test_graceful_server_sets_stream_shutdown_before_super_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shutdown signals open SSE streams before uvicorn waits for tasks to finish."""
+    import asyncio
+    from types import SimpleNamespace
+
+    shutdown_event = asyncio.Event()
+    wrapped = SimpleNamespace(
+        application=SimpleNamespace(
+            state=SimpleNamespace(stream_shutdown=shutdown_event)
+        )
+    )
+    config = serve.uvicorn.Config(wrapped)
+    config.load()
+    saw_set: list[bool] = []
+
+    async def fake_super_shutdown(self, sockets=None) -> None:
+        """Record whether stream_shutdown was set before uvicorn drained."""
+        saw_set.append(shutdown_event.is_set())
+
+    monkeypatch.setattr(serve.uvicorn.Server, "shutdown", fake_super_shutdown)
+
+    server = serve._GracefulServer(config)
+    await server.shutdown()
+
+    assert saw_set == [True]

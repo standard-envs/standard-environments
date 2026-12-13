@@ -439,6 +439,7 @@ class TrialStreamWakes:
     key: UUID
     data: asyncio.Event
     hint: asyncio.Event
+    shutdown: asyncio.Event | None = None
 
     def identify(self, subjects: set[str]) -> None:
         """Scope this stream's hints to *subjects*; until then it hears every hint."""
@@ -454,11 +455,16 @@ class TrialStreamWakes:
         """Whether committed changes can still reach this stream."""
         return command_listener_available(self.request)
 
+    def shutting_down(self) -> bool:
+        """Whether the API server has started shutting down open streams."""
+        return self.shutdown is not None and self.shutdown.is_set()
+
     async def until_woken(self, *also: asyncio.Future[Any]) -> None:
-        """Return when data or a hint arrives, or when any of *also* completes."""
-        waits = [
-            asyncio.ensure_future(event.wait()) for event in (self.data, self.hint)
-        ]
+        """Return when data, a hint, or shutdown arrives, or when *also* completes."""
+        events = (self.data, self.hint) + (
+            (self.shutdown,) if self.shutdown is not None else ()
+        )
+        waits = [asyncio.ensure_future(event.wait()) for event in events]
         try:
             await asyncio.wait([*waits, *also], return_when=asyncio.FIRST_COMPLETED)
         finally:
@@ -474,11 +480,12 @@ def open_trial_stream_wakes(
     """Subscribe before the first read: *data_subjects* on the worker channels, and the
     command channel's hints under a key of this stream's own."""
     key = uuid4()
+    shutdown = getattr(request.app.state, "stream_shutdown", None)
     with (
         worker_wakes.subscription(data_subjects) as data,
         command_wakes.subscribe(key) as hint,
     ):
-        yield TrialStreamWakes(request, key, data, hint)
+        yield TrialStreamWakes(request, key, data, hint, shutdown=shutdown)
 
 
 def _local_output_present(job: JobSubmission) -> bool:

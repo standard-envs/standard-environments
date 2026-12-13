@@ -23,6 +23,111 @@ const PASSED_REDIRECTS: readonly { route: (path: readonly string[]) => boolean; 
 
 const responseHeaders = ["content-type", "content-disposition", "x-content-type-options", "content-range", "accept-ranges", "etag", "last-modified", "retry-after", "x-next-cursor", "link", "server-timing"];
 
+let sseShuttingDown = false;
+const activeSseClosers = new Set<() => void>();
+let sigtermInstalled = false;
+
+/** Close every active SSE response cleanly so Next.js drains before SIGKILL. */
+export function closeEventStreamsForShutdown(): void {
+  sseShuttingDown = true;
+  for (const close of [...activeSseClosers]) close();
+}
+
+/** Reset SSE shutdown state between unit tests. */
+export function resetEventStreamShutdownForTest(): void {
+  sseShuttingDown = false;
+  for (const close of [...activeSseClosers]) close();
+  activeSseClosers.clear();
+  syncSigtermListener();
+}
+
+/** Attach one SIGTERM listener only while at least one SSE stream is open. */
+function syncSigtermListener(): void {
+  if (typeof process === "undefined" || typeof process.on !== "function") return;
+  if (activeSseClosers.size > 0 && !sigtermInstalled) {
+    process.on("SIGTERM", closeEventStreamsForShutdown);
+    sigtermInstalled = true;
+  } else if (activeSseClosers.size === 0 && sigtermInstalled) {
+    process.off("SIGTERM", closeEventStreamsForShutdown);
+    sigtermInstalled = false;
+  }
+}
+
+/** Register an SSE stream closer for process shutdown; returns its cleanup callback. */
+function registerEventStream(close: () => void, signal: AbortSignal): () => void {
+  let active = true;
+  /** Remove this stream's shutdown callback and disconnect listener once. */
+  const unregister = () => {
+    if (!active) return;
+    active = false;
+    activeSseClosers.delete(close);
+    signal.removeEventListener("abort", unregister);
+    syncSigtermListener();
+  };
+  if (signal.aborted) return unregister;
+  activeSseClosers.add(close);
+  signal.addEventListener("abort", unregister, { once: true });
+  syncSigtermListener();
+  return unregister;
+}
+
+/** True when a forwarded response carries an HTTP 2xx Server-Sent Events body. */
+function isEventStreamResponse(response: Response): boolean {
+  return response.ok && Boolean(response.body) && Boolean(response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream"));
+}
+
+/** Close a generic SSE body cleanly on process shutdown or non-client-abort upstream errors. */
+function withEventStreamShutdown(body: ReadableStream<Uint8Array>, signal: AbortSignal): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let closed = false;
+  let unregister: () => void = () => undefined;
+  return new ReadableStream({
+    /** Register clean EOF on process shutdown, or close immediately once draining. */
+    start(controller) {
+      /** End the downstream chunked response cleanly and cancel the upstream reader. */
+      const closeOnShutdown = () => {
+        if (closed) return;
+        closed = true;
+        unregister();
+        controller.close();
+        void reader.cancel().catch(() => undefined);
+      };
+      if (sseShuttingDown) {
+        closeOnShutdown();
+        return;
+      }
+      unregister = registerEventStream(closeOnShutdown, signal);
+    },
+    /** Forward SSE bytes and end cleanly on non-client-abort upstream termination. */
+    async pull(controller) {
+      if (closed) return;
+      try {
+        const result = await reader.read();
+        if (closed) return;
+        if (result.done) {
+          closed = true;
+          unregister();
+          controller.close();
+          return;
+        }
+        controller.enqueue(result.value);
+      } catch (error) {
+        if (closed) return;
+        closed = true;
+        unregister();
+        if (signal.aborted) controller.error(error);
+        else controller.close();
+      }
+    },
+    /** Cancel the upstream reader and release the shutdown registration. */
+    async cancel(reason) {
+      closed = true;
+      unregister();
+      await reader.cancel(reason);
+    },
+  });
+}
+
 /**
  * Forwards a browser request with one server-attached identity header (403), or none for
  * the public site's comment reads; `authHeader` is the only difference between bridges.
@@ -34,7 +139,7 @@ async function forwardIdentifiedRequest(
   fetcher: typeof fetch,
   // Each bridge states its policy: whether its identity rides ambient browser credentials
   // (so needs the origin check), and its largest body, else the bundle limit plus framing.
-  { ambient, maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024, lifetimeSignal }: { ambient: boolean; maxBodyBytes?: number; lifetimeSignal?: AbortSignal },
+  { ambient, maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024, lifetimeSignal, wrapEventStream = true }: { ambient: boolean; maxBodyBytes?: number; lifetimeSignal?: AbortSignal; wrapEventStream?: boolean },
 ): Promise<Response> {
   const error = (status: number, message: string) => Response.json({ detail: message }, {
     status, headers: { "Cache-Control": "no-store" },
@@ -112,7 +217,11 @@ async function forwardIdentifiedRequest(
       if (value) outgoing.set(name, value);
     }
     outgoing.append("Server-Timing", `upstream;dur=${upstreamMs.toFixed(2)}`);
-    return new Response(upstream.body, { status: upstream.status, headers: outgoing });
+    const response = new Response(upstream.body, { status: upstream.status, headers: outgoing });
+    if (wrapEventStream && isEventStreamResponse(response) && response.body) {
+      return new Response(withEventStreamShutdown(response.body, request.signal), { status: response.status, headers: outgoing });
+    }
+    return response;
   } catch (cause) {
     if (exceeded) return error(413, "Request body is too large");
     // A client that walked away is not an outage; only log when the upstream failed us.
@@ -155,31 +264,52 @@ function liveFrameEnd(text: string): number {
 }
 
 /** Relay complete frames and announce expiry between them, never inside a split frame. */
-function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void, expiry: number, startNotice: (send: () => void) => void): ReadableStream<Uint8Array> {
+function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void, expiry: number, startNotice: (send: () => void) => void, signal: AbortSignal): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let pending = "";
   let announce = false;
+  let closed = false;
+  let unregister: () => void = () => undefined;
+  /** Release both the expiry timers and the process-shutdown registration. */
+  const cleanup = () => { unregister(); clear(); };
   return new ReadableStream({
-    /** Schedule the notice even when the upstream is idle. */
+    /** Schedule the notice even when the upstream is idle and drain cleanly on shutdown. */
     start(controller) {
+      /** End the downstream chunked response cleanly and cancel the upstream reader. */
+      const closeOnShutdown = () => {
+        if (closed) return;
+        closed = true;
+        cleanup();
+        controller.close();
+        void reader.cancel().catch(() => undefined);
+      };
+      if (sseShuttingDown) {
+        closeOnShutdown();
+        return;
+      }
+      unregister = registerEventStream(closeOnShutdown, signal);
       startNotice(/** Announce expiry at an SSE frame boundary. */ () => {
+        if (closed) return;
         // Review: an outstanding read has delivered no bytes to the caller; with no pending frame,
         // the notice precedes its first bytes. A partial frame stays buffered until its boundary.
         if (pending) announce = true;
         else controller.enqueue(encoder.encode(`event: expiring\ndata: ${expiry}\n\n`));
       });
     },
-    /** Read until complete SSE frames arrive or the stream ends. */
+    /** Read until complete SSE frames arrive or the stream ends cleanly. */
     async pull(controller) {
+      if (closed) return;
       try {
         for (;;) {
           const result = await reader.read();
+          if (closed) return;
           if (result.done) {
             pending += decoder.decode();
             if (pending) controller.enqueue(encoder.encode(pending));
-            clear(); controller.close();
+            closed = true;
+            cleanup(); controller.close();
             return;
           }
           pending += decoder.decode(result.value, { stream: true });
@@ -196,10 +326,16 @@ function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void, e
           }
           if (sent) return;
         }
-      } catch (error) { clear(); controller.error(error); }
+      } catch (error) {
+        if (closed) return;
+        closed = true;
+        cleanup();
+        if (signal.aborted) controller.error(error);
+        else controller.close();
+      }
     },
-    /** Cancel the upstream reader and clear its deadline. */
-    async cancel(reason) { clear(); await reader.cancel(reason); },
+    /** Cancel the upstream reader and clear its deadline and shutdown listener. */
+    async cancel(reason) { closed = true; cleanup(); await reader.cancel(reason); },
   });
 }
 
@@ -232,13 +368,13 @@ export async function forwardAuthenticatedRequest(
   let streaming = false;
   try {
     const response = await forwardIdentifiedRequest(
-      request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher, { ambient: true, maxBodyBytes: uploadBodyLimit(request, path), lifetimeSignal: deadline?.signal },
+      request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher, { ambient: true, maxBodyBytes: uploadBodyLimit(request, path), lifetimeSignal: deadline?.signal, wrapEventStream: !live },
     );
-    if (!deadline || !response.ok || !response.body || !response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) return response;
+    if (!deadline || !isEventStreamResponse(response) || !response.body) return response;
     streaming = true;
     return new Response(withLiveDeadline(response.body, clear, expiry!, /** Schedule the one-shot expiry notice. */ (send) => {
       noticeTimer = setTimeout(send, Math.max(0, expiry! - Date.now() - LIVE_EXPIRING_LEAD_MS));
-    }), { status: response.status, statusText: response.statusText, headers: response.headers });
+    }, request.signal), { status: response.status, statusText: response.statusText, headers: response.headers });
   } finally { if (!streaming) clear(); }
 }
 

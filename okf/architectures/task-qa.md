@@ -388,7 +388,11 @@ is back. A LISTEN connection that stays open but stops delivering is dropped by 
 listener's own probe (`SELECT 1` every 30 s, terminated after 5 s with no answer) and
 then handled as a drop, for this stream, the live stream and the runtime stream alike.
 Runtime commands use capability-authenticated `GET /runtime/{session}/{generation}/events`;
-`POST` on that path still ingests transcript events. The runtime sends `X-QA-Capability`
+`POST` on that path still ingests transcript events. Both the transcript stream
+(`routers/task_qa_sessions.py`) and the runtime command stream (`services/task_qa_commands.py`)
+watch `app.state.stream_shutdown` and exit cleanly (with `event: reconnect` on the runtime
+command stream) when the API server shuts down so rolling swaps finish HTTP chunked framing
+before exit. The runtime sends `X-QA-Capability`
 and subscribes before the authoritative ready snapshot. A command snapshot checks the
 current generation, owner, role, credential, plugin setting and historical evidence.
 The short idempotent `/next` claim runs only after an actionable command snapshot.
