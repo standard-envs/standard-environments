@@ -5252,6 +5252,13 @@ class RoundAgentCredentialRead(BaseModel):
     kind: CredentialKind
 
 
+class RoundCompletionRefusalRead(BaseModel):
+    """An expected completion refusal, with the same detail as the default 409."""
+
+    kind: Literal["refused"]
+    detail: str | dict[str, str | bool]
+
+
 class RoundCompletionRead(BaseModel):
     """An incomplete round, the run-group requests that re-run its missing tasks
     (post each unchanged), and the tasks that only need grading again."""

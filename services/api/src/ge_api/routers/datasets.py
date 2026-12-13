@@ -23,9 +23,8 @@ from ge_api.db.tables import CanonicalDatasetPublication
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    completion_read,
+    completion_preview,
     judge_override,
-    round_read,
 )
 from ge_api.schemas import (
     AnalyzeBoardQuery,
@@ -48,6 +47,7 @@ from ge_api.schemas import (
     DatasetTaskRead,
     Page,
     RoundCompletionRead,
+    RoundCompletionRefusalRead,
 )
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
@@ -478,7 +478,7 @@ async def read_dataset_analyze_new_trials(
 
 @router.get(
     "/{dataset_id}/leaderboard/completion",
-    response_model=RoundCompletionRead,
+    response_model=RoundCompletionRead | RoundCompletionRefusalRead,
     responses=ROUND_COMPLETION_ERRORS,
     summary="Run-group requests that complete one incomplete round exactly",
 )
@@ -495,9 +495,9 @@ async def get_round_completion(
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
     agent_credential_id: UUID | None = None,
-) -> RoundCompletionRead:
-    """The round at this panel position replayed on the caller's credentials,
-    under another judge or agent credential when given; 409 says why not."""
+    include_refusal: bool = False,
+) -> RoundCompletionRead | RoundCompletionRefusalRead:
+    """Plan the round on the caller's credentials; opt in to a normal refusal result."""
     override = judge_override(judge, judge_credential_id)
     round_key = _round_key(config_digest, round_pool, round_number, digest_alone=True)
 
@@ -522,7 +522,7 @@ async def get_round_completion(
             round_key=round_key,
         )
 
-    return completion_read(await round_read(plan))
+    return await completion_preview(plan, include_refusal=include_refusal)
 
 
 @router.post(

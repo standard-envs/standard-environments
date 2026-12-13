@@ -574,6 +574,38 @@ const DATASET_ROUND = (offset: number): Extract<RoundTarget, { kind: "dataset" }
 });
 
 describe("fetchRoundCompletion", () => {
+  it.each([
+    [DATASET_ROUND(0), "/datasets/ds-1/leaderboard/completion"],
+    [{ kind: "standard", benchmarkId: "bm-1", configurationId: "digest", roundNumber: 1, groupId: null, partitionId: null }, "/custom-benchmarks/bm-1/leaderboard/completion"],
+    [{ kind: "modelGroup", ownerKind: "custom", ownerId: "bm-1", audience: "custom", modelGroupId: "mg-1", roundNumber: 1 }, "/custom-benchmarks/bm-1/leaderboard/model-groups/completion"],
+    [{ kind: "modelGroup", ownerKind: "dataset", ownerId: "ds-1", audience: "public", modelGroupId: "mg-1", roundNumber: 1 }, "/datasets/ds-1/leaderboard/model-groups/completion"],
+  ] as [RoundTarget, string][])("opts in for target %s", async (target, path) => {
+    const fetch = vi.fn().mockResolvedValue(json({ kind: "refused", detail: "no agent key" }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(fetchRoundCompletion(target)).resolves.toEqual({ kind: "refused", reason: "no agent key", judgeReplaceable: false });
+    const url = new URL(fetch.mock.calls[0]?.[0], "http://test");
+    expect(url.pathname).toContain(path);
+    expect(url.searchParams.get("include_refusal")).toBe("true");
+  });
+
+  it.each([
+    [{ reason: "choose a judge", judge_replaceable: true }, { kind: "refused", reason: "choose a judge", judgeReplaceable: true }],
+    [{ reason: "held", campaign_id: "camp-1" }, { kind: "refused", reason: "held", judgeReplaceable: false, campaignId: "camp-1" }],
+  ])("preserves marked refusal details", async (detail, expected) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ kind: "refused", detail })));
+    await expect(fetchRoundCompletion(DATASET_ROUND(0))).resolves.toEqual(expected);
+  });
+
+  it("rejects a malformed marked refusal", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ kind: "refused", detail: { reason: 42 } })));
+    await expect(fetchRoundCompletion(DATASET_ROUND(0))).rejects.toThrow();
+  });
+
+  it("keeps an unavailable plan as an error", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ detail: "unavailable" }, 503)));
+    await expect(fetchRoundCompletion(DATASET_ROUND(0))).rejects.toMatchObject({ status: 503, message: "unavailable" });
+  });
+
   it("returns the server-built requests for the round at this panel position", async () => {
     const request = { idempotency_key: "complete-round:abc", run: { n_attempts: 1 } };
     const fetch = vi.fn().mockResolvedValue(json({

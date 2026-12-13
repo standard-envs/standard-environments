@@ -14,6 +14,7 @@ from ge_api.schemas import (
     JobEnvSelectors,
     RoundAgentCredentialRead,
     RoundCompletionRead,
+    RoundCompletionRefusalRead,
     RoundRegradeRead,
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
@@ -41,6 +42,10 @@ ROUND_COMPLETION_ERRORS: dict[int | str, dict[str, str]] = {
 }
 
 
+class RoundReadRefusal(HTTPException):
+    """A refusal mapped by round_read, distinct from other HTTP errors."""
+
+
 async def round_read[ResultT](
     read: Callable[[], Awaitable[ResultT]],
 ) -> ResultT:
@@ -51,18 +56,18 @@ async def round_read[ResultT](
             return await read()
     except CampaignHoldsRound as exc:
         # The panel links to the campaign that already fills this round.
-        raise HTTPException(
+        raise RoundReadRefusal(
             status_code=status.HTTP_409_CONFLICT,
             detail={"reason": str(exc), "campaign_id": str(exc.campaign_id)},
         ) from exc
     except JudgeRouteRefused as exc:
         # The page offers another judge for this one; any other refusal stays a string.
-        raise HTTPException(
+        raise RoundReadRefusal(
             status_code=status.HTTP_409_CONFLICT,
             detail={"reason": str(exc), "judge_replaceable": True},
         ) from exc
     except (RoundCompletionRefused, BenchmarkRevisionNotFound) as exc:
-        raise HTTPException(
+        raise RoundReadRefusal(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     except TimeoutError as exc:
@@ -78,6 +83,18 @@ async def round_read[ResultT](
             detail=str(exc),
             headers={"Retry-After": "5"},
         ) from exc
+
+
+async def completion_preview(
+    read: Callable[[], Awaitable[RoundCompletion]], *, include_refusal: bool
+) -> RoundCompletionRead | RoundCompletionRefusalRead:
+    """Return the normal plan or, when requested, a mapped refusal as a result."""
+    try:
+        return completion_read(await round_read(read))
+    except RoundReadRefusal as exc:
+        if not include_refusal:
+            raise
+        return RoundCompletionRefusalRead(kind="refused", detail=exc.detail)
 
 
 def completion_read(completion: RoundCompletion) -> RoundCompletionRead:

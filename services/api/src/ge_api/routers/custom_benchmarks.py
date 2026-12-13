@@ -36,7 +36,7 @@ from ge_api.routers.follow_origin_http import (
 )
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    completion_read,
+    completion_preview,
     judge_override,
     round_read,
 )
@@ -69,6 +69,7 @@ from ge_api.schemas import (
     LeaderboardGroupsWrite,
     Page,
     RoundCompletionRead,
+    RoundCompletionRefusalRead,
     TaskRead,
     TaxonomyRegistryRead,
 )
@@ -947,7 +948,7 @@ async def read_private_round_gap(
 
 @router.get(
     "/{benchmark_id}/leaderboard/completion",
-    response_model=RoundCompletionRead,
+    response_model=RoundCompletionRead | RoundCompletionRefusalRead,
     responses={**_ERRORS, **ROUND_COMPLETION_ERRORS},
     summary="Run-group requests that complete one private Standard row's round",
 )
@@ -965,9 +966,9 @@ async def read_private_round_completion(
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
     agent_credential_id: UUID | None = None,
-) -> RoundCompletionRead:
-    """The row's round replayed on the caller's credentials, model locked, under another
-    judge, agent credential or admitted CLI version when given; 409 says why not."""
+    include_refusal: bool = False,
+) -> RoundCompletionRead | RoundCompletionRefusalRead:
+    """Plan the row's round on the caller's credentials; opt in to a normal refusal."""
     override = judge_override(judge, judge_credential_id)
 
     async def plan() -> RoundCompletion:
@@ -997,7 +998,7 @@ async def read_private_round_completion(
         )
 
     try:
-        return completion_read(await round_read(plan))
+        return await completion_preview(plan, include_refusal=include_refusal)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 
