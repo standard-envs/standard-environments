@@ -21,6 +21,7 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "download.pytorch.org": ("download-r2.pytorch.org",),
         # Gradle 8.7 distributions redirect through GitHub to its release assets.
         "services.gradle.org": ("github.com", "release-assets.githubusercontent.com"),
+        "downloads.gradle.org": ("github.com", "release-assets.githubusercontent.com"),
         # Archive, release and `/raw/` redirects seen with curl -sIL, all files that
         # github.com itself serves.
         "github.com": (
@@ -105,7 +106,7 @@ def with_platform_hosts(hosts: Iterable[str]) -> tuple[str, ...]:
 
 
 def without_companions(hosts: Iterable[str]) -> list[str]:
-    """Remove companions without losing hosts contributed by nested parents."""
+    """Remove companions while preserving hosts literally present in the input."""
     ordered = list(hosts)
     present = set(ordered)
     parents = [host for host in dict.fromkeys(ordered) if host in COMPANIONS]

@@ -119,7 +119,15 @@ def test_gradle_services_carries_its_release_redirect_hosts():
         "services.gradle.org",
         "github.com",
     )
-    assert "github.com" not in with_companions(["downloads.gradle.org"])
+
+
+def test_gradle_downloads_carries_its_release_redirect_hosts():
+    """Gradle downloads also redirect through GitHub to its release assets."""
+    assert with_companions(["downloads.gradle.org"]) == (
+        "downloads.gradle.org",
+        "github.com",
+        "release-assets.githubusercontent.com",
+    )
 
 
 def test_github_carries_its_release_archive_and_raw_hosts():
@@ -172,7 +180,14 @@ def _approved(tmp_path, hosts):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "parent", ["github.com", "huggingface.co", "go.dev", "services.gradle.org"]
+    "parent",
+    [
+        "github.com",
+        "huggingface.co",
+        "go.dev",
+        "services.gradle.org",
+        "downloads.gradle.org",
+    ],
 )
 async def test_download_host_companions_reach_both_build_and_run_proxies(
     tmp_path, parent
