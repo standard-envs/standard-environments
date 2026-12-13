@@ -327,7 +327,10 @@ Jobs wait for events, not timers (`temporal-orchestration.md`, Waking and timers
 topics carry them. The third, `ge-plugin-batch-events` (`infra/control-plane/dev/plugin_batch.tf`,
 2026-11-11), receives the `JOB_STATE_CHANGED` notices of plugin runs on the Batch lane (jobs
 `ge-plugin-batch-<32 hex>`), kept apart from `ge-batch-events` because that route wakes job rows by
-a UUID key and the consumer takes one route per subscription. It has the same per-deployment
+a UUID key and the consumer takes one route per subscription. Its route (`PLUGIN_BATCH_EVENTS`)
+wakes the queued analysis whose stored `execution` ends in the notice's `/jobs/<id>`, matching on the
+job id alone, since Batch's `JobName` names the project by number and the stored run names it by ID
+(until 2026-12-13 it compared whole names and woke no run). It has the same per-deployment
 subscriptions and grants as the other two; `plugin_batch.tf` also gives `ge-dev-plugin-run`
 `batch.agentReporter`, `logging.logWriter` and `artifactregistry.reader`, so it can be a Batch VM's
 account, and lets the worker act as it (`iam.serviceAccountUser`). `ge-batch-events` (`infra/gcpbatch/batch_events.tf`) receives each Batch
@@ -343,7 +346,10 @@ reconcile's `batch event missed` and `cloud run event missed` lines: one per Bat
 no longer matches its handle's, or Cloud Run execution that ended, with no event marked and its
 last event (a Batch job's latest status event, or its creation when it has none; an
 execution's completion) over
-`EVENT_DELIVERY_SECONDS` (120 s) old, logged only where that subscription is configured. Several
+`EVENT_DELIVERY_SECONDS` (120 s) old, logged only where that subscription is configured. A Batch-lane plugin run that
+`mark_cloud_run_looks` finds ended with no look logs `batch event missed: plugin run <name> ended
+at <time>`, counted only where `ge-plugin-batch-events` is read, so the metric's `source` label is
+`batch`; until 2026-12-13 it logged as `cloud run event missed`. Several
 missed Batch transitions log as one line. A worker more than that far behind on a wake it was sent logs the same line. The alert
 policy "GE missed job events" fires on any such line in a 5-minute window, which also covers a
 consumer that stopped.

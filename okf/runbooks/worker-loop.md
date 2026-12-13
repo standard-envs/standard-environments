@@ -1562,7 +1562,7 @@ labelled `ge-user` with the launcher and `ge-organization` with `analysis.organi
 (`BatchPluginJobs`; `LaneJobs` routes each later call by the job's name, so `ge-plugin-run` stays on
 Cloud Run), waits with no timer until the execution's end on `ge-run-events`, or for a Batch job on
 `ge-plugin-batch-events` (`batch_events.PLUGIN_BATCH_EVENTS`, `GE_WORKER_PLUGIN_BATCH_EVENTS_SUBSCRIPTION`,
-which reads the message's `JobName` and wakes the analysis whose execution it is), or the worker's
+which reads the job id at the end of the message's `JobName` and wakes the analysis whose execution ends in it, since Batch names the project by number and the stored execution by ID), or the worker's
 batched reconcile for a missed event, sets `analyses.look_at` and signals `wake`, cancels a running execution once its analysis is no longer queued (cancelled, or
 already filed by another execution), and files the result before deleting the secret. After requesting cancellation,
 finish reads the execution state before cleaning files of a deleted analysis. It retries

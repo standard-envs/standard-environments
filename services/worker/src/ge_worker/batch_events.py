@@ -183,11 +183,11 @@ def cloud_run_execution(message: Received) -> str | None:
 
 
 def plugin_batch_job(message: Received) -> str | None:
-    """The full Batch job name a plugin run's state notice names (`JobName`); None
-    for any other job, so the run it wakes is the one recorded under that name."""
+    """The plugin-run job id a state notice's `JobName` ends in; None for any other job.
+    Batch names the project by number, the stored run by ID, so only the id matches."""
     name = message.attributes.get("JobName", "")
     tail = name.rsplit("/jobs/", 1)[-1]
-    return name if tail.startswith(PLUGIN_JOB_PREFIX) and "/jobs/" in name else None
+    return tail if tail.startswith(PLUGIN_JOB_PREFIX) and "/jobs/" in name else None
 
 
 def relay_object_name(message: Received) -> tuple[UUID, str] | None:
@@ -478,7 +478,13 @@ RUN_EVENTS = Route(
 PLUGIN_BATCH_EVENTS = Route(
     "plugin-batch",
     plugin_batch_job,
-    ((PLUGIN_RUNS, Analysis.execution, (Analysis.status == AnalysisStatus.QUEUED,)),),
+    (
+        (
+            PLUGIN_RUNS,
+            sa.func.split_part(Analysis.execution, "/jobs/", 2),
+            (Analysis.status == AnalysisStatus.QUEUED,),
+        ),
+    ),
 )
 
 RELAY_EVENTS = Route(
