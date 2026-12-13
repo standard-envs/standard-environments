@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "codex/sta-940"
+  at: "2026-12-13T21:14:34.562542Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0035 and gateway_ttft.py in full; compared the changed session ownership and overlap statements against the attribution query. Other ADR claims and the live concurrent check were not reverified."
+  details: "Document the nested concurrent-window attribution limit and the 2026-12-13 decision."
