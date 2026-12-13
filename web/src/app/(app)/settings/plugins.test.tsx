@@ -14,6 +14,7 @@ import * as identityStore from "@/lib/identity-store";
 import { clearPendingWrites } from "@/lib/pending-writes";
 import { paletteForEntity } from "@/components/ui/entity-chip";
 import { loads, visitFresh } from "@/test/beacons";
+import { appears } from "@/test/events";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 
@@ -751,13 +752,13 @@ it("opens two roles on a card's whole key list with no listing read", async () =
     </QueryClientProvider>,
   );
 
-  const saved = await screen.findByRole("group", { name: "How the triage role runs" });
-  expect(await within(saved).findByRole("option", { name: /Claude Haiku 5\.5/, selected: true })).toBeInTheDocument();
+  const saved = await appears(() => screen.queryByRole("group", { name: "How the triage role runs" }));
+  expect(await appears(() => within(saved).queryByRole("option", { name: /Claude Haiku 5\.5/, selected: true }))).toBeInTheDocument();
   const unavailable = screen.getByRole("group", { name: "How the reviewer role runs" });
   expect(
-    await within(unavailable).findByText(
+    await appears(() => within(unavailable).queryByText(
       "anthropic_api_key_main does not offer anthropic/claude-sonnet-5-5; pick a model it lists or another key.",
-    ),
+    )),
   ).toBeInTheDocument();
   await act(async () => {});
 

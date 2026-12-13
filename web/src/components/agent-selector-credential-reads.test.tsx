@@ -377,10 +377,10 @@ describe("AgentSelector own-key route picks", () => {
     const published = vi.fn();
     const props = { ...selectorRoster([twoKeyRow()]), targets: [savedPick], onTargetsChange: vi.fn(), loadCredentialModels: load, onCredentialListingsChange: published, onDemandReads: true };
     const view = render(<AgentSelector {...props} />);
-    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    expect(load).toHaveBeenCalledTimes(1);
 
     view.rerender(<AgentSelector {...props} storedListings={stored} />);
-    await waitFor(() => expect(signals[0].aborted).toBe(true));
+    expect(signals[0].aborted).toBe(true);
     await act(async () => answers[0](unavailable));
 
     expect(published.mock.lastCall?.[0].has(CREDENTIAL_ID)).toBe(false);
@@ -396,14 +396,15 @@ describe("AgentSelector own-key route picks", () => {
     const published = vi.fn();
     const props = { ...selectorRoster([twoKeyRow()]), targets: [savedPick], onTargetsChange: vi.fn(), loadCredentialModels: load, onCredentialListingsChange: published, onDemandReads: true };
     const view = render(<AgentSelector {...props} />);
-    await waitFor(() => expect(published.mock.lastCall?.[0].get(CREDENTIAL_ID)).toEqual(unavailable));
+    await act(async () => { await load.mock.results[0]?.value; });
+    expect(published.mock.lastCall?.[0].get(CREDENTIAL_ID)).toEqual(unavailable);
 
     view.rerender(<AgentSelector {...props} storedListings={stored} />);
-    await waitFor(() => expect(published.mock.lastCall?.[0].has(CREDENTIAL_ID)).toBe(false));
+    expect(published.mock.lastCall?.[0].has(CREDENTIAL_ID)).toBe(false);
     expect(within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", { name: /Default CI/ })).toBeEnabled();
 
     view.rerender(<AgentSelector {...props} />);
-    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    expect(load).toHaveBeenCalledTimes(2);
   });
 });
 
