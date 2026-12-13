@@ -4155,8 +4155,7 @@ async def _status(
     boards = [stored.board_id, *([judge.board_id] if judge else [])]
     marks = await marks_of(session, boards)
     marked = bool(marks)
-    # Checked before the grade read, so `_served` never pairs these trial ids with
-    # parts built while that read runs.
+    # Check for a placeholder before the grade read, as a build can finish during it.
     building = await _building(session, stored, pending)
     # One snapshot of the runs' roots, grades and this viewer's access; the board's
     # trial ids are from its own earlier read, a window this read does not close.

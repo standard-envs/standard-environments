@@ -1,5 +1,6 @@
 """One read of the grades a viewer may see feeds both the regrade counts and judging."""
 
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -40,7 +41,7 @@ def _grade(run, grade_trial, job, reward, **extra: Any) -> SimpleNamespace:
 
 
 class _Result:
-    """A result whose rows are *rows*; `one` answers today's aggregate count read."""
+    """A result whose rows are *rows*."""
 
     def __init__(self, rows: list[Any]) -> None:
         """Hold *rows*."""
@@ -49,10 +50,6 @@ class _Result:
     def all(self) -> list[Any]:
         """Every row."""
         return self.rows
-
-    def one(self) -> tuple[int, int]:
-        """An aggregate's single row."""
-        return (0, 0)
 
     def __iter__(self):
         """Iterate the rows."""
@@ -83,8 +80,8 @@ class _Session:
 async def test_a_status_reads_the_viewers_grades_in_one_statement(
     monkeypatch: pytest.MonkeyPatch, principal: Principal
 ) -> None:
-    """`_status` reads `trial_grades` once, after its build check, and both stats come
-    from those rows."""
+    """`_status` reads `trial_grades` once, after its placeholder check, and both stats
+    come from those rows."""
     run_a, run_b, job = uuid4(), uuid4(), uuid4()
     grades = [
         _grade(run_a, run_a, job, 0.5),
@@ -119,8 +116,7 @@ async def test_a_status_reads_the_viewers_grades_in_one_statement(
     [grade_read] = [
         i for i, sql in enumerate(session.sql) if "FROM trial_grades" in sql
     ]
-    # The build check runs first, so `_served` never pairs these trial ids with parts
-    # built while the grade read ran.
+    # The placeholder check runs before the grade read, as a build can finish during it.
     assert session.sql.index("_building") < grade_read
     assert status["regrades"] == {"regraded": 1, "graded": 2}
     assert [(j["judge"], j["grades"]) for j in status["judging"]["judges"]] == [
@@ -238,11 +234,12 @@ async def test_the_grade_read_keeps_both_visibility_predicates_and_order(
     [sql] = session.sql
     assert seen == [("job_marker", CONTRIBUTOR), ("trial_marker", CONTRIBUTOR)]
     assert "job_marker AND trial_marker" in sql
-    assert (
-        "trial_grades.run_trial_id = ANY (array((SELECT DISTINCT "
-        "trial_outcomes.root_trial_id \nFROM trial_outcomes \n"
-        "WHERE trial_outcomes.trial_id = ANY (%(param_1)s::UUID[]))))"
-    ) in sql
+    assert re.search(
+        r"trial_grades\.run_trial_id = ANY \(array\(\(SELECT DISTINCT "
+        r"trial_outcomes\.root_trial_id FROM trial_outcomes "
+        r"WHERE trial_outcomes\.trial_id = ANY \(%\(\w+\)s::UUID\[\]\)\)\)\)",
+        " ".join(sql.split()),
+    )
     assert "reward IS NOT NULL" not in sql
     assert sql.endswith(
         "ORDER BY trial_grades.submitted_at ASC NULLS LAST, trial_grades.grade_trial_id"

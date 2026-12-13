@@ -363,6 +363,8 @@ async def _legacy_root_source_jobs(
     return resolved
 
 
+# Review (`Sequence[Any]` hides the row shape from mypy) does not hold: a `Row[Any]`
+# column read is typed `Any` too (SQLAlchemy 2.0.52), so no check was lost.
 async def visible_grades(
     session: AsyncSession, principal: Principal, trial_ids: Sequence[UUID]
 ) -> Sequence[Any]:
