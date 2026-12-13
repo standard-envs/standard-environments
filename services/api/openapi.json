@@ -25811,6 +25811,43 @@
         "title": "RoundCompletionRead",
         "type": "object"
       },
+      "RoundCompletionRefusalRead": {
+        "description": "An expected completion refusal, with the same detail as the default 409.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ],
+            "title": "Detail"
+          },
+          "kind": {
+            "const": "refused",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "title": "RoundCompletionRefusalRead",
+        "type": "object"
+      },
       "RoundDetailOut": {
         "description": "One round by id: its pin, pinned text, reviewers and comments.",
         "properties": {
@@ -42116,7 +42153,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/leaderboard/completion": {
       "get": {
-        "description": "The row's round replayed on the caller's credentials, model locked, under another\njudge, agent credential or admitted CLI version when given; 409 says why not.",
+        "description": "Plan the row's round on the caller's credentials; opt in to a normal refusal.",
         "operationId": "readPrivateRoundCompletion",
         "parameters": [
           {
@@ -42253,6 +42290,16 @@
               ],
               "title": "Agent Credential Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -42260,7 +42307,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundCompletionRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRefusalRead"
+                    }
+                  ],
+                  "title": "Response Readprivateroundcompletion"
                 }
               }
             },
@@ -44309,6 +44364,16 @@
               ],
               "title": "Agent Credential Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -44316,7 +44381,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundCompletionRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRefusalRead"
+                    }
+                  ],
+                  "title": "Response Benchmarkroundcompletion"
                 }
               }
             },
@@ -45678,7 +45751,7 @@
     },
     "/datasets/{dataset_id}/leaderboard/completion": {
       "get": {
-        "description": "The round at this panel position replayed on the caller's credentials,\nunder another judge or agent credential when given; 409 says why not.",
+        "description": "Plan the round on the caller's credentials; opt in to a normal refusal result.",
         "operationId": "getRoundCompletion",
         "parameters": [
           {
@@ -45799,6 +45872,16 @@
               ],
               "title": "Agent Credential Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -45806,7 +45889,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundCompletionRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRefusalRead"
+                    }
+                  ],
+                  "title": "Response Getroundcompletion"
                 }
               }
             },
@@ -46587,6 +46678,16 @@
               ],
               "title": "Agent Credential Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -46594,7 +46695,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundCompletionRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRefusalRead"
+                    }
+                  ],
+                  "title": "Response Datasetroundcompletion"
                 }
               }
             },
