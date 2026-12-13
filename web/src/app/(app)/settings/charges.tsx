@@ -112,7 +112,9 @@ function MonthCharges({ viewer, organizationId, month, rows }: { viewer: string;
   const names = usePersonNames(people.map((person) => person.id));
   const inFlight = useInFlightCharges(viewer, organizationId, month, total.running, `${total.runs}:${total.chargeCents}`);
   const inFlightTotal = total.running > 0 ? (inFlight.data?.totalInFlightCents ?? total.inFlightCents) : 0;
-  const inFlightByRun = new Map((inFlight.data?.byRun ?? []).map((item) => [runKey(item), item.inFlightCents]));
+  const inFlightByRun = inFlight.data
+    ? new Map(inFlight.data.byRun.map((item) => [runKey(item), item.inFlightCents]))
+    : undefined;
   const [user, setUser] = useState("");
   const [feature, setFeature] = useState("");
   const userId = people.some((person) => person.id === user) ? user : undefined;
@@ -187,7 +189,7 @@ function TotalsTable({ title, first, rows, label, showInFlight, inFlightByKey }:
               <td className="px-3 py-2 text-right tabular-nums">{row.running}</td>
               {showInFlight ? (
                 <td className="px-3 py-2 text-right tabular-nums text-accent">
-                  {row.running > 0 ? formatCents(inFlightByKey?.[row.id] ?? row.inFlightCents) : "—"}
+                  {row.running > 0 ? formatCents(inFlightByKey !== undefined ? (inFlightByKey[row.id] ?? 0) : row.inFlightCents) : "—"}
                 </td>
               ) : null}
               <td className="px-3 py-2 text-right tabular-nums text-cost">{formatCents(row.chargeCents)}</td>
@@ -207,7 +209,7 @@ function ChargeState({ state }: { state: string }) {
 }
 
 /** A page of individual runs, reset on filter changes and clamped when totals shrink. */
-function RunTable({ viewer, month, organizationId, userId, feature, total, names, showInFlight, inFlightByRun }: { viewer: string; month: string; organizationId?: string; userId?: string; feature?: string; total: number; names: ReturnType<typeof usePersonNames>; showInFlight: boolean; inFlightByRun: ReadonlyMap<string, number> }) {
+function RunTable({ viewer, month, organizationId, userId, feature, total, names, showInFlight, inFlightByRun }: { viewer: string; month: string; organizationId?: string; userId?: string; feature?: string; total: number; names: ReturnType<typeof usePersonNames>; showInFlight: boolean; inFlightByRun?: ReadonlyMap<string, number> }) {
   const [selected, setPage] = useState(1);
   const page = selected;
   const result = useChargeRuns(viewer, { month, organizationId, userId, feature, page }, total);
@@ -244,7 +246,7 @@ function RunTable({ viewer, month, organizationId, userId, feature, total, names
             <td className="px-3 py-2"><ChargeState state={run.state} /></td>
             {showInFlight ? (
               <td className="px-3 py-2 text-right tabular-nums text-accent">
-                {run.state === "running" ? formatCents(inFlightByRun.get(runKey(run)) ?? run.inFlightCents ?? 0) : "—"}
+                {run.state === "running" ? formatCents(inFlightByRun !== undefined ? (inFlightByRun.get(runKey(run)) ?? 0) : (run.inFlightCents ?? 0)) : "—"}
               </td>
             ) : null}
             <td className="px-3 py-2 text-right tabular-nums text-cost">{formatCents(run.chargeCents)}</td>

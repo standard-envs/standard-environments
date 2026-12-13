@@ -152,3 +152,24 @@
   status: pass
   method: "Re-read both notes against record_missing_starts in metering.py and mark_cloud_run_looks / mark_batch_looks in service.py after the unified missed-start recovery redesign."
   details: "Documented batched fail-open record_missing_starts joining compute_usage_active WHERE running_at IS NULL in mark_cloud_run_looks and mark_batch_looks."
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T23:39:33.433111Z"
+  kind: reread
+  status: pass
+  method: "Re-checked against PR #3956 CodeRabbit fixes in routers/charges.py, charges.tsx, and charges-hooks.ts; updated REST parity sentence in ADR-0044 and compute-usage-metering.md."
+  details: "Removed running>0 projection-lag gate on REST charge routes, fixed loaded-snapshot zero fallback in charges.tsx, and cancelled pending initial fetch before invalidation in charges-hooks.ts."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T23:39:33.433111Z"
+  kind: reread
+  status: pass
+  method: "Re-checked against PR #3956 CodeRabbit fixes in routers/charges.py, charges.tsx, and charges-hooks.ts; updated REST parity sentence in ADR-0044 and compute-usage-metering.md."
+  details: "Removed running>0 projection-lag gate on REST charge routes, fixed loaded-snapshot zero fallback in charges.tsx, and cancelled pending initial fetch before invalidation in charges-hooks.ts."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-931-live-in-flight-charges"
+  at: "2026-12-13T23:39:33.433111Z"
+  kind: reread
+  status: pass
+  method: "Re-checked against PR #3956 CodeRabbit fixes in routers/charges.py, charges.tsx, and charges-hooks.ts; updated REST parity sentence in ADR-0044 and compute-usage-metering.md."
+  details: "Removed running>0 projection-lag gate on REST charge routes, fixed loaded-snapshot zero fallback in charges.tsx, and cancelled pending initial fetch before invalidation in charges-hooks.ts."

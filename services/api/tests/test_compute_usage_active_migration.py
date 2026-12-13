@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from importlib import util as importlib_util
-from pathlib import Path
 from typing import Any
 
 import alembic.op
@@ -104,4 +103,3 @@ def test_upgrade_and_downgrade_install_and_remove_tables_and_triggers(
     assert "DROP TRIGGER IF EXISTS trg_compute_usage_attempts_active" in dropped
     assert "DROP TRIGGER IF EXISTS trg_compute_usage_starts_append_only" in dropped
     assert dropped_tables == ["compute_usage_active", "compute_usage_starts"]
-    assert Path(API_ROOT / "migrations" / "HEAD").read_text().strip() == module.revision

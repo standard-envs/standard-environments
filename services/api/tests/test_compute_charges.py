@@ -24,6 +24,7 @@ from ge_api.services.compute_usage import (
     _view,
 )
 from ge_core.metering.payer import AttemptOutcome, Payer
+from ge_core.metering.usage import BILL_DAY, month_of
 from ge_core.ports.identity import OrganizationKind, OrganizationRole, Principal, Role
 
 #: 2026-12-08 10:00 in Los Angeles, the bill's day.
@@ -343,6 +344,7 @@ async def test_an_account_reads_its_own_charges() -> None:
         [ComputeChargeTotal(**total)],
         [],
         [ComputeCharge(**run)],
+        [],
     ]
     session.scalar.return_value = 51
     own = await routes.read_charges(session, ANN)
@@ -354,13 +356,14 @@ async def test_an_account_reads_its_own_charges() -> None:
         "page_size": 50,
         "total": 51,
     }
-    [totals, active, runs] = [
+    [totals, active, runs, runs_active] = [
         set(call.args[0].compile().params.values())
         for call in session.scalars.await_args_list
     ]
     assert "ann" in totals
     assert "ann" in active
     assert {"ann", "bob"} <= runs
+    assert "ann" in runs_active
 
 
 def _active(
@@ -456,7 +459,10 @@ async def test_in_flight_endpoint_exposes_only_integer_cents() -> None:
     )
     session.scalars.return_value = [active]
     resp = await routes.read_in_flight_charges(
-        session, ANN, organization_id=UUID(LAB), month=started.strftime("%Y-%m")
+        session,
+        ANN,
+        organization_id=UUID(LAB),
+        month=month_of(started.astimezone(BILL_DAY)),
     )
     payload = resp.model_dump()
     assert set(payload.keys()) == {
@@ -490,22 +496,23 @@ async def test_in_flight_endpoint_exposes_only_integer_cents() -> None:
     assert forbidden.isdisjoint(item.keys())
 
 
-async def test_rest_charges_include_in_flight_and_skip_when_idle() -> None:
-    """REST `/charges` and `/charges/runs` attach in-flight cents and skip when idle."""
+async def test_rest_charges_include_in_flight_even_when_projection_lags() -> None:
+    """REST `/charges` and `/charges/runs` attach live in-flight cents even if persisted
+    totals/runs still show running=0 or non-running state before `sync_charges` runs."""
     started = datetime.now(UTC) - timedelta(seconds=100)
-    month = started.strftime("%Y-%m")
-    session = AsyncMock()
-    idle_total = _total(7, 1, 0, month=month)
-    session.scalars.return_value = [ComputeChargeTotal(**idle_total)]
-    idle_resp = await routes.read_charges(session, ANN)
-    assert idle_resp.model_dump() == {"totals": [{**idle_total, "in_flight_cents": 0}]}
-    assert session.scalars.await_count == 1
-
-    session2 = AsyncMock()
-    running_row = _run("run-live", 4, "running", month=month)
+    month = month_of(started.astimezone(BILL_DAY))
     active = _active(
         "run-live", started=started, running=started, charge_rate=Decimal(1000)
     )
+    session = AsyncMock()
+    lagging_total = _total(7, 1, 0, month=month)
+    session.scalars.side_effect = [[ComputeChargeTotal(**lagging_total)], [active]]
+    resp = await routes.read_charges(session, ANN)
+    assert resp.totals[0].in_flight_cents >= 10
+    assert session.scalars.await_count == 2
+
+    session2 = AsyncMock()
+    running_row = _run("run-live", 4, "running", month=month)
     session2.scalar.return_value = 1
     session2.scalars.side_effect = [[ComputeCharge(**running_row)], [active]]
     page = await routes.read_charge_runs(month, session2, ANN, page=1)

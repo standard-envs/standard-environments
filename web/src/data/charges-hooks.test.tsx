@@ -115,3 +115,32 @@ it("skips /charges/in-flight when running is zero and fetches only on transition
   expect(idle.result.current.data).toBeUndefined();
   expect(fetch).toHaveBeenCalledTimes(3);
 });
+
+it("supersedes a pending initial fetch with no cached data when a transition arrives mid-flight", async () => {
+  let resolveFirst!: (value: Response) => void;
+  const first = new Promise<Response>((resolve) => { resolveFirst = resolve; });
+  const fresh = {
+    as_of: "2026-12-09T00:06:00Z",
+    total_in_flight_cents: 12,
+    by_feature_cents: { harbor_run: 12 },
+    by_person_cents: { viewer: 12 },
+    by_run: [],
+  };
+  const fetch = vi.fn()
+    .mockImplementationOnce(() => first)
+    .mockImplementationOnce(async () => new Response(JSON.stringify(fresh)));
+  vi.stubGlobal("fetch", fetch);
+
+  const hook = renderHook(
+    ({ running, key }: { running: number; key: string }) => useInFlightCharges("viewer", "org", "2026-12", running, key),
+    { wrapper, initialProps: { running: 2, key: "2:0" } },
+  );
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+  // Transition happens while the initial fetch is still pending and data is undefined.
+  hook.rerender({ running: 1, key: "2:50" });
+  resolveFirst(new Response(JSON.stringify({ ...fresh, total_in_flight_cents: 50 })));
+
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(hook.result.current.data?.totalInFlightCents).toBe(12));
+});

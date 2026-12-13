@@ -112,3 +112,26 @@ it("displays live in-flight cents and manual refresh when runs are active and hi
   expect(screen.queryByText("$0.35")).toBeNull();
   inFlightMock.data = undefined;
 });
+
+it("treats keys absent from a loaded in-flight snapshot as $0.00 instead of falling back to stale row inFlightCents", () => {
+  data.organizations = [{ organizationId: "org", kind: "shared", role: "member", name: "Team" }];
+  own[0] = { ...own[0], inFlightCents: 88 } as typeof own[0];
+  runs[0] = { ...runs[0], inFlightCents: 88 };
+  inFlightMock.data = {
+    asOf: "2027-01-09T00:06:00Z",
+    totalInFlightCents: 0,
+    byFeatureCents: {},
+    byPersonCents: {},
+    byRun: [],
+  };
+  try {
+    render(<Charges />);
+    expect(screen.queryByText("$0.88")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Monthly total" })).getByText("$0.00")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Kinds of work" })).getByText("$0.00")).toBeInTheDocument();
+  } finally {
+    delete (own[0] as { inFlightCents?: number }).inFlightCents;
+    delete runs[0].inFlightCents;
+    inFlightMock.data = undefined;
+  }
+});

@@ -97,7 +97,7 @@ def _total_read(row: Any, summary: InFlightSummary | None) -> ChargeTotalRead:
 def _run_read(row: Any, summary: InFlightSummary | None) -> ChargeRunRead:
     """Build a run response row with live in-flight cents when active."""
     item = ChargeRunRead.model_validate(row)
-    if summary is None or row.state != "running":
+    if summary is None:
         return item
     key = (
         row.month,
@@ -114,10 +114,12 @@ def _run_read(row: Any, summary: InFlightSummary | None) -> ChargeRunRead:
 async def read_charges(session: DbSession, principal: SessionUser) -> ChargesRead:
     """The caller's own charges by month, organization and kind of work."""
     totals = await charge_totals(session, user_id=principal.user_id)
+    # Review note (PR 3956): read compute_usage_active whenever totals exist so lag in
+    # row.running never hides live cents; do not synthesize rows absent from
+    # compute_charge_totals (keeps REST/Zero parity; GET /charges/in-flight reads active
+    # attempts directly).
     summary = (
-        await in_flight_charges(session, user_id=principal.user_id)
-        if any(row.running > 0 for row in totals)
-        else None
+        await in_flight_charges(session, user_id=principal.user_id) if totals else None
     )
     return ChargesRead(totals=[_total_read(row, summary) for row in totals])
 
@@ -131,7 +133,7 @@ async def read_organization_charges(
     totals = await charge_totals(session, organization_id=organization_id)
     summary = (
         await in_flight_charges(session, organization_id=organization_id)
-        if any(row.running > 0 for row in totals)
+        if totals
         else None
     )
     return ChargesRead(totals=[_total_read(row, summary) for row in totals])
@@ -206,7 +208,7 @@ async def read_charge_runs(
             organization_id=organization_id,
             month=month,
         )
-        if any(row.state == "running" for row in runs)
+        if runs
         else None
     )
     return ChargeRunsRead(
