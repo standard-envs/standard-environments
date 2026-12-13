@@ -1041,11 +1041,12 @@ off the page keep detail catch-up. A REST-listed row reads detail on expand with
 adding detail catch-up. Its other panel reads keep their existing catch-up.
 
 A direct task-share change can leave a group or trial control visible until its next
-read (STA-885). The controls send no workspace prefetch. Activation waits for any
-in-flight read of that scope, then re-reads just group detail, the current lineage
-page or trial detail. Only a fresh target for the same viewer and scope can open
-the workbench. A task grant change that arrives after the read is checked again
-by the destination, including when opened directly in a new tab.
+read (STA-885). While an observed refresh is pending, the protected actions retire
+and retained evidence stays visible. The controls send no workspace prefetch.
+Activation re-reads just group detail, the current lineage page or trial detail
+after any in-flight read settles. Only a fresh target for the same viewer and scope
+can open the workbench. The destination also checks access on its own read,
+including when opened directly in a new tab.
 
 `web/eslint.config.mjs` refuses a `refetchInterval` that is not `false`, any `setInterval`, a
 sleep inside a loop, and a refetch inside a loop, outside tests. Three lines carry a reasoned

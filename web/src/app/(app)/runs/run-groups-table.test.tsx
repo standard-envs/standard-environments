@@ -9,6 +9,7 @@ import { customBenchmarkSource, datasetSource } from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
 import { runGroupKey, runGroupLineageKey } from "@/data/run-groups-hooks";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { appears } from "@/test/events";
 
 import { formatViewerTime } from "@/lib/utils";
 import * as identityStore from "@/lib/identity-store";
@@ -3192,30 +3193,8 @@ it.each([["contributor", false], ["admin", false], ["contributor", true], ["admi
   else expect(screen.queryByRole("button", { name: "Retry failed" })).not.toBeInTheDocument();
 });
 
-/** A child the API sent without `task_name` keeps the short-id label. */
-it("labels a child with no recorded name by its short task id", async () => {
-  const wire = groupWire({
-    children: [
-      {
-        task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-        task_name: null,
-        job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-        current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-        status: "running",
-        error: null,
-      },
-    ],
-  });
-  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(pageResponse(wire))));
-  renderTable(undefined, GROUP_ID);
-
-  expect(await screen.findByText("task 138920ac")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "task 138920ac" })).toBeNull();
-});
-
-/** A group's job list and lineage render inside their labelled four-row scroll regions. */
-it("keeps a group's jobs and its execution lineage in four-row scroll viewports", async () => {
-  const lineageItem = {
+/** One retained execution as the lineage route writes it. */
+const lineageItem = {
     slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
     task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
     task_ordinal: 0,
@@ -3234,22 +3213,102 @@ it("keeps a group's jobs and its execution lineage in four-row scroll viewports"
     automatic_retry_error: null,
     automatic_retry_evaluated_at: null,
     is_current: true,
-  };
-  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => Promise.resolve(
-    String(input).includes("/lineage?")
-      ? new Response(JSON.stringify({ items: [lineageItem], total: 1, limit: 50, next_cursor: null }), {
-        status: 200, headers: { "content-type": "application/json" },
-      })
-      : pageResponse(groupWire()),
-  )));
+};
+const groupWorkbenchTargets = {
+  tasks: [lineageItem.task_id, groupWire().children[1].task_id],
+  jobs: { [lineageItem.job_id]: lineageItem.task_id },
+};
+
+/** Wait for the group list before expanding the row the viewer selected. */
+async function expandGroup() {
+  const summary = await appears(() => screen.queryByText(GROUP_ID.slice(0, 8)));
+  fireEvent.click(summary);
+}
+
+it.each([true, false])("labels an unnamed task with or without a workbench target (%s)", async (authorized) => {
+  const wire = groupWire({ children: [{ ...groupWire().children[0], task_name: null }] });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return Response.json(authorized ? { ...wire, workbench_targets: groupWorkbenchTargets } : wire);
+    }
+    return pageResponse(wire);
+  }));
+  const client = renderTable();
+  await expandGroup();
+  await answered(client, runGroupKey("dev-contributor", GROUP_ID));
+
+  const jobs = within(screen.getByRole("region", { name: /Jobs in group/ }));
+  expect(jobs.getByText("task 138920ac")).toBeVisible();
+  expect(jobs.queryByRole("link", { name: "task 138920ac" })).toBeNull();
+  if (authorized) {
+    expect(await activated(jobs.getByRole("button", { name: "task 138920ac" }))).toBe(`/tasks/${lineageItem.task_id}`);
+  } else {
+    expect(jobs.queryByRole("button", { name: "task 138920ac" })).toBeNull();
+  }
+});
+
+/** A group's job list and lineage keep their independently authorized controls inside the viewports. */
+it("keeps a group's jobs and its execution lineage in four-row scroll viewports", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === apiUrl(`/run-groups/${GROUP_ID}`)) return Response.json(groupWire({ workbench_targets: groupWorkbenchTargets }));
+    if (path.includes("/lineage?")) return Response.json({ items: [lineageItem], total: 1, limit: 50, next_cursor: null, workbench_targets: groupWorkbenchTargets });
+    return pageResponse(groupWire());
+  }));
   renderTable();
+  await expandGroup();
 
-  fireEvent.click(await screen.findByText("63e9790c"));
+  const jobs = within(await appears(() => screen.queryByRole("region", { name: /Jobs in group/ })));
+  const task = await appears(() => jobs.queryByRole("button", { name: "acme/add-cache" }));
+  expect(await activated(task)).toBe(`/tasks/${groupWire().children[1].task_id}`);
+  const lineage = within(await appears(() => screen.queryByRole("region", { name: /Execution lineage of group/ })));
+  expect(lineage.getByText("current · pending")).toBeInTheDocument();
+  const job = lineage.getByRole("button", { name: "job 3990fc52" });
+  expect(await activated(job)).toBe(`/tasks/${lineageItem.task_id}?job=${lineageItem.job_id}`);
+});
 
-  const jobs = await screen.findByRole("region", { name: `Jobs in group ${GROUP_ID.slice(0, 8)}` });
-  expect(within(jobs).getByText("acme/add-cache")).toBeInTheDocument();
-  const lineage = await screen.findByRole("region", { name: `Execution lineage of group ${GROUP_ID.slice(0, 8)}` });
-  expect(await within(lineage).findByText("current · pending")).toBeInTheDocument();
+it.each(["detail", "lineage"] as const)("retires an invalidated %s action while retaining execution evidence", async (scope) => {
+  const pending = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  let invalidate = false;
+  const wire = groupWire();
+  const lineage = { items: [lineageItem], total: 1, limit: 50, next_cursor: null };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    const source = path === apiUrl(`/run-groups/${GROUP_ID}`) ? "detail" : path.includes("/lineage?") ? "lineage" : null;
+    if (!source) return pageResponse(wire);
+    if (invalidate && source === scope) {
+      started.resolve();
+      return pending.promise;
+    }
+    return Response.json({ ...(source === "detail" ? wire : lineage), workbench_targets: groupWorkbenchTargets });
+  }));
+  const client = renderTable();
+  await expandGroup();
+  const region = within(await appears(() => screen.queryByRole("region", {
+    name: scope === "detail" ? /Jobs in group/ : /Execution lineage of group/,
+  })));
+  const name = scope === "detail" ? "acme/fix-login" : "job 3990fc52";
+  await appears(() => region.queryByRole("button", { name }));
+
+  invalidate = true;
+  const key = scope === "detail" ? runGroupKey("dev-contributor", GROUP_ID) : runGroupLineageKey("dev-contributor", GROUP_ID, 50, null);
+  let refresh: Promise<void> | undefined;
+  await act(async () => {
+    refresh = client.invalidateQueries({ queryKey: key, exact: true });
+    await started.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const evidence = scope === "detail" ? "acme/fix-login" : "current · pending";
+  expect(region.getByText(evidence)).toBeVisible();
+  expect(region.queryByRole("button", { name })).toBeNull();
+  expect(region.queryByRole("link", { name })).toBeNull();
+  await act(async () => {
+    pending.resolve(Response.json({ ...(scope === "detail" ? wire : lineage), workbench_targets: { tasks: [], jobs: {} } }));
+    await refresh;
+  });
+  expect(region.getByText(evidence)).toBeVisible();
+  expect(region.queryByRole("button", { name })).toBeNull();
 });
 
 /** A lineage page opens at its first execution, even one React Query serves from cache. */

@@ -42,10 +42,10 @@ still evaluates current caller permissions and mutable workspace gates on every 
 A cold workspace read can prepare and store content from the original bundle.
 
 Standalone trial detail adds a task navigation target only when the viewer can read
-the trial's exact task version (STA-885). Null or a legacy omission leaves Open task
-and criterion navigation unavailable. The retained task reference, rewards and
-transcript use existing trial authorization. Activating a task or criterion rechecks
-trial detail before opening the workbench.
+the trial's exact task version (STA-885). Open task requires a settled detail read
+with a positive target. The retained task reference, rewards and transcript use
+existing trial authorization. Activating Open task rechecks trial detail before
+opening the workbench.
 
 The schema guard permits the prepared task `document` and trial `metadata` JSON
 columns; SQL queries relational identity and revision fields rather than JSON fields.

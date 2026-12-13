@@ -370,7 +370,7 @@ function GroupRow({
       if (jobId) return taskJobHref(jobId, targets?.jobs[jobId]);
       return targets?.tasks.includes(taskId) ? `/tasks/${taskId}` : null;
     }
-    return !source.isError && source.data && destination(source.data)
+    return source.isSuccess && source.fetchStatus === "idle" && destination(source.data)
       ? () => { void navigation.open(destination); }
       : undefined;
   }

@@ -121,7 +121,9 @@ export function TrialReview({ trialId }: { trialId: string }) {
   const detailQuery = trialDetailQuery(trialId, identity.userId);
   const detail = useQuery({ ...detailQuery, enabled: apiTrial });
   const { open, notice } = useWorkbenchNavigation(detailQuery.queryKey, detail.refetch, apiTrial);
-  const taskTarget = apiTrial ? (detail.isError ? null : detail.data?.navigation_task_id) : TASK_ID;
+  const taskTarget = apiTrial
+    ? (detail.isSuccess && detail.fetchStatus === "idle" ? detail.data.navigation_task_id : null)
+    : TASK_ID;
   /** Recheck the trial's exact task before either task action. */
   const openTask = useCallback((suffix = "") => {
     if (!apiTrial) router.push(`/tasks/${TASK_ID}${suffix}`);
