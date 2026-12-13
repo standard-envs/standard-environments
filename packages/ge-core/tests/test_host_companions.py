@@ -105,6 +105,31 @@ def test_pytorch_index_carries_its_wheel_host():
     assert "download-r2.pytorch.org" not in with_companions(["github.com"])
 
 
+def test_gradle_services_carries_its_release_redirect_hosts():
+    """Gradle distributions redirect through GitHub to its release assets."""
+    assert with_companions(["services.gradle.org"]) == (
+        "services.gradle.org",
+        "github.com",
+        "release-assets.githubusercontent.com",
+    )
+    assert with_companions(
+        ["release-assets.githubusercontent.com", "services.gradle.org"]
+    ) == (
+        "release-assets.githubusercontent.com",
+        "services.gradle.org",
+        "github.com",
+    )
+
+
+def test_gradle_downloads_carries_its_release_redirect_hosts():
+    """Gradle downloads also redirect through GitHub to its release assets."""
+    assert with_companions(["downloads.gradle.org"]) == (
+        "downloads.gradle.org",
+        "github.com",
+        "release-assets.githubusercontent.com",
+    )
+
+
 def test_github_carries_its_release_archive_and_raw_hosts():
     """Archives, releases and `/raw/` links leave github.com for these hosts."""
     assert with_companions(["github.com"]) == (
@@ -154,7 +179,16 @@ def _approved(tmp_path, hosts):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("parent", ["github.com", "huggingface.co", "go.dev"])
+@pytest.mark.parametrize(
+    "parent",
+    [
+        "github.com",
+        "huggingface.co",
+        "go.dev",
+        "services.gradle.org",
+        "downloads.gradle.org",
+    ],
+)
 async def test_download_host_companions_reach_both_build_and_run_proxies(
     tmp_path, parent
 ):
@@ -198,6 +232,38 @@ def test_only_attached_companions_are_removed(parent, companion):
         "example.com",
         parent,
     ]
+
+
+@pytest.mark.parametrize(
+    ("hosts", "expected"),
+    [
+        (with_companions(["services.gradle.org"]), ["services.gradle.org"]),
+        (
+            with_companions(["services.gradle.org", "github.com"]),
+            ["services.gradle.org", "github.com"],
+        ),
+        (
+            ["services.gradle.org", "github.com", "codeload.github.com"],
+            ["services.gradle.org", "codeload.github.com"],
+        ),
+        (with_companions(["github.com"]), ["github.com"]),
+        (
+            ["codeload.github.com", "example.com", "github.com", "services.gradle.org"],
+            ["codeload.github.com", "example.com", "services.gradle.org"],
+        ),
+    ],
+)
+def test_normalization_keeps_nested_companion_access(hosts, expected):
+    """Removing an implicit parent must not remove its independent hosts."""
+    normalized = without_companions(hosts)
+    assert normalized == expected
+    assert set(hosts) <= set(with_companions(normalized))
+
+
+def test_partial_nested_row_does_not_add_other_hosts():
+    """An incomplete GitHub row keeps codeload without adding raw."""
+    hosts = ["services.gradle.org", "github.com", "codeload.github.com"]
+    assert "raw.githubusercontent.com" not in with_companions(without_companions(hosts))
 
 
 @pytest.mark.parametrize("host", sorted(COMPANIONS))

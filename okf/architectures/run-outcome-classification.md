@@ -1095,7 +1095,9 @@ ingested before 2026-10-12), or hold this harness's setup hosts plus other offer
 (`host_companions.py`, including `releases.astral.sh`, `static.rust-lang.org`, and
 `download-r2.pytorch.org`)
 are compared out on both sides only when their registered parent is also present,
-so a list recorded before a companion row existed is the same list. A standalone
+so a list recorded before a companion row existed is the same list. A nested parent
+remains when its complete row adds hosts not covered by other kept parents; an incomplete
+nested row leaves its independent hosts in the list. A standalone
 companion remains an independent host, and the runner's own hosts must appear in the
 recorded list as recorded, so a companion the runner needs itself (claude-code's
 `nodejs.org`, beside `deb.nodesource.com`) still counts. The exception is `github.com`'s row:

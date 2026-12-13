@@ -1,0 +1,28 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/f-gradle-companions"
+  at: "2026-12-13T03:45:59.798532Z"
+  kind: reread
+  status: pass
+  method: "Read the companion paragraph against host_companions.py and BuildNetwork._approved_hosts and its proxy matcher construction; checked the Gradle redirect evidence in agent7-P-aider-polyglot-republish-build-fail.md and the 403 in BUILD.log. The rest of the note was not re-read."
+  details: "Document the Gradle services redirect companions."
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/f-gradle-companions"
+  at: "2026-12-13T03:51:37.500757Z"
+  kind: reread
+  status: pass
+  method: "Read the changed companion paragraphs against host_companions.with_companions and without_companions, source_network.BuildNetwork._approved_hosts, and evaluation_config._without_runner_hosts; ran test_host_companions.py and test_evaluation_config_runner_fields.py. The remaining sections were not re-read."
+  details: "Document Gradle proxy host access and preservation of nested companion access during comparison."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/f-gradle-companions"
+  at: "2026-12-13T03:51:37.500757Z"
+  kind: reread
+  status: pass
+  method: "Read the changed companion paragraphs against host_companions.with_companions and without_companions, source_network.BuildNetwork._approved_hosts, and evaluation_config._without_runner_hosts; ran test_host_companions.py and test_evaluation_config_runner_fields.py. The remaining sections were not re-read."
+  details: "Document Gradle proxy host access and preservation of nested companion access during comparison."
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/f-gradle-companions"
+  at: "2026-12-13T03:55:55.901622Z"
+  kind: reread
+  status: pass
+  method: "Read the Gradle companion paragraph against COMPANIONS and the build proxy matcher path; curl -sSI of downloads.gradle.org/distributions/gradle-8.7-bin.zip returned 307 to GitHub, and the focused host companion tests passed. The rest of the note was not re-read."
+  details: "Document the downloads.gradle.org redirect and its host-wide proxy access."
