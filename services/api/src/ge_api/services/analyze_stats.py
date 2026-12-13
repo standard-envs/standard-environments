@@ -129,6 +129,7 @@ from ge_api.services.leaderboard_groups import (
     saved_definitions,
     saved_groups,
     selected_families,
+    selected_family_rows,
     visible_run_scope,
     without_removed_members,
 )
@@ -216,6 +217,24 @@ class BoardSource:
     counted: sa.ColumnElement[bool]
 
 
+def _family_in(keys: Sequence[Family]) -> sa.ColumnElement[bool]:
+    """Match `(Task.org, Task.name)` against *keys* via paired array binds."""
+    return in_arrays(
+        (Task.org, Task.name),
+        text_array(org for org, _ in keys),
+        text_array(name for _, name in keys),
+    )
+
+
+def _compared_tasks(families: Iterable[Family]) -> sa.Select[tuple[UUID]]:
+    """Task ids in *families*, bound once as JSONB so large groups avoid tuple-IN."""
+    family_rows = selected_family_rows({family: "" for family in sorted(set(families))})
+    return sa.select(Task.task_id).join(
+        family_rows,
+        sa.and_(Task.org == family_rows.c.org, Task.name == family_rows.c.name),
+    )
+
+
 async def _holdings(
     session: AsyncSession, families: Iterable[Family], benchmark_id: UUID | None = None
 ) -> dict[UUID, set[Family]]:
@@ -227,14 +246,14 @@ async def _holdings(
     listed = (
         sa.select(CustomBenchmarkTask.benchmark_id, Task.org, Task.name)
         .join(Task, Task.task_id == CustomBenchmarkTask.task_id)
-        .where(sa.tuple_(Task.org, Task.name).in_(keys))
+        .where(_family_in(keys))
     )
     run = (
         sa.select(RunGroup.custom_benchmark_id, Task.org, Task.name)
         .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
         .join(Task, Task.task_id == RunGroupTask.task_id)
         .where(
-            sa.tuple_(Task.org, Task.name).in_(keys),
+            _family_in(keys),
             RunGroup.custom_benchmark_id.is_not(None),
         )
     )
@@ -2015,7 +2034,7 @@ async def _dataset_holdings(
     query = (
         sa.select(CanonicalDatasetTask.dataset_id, Task.org, Task.name)
         .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
-        .where(sa.tuple_(Task.org, Task.name).in_(keys))
+        .where(_family_in(keys))
     )
     if dataset_id is not None:
         query = query.where(CanonicalDatasetTask.dataset_id == dataset_id)
@@ -3428,7 +3447,7 @@ async def returned_parents(
             TaskRunReturn.parent_org, TaskRunReturn.parent_name, Task.org, Task.name
         )
         .join(Task, Task.task_id == TaskRunReturn.fork_task_id)
-        .where(sa.tuple_(Task.org, Task.name).in_(sorted(changed)))
+        .where(_family_in(sorted(changed)))
     )
     parents: dict[Family, set[Family]] = {}
     for parent_org, parent_name, org, name in pairs:
@@ -3974,9 +3993,7 @@ async def _checked_group(
     # The flags cover every task the group compares, trial or not, as the leaderboard's
     # flags cover its member tasks.
     families = sorted(await _saved_families(session, benchmark, {group_id}))
-    compared = sa.select(Task.task_id).where(
-        sa.tuple_(Task.org, Task.name).in_(families)
-    )
+    compared = _compared_tasks(families)
     return stored, judge, compared, pending
 
 
@@ -4106,9 +4123,7 @@ async def _checked_dataset(
     )
     # The flags cover every task the group compares, as a custom group's flags do.
     families = sorted(_compared_families(group))
-    compared = sa.select(Task.task_id).where(
-        sa.tuple_(Task.org, Task.name).in_(families)
-    )
+    compared = _compared_tasks(families)
     return stored, judge, compared, pending
 
 

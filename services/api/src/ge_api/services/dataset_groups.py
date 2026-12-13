@@ -43,6 +43,7 @@ from ge_api.services.leaderboard_groups import (
     observed_harness_choices,
     saved_definitions,
     selected_families,
+    selected_family_rows,
     stored_definition,
     validate_groups,
 )
@@ -177,11 +178,14 @@ async def read_dataset_groups(
     families = {(task.org, task.name): task for task in members}
     versions: dict[tuple[str, str], set[int]] = defaultdict(set)
     if families:
+        family_rows = selected_family_rows({key: "" for key in families})
         for org, name, version in await session.execute(
-            sa.select(Task.org, Task.name, Task.version).where(
-                sa.tuple_(Task.org, Task.name).in_(list(families)),
-                visible_to(principal),
+            sa.select(Task.org, Task.name, Task.version)
+            .join(
+                family_rows,
+                sa.and_(Task.org == family_rows.c.org, Task.name == family_rows.c.name),
             )
+            .where(visible_to(principal))
         ):
             if version <= families[(org, name)].version:
                 versions[(org, name)].add(version)
