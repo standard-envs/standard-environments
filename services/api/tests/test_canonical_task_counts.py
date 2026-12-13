@@ -131,6 +131,32 @@ def test_shared_job_is_a_set_based_job_id_clause() -> None:
     assert " IN (SELECT " in sql
 
 
+@pytest.mark.parametrize("families", [None, [("o", "t")]])
+def test_the_lineage_arm_reads_its_jobs_through_job_submissions(
+    families: list[tuple[str, str]] | None,
+) -> None:
+    """The walk's jobs come back through `job_submissions`, whose statistics size the
+    set, so Postgres hashes it instead of rescanning it per row (STA-946)."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services.benchmark_access import _shared_job_ids
+
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    ids = _shared_job_ids(viewer, families=families)
+
+    _, lineage = ids.selects
+    assert lineage.get_final_froms() == [JobSubmission.__table__]
+    assert [c.name for c in lineage.selected_columns] == ["job_id"]
+    # Only the walk's origins that reach a shared run, never every job.
+    kept = lineage.whereclause
+    assert kept.operator is sa.sql.operators.in_op
+    assert kept.left.compare(JobSubmission.__table__.c.job_id)
+    (origin,) = kept.right.element.selected_columns
+    assert (origin.name, origin.table.recursive) == ("origin_job_id", True)
+    reaches = kept.right.element.whereclause
+    assert reaches.operator is sa.sql.operators.in_op
+    assert reaches.left.compare(origin.table.c.job_id)
+
+
 def test_shared_job_family_filter_includes_returned_forks() -> None:
     """The family shortcut includes a fork by its parent's family."""
     from sqlalchemy.dialects import postgresql
