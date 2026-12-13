@@ -1644,6 +1644,11 @@ is logged and never refuses the launch. Where `usage_close_enabled` is set,
 terminal jobs, including jobs finished without an ack. When idle it reads only
 pending marks. See [compute usage metering](../architectures/compute-usage-metering.md).
 
+On Cloud SQL, the control worker with `usage_close_enabled` also consumes the
+shared compute usage view asks and records alerts for the first rebuilt total
+above each organization's monthly spend threshold. A control worker on an
+isolated Postgres database still rebuilds its local views.
+
 The same reconcile's `activity_counts` step folds `activity_in_flight_deltas`
 and prunes 1 ms `activity_launch_buckets` past 30 days (one read, zero commits
 when idle). The `ge-billing` Cloud Run job imports the bill and prices the

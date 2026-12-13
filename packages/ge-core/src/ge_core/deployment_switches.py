@@ -151,10 +151,10 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     DeploymentSwitch(
         "worker",
         "usage_close_enabled",
-        "the main VM's sweep closing finished jobs' open usage attempts",
+        "the main VM's usage close sweep, shared usage views and spend alerts",
         SwitchIntent.PROD_ONLY,
-        reason="only the main VM reads the lanes' phase reports; a laptop reads "
-        "the same Cloud SQL rows and has no such reports",
+        reason="only the main VM reads the lanes' phase reports and drains shared "
+        "usage asks so it can alert on committed charges",
         prod_value="true",
     ),
     DeploymentSwitch(

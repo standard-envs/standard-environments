@@ -40,6 +40,7 @@ production. `.env.local.example` has one block per mode, copied into the root `.
   `GE_DEPLOYMENT_NAME=local-<user>`. Job rows are scoped by deployment, so the local
   dispatcher and sweeps touch only this machine's rows; every machine or worktree that
   runs a worker needs its own name. Pages read REST here by design (section 2a).
+  The main VM consumes the shared compute usage view asks so it can send spend alerts.
 - **Isolated** (experiments, and branches that add a migration): `mise run dev:db` creates
   and migrates `ge_test_dev_<user>` on the local Postgres, adds the five dev identities
   of `DEFAULT_FIXTURES` as `users` rows and one accepted benchmark task
@@ -55,6 +56,7 @@ production. `.env.local.example` has one block per mode, copied into the root `.
   run. It runs its own
   listing consumer for the loopback `ge_test_dev_<user>` database and its own Zero
   (section 2a). Shared and developer databases do not enable the local consumer.
+  An isolated control worker also rebuilds its own compute usage views.
   Zero's authorize step reads the signed-in identity from `users`, so
   on 2026-11-16 a database without those rows answered 401 and pages read REST.
 

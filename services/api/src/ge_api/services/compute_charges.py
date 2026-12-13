@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from operator import itemgetter
 from typing import Any
 from uuid import UUID
@@ -11,11 +13,25 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import ComputeCharge, ComputeChargeTotal
-from ge_api.services.compute_usage import AttemptView, organization_of
+from ge_api.db.tables import ComputeCharge, ComputeChargeTotal, ComputeSpendAlert
+from ge_api.services.compute_usage import (
+    PLATFORM_ORGANIZATION,
+    AttemptView,
+    organization_of,
+)
 from ge_core.metering.charges import launch_is_charged
 
 Row = dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class SpendAlert:
+    """The warning data for a newly claimed threshold crossing."""
+
+    month: str
+    organization_id: str
+    charged_cents: int
+    threshold_cents: int
 
 
 def _state(attempts: Sequence[AttemptView]) -> str:
@@ -106,13 +122,64 @@ async def _sync(
         )
 
 
+async def _claim_spend_alerts(
+    session: AsyncSession,
+    month: str,
+    totals: Sequence[Row],
+    threshold_cents: int,
+    excluded_organizations: Collection[str],
+) -> list[SpendAlert]:
+    """Claim the first alert per organization, billing month and threshold."""
+    by_organization: dict[str, int] = defaultdict(int)
+    for row in totals:
+        organization_id = row["organization_id"]
+        if (
+            organization_id != PLATFORM_ORGANIZATION
+            and organization_id not in excluded_organizations
+        ):
+            by_organization[organization_id] += row["charge_cents"]
+    candidates = [
+        {
+            "month": month,
+            "organization_id": organization_id,
+            "threshold_cents": threshold_cents,
+            "charged_cents": charged_cents,
+        }
+        for organization_id, charged_cents in by_organization.items()
+        if charged_cents > threshold_cents
+    ]
+    if not candidates:
+        return []
+    table = ComputeSpendAlert
+    inserted = await session.execute(
+        insert(table)
+        .on_conflict_do_nothing()
+        .returning(table.organization_id, table.charged_cents),
+        candidates,
+    )
+    return [
+        SpendAlert(month, organization_id, charged_cents, threshold_cents)
+        for organization_id, charged_cents in inserted.all()
+    ]
+
+
 async def sync_charges(
-    session: AsyncSession, month: str, views: Sequence[AttemptView]
-) -> None:
-    """Bring *month*'s charge rows to what *views* charge."""
+    session: AsyncSession,
+    month: str,
+    views: Sequence[AttemptView],
+    *,
+    spend_alert_threshold_cents: int | None = None,
+    excluded_organizations: Collection[str] = (),
+) -> list[SpendAlert]:
+    """Bring *month*'s charge rows up to date and return newly claimed spend alerts."""
     totals, runs = charge_rows(month, views)
     await _sync(session, ComputeChargeTotal, month, totals)
     await _sync(session, ComputeCharge, month, runs)
+    if spend_alert_threshold_cents is None:
+        return []
+    return await _claim_spend_alerts(
+        session, month, totals, spend_alert_threshold_cents, excluded_organizations
+    )
 
 
 def _owned_by(

@@ -806,8 +806,19 @@ async def serve(settings: WorkerSettings) -> None:
                 else None
             )
             usage = (
-                asyncio.create_task(compute_usage_stored(sessionmaker, stop))
+                asyncio.create_task(
+                    compute_usage_stored(
+                        sessionmaker,
+                        stop,
+                        spend_alert_threshold_cents=(
+                            int(settings.spend_alert_usd * 100)
+                            if settings.usage_close_enabled
+                            else None
+                        ),
+                    )
+                )
                 if "control" in queues
+                and (settings.usage_close_enabled or not database.cloud_sql_instance)
                 else None
             )
             # No reader yet by design: stacked pull requests add them, and the rows

@@ -29,6 +29,8 @@ from ge_core.ports.identity import OrganizationKind, OrganizationRole, Principal
 #: 2026-12-08 10:00 in Los Angeles, the bill's day.
 LAUNCHED = datetime(2026, 12, 8, 18, tzinfo=UTC)
 LAB = "00000000-0000-4000-8000-0000000000aa"
+STUDIO = "00000000-0000-4000-8000-0000000000bb"
+INTERNAL = "00000000-0000-4000-8000-0000000000cc"
 ANN = Principal(user_id="ann", role=Role.CONTRIBUTOR)
 
 
@@ -222,6 +224,57 @@ async def test_a_month_writes_only_the_rows_that_changed() -> None:
         {"2026-12", LAB, "left", "harbor_run"},
     ]
     assert run == ("compute_charges", "INSERT", [_run("new", 4, "charged")])
+
+
+@pytest.mark.parametrize("already_alerted", [False, True])
+async def test_spend_alert_uses_organization_totals_and_only_new_claims(
+    already_alerted: bool,
+) -> None:
+    """Only a newly claimed organization over the threshold can produce an alert."""
+    session = AsyncMock()
+    views = [
+        _attempt(cents=6_000),
+        _attempt("other", cents=4_001, user="bob", feature="task_qa"),
+        _attempt("boundary", cents=10_000, organization=STUDIO),
+        _attempt("unassigned", cents=20_000, organization=None),
+        _attempt("internal", cents=30_000, organization=INTERNAL),
+    ]
+    claimed = [] if already_alerted else [(LAB, 10_001)]
+
+    def execute(statement: Any, parameters: Any = None) -> MagicMock:
+        """Return empty charge tables and expose the parameters of the alert insert."""
+        if statement.is_select:
+            return MagicMock(mappings=lambda: [])
+        if statement.table.name == "compute_spend_alerts":
+            assert parameters == [
+                {
+                    "month": "2026-12",
+                    "organization_id": LAB,
+                    "threshold_cents": 10_000,
+                    "charged_cents": 10_001,
+                }
+            ]
+            return MagicMock(all=lambda: claimed)
+        return MagicMock()
+
+    session.execute.side_effect = execute
+    alerts = await charges.sync_charges(
+        session,
+        "2026-12",
+        views,
+        spend_alert_threshold_cents=10_000,
+        excluded_organizations={INTERNAL},
+    )
+
+    if already_alerted:
+        assert alerts == []
+    else:
+        [alert] = alerts
+        assert (alert.month, alert.organization_id, alert.charged_cents) == (
+            "2026-12",
+            LAB,
+            10_001,
+        )
 
 
 def _organization(

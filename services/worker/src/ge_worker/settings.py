@@ -132,8 +132,10 @@ class WorkerSettings(BaseSettings):
     #: How often remote lanes scan for jobs and secrets no live GE row explains
     #: (ticket 121); `0` disables provider scans but keeps shared workflow recovery.
     reconcile_interval_seconds: int = DEFAULT_RECONCILE_INTERVAL_SECONDS
-    #: The main VM closes finished jobs' open usage attempts for the billing job.
+    #: The main VM closes open attempts and owns the Cloud SQL usage views.
     usage_close_enabled: bool = False
+    #: The monthly charge in dollars an organization must exceed to send an alert.
+    spend_alert_usd: Decimal = Field(default=Decimal(100), gt=0, decimal_places=2)
     #: The `ge-billing` job's export table, `project.dataset.table`; bills that project.
     billing_export_table: str = ""
     #: A bill line's usage day is reported as a jump at or above this many dollars...
