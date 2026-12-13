@@ -1488,8 +1488,8 @@ authorization and durable evidence rules.
   `scripts/cli-run-followup.sh` every 5 min to find publication candidates and retained
   runs.
 - Stripe's signed Checkout, refund and dispute deliveries move prepaid balances.
-  The browser also asks once at the Checkout return. [ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)
-  describes the ledger keys and Stripe's delivery retries.
+  An authorized caller can also use the confirm endpoint after Stripe returns. The
+  Settings top-up UI will call it once per return in PR 3b. [ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)
 - `infra/beast/ge-release-healer.timer` runs `scripts/release_healer.py` every 5 min to
   re-run a stalled CI or Build images run for `main`'s tip (a release, not the healer,
   migrates and deploys). Workflow events own normal checks; this bounded repair keeps a build that stops moving recoverable.

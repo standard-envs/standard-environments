@@ -102,6 +102,7 @@ async def start_checkout(
     """Create an organization-bound Checkout and store it before returning its URL."""
     customer = await ensure_stripe_customer(session, stripe, organization_id)
     settings = f"{origin}/settings?section=charges&org={organization_id}"
+    # The Settings top-up UI in PR 3b owns the return handler and its confirm call.
     success = f"{settings}&checkout=success&session_id={{CHECKOUT_SESSION_ID}}"
     checkout = await stripe.create_checkout(
         {

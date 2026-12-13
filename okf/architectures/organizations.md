@@ -368,9 +368,9 @@ its submitter every value.
 [ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md) adds two owner-only browser
 session calls for personal and shared organizations. Create a Checkout with
 `POST /organizations/{organization_id}/billing/checkout` and `amount_usd_cents`
-as an integer of at least 500. Follow the returned Stripe URL. After payment,
-`POST /organizations/{organization_id}/billing/checkout/{session_id}/confirm`
-returns its state. A plain member gets 403. Unknown organizations and Checkouts
+as an integer of at least 500. Follow the returned Stripe URL. A caller can
+confirm payment using `POST /organizations/{organization_id}/billing/checkout/{session_id}/confirm`.
+The Settings top-up UI will call it on return in PR 3b. A plain member gets 403. Unknown organizations and Checkouts
 outside the requested organization get 404. Checkout needs the Stripe API key
 and a configured return origin. A payment with mismatched Stripe details gets 409.
 

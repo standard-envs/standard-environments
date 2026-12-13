@@ -30,7 +30,7 @@ per organization. It creates the customer with a stable Stripe idempotency key
 and stores the winning ID with a conditional write. Stripe hosts payment entry.
 The API constructs both return links from its configured web origin.
 
-The caller's return and Stripe's signed delivery use the same fulfillment.
+An authorized client's confirmation and Stripe's signed delivery use the same fulfillment.
 It verifies the local Checkout, organization metadata, customer, currency,
 amount, and paid PaymentIntent. Stripe can deliver a refund or dispute first.
 The API then looks up the Checkout by PaymentIntent and settles a matching local
@@ -48,7 +48,7 @@ trigger applies every movement to the balance at commit.
 
 ## Consequences
 
-The customer ID and payment tables stay outside Zero. Checkout is event-driven,
-with one confirmation on return and Stripe's delivery retries after failures.
+The customer ID and payment tables stay outside Zero. Stripe retries failed
+deliveries. An authorized client can also confirm a session after Stripe returns.
+The Settings top-up control and its one-shot confirmation ship together in PR 3b.
 The migration can be downgraded while the Stripe tables and customer IDs are empty.
-The Settings control and the prepaid launch gate ship in separate changes.
