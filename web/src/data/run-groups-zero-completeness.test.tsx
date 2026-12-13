@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
+import type { Identity } from "@/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { installFakeEventSource } from "@/lib/live-events.test-support";
@@ -374,10 +375,10 @@ it("scopes fallback ownership to the viewer, role and benchmark", async () => {
   const request = vi.fn<(url: string) => Promise<Response>>(async () => Response.json([SAFE]));
   vi.stubGlobal("fetch", request);
   const second = { kind: "custom", id: "5d0c1e2f-0000-4000-8000-00000000beef" } as const;
+  const initialProps: { viewer: Identity; source: api.BenchmarkSource } = { viewer: VIEWER, source: SOURCE };
   const view = renderHook(
-    ({ viewer, source }: { viewer: Parameters<typeof useAnalyzeRunOwnership>[0]; source: typeof SOURCE | typeof second }) =>
-      useAnalyzeRunOwnership(viewer, source, new Set([SAFE])),
-    { initialProps: { viewer: VIEWER, source: SOURCE }, wrapper: wrapper() },
+    ({ viewer, source }) => useAnalyzeRunOwnership(viewer, source, new Set([SAFE])),
+    { initialProps, wrapper: wrapper() },
   );
 
   await waitFor(() => expect(view.result.current.owned?.has(SAFE)).toBe(true));
