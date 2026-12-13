@@ -22,8 +22,8 @@ interface PendingReset {
 
 // Review finding (answers outlive their queries) shown invalid: a collected refusal must still hide
 // the scope's older pages, and dropping a collected success would revive an older refusal.
-/** A client's REST answers since its first refusal, oldest first by query hash. */
-type Answers = Map<string, { readonly queryKey: QueryKey; readonly refused: boolean }>;
+/** A client's REST answers since its first refusal, oldest first by query hash, each with its refusal (none for a success). */
+type Answers = Map<string, { readonly queryKey: QueryKey; readonly refusal: unknown }>;
 
 const clearedRevocationByClient = new WeakMap<QueryClient, Map<string, number>>();
 const pendingResetByClient = new WeakMap<QueryClient, Map<string, PendingReset>>();
@@ -61,7 +61,7 @@ function recordAnswer(answers: Answers, query: Query, refusal?: unknown): void {
     refusalByQuery.set(query, refusal);
   }
   answers.delete(query.queryHash);
-  answers.set(query.queryHash, { queryKey: query.queryKey, refused: refusal !== undefined });
+  answers.set(query.queryHash, { queryKey: query.queryKey, refusal });
 }
 
 /** Whether a cache update is a server's own success; `setQueryData` marks its write `manual`. */
@@ -117,20 +117,25 @@ function inScope(scopeKey: QueryKey) {
   return /** Whether *candidate* is in the scope. */ (candidate: readonly unknown[]) => partialMatchKey(candidate, scopeKey);
 }
 
-/** Return true when *scope*'s newest REST answer is a refusal and something of it is still cached. */
-export function isQueryScopeAccessRefused(
-  client: QueryClient,
-  scope:
-    | { readonly queryKey: QueryKey; readonly predicate?: undefined }
-    | { readonly queryKey?: undefined; readonly predicate: (queryKey: readonly unknown[]) => boolean },
-): boolean {
+/** A cache scope: every key under `queryKey`, or every key `predicate` accepts. */
+type Scope =
+  | { readonly queryKey: QueryKey; readonly predicate?: undefined }
+  | { readonly queryKey?: undefined; readonly predicate: (queryKey: readonly unknown[]) => boolean };
+
+/** The refusal *scope*'s newest REST answer carries while something of it is still cached, else undefined. */
+export function scopeRefusal(client: QueryClient, scope: Scope): unknown {
   const matches = scope.queryKey ? inScope(scope.queryKey) : scope.predicate;
-  let refused = false;
+  let refusal: unknown;
   for (const answer of answersOf(client).values()) {
-    if (matches(answer.queryKey)) refused = answer.refused;
+    if (matches(answer.queryKey)) refusal = answer.refusal;
   }
-  return refused && client.getQueryCache().getAll().some(/** Rows or a refusal the scope still holds. */ (query) =>
-    matches(query.queryKey) && (query.state.data !== undefined || isQueryAccessRefused(query)));
+  return refusal !== undefined && client.getQueryCache().getAll().some(/** Rows or a refusal the scope still holds. */ (query) =>
+    matches(query.queryKey) && (query.state.data !== undefined || isQueryAccessRefused(query))) ? refusal : undefined;
+}
+
+/** Return true when *scope*'s newest REST answer is a refusal and something of it is still cached. */
+export function isQueryScopeAccessRefused(client: QueryClient, scope: Scope): boolean {
+  return scopeRefusal(client, scope) !== undefined;
 }
 
 /** Mask cached query data in place when *queryKey* currently or persistently holds a 401/403/404 refusal. */
