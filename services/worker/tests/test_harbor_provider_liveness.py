@@ -277,12 +277,13 @@ async def _trace_harbor_single_step_verifier_kind(
     observed: list[str] = []
 
     class RuntimeTrace:
+        agent_environment = SimpleNamespace(egress_policy_failed=False)
         config = SimpleNamespace(verifier=SimpleNamespace(disable=False))
         task = SimpleNamespace(
             config=SimpleNamespace(verifier=SimpleNamespace(user="root"))
         )
-        # Harbor builds this TrialResult itself; config, task and paths stay hand-built
-        # because tracing a private method cannot make a real Trial without a container.
+        # Harbor builds this TrialResult itself; agent_environment, config, task and
+        # paths stay hand-built since a private-method trace cannot make a real Trial.
         result = _fixture_trial_result()
         paths = SimpleNamespace(artifacts_dir=Path("/runtime-trace/artifacts"))
         _verifier_timeout_sec = 30.0
