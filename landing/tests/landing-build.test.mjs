@@ -37,6 +37,7 @@ test("the CLI reference is built and indexed as a public page", () => {
   assert.match(html, /<h1>CLI reference<\/h1>/);
   assert.doesNotMatch(html, /\b(?:uv tool|pip3?) install[^<]*\bge-cli\b/);
   assert.match(html, /Version-pinned install commands will be published here after the official release is verified on PyPI/);
+  assert.match(html, /reference solution for a score of 1 only if the no-op earns a clean 0/);
   assert.doesNotMatch(html, /dev\.standardenvs\.com|github\.com\/davidbzyk\/general-environments/);
   assert.ok(readBuilt(site.out, "llms.txt").includes("[CLI reference](https://standardenvs.com/docs/cli/)"));
 });
