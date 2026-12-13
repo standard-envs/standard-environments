@@ -1060,3 +1060,12 @@ def test_the_cli_and_task_format_guides_qualify_stock_harbor_run():
             "runs under stock harbor run, unless it relies on a change the platform"
             " has made to Harbor."
         ) in _text(_block(slug, block_id)), slug
+
+
+def test_trial_guide_names_the_empty_preview_option_and_what_it_leaves_alone():
+    """The trial guide documents `empty_if_unavailable`, its 204 and what stays 404."""
+    text = _inline(_block("read-a-trial", "read-a-trial-no-trajectory")["content"])
+    assert "empty_if_unavailable=true" in text
+    assert "steps/<name>/agent/trajectory.json" in text
+    assert "empty 204 instead of a 404" in text
+    assert "a purged run, a trial it may not read or a server error" in text

@@ -12,6 +12,8 @@ sources:
   - "services/api/src/ge_api/services/display_purge.py"
   - "services/api/src/ge_api/services/trial_display.py"
   - "services/api/src/ge_api/services/trial_artifacts.py"
+  - "services/api/src/ge_api/routers/trials.py"
+  - "web/src/data/trial-stream.ts"
   - "services/api/src/ge_api/services/transcript_projection.py"
   - "services/api/src/ge_api/services/trace_metrics.py"
   - "services/api/src/ge_api/services/display_preparation.py"
@@ -55,7 +57,10 @@ Preparation caps each source and serialized artifact at 64 MiB and each artifact
 It checks native source size before folding, checks complete input before scrubbing,
 scrubs one complete step at a time, and inserts at most 32 chunks per batch.
 Scopes that exceed a preparation limit publish `unavailable` with `display_limit`;
-they are never truncated, and retained original files remain downloadable.
+they are never truncated, and retained original files remain downloadable. A source the
+artifact reader refuses before those checks (over its own 512 MiB bound, unsafe, unreadable or
+not valid JSON) never reaches them and publishes the generic `unavailable` with
+`trajectory_absent_or_refused`.
 An absent step stays pending while the trial's preparation request is active;
 only a completed preparation can establish that the step artifact is absent. The
 trial page re-reads a pending preparation when its projection row is written (a
@@ -82,9 +87,9 @@ revoked, or expired credentials fall back to live vault keys and shape patterns.
 Only admin per-run purge (`purged_at IS NOT NULL`) deletes derived playback as well as
 pending preparation work; non-purge source updates mark existing `ready` rows `pending`
 without deleting their metadata or chunks while enqueuing replacement preparation (so Zero
-and REST stay in sync), and `save_trial_display` preserves existing saved transcripts rather
-than overwriting them with `trajectory_absent_or_refused` (only explicit `display_limit`
-bounds publish `unavailable`). The saved transcript and the saved trace metrics come from
+and REST stay in sync), and `save_trial_display` preserves an existing saved transcript whose projector and scrub
+versions are current when the read returns no replacement content, and with no such copy writes
+`unavailable` with `trajectory_absent_or_refused` (an explicit bound writes `display_limit`). The saved transcript and the saved trace metrics come from
 the trial's own tree; when that tree holds no agent trajectory (a grader that refused a
 regrade before copying the agent's files, STA-170), `with_agent_tree` swaps in the
 agent-phase tree (`locate_trial_artifacts(..., phase=AGENT_PHASE)`) if that one holds a
@@ -213,7 +218,22 @@ replicate raw credentials or the complete evidence store. Chunk bodies remain be
 the bounded authenticated API. REST remains available when the replica is absent.
 A removed replica row hides cached playback and explicitly revalidates metadata. A
 404 after known revocation shows an unavailable error and blocks legacy fallback,
-including cached legacy evidence, on every workbench and trial transcript path.
+including cached legacy evidence, on every workbench and trial transcript path. A 404
+with no known revocation is read as an older server (`PreparedDisplayUnsupported`), and,
+like any `unavailable` or `failed` display, it enables the legacy raw preview read.
+
+`artifact_absent` is that display's answer for a step scope with no row while the root row
+is current or preserved and no preparation request is active; it reports saved rows, not
+whether a file exists, so no page skips the raw read on it. The raw preview
+`GET /trials/{id}/artifacts/{name}` takes `empty_if_unavailable=true` (default false). For
+the combined, explicit root or per-step trajectory it answers a bodyless 204 where an
+authorized, resolved, unpurged trial's current scrubbed read returns the reader's one
+unavailable value (`read_artifact` answers not in the catalog, not on disk and refused by its
+safety checks alike, so an unreadable trajectory is a 204 too). An unresolved or denied trial,
+a purged run, a thrown error (503 included), any other artifact and every download keep their
+status, with `private, no-store` on all of them. `fetchTracePreview` always sends the flag and
+reads a 204 or an older server's 404 as `null`, so the recorded fallback of the workbench and
+the trial page, the Traces panel and live-completion recovery behave alike on every lane and harness.
 A first Zero task digest matching the REST cache confirms that content without another
 workspace request; a first mismatched digest or later revision refreshes the workspace.
 Task projection removal likewise hides cached instruction and criteria until a fresh

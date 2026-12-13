@@ -1,0 +1,63 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent2/sta-902-empty-trajectory-preview"
+  at: "2026-12-13T02:13:08.095854Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note (222 lines) and checked its edited passages against code: the limit and save_trial_display wording against trial_display.py:486-565 and trial_artifacts.py:146-152,3939-3953; artifact_absent against trial_display.py:269-324; the 404 and legacy-fallback sentence against prepared-display.ts:36-75 and prepared-display-hooks.tsx:14-90; the opt-in paragraph against get_trial_artifact in routers/trials.py, ResolvedTrialArtifacts.purged in trial_artifacts.py and fetchTracePreview in trial-stream.ts. The version-constant (lines 145-153) and Zero allowlist (201-213) passages were not re-checked against code."
+  details: "Corrected the display_limit, saved-copy and artifact_absent wording and the known-revocation versus legacy 404 distinction, and recorded the empty_if_unavailable 204 opt-in on the raw artifact preview."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent2/sta-902-empty-trajectory-preview"
+  at: "2026-12-13T02:13:10.740588Z"
+  kind: reread
+  status: pass
+  method: "Read the trial-guide sentences (docs-authoring.md:196-210) against the new read-a-trial-no-trajectory block in read-a-trial.json and test_docs_seed_content.py; the other lines of the note were not re-read."
+  details: "Added the read-a-trial-no-trajectory paragraph and the test that holds its option name, step path and unchanged answers."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent2/sta-902-empty-trajectory-preview"
+  at: "2026-12-13T02:49:00.934809Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note (222 lines) and checked its edited passages against code: the limit wording against trial_display.py:486-565, trial_artifacts.py:146-152,1790-1830 (read errors and invalid JSON give no document) and 3939-3953 (unsafe, over-512 MiB); save_trial_display against trial_display.py:486-565; artifact_absent against trial_display.py:269-324; the 404 and legacy-fallback sentence against prepared-display.ts:36-75 and prepared-display-hooks.tsx:14-90; the opt-in paragraph against get_trial_artifact in routers/trials.py, read_artifact's docstring at trial_artifacts.py:1377-1379, ResolvedTrialArtifacts.purged and fetchTracePreview in trial-stream.ts. The version-constant (lines 145-153) and Zero allowlist (201-213) passages were not re-checked against code."
+  details: "Corrected the display_limit, saved-copy and artifact_absent wording and the known-revocation versus legacy 404 distinction, and recorded the empty_if_unavailable 204 opt-in on the raw artifact preview, including that an unreadable trajectory is a 204 too."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent2/sta-902-empty-trajectory-preview"
+  at: "2026-12-13T02:52:31.231313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed (one optional empty_if_unavailable query parameter and a 204 response on GET /trials/{trial_id}/artifacts/{name}); none of the six was read in full. Searched each body with grep for empty_if_unavailable, get_trial_artifact, artifacts/{name, artifacts/agent, trajectory preview, raw preview, read_artifact, fetchTracePreview, openapi and trials/{: the only hits on the changed route family were run-submission.md:3487 (the task-qa session artifacts route, a different route) and run-outcome-classification.md:270 and dataset-taxonomy-publication.md:820 (GET /trials/{id} and retry-grading, other routes); the other openapi hits are older attestation entries and the rest-inventory.md description of the inventory, whose check pnpm rest-inventory:check reported up to date."
+  details: "Attestation only (STA-902): openapi.json gains an optional empty_if_unavailable query parameter and a 204 response on the raw trial artifact preview; nothing this note describes changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-902-empty-trajectory-preview"
+  at: "2026-12-13T02:52:31.231313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed (one optional empty_if_unavailable query parameter and a 204 response on GET /trials/{trial_id}/artifacts/{name}); none of the six was read in full. Searched each body with grep for empty_if_unavailable, get_trial_artifact, artifacts/{name, artifacts/agent, trajectory preview, raw preview, read_artifact, fetchTracePreview, openapi and trials/{: the only hits on the changed route family were run-submission.md:3487 (the task-qa session artifacts route, a different route) and run-outcome-classification.md:270 and dataset-taxonomy-publication.md:820 (GET /trials/{id} and retry-grading, other routes); the other openapi hits are older attestation entries and the rest-inventory.md description of the inventory, whose check pnpm rest-inventory:check reported up to date."
+  details: "Attestation only (STA-902): openapi.json gains an optional empty_if_unavailable query parameter and a 204 response on the raw trial artifact preview; nothing this note describes changes."
+- note: "okf/architectures/run-submission.md"
+  by: "agent2/sta-902-empty-trajectory-preview"
+  at: "2026-12-13T02:52:31.231313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed (one optional empty_if_unavailable query parameter and a 204 response on GET /trials/{trial_id}/artifacts/{name}); none of the six was read in full. Searched each body with grep for empty_if_unavailable, get_trial_artifact, artifacts/{name, artifacts/agent, trajectory preview, raw preview, read_artifact, fetchTracePreview, openapi and trials/{: the only hits on the changed route family were run-submission.md:3487 (the task-qa session artifacts route, a different route) and run-outcome-classification.md:270 and dataset-taxonomy-publication.md:820 (GET /trials/{id} and retry-grading, other routes); the other openapi hits are older attestation entries and the rest-inventory.md description of the inventory, whose check pnpm rest-inventory:check reported up to date."
+  details: "Attestation only (STA-902): openapi.json gains an optional empty_if_unavailable query parameter and a 204 response on the raw trial artifact preview; nothing this note describes changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent2/sta-902-empty-trajectory-preview"
+  at: "2026-12-13T02:52:31.231313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed (one optional empty_if_unavailable query parameter and a 204 response on GET /trials/{trial_id}/artifacts/{name}); none of the six was read in full. Searched each body with grep for empty_if_unavailable, get_trial_artifact, artifacts/{name, artifacts/agent, trajectory preview, raw preview, read_artifact, fetchTracePreview, openapi and trials/{: the only hits on the changed route family were run-submission.md:3487 (the task-qa session artifacts route, a different route) and run-outcome-classification.md:270 and dataset-taxonomy-publication.md:820 (GET /trials/{id} and retry-grading, other routes); the other openapi hits are older attestation entries and the rest-inventory.md description of the inventory, whose check pnpm rest-inventory:check reported up to date."
+  details: "Attestation only (STA-902): openapi.json gains an optional empty_if_unavailable query parameter and a 204 response on the raw trial artifact preview; nothing this note describes changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent2/sta-902-empty-trajectory-preview"
+  at: "2026-12-13T02:52:31.231313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed (one optional empty_if_unavailable query parameter and a 204 response on GET /trials/{trial_id}/artifacts/{name}); none of the six was read in full. Searched each body with grep for empty_if_unavailable, get_trial_artifact, artifacts/{name, artifacts/agent, trajectory preview, raw preview, read_artifact, fetchTracePreview, openapi and trials/{: the only hits on the changed route family were run-submission.md:3487 (the task-qa session artifacts route, a different route) and run-outcome-classification.md:270 and dataset-taxonomy-publication.md:820 (GET /trials/{id} and retry-grading, other routes); the other openapi hits are older attestation entries and the rest-inventory.md description of the inventory, whose check pnpm rest-inventory:check reported up to date."
+  details: "Attestation only (STA-902): openapi.json gains an optional empty_if_unavailable query parameter and a 204 response on the raw trial artifact preview; nothing this note describes changes."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent2/sta-902-empty-trajectory-preview"
+  at: "2026-12-13T02:52:31.231313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed (one optional empty_if_unavailable query parameter and a 204 response on GET /trials/{trial_id}/artifacts/{name}); none of the six was read in full. Searched each body with grep for empty_if_unavailable, get_trial_artifact, artifacts/{name, artifacts/agent, trajectory preview, raw preview, read_artifact, fetchTracePreview, openapi and trials/{: the only hits on the changed route family were run-submission.md:3487 (the task-qa session artifacts route, a different route) and run-outcome-classification.md:270 and dataset-taxonomy-publication.md:820 (GET /trials/{id} and retry-grading, other routes); the other openapi hits are older attestation entries and the rest-inventory.md description of the inventory, whose check pnpm rest-inventory:check reported up to date."
+  details: "Attestation only (STA-902): openapi.json gains an optional empty_if_unavailable query parameter and a 204 response on the raw trial artifact preview; nothing this note describes changes."

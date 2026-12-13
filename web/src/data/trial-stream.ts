@@ -769,13 +769,13 @@ export interface TrialTraceContent extends TrialTrace {
   readonly text: string;
 }
 
-/** Read trace JSON with optional cancellation shared by its caller. */
-async function traceJson(path: string, signal?: AbortSignal): Promise<unknown> {
+/** Read trace JSON with optional cancellation shared by its caller; `emptyIs204` reads a 204 as null. */
+async function traceJson(path: string, signal?: AbortSignal, emptyIs204 = false): Promise<unknown> {
   signal?.throwIfAborted();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET", signal,
   });
-  if (response.status === 404) return null;
+  if (response.status === 404 || (emptyIs204 && response.status === 204)) return null;
   if (!response.ok) {
     throw new ApiRequestError(`Trial traces request failed with HTTP ${response.status}`, response.status);
   }
@@ -813,14 +813,15 @@ export async function fetchTrialTraces(
   return z.array(artifactSchema).parse(payload).map(toTrace);
 }
 
-/** One JSON read of a trace: whole, or its last 4 MiB with `truncated` set. */
+/** One JSON read of a trace: whole, or its last 4 MiB with `truncated` set; null when the API has none (204) or is older (404). */
 async function fetchTracePreview(trialId: string, name: string, signal?: AbortSignal) {
   const payload = await traceJson(
     `/trials/${encodeURIComponent(trialId)}/artifacts/${name
       .split("/")
       .map(encodeURIComponent)
-      .join("/")}`,
+      .join("/")}?empty_if_unavailable=true`,
     signal,
+    true,
   );
   return payload === null ? null : artifactContentSchema.parse(payload);
 }
