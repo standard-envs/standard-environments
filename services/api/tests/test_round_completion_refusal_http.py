@@ -13,6 +13,7 @@ from ge_api.deps import get_api_config, get_current_user, get_services, get_sess
 from ge_api.routers import custom_benchmarks, datasets, leaderboard_model_groups
 from ge_api.schemas import (
     DatasetLeaderboardProgressConfigurationRead,
+    DatasetLeaderboardProgressJudgeConfigurationRead,
     DatasetLeaderboardProgressRead,
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
@@ -203,7 +204,14 @@ async def test_opt_in_keeps_successful_plan_shape(
             harness="codex",
             harness_version="1.0",
             reasoning_effort="high",
-            judges=[],
+            judges=[
+                DatasetLeaderboardProgressJudgeConfigurationRead(
+                    backend="task_default",
+                    model="task_default",
+                    effort="provider_default",
+                    trial_count=1,
+                )
+            ],
         ),
         contributors=[],
         round_number=1,
