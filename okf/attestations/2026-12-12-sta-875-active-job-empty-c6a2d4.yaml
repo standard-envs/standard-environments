@@ -5,3 +5,73 @@
   status: pass
   method: "Read the run-discovery bullet against get_active_job in services/api/src/ge_api/routers/jobs.py and fetchActiveJob in web/src/data/client.ts, and the new API and client tests. The rest of the note was not re-read."
   details: "The web active-job lookup asks for 204 when idle; a request without the flag stays 404."
+- note: "okf/architectures/rest-inventory.md"
+  by: "grok/sta-875-active-job-empty"
+  at: "2026-12-13T01:11:42.789126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched rest-inventory.md for empty_if_idle, GET /jobs/active, get_active_job and fetchActiveJob. It does not name that lookup. Not re-read."
+  details: "openapi.json gained empty_if_idle on GET /jobs/active. This note does not describe that lookup."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "grok/sta-875-active-job-empty"
+  at: "2026-12-13T01:11:45.639848Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched run-outcome-classification.md for empty_if_idle, GET /jobs/active and fetchActiveJob. It does not name that lookup. Not re-read."
+  details: "openapi.json gained empty_if_idle on GET /jobs/active. This note does not describe that lookup."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/sta-875-active-job-empty"
+  at: "2026-12-13T01:11:48.622527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched run-submission.md for GET /jobs/active, empty_if_idle and the idle no-active-job detail. It does not name that lookup. Not re-read."
+  details: "jobs.py and openapi.json gained empty_if_idle on GET /jobs/active. This note does not describe that lookup."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "grok/sta-875-active-job-empty"
+  at: "2026-12-13T01:11:51.497675Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dataset-taxonomy-publication.md for empty_if_idle, GET /jobs/active and fetchActiveJob. It does not name that lookup. Not re-read."
+  details: "openapi.json gained empty_if_idle on GET /jobs/active. This note does not describe that lookup."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "grok/sta-875-active-job-empty"
+  at: "2026-12-13T01:11:55.935207Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched workos-auth-foundation.md for empty_if_idle, GET /jobs/active and fetchActiveJob. It does not name that lookup. Not re-read."
+  details: "openapi.json gained empty_if_idle on GET /jobs/active. This note does not describe that lookup."
+- note: "okf/schemas/agent-roster.md"
+  by: "grok/sta-875-active-job-empty"
+  at: "2026-12-13T01:11:59.014253Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched agent-roster.md for empty_if_idle, GET /jobs/active and fetchActiveJob. It does not name that lookup. Not re-read."
+  details: "openapi.json gained empty_if_idle on GET /jobs/active. This note does not describe that lookup."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-875-active-job-empty"
+  at: "2026-12-13T01:12:01.513716Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for empty_if_idle, Set up a run and GET /jobs/active. It does not name the idle lookup. Not re-read."
+  details: "run-setup.json now says the page shows Set up a run or Run in progress. This note does not describe that lookup."
+- note: "okf/runbooks/incident-response.md"
+  by: "grok/sta-875-active-job-empty"
+  at: "2026-12-13T01:12:04.674969Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched incident-response.md for empty_if_idle, GET /jobs/active and get_active_job. It does not name that lookup. Not re-read."
+  details: "jobs.py gained empty_if_idle on GET /jobs/active. This note does not describe that lookup."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "grok/sta-875-active-job-empty"
+  at: "2026-12-13T01:12:10.885869Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched self-hosted-model-relay.md for empty_if_idle, GET /jobs/active and fetchActiveJob. It does not name that lookup. Not re-read."
+  details: "client.ts asks empty_if_idle on GET /jobs/active. This note does not describe that lookup."
+- note: "okf/architectures/task-qa.md"
+  by: "grok/sta-875-active-job-empty"
+  at: "2026-12-13T01:12:15.780296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched task-qa.md for empty_if_idle, GET /jobs/active and fetchActiveJob. It does not name that lookup. Not re-read."
+  details: "client.ts asks empty_if_idle on GET /jobs/active. This note does not describe that lookup."
