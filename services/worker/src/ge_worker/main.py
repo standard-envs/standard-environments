@@ -1377,27 +1377,31 @@ def main() -> None:
         raise
 
 
+# Refused, reset or closed connections; Postgres stopping or starting (57P01, 57P03).
+_DATABASE_UNREACHABLE = (
+    ConnectionError,
+    asyncpg.exceptions.ConnectionDoesNotExistError,
+    asyncpg.exceptions.AdminShutdownError,
+    asyncpg.exceptions.CannotConnectNowError,
+)
+
+
 def _database_unreachable(exc: BaseException) -> bool:
-    """True when *exc*, or a driver error it wraps, is a refused or dropped database
-    connection, as a Cloud SQL maintenance restart raises."""
-    chain: list[BaseException] = []
-    error: BaseException | None = exc
-    while error is not None and error not in chain:
-        chain.append(error)
-        if isinstance(error, sa.exc.DBAPIError):
-            if error.connection_invalidated:
-                return True
-            error = error.orig
-            continue
-        if isinstance(
-            error, (ConnectionError, asyncpg.exceptions.ConnectionDoesNotExistError)
-        ) or (
-            isinstance(error, asyncpg.exceptions.InterfaceError)
-            and "connection is closed" in str(error)
-        ):
+    """True when *exc*, or the driver error a SQLAlchemy DBAPIError wraps, is a refused
+    or dropped database connection, as a Cloud SQL maintenance restart raises."""
+    faults: list[BaseException | None] = [exc]
+    if isinstance(exc, sa.exc.DBAPIError):
+        if exc.connection_invalidated:
             return True
-        error = error.__cause__
-    return False
+        faults += [exc.orig, exc.orig.__cause__ if exc.orig else None]
+    return any(
+        isinstance(fault, _DATABASE_UNREACHABLE)
+        or (
+            isinstance(fault, asyncpg.exceptions.InterfaceError)
+            and "connection is closed" in str(fault)
+        )
+        for fault in faults
+    )
 
 
 def _backoff_delay(attempt: int) -> int:

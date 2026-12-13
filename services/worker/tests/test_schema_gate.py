@@ -110,6 +110,12 @@ def _wrapped(
     )
 
 
+def _caused_by(error: Exception, cause: Exception) -> Exception:
+    """*error* raised `from` *cause*, as a library wraps a lower-level fault."""
+    error.__cause__ = cause
+    return error
+
+
 @pytest.mark.parametrize(
     "fault",
     [
@@ -120,6 +126,11 @@ def _wrapped(
             asyncpg.exceptions.UniqueViolationError("duplicate key"),
             AsyncAdapt_asyncpg_dbapi.IntegrityError,
             invalidated=False,
+        ),
+        # Another service's refused connection, wrapped by its client library.
+        _caused_by(
+            RuntimeError("harness catalog unreachable"),
+            ConnectionRefusedError(111, "Connection refused"),
         ),
     ],
 )
@@ -187,6 +198,20 @@ def test_a_settings_crash_reaches_the_alert_format(tmp_path) -> None:
             asyncpg.exceptions.ConnectionDoesNotExistError("connection was closed"),
             AsyncAdapt_asyncpg_dbapi.Error,
             invalidated=True,
+        ),
+        # Postgres refuses connects while it stops or starts, and ends open sessions.
+        asyncpg.exceptions.CannotConnectNowError(
+            "the database system is shutting down"
+        ),
+        asyncpg.exceptions.AdminShutdownError(
+            "terminating connection due to administrator command"
+        ),
+        _wrapped(
+            asyncpg.exceptions.AdminShutdownError(
+                "terminating connection due to administrator command"
+            ),
+            AsyncAdapt_asyncpg_dbapi.Error,
+            invalidated=False,
         ),
     ],
 )
