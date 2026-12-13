@@ -61,3 +61,17 @@
   status: pass
   method: "Read the whole ADR against migration 20261212_ledger_compute_charge.py and metering._record_charge; decision 4 checked against migration 4ae6095e95ee."
   details: "Decision 4 no longer says no balance reads the entries: since ADR-0043 each entry moves its organization's stored balance, which only its owners read; related links ADR-0043."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:27:57.757826Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because packages/ge-core/src/ge_core/ports/identity.py changed: that diff adds the BillingPlan enum (prepaid). Searched the ADR for BillingPlan, plan, balance, billing, ledger, organization and prepaid: every plan hit is the control plane, and the only organization or billing text is the STA-830 invite sentence (lines 83-87), which this enum does not touch. Not re-read otherwise."
+  details: "No text changed: a new billing plan enum moves no claim about invites, roles or hosting."
+- note: "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:28:00.034719Z"
+  kind: reread
+  status: pass
+  method: "Written this session from migration 20261213_organization_billing.py (4ae6095e95ee), identity.py OrganizationBilling and StarterGrant, ledger.py, services/organizations.py require_billing_owner and organization_balance, routers/charges.py, metering.py _record_charge and close_terminal_attempts, STA-917's read-only counts of 2026-12-13 19:18Z, and the scratch Postgres 18 real run on a2b158177 (25 checks and a downgrade/upgrade round trip)."
+  details: "New ADR: the ledger keeps each organization's plan and balance, a personal organization gets the stored starter amount once at enrollment, pilots are funded on purpose, and an entry is reversed once by its mirror (STA-920)."
