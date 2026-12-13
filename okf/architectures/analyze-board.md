@@ -1644,7 +1644,13 @@ wait before then sent a 10.9 MB board to REST 8.9 s into a cold load). A first "
 no rows only means the board has not replicated yet (seen on a cold start), so the page keeps
 waiting (`useZeroBoardParts` treats that empty answer as pending). A later read that is refused (401, 403 or 404, as when the viewer signed out or
 lost access) replaces the board drawn with the refusal; any other
-failed read keeps the board and says the refresh failed.
+failed read keeps the board and says the refresh failed. A refusal stays on screen while
+the board is asked again (a new revision, Refresh or a live frame): until that read answers,
+`useAnalyzeBoardStatus` returns the board's last refusal (`scopeRefusal`) instead of a
+pending read, so the page shows the refusal, not "Loading stored statistics…", and a refused
+model setup keeps its Standard fallback without reading the model rows again. A remount does
+not ask a refused status again. This holds for custom benchmark, public dataset and model
+setup boards (2026-12-13, STA-932: Terra's refused board went back to Loading at each re-read).
 
 ## New trials
 
@@ -2942,4 +2948,5 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   status and REST queries before rendering) so refused boards or older pick reports
   never render across source, calculation-time, retry, or pick changes. The Model
   rows (`benchmark-analyze.tsx`) and the issue list (`analyze-issues.tsx`) hide on their
-  own read's refusal too (2026-12-07, STA-417).
+  own read's refusal too (2026-12-07, STA-417). The refusal itself stays shown while the
+  board is asked again (Reading a board, STA-932).

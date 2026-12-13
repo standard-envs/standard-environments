@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-932-analyze-group-404-hang"
+  at: "2026-12-13T21:17:22.546023Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1460-1660 ('Reading a board' through the start of 'New trials') and 2755-2921 (the rules list to its end) against web/src/components/analyze-board/analyze-board.tsx (useAnalyzeBoardStatus, AnalyzeBoard read/refusal render), benchmark-analyze.tsx modelFallbackReason and web/src/lib/zero-revocation-gate.ts; analyze-board.test.tsx and benchmark-analyze-model-groups.test.tsx new tests fail before and pass after. Not re-read: lines 1-1459 and 1661-2754."
+  details: "A refused board's refusal stays on screen while the board is asked again (scopeRefusal in useAnalyzeBoardStatus), a refused model setup keeps its Standard fallback, and a remount does not re-ask a refused status (STA-932)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-932-analyze-group-404-hang"
+  at: "2026-12-13T21:17:24.793886Z"
+  kind: reread
+  status: pass
+  method: "Read line 447 (REST refusal hides its scope) and the zero-revocation-gate mentions on lines 462 and 652 against web/src/lib/zero-revocation-gate.ts (recordAnswer, scopeRefusal, isQueryScopeAccessRefused) and analyze-board.tsx useAnalyzeBoardStatus. Not re-read: the rest of the note."
+  details: "Line 447 adds that Analyze's board status read answers a re-read of a refused board with its last refusal (scopeRefusal) and a remount does not resend it (STA-932)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-932-analyze-group-404-hang"
+  at: "2026-12-13T21:17:27.052349Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through its source okf/architectures/analyze-board.md. Searched campaigns.md for analyze-board (line 12 source, line 63 cites 'Round completion on a Standard saved group', unchanged by this PR) and for Loading stored, useAnalyzeBoardStatus, scopeRefusal, zero-revocation and analyze/status (no matches). Not read in full."

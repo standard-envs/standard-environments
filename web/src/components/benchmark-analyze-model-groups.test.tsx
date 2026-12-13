@@ -147,6 +147,29 @@ it("shows Standard, saying why, when the setup has no stored board yet", async (
   await waitFor(() => expect(statusSources()).toContainEqual(expect.objectContaining({ groupId: groupsSummary.groups[0].group_id })));
 });
 
+it("keeps the Standard fallback, reading no model rows, while a refused setup is asked again", /** Refresh asks a refused setup again; the page waits on that answer under the refusal it holds. */ async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup();
+  let answer = true;
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementation((source) => !("settingsId" in source) ? Promise.resolve(BOARD_STATUS as never)
+    : answer ? Promise.reject(new CustomBenchmarkRequestError("Trials unavailable", 404)) : new Promise(() => {}));
+  onTestFinished(() => { vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async () => BOARD_STATUS as never); });
+  const user = userEvent.setup();
+  mount("custom");
+  const note = "Model group statistics are unavailable here (Trials unavailable); showing Standard groups.";
+  expect(await screen.findByText(note)).toBeInTheDocument();
+  expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
+  const setupReads = () => statusSources().filter((source) => "settingsId" in source).length;
+  const modelRowReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => /\/leaderboard\/model-groups\?/.test(path)).length;
+  const [asked, rows] = [setupReads(), modelRowReads()];
+  answer = false;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(setupReads()).toBe(asked + 1));
+  expect(screen.getByText(note)).toBeInTheDocument();
+  expect(screen.queryByText("Loading stored statistics…")).toBeNull();
+  expect(modelRowReads()).toBe(rows);
+});
+
 it("shows Standard, saying why, when Model groups is chosen but no group is saved", /** A remembered Model groups choice with no saved group falls back to Standard, saying why. */ async () => {
   remember("custom", "models");
   window.history.replaceState(null, "", "/?view=analyze");

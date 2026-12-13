@@ -14,7 +14,7 @@ import type { Built, Fit, View } from "./chart-primitives";
 import { EChart, type ChartHub } from "./echart";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, scopeRefusal, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
 /** The current theme's chart colours, re-read when the app switches theme. */
 function useTheme(): Theme | null {
@@ -167,6 +167,9 @@ const matchesBoardKey = (board: readonly unknown[], candidate: readonly unknown[
   candidate.slice(0, board.length).every(/** Match board prefix segment. */ (part, i) => part === board[i]) &&
   candidate[board.length] !== "new-trials" &&
   candidate.includes("status") === isStatus;
+/** Match *board*'s status and REST reads only, excluding auxiliary queries like new-trials. */
+const boardReads = (board: readonly unknown[]) => /** Whether *candidate* reads *board*. */ (candidate: readonly unknown[]) =>
+  matchesBoardKey(board, candidate, true) || matchesBoardKey(board, candidate, false);
 /** Keep the same board's previous read drawn while a newer one arrives, unless it or its scope was refused. */
 const keepSameBoard = (queryClient: QueryClient, board: readonly unknown[], isStatus: boolean) => <T,>(
   previous: T | undefined,
@@ -203,13 +206,18 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   // board itself comes from the replica, or from REST again when its calculation time moves.
   // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
   // (Code rule 10): that viewer's label says to reload, and a read starts the rebuild.
-  return useQuery({
+  const status = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
     placeholderData: keepSameBoard(queryClient, board, true),
     retry: boardRetry,
+    // A remount does not ask a refused board again; a new revision, Refresh or live frame still does.
+    retryOnMount: !isQueryAccessRefused(queryClient.getQueryCache().find({ queryKey: key, exact: true })),
     enabled,
   });
+  // A read asked again holds no data, so it is pending with no error; the board's last refusal stands until it answers.
+  const held = enabled && status.isPending ? scopeRefusal(queryClient, { predicate: boardReads(board) }) : undefined;
+  return held instanceof Error ? { ...status, error: held, isError: true, isPending: false, status: "error" } as typeof status : status;
 }
 
 /** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
@@ -276,11 +284,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const queryCache = queryClient.getQueryCache();
   const statusRefused = isQueryAccessRefused(queryCache.find({ queryKey: statusKey, exact: true }));
   const restRefused = isQueryAccessRefused(queryCache.find({ queryKey: restKey, exact: true }));
-  const boardScopeRefused = useQueryScopeAccessRefused(
-    board,
-    /** Match only status and REST board reads, excluding auxiliary queries like new-trials. */
-    (candidate) => matchesBoardKey(board, candidate, true) || matchesBoardKey(board, candidate, false),
-  );
+  const boardScopeRefused = useQueryScopeAccessRefused(board, boardReads(board));
   const boardRefused = refusal(status.error) || refusal(rest.error) || statusRefused || restRefused || boardScopeRefused;
   const fresh = boardRefused ? undefined : (live ?? rest.data);
   if (boardRefused && kept !== undefined) setKept(undefined);

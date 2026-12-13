@@ -399,6 +399,34 @@ it.each([401, 404])("drops the loaded board when a later read is refused (%i)", 
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
 });
 
+it("keeps a refusal on screen while a later score revision asks again, until that read answers", async () => {
+  const fetchMock = serve({}, 404);
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 404, headers: { "content-type": "application/json" } }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(boardAt(client, 1));
+  expect((await screen.findByRole("alert")).textContent).toBe("Trials unavailable");
+  // As a leaderboard's next REST answer moves the revision while the refused status is asked again.
+  fetchMock.mockImplementation(() => new Promise(() => {}));
+  rerender(boardAt(client, 2));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("alert").textContent).toBe("Trials unavailable");
+  expect(screen.queryByText("Loading stored statistics…")).toBeNull();
+});
+
+it("does not ask a refused board again when it mounts again", async () => {
+  const fetchMock = serve({}, 404);
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 404, headers: { "content-type": "application/json" } }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { unmount } = render(boardAt(client, 1));
+  expect((await screen.findByRole("alert")).textContent).toBe("Trials unavailable");
+  unmount();
+  // As Analyze remounts the Standard board when it falls back from Model groups.
+  render(boardAt(client, 1));
+  expect(screen.getByRole("alert").textContent).toBe("Trials unavailable");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
 it("sweeps effort alone in an every-effort preset, leaving out another version of the agent", async () => {
   /** A stored codex configuration of model-a at *version* and *effort*, keyed *key*. */
   const cfg = (key: string, version: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness: "codex", harness_version: version, effort });
