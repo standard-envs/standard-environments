@@ -75,3 +75,10 @@
   status: pass
   method: "Written this session from migration 20261213_organization_billing.py (4ae6095e95ee), identity.py OrganizationBilling and StarterGrant, ledger.py, services/organizations.py require_billing_owner and organization_balance, routers/charges.py, metering.py _record_charge and close_terminal_attempts, STA-917's read-only counts of 2026-12-13 19:18Z, and the scratch Postgres 18 real run on a2b158177 (25 checks and a downgrade/upgrade round trip)."
   details: "New ADR: the ledger keeps each organization's plan and balance, a personal organization gets the stored starter amount once at enrollment, pilots are funded on purpose, and an entry is reversed once by its mirror (STA-920)."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-920-org-balance-grants"
+  at: "2026-12-13T20:44:19.772977Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against the regenerated web/rest-inventory.json row for GET /organizations/{organization_id}/balance, web/src/data/organizations-client.ts:99 (the glued /organizations${path} call) and a grep of web/src for any balance caller (none); rest-inventory.test.mjs passed 21 of 21 after regenerating."
+  details: "The charges paragraph now names STA-920's fourth charges read, page-read only because organizations-client.ts's glued literal reaches it; no web page calls it."
