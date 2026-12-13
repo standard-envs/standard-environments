@@ -652,7 +652,10 @@ refusal
 comes from the same first check, so neither another own key that lists the model ("Select a
 credential for this … model") nor the ordered-run refusal can hide it (PR 2700 follow-up).
 An own key whose model list could not be read is refused with that reason after its
-label (`catalogUnavailableText`, PR 2688 r3 and r5, PR 2700).
+label (`catalogUnavailableText`, PR 2688 r3 and r5, PR 2700). An own key whose route the roster emitted
+unread (no freshness, models or choices: `ownKeyRouteUnread`, STA-866) is refused as "<label>'s model list has not
+loaded; try again shortly or pick another key." until its listing lands, never as lacking the model; a read-empty
+or populated route keeps "does not offer", and Save and Run stay off, on every lane since the rule is in the form.
 `useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
 native pick gets (the route's retained smoke model excepted), and one the lookup finds
 gone is refused with `"no longer offered"`. The rule is in the form, before a lane is

@@ -18,3 +18,31 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because plugins.tsx (listed at line 135) changed. Searched the note for picker, credentials models, openrouter models, catalog, plugin settings and model list: hits are the evidence and group pickers and the harness catalog, none about the plugin settings model picker. Not read: the rest of its 1623 lines."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-866-plugin-settings-no-catalog-gets"
+  at: "2026-12-13T00:12:53.937383Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole 'Plugin picks read on demand' paragraph (including the added failed-search and unread-route sentences) against agent-selector.tsx, openrouter-model-combobox.tsx, harness-routing.ts (ownKeyRouteUnread, ownKeyRouteLacksModel), target-refusal.ts (routeLacksModelRefusal) and the page, launcher and unit tests that ran green on this head. Not re-read: the rest of the note; Zero not checked."
+  details: "Extended the STA-866 paragraph with the Show more retry and the unread own-key route wording."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-866-plugin-settings-no-catalog-gets"
+  at: "2026-12-13T00:12:57.600270Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed sentence against the settings-plugins.json block settings-plugins-pick-your-own-lists, whose text now names the failed-search Show more and the not-loaded key. Not re-read: the rest of the note."
+  details: "Sentence names the failed-search Show more and the switched-to key whose models have not loaded."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-866-plugin-settings-no-catalog-gets"
+  at: "2026-12-13T00:12:59.894512Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Launch-gate freshness rule paragraphs around lines 576-592 and 632-660 against target-refusal.ts routeLacksModelRefusal and harness-routing.ts ownKeyRouteUnread, and the run-setup.test.ts cases for an unread, read-empty and populated route. Not re-read: the rest of the note's 5400 lines."
+  details: "Added the unread own-key route refusal wording and the lanes it covers."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-866-plugin-settings-no-catalog-gets"
+  at: "2026-12-13T00:22:53.448654Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed sentence against the settings-plugins.json block settings-plugins-pick-your-own-lists as rewritten (held models, key switch wording, failed-search Show more, one-lookup confirmation of an off-page saved model). Not re-read: the rest of the note."
+  details: "Sentence follows the simplified guide block."

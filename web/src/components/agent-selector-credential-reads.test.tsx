@@ -292,6 +292,7 @@ describe("AgentSelector own-key route picks", () => {
     gateway: "litellm",
     credentialId: CREDENTIAL_ID,
   };
+  /** A fake listing transport answering an empty fresh list. */
   const freshListing = async () => ({ items: [], total: 0, freshness: "fresh" as const });
   /** The key ids a fake listing transport was asked for, in order. */
   const asked = (load: { mock: { calls: unknown[][] } }) => load.mock.calls.map(([id]) => id);
@@ -378,6 +379,7 @@ describe("AgentSelector OpenRouter search on demand", () => {
   /** The search transport, answering one empty page. */
   const stubSearch = () =>
     vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0, providerTotal: 0 });
+  /** Mounts the aider card, reading on demand or not. */
   const renderPick = (onDemandReads: boolean) =>
     render(
       <AgentSelector

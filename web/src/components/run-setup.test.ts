@@ -1081,6 +1081,33 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
     );
   });
 
+  /** `goose` with a third own key whose route reads as `catalog`. */
+  const withThird = (catalog: NonNullable<AgentRosterEntry["modelRoutes"]>[number]["catalog"]): AgentRosterEntry => ({
+    ...goose,
+    modelRoutes: [
+      ...goose.modelRoutes!,
+      { provider: "openrouter", credentialId: "cred-third", credentialLabel: "Third", gateway: "litellm", catalog },
+    ],
+  });
+
+  it("says the key's model list has not loaded, and still refuses, for a route never read (STA-866)", () => {
+    expect(runTargetRefusal([withThird({ state: "gateway_proven", choices: [] })], [pick("cred-third")])).toBe(
+      "Third's model list has not loaded; try again shortly or pick another key.",
+    );
+  });
+
+  it("keeps naming the model for a route a read left empty (STA-866)", () => {
+    expect(
+      runTargetRefusal([withThird({ state: "gateway_proven", choices: [], freshness: "fresh" })], [pick("cred-third")]),
+    ).toBe("Third does not offer vendor/b; pick a model it lists or another key.");
+  });
+
+  it("keeps naming the model for a populated route with no freshness (STA-866)", () => {
+    expect(runTargetRefusal([withThird({ state: "gateway_proven", choices: ["vendor/a"] })], [pick("cred-third")])).toBe(
+      "Third does not offer vendor/b; pick a model it lists or another key.",
+    );
+  });
+
   it("names the key even when the platform gateway lists the model (PR 2688 r1)", () => {
     const shared = {
       ...goose,

@@ -250,9 +250,11 @@ export function OpenRouterModelCombobox({
   // A failed "Show more" page, distinct from `liveError` (PR 236, Codex P2,
   // PRRT_kwDOT8sw5c6fmsff): never discards already-loaded live items.
   const [loadMoreError, setLoadMoreError] = useState(false);
-  // Searching starts true whenever a live transport exists: render-time
-  // state, not a setState in the effect, says so from the very first run.
+  // Review finding declined (STA-866): `searchAsked` is not reset per agent, as the typed `query`
+  // is not; a failed search does reset it, so Show more asks again.
   const [searchAsked, setSearchAsked] = useState(!searchOnDemand);
+  // Searching starts true whenever a live transport exists, false on demand: render-time
+  // state, not a setState in the effect, says so from the very first run.
   const [isSearching, setIsSearching] = useState(() => Boolean(fetcher) && !searchOnDemand);
   const [focusNonce, setFocusNonce] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -290,6 +292,8 @@ export function OpenRouterModelCombobox({
         .catch(() => {
           if (requestGeneration !== requestId.current) return;
           setLiveError(true);
+          // On demand, a failed search offers Show more again, which asks again.
+          if (searchOnDemand) setSearchAsked(false);
         })
         .finally(() => {
           if (requestGeneration !== requestId.current) return;
@@ -300,7 +304,7 @@ export function OpenRouterModelCombobox({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [fetcher, searchAsked, query, freeOnly, debounceMs, currentLiveKey]);
+  }, [fetcher, searchAsked, searchOnDemand, query, freeOnly, debounceMs, currentLiveKey]);
   const liveItemsCurrent = liveItemsKey === currentLiveKey;
 
   const loadMore = useCallback(() => {
@@ -681,6 +685,9 @@ export function OpenRouterModelCombobox({
   }
   // "Show more" only extends the live catalog's own source (Codex P2, PR 413).
   // Before any search, a truncated embedded page offers it, and pressing it runs the first page.
+
+  // Review finding declined (STA-866): a gateway-truncated list gets the OpenRouter search the
+  // open-time effect always ran for it, so Show more asks what the page already asked on open.
   const hasMore =
     (Boolean(fetcher) && !searchAsked && catalogSourceActive &&
       Boolean(agent.modelCatalog.truncated || agent.gatewayModels?.truncated)) ||

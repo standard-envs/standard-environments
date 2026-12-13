@@ -1228,7 +1228,7 @@
       "content": [
         {
           "type": "text",
-          "text": "The picker opens on the pick you saved and reads only what that pick needs. The models of the key it names are listed on open; another key's models are listed when you choose its route. The Model box shows the models already held, and searches the full OpenRouter catalog only when you type in it, tick ",
+          "text": "The picker opens on the pick you saved and reads only what it needs. It lists the models of the key the pick names; another key's models are listed when you choose its route, and until they load that key says its model list has not loaded and Save waits. The Model box shows the models already held, and searches the full OpenRouter catalog only when you type, tick ",
           "styles": {}
         },
         {
@@ -1252,7 +1252,7 @@
         },
         {
           "type": "text",
-          "text": " (offered when the list held is the first page of a longer one). A route whose key cannot be used stays in the list, disabled with its reason, and a saved model the catalog no longer offers is named as no longer offered.",
+          "text": " (offered when the held list is the first page of a longer one, and again if that search fails). A saved model that is not on the held page is confirmed with one lookup, and one the catalog no longer offers is named as no longer offered. A route whose key cannot be used stays in the list, disabled with its reason.",
           "styles": {}
         }
       ],

@@ -1,9 +1,15 @@
 import type { AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
-import { agentOffersByokModel, catalogUnavailableText, gatewayListLoaded, isByokRoute } from "@/lib/harness-routing";
+import {
+  agentOffersByokModel,
+  catalogUnavailableText,
+  gatewayListLoaded,
+  isByokRoute,
+  ownKeyRouteUnread,
+} from "@/lib/harness-routing";
 import { cardRow } from "@/lib/harness-versions";
 
-/** Why a gateway target cannot run its pick: the gateway is off, its list is unreadable or not
- *  loaded, or the key (by label) or the gateway does not offer the model (T14b, PR 2707 r2, r3). */
+/** Why a gateway target cannot run its pick: the gateway is off, a list is unreadable or not loaded,
+ *  or the key (by label) or the gateway does not offer the model (T14b, PR 2707 r2, r3, STA-866). */
 export function routeLacksModelRefusal(agent: AgentRosterEntry, target: RunTargetSelection): string {
   if (!target.providerModelId) return "The selected model is no longer offered on this route.";
   const route = ownKeyRoute(agent, target);
@@ -21,6 +27,7 @@ export function routeLacksModelRefusal(agent: AgentRosterEntry, target: RunTarge
   if (route.catalog.freshness === "unavailable") {
     return `${label}: ${catalogUnavailableText(route.catalog.reason, route.provider)}`;
   }
+  if (ownKeyRouteUnread(route)) return `${label}'s model list has not loaded; try again shortly or pick another key.`;
   return `${label} ${lacks}`;
 }
 

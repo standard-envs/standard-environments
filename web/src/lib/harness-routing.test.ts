@@ -20,6 +20,8 @@ import {
   catalogUnavailableReasonLabel,
   harnessOptionLabel,
   isByokRoute,
+  ownKeyRouteLacksModel,
+  ownKeyRouteUnread,
   ownerKeysRouteLabel,
   nativeRouteLabel,
   rosterObservedAt,
@@ -1287,3 +1289,32 @@ describe("withCatalogHarnesses (STA-108)", () => {
   );
 });
 
+
+describe("ownKeyRouteLacksModel on a route never read (STA-866)", () => {
+  /** An agent holding one own-key route whose catalog reads as `catalog`. */
+  const withRoute = (catalog: NonNullable<AgentRosterEntry["modelRoutes"]>[number]["catalog"]) =>
+    agent({ modelRoutes: [{ provider: "anthropic", credentialId: "cred-a", credentialLabel: "A", gateway: "litellm", catalog }] });
+
+  it("proves no absence for a route with no freshness, models or choices", () => {
+    const unread = withRoute({ state: "gateway_proven", choices: [] });
+
+    expect(ownKeyRouteUnread(unread.modelRoutes![0])).toBe(true);
+    expect(ownKeyRouteLacksModel(unread, "anthropic/haiku", "cred-a")).toBe(false);
+  });
+
+  it.each([
+    ["a read that left it empty", { state: "gateway_proven" as const, choices: [], freshness: "fresh" as const }],
+    ["a populated route with no freshness", { state: "gateway_proven" as const, choices: ["anthropic/sonnet"] }],
+  ])("still proves absence for %s", (_name, catalog) => {
+    const route = withRoute(catalog);
+
+    expect(ownKeyRouteUnread(route.modelRoutes![0])).toBe(false);
+    expect(ownKeyRouteLacksModel(route, "anthropic/haiku", "cred-a")).toBe(true);
+  });
+
+  it("proves no absence for an unreadable catalog", () => {
+    expect(
+      ownKeyRouteLacksModel(withRoute({ state: "gateway_proven", choices: [], freshness: "unavailable" }), "anthropic/haiku", "cred-a"),
+    ).toBe(false);
+  });
+});

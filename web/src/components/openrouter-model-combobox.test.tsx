@@ -2454,10 +2454,14 @@ describe("search on demand (STA-866)", () => {
         truncated: true,
       },
     });
-  /** Mounts the combobox with a fake search that answers `result`. */
-  function mount(result: ReturnType<typeof page>, onDemand: boolean, catalogAgent = agent()) {
+  /** Mounts the combobox with a fake search that answers `result`, or the `searchModels` given. */
+  function mount(
+    result: ReturnType<typeof page>,
+    onDemand: boolean,
+    catalogAgent = agent(),
+    searchModels = vi.fn().mockResolvedValue(result),
+  ) {
     vi.useFakeTimers();
-    const searchModels = vi.fn().mockResolvedValue(result);
     render(
       <OpenRouterModelCombobox
         id="target-0-model"
@@ -2472,6 +2476,7 @@ describe("search on demand (STA-866)", () => {
     );
     return searchModels;
   }
+  /** Lets the debounce and any pending search answer. */
   const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
 
   it("sends no search on mount and shows the embedded list", async () => {
@@ -2517,6 +2522,39 @@ describe("search on demand (STA-866)", () => {
     expect(searchModels).toHaveBeenCalledWith({ q: undefined, freeOnly: false, limit: 20, offset: 0 }, expect.anything());
     expect(screen.getByRole("option", { name: /acme\/live/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
+  });
+
+  it("asks the next offset when Show more is pressed again after the first page", async () => {
+    /** One full page of live models numbered from `from`. */
+    const live = (from: number) => Array.from({ length: 20 }, (_, at) => model(`acme/live${from + at}`));
+    const searchModels = vi.fn().mockResolvedValueOnce(page(live(0), 300)).mockResolvedValueOnce(page(live(20), 300));
+    mount(page([]), true, truncated(), searchModels);
+    await settle();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await settle();
+
+    expect(searchModels.mock.calls.map(([query]) => query.offset)).toEqual([0, 20]);
+  });
+
+  it("offers Show more again when the first search fails, and asks again when pressed", async () => {
+    const searchModels = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(page([model("acme/live")], 300));
+    mount(page([]), true, truncated(), searchModels);
+    await settle();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await settle();
+    expect(searchModels).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await settle();
+
+    expect(searchModels).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("option", { name: /acme\/live/ })).toBeInTheDocument();
   });
 
   it("offers no Show more over a whole catalog", async () => {
