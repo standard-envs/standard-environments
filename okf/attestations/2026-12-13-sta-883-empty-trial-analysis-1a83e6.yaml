@@ -1,62 +1,62 @@
 - note: "okf/architectures/ui-lab-consoles.md"
   by: "agent7/sta-883-empty-trial-analysis"
-  at: "2026-12-13T00:13:47.698150Z"
+  at: "2026-12-13T00:31:27.339344Z"
   kind: reread
   status: pass
-  method: "Read the Harbor trial analysis sections (ui-lab-consoles.md:545-552, run-outcome-classification.md:1296-1304) against get_trial_analysis in routers/trials.py and fetchTrialAnalysis in trial-stream.ts; the rest of both notes was not re-read."
-  details: "Documented empty_if_absent=true HTTP 204 opt-in on GET /trials/{trial_id}/analysis and 204/404 null mapping in fetchTrialAnalysis."
+  method: "Read the Harbor trial analysis sections (ui-lab-consoles.md:545-558, run-outcome-classification.md:1296-1305) against get_trial_analysis in routers/trials.py and fetchTrialAnalysis in trial-stream.ts; the rest of both notes was not re-read."
+  details: "Documented empty_if_absent=true HTTP 204 opt-in on GET /trials/{trial_id}/analysis, 404 on missing/invisible trials, and fetchTrialAnalysis mapping of both 204 and any 404 (including older deployments and access loss) to null."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "agent7/sta-883-empty-trial-analysis"
-  at: "2026-12-13T00:13:47.698150Z"
+  at: "2026-12-13T00:31:27.339344Z"
   kind: reread
   status: pass
-  method: "Read the Harbor trial analysis sections (ui-lab-consoles.md:545-552, run-outcome-classification.md:1296-1304) against get_trial_analysis in routers/trials.py and fetchTrialAnalysis in trial-stream.ts; the rest of both notes was not re-read."
-  details: "Documented empty_if_absent=true HTTP 204 opt-in on GET /trials/{trial_id}/analysis and 204/404 null mapping in fetchTrialAnalysis."
+  method: "Read the Harbor trial analysis sections (ui-lab-consoles.md:545-558, run-outcome-classification.md:1296-1305) against get_trial_analysis in routers/trials.py and fetchTrialAnalysis in trial-stream.ts; the rest of both notes was not re-read."
+  details: "Documented empty_if_absent=true HTTP 204 opt-in on GET /trials/{trial_id}/analysis, 404 on missing/invisible trials, and fetchTrialAnalysis mapping of both 204 and any 404 (including older deployments and access loss) to null."
 - note: "okf/architectures/rest-inventory.md"
   by: "agent7/sta-883-empty-trial-analysis"
-  at: "2026-12-13T00:13:50.023692Z"
+  at: "2026-12-13T00:31:29.598059Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all 7 notes for get_trial_analysis, fetchTrialAnalysis, /trials/{trial_id}/analysis, trial_analysis, Harbor trial analysis, and Harbor Analyze. None describe the latest-analysis endpoint or fetchTrialAnalysis; the rest of each note was not re-read."
   details: "No text change: GET /trials/{trial_id}/analysis empty_if_absent=true opt-in does not alter any behavior described in these notes."
 - note: "okf/architectures/run-submission.md"
   by: "agent7/sta-883-empty-trial-analysis"
-  at: "2026-12-13T00:13:50.023692Z"
+  at: "2026-12-13T00:31:29.598059Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all 7 notes for get_trial_analysis, fetchTrialAnalysis, /trials/{trial_id}/analysis, trial_analysis, Harbor trial analysis, and Harbor Analyze. None describe the latest-analysis endpoint or fetchTrialAnalysis; the rest of each note was not re-read."
   details: "No text change: GET /trials/{trial_id}/analysis empty_if_absent=true opt-in does not alter any behavior described in these notes."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "agent7/sta-883-empty-trial-analysis"
-  at: "2026-12-13T00:13:50.023692Z"
+  at: "2026-12-13T00:31:29.598059Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all 7 notes for get_trial_analysis, fetchTrialAnalysis, /trials/{trial_id}/analysis, trial_analysis, Harbor trial analysis, and Harbor Analyze. None describe the latest-analysis endpoint or fetchTrialAnalysis; the rest of each note was not re-read."
   details: "No text change: GET /trials/{trial_id}/analysis empty_if_absent=true opt-in does not alter any behavior described in these notes."
 - note: "okf/runbooks/workos-auth-foundation.md"
   by: "agent7/sta-883-empty-trial-analysis"
-  at: "2026-12-13T00:13:50.023692Z"
+  at: "2026-12-13T00:31:29.598059Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all 7 notes for get_trial_analysis, fetchTrialAnalysis, /trials/{trial_id}/analysis, trial_analysis, Harbor trial analysis, and Harbor Analyze. None describe the latest-analysis endpoint or fetchTrialAnalysis; the rest of each note was not re-read."
   details: "No text change: GET /trials/{trial_id}/analysis empty_if_absent=true opt-in does not alter any behavior described in these notes."
 - note: "okf/schemas/agent-roster.md"
   by: "agent7/sta-883-empty-trial-analysis"
-  at: "2026-12-13T00:13:50.023692Z"
+  at: "2026-12-13T00:31:29.598059Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all 7 notes for get_trial_analysis, fetchTrialAnalysis, /trials/{trial_id}/analysis, trial_analysis, Harbor trial analysis, and Harbor Analyze. None describe the latest-analysis endpoint or fetchTrialAnalysis; the rest of each note was not re-read."
   details: "No text change: GET /trials/{trial_id}/analysis empty_if_absent=true opt-in does not alter any behavior described in these notes."
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "agent7/sta-883-empty-trial-analysis"
-  at: "2026-12-13T00:13:50.023692Z"
+  at: "2026-12-13T00:31:29.598059Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all 7 notes for get_trial_analysis, fetchTrialAnalysis, /trials/{trial_id}/analysis, trial_analysis, Harbor trial analysis, and Harbor Analyze. None describe the latest-analysis endpoint or fetchTrialAnalysis; the rest of each note was not re-read."
   details: "No text change: GET /trials/{trial_id}/analysis empty_if_absent=true opt-in does not alter any behavior described in these notes."
 - note: "okf/architectures/live-events.md"
   by: "agent7/sta-883-empty-trial-analysis"
-  at: "2026-12-13T00:13:50.023692Z"
+  at: "2026-12-13T00:31:29.598059Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all 7 notes for get_trial_analysis, fetchTrialAnalysis, /trials/{trial_id}/analysis, trial_analysis, Harbor trial analysis, and Harbor Analyze. None describe the latest-analysis endpoint or fetchTrialAnalysis; the rest of each note was not re-read."
