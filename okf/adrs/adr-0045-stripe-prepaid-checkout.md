@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0045: Stripe Checkout funds prepaid organizations"
-description: "A paid Checkout credits its organization once. Each successful refund or new dispute debits it once."
+description: "A paid Checkout credits its organization once. Settled refunds and dispute withdrawals debit it once. A failed refund restores its debit."
 resource: "services/api/src/ge_api/services/stripe_billing.py"
 tags: [adr, billing, organizations, ledger, stripe]
 timestamp: "2026-12-13"
@@ -37,14 +37,14 @@ The API then looks up the Checkout by PaymentIntent and settles a matching local
 Checkout before applying the debit. A single Checkout row lock serializes these
 writes. The ledger entry, unique Stripe object key and completion state commit
 together. Stripe's Checkout Session, Refund and Dispute IDs are the unique
-economic keys. The delivery ID records which webhook posted the entry.
+economic keys. The delivery ID records which webhook posted the entry. Stripe HTTP runs between database transactions.
 
 `top_up` credits the wallet from `external:stripe`. `refund` and `dispute` debit
-it to that account. Full and partial adjustments share the original Checkout's
-transaction and reference IDs. They leave `reverses_entry_id` empty so the
-[exact mirror rule](adr-0043-organization-balance-and-grants.md) continues to govern
-manual corrections. A dispute win has no automatic credit. ADR-0043's ledger
-trigger applies every movement to the balance at commit.
+it to that account. Disputes debit the wallet when Stripe withdraws funds.
+A dispute win has no automatic credit. A failed refund mirrors its posted debit
+once through `reverses_entry_id`. Its failure key suppresses late success.
+All entries share the original Checkout's transaction and reference IDs.
+ADR-0043's ledger trigger applies every movement at commit.
 
 ## Consequences
 

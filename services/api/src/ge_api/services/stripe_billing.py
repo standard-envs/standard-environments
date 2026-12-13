@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import sqlalchemy as sa
 from pydantic import BaseModel
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.identity import Organization
@@ -33,17 +34,19 @@ _PAID_EVENTS = {
     "checkout.session.async_payment_succeeded",
 }
 EXPIRED_EVENT = "checkout.session.expired"
-STRIPE_EVENTS = _PAID_EVENTS | {
-    EXPIRED_EVENT,
-    "charge.refunded",
-    "refund.updated",
-    "charge.dispute.created",
-}
-_KINDS = {
-    "checkout_session": LedgerEntryKind.TOP_UP,
-    "refund": LedgerEntryKind.REFUND,
-    "dispute": LedgerEntryKind.DISPUTE,
-}
+_REFUND_EVENTS = {"refund.updated", "refund.failed"}
+_DISPUTE_WITHDRAWN = "charge.dispute.funds_withdrawn"
+# Review finding (automatic dispute reinstatement) declined under ADR-0045 and
+# the STA-741 payment policy. Dispute credit restoration remains manual.
+STRIPE_EVENTS = (
+    _PAID_EVENTS
+    | _REFUND_EVENTS
+    | {
+        EXPIRED_EVENT,
+        "charge.refunded",
+        _DISPUTE_WITHDRAWN,
+    }
+)
 
 
 class CheckoutMismatch(ValueError):
@@ -71,24 +74,25 @@ async def ensure_stripe_customer(
     customer = sa.select(Organization.stripe_customer_id).where(
         Organization.organization_id == organization_id
     )
-    existing = await session.scalar(customer)
+    async with session.begin():
+        existing = await session.scalar(customer)
     if existing is not None:
         return existing
     created = await stripe.create_customer(str(organization_id))
-    saved = await session.scalar(
-        sa.update(Organization)
-        .where(
-            Organization.organization_id == organization_id,
-            Organization.stripe_customer_id.is_(None),
+    async with session.begin():
+        saved = await session.scalar(
+            sa.update(Organization)
+            .where(
+                Organization.organization_id == organization_id,
+                Organization.stripe_customer_id.is_(None),
+            )
+            .values(stripe_customer_id=created)
+            .returning(Organization.stripe_customer_id)
         )
-        .values(stripe_customer_id=created)
-        .returning(Organization.stripe_customer_id)
-    )
-    winner = saved or await session.scalar(customer)
-    if winner is None:
-        raise StripeUnavailable("Stripe customer could not be saved")
-    await session.commit()
-    return winner
+        winner = saved or await session.scalar(customer)
+        if winner is None:
+            raise StripeUnavailable("Stripe customer could not be saved")
+        return winner
 
 
 async def start_checkout(
@@ -124,17 +128,50 @@ async def start_checkout(
     )
     if not checkout.url:
         raise StripeUnavailable("Stripe checkout did not return a URL")
-    session.add(
-        StripeCheckoutSession(
-            checkout_session_id=checkout.id,
-            organization_id=organization_id,
-            created_by=user_id,
-            amount_usd_cents=amount,
-            currency="usd",
-            status="open",
+    async with session.begin():
+        session.add(
+            StripeCheckoutSession(
+                checkout_session_id=checkout.id,
+                organization_id=organization_id,
+                created_by=user_id,
+                amount_usd_cents=amount,
+                currency="usd",
+                status="open",
+            )
+        )
+    return checkout.id, checkout.url
+
+
+async def _mirror_refund(session: AsyncSession, refund_id: str) -> UUID | None:
+    """Mirror the posted refund if it exists and has no earlier correction."""
+    original = (
+        sa.select(
+            LedgerEntry.kind,
+            LedgerEntry.amount_usd_cents,
+            LedgerEntry.credit_account.label("debit_account"),
+            LedgerEntry.debit_account.label("credit_account"),
+            LedgerEntry.transaction_id,
+            LedgerEntry.ref_type,
+            LedgerEntry.ref_id,
+            LedgerEntry.entry_id.label("reverses_entry_id"),
+        )
+        .join(
+            StripeLedgerEvent, StripeLedgerEvent.ledger_entry_id == LedgerEntry.entry_id
+        )
+        .where(
+            StripeLedgerEvent.source == "refund",
+            StripeLedgerEvent.external_id == refund_id,
         )
     )
-    return checkout.id, checkout.url
+    return await session.scalar(
+        insert(LedgerEntry)
+        .from_select(original.selected_columns.keys(), original)
+        .on_conflict_do_nothing(
+            index_elements=[LedgerEntry.reverses_entry_id],
+            index_where=LedgerEntry.reverses_entry_id.is_not(None),
+        )
+        .returning(LedgerEntry.entry_id)
+    )
 
 
 async def _post(
@@ -144,30 +181,39 @@ async def _post(
     external_id: str,
     amount: int,
     event_id: str | None,
-) -> UUID:
+) -> UUID | None:
     """Post an economic object once while the matched Checkout row is locked."""
     existing = await session.get(StripeLedgerEvent, (source, external_id))
     if existing is not None:
         return existing.ledger_entry_id
-    entry_id = uuid4()
-    transaction_id = uuid5(
-        NAMESPACE_URL, f"stripe:checkout:{local.checkout_session_id}"
-    )
-    organization = f"organization:{local.organization_id}"
-    accounts = ("external:stripe", organization)
-    debit, credit = accounts if source == "checkout_session" else accounts[::-1]
-    await session.execute(
-        sa.insert(LedgerEntry).values(
-            entry_id=entry_id,
-            kind=_KINDS[source],
-            transaction_id=transaction_id,
-            ref_type="stripe_checkout",
-            ref_id=transaction_id,
-            amount_usd_cents=amount,
-            debit_account=debit,
-            credit_account=credit,
+    if source == "refund":
+        failed = await session.get(StripeLedgerEvent, ("refund_failed", external_id))
+        if failed is not None:
+            return None
+    if source == "refund_failed":
+        entry_id = await _mirror_refund(session, external_id)
+    else:
+        entry_id = uuid4()
+        transaction_id = uuid5(
+            NAMESPACE_URL, f"stripe:checkout:{local.checkout_session_id}"
         )
-    )
+        organization = f"organization:{local.organization_id}"
+        accounts = ("external:stripe", organization)
+        debit, credit = accounts if source == "checkout_session" else accounts[::-1]
+        await session.execute(
+            sa.insert(LedgerEntry).values(
+                entry_id=entry_id,
+                kind=LedgerEntryKind.TOP_UP
+                if source == "checkout_session"
+                else LedgerEntryKind(source),
+                transaction_id=transaction_id,
+                ref_type="stripe_checkout",
+                ref_id=transaction_id,
+                amount_usd_cents=amount,
+                debit_account=debit,
+                credit_account=credit,
+            )
+        )
     await session.execute(
         sa.insert(StripeLedgerEvent).values(
             source=source,
@@ -252,16 +298,18 @@ async def confirm_checkout(
     )
     if organization_id is not None:
         local = local.where(StripeCheckoutSession.organization_id == organization_id)
-    status = await session.scalar(local)
+    async with session.begin():
+        status = await session.scalar(local)
     if status is None or status == "completed":
         return status
     remote = await stripe.checkout(checkout_id)
-    locked = await _locked_checkout(session, checkout_id, organization_id)
-    if locked is None:
-        return None
-    row, customer = locked
-    await _settle(session, row, customer, remote, event_id)
-    return row.status
+    async with session.begin():
+        locked = await _locked_checkout(session, checkout_id, organization_id)
+        if locked is None:
+            return None
+        row, customer = locked
+        await _settle(session, row, customer, remote, event_id)
+        return row.status
 
 
 async def expire_checkout(session: AsyncSession, event: StripeEvent) -> None:
@@ -287,61 +335,59 @@ async def apply_stripe_event(
         await confirm_checkout(session, stripe, paid_checkout_id, event_id=event.id)
         return
     payment = StripePaymentObject.model_validate(data)
-    if payment.payment_intent is None:
+    intent = payment.payment_intent
+    if intent is None:
         return
-    if (
-        event.type == "refund.updated"
-        and StripeRefund.model_validate(data).status != "succeeded"
-    ):
+    refund = StripeRefund.model_validate(data) if event.type in _REFUND_EVENTS else None
+    if refund is not None and refund.status not in {"succeeded", "failed"}:
         return
 
-    checkout_id = await session.scalar(
-        sa.select(StripeCheckoutSession.checkout_session_id).where(
-            StripeCheckoutSession.payment_intent_id == payment.payment_intent
+    local = sa.select(StripeCheckoutSession.checkout_session_id)
+    async with session.begin():
+        checkout_id = await session.scalar(
+            local.where(StripeCheckoutSession.payment_intent_id == intent)
         )
-    )
     remote = None
     if checkout_id is None:
-        remote = await stripe.checkout_for_payment(payment.payment_intent)
+        remote = await stripe.checkout_for_payment(intent)
         if remote is None:
             return
-        checkout_id = await session.scalar(
-            sa.select(StripeCheckoutSession.checkout_session_id).where(
-                StripeCheckoutSession.checkout_session_id == remote.id
+        async with session.begin():
+            checkout_id = await session.scalar(
+                local.where(StripeCheckoutSession.checkout_session_id == remote.id)
             )
-        )
         if checkout_id is None:
             return
 
-    source: StripeLedgerSource
-    adjustments: list[StripeAdjustment]
-    if event.type == "charge.dispute.created":
-        source, adjustments = "dispute", [StripeAdjustment.model_validate(data)]
-    elif event.type == "charge.refunded":
-        source = "refund"
-        adjustments = [
-            refund
-            for refund in await stripe.refunds(payment.id)
-            if refund.status == "succeeded"
-        ]
+    adjustments: list[tuple[StripeLedgerSource, StripeAdjustment]]
+    if event.type == _DISPUTE_WITHDRAWN:
+        adjustments = [("dispute", StripeAdjustment.model_validate(data))]
     else:
-        source, adjustments = "refund", [StripeRefund.model_validate(data)]
+        refunds = [refund] if refund is not None else await stripe.refunds(payment.id)
+        adjustments = [
+            ("refund_failed" if item.status == "failed" else "refund", item)
+            for item in refunds
+            if item.status in {"succeeded", "failed"}
+        ]
     if not adjustments:
         return
 
-    locked = await _locked_checkout(session, checkout_id)
-    if locked is None:
-        return
-    row, customer = locked
-    if remote is not None and row.status != "completed":
-        await _settle(session, row, customer, remote, event.id)
-    if row.status != "completed":
-        raise StripeUnavailable("Stripe payment is not yet settled")
-    for adjustment in adjustments:
-        if (
-            adjustment.payment_intent != row.payment_intent_id
-            or adjustment.currency != row.currency
-            or adjustment.amount <= 0
-        ):
-            raise CheckoutMismatch("Stripe adjustment does not match this payment")
-        await _post(session, row, source, adjustment.id, adjustment.amount, event.id)
+    async with session.begin():
+        locked = await _locked_checkout(session, checkout_id)
+        if locked is None:
+            return
+        row, customer = locked
+        if remote is not None and row.status != "completed":
+            await _settle(session, row, customer, remote, event.id)
+        if row.status != "completed":
+            raise StripeUnavailable("Stripe payment is not yet settled")
+        for source, adjustment in adjustments:
+            if (
+                adjustment.payment_intent != row.payment_intent_id
+                or adjustment.currency != row.currency
+                or adjustment.amount <= 0
+            ):
+                raise CheckoutMismatch("Stripe adjustment does not match this payment")
+            await _post(
+                session, row, source, adjustment.id, adjustment.amount, event.id
+            )

@@ -91,7 +91,8 @@ async def _require_owner(
 ) -> None:
     """Apply the existing personal/shared billing-owner rule."""
     try:
-        await require_billing_owner(session, principal.user_id, organization_id)
+        async with session.begin():
+            await require_billing_owner(session, principal.user_id, organization_id)
     except OrganizationNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     except OrganizationRefused as exc:
@@ -117,6 +118,8 @@ async def create_stripe_checkout(
 ) -> CheckoutCreated:
     """Start a Stripe top-up for a personal or shared organization its caller owns."""
     await _require_owner(session, principal, organization_id)
+    # Review finding (rate cap) declined under Code rules 12 and 14. No measured
+    # incident calls for a new cap. Each database transaction ends before Stripe I/O.
     key, origin = _stripe_key(api), _web_origin(api)
     try:
         async with stripe_http(key) as http:
@@ -192,9 +195,10 @@ async def stripe_webhook(request: Request, api: ApiConfig) -> Response:
         sessions = (
             getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
         )
-        async with sessions() as session, session.begin():
+        async with sessions() as session:
             if key is None:
-                await expire_checkout(session, event)
+                async with session.begin():
+                    await expire_checkout(session, event)
             else:
                 async with stripe_http(key) as http:
                     await apply_stripe_event(session, StripeClient(http), event)

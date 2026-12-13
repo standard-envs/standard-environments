@@ -98,7 +98,6 @@ def upgrade() -> None:
             "ledger_entry_id",
             sa.Uuid(),
             sa.ForeignKey("ledger_entries.entry_id", ondelete="RESTRICT"),
-            nullable=False,
             unique=True,
         ),
         sa.Column(
@@ -108,8 +107,12 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "source IN ('checkout_session', 'refund', 'dispute')",
+            "source IN ('checkout_session', 'refund', 'refund_failed', 'dispute')",
             name=op.f("ck_stripe_ledger_events_source_known"),
+        ),
+        sa.CheckConstraint(
+            "source = 'refund_failed' OR ledger_entry_id IS NOT NULL",
+            name=op.f("ck_stripe_ledger_events_ledger_entry_required"),
         ),
     )
 

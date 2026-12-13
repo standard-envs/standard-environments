@@ -276,7 +276,8 @@ re-mints every client.
   and `GE_API_WEB_ORIGIN` from the control-plane env file. Register the public
   `/api/stripe/webhook` endpoint for `checkout.session.completed`,
   `checkout.session.async_payment_succeeded`, `checkout.session.expired`,
-  `charge.refunded`, `refund.updated` and `charge.dispute.created`. Checkout answers
+  `charge.refunded`, `refund.updated`, `refund.failed` and
+  `charge.dispute.funds_withdrawn`. Checkout answers
   503 when its API key or return origin is missing, and the signed endpoint answers
   404 when its signing secret is missing.
   The five `GE_API_GITHUB_APP_*` rows are the laptop's values: one App serves every origin

@@ -565,7 +565,7 @@ until one is enrolled, and a trigger refuses one before the clock at that write 
 enrollment becomes an entry. Since STA-920 ([ADR-0043](../adrs/adr-0043-organization-balance-and-grants.md))
 each entry moves its organization's `organization_billing.balance_cents` at commit.
 [Stripe Checkout](organizations.md#stripe-checkout-sta-937) funds that same balance, and
-each Stripe refund or dispute lowers it.
+successful refunds and dispute withdrawals lower it. A failed refund restores its posted debit.
 
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
 unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them. Both leave out launches before

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import time
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
@@ -16,8 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables.stripe_billing import StripeCheckoutSession
 from ge_api.deps import get_api_config, get_session, require_session
 from ge_api.routers.stripe_billing import router
-from ge_api.services.stripe_billing import CheckoutMismatch, _post, _settle
-from ge_api.services.stripe_client import StripeCheckout
+from ge_api.services.stripe_billing import (
+    CheckoutMismatch,
+    StripeEvent,
+    _post,
+    _settle,
+    apply_stripe_event,
+    confirm_checkout,
+)
+from ge_api.services.stripe_client import StripeCheckout, StripeClient
 from ge_api.settings import ApiSettings
 from ge_core.models.market import LedgerEntryKind
 from ge_core.ports.identity import OrganizationKind, OrganizationRole
@@ -216,3 +224,122 @@ def test_webhook_confirms_signature_before_opening_a_database_session() -> None:
     )
     assert "/stripe/webhook" not in client.app.openapi()["paths"]
     factory.assert_not_called()
+
+
+def test_signed_dispute_inquiry_does_not_open_a_wallet_transaction() -> None:
+    """An inquiry-only dispute delivery cannot move an organization's balance."""
+    client = _api(
+        AsyncMock(spec=AsyncSession),
+        ApiSettings(_env_file=None, stripe_webhook_secret="test-webhook-key"),
+    )
+    factory = MagicMock()
+    client.app.state.sessionmaker = factory
+    body = json.dumps(
+        {
+            "id": "evt_inquiry",
+            "type": "charge.dispute.created",
+            "data": {
+                "object": {
+                    "id": "dp_inquiry",
+                    "status": "warning_needs_response",
+                    "payment_intent": "pi_org",
+                    "amount": 500,
+                    "currency": "usd",
+                }
+            },
+        }
+    ).encode()
+    timestamp = str(int(time.time()))
+    signature = hmac.new(
+        b"test-webhook-key", timestamp.encode() + b"." + body, hashlib.sha256
+    ).hexdigest()
+
+    response = client.post(
+        "/stripe/webhook",
+        content=body,
+        headers={"Stripe-Signature": f"t={timestamp},v1={signature}"},
+    )
+    assert response.status_code == 200
+    factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event_type", ["refund.failed", "refund.updated"])
+async def test_early_refund_failure_records_a_terminal_key_without_debit(
+    event_type: str,
+) -> None:
+    """A failed refund is remembered even when its earlier debit never posted."""
+    session = AsyncMock(spec=AsyncSession)
+    local = _checkout()
+    local.status = "completed"
+    local.payment_intent_id = "pi_org"
+    session.scalar.side_effect = ["cs_test_credit", None]
+    session.get.return_value = None
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.one_or_none.return_value = (local, "cus_org")
+    event = StripeEvent.model_validate(
+        {
+            "id": "evt_failed",
+            "type": event_type,
+            "data": {
+                "object": {
+                    "id": "re_early",
+                    "amount": 150,
+                    "status": "failed",
+                    "currency": "usd",
+                    "payment_intent": "pi_org",
+                }
+            },
+        }
+    )
+
+    await apply_stripe_event(session, AsyncMock(spec=StripeClient), event)
+
+    writes = [
+        call.args[0].compile().params
+        for call in session.execute.await_args_list
+        if call.args[0].is_insert
+    ]
+    assert len(writes) == 1
+    assert writes[0]["source"] == "refund_failed"
+    assert writes[0]["external_id"] == "re_early"
+    assert writes[0]["ledger_entry_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_confirmation_releases_the_read_transaction_before_stripe() -> None:
+    """The provider await uses no database transaction after the local lookup."""
+    session = AsyncMock(spec=AsyncSession)
+    active = False
+
+    @asynccontextmanager
+    async def begin():
+        """Model the session's explicit transaction and release."""
+        nonlocal active
+        assert not active
+        active = True
+        try:
+            yield
+        finally:
+            active = False
+
+    async def read_status(_query):
+        """A SELECT implicitly starts a transaction when left outside a scope."""
+        nonlocal active
+        active = True
+        return "open"
+
+    async def retrieve(_checkout_id):
+        """Stripe I/O runs after the database connection becomes available."""
+        assert not active
+        return _remote(payment_status="unpaid")
+
+    session.begin.side_effect = begin
+    session.scalar.side_effect = read_status
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.one_or_none.return_value = (_checkout(), "cus_org")
+    stripe = AsyncMock(spec=StripeClient)
+    stripe.checkout.side_effect = retrieve
+
+    assert await confirm_checkout(session, stripe, "cs_test_credit") == "open"
+    assert not active

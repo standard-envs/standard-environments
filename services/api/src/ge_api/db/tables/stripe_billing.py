@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ge_api.db.base import Base, created_at
 
 CheckoutStatus = Literal["open", "completed", "expired"]
-StripeLedgerSource = Literal["checkout_session", "refund", "dispute"]
+StripeLedgerSource = Literal["checkout_session", "refund", "refund_failed", "dispute"]
 
 
 class StripeCheckoutSession(Base):
@@ -66,7 +66,12 @@ class StripeLedgerEvent(Base):
     __tablename__ = "stripe_ledger_events"
     __table_args__ = (
         sa.CheckConstraint(
-            "source IN ('checkout_session', 'refund', 'dispute')", name="source_known"
+            "source IN ('checkout_session', 'refund', 'refund_failed', 'dispute')",
+            name="source_known",
+        ),
+        sa.CheckConstraint(
+            "source = 'refund_failed' OR ledger_entry_id IS NOT NULL",
+            name="ledger_entry_required",
         ),
     )
 
@@ -76,7 +81,7 @@ class StripeLedgerEvent(Base):
     organization_id: Mapped[UUID] = mapped_column(
         sa.Uuid, sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT")
     )
-    ledger_entry_id: Mapped[UUID] = mapped_column(
+    ledger_entry_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("ledger_entries.entry_id", ondelete="RESTRICT"),
         unique=True,
