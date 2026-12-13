@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaign, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -239,6 +239,153 @@ it("returns a campaign's tiles once they arrive complete, and a revocation when 
   expect(screen.getByTestId("tiles")).toHaveTextContent("0:finished,1:running");
   act(() => sync.listeners[0]([], "complete"));
   expect(screen.getByTestId("tiles")).toHaveTextContent("revoked");
+});
+
+/** Wait for `sync.listeners` to reach *count* via a one-shot push hook with no timer polling. */
+async function awaitListenerCount(count: number): Promise<void> {
+  if (sync.listeners.length >= count) return;
+  const origPush = sync.listeners.push;
+  const ready = new Promise<void>((resolve) => {
+    /** Resolve once `sync.listeners` reaches *count* and restore the original `push`. */
+    sync.listeners.push = function pushAndNotify(...items) {
+      const len = origPush.apply(this, items);
+      if (len >= count) {
+        sync.listeners.push = origPush;
+        resolve();
+      }
+      return len;
+    };
+  });
+  try {
+    await ready;
+    await act(async () => {});
+  } finally {
+    sync.listeners.push = origPush;
+  }
+}
+
+it("keeps a campaign detail pending until the replica answers, then returns the row", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show what the detail hook returns: pending, the row, rest, or revoked. */
+  function Probe() {
+    const detail = useZeroCampaign("c1", true);
+    return <span data-testid="detail">{detail === ZERO_PENDING ? "pending" : detail === undefined ? "rest" : "campaignId" in detail ? detail.campaignId : "revoked"}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await awaitListenerCount(1);
+  expect(sync.listeners).toHaveLength(1);
+  expect(sync.queries[0]).toEqual({ campaignId: "c1" });
+  expect(screen.getByTestId("detail")).toHaveTextContent("pending");
+  act(() => sync.listeners[0](undefined, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("rest");
+  act(() => sync.listeners[0]({ campaignId: "c1", status: "open" }, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("c1");
+  act(() => sync.listeners[0](undefined, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("revoked");
+});
+
+it("reads REST for a campaign detail that stays pending past the deadline", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+    /** Show whether the detail is still waiting or has gone to REST. */
+    function Probe() {
+      const detail = useZeroCampaign("c1", true);
+      return <span data-testid="detail">{detail === ZERO_PENDING ? "pending" : detail === undefined ? "rest" : "row"}</span>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await awaitListenerCount(1);
+    expect(sync.listeners).toHaveLength(1);
+    expect(screen.getByTestId("detail")).toHaveTextContent("pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS - 500); });
+    expect(screen.getByTestId("detail")).toHaveTextContent("pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.getByTestId("detail")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a campaign detail pending across cached unknown rows until first complete, then preserves reconnects and revocations", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show pending, rest, revoked, or campaignId:viewersCount. */
+  function Probe({ id }: { id: string }) {
+    const detail = useZeroCampaign(id, true);
+    return (
+      <span data-testid="detail">
+        {detail === ZERO_PENDING ? "pending" : detail === undefined ? "rest" : "campaignId" in detail ? `${detail.campaignId}:${detail.viewers?.length ?? -1}` : "revoked"}
+      </span>
+    );
+  }
+  const view = render(<ZeroReadProvider><Probe id="c1" /></ZeroReadProvider>);
+  await awaitListenerCount(1);
+  expect(sync.listeners).toHaveLength(1);
+  const cachedListRow = { campaignId: "c1", status: "open", setup: {}, starterMayEnd: true, viewers: [] };
+  act(() => sync.listeners[0](cachedListRow, "unknown"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("pending");
+  act(() => sync.listeners[0]({ ...cachedListRow, viewers: [{ campaignId: "c1", userId: "alice", contributorRef: "r1", groupIds: [], isStarter: true }] }, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("c1:1");
+  // After first complete, reconnect/re-sync partial emissions keep the shown row.
+  act(() => connectTo("disconnected", "offline"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("c1:1");
+  act(() => connectTo("connected"));
+  act(() => sync.listeners[0](undefined, "unknown"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("c1:1");
+  act(() => sync.listeners[0](undefined, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("revoked");
+
+  // Switching campaign id starts a fresh first-complete wait and cleans up the old listener.
+  view.rerender(<ZeroReadProvider><Probe id="c2" /></ZeroReadProvider>);
+  await awaitListenerCount(2);
+  expect(sync.listeners).toHaveLength(2);
+  expect(sync.unsubscribe).toHaveBeenCalledTimes(1);
+  expect(sync.destroy).toHaveBeenCalledTimes(1);
+  act(() => sync.listeners[1]({ campaignId: "c2", status: "open", setup: {}, starterMayEnd: true, viewers: [] }, "unknown"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("pending");
+  // Complete-empty after an unknown cached row falls back to REST (not revoked).
+  act(() => sync.listeners[1](undefined, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("rest");
+
+  // Switching viewer identity starts a fresh first-complete wait and still preserves legitimate missing-viewer complete rows.
+  sync.userId = "bob";
+  view.rerender(<ZeroReadProvider><Probe id="c2" /></ZeroReadProvider>);
+  await awaitListenerCount(3);
+  expect(sync.listeners).toHaveLength(3);
+  act(() => sync.listeners[2]({ campaignId: "c2", status: "open", setup: {}, starterMayEnd: true, viewers: [] }, "unknown"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("pending");
+  act(() => sync.listeners[2]({ campaignId: "c2", status: "open", setup: {}, starterMayEnd: true, viewers: [] }, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("c2:0");
+
+  view.unmount();
+  expect(sync.unsubscribe).toHaveBeenCalledTimes(3);
+  expect(sync.destroy).toHaveBeenCalledTimes(3);
+});
+
+it("reads REST for a campaign detail whose cached unknown row stays incomplete past the deadline", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+    /** Show whether the detail is still waiting or has gone to REST. */
+    function Probe() {
+      const detail = useZeroCampaign("c1", true);
+      return <span data-testid="detail">{detail === ZERO_PENDING ? "pending" : detail === undefined ? "rest" : "row"}</span>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await awaitListenerCount(1);
+    expect(sync.listeners).toHaveLength(1);
+    act(() => sync.listeners[0]({ campaignId: "c1", status: "open", setup: {}, starterMayEnd: true, viewers: [] }, "unknown"));
+    expect(screen.getByTestId("detail")).toHaveTextContent("pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS - 500); });
+    expect(screen.getByTestId("detail")).toHaveTextContent("pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.getByTestId("detail")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("asks for the campaign cards on screen by id", async () => {

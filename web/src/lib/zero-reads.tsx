@@ -1417,10 +1417,24 @@ export type ZeroCampaignListRow = ZeroCampaign & {
 /** One replicated tile of a campaign's board. */
 export type ZeroCampaignTask = CampaignTask;
 
-/** A campaign's live row; a missing or revoked replica leaves REST to answer. */
-export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaignDetail | { zeroReadRevokedAt: number } | undefined {
-  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: 60 }), [campaignId]);
-  return settled(useZeroDisplay(campaignId, materialize, enabled)) as ZeroCampaignDetail | { zeroReadRevokedAt: number } | undefined;
+/** A campaign's live row; waits for its first complete replica answer before leaving pending, and a missing or revoked replica leaves REST to answer. */
+export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaignDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const materialize = useCallback(/** Suppress pre-complete cache emissions until this detail view delivers its first complete answer. */ (zero: Zero<Schema>): DisplayView => {
+    const view = zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: 60 });
+    return {
+      /** Pass rows through once the view has answered complete; before then, treat partial cache rows as pending. */
+      addListener(listener) {
+        let completed = false;
+        return view.addListener((row, resultType) => {
+          if (resultType === "complete") completed = true;
+          listener(completed ? row : undefined, resultType);
+        });
+      },
+      /** Release the underlying materialized query. */
+      destroy: () => view.destroy(),
+    };
+  }, [campaignId]);
+  return useZeroDisplay(campaignId, materialize, enabled) as ZeroCampaignDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** Every campaign the viewer's keys open, with the benchmark its card names; an empty list is an answer. */
