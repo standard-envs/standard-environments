@@ -429,15 +429,16 @@ async def import_repository(
     """Import a repository commit through the same packaging path as CLI push."""
     # Repository import has one HTTP caller; authorization, packaging and ingestion
     # already have shared helpers. Keep orchestration here until another caller exists.
-    from ge_api.services.repo_sources import authorize_source, load_repo_source
+    from ge_api.services.repo_sources import authorize_source_access, load_repo_source
 
     try:
         source = await load_repo_source(session, principal, body.source_id)
-        token = await authorize_source(session, source, github)
+        await session.commit()
+        token, repository = await authorize_source_access(source, github)
         revision = await github.head_commit(
-            token, source.full_name, body.ref or source.default_branch
+            token, repository.full_name, body.ref or repository.default_branch
         )
-        tree = await github.tree(token, source.full_name, revision)
+        tree = await github.tree(token, repository.full_name, revision)
         if any(entry.kind == "commit" or entry.mode == "120000" for entry in tree):
             raise ValueError(
                 "Repository contains symlinks or submodules; "
@@ -457,7 +458,7 @@ async def import_repository(
                 "push a selected folder with the CLI"
             )
         files = await source_stream(
-            unpack_repository, github.archive(token, source.full_name, revision)
+            unpack_repository, github.archive(token, repository.full_name, revision)
         )
         expected = {entry.path: entry for entry in entries}
         if set(files) != set(expected):
@@ -470,6 +471,8 @@ async def import_repository(
                 )
             if (path in files.executables) != (entry.mode == "100755"):
                 raise ValueError("Repository archive mode differs from its commit tree")
+        source.full_name = repository.full_name
+        source.default_branch = repository.default_branch
         return await ingest(
             session,
             storage,

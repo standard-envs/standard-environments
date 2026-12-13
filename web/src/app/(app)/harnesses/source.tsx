@@ -66,8 +66,7 @@ export function HarnessSource({
     queryFn: /** Read the default view's tree, or why it has no source here, with request cancellation. */ ({ signal }) =>
       harnessRequest(`/${encodeURIComponent(name)}/tree?view=default`, harnessDefaultSchema, { signal }),
     enabled: eligible,
-    // Review finding (an early 429 or 502 makes the page's own read fail too) does not hold: that read starts
-    // once this one ends and meets the same upstream and slot it would meet on a page with no early read.
+    // After an early fetch error, the selected view starts its own tree read.
     retry: false,
     staleTime: Infinity,
     gcTime: 0,

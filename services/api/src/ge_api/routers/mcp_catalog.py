@@ -91,6 +91,7 @@ async def mcp_tree(
 ) -> SourceTree:
     """The current source's files, for the browser the harness pages use."""
     row = await _server(session, slug)
+    await session.commit()
     files = await version_files(storage, row)
     readme = shallowest(files, README)
     return SourceTree(
@@ -126,6 +127,7 @@ async def mcp_file(
         archive = await session.get(McpCatalogVersion, (slug, revision))
     if archive is None:
         raise HTTPException(404, "MCP server revision not found")
+    await session.commit()
     response = file_response(await version_files(storage, archive), path, raw)
     if raw:
         return await meter_source_file(

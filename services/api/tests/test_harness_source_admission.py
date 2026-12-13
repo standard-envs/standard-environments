@@ -1,15 +1,20 @@
 """Concurrent harness source reads and cancellation of active source work."""
 
 import asyncio
+import io
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI, Request
 
 from ge_api import deps
+from ge_api.db.tables import HarnessVersion
 from ge_api.routers import harnesses
+from ge_cli_core.harness_package import pack
 
 
 @pytest.fixture
@@ -48,6 +53,51 @@ def source_app(monkeypatch):
     app.dependency_overrides[deps.get_services] = settings
     monkeypatch.setattr(harnesses, "source_tree", tree)
     return app
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix"),
+    [
+        ("GET", "/tree"),
+        ("GET", "/file?path=main.py"),
+        ("GET", "/archive"),
+        ("HEAD", "/archive"),
+    ],
+)
+async def test_uploaded_version_returns_connection_before_cas(
+    source_app, method, suffix
+):
+    """Uploaded source reads give back the session's connection before CAS opens."""
+    archive = pack({"main.py": b"print(42)\n"})
+    row = HarnessVersion(
+        version_id=uuid4(),
+        owner_id="alice",
+        name="test-harness",
+        digest="sha256:" + "a" * 64,
+        size_bytes=len(archive),
+        provenance="upload",
+    )
+    session = SimpleNamespace(get=AsyncMock(return_value=row), commit=AsyncMock())
+
+    def open_reader(*args, **kwargs):
+        """Require the loaded archive metadata to outlive the read transaction."""
+        session.commit.assert_awaited_once()
+        return io.BytesIO(archive)
+
+    storage = SimpleNamespace(open_reader=Mock(side_effect=open_reader))
+    source_app.dependency_overrides[deps.get_session] = lambda: session
+    source_app.dependency_overrides[deps.get_object_storage] = lambda: storage
+    source_app.dependency_overrides[deps.get_api_config] = lambda: None
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=source_app), base_url="http://test"
+    ) as client:
+        response = await client.request(
+            method, f"/harnesses/versions/{row.version_id}{suffix}"
+        )
+    assert response.status_code == 200, response.text
+    storage.open_reader.assert_called_once_with(
+        row.digest, expected_size=row.size_bytes
+    )
 
 
 @asynccontextmanager
@@ -142,7 +192,6 @@ async def test_cancelled_upload_waits_for_its_worker(
 ):
     """Repeated cancellation drains the parser and never resumes ingestion."""
     from threading import Event
-    from unittest.mock import AsyncMock
 
     started = asyncio.Event()
     release = Event()
@@ -251,8 +300,6 @@ async def test_public_file_read_can_retry_after_validation_error(
     source_app, monkeypatch
 ):
     """A preview error leaves the caller able to request the file again."""
-    from unittest.mock import AsyncMock
-
     read = AsyncMock(side_effect=[ValueError("missing file"), b"print(42)\n"])
     monkeypatch.setattr(harnesses, "source_file", read)
     async with httpx.AsyncClient(
@@ -270,7 +317,6 @@ async def test_public_file_read_can_retry_after_validation_error(
 async def test_cancelled_public_file_waits_for_its_worker(source_app, monkeypatch):
     """Cancelling a file read still drains its worker while another read can finish."""
     from threading import Event
-    from unittest.mock import AsyncMock
 
     from ge_api.services.harness_workers import source_thread
 
@@ -324,10 +370,8 @@ async def test_cancelled_cas_write_finishes_without_publishing(
 ):
     """Drain an active CAS write under repeated cancellation without creating a row."""
     from threading import Event
-    from unittest.mock import AsyncMock
 
     from ge_api.services import harness_versions
-    from ge_cli_core.harness_package import pack
     from ge_core.adapters.local_storage import LocalFileStorage
 
     reserve = AsyncMock(return_value=None)

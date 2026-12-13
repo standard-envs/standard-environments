@@ -134,6 +134,8 @@ async def owned(
                 raise HTTPException(
                     403, "Source repository access could not be confirmed"
                 ) from exc
+    elif verify_source:
+        await session.commit()
     return row
 
 

@@ -3,17 +3,22 @@
 import asyncio
 import threading
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
 from ge_api import deps
+from ge_api.db.tables import HarnessVersion
 from ge_api.routers import harnesses, mcp_catalog
 from ge_api.services import harness_upstream, repo_sources
 from ge_api.services.harness_workers import source_stream
+from ge_cli_core.harness_package import SourceFiles
+from ge_core.github_app import Repository, TreeEntry
 from ge_core.ports.identity import Principal, Role
 
 HARNESS = "/harnesses/versions"
@@ -198,36 +203,71 @@ async def test_the_parser_reads_while_the_upload_arrives(app, parser, path):
     assert response.json()["detail"] == "second"
 
 
-async def test_the_parser_reads_while_the_repository_archive_arrives(app, monkeypatch):
-    """A repository import streams the archive while a tree lookup is pending."""
+@pytest.mark.parametrize("valid_archive", [False, True])
+async def test_the_parser_reads_while_the_repository_archive_arrives(
+    app, monkeypatch, valid_archive
+):
+    """An import releases its connection and stages a rename after validation."""
     seen = asyncio.Event()
     loop = asyncio.get_running_loop()
+    session = SimpleNamespace(commit=AsyncMock(), flush=AsyncMock())
+    source = SimpleNamespace(full_name="o/r", default_branch="main")
+    repository = Repository(1, "o/renamed", "trunk", False)
+    manifest = b'[harness]\nname="renamed"\n'
+
+    async def authorize(*args):
+        """Require the lookup transaction to end before calling GitHub."""
+        session.commit.assert_awaited_once()
+        return "test-token", repository
 
     async def archive(token, full_name, revision):
-        """Send the second chunk only once the parser has read the first."""
+        """Use the authorized name without staging it on the saved source."""
+        assert full_name == repository.full_name
+        assert source.full_name == "o/r"
+        assert source.default_branch == "main"
+        session.flush.assert_not_awaited()
         yield b"first"
         await asyncio.wait_for(seen.wait(), 0.5)
         yield b"second"
 
     def parse(source):
-        """Signal the first chunk, then refuse with the rest of the archive."""
+        """Signal that parsing began and return the supplied manifest when valid."""
         assert source.read(5) == b"first"
         loop.call_soon_threadsafe(seen.set)
-        raise ValueError(source.read().decode())
+        assert source.read() == b"second"
+        if not valid_archive:
+            raise ValueError("invalid archive")
+        files = SourceFiles()
+        files["se.toml"] = manifest
+        return files
 
-    source = SimpleNamespace(full_name="o/r", default_branch="main")
     github = Mock(
         head_commit=AsyncMock(return_value="a" * 40),
-        tree=AsyncMock(return_value=[]),
+        tree=AsyncMock(
+            return_value=[
+                TreeEntry("se.toml", "100644", "blob", "b" * 40, len(manifest))
+            ]
+        ),
         archive=archive,
     )
     monkeypatch.setattr(
         repo_sources, "load_repo_source", AsyncMock(return_value=source)
     )
-    monkeypatch.setattr(
-        repo_sources, "authorize_source", AsyncMock(return_value="token")
-    )
+    monkeypatch.setattr(repo_sources, "authorize_source_access", authorize)
     monkeypatch.setattr(harnesses, "unpack_repository", parse)
+    ingest = AsyncMock(
+        return_value=HarnessVersion(
+            version_id=uuid4(),
+            name="renamed",
+            owner_id="alice",
+            digest="sha256:" + "c" * 64,
+            size_bytes=len(manifest),
+            provenance="connected-repository",
+            created_at=datetime.now(UTC),
+        )
+    )
+    monkeypatch.setattr(harnesses, "ingest", ingest)
+    app.dependency_overrides[deps.get_session] = lambda: session
     app.dependency_overrides[deps.get_github_app] = lambda: github
 
     async with client(app) as http, pending_source_tree(http, monkeypatch):
@@ -235,8 +275,18 @@ async def test_the_parser_reads_while_the_repository_archive_arrives(app, monkey
             "/harnesses/imports",
             json={"source_id": "00000000-0000-0000-0000-000000000001"},
         )
-    assert response.status_code == 422, response.text
-    assert response.json()["detail"] == "second"
+    if valid_archive:
+        assert response.status_code == 201, response.text
+        ingest.assert_awaited_once()
+        assert ingest.call_args.kwargs["source"] is source
+        assert (source.full_name, source.default_branch) == ("o/renamed", "trunk")
+    else:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "invalid archive"
+        ingest.assert_not_awaited()
+        assert (source.full_name, source.default_branch) == ("o/r", "main")
+    session.commit.assert_awaited_once()
+    github.head_commit.assert_awaited_once_with("test-token", "o/renamed", "trunk")
 
 
 async def test_browsing_reads_a_large_upstream_archive_as_it_arrives(monkeypatch):

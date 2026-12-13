@@ -1,4 +1,4 @@
-"""Keep harness admission held until active worker and storage operations finish."""
+"""Drain active source workers and storage operations before cancellation propagates."""
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine

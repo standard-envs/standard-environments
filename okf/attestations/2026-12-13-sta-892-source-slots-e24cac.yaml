@@ -33,3 +33,24 @@
   status: pass
   method: "Read the guide descriptions against the modified MCP and Harnesses guide blocks and their source route registrations."
   details: "Describe the two guides\u2019 updated browsing and import instructions."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:57:03.268911Z"
+  kind: reread
+  status: pass
+  method: "Read the changed source transaction passage against owned, import_repository and the non-expiring session factory."
+  details: "Release uploaded source and import lookup transactions before external I/O."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:57:04.693742Z"
+  kind: reread
+  status: pass
+  method: "Read the source metadata passage against tree, file revision and archive lookups and their commits."
+  details: "End the read transaction before CAS opens the selected archive."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:57:06.202353Z"
+  kind: reread
+  status: pass
+  method: "Read the harness repository import passage against load_repo_source, authorize_source_access and the archive validation and save sequence."
+  details: "Release the source lookup before GitHub and stage authorized metadata only after archive validation."
