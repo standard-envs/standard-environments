@@ -151,6 +151,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.history.replaceState(null, "", "/");
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -2297,6 +2298,7 @@ describe("BenchmarkDetail runs tab", () => {
       corpusPage(0, 1),
     );
 
+    window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS_ID}?view=runs`);
     renderDetail(APEX_AGENTS_ID, "", "runs");
 
     expect(await screen.findByRole("tab", { name: "Runs" })).toHaveAttribute(
@@ -2304,6 +2306,18 @@ describe("BenchmarkDetail runs tab", () => {
       "true",
     );
     expect(await screen.findByText("No run groups recorded yet.")).toBeVisible();
+  });
+
+  it("mounts restored Runs without a catalog Tasks read", /** Model a Runs history entry with a retained Tasks prop. */ () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const tasks = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+    window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS_ID}?view=runs`);
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true");
+    expect(tasks).not.toHaveBeenCalled();
+    expect(datasetApi.fetchBenchmarkTaxonomyFacets).not.toHaveBeenCalled();
   });
 
   it("keeps the durable URL synchronized when switching benchmark views", async () => {

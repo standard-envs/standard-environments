@@ -1,0 +1,58 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-953-benchmark-tab-history"
+  at: "2026-12-14T01:45:06.471810Z"
+  kind: reread
+  status: pass
+  method: "Read the changed benchmark passages against useFollowed, useUrlView, useUrlParam, the two benchmark details and the Runs guide history block. Compared with the two local Back commit traces. Remaining note sections were not re-read."
+  details: "Benchmark history remounts read the current tab, group and issue from the URL, and the Runs guide describes returning through browser history."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-953-benchmark-tab-history"
+  at: "2026-12-14T01:45:06.471810Z"
+  kind: reread
+  status: pass
+  method: "Read the changed benchmark passages against useFollowed, useUrlView, useUrlParam, the two benchmark details and the Runs guide history block. Compared with the two local Back commit traces. Remaining note sections were not re-read."
+  details: "Benchmark history remounts read the current tab, group and issue from the URL, and the Runs guide describes returning through browser history."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-953-benchmark-tab-history"
+  at: "2026-12-14T01:45:06.471810Z"
+  kind: reread
+  status: pass
+  method: "Read the changed benchmark passages against useFollowed, useUrlView, useUrlParam, the two benchmark details and the Runs guide history block. Compared with the two local Back commit traces. Remaining note sections were not re-read."
+  details: "Benchmark history remounts read the current tab, group and issue from the URL, and the Runs guide describes returning through browser history."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-953-benchmark-tab-history"
+  at: "2026-12-14T01:45:08.707925Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names these notes through custom-benchmarks.md. Searched for useUrlView, history returns, benchmark tabs and view queries. Did not re-read the notes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-953-benchmark-tab-history"
+  at: "2026-12-14T01:45:08.707925Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names these notes through custom-benchmarks.md. Searched for useUrlView, history returns, benchmark tabs and view queries. Did not re-read the notes."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-953-benchmark-tab-history"
+  at: "2026-12-14T01:45:08.707925Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names these notes through custom-benchmarks.md. Searched for useUrlView, history returns, benchmark tabs and view queries. Did not re-read the notes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-953-benchmark-tab-history"
+  at: "2026-12-14T02:10:28.224472Z"
+  kind: reread
+  status: pass
+  method: "Read the custom member paragraph and the added fixture sentence against useCustomBenchmarkMembers, the Task QA availableTasks props and both fallback tests. Other sections were not re-read."
+  details: "The custom member fallback tests open Task QA with its matching route query."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-953-benchmark-tab-history"
+  at: "2026-12-14T02:10:30.431822Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names these notes through zero-display-sync.md. Searched for the custom member test file, kept members, Task QA catalog and view=qa. Did not re-read the notes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-953-benchmark-tab-history"
+  at: "2026-12-14T02:10:30.431822Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names these notes through zero-display-sync.md. Searched for the custom member test file, kept members, Task QA catalog and view=qa. Did not re-read the notes."
