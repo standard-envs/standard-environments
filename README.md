@@ -22,8 +22,9 @@ Today the loop runs as the Trace to Skill plugin for your coding agent, and it i
 moving into the app.
 
 1. **Take a workflow.** Your workflow (agent lanes, an agent team, a pipeline) saves
-   each run's agent logs to a run folder. Any harness works, and 72 are supported out
-   of the box, including Claude Code, Codex, Antigravity, Grok and pi.
+   each run's agent logs to a run folder. Any harness works. More than 70 are
+   supported out of the box, including Claude Code, Codex, Antigravity, Grok and pi,
+   and the Harnesses page lets you open most of them and browse their source.
 2. **Create or refine a skill.** Sessions become evidence packets, and your agent
    proposes a new skill in which every step cites real events. For skills, plugins
    and code the workflow already has, a planner reads the run's whole session tree
