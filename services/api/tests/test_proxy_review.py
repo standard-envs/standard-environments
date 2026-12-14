@@ -130,7 +130,7 @@ async def test_proxy_revocation_during_listing_is_respected():
     assert await own_key_catalogs(session, MagicMock(), [row], frozenset()) == []
 
 
-@pytest.mark.parametrize("disconnect", [True, False])
+@pytest.mark.parametrize("delivery", ["disconnect", "plain", "compressed"])
 @pytest.mark.parametrize(
     ("operation", "provider", "agent", "model", "prefix"),
     [
@@ -145,7 +145,7 @@ async def test_proxy_revocation_during_listing_is_respected():
     ],
 )
 async def test_private_relay_preserves_messages_and_disconnect_cleanup(
-    monkeypatch, disconnect, operation, provider, agent, model, prefix
+    monkeypatch, delivery, operation, provider, agent, model, prefix
 ):
     """The relay must release its lease even when the ASGI server refuses headers."""
     from contextlib import asynccontextmanager
@@ -190,7 +190,15 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     async def upstream(request):
         """Capture the actual HTTPX wire request."""
         sent.append(request)
-        return httpx.Response(200, content=b"ok")
+        if delivery == "compressed":
+            import gzip
+
+            return httpx.Response(
+                200,
+                headers={"content-encoding": "gzip"},
+                stream=httpx.ByteStream(gzip.compress(b"ok")),
+            )
+        return httpx.Response(200, stream=httpx.ByteStream(b"ok"))
 
     monkeypatch.setattr(relay, "peer_transport", peer)
     scope = {
@@ -205,19 +213,31 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     }
     payload = ('{"model":"' + model + '"}').encode()
     receive = AsyncMock(return_value={"type": "http.request", "body": payload})
-    response = await relay.cli_tailnet(
+    pending = relay.cli_tailnet(
         Request(scope, receive),
         session,
         services,
         row.credential_id,
         operation,
     )
-    if disconnect:
+    if delivery == "compressed":
+        with pytest.raises(HTTPException) as exc:
+            await pending
+        assert exc.value.status_code == 502
+        assert sent[-1] == "closed"
+        return
+    response = await pending
+    if delivery == "disconnect":
         with pytest.raises(RuntimeError, match="gone"):
             await response(scope, receive, AsyncMock(side_effect=RuntimeError("gone")))
         assert sent[-1] == "closed"
     else:
-        await response(scope, receive, AsyncMock())
+        send = AsyncMock()
+        await response(scope, receive, send)
+        assert (
+            b"".join(c.args[0].get("body", b"") for c in send.await_args_list) == b"ok"
+        )
+        assert sent[0].headers["accept-encoding"] == "identity"
         assert sent[0].url.params.get_list("tag") == ["a", "b"]
         assert sent[0].content == payload
         assert "content-encoding" not in sent[0].headers
@@ -592,3 +612,24 @@ async def test_private_proxy_trials_only_receive_their_own_model(
         assert token not in judge.env.values()
         assert token not in agent.env.values()
         assert sum(token in e["env"].values() for e in config["agents"]) == 1
+
+
+async def test_unnamed_cli_judge_uses_only_its_saved_listing():
+    """A judge left to the CLI uses its own catalog, independently of the agent."""
+    from ge_api.routers import cli_proxy
+    from ge_api.services.api_proxy import ProxyUse, proxy_key
+    from ge_core.models.credential import CredentialRole
+
+    row, db = _proxy(), AsyncMock()
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        workflow_run_id="first",
+        status="running",
+        cancel_requested_at=None,
+        env=[SimpleNamespace(name="REWARDKIT_JUDGE", value="codex")],
+        harbor_job_config={"agents": [{"name": "codex", "model_name": "openai/other"}]},
+    )
+    db.get.return_value = job
+    scope = ProxyUse.job(job, CredentialRole.JUDGE)
+    token = proxy_key(row, "client", scope)
+    assert await cli_proxy._authorize(db, row, "client", token) == {"gpt-5"}

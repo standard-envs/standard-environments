@@ -167,8 +167,8 @@ request to the API without cookies. The API verifies a signed grant against
 the current proxy secret, vault reference, URL, credential ID and network ID.
 The worker signs a separate grant for each selected agent model. The private
 channel uses the harness and model together to match a grant to a trial.
-A refresh leaves the models selected for a running role unchanged. An agent with no explicit
-model uses the saved list. A task-default proxy judge gets only the rubric model. The task workflow, analysis or chat generation must
+A refresh leaves the models selected for a running role unchanged. An agent or CLI judge with
+no explicit model uses the saved list. A task-default proxy judge gets only the rubric model. The task workflow, analysis or chat generation must
 still be active. External review orders expire after the workflows' 60 minutes.
 Before opening the socket the API spools each request to an anonymous temporary
 file. It reads one top-level `model` field through a read-only mapping.
@@ -178,6 +178,8 @@ requested model again before connecting. It replays the original bytes in
 chunks as plain JSON and streams the response. The peer receives no caller
 content encoding or charset that could change which model it reads.
 The request closes the file as soon as it sends the last chunk, or on interruption.
+The API asks for an uncompressed reply and streams raw bytes. If the peer
+returns a compressed body, the API closes the connection and returns 502.
 The API reads the current network key after checking the grant. It substitutes the stored client key for the private hop.
 `ge-tailnet` joins an ephemeral userspace node with in-memory state, selects
 the advertised peer by its full DNS name and bridges TLS bytes over a private

@@ -131,8 +131,8 @@ async def _authorize(
         use = ProxyUse(**json.loads(claims["sub"]))
         if not await _active(session, use):
             raise HTTPException(403)
-        # A refresh changes choices for future launches. Explicit grants retain
-        # their selected models until expiry, revocation, rotation or launch end.
+        # A refresh changes future choices. A CLI agent or judge left to its
+        # default uses the saved list. Explicit selections stay pinned to the grant.
         return {name.rsplit("/", 1)[-1] for name in use.models} or set(
             row.proxy_models or ()
         )
@@ -241,6 +241,7 @@ async def _relay(
     }
     # The peer must read the same plain JSON bytes that supplied the model.
     headers["content-type"] = "application/json"
+    headers["accept-encoding"] = "identity"
     if operation in {"messages", "messages/count_tokens"}:
         headers["x-api-key"] = key
         headers.setdefault("anthropic-version", "2023-06-01")
@@ -261,7 +262,11 @@ async def _relay(
                 content=content,
             )
         )
-        if reply.is_redirect:
+        if (
+            reply.is_redirect
+            or reply.headers.get("content-encoding", "identity").strip().lower()
+            != "identity"
+        ):
             raise HTTPException(502)
     except BaseException as exc:
         await stack.aclose()
@@ -278,7 +283,7 @@ async def _relay(
                 await super().__call__(scope, receive, send)
 
     return RelayResponse(
-        reply.aiter_bytes(),
+        reply.aiter_raw(),
         status_code=reply.status_code,
         headers={
             k: v
