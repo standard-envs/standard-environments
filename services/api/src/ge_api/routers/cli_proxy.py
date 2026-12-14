@@ -101,9 +101,9 @@ def _check_model(fd: int, models: set[str]) -> str:
             if depth == 1 and token == b'"':
                 value = json.loads(data[start:end]) if end - start <= longest else None
                 if previous in (b"{", b","):
-                    field = value == "model"
-                    if field and found is not None:
-                        raise ValueError("duplicate model")
+                    field = value is not None and value.casefold() == "model"
+                    if field and (value != "model" or found is not None):
+                        raise ValueError("ambiguous model field")
                 elif previous == b":" and field:
                     if value not in models:
                         raise ValueError("other model")

@@ -169,7 +169,8 @@ A refresh leaves the models selected for a running role unchanged. An agent with
 model uses the saved list. A task-default proxy judge gets only the rubric model. The task workflow, analysis or chat generation must
 still be active. External review orders expire after the workflows' 60 minutes.
 Before opening the socket the API spools each request to an anonymous temporary
-file. It reads the top-level JSON model through a read-only mapping. After the
+file. It reads one top-level `model` field through a read-only mapping.
+Duplicate or mixed-case spellings are ambiguous across peers. After the
 upload it reloads the credential and key, then checks the grant, launch and
 requested model again before connecting. It replays the original bytes in
 chunks as plain JSON and streams the response. The peer receives no caller

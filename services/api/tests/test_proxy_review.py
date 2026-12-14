@@ -270,6 +270,8 @@ async def test_backfill_includes_gateway_agent_credential_without_a_job_binding(
         "finished",
         "different-attempt",
         "duplicate-model",
+        "case-variant",
+        "escaped-variant",
         "invalid-token",
     ],
 )
@@ -295,6 +297,8 @@ async def test_private_cli_key_ends_with_its_launch(cause):
     services.secrets.get = AsyncMock(return_value="client")
     body = {
         "different-model": b'{"model":"other"}',
+        "case-variant": b'{"model":"gpt-5","MODEL":"other"}',
+        "escaped-variant": rb'{"Mo\u0044el":"other","model":"gpt-5"}',
         "duplicate-model": b'{"model":"gpt-5","model":"gpt-5"}',
     }.get(cause, b'{"model":"gpt-5"}')
     request = Request(

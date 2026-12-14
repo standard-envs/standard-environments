@@ -477,3 +477,38 @@ async def test_private_proxy_judge_uses_only_the_rubric_model(monkeypatch, model
         assert env["REWARDKIT_JUDGE"] == "codex"
         assert env["REWARDKIT_MODEL"] == "gpt-6-luna"
         assert ProxyUse.job(job, CredentialRole.JUDGE, env).models == ("gpt-6-luna",)
+
+
+@pytest.mark.parametrize(
+    ("owner", "ref"), [("other", "original"), ("owner", "rotated")]
+)
+async def test_queued_proxy_keeps_a_mismatched_route(owner: str, ref: str) -> None:
+    """Neither another owner nor a new vault version can replace the queued binding."""
+    from ge_api.db.tables import JobGatewayRoute, JobSubmission
+
+    credential = UserCredential(
+        credential_id=uuid4(),
+        user_id=owner,
+        secret_ref=ref,
+        kind=CredentialKind.API_PROXY,
+    )
+    route = JobGatewayRoute(
+        job_id=uuid4(),
+        credential_id=credential.credential_id,
+        credential_secret_ref="original",
+    )
+    job = JobSubmission(
+        job_id=route.job_id,
+        submitted_by="owner",
+        gateway_route=route,
+        harbor_job_config={"agents": [{"name": "codex"}]},
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = credential
+    release = AsyncMock()
+    await worker_service._bind_queued_proxy(session, job, release)
+    release.assert_not_awaited()
+    session.delete.assert_not_awaited()
+    assert job.gateway_route is route
+    assert not job.credentials
+    assert job.harbor_job_config == {"agents": [{"name": "codex"}]}
