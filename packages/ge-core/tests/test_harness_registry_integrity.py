@@ -793,7 +793,8 @@ def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> N
             harness_source_sha256="0" * 64,
             harbor_source={
                 **proof.harbor_source,
-                "harbor_pin": "https://github.com/standard-envs/harbor-patches@" + "a" * 40,
+                "harbor_pin": "https://github.com/standard-envs/harbor-patches@"
+                + "a" * 40,
                 "installed_harbor_commit": "a" * 40,
             },
         ),
