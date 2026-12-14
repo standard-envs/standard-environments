@@ -796,6 +796,7 @@ class _Role:
     provider: object = None
     kind: object = None
     runtime: object = None
+    proxy: object = None
 
 
 #: A cancel during launch, as the SDK reports it, and what the launch must raise.

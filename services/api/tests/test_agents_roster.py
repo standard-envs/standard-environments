@@ -812,18 +812,18 @@ def test_a_harness_offers_the_kinds_its_provider_row_lists(
     monkeypatch.setattr(model_providers, "MODEL_PROVIDERS", MappingProxyType(rows))
 
     provider = rows[row_id].credential_provider
-    assert harbor_roster._credential_kinds(harness, provider) == kinds
+    expected = (*kinds, CredentialKind.API_PROXY) if harness == "grok-build" else kinds
+    assert harbor_roster._credential_kinds(harness, provider) == expected
 
 
-def test_grok_build_takes_an_xai_session_only() -> None:
-    """grok-build declares no MODEL_CONNECTION; a native xAI slug signs in with a
-    `grok login` session, its only vault path for now."""
+def test_grok_build_takes_an_xai_session_or_cli_proxy() -> None:
+    """Grok accepts a login or CLI proxy, but no direct xAI API key."""
     from ge_api.adapters.harbor_roster import credential_requirement_for_agent
     from ge_core.models.credential import CredentialKind, CredentialProvider
 
     assert credential_requirement_for_agent("grok-build") == (
         CredentialProvider.XAI,
-        frozenset({CredentialKind.OAUTH_SUBSCRIPTION}),
+        frozenset({CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_PROXY}),
     )
 
 

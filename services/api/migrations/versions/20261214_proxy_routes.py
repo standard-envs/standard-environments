@@ -17,8 +17,8 @@ def upgrade() -> None:
         sa.Column("proxy_capabilities", postgresql.JSONB()),
     )
 
-    # bounded: only plugin preferences referencing existing proxy credentials.
     for table in ("plugin_settings", "plugin_role_settings", "user_plugin_picks"):
+        # bounded: only saved preferences for an existing CLI proxy.
         op.execute(
             f"""UPDATE {table} SET via_gateway = false
                 WHERE via_gateway AND credential_id IN
