@@ -103,6 +103,7 @@ def downgrade() -> None:
     op.execute(
         "LOCK TABLE organizations, stripe_usage_deliveries IN ACCESS EXCLUSIVE MODE"
     )
+    # bounded: two read-only existence checks, with no writes or iteration.
     op.execute("""
         DO $$ BEGIN
           IF EXISTS (SELECT 1 FROM stripe_usage_deliveries)
