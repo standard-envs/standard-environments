@@ -1028,26 +1028,40 @@ async def test_overlay_gives_a_build_and_image_service_the_built_image_and_never
 async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     tmp_path, monkeypatch
 ):
-    """Streaming scan retains FROM + COPY --from pulled_refs past >1 MiB stdout;
-    an aborted build with only metadata check records `pulled_refs == []`."""
+    """Streaming scan retains FROM + COPY --from pulled_refs past >1 MiB stdout,
+    ignores RUN echoes and verifier-only deps, and tracks cancelled partial bytes."""
     import asyncio
 
     from ge_core.harbor import image_build
 
     base_ref = "us-west1-docker.pkg.dev/p/ge-source-mirror/ubuntu@sha256:" + "a" * 64
     copy_ref = "europe-west1-docker.pkg.dev/p/ge-source-mirror/tools@sha256:" + "b" * 64
-    unpulled_ref = "us-west1-docker.pkg.dev/p/ge-source-mirror/skip@sha256:" + "c" * 64
+    verifier_ref = "us-east1-docker.pkg.dev/p/ge-source-mirror/ver@sha256:" + "d" * 64
     layer_a = "sha256:" + "1" * 64
     layer_b = "sha256:" + "2" * 64
 
-    root = source_task(tmp_path / "task")
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "tests").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        "[verifier]\n"
+        'environment_mode = "separate"\n\n'
+        "[metadata.ge]\n"
+        'image_policy = "on_demand"\n\n'
+        "[metadata.ge.build_network]\n"
+        'mode = "none"\n\n'
+        "[metadata.ge.source_images]\n"
+        f'"ubuntu:22.04" = "{base_ref}"\n'
+        f'"tools:1" = "{copy_ref}"\n'
+        f'"ver:1" = "{verifier_ref}"\n'
+    )
+    (root / "environment" / "Dockerfile").write_text(
+        "FROM ubuntu:22.04\nCOPY --from=tools:1 /x /x\n"
+    )
+    (root / "tests" / "Dockerfile").write_text("FROM ver:1\n")
     evidence = tmp_path / "image-build-environment.jsonl"
     builder = TaskImageBuilder(inspect_image_sources(root), "environment", evidence)
-    builder.registry_images = {
-        "ubuntu:22.04": base_ref,
-        "tools:1": copy_ref,
-        "skip:1": unpulled_ref,
-    }
+    assert set(builder._active_role_registry_images().values()) == {base_ref, copy_ref}
 
     class _FakeStdout:
         def __init__(self, chunks: list[bytes]) -> None:
@@ -1078,7 +1092,7 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
 
     # 1. Pulls FROM + COPY --from context tools:1, then emits >1.2 MiB output.
     header = (
-        f"#4 [internal] load metadata for {unpulled_ref}\n"
+        f"#4 [internal] load metadata for {base_ref}\n"
         f"#5 [1/3] FROM {base_ref}\n"
         f"#5 {layer_a} 50.0MB / 50.0MB 0.3s done\n"
         "#5 DONE 0.5s\n"
@@ -1090,16 +1104,29 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     partial_out = (
         f"#5 [1/3] FROM {base_ref}\n#5 {layer_a} 1.00MB / 1.00GB 0.2s\n"
     ).encode()
+    # 4. RUN step echoes verifier + same-role digests and finishes DONE with no fetch;
+    #    plus a cached FROM with no layer transfer -> must record pulled_refs == [].
+    spoofed_run = (
+        f"#7 [2/3] RUN echo {verifier_ref} {base_ref}\n"
+        f"#7 0.1 {verifier_ref}\n"
+        f"#7 0.1 {base_ref}\n"
+        f"#7 0.2 [1/3] FROM {base_ref}\n"
+        "#7 DONE 0.3s\n"
+        f"#8 [1/3] FROM {base_ref}\n"
+        "#8 DONE 0.1s\n"
+    ).encode()
     procs = [
         # Split header right across chunk boundary to prove line buffering works.
         _FakeProc([header[:40], header[40:], noisy_tail], returncode=0),
         # 2. Aborted build after metadata load only (no layer pull).
         _FakeProc(
-            [f"#4 [internal] load metadata for {unpulled_ref}\n".encode()],
+            [f"#4 [internal] load metadata for {base_ref}\n".encode()],
             returncode=1,
         ),
         # 3. Cancelled mid-pull after 1 MB of a 1 GB layer (no DONE).
         _FakeProc([partial_out], returncode=1),
+        # 4. Spoofed RUN echoes + zero-transfer FROM DONE -> pulled_refs == [].
+        _FakeProc([spoofed_run], returncode=0),
     ]
 
     async def fake_exec(*_args, **_kwargs):
@@ -1120,6 +1147,7 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
             await builder.command("buildx", "build", "--builder", builder.name, ".")
         with pytest.raises(TaskImageBuildError):
             await builder.command("buildx", "build", "--builder", builder.name, ".")
+        await builder.command("buildx", "build", "--builder", builder.name, ".")
     finally:
         await builder.close()
 
@@ -1127,7 +1155,7 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     build_events = [
         e for e in events if e.get("command", [])[:2] == ["buildx", "build"]
     ]
-    assert len(build_events) == 3
+    assert len(build_events) == 4
     # First build evicted pull lines (>1 MiB), yet kept pulled_refs + platform.
     assert base_ref not in build_events[0]["output"]
     assert copy_ref not in build_events[0]["output"]
@@ -1141,3 +1169,6 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     # Third build cancelled after 1 MB partial progress -> partial_pull_bytes only.
     assert build_events[2]["pulled_refs"] == []
     assert build_events[2]["partial_pull_bytes"] == {base_ref: 1_000_000}
+    # Fourth build: RUN echoes of verifier/same-role digests + zero-transfer DONE -> [].
+    assert build_events[3]["pulled_refs"] == []
+    assert "partial_pull_bytes" not in build_events[3]

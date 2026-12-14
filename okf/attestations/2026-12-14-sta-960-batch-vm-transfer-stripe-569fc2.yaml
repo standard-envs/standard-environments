@@ -131,3 +131,10 @@
   status: unknown
   method: "Dependency-only: Read lines 1-120; dependency-only for packages/ge-core/src/ge_core/config.py StorageSettings.region."
   details: "Added optional StorageSettings.region in config.py for GCS CAS bucket location; platform gateway config and behavior unchanged."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T06:03:42.019867Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md lines 75-97 after round-6 security fix r4908895776."
+  details: "Documented active-role/recipe scoping, fetch-header-only matching, and observed-layer-transfer requirement before DONE in TaskImageBuilder._BuildPullTracker."

@@ -62,6 +62,10 @@ BUILDKIT_IMAGE = (
 #: Prefix of the build arguments carrying tool settings, never a recipe's own name.
 TOOL_PROXY_ARG = "GE_BUILD_PROXY_"
 _BUILDKIT_STEP_RE = re.compile(r"^#(\d+)\s+(.*)$")
+_BUILDKIT_FETCH_HEADER_RE = re.compile(
+    r"^(?:\[[^\]]+\]\s+FROM\s+|\[context\s+[^\]]+\]\s+docker-image://"
+    r"|resolve image config for\s+docker-image://|docker-image://)"
+)
 _BUILDKIT_BLOB_PROGRESS_RE = re.compile(
     r"^(sha256:[0-9a-f]{64})\s+([0-9]+(?:\.[0-9]+)?)\s*"
     r"(B|kB|KB|KiB|MB|MiB|GB|GiB|TB|TiB)\s*/"
@@ -132,7 +136,7 @@ class _BuildPullTracker:
         completed = {
             ref
             for step_id in self._step_done
-            if step_id not in self._step_cached or step_id in self._step_transferred
+            if step_id in self._step_transferred
             for ref in self._step_refs.get(step_id, ())
         }
         partial_by_ref_blob: dict[str, dict[str, int]] = {}
@@ -164,9 +168,11 @@ class _BuildPullTracker:
         step_id, body = match.group(1), match.group(2)
         if "[internal] load metadata" in body:
             return
-        for ref, tokens in self._targets:
-            if any(token in body for token in tokens):
-                self._step_refs.setdefault(step_id, set()).add(ref)
+        if _BUILDKIT_FETCH_HEADER_RE.match(body):
+            for ref, tokens in self._targets:
+                if any(token in body for token in tokens):
+                    self._step_refs.setdefault(step_id, set()).add(ref)
+            return
         if body.startswith("CACHED"):
             self._step_cached.add(step_id)
             return
@@ -269,6 +275,7 @@ class TaskImageBuilder:
             self.created = False
             self.network_created = False
             self._client_setup_pending = False
+            self._active_build_images: dict[str, str] | None = None
             # Task builds share the platform hosts; `mode = "none"` stays registry-only.
             self.network = BuildNetwork(
                 self.name,
@@ -305,6 +312,27 @@ class TaskImageBuilder:
         self.evidence.parent.mkdir(parents=True, exist_ok=True)
         with self.evidence.open("a") as stream:
             stream.write(scrub(json.dumps({"role": self.role, **event})) + "\n")
+
+    def _active_role_registry_images(self) -> dict[str, str]:
+        """Approved registry images belonging to this builder's active role only."""
+        registry_images = getattr(self, "registry_images", {})
+        sources = getattr(self, "sources", None)
+        role = getattr(self, "role", None)
+        if not registry_images or sources is None or not role:
+            return dict(registry_images)
+        active_deps: set[str] = set()
+        for recipe in sources.ordered(role):
+            active_deps.update(recipe.dependencies)
+            if recipe.frontend:
+                active_deps.add(recipe.frontend)
+        for key, alias in sources.image_services.items():
+            if key.startswith(role + "/") and alias not in sources.aliases:
+                active_deps.add(alias)
+        return {
+            alias: ref
+            for alias, ref in registry_images.items()
+            if alias in active_deps or ref in active_deps
+        }
 
     async def command(self, *args: str, timeout: float = 120) -> str:
         environment = docker_client_environment()
@@ -347,11 +375,13 @@ class TaskImageBuilder:
         )
         output = bytearray()
         is_build = args[:2] == ("buildx", "build")
-        pull_tracker = (
-            _BuildPullTracker(getattr(self, "registry_images", {}))
-            if is_build
-            else None
+        active_images = getattr(self, "_active_build_images", None)
+        pull_targets = (
+            active_images
+            if active_images is not None
+            else self._active_role_registry_images()
         )
+        pull_tracker = _BuildPullTracker(pull_targets) if is_build else None
 
         async def drain() -> None:
             assert process.stdout is not None
@@ -645,6 +675,15 @@ class TaskImageBuilder:
         else:
             args.extend([*self.network.build_args(), *proxy_args])
         args.append(str(recipe.context))
+        recipe_deps = {
+            *recipe.dependencies,
+            *((recipe.frontend,) if recipe.frontend else ()),
+        }
+        self._active_build_images = {
+            alias: ref
+            for alias, ref in self.registry_images.items()
+            if alias in recipe_deps or ref in recipe_deps
+        }
         try:
             await self.command(*args, timeout=timeout)
         except BaseException as exc:
@@ -655,6 +694,8 @@ class TaskImageBuilder:
                 duration_seconds=time.monotonic() - started,
             )
             raise
+        finally:
+            self._active_build_images = None
         self.layouts[recipe.key] = layout
         image_id = (
             await self.command("image", "inspect", "--format", "{{.Id}}", tag)
