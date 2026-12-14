@@ -54,6 +54,7 @@ from ge_api.services.analyses import (
     resolve_target,
 )
 from ge_api.services.api_proxy import (
+    ProxyUse,
     gateway_provider,
     proxy_address,
     proxy_key,
@@ -914,7 +915,11 @@ async def external_order(
             if ref != credential.secret_ref:
                 raise PluginRunRefused(_OWN_UNUSABLE, code="credential_unusable")
             assert key_env is not None
-            extra = {key_env: proxy_key(credential, stored)}
+            extra = {
+                key_env: proxy_key(
+                    credential, stored, ProxyUse("review", name, (model,))
+                )
+            }
             key_env = None
         else:
             if gateway_base_url is None:

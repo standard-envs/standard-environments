@@ -377,7 +377,9 @@ async def test_private_cli_key_cannot_follow_a_relinked_credential():
         tailnet_id=uuid4(),
         secret_ref="proxy",
     )
-    old = api_proxy.proxy_key(row, "client")
+    old = api_proxy.proxy_key(
+        row, "client", api_proxy.ProxyUse("review", "code-review", ("gpt-5",))
+    )
     row.tailnet_id = uuid4()
     session = AsyncMock()
     session.scalar.side_effect = [row, "key-ref"]
@@ -698,9 +700,13 @@ async def test_benchmark_child_binds_both_cli_proxies_without_litellm(
                 name="codex",
                 credential_provider=agent.provider,
                 credential_kinds=_credential_kinds("codex", agent.provider),
+                discovery_fallback=False,
                 error=None,
             )
         ],
+    )
+    monkeypatch.setattr(
+        jobs, "native_agent_definitions", credentials.native_agent_definitions
     )
     job = await jobs.submit_task_job(
         session,

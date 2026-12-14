@@ -161,8 +161,12 @@ to the public proxy directly. The proxy controls what the client key can do.
 For a linked network the CLI posts to
 `/api/cli-proxy/<credential_id>/v1/<operation>` on the public HTTPS origin
 (`GE_WORKER_TASK_QA_API_URL` or `GE_API_WEB_ORIGIN`). The web route forwards the
-request to the API without cookies. The API verifies a client key derived from
+request to the API without cookies. The API verifies a signed grant against
 the current proxy secret, vault reference, URL, credential ID and network ID.
+The grant names the models selected for one role. A default without an explicit
+model uses the saved list. The task workflow, analysis or chat generation must
+still be active. External review orders expire after the workflows' 60 minutes.
+The API reads the JSON model before opening the socket and streams the response.
 It opens the saved network and substitutes the stored client key for that hop.
 `ge-tailnet` joins an ephemeral userspace node with in-memory state, selects
 the advertised peer by its full DNS name and bridges TLS bytes over a private

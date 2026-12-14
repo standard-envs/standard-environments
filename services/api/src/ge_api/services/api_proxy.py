@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import re
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -12,7 +13,8 @@ from uuid import UUID
 import httpx
 from pydantic import SecretStr
 
-from ge_api.db.tables import UserCredential
+from ge_api.db.tables import JobSubmission, UserCredential
+from ge_api.services import signed_tokens
 from ge_api.services.tailnets import peer_socket
 from ge_cli_core.models.credential import (
     PROVIDER_ENV_SURFACE,
@@ -39,8 +41,10 @@ from ge_core.adapters.self_hosted_probe import (
 )
 from ge_core.cli_listing import codex_reasoning, model_from_json, model_to_json
 from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.models.credential import (
     CredentialMaterial,
+    CredentialRole,
     CredentialShapeRejected,
     credential_source_for,
 )
@@ -347,10 +351,35 @@ def proxy_address(credential: UserCredential) -> str:
     return f"{origin.rstrip('/')}/api/cli-proxy/{credential.credential_id}"
 
 
-def proxy_key(credential: UserCredential, key: str) -> str:
+@dataclass(frozen=True)
+class ProxyUse:
+    """The launch and model choices allowed on one private CLI connection."""
+
+    kind: str
+    subject: str
+    models: tuple[str, ...]
+    generation: str | None = None
+
+    @classmethod
+    def job(cls, job: JobSubmission, role: CredentialRole) -> "ProxyUse":
+        """Bind the agent and verifier to their own selections and workflow."""
+        config = job.harbor_job_config
+        if role is CredentialRole.JUDGE:
+            names = [row.value for row in job.env if row.name == "REWARDKIT_MODEL"]
+        elif checks := config.get(CHECKS_CONFIG_KEY):
+            names = [checks.get("model")]
+        else:
+            names = [entry.get("model_name") for entry in config.get("agents", [])]
+        return cls(
+            "job",
+            str(job.job_id),
+            tuple(name for name in names if name),
+            job.workflow_run_id,
+        )
+
+
+def proxy_signing_key(credential: UserCredential, key: str) -> str:
     """Bind private network access to this credential version."""
-    if not credential.tailnet_id:
-        return key
     context = json.dumps(
         [
             str(credential.credential_id),
@@ -362,8 +391,25 @@ def proxy_key(credential: UserCredential, key: str) -> str:
     return hmac.digest(key.encode(), context.encode(), "sha256").hex()
 
 
+def proxy_key(credential: UserCredential, key: str, use: ProxyUse | None) -> str:
+    """Use a direct public key or a launch-specific private grant."""
+    if not credential.tailnet_id:
+        return key
+    if use is None:
+        raise CredentialShapeRejected("Missing private CLI launch")
+    subject = json.dumps(asdict(use), separators=(",", ":"))
+    signing = proxy_signing_key(credential, key)
+    if use.kind == "review":
+        # Both external review workflows end after 60 minutes and have no GE run row.
+        return str(signed_tokens.mint(subject, "cli-proxy", 60 * 60, signing)["token"])
+    return signed_tokens.mint_without_expiry(subject, "cli-proxy", signing, {})
+
+
 def proxy_material(
-    credential: UserCredential, key: str, harness: str | None
+    credential: UserCredential,
+    key: str,
+    harness: str | None,
+    use: ProxyUse | None = None,
 ) -> CredentialMaterial:
     """Use the selected CLI's own key and base URL variables in its role alone."""
     if harness is None:
@@ -379,7 +425,7 @@ def proxy_material(
         gateway_channel_for(harness) if harness else proxy_channel(credential.provider)
     )
     address = proxy_address(credential)
-    values = channel.runtime_env(key=proxy_key(credential, key), base_url=address)
+    values = channel.runtime_env(key=proxy_key(credential, key, use), base_url=address)
     return CredentialMaterial(
         env=values,
         proxy_url=address,

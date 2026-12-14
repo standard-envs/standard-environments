@@ -51,6 +51,10 @@ public proxy, the CLI receives the saved base and client key. The proxy sets
 the scope of that key, so use a dedicated key on trusted runners. A private
 connection uses the app's streaming route with a key bound to the credential,
 network, URL and vault version. Only the API opens the private connection.
+Its signed grant covers the selected models while the task workflow, plugin
+run or chat generation is active. External orders have no GE run row and
+expire after the review workflow's hour. The public proxy accepts static client
+keys, so the app cannot enforce this lifetime on a direct public connection.
 
 An SE key authorizes the external reviewer to retrieve its order. The CLI uses
 the connection in that order. A backend with network access can call the

@@ -22,7 +22,7 @@ from temporalio.exceptions import ApplicationError
 from ge_api.db.background import retry_beside, run_beside
 from ge_api.db.tables import PluginRunGatewayRoute, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
-from ge_api.services.api_proxy import proxy_address, proxy_key
+from ge_api.services.api_proxy import ProxyUse, proxy_address, proxy_key
 from ge_api.services.credentials import (
     REFRESHABLE,
     claim_credential_use,
@@ -245,7 +245,11 @@ class TaskQaActivities:
             if kind is CredentialKind.API_PROXY:
                 if secret_ref != credential.secret_ref:
                     raise ValueError("The proxy was replaced during launch")
-                secret = proxy_key(credential, stored)
+                secret = proxy_key(
+                    credential,
+                    stored,
+                    ProxyUse("chat", session_id, (order.model,), str(generation)),
+                )
             else:
                 secret = agent_secret(cli.run, provider, kind, stored)
         version = await deps.secrets.ensure_secret(

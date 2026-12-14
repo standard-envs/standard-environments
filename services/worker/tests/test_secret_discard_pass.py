@@ -325,7 +325,7 @@ async def test_proxy_cli_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
     role = await plugin_runs._activate_role(
         deps, session, SimpleNamespace(analysis_id=uuid4()), checked
     )
-    _, key = await plugin_runs._role_secret(deps, role)
+    _, key = await plugin_runs._role_secret(deps, role, str(uuid4()))
     assert role.base_url == "https://proxy.example/cli"
     assert key == "vault-key"
     assert not gateway.prepared and not gateway.registered

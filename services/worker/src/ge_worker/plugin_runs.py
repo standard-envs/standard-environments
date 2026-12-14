@@ -43,6 +43,7 @@ from ge_api.plugin_result_files import read_plugin_result
 from ge_api.services.analysis_findings import keep_findings
 from ge_api.services.analysis_usage import retain_final_usage
 from ge_api.services.api_proxy import (
+    ProxyUse,
     gateway_base,
     gateway_provider,
     proxy_address,
@@ -621,7 +622,7 @@ class PluginRunActivities:
         launches = [
             replace(item, secret_ref=refs[item.credential_id]) for item in launches
         ]
-        handed = [await _role_secret(deps, item) for item in launches]
+        handed = [await _role_secret(deps, item, analysis_id) for item in launches]
         # A refreshed sign-in is handed back to the ref each role's secret came from.
         launches = [item for item, _ in handed]
         versions = [
@@ -1450,7 +1451,7 @@ async def _activate_role(
 
 
 async def _role_secret(
-    deps: PluginRunDeps, item: _RoleLaunch
+    deps: PluginRunDeps, item: _RoleLaunch, analysis_id: str
 ) -> tuple[_RoleLaunch, str]:
     """A role at the ref read, and what its CLI is handed: its run's gateway key, or the
     stored sign-in without the refresh token a trial would not get either."""
@@ -1463,7 +1464,9 @@ async def _role_secret(
     if item.proxy is not None:
         if ref != item.proxy.secret_ref:
             raise PluginRunUnavailable("The proxy was replaced during launch")
-        return item, proxy_key(item.proxy, stored)
+        return item, proxy_key(
+            item.proxy, stored, ProxyUse("analysis", analysis_id, (item.model,))
+        )
     secret = agent_secret(item.run, item.provider, item.kind, stored)
     return replace(item, secret_ref=ref), secret
 

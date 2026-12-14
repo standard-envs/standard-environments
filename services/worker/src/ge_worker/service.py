@@ -2854,6 +2854,7 @@ class JobService:
                     bindings=bindings,
                     user_id=job.submitted_by,
                     harness=harness,
+                    job=job,
                 )
             except (
                 CredentialUnusable,

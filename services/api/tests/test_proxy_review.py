@@ -141,7 +141,7 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     from starlette.requests import Request
 
     from ge_api.routers import cli_proxy as relay
-    from ge_api.services.api_proxy import proxy_material
+    from ge_api.services.api_proxy import ProxyUse, proxy_material
 
     row, services, session = _proxy(), MagicMock(), AsyncMock()
     row.provider = CredentialProvider.ANTHROPIC
@@ -149,7 +149,12 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     services.secrets.get = AsyncMock(side_effect=["client", "ts"])
     session.scalar.side_effect = [row, "ref"]
     monkeypatch.setenv("GE_WORKER_TASK_QA_API_URL", "https://app.example")
-    material = proxy_material(row, "client", "claude-code")
+    material = proxy_material(
+        row,
+        "client",
+        "claude-code",
+        ProxyUse("review", "code-review", ("claude-haiku-5-5",)),
+    )
     assert (
         material.env["ANTHROPIC_BASE_URL"]
         == f"https://app.example/api/cli-proxy/{row.credential_id}"
@@ -181,7 +186,9 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
         "headers": [(b"x-api-key", token.encode())],
         "query_string": b"tag=a&tag=b",
     }
-    receive = AsyncMock(return_value={"type": "http.request", "body": b"{}"})
+    receive = AsyncMock(
+        return_value={"type": "http.request", "body": b'{"model":"claude-haiku-5-5"}'}
+    )
     response = await relay.cli_tailnet(
         Request(scope, receive),
         session,
@@ -232,3 +239,92 @@ async def test_backfill_includes_gateway_agent_credential_without_a_job_binding(
     session.execute.side_effect = capture
     with pytest.raises(Captured):
         await backfill_evaluation_configs(session, dry_run=True)
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [
+        "different-model",
+        "finished",
+        "different-attempt",
+        "duplicate-model",
+        "invalid-token",
+    ],
+)
+async def test_private_cli_key_ends_with_its_launch(cause):
+    """A copied token cannot be spent on a different model or after the job ends."""
+    from starlette.requests import Request
+
+    from ge_api.routers import cli_proxy
+    from ge_api.services.api_proxy import ProxyUse, proxy_key
+
+    row, services, session = _proxy(), MagicMock(), AsyncMock()
+    scope = ProxyUse("job", str(uuid4()), ("gpt-5",), "launch")
+    token = proxy_key(row, "client", scope)
+    assert proxy_key(row, "client", scope) != token
+    if cause == "invalid-token":
+        token += "x"
+    session.scalar.return_value = row
+    session.get.return_value = SimpleNamespace(
+        workflow_run_id="retry" if cause == "different-attempt" else "launch",
+        status="succeeded" if cause == "finished" else "running",
+        cancel_requested_at=None,
+    )
+    services.secrets.get = AsyncMock(return_value="client")
+    body = {
+        "different-model": b'{"model":"other"}',
+        "duplicate-model": b'{"model":"other","model":"gpt-5"}',
+    }.get(cause, b'{"model":"gpt-5"}')
+    request = Request(
+        {"type": "http", "headers": [(b"authorization", ("Bearer " + token).encode())]},
+        AsyncMock(return_value={"type": "http.request", "body": body}),
+    )
+    with pytest.raises(HTTPException) as exc:
+        await cli_proxy.cli_tailnet(
+            request, session, services, row.credential_id, "responses"
+        )
+    assert exc.value.status_code == 403
+    services.secrets.get.assert_awaited_once_with("old")
+
+
+@pytest.mark.parametrize(
+    ("kind", "active", "stopped"),
+    [
+        ("job", "running", "cancelled"),
+        ("analysis", "queued", "ready"),
+        ("chat", "running", "idle"),
+    ],
+)
+async def test_private_grant_lifetime_tracks_each_launch(kind, active, stopped):
+    """Job, role and chat grants follow their own launch event without a timer."""
+    from ge_api.routers import cli_proxy
+    from ge_api.services.api_proxy import ProxyUse, proxy_key
+
+    row, session, request = _proxy(), AsyncMock(), AsyncMock()
+    request.body.return_value = b'{"model":"gpt-5","input":"hello"}'
+    launch = SimpleNamespace(
+        status=active, generation=4, workflow_run_id="4", cancel_requested_at=None
+    )
+    session.get.return_value = launch
+    scope = ProxyUse(kind, str(uuid4()), ("openai/gpt-5",), "4")
+    token = proxy_key(row, "client", scope)
+    await cli_proxy._authorize(request, session, row, "client", token)
+    launch.status = stopped
+    with pytest.raises(HTTPException) as exc:
+        await cli_proxy._authorize(request, session, row, "client", token)
+    assert exc.value.status_code == 403
+
+
+def test_private_task_grants_keep_selected_models_separate():
+    """A judge cannot select the agent's model through the private connection."""
+    from ge_api.services.api_proxy import ProxyUse
+    from ge_core.models.credential import CredentialRole
+
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        workflow_run_id="current",
+        harbor_job_config={"agents": [{"name": "codex", "model_name": "openai/gpt-5"}]},
+        env=[SimpleNamespace(name="REWARDKIT_MODEL", value="claude-haiku-5-5")],
+    )
+    assert ProxyUse.job(job, CredentialRole.AGENT).models == ("openai/gpt-5",)
+    assert ProxyUse.job(job, CredentialRole.JUDGE).models == ("claude-haiku-5-5",)

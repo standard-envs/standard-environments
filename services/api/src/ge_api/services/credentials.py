@@ -65,6 +65,7 @@ from ge_api.db.tables.credentials import UserTailnet
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import live_chats, mark_access_looks, runs_spending
 from ge_api.services.api_proxy import (
+    ProxyUse,
     proxy_material,
     store_proxy_catalog,
     supports_proxy,
@@ -1597,6 +1598,7 @@ async def resolve_job_credentials(
     bindings: Mapping[CredentialRole, UUID],
     user_id: str,
     harness: str | None = None,
+    job: JobSubmission | None = None,
     now: datetime | None = None,
 ) -> dict[CredentialRole, CredentialMaterial]:
     """Resolve each credential without collapsing its security role.
@@ -1617,6 +1619,7 @@ async def resolve_job_credentials(
             user_id=user_id,
             now=now,
             harness=harness if role is CredentialRole.AGENT else None,
+            proxy_use=ProxyUse.job(job, role) if job is not None else None,
         )
     return resolved_by_role
 
@@ -2600,6 +2603,7 @@ async def resolve_for_run(
     user_id: str,
     now: datetime | None = None,
     harness: str | None = None,
+    proxy_use: ProxyUse | None = None,
 ) -> CredentialMaterial:
     """A credential, turned into the environment a run needs.
 
@@ -2621,7 +2625,7 @@ async def resolve_for_run(
     )
     try:
         material = (
-            proxy_material(credential, secret, harness)
+            proxy_material(credential, secret, harness, proxy_use)
             if credential.kind is CredentialKind.API_PROXY
             else env_for(credential.provider, credential.kind, secret)
         )
