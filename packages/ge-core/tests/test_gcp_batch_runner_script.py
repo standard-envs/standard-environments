@@ -1893,3 +1893,231 @@ async def test_partial_source_pull_charges_only_reported_bytes_not_unrelated_rx(
         "us-east1": 0,
         "us-west1": 250_000_000,
     }
+
+
+async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete(
+    tmp_path: Path,
+) -> None:
+    """Cover per-builder summing, platform forwarding, Compose interpolation,
+    failed direct pre-pull gating, and `registry_pull_incomplete` flagging."""
+    from functools import partial
+
+    from ge_core.gcp_batch.egress import sidecar_local_name
+    from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.runner import (
+        _source_build_pull_evidence,
+        _task_direct_ar_refs,
+        stage_images,
+    )
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    # 1. Compose interpolation resolves `${X:-ar_ref}` to the effective AR digest ref.
+    interp_ref = "us-west1-docker.pkg.dev/pub/repo/interp@sha256:" + "8" * 64
+    interp_task = tmp_path / "interp-task"
+    (interp_task / "environment").mkdir(parents=True)
+    (interp_task / "task.toml").write_text("[environment]\n")
+    (interp_task / "environment" / "docker-compose.yaml").write_text(
+        f"services:\n  app:\n    image: ${{CUSTOM_IMG:-{interp_ref}}}\n"
+    )
+    assert _task_direct_ar_refs(interp_task) == {interp_ref}
+
+    # 2. Independent builders each sum cold downloads (completed & partial) + platform.
+    base_ref = "us-west1-docker.pkg.dev/p/ge-source-mirror/base@sha256:" + "a" * 64
+    part_ref = "europe-west1-docker.pkg.dev/p/ge-source-mirror/p@sha256:" + "b" * 64
+    trials_dir = tmp_path / "two-builders"
+    (trials_dir / "t1").mkdir(parents=True)
+    (trials_dir / "t2").mkdir(parents=True)
+    for idx in ("t1", "t2"):
+        (trials_dir / idx / "image-build-environment.jsonl").write_text(
+            json.dumps(
+                {
+                    "role": "environment",
+                    "command": ["buildx", "build", "--builder"],
+                    "platform": "linux/arm64",
+                    "pulled_refs": [base_ref],
+                    "partial_pull_bytes": {part_ref: 1_000_000},
+                }
+            )
+            + "\n"
+        )
+    builders = _source_build_pull_evidence(trials_dir, [base_ref, part_ref])
+    assert len(builders) == 2
+    assert builders[0] == ({"linux/arm64": {base_ref}}, {part_ref: 1_000_000})
+    assert builders[1] == ({"linux/arm64": {base_ref}}, {part_ref: 1_000_000})
+
+    # 3. Failed direct pre-pull is NOT billed when Harbor never pulled it;
+    #    and a failing measure_registry_pull sets `registry_pull_incomplete=True`.
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    stored_interp = await task_cas.put_dir_layered(interp_task)
+    manifest = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_interp.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_interp.digest}"}],
+            },
+            "images": {},
+        }
+    )
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    net_dev = tmp_path / "net_dev_fail"
+    net_dev.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    fallback_calls: list[set[str]] = []
+
+    async def spy_measure(refs, _cached, **_kw) -> dict[str, int] | None:
+        fallback_calls.append(set(refs))
+        return None
+
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work_fail_prepull",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_dev,
+        prepull_ar_image=lambda _ref, _dev: None,
+        local_repo_digests=lambda: frozenset(),
+        measure_registry_pull=spy_measure,
+    )
+    assert fallback_calls == []
+    usage_none = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert usage_none.registry_pull_incomplete is False
+
+    # Now simulate Harbor actually pulling `interp_ref` after pre-pull failed,
+    # while `measure_registry_pull` returns None -> `registry_pull_incomplete=True`.
+    snapshots = [frozenset(), frozenset({interp_ref})]
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work_incomplete",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_dev,
+        prepull_ar_image=lambda _ref, _dev: None,
+        local_repo_digests=lambda: snapshots.pop(0),
+        measure_registry_pull=spy_measure,
+    )
+    assert fallback_calls == [{interp_ref}]
+    usage_inc = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert usage_inc.registry_pull_incomplete is True
+
+    # 4. End-to-end 2-builder run sums both arm64 pulls (2x) + both 1 MB partials.
+    sidecar = "us-east1-docker.pkg.dev/p/ge/sidecar@sha256:" + "1" * 64
+    src_task = tmp_path / "two-builder-task"
+    (src_task / "environment").mkdir(parents=True)
+    (src_task / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy = "on_demand"\n\n'
+        '[metadata.ge.build_network]\nmode = "none"\n\n'
+        f'[metadata.ge.source_images]\n"base:1" = "{base_ref}"\n'
+        f'"part:1" = "{part_ref}"\n'
+    )
+    (src_task / "environment" / "Dockerfile").write_text(
+        "FROM base:1\nCOPY --from=part:1 /x /x\n"
+    )
+    stored_src = await task_cas.put_dir_layered(src_task)
+    manifest2 = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_src.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_src.digest}"}],
+            },
+            "images": {
+                sidecar_local_name(): sidecar,
+                "base:1": base_ref,
+                "part:1": part_ref,
+            },
+        }
+    )
+    await named.write(
+        manifest_object(manifest2.job_id, BatchPhase.AGENT),
+        manifest2.model_dump_json().encode(),
+    )
+    work_two = tmp_path / "work_two"
+    job_dir_two = work_two / "runner" / str(manifest2.job_id)
+    ev_line = json.dumps(
+        {
+            "role": "environment",
+            "command": ["buildx", "build", "--builder"],
+            "platform": "linux/arm64",
+            "pulled_refs": [base_ref],
+            "partial_pull_bytes": {part_ref: 1_000_000},
+        }
+    )
+    harbor_two = tmp_path / "fake-harbor-two"
+    res_two = job_dir_two / "jobs" / str(manifest2.job_id) / "result.json"
+    net_two = tmp_path / "net_dev_two"
+    net_two.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    net_two_after = (
+        "Inter-| R | T\\n face |b\\n ens4: 20000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    harbor_two.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_two}/jobs/{manifest2.job_id}/t1" '
+        f'"{job_dir_two}/jobs/{manifest2.job_id}/t2"\n'
+        f"printf '%s\\n' '{ev_line}' > "
+        f'"{job_dir_two}/jobs/{manifest2.job_id}/t1/image-build-environment.jsonl"\n'
+        f"printf '%s\\n' '{ev_line}' > "
+        f'"{job_dir_two}/jobs/{manifest2.job_id}/t2/image-build-environment.jsonl"\n'
+        f'printf "{net_two_after}" > "{net_two}"\n'
+        f'printf \'{{"id":"{manifest2.job_id}"}}\' > "{res_two}"\n'
+        "exit 0\n"
+    )
+    harbor_two.chmod(0o755)
+    fake_docker = tmp_path / "docker_two"
+    fake_docker.write_text("#!/bin/sh\nexit 0\n")
+    fake_docker.chmod(0o755)
+    seen_platforms: list[dict[str, str]] = []
+
+    async def measure_arm64(
+        refs, _cached, *, platforms: dict[str, str] | None = None
+    ) -> dict[str, int]:
+        seen_platforms.append(dict(platforms or {}))
+        return {"us-west1": 5_000_000}
+
+    await run_phase(
+        job_id=manifest2.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_two,
+        secret=None,
+        harbor_bin=str(harbor_two),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(fake_docker)),
+        usage=_Sampled(),
+        net_dev=net_two,
+        measure_registry_pull=measure_arm64,
+    )
+    assert seen_platforms == [{base_ref: "linux/arm64"}, {base_ref: "linux/arm64"}]
+    usage_two = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest2.job_id, BatchPhase.AGENT))
+    )
+    assert usage_two.registry_pull_bytes_by_region == {
+        "us-east1": 0,
+        "europe-west1": 2_000_000,
+        "us-west1": 10_000_000,
+    }
+    assert usage_two.registry_pull_bytes == 12_000_000

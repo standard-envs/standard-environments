@@ -1107,7 +1107,15 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     try:
-        await builder.command("buildx", "build", "--builder", builder.name, ".")
+        await builder.command(
+            "buildx",
+            "build",
+            "--builder",
+            builder.name,
+            "--platform",
+            "linux/arm64",
+            ".",
+        )
         with pytest.raises(TaskImageBuildError):
             await builder.command("buildx", "build", "--builder", builder.name, ".")
         with pytest.raises(TaskImageBuildError):
@@ -1120,13 +1128,15 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
         e for e in events if e.get("command", [])[:2] == ["buildx", "build"]
     ]
     assert len(build_events) == 3
-    # First build evicted pull lines from `output` (>1 MiB), yet kept pulled_refs.
+    # First build evicted pull lines (>1 MiB), yet kept pulled_refs + platform.
     assert base_ref not in build_events[0]["output"]
     assert copy_ref not in build_events[0]["output"]
     assert build_events[0]["pulled_refs"] == sorted([base_ref, copy_ref])
+    assert build_events[0]["platform"] == "linux/arm64"
     assert "partial_pull_bytes" not in build_events[0]
     # Second build aborted before pulling any layers -> empty pulled_refs.
     assert build_events[1]["pulled_refs"] == []
+    assert build_events[1]["platform"] == "linux/amd64"
     assert "partial_pull_bytes" not in build_events[1]
     # Third build cancelled after 1 MB partial progress -> partial_pull_bytes only.
     assert build_events[2]["pulled_refs"] == []

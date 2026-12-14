@@ -2608,7 +2608,13 @@ class GcpBatchRunner:
         except BatchJobExists as exc:
             view = await self._get_job(exc.name)
         return await self._adopt(
-            typed, position, attempt, view, hold=hold, intent=intent
+            typed,
+            position,
+            attempt,
+            view,
+            hold=hold,
+            intent=intent,
+            external_ip=request.external_ip,
         )
 
     async def _adopt(
@@ -2620,6 +2626,7 @@ class GcpBatchRunner:
         *,
         hold: ReservationHold | None,
         intent: AdvanceTarget,
+        external_ip: bool | None = None,
     ) -> RunHandle:
         """Bind the live phase to an existing Batch job (just created or found)."""
         # fo2lr: clear a carried hold through _apply_quota_hold, or its paused
@@ -2640,6 +2647,7 @@ class GcpBatchRunner:
             region=position.region,
             candidate_index=position.candidate_index,
             attempt=attempt,
+            external_ip=external_ip,
             skip_quota_check=intent.skip_quota_check,
         )
         typed = _with_record(typed, _merge_view(record, view))
@@ -5147,6 +5155,7 @@ def _ending(record: PhaseRecord, now: datetime, *, completed: bool) -> PhaseEndi
         ended_at=record.ended_at or now,
         completed=completed,
         machine_type=record.machine_type,
+        external_ip=record.external_ip,
         usage=record.usage.model_dump(mode="json") if record.usage else None,
     )
 

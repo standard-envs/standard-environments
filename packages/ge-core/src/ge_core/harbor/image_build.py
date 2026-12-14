@@ -80,6 +80,16 @@ _SIZE_UNIT_BYTES: dict[str, int] = {
 }
 
 
+def _build_platform_from_args(args: tuple[str, ...]) -> str:
+    """Extract `--platform` from `buildx build` *args*, defaulting to `linux/amd64`."""
+    for idx, arg in enumerate(args):
+        if arg.startswith("--platform=") and (val := arg.split("=", 1)[1].strip()):
+            return val
+        if arg == "--platform" and idx + 1 < len(args) and args[idx + 1].strip():
+            return args[idx + 1].strip()
+    return "linux/amd64"
+
+
 class _BuildPullTracker:
     """Scan BuildKit `--progress plain` output incrementally before tail truncation."""
 
@@ -365,6 +375,7 @@ class TaskImageBuilder:
             if pull_tracker is not None:
                 pulled_refs, partial_pull_bytes = pull_tracker.finish()
                 extra["pulled_refs"] = pulled_refs
+                extra["platform"] = _build_platform_from_args(args)
                 if partial_pull_bytes:
                     extra["partial_pull_bytes"] = partial_pull_bytes
             self.record(
@@ -648,27 +659,12 @@ class TaskImageBuilder:
         image_id = (
             await self.command("image", "inspect", "--format", "{{.Id}}", tag)
         ).strip()
-        recipe_refs = sorted(
-            {
-                ref
-                for dep in (
-                    *recipe.dependencies,
-                    *((recipe.frontend,) if recipe.frontend else ()),
-                )
-                if dep not in self.sources.aliases
-                and (
-                    ref := self.registry_images.get(dep)
-                    or (dep if dep in self.registry_images.values() else None)
-                )
-            }
-        )
         self.record(
             recipe=recipe.key,
             status="built",
             image=tag,
             image_id=image_id,
             duration_seconds=time.monotonic() - started,
-            pulled_refs=recipe_refs,
         )
 
     async def close(self) -> None:

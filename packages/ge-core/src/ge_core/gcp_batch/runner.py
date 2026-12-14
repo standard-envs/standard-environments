@@ -13,9 +13,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import inspect
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -311,11 +313,86 @@ def _active_direct_ar_roles(
     return (not separate or not has_own_verifier_env), True
 
 
+_COMPOSE_SIMPLE_VAR_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _resolve_compose_image_interpolation(
+    value: str, env: Mapping[str, str] | None = None
+) -> str:
+    """Resolve Docker Compose `${VAR:-default}` / `$VAR` interpolation in *value*."""
+    if "$" not in value:
+        return value
+    lookup = env or {}
+    sentinel = "\x00DOLLAR\x00"
+    text = value.replace("$$", sentinel)
+
+    def _expand_once(raw: str) -> str:
+        out: list[str] = []
+        i = 0
+        n = len(raw)
+        while i < n:
+            if raw[i] == "$" and i + 1 < n and raw[i + 1] == "{":
+                depth = 1
+                j = i + 2
+                while j < n and depth > 0:
+                    if raw[j] == "$" and j + 1 < n and raw[j + 1] == "{":
+                        depth += 1
+                        j += 2
+                        continue
+                    if raw[j] == "}":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    j += 1
+                if depth == 0:
+                    expr = raw[i + 2 : j]
+                    out.append(_eval_compose_brace(expr, lookup))
+                    i = j + 1
+                    continue
+            out.append(raw[i])
+            i += 1
+        expanded = "".join(out)
+        return _COMPOSE_SIMPLE_VAR_RE.sub(
+            lambda m: lookup.get(m.group(1), ""), expanded
+        )
+
+    for _ in range(8):
+        next_text = _expand_once(text)
+        if next_text == text:
+            break
+        text = next_text
+    return text.replace(sentinel, "$")
+
+
+def _eval_compose_brace(expr: str, env: Mapping[str, str]) -> str:
+    """Evaluate one Compose `${...}` expression against *env*."""
+    for op in (":-", "-", ":+", "+", ":?", "?"):
+        idx = expr.find(op)
+        if idx > 0 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", expr[:idx]):
+            name, word = expr[:idx], expr[idx + len(op) :]
+            val = env.get(name)
+            if op == ":-":
+                return val if val else word
+            if op == "-":
+                return val if val is not None else word
+            if op == ":+":
+                return word if val else ""
+            if op == "+":
+                return word if val is not None else ""
+            if op == ":?":
+                return val if val else ""
+            return val if val is not None else ""
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", expr):
+        return env.get(expr, "")
+    return "${" + expr + "}"
+
+
 def _task_direct_ar_refs(
     task_root: Path,
     *,
     phase: BatchPhase | None = None,
     verifier_disabled: bool = False,
+    env: Mapping[str, str] | None = None,
 ) -> set[str]:
     """Direct digest-pinned AR image refs active for *phase* in *task_root*."""
     from ge_core.harbor.image_sources import parse_compose, prebuilt_role_images
@@ -373,38 +450,54 @@ def _task_direct_ar_refs(
                 compose_ref: object = (
                     cfg.get("image") if isinstance(cfg, Mapping) else None
                 )
-                if (
-                    isinstance(compose_ref, str)
-                    and "@sha256:" in compose_ref
-                    and registry_region_for(compose_ref) is not None
-                ):
-                    found.add(compose_ref)
+                if isinstance(compose_ref, str):
+                    resolved_ref = _resolve_compose_image_interpolation(
+                        compose_ref, env
+                    ).strip()
+                    if (
+                        "@sha256:" in resolved_ref
+                        and registry_region_for(resolved_ref) is not None
+                    ):
+                        found.add(resolved_ref)
     return found
 
 
 def _source_build_pull_evidence(
     job_dir: Path, approved_refs: Collection[str]
-) -> tuple[set[str], dict[str, int]]:
-    """Return `(completed_refs, partial_bytes_by_ref)` from `image-build-*.jsonl`."""
+) -> list[tuple[dict[str, set[str]], dict[str, int]]]:
+    """Per-builder `(completed_by_platform, partial_bytes_by_ref)` from
+    `image-build-*.jsonl`. Each file is an independent disposable BuildKit cache:
+    deduplicate within each builder and sum across builders."""
     candidates = {
         ref for ref in approved_refs if ref and registry_region_for(ref) is not None
     }
     if not candidates:
-        return set(), {}
-    completed: set[str] = set()
-    partial_by_ref: dict[str, int] = {}
-    for log_path in job_dir.rglob("image-build-*.jsonl"):
+        return []
+    builders: list[tuple[dict[str, set[str]], dict[str, int]]] = []
+    for log_path in sorted(job_dir.rglob("image-build-*.jsonl")):
+        completed_by_platform: dict[str, set[str]] = {}
+        completed_all: set[str] = set()
+        partial_by_ref: dict[str, int] = {}
         with suppress(OSError, UnicodeDecodeError):
             for raw_line in log_path.read_text(encoding="utf-8").splitlines():
                 with suppress(json.JSONDecodeError):
                     event = json.loads(raw_line)
                     if not isinstance(event, dict):
                         continue
+                    raw_platform = event.get("platform")
+                    platform = (
+                        raw_platform.strip()
+                        if isinstance(raw_platform, str) and raw_platform.strip()
+                        else "linux/amd64"
+                    )
                     pulled = event.get("pulled_refs")
                     if isinstance(pulled, list):
                         for ref in pulled:
                             if isinstance(ref, str) and ref in candidates:
-                                completed.add(ref)
+                                completed_by_platform.setdefault(platform, set()).add(
+                                    ref
+                                )
+                                completed_all.add(ref)
                     partial_map = event.get("partial_pull_bytes")
                     if isinstance(partial_map, Mapping):
                         for ref, n_bytes in partial_map.items():
@@ -418,16 +511,22 @@ def _source_build_pull_evidence(
                                 partial_by_ref[ref] = max(
                                     partial_by_ref.get(ref, 0), n_bytes
                                 )
-    for ref in completed:
-        partial_by_ref.pop(ref, None)
-    return completed, partial_by_ref
+        for ref in completed_all:
+            partial_by_ref.pop(ref, None)
+        if completed_by_platform or partial_by_ref:
+            builders.append((completed_by_platform, partial_by_ref))
+    return builders
 
 
 def _source_build_fetched_ar_refs(
     job_dir: Path, approved_refs: Collection[str]
 ) -> set[str]:
-    """Approved AR refs recorded in `pulled_refs` of `image-build-*.jsonl`."""
-    return _source_build_pull_evidence(job_dir, approved_refs)[0]
+    """Distinct approved AR refs completed across all `image-build-*.jsonl` files."""
+    fetched: set[str] = set()
+    for completed_by_platform, _ in _source_build_pull_evidence(job_dir, approved_refs):
+        for refs in completed_by_platform.values():
+            fetched.update(refs)
+    return fetched
 
 
 def _cap_bytes_by_region(by_region: Mapping[str, int], limit: int) -> dict[str, int]:
@@ -523,12 +622,11 @@ async def run_phase(
     usage: UsageSampler | None = None,
     limits: ContainerLimits | None = None,
     net_dev: Path = Path("/proc/net/dev"),
-    measure_registry_pull: Callable[
-        [Iterable[str], Collection[str]], Awaitable[dict[str, int] | None]
-    ]
+    measure_registry_pull: Callable[..., Awaitable[dict[str, int] | None]]
     | None = None,
     prepull_ar_image: Callable[[str, Path], int | None] | None = None,
     local_layer_diff_ids: Callable[[], Collection[str]] | None = None,
+    local_repo_digests: Callable[[], Collection[str]] | None = None,
 ) -> PhaseDone:
     """Run one Harbor phase with pinned image aliases and publish its evidence."""
     started_at = datetime.now(UTC)
@@ -585,6 +683,7 @@ async def run_phase(
                 task_root,
                 phase=phase,
                 verifier_disabled=verifier_disabled,
+                env=manifest.extra_env,
             )
         )
         sources = await asyncio.to_thread(inspect_image_sources, task_root)
@@ -686,11 +785,18 @@ async def run_phase(
         stage_fn = stage
     # Task source dependencies are fetched only inside the isolated builder.
     await asyncio.to_thread(stage_fn, staged_images)
+    failed_direct_ar_refs: set[str] = set()
     if not approvals and prepull_ar_image is not None:
         for ref in sorted(direct_ar_refs - set(staged_images.values())):
             pulled = await asyncio.to_thread(prepull_ar_image, ref, net_dev)
             if pulled is not None:
                 _record_pull(ref, pulled)
+            else:
+                failed_direct_ar_refs.add(ref)
+    pre_harbor_digests: frozenset[str] = frozenset()
+    if failed_direct_ar_refs and local_repo_digests is not None:
+        with suppress(Exception):
+            pre_harbor_digests = frozenset(await asyncio.to_thread(local_repo_digests))
     disk_used = {"staged": _disk_gib(work)[0]}
 
     token_channel = (
@@ -935,34 +1041,53 @@ async def run_phase(
     )
     lock_ar_refs = await asyncio.to_thread(_lock_ar_refs, job_dir)
     partial_source_by_region: dict[str, int] = {}
-    fetched_source_refs: set[str] = set()
+    source_batches: list[tuple[set[str], dict[str, str]]] = []
     if approvals:
         source_dep_refs = set(manifest.images.values()) - set(staged_images.values())
-        fetched_source_refs, partial_source_by_ref = await asyncio.to_thread(
+        builder_evidence = await asyncio.to_thread(
             _source_build_pull_evidence, job_dir, source_dep_refs
         )
-        for ref, n_bytes in partial_source_by_ref.items():
-            if ref in measured_pull_refs or ref in lock_ar_refs:
-                continue
-            region = registry_region_for(ref)
-            if region is not None and n_bytes > 0:
-                partial_source_by_region[region] = (
-                    partial_source_by_region.get(region, 0) + n_bytes
-                )
+        for completed_by_platform, partial_by_ref in builder_evidence:
+            for ref, n_bytes in partial_by_ref.items():
+                if ref in measured_pull_refs or ref in lock_ar_refs:
+                    continue
+                region = registry_region_for(ref)
+                if region is not None and n_bytes > 0:
+                    partial_source_by_region[region] = (
+                        partial_source_by_region.get(region, 0) + n_bytes
+                    )
+            for platform, refs in sorted(completed_by_platform.items()):
+                batch_refs = {
+                    ref
+                    for ref in refs
+                    if ref not in measured_pull_refs
+                    and registry_region_for(ref) is not None
+                }
+                if batch_refs:
+                    source_batches.append(
+                        (batch_refs, {ref: platform for ref in batch_refs})
+                    )
         host_ar_candidates = set(staged_images.values()) | lock_ar_refs
     else:
-        host_ar_candidates = set(staged_images.values()) | direct_ar_refs | lock_ar_refs
-    all_source_ar_refs = {
-        ref for ref in fetched_source_refs if registry_region_for(ref) is not None
-    }
+        newly_pulled_direct: set[str] = set()
+        if failed_direct_ar_refs and local_repo_digests is not None:
+            with suppress(Exception):
+                post_digests = frozenset(await asyncio.to_thread(local_repo_digests))
+                added_digests = post_digests - pre_harbor_digests
+                newly_pulled_direct = {
+                    ref for ref in failed_direct_ar_refs if ref in added_digests
+                }
+        elif prepull_ar_image is None:
+            newly_pulled_direct = set(direct_ar_refs)
+        host_ar_candidates = (
+            set(staged_images.values()) | lock_ar_refs | newly_pulled_direct
+        )
+    all_source_ar_refs = {ref for batch, _ in source_batches for ref in batch}
     all_host_ar_refs = {
         ref for ref in host_ar_candidates if registry_region_for(ref) is not None
     }
     all_ar_refs = all_source_ar_refs | all_host_ar_refs
-    unmeasured_source_refs = all_source_ar_refs - measured_pull_refs
-    unmeasured_host_refs = (
-        all_host_ar_refs - measured_pull_refs - unmeasured_source_refs
-    )
+    unmeasured_host_refs = all_host_ar_refs - measured_pull_refs - all_source_ar_refs
     tree_write_before = getattr(tree_cas, "bytes_written", None)
     stored = await put_run_tree(tree_cas, job_dir)
     tree_write_after = getattr(tree_cas, "bytes_written", None)
@@ -989,17 +1114,35 @@ async def run_phase(
 
     if partial_source_by_region:
         _add_capped_region_bytes(partial_source_by_region)
+    # Disposable BuildKit starts with an empty cache separate from host Docker;
+    # each builder file is measured independently and summed.
+    measure_batches: list[tuple[set[str], frozenset[str], Mapping[str, str] | None]] = [
+        (batch_refs, frozenset(), platforms) for batch_refs, platforms in source_batches
+    ]
+    if unmeasured_host_refs:
+        measure_batches.append((unmeasured_host_refs, cached_diff_ids, None))
+    registry_pull_incomplete = False
     if measure_registry_pull is not None:
-        # Disposable BuildKit starts with an empty cache separate from host Docker.
-        measure_batches: list[tuple[set[str], frozenset[str]]] = []
-        if unmeasured_source_refs:
-            measure_batches.append((unmeasured_source_refs, frozenset()))
-        if unmeasured_host_refs:
-            measure_batches.append((unmeasured_host_refs, cached_diff_ids))
         if measure_batches:
-            for refs_batch, batch_cached in measure_batches:
+            accepts_platforms = False
+            with suppress(TypeError, ValueError):
+                sig = inspect.signature(measure_registry_pull)
+                accepts_platforms = "platforms" in sig.parameters or any(
+                    p.kind is inspect.Parameter.VAR_KEYWORD
+                    for p in sig.parameters.values()
+                )
+            for refs_batch, batch_cached, batch_platforms in measure_batches:
                 try:
-                    extra = await measure_registry_pull(refs_batch, batch_cached)
+                    if (
+                        accepts_platforms
+                        and batch_platforms
+                        and any(p != "linux/amd64" for p in batch_platforms.values())
+                    ):
+                        extra = await measure_registry_pull(
+                            refs_batch, batch_cached, platforms=batch_platforms
+                        )
+                    else:
+                        extra = await measure_registry_pull(refs_batch, batch_cached)
                 except Exception:  # noqa: BLE001 -- metering must never fail a phase
                     logger.warning(
                         "registry pull byte measurement failed", exc_info=True
@@ -1007,8 +1150,12 @@ async def run_phase(
                     extra = None
                 if extra is not None:
                     _add_capped_region_bytes(extra)
+                else:
+                    registry_pull_incomplete = True
         elif not all_ar_refs or approvals:
             pull_measured = True
+    elif measure_batches:
+        registry_pull_incomplete = True
     if measured is not None:
         if limits is not None:
             measured.limit_cpus, measured.limit_memory_mib = (
@@ -1043,6 +1190,7 @@ async def run_phase(
         if pull_measured:
             measured.registry_pull_bytes_by_region = dict(pull_by_region)
             measured.registry_pull_bytes = sum(pull_by_region.values())
+        measured.registry_pull_incomplete = registry_pull_incomplete
         if net_rx_delta is not None and net_tx_delta is not None:
             measured.net_rx_bytes, measured.net_tx_bytes = net_rx_delta, net_tx_delta
         try:
@@ -1188,9 +1336,40 @@ def _prepull_ar_image(
     return None if after is None else net_dev_delta(before, after)[0]
 
 
+def _local_docker_repo_digests(docker: str = "docker") -> frozenset[str]:
+    """Return `repo@sha256:...` digests currently present in the local Docker store."""
+    try:
+        out = subprocess.run(
+            [
+                docker,
+                "image",
+                "ls",
+                "--digests",
+                "--no-trunc",
+                "--format",
+                "{{.Repository}}@{{.Digest}}",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return frozenset()
+    if out.returncode != 0:
+        return frozenset()
+    return frozenset(
+        line.strip()
+        for line in out.stdout.splitlines()
+        if "@sha256:" in line and "<none>" not in line
+    )
+
+
 async def _measure_registry_pull_bytes_by_region(
     references: Iterable[str],
     cached_diff_ids: Collection[str] = (),
+    *,
+    platforms: Mapping[str, str] | None = None,
 ) -> dict[str, int] | None:
     """Measure deduplicated uncached compressed AR bytes by region for *references*."""
     ar_refs = [
@@ -1203,7 +1382,7 @@ async def _measure_registry_pull_bytes_by_region(
     )
     try:
         return await resolver.compressed_layer_bytes_by_region(
-            ar_refs, cached_diff_ids=cached_diff_ids
+            ar_refs, cached_diff_ids=cached_diff_ids, platforms=platforms
         )
     except (ImageResolveError, ValueError):
         logger.warning("registry compressed layer lookup failed", exc_info=True)
@@ -1287,6 +1466,7 @@ def main(argv: list[str] | None = None) -> int:
             measure_registry_pull=_measure_registry_pull_bytes_by_region,
             prepull_ar_image=_prepull_ar_image,
             local_layer_diff_ids=_local_docker_layer_diff_ids,
+            local_repo_digests=_local_docker_repo_digests,
         )
 
     done = asyncio.run(_run())

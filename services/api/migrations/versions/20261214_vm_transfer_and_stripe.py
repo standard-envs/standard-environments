@@ -20,16 +20,27 @@ _MEASUREMENT_BYTE_COLUMNS = (
 
 
 def upgrade() -> None:
-    """Add nullable VM transfer byte columns and Stripe transfer delivery source."""
+    """Add nullable VM transfer byte columns and Stripe transfer delivery source.
+
+    Every CHECK on an existing table is added `NOT VALID` and validated in an
+    autocommit block so reads and attempt-close writes are never blocked by a
+    full-table scan under `ACCESS EXCLUSIVE`.
+    """
     for col in _MEASUREMENT_BYTE_COLUMNS:
+        check_name = f"ck_compute_usage_measurements_{col}_non_negative"
         op.add_column(
             "compute_usage_measurements",
             sa.Column(col, sa.BigInteger(), nullable=True),
         )
+        op.execute(
+            "ALTER TABLE compute_usage_measurements "
+            f"DROP CONSTRAINT IF EXISTS {check_name}"
+        )
         op.create_check_constraint(
-            op.f(f"ck_compute_usage_measurements_{col}_non_negative"),
+            op.f(check_name),
             "compute_usage_measurements",
             f"{col} IS NULL OR {col} >= 0",
+            postgresql_not_valid=True,
         )
 
     op.alter_column(
@@ -47,11 +58,29 @@ def upgrade() -> None:
         "stripe_usage_deliveries",
         ["transfer_event_id"],
     )
+    xor_check = "ck_stripe_usage_deliveries_exactly_one_source"
+    op.execute(
+        f"ALTER TABLE stripe_usage_deliveries DROP CONSTRAINT IF EXISTS {xor_check}"
+    )
     op.create_check_constraint(
-        op.f("ck_stripe_usage_deliveries_exactly_one_source"),
+        op.f(xor_check),
         "stripe_usage_deliveries",
         "(attempt_id IS NOT NULL) <> (transfer_event_id IS NOT NULL)",
+        postgresql_not_valid=True,
     )
+
+    # The NOT VALID adds' exclusive locks end at this commit; VALIDATE runs under
+    # SHARE UPDATE EXCLUSIVE so concurrent reads and writes continue unblocked.
+    with op.get_context().autocommit_block():
+        for col in _MEASUREMENT_BYTE_COLUMNS:
+            check_name = f"ck_compute_usage_measurements_{col}_non_negative"
+            op.execute(
+                "ALTER TABLE compute_usage_measurements "
+                f"VALIDATE CONSTRAINT {check_name}"
+            )
+        op.execute(
+            f"ALTER TABLE stripe_usage_deliveries VALIDATE CONSTRAINT {xor_check}"
+        )
 
 
 def downgrade() -> None:

@@ -82,3 +82,52 @@
   status: pass
   method: "Read okf/adrs/adr-0048-per-user-transfer-metering.md lines 1-97 in full after updating Decision 8 and sources."
   details: "Documented strict AR host/URL validation, active-role direct AR pre-pull filtering, and structured TaskImageBuilder pulled_refs/partial_pull_bytes."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T05:29:47.300414Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md lines 75-97 after updating Decision 8 for round 5 fixes."
+  details: "Documented per-builder BuildKit summing, multi-platform manifest lookup, Compose interpolation, failed direct prepull gating, registry_pull_incomplete NAT-rx guard, CAS bucket location, launch-time external_ip, retry-committed GCS upload bytes, and NOT VALID + autocommit VALIDATE CONSTRAINT."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T05:33:56.865197Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0019-public-address-in-the-run-charge.md lines 1-73 in full against ports/runner.py PhaseEnding.external_ip and gcp_batch_runner.py."
+  details: "PhaseRecord and PhaseEnding now carry launch-time external_ip so close-time NAT classification matches launch-time address pricing; ADR-0019 public address pricing rules are unchanged."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T05:33:59.177162Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0044-live-in-flight-charges.md lines 1-73 in full against ports/runner.py and metering.py."
+  details: "Confirmed live in-flight charge calculation and compute_usage_starts/active triggers are unchanged by PhaseEnding.external_ip and vm_transfer close metering."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T05:34:01.465951Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 1-275; dependency-only for ports/runner.py PhaseEnding.external_ip."
+  details: "Additive optional external_ip field on PhaseEnding/PhaseRecord does not change dataset loading pipeline contracts."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T05:34:03.764718Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md lines 1-386 against settings-billing-organizations.json."
+  details: "Added two sentences on Batch VM transfer charges (inter-region CAS/AR and Cloud NAT without external IP, posted in whole cents) to settings-charges-transfer in settings-billing-organizations.json; docs authoring mechanics unchanged."
+- note: "okf/architectures/organizations.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T05:34:06.048370Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/organizations.md lines 1-649 against settings-billing-organizations.json."
+  details: "Added Batch VM transfer charge explanation to settings-charges-transfer in settings-billing-organizations.json; organization billing, roles, and launch gate rules unchanged."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T05:38:23.346011Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 1-120; dependency-only for packages/ge-core/src/ge_core/config.py StorageSettings.region."
+  details: "Added optional StorageSettings.region in config.py for GCS CAS bucket location; platform gateway config and behavior unchanged."

@@ -65,6 +65,8 @@ class PhaseUsage(BaseModel):
     cas_write_bytes: int | None = None
     registry_pull_bytes: int | None = None
     registry_pull_bytes_by_region: dict[str, int] | None = None
+    #: True when any AR pull measurement failed or stayed unmeasured (skip NAT rx).
+    registry_pull_incomplete: bool = False
     #: Host VM NIC byte deltas from `/proc/net/dev` (excluding lo and Docker vifs).
     net_rx_bytes: int | None = None
     net_tx_bytes: int | None = None

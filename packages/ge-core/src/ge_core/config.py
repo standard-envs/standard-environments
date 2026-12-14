@@ -124,6 +124,8 @@ class StorageSettings(BaseModel):
     root: Path | None = None
     bucket: str | None = None  # GCS only
     project: str | None = None
+    #: Actual GCS bucket location (e.g. `us-east1`, `us`) if distinct from Batch.
+    region: str | None = None
     signing_service_account: str | None = None
     #: HTTPS connections per GCS host and the adapter's concurrent-call bound.
     http_pool_size: int = Field(default=DEFAULT_HTTP_POOL_SIZE, gt=0)

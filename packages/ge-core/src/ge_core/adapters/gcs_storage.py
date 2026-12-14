@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import dataclasses
 import gzip
 import hashlib
@@ -367,6 +368,14 @@ class GcsStorage:
         return self._bytes_written
 
     @property
+    def location(self) -> str | None:
+        """Lowercased GCS bucket location when known, else None."""
+        raw = getattr(self._bucket, "location", None)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().lower()
+        return None
+
+    @property
     def upload_concurrency(self) -> int:
         """The `StorageSettings.upload_concurrency` this store was opened with."""
         return self._upload_concurrency
@@ -386,6 +395,11 @@ class GcsStorage:
                     retry=None,
                 )
                 next(iter(blobs), None)
+                if not getattr(self._bucket, "location", None) and hasattr(
+                    self._bucket, "reload"
+                ):
+                    with contextlib.suppress(Exception):
+                        self._bucket.reload(timeout=_TIMEOUT, retry=None)
                 return
             except NotFound as exc:
                 raise FileNotFoundError(f"no GCS bucket {self._bucket.name}") from exc
@@ -581,26 +595,36 @@ class GcsStorage:
 
         if await self._already_present(blob, digest, len(data), md5_when_present):
             return False
-        try:
-            await self._call(
-                blob.upload_from_string,
+        attempts = 0
+
+        def _do_upload() -> Any:
+            nonlocal attempts
+            attempts += 1
+            return blob.upload_from_string(
                 data,
                 content_type=content_type,
                 if_generation_match=0,
                 timeout=_TIMEOUT,
                 retry=None,
             )
+
+        try:
+            await self._call(_do_upload)
         except PreconditionFailed as exc:
             settled = await self._settle_from_metadata(
                 blob, digest, len(data), _md5_of(data)
             )
             if settled:
+                if attempts > 1:
+                    self._bytes_written += len(data)
                 return False
             existing = await self._read_bytes(digest)
             if existing != data:
                 raise ValueError(
                     f"existing object conflicts with digest {digest}"
                 ) from exc
+            if attempts > 1:
+                self._bytes_written += len(data)
             return False
         if blob.size is None:
             await self._reload(blob, digest)
@@ -623,15 +647,21 @@ class GcsStorage:
 
         if await self._already_present(blob, digest, size, md5_when_present):
             return False
-        try:
-            await self._call(
-                blob.upload_from_filename,
+        attempts = 0
+
+        def _do_upload() -> Any:
+            nonlocal attempts
+            attempts += 1
+            return blob.upload_from_filename(
                 str(source),
                 content_type=content_type,
                 if_generation_match=0,
                 timeout=_TIMEOUT,
                 retry=None,
             )
+
+        try:
+            await self._call(_do_upload)
         except PreconditionFailed as exc:
             # The object is already there. Ask the provider what it holds
             # rather than fetching it: on a corpus that dedups 15x, downloading
@@ -647,6 +677,8 @@ class GcsStorage:
             if (source_digest, source_size) != (digest, size):
                 raise ValueError(f"staged source changed for {digest}") from exc
             if await self._settle_from_metadata(blob, digest, size, source_md5):
+                if attempts > 1:
+                    self._bytes_written += size
                 return False
             fd, name = tempfile.mkstemp()
             os.close(fd)
@@ -657,6 +689,8 @@ class GcsStorage:
                     raise ValueError(f"staged source changed for {digest}")
             finally:
                 existing.unlink(missing_ok=True)
+            if attempts > 1:
+                self._bytes_written += size
             return False
         if blob.size is None:
             await self._reload(blob, digest)

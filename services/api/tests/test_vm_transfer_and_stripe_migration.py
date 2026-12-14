@@ -53,13 +53,33 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
     module = _load_migration()
     added_cols: list[tuple[str, str]] = []
     altered_cols: list[tuple[str, str, bool | None]] = []
-    created_checks: list[tuple[str, str, str]] = []
+    created_checks: list[tuple[str, str, str, bool]] = []
     created_uniques: list[tuple[str, str, list[str]]] = []
     dropped_constraints: list[tuple[str, str]] = []
     dropped_cols: list[tuple[str, str]] = []
     executed: list[str] = []
+    autocommit_executed: list[str] = []
+    in_autocommit = False
+
+    from contextlib import contextmanager
+
+    class _FakeCtx:
+        @contextmanager
+        def autocommit_block(self) -> Any:
+            nonlocal in_autocommit
+            in_autocommit = True
+            try:
+                yield
+            finally:
+                in_autocommit = False
+
+    def _exec(sql: str) -> None:
+        executed.append(sql)
+        if in_autocommit:
+            autocommit_executed.append(sql)
 
     monkeypatch.setattr(alembic.op, "f", lambda name: name)
+    monkeypatch.setattr(alembic.op, "get_context", lambda: _FakeCtx())
     monkeypatch.setattr(
         alembic.op,
         "add_column",
@@ -73,7 +93,9 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
     monkeypatch.setattr(
         alembic.op,
         "create_check_constraint",
-        lambda name, table, expr, **_kw: created_checks.append((name, table, expr)),
+        lambda name, table, expr, **kw: created_checks.append(
+            (name, table, expr, bool(kw.get("postgresql_not_valid")))
+        ),
     )
     monkeypatch.setattr(
         alembic.op,
@@ -92,7 +114,7 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
         "drop_column",
         lambda table, col, **_kw: dropped_cols.append((table, col)),
     )
-    monkeypatch.setattr(alembic.op, "execute", executed.append)
+    monkeypatch.setattr(alembic.op, "execute", _exec)
 
     module.upgrade()
     assert added_cols == [
@@ -110,10 +132,11 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
             ["transfer_event_id"],
         )
     ]
-    check_map = {name: (table, expr) for name, table, expr in created_checks}
+    check_map = {name: (table, expr, nv) for name, table, expr, nv in created_checks}
     assert check_map["ck_stripe_usage_deliveries_exactly_one_source"] == (
         "stripe_usage_deliveries",
         "(attempt_id IS NOT NULL) <> (transfer_event_id IS NOT NULL)",
+        True,
     )
     for col in (
         "cas_read_bytes",
@@ -121,10 +144,20 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
         "net_rx_bytes",
         "net_tx_bytes",
     ):
-        assert check_map[f"ck_compute_usage_measurements_{col}_non_negative"] == (
+        cname = f"ck_compute_usage_measurements_{col}_non_negative"
+        assert check_map[cname] == (
             "compute_usage_measurements",
             f"{col} IS NULL OR {col} >= 0",
+            True,
         )
+        assert (
+            f"ALTER TABLE compute_usage_measurements VALIDATE CONSTRAINT {cname}"
+            in autocommit_executed
+        )
+    assert (
+        "ALTER TABLE stripe_usage_deliveries VALIDATE CONSTRAINT "
+        "ck_stripe_usage_deliveries_exactly_one_source" in autocommit_executed
+    )
 
     altered_cols.clear()
     executed.clear()

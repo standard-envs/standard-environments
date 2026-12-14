@@ -2321,7 +2321,16 @@ class JobService:
         services = getattr(self, "_services", None)
         if services is None:
             return None
-        return vm_transfer_context_from_settings(services.settings.gcpbatch)
+        storage_settings = getattr(services.settings, "storage", None)
+        storage_region = getattr(storage_settings, "region", None)
+        if not storage_region:
+            storage_region = getattr(
+                getattr(services, "storage", None), "location", None
+            )
+        return vm_transfer_context_from_settings(
+            services.settings.gcpbatch,
+            cas_region=storage_region,
+        )
 
     def _runner_for(
         self, job: JobSubmission, *, session: AsyncSession | None = None

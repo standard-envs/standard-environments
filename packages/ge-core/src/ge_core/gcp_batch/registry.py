@@ -259,8 +259,9 @@ class RegistryImageResolver:
         references: Iterable[str],
         *,
         cached_diff_ids: Collection[str] = (),
+        platforms: Mapping[str, str] | None = None,
     ) -> dict[str, int] | None:
-        """Sum deduplicated uncached linux/amd64 compressed AR bytes by region."""
+        """Sum deduplicated uncached compressed AR bytes by region and platform."""
         ar_refs = sorted(
             {ref for ref in references if ref and registry_region_for(ref) is not None}
         )
@@ -279,7 +280,14 @@ class RegistryImageResolver:
                 else await self.digest_for(reference)
             )
             host, path, digest = _split_digest_reference(resolved)
-            manifest = await self._platform_manifest(host, path, digest)
+            target_platform = (
+                platforms.get(reference, "linux/amd64")
+                if platforms is not None
+                else "linux/amd64"
+            )
+            manifest = await self._platform_manifest(
+                host, path, digest, platform=target_platform
+            )
             if manifest is None:
                 return None
             if manifest is False:
@@ -402,17 +410,22 @@ class RegistryImageResolver:
         return blob_config if isinstance(blob_config, dict) else {}
 
     async def _platform_manifest(
-        self, host: str, path: str, digest: str
+        self,
+        host: str,
+        path: str,
+        digest: str,
+        *,
+        platform: str = "linux/amd64",
     ) -> dict[str, Any] | Literal[False] | None:
-        """The digest's linux/amd64 manifest: None when the registry could not be read,
-        False when its index lists no linux/amd64 image."""
+        """The digest's manifest for *platform*: None when the registry could not be
+        read, False when its index lists no matching platform image."""
         manifest = await self._get_json(
             host, path, "manifests", digest, MANIFEST_ACCEPT
         )
         entries = manifest.get("manifests") if manifest else None
         if not (isinstance(entries, list) and entries):
             return manifest
-        platform_digest = _select_platform(entries)
+        platform_digest = _select_platform(entries, platform=platform)
         if platform_digest is None:
             return False
         return await self._get_json(
@@ -469,16 +482,40 @@ def _split_digest_reference(reference: str) -> tuple[str, str, str]:
     return host, path, digest
 
 
-def _select_platform(entries: list[Any]) -> str | None:
-    """The `linux/amd64` entry of an image index -- the only platform built
-    (`scripts/build_batch_runner_image.py --platform linux/amd64`)."""
+def _parse_platform(platform: str) -> tuple[str, str, str | None]:
+    """Normalize an OCI platform string like `linux/arm64/v8` -> `(os, arch, var)`."""
+    parts = [p.strip().lower() for p in platform.split("/") if p.strip()]
+    os_name = parts[0] if len(parts) >= 1 else "linux"
+    arch = parts[1] if len(parts) >= 2 else "amd64"
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(arch, arch)
+    variant = parts[2] if len(parts) >= 3 else None
+    if arch == "arm64" and variant == "v8":
+        variant = None
+    return os_name, arch, variant
+
+
+def _select_platform(
+    entries: list[Any], *, platform: str = "linux/amd64"
+) -> str | None:
+    """The *platform* entry of an image index (defaults to `linux/amd64`)."""
+    want_os, want_arch, want_variant = _parse_platform(platform)
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        platform = entry.get("platform")
-        if not isinstance(platform, dict):
+        item = entry.get("platform")
+        if not isinstance(item, dict):
             continue
-        if platform.get("os") == "linux" and platform.get("architecture") == "amd64":
+        entry_os = str(item.get("os") or "").lower()
+        entry_arch = str(item.get("architecture") or "").lower()
+        entry_arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(entry_arch, entry_arch)
+        entry_variant = str(item.get("variant") or "").lower() or None
+        if entry_arch == "arm64" and entry_variant == "v8":
+            entry_variant = None
+        if (
+            entry_os == want_os
+            and entry_arch == want_arch
+            and (want_variant is None or entry_variant == want_variant)
+        ):
             digest = entry.get("digest")
             return digest if isinstance(digest, str) else None
     return None

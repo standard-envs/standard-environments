@@ -639,3 +639,51 @@ async def test_crafted_host_suffix_never_receives_bearer_token():
         )
     assert minted == []
     assert sent == []
+
+
+async def test_compressed_layer_bytes_respects_target_platform():
+    """Multi-platform OCI index resolves the requested arm64 vs amd64 child manifest."""
+    idx_digest = "sha256:" + "0" * 64
+    amd64_digest = "sha256:" + "1" * 64
+    arm64_digest = "sha256:" + "2" * 64
+    ref = f"us-west1-docker.pkg.dev/p/ge/multi@{idx_digest}"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith(f"/manifests/{idx_digest}"):
+            return httpx.Response(
+                200,
+                json={
+                    "manifests": [
+                        {
+                            "digest": amd64_digest,
+                            "platform": {"os": "linux", "architecture": "amd64"},
+                        },
+                        {
+                            "digest": arm64_digest,
+                            "platform": {
+                                "os": "linux",
+                                "architecture": "arm64",
+                                "variant": "v8",
+                            },
+                        },
+                    ]
+                },
+            )
+        if path.endswith(f"/manifests/{amd64_digest}"):
+            return httpx.Response(
+                200,
+                json={"layers": [{"digest": "sha256:" + "a" * 64, "size": 100}]},
+            )
+        if path.endswith(f"/manifests/{arm64_digest}"):
+            return httpx.Response(
+                200,
+                json={"layers": [{"digest": "sha256:" + "b" * 64, "size": 900}]},
+            )
+        return httpx.Response(404)
+
+    resolver = _resolver(handler)
+    assert await resolver.compressed_layer_bytes_by_region([ref]) == {"us-west1": 100}
+    assert await resolver.compressed_layer_bytes_by_region(
+        [ref], platforms={ref: "linux/arm64"}
+    ) == {"us-west1": 900}

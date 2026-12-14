@@ -100,14 +100,20 @@ class VmTransferContext:
 
 def vm_transfer_context_from_settings(
     settings: GcpBatchSettings,
+    *,
+    cas_region: str | None = None,
 ) -> VmTransferContext:
-    """Build `VmTransferContext` from Batch estate *settings*."""
-    cas_region = settings.region or DEFAULT_TRANSFER_REGION
+    """Build `VmTransferContext` from Batch *settings* and CAS bucket location."""
+    resolved_cas = (
+        (cas_region or "").strip().lower() or settings.region or DEFAULT_TRANSFER_REGION
+    )
     registry_region = (
-        registry_region_for(settings.registry_host, settings.runner_image) or cas_region
+        registry_region_for(settings.registry_host, settings.runner_image)
+        or settings.region
+        or resolved_cas
     )
     return VmTransferContext(
-        cas_region=cas_region,
+        cas_region=resolved_cas,
         registry_region=registry_region,
         external_ip=settings.external_ip,
     )
@@ -475,6 +481,8 @@ async def _record_vm_transfers(
     used: PhaseUsage,
     ended_at: datetime,
     ctx: VmTransferContext,
+    *,
+    external_ip: bool | None = None,
 ) -> None:
     """Emit idempotent `vm_transfer` events in a savepoint so faults keep the close."""
     legs: list[tuple[TransferKind, str, int]] = []
@@ -504,18 +512,28 @@ async def _record_vm_transfers(
             legs.append(
                 (TransferKind.AR_INTER_REGION_US, "egress", used.registry_pull_bytes)
             )
-    if not ctx.external_ip and (
+    use_external_ip = ctx.external_ip if external_ip is None else external_ip
+    if not use_external_ip and (
         used.net_rx_bytes is not None or used.net_tx_bytes is not None
     ):
         # Subtract Private Google Access traffic (CAS/AR rx and CAS/named tx) from NAT.
-        total_ar_rx = (
-            sum(max(n, 0) for n in used.registry_pull_bytes_by_region.values())
-            if used.registry_pull_bytes_by_region is not None
-            else (used.registry_pull_bytes or 0)
+        ar_rx_measured = not used.registry_pull_incomplete and (
+            used.registry_pull_bytes_by_region is not None
+            or used.registry_pull_bytes is not None
         )
-        pga_rx = (used.cas_read_bytes or 0) + total_ar_rx
+        if ar_rx_measured:
+            total_ar_rx = (
+                sum(max(n, 0) for n in used.registry_pull_bytes_by_region.values())
+                if used.registry_pull_bytes_by_region is not None
+                else (used.registry_pull_bytes or 0)
+            )
+            pga_rx = (used.cas_read_bytes or 0) + total_ar_rx
+            nat_rx = max((used.net_rx_bytes or 0) - pga_rx, 0)
+        else:
+            # Skip NAT rx when AR pull accounting is incomplete or unmeasured so
+            # unmeasured Private Google Access AR bytes are never billed as NAT.
+            nat_rx = 0
         pga_tx = used.cas_write_bytes or 0
-        nat_rx = max((used.net_rx_bytes or 0) - pga_rx, 0)
         nat_tx = max((used.net_tx_bytes or 0) - pga_tx, 0)
         nat_bytes = nat_rx + nat_tx
         if nat_bytes > 0:
@@ -564,6 +582,7 @@ async def record_close(
     usage: Mapping[str, Any] | None = None,
     closed_months: Container[str] | None = None,
     vm_transfer: VmTransferContext | None = None,
+    external_ip: bool | None = None,
 ) -> bool:
     """Close *attempt_key* once and write its estimate and any ledger charge from its
     launch rate; False when the attempt was never recorded."""
@@ -611,7 +630,12 @@ async def record_close(
         await _record_charge(session, attempt, payer, running_at, ended_at)
         if used is not None and payer is Payer.USER:
             await _record_vm_transfers(
-                session, attempt, used, ended_at, vm_transfer or VmTransferContext()
+                session,
+                attempt,
+                used,
+                ended_at,
+                vm_transfer or VmTransferContext(),
+                external_ip=external_ip,
             )
     if used is not None:
         await _record_measurement(session, attempt, used)
@@ -864,6 +888,7 @@ class JobUsageMeter:
                 machine_type=ending.machine_type,
                 usage=ending.usage,
                 vm_transfer=self._vm_transfer,
+                external_ip=ending.external_ip,
             )
             await session.commit()
 
@@ -991,6 +1016,11 @@ async def _close_job_attempts(
             usage=record.get("usage") if record else None,
             closed_months=closed_months,
             vm_transfer=vm_transfer,
+            external_ip=(
+                record["external_ip"]
+                if record and isinstance(record.get("external_ip"), bool)
+                else None
+            ),
         )
 
 
