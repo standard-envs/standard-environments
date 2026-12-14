@@ -1639,7 +1639,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   A slot's automatic retry is refused as `spend_ceiling_exceeded` when the group's
   retained spend plus the replacement's estimate would pass the ceiling plus the launch's
   own spend (`_retained_group_spend`). Since STA-950 an automatic retry of a failure the customer
-  pays for (`payer_for(FAILED, failure_reason)` is `Payer.USER`) is also refused as
+  pays for (`payer_for(FAILED, failure_reason)` of the failed attempt, not of the agent run a
+  local regrade's retry clones, is `Payer.USER`) is also refused as
   `replacement_refused` when its organization's prepaid balance is spent; one the platform
   pays for is not gated ([organizations](organizations.md#prepaid-launch-gate-sta-950)). Since STA-101 a measured job's retained spend is
   its `cost_usd` plus its `judge_cost_usd` when the platform pays for its judge: the job's

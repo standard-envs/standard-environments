@@ -123,9 +123,10 @@ def test_group_retry_builders_copy_source_organization(monkeypatch, builder, all
     assert constructor.call_args.kwargs["organization_id"] == allowed
 
 
-def _replacement_harness(monkeypatch, allowed, failure_reason=None):
-    """An automatic retry of a failed source run up to its job builder, which raises
-    "captured"; returns the call, the builder and the entitlement read."""
+def _replacement_harness(monkeypatch, allowed, failure_reason=None, regrades=None):
+    """An automatic retry of a failed source run (a local regrade of trial *regrades*)
+    up to its job builder, which raises "captured"; returns the call, the builder and
+    the entitlement read."""
     from datetime import UTC, datetime
     from decimal import Decimal
 
@@ -147,7 +148,8 @@ def _replacement_harness(monkeypatch, allowed, failure_reason=None):
         terminal_status=None,
         environment="docker",
         harbor_job_config={},
-        retry_of_trial_id=None,
+        retry_of_trial_id=regrades,
+        task_id=slot.task_id,
         source_agent_job_id=None,
         gateway_route=None,
         credentials=[],
@@ -240,6 +242,47 @@ async def test_automatic_retry_is_filed_under_the_organization_it_read(
         await call()
     gate.assert_awaited_once_with(ANY, user_id="alice", organization_id=allowed)
     assert builder.call_args.kwargs["organization_id"] == CHECKED
+
+
+@pytest.mark.parametrize(
+    ("grading", "agent", "gated"),
+    [("run_result_missing", None, False), ("rate_limit", "run_result_missing", True)],
+)
+async def test_a_regrade_retry_is_paid_as_its_failed_grading_says(
+    monkeypatch, grading, agent, gated
+):
+    """A failed local regrade's retry clones its agent run, but who pays is read from
+    the grading that failed, not from that agent run (Codex review)."""
+    from ge_core.ports.meter import CeilingDecision, SpendRefused
+
+    call, builder, _ = _replacement_harness(
+        monkeypatch, UUID(int=1), grading, regrades=UUID(int=6)
+    )
+    run = SimpleNamespace(
+        job_id=UUID(int=7),
+        submitted_by="alice",
+        environment="docker",
+        harbor_job_config={},
+        retry_of_trial_id=None,
+        task_id=UUID(int=4),
+        source_agent_job_id=None,
+        gateway_route=None,
+        credentials=[],
+        failure_reason=agent,
+    )
+    monkeypatch.setattr(retries, "_agent_run_source", AsyncMock(return_value=(run, 0)))
+    refused = SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+    gate = AsyncMock(side_effect=refused)
+    monkeypatch.setattr(retries, "require_prepaid_launch_balance", gate)
+    if gated:
+        with pytest.raises(retries.RunGroupRefused):
+            await call()
+        gate.assert_awaited_once()
+    else:
+        with pytest.raises(RuntimeError, match="captured"):
+            await call()
+        gate.assert_not_awaited()
+        assert builder.call_args.args[0] is run
 
 
 @pytest.mark.parametrize(

@@ -456,7 +456,8 @@ owner must add some; it names no amount, because a plain member may not read the
 
 Not gated, as work already accepted: an oracle rung chained behind its nop, the quality
 check, Spot and placement replacements, an automatic retry the platform pays for
-(`payer_for(FAILED, failure_reason)` is `Payer.PLATFORM`), a message to a Task QA session
+(`payer_for(FAILED, failure_reason)` of the failed attempt is `Payer.PLATFORM`, read before
+a local regrade's retry switches to the agent run it clones), a message to a Task QA session
 already queued, starting or running, and the conversion of a trace group already
 finalized. A retry or rerun someone presses is gated whatever caused the failure, since it
 is new work. `JobService.submit` in the worker has no production caller and is not gated.

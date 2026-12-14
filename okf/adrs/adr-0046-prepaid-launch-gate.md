@@ -79,8 +79,9 @@ attempt and `in_flight_charges` prices its running time; the balance moves only 
    Spot and placement replacements, and an automatic retry the platform pays for
    (`payer_for(FAILED, failure_reason)` is `Payer.PLATFORM`) are accepted work and are not
    gated. An automatic retry the customer pays for is, and a refusal ends it as
-   `replacement_refused`. A retry or rerun someone presses is new work and is gated
-   whatever caused the failure.
+   `replacement_refused`. The payer is the failed attempt's, read before a local
+   regrade's retry switches to the agent run it clones. A retry or rerun someone presses
+   is new work and is gated whatever caused the failure.
 4. **How it answers.** 402 with a message that names no amount, since a plain member may not
    read the balance (ADR-0043 decision 6, ADR-0020). A plugin run's refusal is
    `PluginRunRefused(code="balance_exhausted")`, so triggers and Slack handle it as any other

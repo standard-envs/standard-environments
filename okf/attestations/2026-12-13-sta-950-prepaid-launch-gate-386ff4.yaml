@@ -138,3 +138,24 @@
   status: pass
   method: "Read the passages edited for the binding rule (organizations.md Prepaid launch gate opening paragraph; ADR-0046 decisions 1 and 2) against require_prepaid_launch_balance (returns the read or the named organization) and every call site: run_groups.submit_group and submit_comparison, jobs.retry_agent_job, retry_grading_job (checked_organizations) and submit_task_job, additional_gradings.add_judge_to_run_group, run_group_retries automatic and operator retries, gate.enqueue_gate_run_idempotent, harbor_checks, trial_analysis, plugin_runs.launch_plugin_run, task_qa and trace_upload_finalize; the binding tests in test_launch_organization, test_retry_organization, test_additional_gradings, test_gate_service_unit, test_harbor_checks_api, test_trial_analysis_spend and test_plugin_run_async_decisions cover each. Scope is the edited passages."
   details: "Every gate caller now stores the organization the gate returned (or passes it to a fan-out's children), so a member switching organizations mid-request is billed to the organization that was checked; an added judge passes checked_organizations, and the gate returns a named organization it cannot find."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T02:16:57.473236Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the retry payer (organizations.md Not gated paragraph, run-submission.md automatic-retry prepaid sentence, ADR-0046 decision 3) against run_group_retries._create_run_group_attempt_replacement: payer is read from the failed execution next to its classification, before _agent_run_source swaps source for a local regrade, and gates only when it is Payer.USER; test_retry_organization's test_a_regrade_retry_is_paid_as_its_failed_grading_says covers both directions. Scope is the edited passages."
+  details: "An automatic retry's payer is the failed attempt's, read before a local regrade's retry switches to the agent run it clones (Codex review on PR #3968)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T02:16:57.473236Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the retry payer (organizations.md Not gated paragraph, run-submission.md automatic-retry prepaid sentence, ADR-0046 decision 3) against run_group_retries._create_run_group_attempt_replacement: payer is read from the failed execution next to its classification, before _agent_run_source swaps source for a local regrade, and gates only when it is Payer.USER; test_retry_organization's test_a_regrade_retry_is_paid_as_its_failed_grading_says covers both directions. Scope is the edited passages."
+  details: "An automatic retry's payer is the failed attempt's, read before a local regrade's retry switches to the agent run it clones (Codex review on PR #3968)."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T02:16:57.473236Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the retry payer (organizations.md Not gated paragraph, run-submission.md automatic-retry prepaid sentence, ADR-0046 decision 3) against run_group_retries._create_run_group_attempt_replacement: payer is read from the failed execution next to its classification, before _agent_run_source swaps source for a local regrade, and gates only when it is Payer.USER; test_retry_organization's test_a_regrade_retry_is_paid_as_its_failed_grading_says covers both directions. Scope is the edited passages."
+  details: "An automatic retry's payer is the failed attempt's, read before a local regrade's retry switches to the agent run it clones (Codex review on PR #3968)."
