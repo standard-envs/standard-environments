@@ -236,6 +236,9 @@ it("shows personal balance under My charges, switches to shared balance, validat
     expect(billing.createStripeCheckout).toHaveBeenCalledWith("org", 10000);
     expect(billing.redirectToCheckout).toHaveBeenCalledWith("https://checkout.stripe.test/cs_1");
   });
+  expect(within(sharedCard).getByRole("button", { name: "Opening Stripe…" })).toBeDisabled();
+  fireEvent(window, Object.assign(new Event("pageshow"), { persisted: true }));
+  expect(within(sharedCard).getByRole("button", { name: "Add credit" })).toBeEnabled();
 });
 
 it("shows the HTTP 503 error cleanly when Stripe Checkout is unconfigured", /** Verify 503 error presentation and form recovery. */ async () => {

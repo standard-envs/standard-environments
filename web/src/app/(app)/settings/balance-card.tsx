@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -53,6 +53,15 @@ export function BalanceCard({
   const [amountInput, setAmountInput] = useState(String(TOP_UP_PRESET_USD[0]));
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(/** Re-enable the Checkout form if browser Back restores this page from bfcache. */ () => {
+    /** Clear the submitting lock on a persisted bfcache pageshow event. */
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setSubmitting(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return /** Detach the pageshow listener on unmount. */ () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   /** Validate the entered whole-dollar amount and open Stripe Checkout. */
   async function handleAddCredit(event: FormEvent<HTMLFormElement>) {
