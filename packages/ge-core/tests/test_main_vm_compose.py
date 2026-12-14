@@ -57,6 +57,18 @@ def test_temporal_clients_use_the_provisioned_namespace_and_their_own_pair() -> 
         )
 
 
+def test_only_the_api_receives_stripe_credentials() -> None:
+    """Mask both Stripe secrets in every non-API service with the shared env file."""
+    services = _services()
+    shared = services["api"]["env_file"]
+    assert shared == "/etc/ge/control-plane.env"
+    for secret in ("GE_API_STRIPE_SECRET_KEY", "GE_API_STRIPE_WEBHOOK_SECRET"):
+        assert secret not in services["api"]["environment"]
+        for name, service in services.items():
+            if name != "api" and service.get("env_file") == shared:
+                assert service.get("environment", {}).get(secret) == "", (name, secret)
+
+
 def test_the_vm_runs_no_temporal_server_orchestrator_or_caddy() -> None:
     """Only the app's own containers run; Cloud SQL is opened in-process (#583)."""
     assert set(_services()) == {

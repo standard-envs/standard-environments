@@ -175,6 +175,9 @@ class LedgerEntryKind(StrEnum):
     COMPUTE_CHARGE = "compute_charge"  # a closed attempt an enrolled organization pays
     STARTER_GRANT = "starter_grant"  # a personal organization's credit at enrollment
     CREDIT_GRANT = "credit_grant"  # credit the platform funds on purpose, as a pilot's
+    TOP_UP = "top_up"
+    REFUND = "refund"
+    DISPUTE = "dispute"
 
 
 class LedgerEntry(BaseModel):

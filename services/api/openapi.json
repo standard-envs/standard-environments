@@ -5675,6 +5675,64 @@
         "title": "ChargesRead",
         "type": "object"
       },
+      "CheckoutConfirmed": {
+        "description": "The local checkout state after checking for a settled Stripe payment.",
+        "properties": {
+          "checkout_session_id": {
+            "title": "Checkout Session Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "completed",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkout_session_id",
+          "status"
+        ],
+        "title": "CheckoutConfirmed",
+        "type": "object"
+      },
+      "CheckoutCreated": {
+        "description": "The hosted Stripe session for the requested top-up.",
+        "properties": {
+          "checkout_session_id": {
+            "title": "Checkout Session Id",
+            "type": "string"
+          },
+          "checkout_url": {
+            "title": "Checkout Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkout_session_id",
+          "checkout_url"
+        ],
+        "title": "CheckoutCreated",
+        "type": "object"
+      },
+      "CheckoutRequest": {
+        "description": "A prepaid amount in whole USD cents.",
+        "properties": {
+          "amount_usd_cents": {
+            "minimum": 500.0,
+            "title": "Amount Usd Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "amount_usd_cents"
+        ],
+        "title": "CheckoutRequest",
+        "type": "object"
+      },
       "ClaudeJobEnvSelectors": {
         "additionalProperties": false,
         "properties": {
@@ -53299,6 +53357,134 @@
         "summary": "Read Organization Balance",
         "tags": [
           "charges"
+        ]
+      }
+    },
+    "/organizations/{organization_id}/billing/checkout": {
+      "post": {
+        "description": "Start a Stripe top-up for a personal or shared organization its caller owns.",
+        "operationId": "createStripeCheckout",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller is not a billing owner or used an API key"
+          },
+          "404": {
+            "description": "The organization is not visible to the caller"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Stripe Checkout is unavailable or unconfigured"
+          }
+        },
+        "summary": "Create Stripe Checkout",
+        "tags": [
+          "organizations"
+        ]
+      }
+    },
+    "/organizations/{organization_id}/billing/checkout/{session_id}/confirm": {
+      "post": {
+        "description": "Apply a matching paid Checkout once, including on return from Stripe.",
+        "operationId": "confirmStripeCheckout",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutConfirmed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller is not a billing owner or used an API key"
+          },
+          "404": {
+            "description": "The organization or checkout is not visible to the caller"
+          },
+          "409": {
+            "description": "Stripe's payment details do not match the stored checkout"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Stripe Checkout is unavailable or unconfigured"
+          }
+        },
+        "summary": "Confirm Stripe Checkout",
+        "tags": [
+          "organizations"
         ]
       }
     },
