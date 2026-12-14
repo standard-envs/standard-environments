@@ -272,6 +272,7 @@ from ge_cli_core.models.model_shapes import (
 from ge_cli_core.models.platform_gateway_providers import gateway_provider_for_model
 from ge_cli_core.scrubber import Scrubber, nested_secrets
 from ge_cli_core.scrubber import scrub as shape_scrub
+from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as PLUGIN_JOB_PREFIX
 from ge_core.adapters.cheaperinference_catalog import (
     PRICE_MAX_AGE,
     cheaperinference_price_is_fresh,
@@ -8338,7 +8339,7 @@ class JobService:
 
     async def mark_cloud_run_looks(self) -> list[Any]:
         """Set `look_at` on running plugin runs, Task QA sessions and trace conversions
-        whose Cloud Run execution ended or vanished with no event."""
+        whose execution ended or vanished; a Batch plugin run's miss logs as Batch's."""
         jobs = self.cloud_run_jobs
         if jobs is None:
             return []
@@ -8410,9 +8411,21 @@ class JobService:
                             missing_starts[attempt_key] = view.start_time
                         continue
                     at = view.completion_time if view is not None else None
-                    if look_at is None and self._event_lost(at, now, subscription):
+                    batch = execution.rsplit("/jobs/", 1)[-1].startswith(
+                        PLUGIN_JOB_PREFIX
+                    )
+                    lane = (
+                        self._settings.plugin_batch_events_subscription
+                        if batch
+                        else subscription
+                    )
+                    if look_at is None and self._event_lost(at, now, lane):
                         logger.warning(
-                            "cloud run event missed: %s ended at %s", execution, at
+                            "batch event missed: plugin run %s ended at %s"
+                            if batch
+                            else "cloud run event missed: %s ended at %s",
+                            execution,
+                            at,
                         )
                     ended.append(row_id)
                 if ended:
