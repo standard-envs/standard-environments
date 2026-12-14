@@ -528,3 +528,41 @@ async def test_import_catalog_prices_uses_catalog_effective_date_capped_at_today
         "Jobs CPU in us-east1": date(2026, 11, 30),
         "Jobs Memory in us-east1": date(2026, 12, 1),
     }
+
+
+async def test_import_catalog_prices_dedupes_global_collisions_deterministically() -> (
+    None
+):
+    """Colliding global SKUs pick highest price then smallest sku_id in any order."""
+    sku = "Download Worldwide Destinations (excluding Asia & Australia)"
+    low = CatalogPrice(
+        sku=sku,
+        sku_id="SKU-A",
+        region="global",
+        unit="gibibyte",
+        unit_price=Decimal("0.08"),
+    )
+    high_b = CatalogPrice(
+        sku=sku,
+        sku_id="SKU-B",
+        region="global",
+        unit="gibibyte",
+        unit_price=Decimal("0.12"),
+    )
+    high_a = CatalogPrice(
+        sku=sku,
+        sku_id="SKU-A2",
+        region="global",
+        unit="gibibyte",
+        unit_price=Decimal("0.12"),
+    )
+    for ordered in ([low, high_b, high_a], [high_a, high_b, low]):
+        session = _FakeSession()
+        inserted = await import_catalog_prices(
+            session,  # type: ignore[arg-type]
+            ordered,
+            today=TODAY,
+        )
+        assert inserted == 1
+        [row] = session.bulk_inserts[0][2]
+        assert (row["sku_id"], row["unit_price"]) == ("SKU-A2", Decimal("0.12"))
