@@ -57,7 +57,7 @@ def test_temporal_clients_use_the_provisioned_namespace_and_their_own_pair() -> 
         )
 
 
-def test_only_the_api_receives_stripe_credentials() -> None:
+def test_only_the_api_receives_checkout_stripe_credentials() -> None:
     """Mask both Stripe secrets in every non-API service with the shared env file."""
     services = _services()
     shared = services["api"]["env_file"]
@@ -67,6 +67,18 @@ def test_only_the_api_receives_stripe_credentials() -> None:
         for name, service in services.items():
             if name != "api" and service.get("env_file") == shared:
                 assert service.get("environment", {}).get(secret) == "", (name, secret)
+
+
+def test_only_the_main_worker_receives_the_stripe_meter_key() -> None:
+    """Mask the worker's restricted meter key in other shared-env services."""
+    services = _services()
+    secret = "GE_WORKER_STRIPE_METER_SECRET_KEY"
+    worker = services["worker"]
+    assert worker["env_file"] == "/etc/ge/control-plane.env"
+    assert secret not in worker["environment"]
+    for name, service in services.items():
+        if name != "worker" and service.get("env_file") == worker["env_file"]:
+            assert service.get("environment", {}).get(secret) == "", name
 
 
 def test_the_vm_runs_no_temporal_server_orchestrator_or_caddy() -> None:

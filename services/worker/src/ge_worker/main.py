@@ -17,13 +17,14 @@ import signal
 import sys
 import time
 from collections.abc import Awaitable, Callable, Container, Iterable, Mapping, Sequence
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from types import FrameType
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -52,9 +53,16 @@ from ge_api.services.round_registry_ask import (
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_starter
+from ge_api.services.stripe_client import StripeClient, stripe_http
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
-from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, worker_wakes
+from ge_api.services.worker_wakes import (
+    LIVE_CHANNEL,
+    QUEUE_CHANNEL,
+    STRIPE_USAGE_SUBJECT,
+    wait_for_change,
+    worker_wakes,
+)
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.adapters.factory import Services, build_services
@@ -101,6 +109,7 @@ from ge_worker.schema_gate import (
 from ge_worker.score_drain import ScoreDrainActivities
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
+from ge_worker.stripe_usage import drain_stripe_usage
 from ge_worker.task_qa import TaskQaActivities, wake_expiring_sessions_beside
 from ge_worker.trace_conversions import TraceConversionActivities
 from ge_worker.verifier_parity import assert_verifier_parity
@@ -449,6 +458,38 @@ async def _supervise_automatic_retry_drain(
             await sleep(delay)
             waited += delay
             attempt += 1
+
+
+async def _supervise_stripe_usage_drain(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    settings: WorkerSettings,
+    stop: asyncio.Event,
+) -> None:
+    """Recover on start, then wait for a committed wake or failed row's deadline."""
+    async with stripe_http(settings.stripe_meter_secret_key.get_secret_value()) as http:
+        stripe = StripeClient(http)
+        with worker_wakes.subscription((STRIPE_USAGE_SUBJECT,)) as changed:
+            failure_delay = 1.0
+            while not stop.is_set():
+                changed.clear()
+                try:
+                    due = await drain_stripe_usage(
+                        sessionmaker, stripe, settings.stripe_meter_event_name, stop
+                    )
+                except SQLAlchemyError as exc:
+                    logger.warning(
+                        "Stripe usage drain database error type=%s", type(exc).__name__
+                    )
+                    await wait_for_change(changed, stop, failure_delay)
+                    failure_delay *= 2
+                else:
+                    failure_delay = 1.0
+                    delay = (
+                        None
+                        if due is None
+                        else max(0.0, (due - datetime.now(UTC)).total_seconds())
+                    )
+                    await wait_for_change(changed, stop, delay)
 
 
 # polling-allowed: retry _prepare_runner_images_at_start failure-only backoff
@@ -821,6 +862,16 @@ async def serve(settings: WorkerSettings) -> None:
                 and (settings.usage_close_enabled or not database.cloud_sql_instance)
                 else None
             )
+            stripe_usage = None
+            if "control" in queues:
+                if settings.stripe_usage_enabled:
+                    stripe_usage = asyncio.create_task(
+                        _supervise_stripe_usage_drain(sessionmaker, settings, stop)
+                    )
+                else:
+                    logger.info(
+                        "Stripe usage disabled: configure worker meter key and name"
+                    )
             # No reader yet by design: stacked pull requests add them, and the rows
             # must be built and current before any reader serves from them.
             run_rows = (
@@ -1036,6 +1087,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("invitation expiries", invitation_expiry_checks),
                     ("agent verdicts", agent_verdicts),
                     ("compute usage", usage),
+                    ("Stripe usage", stripe_usage),
                     ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),
                     ("gateway call records", record_work),
@@ -1059,6 +1111,8 @@ async def serve(settings: WorkerSettings) -> None:
                 stop.set()
                 if credential_displays is not None:
                     credential_displays.cancel()
+                if stripe_usage is not None and fail_fast.is_set():
+                    stripe_usage.cancel()
                 await listener.close()
                 for label, pass_task in (
                     ("score projection of queued changes", score_leftovers),

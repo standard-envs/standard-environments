@@ -56,6 +56,7 @@ services:
     <<: *control-plane
     environment:
       <<: *temporal
+      GE_WORKER_STRIPE_METER_SECRET_KEY: ""
       GE_GCPBATCH__EGRESS_SIDECAR_IMAGE: ${GE_GCPBATCH__EGRESS_SIDECAR_IMAGE:-us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar:main}
       # The landing's counts KV key (landing/worker/counts.ts); the API pushes once a token
       # is set as GE_API_LANDING_KV_TOKEN in control-plane.env.
@@ -122,6 +123,7 @@ services:
     stop_grace_period: 150s
     environment:
       <<: *worker-environment
+      GE_WORKER_STRIPE_METER_SECRET_KEY: ""
       GE_WORKER_SERVES: '["scores"]'
     volumes:
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
@@ -139,6 +141,7 @@ services:
     stop_grace_period: 150s
     environment:
       <<: *worker-environment
+      GE_WORKER_STRIPE_METER_SECRET_KEY: ""
       GE_WORKER_SERVES: '["finish"]'
     volumes:
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro

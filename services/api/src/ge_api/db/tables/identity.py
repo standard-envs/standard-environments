@@ -408,6 +408,10 @@ class Organization(Base):
             "stripe_customer_id IS NULL OR kind <> 'internal'",
             name="stripe_customer_billable",
         ),
+        sa.CheckConstraint(
+            "stripe_usage_from IS NULL OR kind <> 'internal'",
+            name="stripe_usage_billable",
+        ),
         sa.Index(
             "uq_organizations_stripe_customer_id",
             "stripe_customer_id",
@@ -447,6 +451,9 @@ class Organization(Base):
     #: trigger refuses a time already past (ADR-0039).
     charges_from: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     stripe_customer_id: Mapped[str | None] = mapped_column(sa.Text)
+    stripe_usage_from: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
 
 
 class OrganizationBilling(Base):

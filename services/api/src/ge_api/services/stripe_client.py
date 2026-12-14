@@ -1,4 +1,4 @@
-"""The Stripe REST calls and signature format used by prepaid billing."""
+"""The Stripe REST calls and signature format used by billing."""
 
 from __future__ import annotations
 
@@ -124,6 +124,28 @@ class StripeClient:
             key=f"create-customer:{organization_id}",
         )
         return customer.id
+
+    async def create_meter_event(
+        self,
+        event_name: str,
+        identifier: str,
+        timestamp: int,
+        customer: str,
+        cents: int,
+    ) -> None:
+        """Submit one charge in whole USD cents and surface its HTTP outcome."""
+        response = await self._http.post(
+            "/v1/billing/meter_events",
+            headers={"Idempotency-Key": f"stripe-meter:{identifier}"},
+            data={
+                "event_name": event_name,
+                "identifier": identifier,
+                "timestamp": str(timestamp),
+                "payload[stripe_customer_id]": customer,
+                "payload[value]": str(cents),
+            },
+        )
+        response.raise_for_status()
 
     async def create_checkout(self, form: dict[str, str], key: str) -> StripeCheckout:
         """Create a hosted Checkout Session using server-supplied fields."""

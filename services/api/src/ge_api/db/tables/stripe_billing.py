@@ -1,4 +1,4 @@
-"""Private Stripe checkout state and the unique ledger keys of processor events."""
+"""Private Stripe Checkout and usage delivery tied to ledger entries."""
 
 from datetime import datetime
 from typing import Literal
@@ -11,6 +11,8 @@ from ge_api.db.base import Base, created_at
 
 CheckoutStatus = Literal["open", "completed", "expired"]
 StripeLedgerSource = Literal["checkout_session", "refund", "refund_failed", "dispute"]
+StripeUsageStatus = Literal["pending", "sent", "failed_permanent"]
+STRIPE_USAGE_PENDING = sa.text("status = 'pending'")
 
 
 class StripeCheckoutSession(Base):
@@ -86,4 +88,43 @@ class StripeLedgerEvent(Base):
         sa.ForeignKey("ledger_entries.entry_id", ondelete="RESTRICT"),
         unique=True,
     )
+    created_at: Mapped[datetime] = created_at()
+
+
+class StripeUsageDelivery(Base):
+    """The send state of one immutable compute charge."""
+
+    __tablename__ = "stripe_usage_deliveries"
+    __table_args__ = (
+        sa.CheckConstraint("amount_usd_cents > 0", name="amount_positive"),
+        sa.CheckConstraint(
+            "status IN ('pending', 'sent', 'failed_permanent')", name="status_known"
+        ),
+        sa.CheckConstraint("attempts >= 0", name="attempts_nonnegative"),
+        sa.Index(
+            "ix_stripe_usage_deliveries_pending",
+            sa.text("next_attempt_at NULLS FIRST"),
+            "created_at",
+            postgresql_where=STRIPE_USAGE_PENDING,
+        ),
+    )
+
+    entry_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("ledger_entries.entry_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    attempt_id: Mapped[UUID] = mapped_column(sa.Uuid, unique=True)
+    organization_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT")
+    )
+    amount_usd_cents: Mapped[int] = mapped_column(sa.BigInteger)
+    identifier: Mapped[str] = mapped_column(sa.Text, unique=True)
+    event_occurred_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    status: Mapped[StripeUsageStatus] = mapped_column(sa.Text, server_default="pending")
+    attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    next_attempt_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    sent_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(sa.Text)
+    updated_at: Mapped[datetime] = created_at()
     created_at: Mapped[datetime] = created_at()
