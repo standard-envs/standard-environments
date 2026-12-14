@@ -76,24 +76,6 @@
   kind: reread
   status: pass
   method: "Read the Stripe and balance additions against the organization owner guard, the Checkout and event services, relay matcher, ledger mirror trigger, generated REST inventory and main VM env example. Other passages, deployment and live Stripe were not verified."
-- note: "okf/adrs/adr-0045-stripe-prepaid-checkout.md"
-  by: "codex/sta-937-stripe-checkout"
-  at: "2026-12-13T23:48:43.979147Z"
-  kind: reread
-  status: pass
-  method: "Read the revised refund/dispute rules against the subscribed event kinds, failed-refund ledger mirror and key, and the split database transactions. Verified the new event behavior with scratch PG18 and a mock Stripe HTTP server. Live Stripe, deployment and the other passages were not verified."
-- note: "okf/architectures/organizations.md"
-  by: "codex/sta-937-stripe-checkout"
-  at: "2026-12-13T23:48:43.979147Z"
-  kind: reread
-  status: pass
-  method: "Read the revised refund/dispute rules against the subscribed event kinds, failed-refund ledger mirror and key, and the split database transactions. Verified the new event behavior with scratch PG18 and a mock Stripe HTTP server. Live Stripe, deployment and the other passages were not verified."
-- note: "okf/architectures/compute-usage-metering.md"
-  by: "codex/sta-937-stripe-checkout"
-  at: "2026-12-13T23:48:43.979147Z"
-  kind: reread
-  status: pass
-  method: "Read the revised refund/dispute rules against the subscribed event kinds, failed-refund ledger mirror and key, and the split database transactions. Verified the new event behavior with scratch PG18 and a mock Stripe HTTP server. Live Stripe, deployment and the other passages were not verified."
 - note: "okf/architectures/security-threat-model.md"
   by: "codex/sta-937-stripe-checkout"
   at: "2026-12-13T23:48:43.979147Z"
@@ -106,3 +88,21 @@
   kind: reread
   status: pass
   method: "Read the Stripe setup against its API subscription and Stripe REST client, the main VM Compose env-file precedence, and Stripe restricted-key guidance. Other runbook passages and live Stripe access were not reverified."
+- note: "okf/adrs/adr-0045-stripe-prepaid-checkout.md"
+  by: "codex/sta-937-stripe-checkout"
+  at: "2026-12-14T00:53:11.408197Z"
+  kind: reread
+  status: pass
+  method: "Read the refund cancellation wording against Stripe Refund status documentation and the shared status-to-ledger mapping used by both provider paths. Other sections and live Stripe were not reverified."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-937-stripe-checkout"
+  at: "2026-12-14T00:53:11.408197Z"
+  kind: reread
+  status: pass
+  method: "Read the refund cancellation wording against Stripe Refund status documentation and the shared status-to-ledger mapping used by both provider paths. Other sections and live Stripe were not reverified."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-937-stripe-checkout"
+  at: "2026-12-14T00:53:11.408197Z"
+  kind: reread
+  status: pass
+  method: "Read the refund cancellation wording against Stripe Refund status documentation and the shared status-to-ledger mapping used by both provider paths. Other sections and live Stripe were not reverified."

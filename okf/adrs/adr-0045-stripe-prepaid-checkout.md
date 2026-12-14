@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0045: Stripe Checkout funds prepaid organizations"
-description: "A paid Checkout credits its organization once. Settled refunds and dispute withdrawals debit it once. A failed refund restores its debit."
+description: "A paid Checkout credits its organization once. Settled refunds and dispute withdrawals debit it once. A failed or canceled refund restores its debit."
 resource: "services/api/src/ge_api/services/stripe_billing.py"
 tags: [adr, billing, organizations, ledger, stripe]
 timestamp: "2026-12-13"
@@ -41,7 +41,7 @@ economic keys. The delivery ID records which webhook posted the entry. Stripe HT
 
 `top_up` credits the wallet from `external:stripe`. `refund` and `dispute` debit
 it to that account. Disputes debit the wallet when Stripe withdraws funds.
-A dispute win has no automatic credit. A failed refund mirrors its posted debit
+A dispute win has no automatic credit. A failed or canceled refund mirrors its debit
 once through `reverses_entry_id`. Its failure key suppresses late success.
 All entries share the original Checkout's transaction and reference IDs.
 ADR-0043's ledger trigger applies every movement at commit.

@@ -35,6 +35,11 @@ _PAID_EVENTS = {
 }
 EXPIRED_EVENT = "checkout.session.expired"
 _REFUND_EVENTS = {"refund.updated", "refund.failed"}
+_REFUND_SOURCES: dict[str | None, StripeLedgerSource] = {
+    "succeeded": "refund",
+    "failed": "refund_failed",
+    "canceled": "refund_failed",
+}
 _DISPUTE_WITHDRAWN = "charge.dispute.funds_withdrawn"
 # Review finding (automatic dispute reinstatement) declined under ADR-0045 and
 # the STA-741 payment policy. Dispute credit restoration remains manual.
@@ -339,7 +344,7 @@ async def apply_stripe_event(
     if intent is None:
         return
     refund = StripeRefund.model_validate(data) if event.type in _REFUND_EVENTS else None
-    if refund is not None and refund.status not in {"succeeded", "failed"}:
+    if refund is not None and refund.status not in _REFUND_SOURCES:
         return
 
     local = sa.select(StripeCheckoutSession.checkout_session_id)
@@ -365,9 +370,9 @@ async def apply_stripe_event(
     else:
         refunds = [refund] if refund is not None else await stripe.refunds(payment.id)
         adjustments = [
-            ("refund_failed" if item.status == "failed" else "refund", item)
+            (_REFUND_SOURCES[item.status], item)
             for item in refunds
-            if item.status in {"succeeded", "failed"}
+            if item.status in _REFUND_SOURCES
         ]
     if not adjustments:
         return

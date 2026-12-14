@@ -376,8 +376,8 @@ and a configured return origin. A payment with mismatched Stripe details gets 40
 
 The signed `/api/stripe/webhook` relay applies Stripe payment, expiry, refund and
 dispute events. An open Checkout can expire and a paid Checkout is credited once.
-Each succeeded refund or dispute withdrawal debits the balance once. A failed
-refund restores any posted debit once. A dispute inquiry moves no money and a
+Each succeeded refund or dispute withdrawal debits the balance once. A failed or
+canceled refund restores any posted debit once. A dispute inquiry moves no money and a
 dispute win is handled manually. The Stripe payment records stay private to the API.
 
 ## Members and invitations (step 3, STA-65)

@@ -25,7 +25,7 @@ from ge_api.services.stripe_billing import (
     apply_stripe_event,
     confirm_checkout,
 )
-from ge_api.services.stripe_client import StripeCheckout, StripeClient
+from ge_api.services.stripe_client import StripeCheckout, StripeClient, StripeRefund
 from ge_api.settings import ApiSettings
 from ge_core.models.market import LedgerEntryKind
 from ge_core.ports.identity import OrganizationKind, OrganizationRole
@@ -264,11 +264,20 @@ def test_signed_dispute_inquiry_does_not_open_a_wallet_transaction() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("event_type", ["refund.failed", "refund.updated"])
+@pytest.mark.parametrize(
+    ("event_type", "status"),
+    [
+        ("refund.failed", "failed"),
+        ("refund.updated", "failed"),
+        ("refund.updated", "canceled"),
+        ("charge.refunded", "canceled"),
+    ],
+)
 async def test_early_refund_failure_records_a_terminal_key_without_debit(
     event_type: str,
+    status: str,
 ) -> None:
-    """A failed refund is remembered even when its earlier debit never posted."""
+    """An unsuccessful refund is remembered even if its earlier debit never posted."""
     session = AsyncMock(spec=AsyncSession)
     local = _checkout()
     local.status = "completed"
@@ -277,23 +286,23 @@ async def test_early_refund_failure_records_a_terminal_key_without_debit(
     session.get.return_value = None
     session.execute.return_value = MagicMock()
     session.execute.return_value.one_or_none.return_value = (local, "cus_org")
+    stripe = AsyncMock(spec=StripeClient)
+    refund = {
+        "id": "re_early",
+        "amount": 150,
+        "status": status,
+        "currency": "usd",
+        "payment_intent": "pi_org",
+    }
+    payload = refund
+    if event_type == "charge.refunded":
+        payload = {"id": "ch_org", "payment_intent": "pi_org"}
+        stripe.refunds.return_value = [StripeRefund.model_validate(refund)]
     event = StripeEvent.model_validate(
-        {
-            "id": "evt_failed",
-            "type": event_type,
-            "data": {
-                "object": {
-                    "id": "re_early",
-                    "amount": 150,
-                    "status": "failed",
-                    "currency": "usd",
-                    "payment_intent": "pi_org",
-                }
-            },
-        }
+        {"id": "evt_terminal", "type": event_type, "data": {"object": payload}}
     )
 
-    await apply_stripe_event(session, AsyncMock(spec=StripeClient), event)
+    await apply_stripe_event(session, stripe, event)
 
     writes = [
         call.args[0].compile().params
