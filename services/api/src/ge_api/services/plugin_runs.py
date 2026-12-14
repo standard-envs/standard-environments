@@ -80,6 +80,7 @@ from ge_api.services.jobs import (
     own_key_request_cost,
     validate_models_for_selected_credential,
 )
+from ge_api.services.launch_gate import require_prepaid_launch_balance
 from ge_api.services.task_tree import TaskFileNotFound
 from ge_api.settings import ApiSettings
 from ge_cli_core.models.credential import GATEWAY_KINDS
@@ -114,6 +115,7 @@ from ge_core.ports.gateway_route import (
     GatewayRouteLifecycle,
 )
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import SpendRefused
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
@@ -244,6 +246,9 @@ _NO_GATEWAY = (
     "an API key reaches a plugin's CLI only through the gateway, and this "
     "deployment has none set up or user-funded routing is off"
 )
+
+#: The code of a launch the prepaid gate refused; it answers 402 (ADR-0046).
+BALANCE_EXHAUSTED = "balance_exhausted"
 
 _REFUSALS = {
     "off": "an admin has switched this plugin off",
@@ -1116,6 +1121,12 @@ async def launch_plugin_run(
     )
     if active is not None:
         return active
+    try:
+        organization_id = await require_prepaid_launch_balance(
+            session, user_id=principal.user_id
+        )
+    except SpendRefused as exc:
+        raise PluginRunRefused(str(exc), code=BALANCE_EXHAUSTED) from exc
     if spec.kind is AnalysisTarget.COMPARISON:
         assert isinstance(target, list)
         sources = []
@@ -1222,6 +1233,7 @@ async def launch_plugin_run(
         effort=_effort(picks[first].agent_options),
         credential_id=credentials[first].credential_id,
         submitted_by=principal.user_id,
+        organization_id=organization_id,
         status=AnalysisStatus.QUEUED,
         previous_analysis_id=previous_analysis_id,
         baseline_analysis_id=spec.baseline_analysis_id,

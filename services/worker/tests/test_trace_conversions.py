@@ -207,6 +207,41 @@ async def test_dispatch_claims_uploaded_groups_and_starts_workflows() -> None:
     assert call.kwargs["id"] == trace_conversion_workflow_id(GROUP_ID)
 
 
+@pytest.mark.parametrize("organization", [UUID(int=40), None])
+async def test_launch_meters_under_the_organization_the_upload_was_admitted_to(
+    organization: UUID | None,
+) -> None:
+    """The recorder files the conversion under the organization the launch gate stored
+    on the group; an older group's is left to `attempt_organization`."""
+    group = _group(status=TraceGroupStatus.CONVERTING.value)
+    group.organization_id = organization
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id="owner-1", name="Demo", created_at=NOW
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(side_effect=lambda: _session_factory(session)())
+    session.get.side_effect = [group, folder, group]
+    jobs = AsyncMock()
+    jobs.run.return_value = EXECUTION
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=jobs,
+        named=_FakeNamed(),
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    with patch("ge_worker.trace_conversions.cloud_run_recorder") as recorder:
+        await activities.launch(str(GROUP_ID))
+
+    assert recorder.call_args.kwargs["user_id"] == "owner-1"
+    assert recorder.call_args.kwargs["organization_id"] == (
+        str(organization) if organization else None
+    )
+
+
 async def test_launch_starts_cloud_run_execution_and_cancels_on_db_error() -> None:
     """Launch sends `GE_TRACE_CONVERT_ORDER`, saves execution, cancels on vanish."""
     group = _group(status=TraceGroupStatus.CONVERTING.value)

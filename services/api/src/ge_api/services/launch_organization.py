@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Organization, OrganizationMember
 from ge_core.ports.identity import OrganizationKind
 
-OrganizationCache = dict[tuple[str | None, UUID], UUID | None]
+OrganizationCache = dict[tuple[str, UUID | None], UUID | None]
 
 
 class LaunchSource(Protocol):
@@ -26,23 +26,30 @@ class LaunchSource(Protocol):
         ...
 
 
-async def _allowed_organization(
-    session: AsyncSession, user_id: str | None, organization_id: UUID
+async def _retry_payer(
+    session: AsyncSession, user_id: str, organization_id: UUID | None
 ) -> UUID | None:
-    """The organization, or None when the user may not launch under it now."""
+    """*organization_id* while *user_id* may launch under it now, else their launch
+    organization, in one read."""
+    launch = sa.func.launch_organization(user_id, type_=sa.Uuid)
+    if organization_id is None:
+        return await session.scalar(sa.select(launch))
     member = sa.exists().where(
         OrganizationMember.organization_id == Organization.organization_id,
         OrganizationMember.user_id == user_id,
     )
-    return await session.scalar(
-        sa.select(Organization.organization_id).where(
+    allowed = (
+        sa.select(Organization.organization_id)
+        .where(
             Organization.organization_id == organization_id,
             sa.or_(
-                Organization.organization_id == sa.func.launch_organization(user_id),
+                Organization.organization_id == launch,
                 sa.and_(Organization.kind != OrganizationKind.INTERNAL, member),
             ),
         )
+        .scalar_subquery()
     )
+    return await session.scalar(sa.select(sa.func.coalesce(allowed, launch)))
 
 
 async def retry_organization(
@@ -52,14 +59,15 @@ async def retry_organization(
     *,
     cache: OrganizationCache | None = None,
 ) -> UUID | None:
-    """Keep the source payer only while its submitter may still use it."""
-    organization_id = source.organization_id
-    if source.submitted_by != submitted_by or organization_id is None:
+    """Keep the source payer while its submitter may still use it, else their launch
+    organization, read here so the row stores it instead of the insert trigger."""
+    if submitted_by is None:
         return None
-    key = (submitted_by, organization_id)
+    kept = source.organization_id if source.submitted_by == submitted_by else None
+    key = (submitted_by, kept)
     if cache is not None and key in cache:
         return cache[key]
-    allowed = await _allowed_organization(session, submitted_by, organization_id)
+    organization_id = await _retry_payer(session, submitted_by, kept)
     if cache is not None:
-        cache[key] = allowed
-    return allowed
+        cache[key] = organization_id
+    return organization_id

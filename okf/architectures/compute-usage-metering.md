@@ -137,8 +137,9 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
   `user_id`, populated on insert by `trg_compute_usage_attempts_fill_organization`
   (`attempt_organization(NEW.subject_kind, NEW.subject_id, NEW.user_id)::text` when
   `NEW.organization_id IS NULL AND NEW.user_id IS NOT NULL`, copying the parent
-  `job_submissions` or `analyses` `organization_id` first and falling back to
-  `launch_organization(NEW.user_id)`);
+  `job_submissions`, `analyses`, `task_qa_sessions` or `trace_groups` `organization_id`
+  first and falling back to `launch_organization(NEW.user_id)`); since STA-950 the Task QA
+  and trace conversion recorders also pass the organization their row was admitted under;
   the migration backfilled historical attempts by disabling and re-enabling
   `trg_compute_usage_attempts_append_only` inside the same transaction.
 - `compute_usage_starts` (since 2026-12-13, STA-931, [ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), written once (`ON CONFLICT DO NOTHING`) when an open attempt enters its billable running state (`running_at`). Batch trial phases emit starts from `GcpBatchRunner._write_handle` (`_phase_starts` -> `LaunchMeter.started` -> `JobUsageMeter.started` / `record_start`); Cloud Run jobs and Batch plugin runs (`BatchPluginJobs`) call `record_cloud_run_start` from their `poll` activities (`plugin_runs.poll`, `task_qa.poll`, `trace_conversions.poll`) once `ExecutionState.RUNNING` carries `view.start_time`. To heal Cloud Run cold starts (initial `poll` before `start_time`), transient DB errors, and pre-migration running jobs without new timers or provider API calls, both `mark_cloud_run_looks` and `mark_batch_looks` in `reconcile_remote_lanes` pass still-running views to batched fail-open `record_missing_starts()` (joining `compute_usage_active WHERE running_at IS NULL`).
@@ -573,6 +574,10 @@ enrollment becomes an entry. Since STA-920 ([ADR-0043](../adrs/adr-0043-organiza
 each entry moves its organization's `organization_billing.balance_cents` at commit.
 [Stripe Checkout](organizations.md#stripe-checkout-sta-937) funds that same balance, and
 successful refunds and dispute withdrawals lower it. A failed or canceled refund restores its posted debit.
+Since STA-950 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)) the launch gate reads it,
+subtracts that organization's running work (`in_flight_charges` with `launched_from` set to
+`charges_from`), and refuses new work for an enrolled prepaid organization left at 0 cents or
+less ([organizations](organizations.md#prepaid-launch-gate-sta-950)).
 
 With [Stripe usage enrollment](../adrs/adr-0047-stripe-usage-meter-delivery.md),
 the close also writes a meter delivery in the ledger transaction. The launch
@@ -602,7 +607,7 @@ the charge of its finished attempts. An attempt with no organization is under `p
 | a month's runs, of either | `charges.runs` | `GET /charges/runs` |
 | live in-flight cents for active runs | — (server-only, ADR-0020) | `GET /charges/in-flight` |
 
-Since STA-931 ([ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), migration `f3a8c6d21e94` also maintains a server-only `compute_usage_active` table (never replicated to Zero) holding currently open attempts, updated by `AFTER INSERT` triggers on `compute_usage_attempts`, `compute_usage_starts` (filling `running_at` while open), and `compute_usage_closes` (deleting closed attempts). `running_charge_cents` (`ge_core/metering/charges.py`) evaluates each active attempt's fixed `charge_micros_per_second` against elapsed running time using `estimate_from_rate` (returning `0` while queued with `running_at IS NULL`, unpriced, or before `CHARGES_FROM`, and applying Compute Engine's 60-second minimum once running). `GET /charges/in-flight` (optional `organization_id` owner-checked via `_check_owner`, optional Pacific `BILL_DAY` `month`) returns integer cents only (`as_of`, `total_in_flight_cents`, `by_feature_cents`, `by_person_cents` for org owners, and `by_run`), and the three REST charge routes include `in_flight_cents: int = 0` whenever charge rows are present. On Settings → Charges, `useInFlightCharges` skips fetching when `running === 0` and refreshes only on mount, scope/month switch, Zero `running`/`runs`/`chargeCents` transitions, or the manual **Refresh** button (zero timers or polling), showing live `In flight` amounts in Monthly total, Kinds of work, People, and Running rows of Runs.
+Since STA-931 ([ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), migration `f3a8c6d21e94` also maintains a server-only `compute_usage_active` table (never replicated to Zero) holding currently open attempts, updated by `AFTER INSERT` triggers on `compute_usage_attempts`, `compute_usage_starts` (filling `running_at` while open), and `compute_usage_closes` (deleting closed attempts). `running_charge_cents` (`ge_core/metering/charges.py`) evaluates each active attempt's fixed `charge_micros_per_second` against elapsed running time using `estimate_from_rate` (returning `0` while queued with `running_at IS NULL`, unpriced, or before `CHARGES_FROM`, and applying Compute Engine's 60-second minimum once running). The prepaid launch gate calls `in_flight_charges` with `launched_from`, which reads only attempts with `started_at` at or after it. `GET /charges/in-flight` (optional `organization_id` owner-checked via `_check_owner`, optional Pacific `BILL_DAY` `month`) returns integer cents only (`as_of`, `total_in_flight_cents`, `by_feature_cents`, `by_person_cents` for org owners, and `by_run`), and the three REST charge routes include `in_flight_cents: int = 0` whenever charge rows are present. On Settings → Charges, `useInFlightCharges` skips fetching when `running === 0` and refreshes only on mount, scope/month switch, Zero `running`/`runs`/`chargeCents` transitions, or the manual **Refresh** button (zero timers or polling), showing live `In flight` amounts in Monthly total, Kinds of work, People, and Running rows of Runs.
 
 The organization reads are for its current owners. REST answers 404 to someone not in it, and 403
 to a plain member and for a personal or the internal organization. Zero sends those viewers no

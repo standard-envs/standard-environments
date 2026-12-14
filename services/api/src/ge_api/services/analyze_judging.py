@@ -374,19 +374,37 @@ async def visible_grades(
         return []
     # Join distinct roots instead of `= ANY(array(roots))`, which PG estimated at
     # 10 rows and nested-looped against every visible trial (STA-949).
-    roots = (
+    roots_query = (
         sa.select(TrialOutcome.root_trial_id)
         .where(TrialOutcome.trial_id == sa.any_(uuid_array(list(trial_ids))))
         .distinct()
-        .subquery("grade_roots")
     )
+    if principal.is_admin:
+        # Preserve the original subquery and skip unused candidates for admins.
+        roots: Any = roots_query.subquery("grade_roots")
+        candidates: Any = None
+    else:
+        # Anchor shared-job lineage to both grading and trial jobs over one roots CTE.
+        roots = roots_query.cte("grade_roots")
+        cand_grade = aliased(TrialGrade, name="candidate_grade")
+        cand_trial = aliased(Trial, name="candidate_grade_trial")
+        candidates = sa.union(
+            sa.select(cand_grade.grading_job_id.label("job_id"))
+            .select_from(cand_grade)
+            .join(roots, roots.c.root_trial_id == cand_grade.run_trial_id),
+            sa.select(cand_trial.job_id.label("job_id"))
+            .select_from(cand_grade)
+            .join(roots, roots.c.root_trial_id == cand_grade.run_trial_id)
+            .join(cand_trial, cand_trial.trial_id == cand_grade.grade_trial_id)
+            .where(cand_trial.job_id.is_not(None)),
+        )
     # Fence each visibility lookup by grade PK so PG probes only candidate grades,
     # staying immune to generic plans and avoiding full job/trial scans (STA-949).
     visible_trial = (
         sa.select(Trial.task_id, Trial.task_digest)
         .where(
             Trial.trial_id == TrialGrade.grade_trial_id,
-            trial_visible_to(principal),
+            trial_visible_to(principal, candidate_job_ids=candidates),
         )
         .correlate(TrialGrade)
         .offset(0)
@@ -401,7 +419,7 @@ async def visible_grades(
         )
         .where(
             JobSubmission.job_id == TrialGrade.grading_job_id,
-            job_visible_to(principal),
+            job_visible_to(principal, candidate_job_ids=candidates),
         )
         .correlate(TrialGrade)
         .offset(0)

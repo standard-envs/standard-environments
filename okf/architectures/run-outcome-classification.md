@@ -2657,7 +2657,7 @@ and ingestion honor both forms, and derived trials remain private after lineage 
 
 Cancelled Harbor analyses retain their terminal error and timestamp in analysis history. Markdown publication failures preserve the completed JSON result; opening the report retries publication.
 
-Harbor analysis admission uses the configured token/rate estimate and stores it on each new job before gateway execution. Default clicks reuse active jobs without another spend check; an explicit credential change conflicts with an active route. Readiness requires an available gateway and offers caller-owned provider API keys to repair a revoked BYOK credential on every lane.
+Harbor analysis admission uses the configured token/rate estimate and stores it on each new job before gateway execution. Since STA-950 a new job also reads the prepaid launch gate after the spend ceiling, and an enrolled prepaid organization with no credit left is refused with 402 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)). Default clicks reuse active jobs without another spend check; an explicit credential change conflicts with an active route. Readiness requires an available gateway and offers caller-owned provider API keys to repair a revoked BYOK credential on every lane.
 
 Analysis report downloads commit lazy Markdown retention and release the database
 session before streaming bytes. Wrapper retries reuse the saved CAS task reference

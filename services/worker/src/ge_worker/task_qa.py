@@ -185,7 +185,7 @@ class TaskQaActivities:
             secret_ref = credential.secret_ref
             provider, kind = credential.provider, credential.kind
             credential_id = credential.credential_id
-            owner, plugin = row.owner_id, row.plugin
+            owner, plugin, organization = row.owner_id, row.plugin, row.organization_id
             route = await db.get(
                 PluginRunGatewayRoute,
                 (row.session_id, DEFAULT_ROLE),
@@ -266,6 +266,7 @@ class TaskQaActivities:
                 deps.sessions,
                 attempt_key=task_qa_attempt_key(session_id, generation),
                 user_id=owner,
+                organization_id=str(organization) if organization else None,
                 feature=conversation_feature(plugin),
                 subject_kind="task_qa_session",
                 subject_id=session_id,

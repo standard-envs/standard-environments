@@ -66,6 +66,7 @@ from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owne
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.dataset_reads import publication_exists
 from ge_api.services.plugin_runs import (
+    BALANCE_EXHAUSTED,
     PluginRunRefused,
     cancel_plugin_run,
     launch_options,
@@ -474,6 +475,7 @@ _REFUSAL_STATUS = {
     "forbidden": status.HTTP_403_FORBIDDEN,
     "off": status.HTTP_403_FORBIDDEN,
     "admins_only": status.HTTP_403_FORBIDDEN,
+    BALANCE_EXHAUSTED: status.HTTP_402_PAYMENT_REQUIRED,
 }
 
 

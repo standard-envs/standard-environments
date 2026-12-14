@@ -508,12 +508,16 @@ def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
     return job_id.in_(sa.select(jobs.c.job_id))
 
 
+#: Keyed sequence or single-statement SQL subquery anchoring `_shared_job_ids`.
+CandidateJobIds = Sequence[Any] | sa.Select[Any] | sa.CompoundSelect[Any]
+
+
 def _shared_job_ids(
     principal: QueryViewer | None,
     *,
     benchmark_id: Any | None = None,
     families: Sequence[tuple[str, str]] | None = None,
-    candidate_job_ids: Sequence[Any] | None = None,
+    candidate_job_ids: CandidateJobIds | None = None,
 ) -> sa.CompoundSelect[Any]:
     """The jobs sharing reaches, directly or through a lineage descent; *families*
     limits the walk to those task families and their returned forks."""
@@ -626,7 +630,7 @@ def shared_job(
     *,
     benchmark_id: Any | None = None,
     families: Sequence[tuple[str, str]] | None = None,
-    candidate_job_ids: Sequence[Any] | None = None,
+    candidate_job_ids: CandidateJobIds | None = None,
 ) -> sa.ColumnElement[bool]:
     """Share pinned retries; a benchmark grant supplies read context. *families* narrows
     the walk to those families and forks; *candidate_job_ids* anchors a keyed check."""
@@ -637,6 +641,23 @@ def shared_job(
         candidate_job_ids=candidate_job_ids,
     ).cte()
     return job_id.in_(sa.select(ids.c.job_id))
+
+
+def shared_job_exists(
+    principal: QueryViewer | None,
+    job_id: Any,
+    candidate_job_ids: CandidateJobIds,
+    *,
+    benchmark_id: Any | None = None,
+) -> sa.Exists:
+    """Positive EXISTS membership over `_shared_job_ids` anchored to
+    *candidate_job_ids*, only for enclosing EXISTS / IS NOT TRUE callers."""
+    ids = _shared_job_ids(
+        principal,
+        benchmark_id=benchmark_id,
+        candidate_job_ids=candidate_job_ids,
+    ).cte()
+    return sa.select(1).where(ids.c.job_id == job_id).correlate_except(ids).exists()
 
 
 async def may_read_shared_group(

@@ -1333,7 +1333,11 @@ The board build adds three sections to the document, and the status read adds on
   with correlated `OFFSET 0` `LATERAL` lookups for `Trial` (`visible_trial`, applying
   `trial_visible_to`) and `JobSubmission` (`visible_job`, applying `job_visible_to`), so
   the roots, the grades and the viewer's access come from one snapshot; the trial ids
-  themselves come from the board's own earlier read. `regrades` counts every row;
+  themselves come from the board's own earlier read. Since STA-895, non-admin calls share
+  one `grade_roots` CTE between `trial_grades` and a same-statement `UNION` of candidate
+  `grading_job_id` and non-null `Trial.job_id` values passed to `trial_visible_to` and
+  `job_visible_to` via `candidate_job_ids` (keeping `IN` and both STA-949 laterals), while
+  admin calls keep the `grade_roots` subquery without building unused candidates. `regrades` counts every row;
   `board_judging` uses only the rows with a
   reward, so a null reward names no judge and adds no lookup, source, contract or count. It
   names each grade's judge by its grading job's `REWARDKIT_JUDGE`,
@@ -2475,7 +2479,11 @@ On 2026-12-13 a contributor's check of RandomBench's board (5,761 trials, 5,287 
 outside those) took 4,968-5,322 ms, and Writing Output Bench's (24 trials) 5,729-9,460 ms, on
 the shared database, because Postgres rescanned `shared_job`'s set for each trial instead of
 hashing it. With the set read through `job_submissions` (STA-946) they took 630-850 ms and
-528-675 ms, with every viewer's decisions unchanged.
+528-675 ms, with every viewer's decisions unchanged. Since STA-895, `_any_inaccessible`
+anchors its second-pass `shared_job` walk to the non-null `job_id`s of the remaining
+unplain trial ids via an aliased `Trial` subquery and `trial_visible_to_candidates`
+(`shared_job_exists` inside the enclosing `~EXISTS`), preserving the two-statement
+`trial_plainly_visible_to` split and identical authorization decisions.
 
 Measured on 2026-10-28 on the production copy over loopback, with Postgres 18.6
 (`wal_level=logical`), the real API and `zero-cache` 1.10 and a Node client: APEX's 1,926

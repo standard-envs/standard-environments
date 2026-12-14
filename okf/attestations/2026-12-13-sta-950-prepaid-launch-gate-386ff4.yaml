@@ -1,0 +1,175 @@
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:23.907089Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md changed. Searched each for open, start, queue, 402, credit, balance, spend and organization; the hits are eval data, catalog search builds and task-publishing org names, none about starting a conversation or paying for it. The rest of each note was not read."
+  details: "benchmark-builder.md gained one sentence that opening, creating or messaging a chat that would start its runtime reads the prepaid launch gate (402). These notes describe the skill's evals and catalog search, which the gate does not touch."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:23.907089Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md changed. Searched each for open, start, queue, 402, credit, balance, spend and organization; the hits are eval data, catalog search builds and task-publishing org names, none about starting a conversation or paying for it. The rest of each note was not read."
+  details: "benchmark-builder.md gained one sentence that opening, creating or messaging a chat that would start its runtime reads the prepaid launch gate (402). These notes describe the skill's evals and catalog search, which the gate does not touch."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:23.907089Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md changed. Searched each for open, start, queue, 402, credit, balance, spend and organization; the hits are eval data, catalog search builds and task-publishing org names, none about starting a conversation or paying for it. The rest of each note was not read."
+  details: "benchmark-builder.md gained one sentence that opening, creating or messaging a chat that would start its runtime reads the prepaid launch gate (402). These notes describe the skill's evals and catalog search, which the gate does not touch."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:40.105195Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (attempt_organization kinds, the balance row, the new Prepaid launch gate section, ADR-0046, ADR-0043 decision 1, the metering note's attribution and ledger sentences) against services/launch_gate.py, migration 200c049c7344, every require_prepaid_launch_balance call site (jobs, run_groups, run_group_retries, additional_gradings, gate, harbor_checks, trial_analysis, plugin_runs, task_qa, trace_upload_finalize), routers analyses/task_qa/uploads and worker task_qa.py and trace_conversions.py; test_launch_gate, test_launch_gate_attribution_migration and the wiring tests cover each. Scope is the edited passages."
+  details: "The prepaid launch gate refuses new work for an enrolled prepaid organization at 0 cents or less at 15 entry points; task_qa_sessions and trace_groups store the organization the gate read, and attempt_organization reads it."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:40.105195Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (attempt_organization kinds, the balance row, the new Prepaid launch gate section, ADR-0046, ADR-0043 decision 1, the metering note's attribution and ledger sentences) against services/launch_gate.py, migration 200c049c7344, every require_prepaid_launch_balance call site (jobs, run_groups, run_group_retries, additional_gradings, gate, harbor_checks, trial_analysis, plugin_runs, task_qa, trace_upload_finalize), routers analyses/task_qa/uploads and worker task_qa.py and trace_conversions.py; test_launch_gate, test_launch_gate_attribution_migration and the wiring tests cover each. Scope is the edited passages."
+  details: "The prepaid launch gate refuses new work for an enrolled prepaid organization at 0 cents or less at 15 entry points; task_qa_sessions and trace_groups store the organization the gate read, and attempt_organization reads it."
+- note: "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:40.105195Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (attempt_organization kinds, the balance row, the new Prepaid launch gate section, ADR-0046, ADR-0043 decision 1, the metering note's attribution and ledger sentences) against services/launch_gate.py, migration 200c049c7344, every require_prepaid_launch_balance call site (jobs, run_groups, run_group_retries, additional_gradings, gate, harbor_checks, trial_analysis, plugin_runs, task_qa, trace_upload_finalize), routers analyses/task_qa/uploads and worker task_qa.py and trace_conversions.py; test_launch_gate, test_launch_gate_attribution_migration and the wiring tests cover each. Scope is the edited passages."
+  details: "The prepaid launch gate refuses new work for an enrolled prepaid organization at 0 cents or less at 15 entry points; task_qa_sessions and trace_groups store the organization the gate read, and attempt_organization reads it."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:40.105195Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (attempt_organization kinds, the balance row, the new Prepaid launch gate section, ADR-0046, ADR-0043 decision 1, the metering note's attribution and ledger sentences) against services/launch_gate.py, migration 200c049c7344, every require_prepaid_launch_balance call site (jobs, run_groups, run_group_retries, additional_gradings, gate, harbor_checks, trial_analysis, plugin_runs, task_qa, trace_upload_finalize), routers analyses/task_qa/uploads and worker task_qa.py and trace_conversions.py; test_launch_gate, test_launch_gate_attribution_migration and the wiring tests cover each. Scope is the edited passages."
+  details: "The prepaid launch gate refuses new work for an enrolled prepaid organization at 0 cents or less at 15 entry points; task_qa_sessions and trace_groups store the organization the gate read, and attempt_organization reads it."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:42.335354Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against services/task_qa.py (admit_execution, create_session, open_session, submit_message's idle/failed condition), routers/task_qa_sessions.py and worker task_qa.py's recorder call; test_open_session and test_task_qa_activities cover each. Scope is the edited passages."
+  details: "Creating a session, opening an idle or failed one and a message to an idle or failed one read the prepaid launch gate (402), and the session stores the organization the gate read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:42.335354Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against services/task_qa.py (admit_execution, create_session, open_session, submit_message's idle/failed condition), routers/task_qa_sessions.py and worker task_qa.py's recorder call; test_open_session and test_task_qa_activities cover each. Scope is the edited passages."
+  details: "Creating a session, opening an idle or failed one and a message to an idle or failed one read the prepaid launch gate (402), and the session stores the organization the gate read."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:44.596596Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph against trace_upload_finalize.finalize_trace_group (gate after the folder check, before the staged reads; TraceGroup.organization_id), upload_sessions.finalize's repeat path, routers/uploads._session_errors and worker trace_conversions.py; test_trace_upload_finalize and test_trace_conversions cover each. Scope is the edited paragraph."
+  details: "A new trace group's finalize reads the prepaid launch gate (402) and stores the organization it read; a repeat finalize and a conversion are not gated."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:46.843504Z"
+  kind: reread
+  status: pass
+  method: "Read the rerun bullet and the automatic-retry sentence against run_group_retries.retry_run_group_failures (gate per distinct submitter and organization after enforce_ceiling, in the savepoint) and _create_run_group_attempt_replacement (payer_for gate, RunGroupRefused); test_retry_organization covers both. Scope is the edited passages."
+  details: "An operator rerun reads the prepaid launch gate per submitter and organization; an automatic retry the customer pays for is refused as replacement_refused when its organization's balance is spent."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:49.083922Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against trial_analysis.enqueue_trial_analysis (active-job return before enforce_ceiling and the gate) and routers/trials' 402 mapping; test_trial_analysis_spend covers it. Scope is the edited sentence."
+  details: "A new trial-analysis job reads the prepaid launch gate after the spend ceiling; a reused active job does not."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:51.306019Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against plugin_runs.launch_plugin_run (gate after _active_launch, BALANCE_EXHAUSTED), routers/analyses._REFUSAL_STATUS, routers/task_qa.launch_refinement, harbor_checks.enqueue_harbor_checks and routers/harbor_checks' 402; test_plugin_run_async_decisions, test_launch_gate and test_harbor_checks_api cover each. Scope is the edited sentences."
+  details: "Plugin launches refuse a spent prepaid organization as balance_exhausted (402 on Analyze and refinements); a Harbor checks press reads the gate for the pick's owner (402)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-13T23:30:51.306019Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against plugin_runs.launch_plugin_run (gate after _active_launch, BALANCE_EXHAUSTED), routers/analyses._REFUSAL_STATUS, routers/task_qa.launch_refinement, harbor_checks.enqueue_harbor_checks and routers/harbor_checks' 402; test_plugin_run_async_decisions, test_launch_gate and test_harbor_checks_api cover each. Scope is the edited sentences."
+  details: "Plugin launches refuse a spent prepaid organization as balance_exhausted (402 on Analyze and refinements); a Harbor checks press reads the gate for the pick's owner (402)."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T01:16:57.319805Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for running work (organizations.md Prepaid launch gate section, the metering note's STA-950 ledger sentence and its in-flight paragraph, ADR-0046 Status, Context, decision 1, Options not taken and Consequences, ADR-0043 decision 1) against services/launch_gate.py (enrolled_prepaid, prepaid_refusal, require_prepaid_launch_balance), services/compute_charges.py in_flight_charges and compute_in_flight, ge_core metering running_charge_cents, and worker metering.py's ledger rule (no charge when started_at < charges_from); test_launch_gate and test_compute_charges cover it. Scope is the edited passages."
+  details: "The gate now subtracts an enrolled prepaid organization's running work (in_flight_charges with launched_from=charges_from) from its balance before refusing at 0 cents or less; other organizations make no second read. ADR-0046 records the declined hold of estimated cost at admission."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T01:16:57.319805Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for running work (organizations.md Prepaid launch gate section, the metering note's STA-950 ledger sentence and its in-flight paragraph, ADR-0046 Status, Context, decision 1, Options not taken and Consequences, ADR-0043 decision 1) against services/launch_gate.py (enrolled_prepaid, prepaid_refusal, require_prepaid_launch_balance), services/compute_charges.py in_flight_charges and compute_in_flight, ge_core metering running_charge_cents, and worker metering.py's ledger rule (no charge when started_at < charges_from); test_launch_gate and test_compute_charges cover it. Scope is the edited passages."
+  details: "The gate now subtracts an enrolled prepaid organization's running work (in_flight_charges with launched_from=charges_from) from its balance before refusing at 0 cents or less; other organizations make no second read. ADR-0046 records the declined hold of estimated cost at admission."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T01:16:57.319805Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for running work (organizations.md Prepaid launch gate section, the metering note's STA-950 ledger sentence and its in-flight paragraph, ADR-0046 Status, Context, decision 1, Options not taken and Consequences, ADR-0043 decision 1) against services/launch_gate.py (enrolled_prepaid, prepaid_refusal, require_prepaid_launch_balance), services/compute_charges.py in_flight_charges and compute_in_flight, ge_core metering running_charge_cents, and worker metering.py's ledger rule (no charge when started_at < charges_from); test_launch_gate and test_compute_charges cover it. Scope is the edited passages."
+  details: "The gate now subtracts an enrolled prepaid organization's running work (in_flight_charges with launched_from=charges_from) from its balance before refusing at 0 cents or less; other organizations make no second read. ADR-0046 records the declined hold of estimated cost at admission."
+- note: "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T01:16:57.319805Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for running work (organizations.md Prepaid launch gate section, the metering note's STA-950 ledger sentence and its in-flight paragraph, ADR-0046 Status, Context, decision 1, Options not taken and Consequences, ADR-0043 decision 1) against services/launch_gate.py (enrolled_prepaid, prepaid_refusal, require_prepaid_launch_balance), services/compute_charges.py in_flight_charges and compute_in_flight, ge_core metering running_charge_cents, and worker metering.py's ledger rule (no charge when started_at < charges_from); test_launch_gate and test_compute_charges cover it. Scope is the edited passages."
+  details: "The gate now subtracts an enrolled prepaid organization's running work (in_flight_charges with launched_from=charges_from) from its balance before refusing at 0 cents or less; other organizations make no second read. ADR-0046 records the declined hold of estimated cost at admission."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T01:56:25.553562Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the binding rule (organizations.md Prepaid launch gate opening paragraph; ADR-0046 decisions 1 and 2) against require_prepaid_launch_balance (returns the read or the named organization) and every call site: run_groups.submit_group and submit_comparison, jobs.retry_agent_job, retry_grading_job (checked_organizations) and submit_task_job, additional_gradings.add_judge_to_run_group, run_group_retries automatic and operator retries, gate.enqueue_gate_run_idempotent, harbor_checks, trial_analysis, plugin_runs.launch_plugin_run, task_qa and trace_upload_finalize; the binding tests in test_launch_organization, test_retry_organization, test_additional_gradings, test_gate_service_unit, test_harbor_checks_api, test_trial_analysis_spend and test_plugin_run_async_decisions cover each. Scope is the edited passages."
+  details: "Every gate caller now stores the organization the gate returned (or passes it to a fan-out's children), so a member switching organizations mid-request is billed to the organization that was checked; an added judge passes checked_organizations, and the gate returns a named organization it cannot find."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T01:56:25.553562Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the binding rule (organizations.md Prepaid launch gate opening paragraph; ADR-0046 decisions 1 and 2) against require_prepaid_launch_balance (returns the read or the named organization) and every call site: run_groups.submit_group and submit_comparison, jobs.retry_agent_job, retry_grading_job (checked_organizations) and submit_task_job, additional_gradings.add_judge_to_run_group, run_group_retries automatic and operator retries, gate.enqueue_gate_run_idempotent, harbor_checks, trial_analysis, plugin_runs.launch_plugin_run, task_qa and trace_upload_finalize; the binding tests in test_launch_organization, test_retry_organization, test_additional_gradings, test_gate_service_unit, test_harbor_checks_api, test_trial_analysis_spend and test_plugin_run_async_decisions cover each. Scope is the edited passages."
+  details: "Every gate caller now stores the organization the gate returned (or passes it to a fan-out's children), so a member switching organizations mid-request is billed to the organization that was checked; an added judge passes checked_organizations, and the gate returns a named organization it cannot find."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T02:16:57.473236Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the retry payer (organizations.md Not gated paragraph, run-submission.md automatic-retry prepaid sentence, ADR-0046 decision 3) against run_group_retries._create_run_group_attempt_replacement: payer is read from the failed execution next to its classification, before _agent_run_source swaps source for a local regrade, and gates only when it is Payer.USER; test_retry_organization's test_a_regrade_retry_is_paid_as_its_failed_grading_says covers both directions. Scope is the edited passages."
+  details: "An automatic retry's payer is the failed attempt's, read before a local regrade's retry switches to the agent run it clones (Codex review on PR #3968)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T02:16:57.473236Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the retry payer (organizations.md Not gated paragraph, run-submission.md automatic-retry prepaid sentence, ADR-0046 decision 3) against run_group_retries._create_run_group_attempt_replacement: payer is read from the failed execution next to its classification, before _agent_run_source swaps source for a local regrade, and gates only when it is Payer.USER; test_retry_organization's test_a_regrade_retry_is_paid_as_its_failed_grading_says covers both directions. Scope is the edited passages."
+  details: "An automatic retry's payer is the failed attempt's, read before a local regrade's retry switches to the agent run it clones (Codex review on PR #3968)."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T02:16:57.473236Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the retry payer (organizations.md Not gated paragraph, run-submission.md automatic-retry prepaid sentence, ADR-0046 decision 3) against run_group_retries._create_run_group_attempt_replacement: payer is read from the failed execution next to its classification, before _agent_run_source swaps source for a local regrade, and gates only when it is Payer.USER; test_retry_organization's test_a_regrade_retry_is_paid_as_its_failed_grading_says covers both directions. Scope is the edited passages."
+  details: "An automatic retry's payer is the failed attempt's, read before a local regrade's retry switches to the agent run it clones (Codex review on PR #3968)."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T02:28:00.574092Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the follow-on organization rule (organizations.md Retries and reruns plus the new Accepted follow-on work bullet and the gate section's binding paragraph; ADR-0046 decision 3) against launch_organization.retry_organization/_retry_payer (coalesce with launch_organization in one statement), gate.enqueue_gate_run_idempotent (chained rung reads its nop job's organization_id), draft_quality.enqueue_draft_quality_check (oracle_job.organization_id) and run_group_retries._create_run_group_attempt_replacement (platform-paid automatic retry keeps the failed attempt's organization); test_retry_organization and test_gate_service_unit cover each. Scope is the edited passages."
+  details: "Accepted follow-on work (chained gate rungs, the quality check, platform-paid automatic retries) keeps the organization it was admitted under, and retry_organization resolves its fallback launch organization explicitly, so no gated or follow-on row is left for the insert trigger (Codex Security review on PR #3968, redesign ruling)."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T02:28:00.574092Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the follow-on organization rule (organizations.md Retries and reruns plus the new Accepted follow-on work bullet and the gate section's binding paragraph; ADR-0046 decision 3) against launch_organization.retry_organization/_retry_payer (coalesce with launch_organization in one statement), gate.enqueue_gate_run_idempotent (chained rung reads its nop job's organization_id), draft_quality.enqueue_draft_quality_check (oracle_job.organization_id) and run_group_retries._create_run_group_attempt_replacement (platform-paid automatic retry keeps the failed attempt's organization); test_retry_organization and test_gate_service_unit cover each. Scope is the edited passages."
+  details: "Accepted follow-on work (chained gate rungs, the quality check, platform-paid automatic retries) keeps the organization it was admitted under, and retry_organization resolves its fallback launch organization explicitly, so no gated or follow-on row is left for the insert trigger (Codex Security review on PR #3968, redesign ruling)."

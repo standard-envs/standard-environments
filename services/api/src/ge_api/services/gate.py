@@ -98,6 +98,7 @@ from ge_api.services.credentials import (
     select_credentials_for_job,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_api.services.launch_gate import require_prepaid_launch_balance
 from ge_api.services.quality import QUALITY_AGENT
 from ge_cli_core.harbor.errors import classify_exception
 from ge_cli_core.harbor.reward_errors import reward_error_category
@@ -549,6 +550,14 @@ async def enqueue_gate_run_idempotent(
         )
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+    if predecessor_job_id is None:
+        organization_id = await require_prepaid_launch_balance(
+            session, user_id=submitted_by
+        )
+    else:
+        # A chained rung is accepted work: not gated, and filed under its nop's payer.
+        predecessor = await session.get_one(JobSubmission, predecessor_job_id)
+        organization_id = predecessor.organization_id
 
     job = JobSubmission(
         credentials=[
@@ -558,6 +567,7 @@ async def enqueue_gate_run_idempotent(
         env=env_rows,
         kind=GATE_KIND,
         submitted_by=submitted_by,
+        organization_id=organization_id,
         status=RunStatus.PENDING,
         environment=environment,
         harbor_job_config=gate_job_config(task_reference(task.archive_digest), rung),

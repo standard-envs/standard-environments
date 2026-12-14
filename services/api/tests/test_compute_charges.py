@@ -446,6 +446,24 @@ def test_compute_in_flight_handles_edges_and_grouping() -> None:
     assert viewer_only.by_person_cents == {}
 
 
+@pytest.mark.parametrize("launched_from", [None, LAUNCHED])
+async def test_in_flight_can_skip_work_launched_before_a_time(
+    launched_from: datetime | None,
+) -> None:
+    """The prepaid gate reads only attempts launched from enrollment on; others read
+    every open attempt."""
+    session = AsyncMock()
+    session.scalars.return_value = []
+    await charges.in_flight_charges(
+        session, organization_id=UUID(LAB), launched_from=launched_from
+    )
+    [statement] = session.scalars.await_args.args
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert ("compute_usage_active.started_at >= " in sql) is (launched_from is not None)
+    if launched_from is not None:
+        assert launched_from in statement.compile().params.values()
+
+
 async def test_in_flight_endpoint_exposes_only_integer_cents() -> None:
     """`GET /charges/in-flight` leaks zero cost, rate, markup, timestamp, or shape."""
     session = _organization(OrganizationKind.SHARED, OrganizationRole.OWNER)

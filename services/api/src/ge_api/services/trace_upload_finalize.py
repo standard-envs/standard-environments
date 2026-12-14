@@ -23,6 +23,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services import traces as trace_service
 from ge_api.services.bundle_stream import MemberScan, UploadRefused
+from ge_api.services.launch_gate import require_prepaid_launch_balance
 from ge_api.services.live_changes import notify_trace_folder
 from ge_cli_core.trace_layout import (
     MAX_CODEX_META_LINE_BYTES,
@@ -206,6 +207,10 @@ async def finalize_trace_group(
             raise trace_service.TraceNotFound("Trace folder not found")
     elif peek.folder_name is None:
         raise trace_service.TraceNotFound("Trace folder not found")
+    # The folder is the caller's, and its owner pays for the conversion (STA-741).
+    organization_id = await require_prepaid_launch_balance(
+        session, user_id=principal.user_id
+    )
     files = list(
         await session.scalars(
             sa.select(UploadSessionFile)
@@ -318,6 +323,7 @@ async def finalize_trace_group(
         uploaded_at=now,
         byte_count=sum(file.size for file in files),
         lane_count=layout.lane_count,
+        organization_id=organization_id,
     )
     session.add(group)
     await session.flush()

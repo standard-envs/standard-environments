@@ -472,7 +472,8 @@ class OrganizationBilling(Base):
         nullable=False,
         server_default=BillingPlan.PREPAID.value,
     )
-    #: Credits less debits on `organization:<id>`; below zero until the launch gate.
+    #: Credits less debits on `organization:<id>`; accepted work can take it below zero,
+    #: and the launch gate starts no new work there (ADR-0046).
     balance_cents: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, server_default="0"
     )

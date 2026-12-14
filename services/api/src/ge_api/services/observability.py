@@ -12,7 +12,9 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     CompletedRound,
     Job,
@@ -67,6 +69,7 @@ from ge_api.services.trial_projection import leaderboard_counted_trial_ids, tria
 from ge_api.services.visibility import (
     trial_plainly_visible_to,
     trial_visible_to,
+    trial_visible_to_candidates,
     visible_to,
 )
 from ge_core.metering.payer import failure_class
@@ -250,7 +253,17 @@ async def _any_inaccessible(
     )
     if not unplain:
         return False
-    rest = _trial_set_members(frozenset(unplain))
+    pending = frozenset(unplain)
+    rest = _trial_set_members(pending)
+    cand_trial = aliased(Trial, name="candidate_trial")
+    candidates = (
+        sa.select(cand_trial.job_id)
+        .where(
+            cand_trial.trial_id == sa.any_(uuid_array(sorted(pending))),
+            cand_trial.job_id.is_not(None),
+        )
+        .distinct()
+    )
     return bool(
         await session.scalar(
             sa.select(
@@ -258,7 +271,7 @@ async def _any_inaccessible(
                 .where(
                     ~sa.exists().where(
                         Trial.trial_id == rest.c.trial_id,
-                        trial_visible_to(principal),
+                        trial_visible_to_candidates(principal, candidates),
                     )
                 )
                 .select_from(rest)
