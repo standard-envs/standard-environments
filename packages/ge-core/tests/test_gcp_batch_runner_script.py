@@ -3315,3 +3315,98 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     )
     assert usage_arm.registry_pull_bytes_by_region == {"us-west1": 250_000_000}
     assert usage_arm.registry_pull_bytes == 250_000_000
+
+    # 19. Frozen image aliases (`manifest.images`: upstream -> mirror) rewrite
+    # direct AR targets before pre-pull selection so upstream is never pulled
+    # (default platform is already staged via mirror; alternate platform pulls
+    # the mirror, not upstream), AND deeply nested Compose `${UNSET:-...}` (15
+    # levels > old 8-pass cap) resolves without truncation while env values
+    # containing `${...}` are never re-interpolated.
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.gcp_batch.runner import _resolve_compose_image_interpolation
+
+    assert (
+        _resolve_compose_image_interpolation(
+            "${FOO:-fallback}", {"FOO": "${BAR}", "BAR": "injected"}
+        )
+        == "${BAR}"
+    )
+    upstream_west = "us-west1-docker.pkg.dev/pub/repo/upstream@sha256:" + "d" * 64
+    mirror_east = "us-east1-docker.pkg.dev/p/ge/mirror@sha256:" + "e" * 64
+    nested_plat = "linux/arm64"
+    for depth_idx in range(15):
+        nested_plat = f"${{UNSET_DEPTH_{depth_idx}:-{nested_plat}}}"
+    alias_task = tmp_path / "frozen-alias-and-deep-interp"
+    (alias_task / "environment").mkdir(parents=True)
+    (alias_task / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{upstream_west}"\n'
+    )
+    (alias_task / "environment" / "docker-compose.yaml").write_text(
+        "services:\n"
+        "  worker:\n"
+        f"    image: {upstream_west}\n"
+        f"    platform: {nested_plat}\n"
+        "    pull_policy: always\n"
+    )
+    stored_alias = await task_cas.put_dir_layered(alias_task)
+    manifest_alias = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_alias.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_alias.digest}"}],
+            },
+            "images": {upstream_west: mirror_east},
+        }
+    )
+    await named.write(
+        manifest_object(manifest_alias.job_id, BatchPhase.AGENT),
+        manifest_alias.model_dump_json().encode(),
+    )
+    work_alias = tmp_path / "work_alias_deep"
+    job_dir_alias = work_alias / "runner" / str(manifest_alias.job_id)
+    res_alias = job_dir_alias / "jobs" / str(manifest_alias.job_id) / "result.json"
+    net_alias = tmp_path / "net_alias"
+    net_alias.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    harbor_alias = tmp_path / "harbor_alias"
+    harbor_alias.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_alias}/jobs/{manifest_alias.job_id}"\n'
+        f'printf \'{{"id":"{manifest_alias.job_id}"}}\' > "{res_alias}"\n'
+        "exit 0\n"
+    )
+    harbor_alias.chmod(0o755)
+    prepulled_alias: list[tuple[str, str | None]] = []
+
+    def prepull_alias(
+        ref: str, _dev: Path, *, platform: str | None = None
+    ) -> tuple[bool, int]:
+        prepulled_alias.append((ref, platform))
+        return True, 180_000_000
+
+    monkeypatch.setattr(LocalHarborRunner, "_stage_frozen_images", lambda _s, _sp: None)
+    await run_phase(
+        job_id=manifest_alias.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_alias,
+        secret=None,
+        harbor_bin=str(harbor_alias),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_alias,
+        prepull_ar_image=prepull_alias,
+    )
+    # Default-platform upstream_west is skipped (mirror_east already staged);
+    # 15-deep nested platform resolves to linux/arm64 and pre-pulls mirror_east
+    # (NEVER upstream_west).
+    assert prepulled_alias == [(mirror_east, "linux/arm64")]
+    usage_alias = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest_alias.job_id, BatchPhase.AGENT))
+    )
+    assert usage_alias.registry_pull_bytes_by_region == {"us-east1": 180_000_000}
+    assert usage_alias.registry_pull_bytes == 180_000_000

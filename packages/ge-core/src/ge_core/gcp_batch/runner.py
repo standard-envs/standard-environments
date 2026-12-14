@@ -311,78 +311,90 @@ def _active_direct_ar_roles(
     return (not separate or not has_own_verifier_env), True
 
 
-_COMPOSE_SIMPLE_VAR_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
+_COMPOSE_BRACE_OP_RE = re.compile(
+    r"^([A-Za-z_][A-Za-z0-9_]*)(:-|:\+|:\?|-|\+|\?)(.*)$", re.S
+)
+_COMPOSE_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _resolve_compose_image_interpolation(
     value: str, env: Mapping[str, str] | None = None
 ) -> str:
-    """Resolve Docker Compose `${VAR:-default}` / `$VAR` interpolation in *value*."""
+    """Resolve Docker Compose `${VAR:-default}` / `$VAR` interpolation in *value*
+    to arbitrary nesting depth (single-pass Compose AST semantics)."""
     if "$" not in value:
         return value
     lookup = env or {}
     sentinel = "\x00DOLLAR\x00"
-    text = value.replace("$$", sentinel)
-
-    def _expand_once(raw: str) -> str:
-        out: list[str] = []
-        i = 0
+    while sentinel in value:
+        sentinel += "\x00"
+    out: list[str] = []
+    stack: list[tuple[str, int]] = [(value.replace("$$", sentinel), 0)]
+    while stack:
+        raw, i = stack.pop()
         n = len(raw)
         while i < n:
-            if raw[i] == "$" and i + 1 < n and raw[i + 1] == "{":
-                depth = 1
-                j = i + 2
-                while j < n and depth > 0:
-                    if raw[j] == "$" and j + 1 < n and raw[j + 1] == "{":
-                        depth += 1
-                        j += 2
-                        continue
-                    if raw[j] == "}":
-                        depth -= 1
-                        if depth == 0:
+            if raw[i] == "$" and i + 1 < n:
+                if raw[i + 1] == "{":
+                    depth = 1
+                    j = i + 2
+                    while j < n and depth > 0:
+                        if raw[j] == "$" and j + 1 < n and raw[j + 1] == "{":
+                            depth += 1
+                            j += 2
+                            continue
+                        if raw[j] == "}":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        j += 1
+                    if depth == 0:
+                        result, should_expand = _eval_compose_brace(
+                            raw[i + 2 : j], lookup
+                        )
+                        if should_expand:
+                            if j + 1 < n:
+                                stack.append((raw, j + 1))
+                            stack.append((result, 0))
                             break
-                    j += 1
-                if depth == 0:
-                    expr = raw[i + 2 : j]
-                    out.append(_eval_compose_brace(expr, lookup))
-                    i = j + 1
+                        out.append(result)
+                        i = j + 1
+                        continue
+                elif raw[i + 1].isalpha() or raw[i + 1] == "_":
+                    j = i + 2
+                    while j < n and (raw[j].isalnum() or raw[j] == "_"):
+                        j += 1
+                    out.append(lookup.get(raw[i + 1 : j], ""))
+                    i = j
                     continue
             out.append(raw[i])
             i += 1
-        expanded = "".join(out)
-        return _COMPOSE_SIMPLE_VAR_RE.sub(
-            lambda m: lookup.get(m.group(1), ""), expanded
-        )
-
-    for _ in range(8):
-        next_text = _expand_once(text)
-        if next_text == text:
-            break
-        text = next_text
-    return text.replace(sentinel, "$")
+    return "".join(out).replace(sentinel, "$")
 
 
-def _eval_compose_brace(expr: str, env: Mapping[str, str]) -> str:
-    """Evaluate one Compose `${...}` expression against *env*."""
-    for op in (":-", "-", ":+", "+", ":?", "?"):
-        idx = expr.find(op)
-        if idx > 0 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", expr[:idx]):
-            name, word = expr[:idx], expr[idx + len(op) :]
-            val = env.get(name)
-            if op == ":-":
-                return val if val else word
-            if op == "-":
-                return val if val is not None else word
-            if op == ":+":
-                return word if val else ""
-            if op == "+":
-                return word if val is not None else ""
-            if op == ":?":
-                return val if val else ""
-            return val if val is not None else ""
-    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", expr):
-        return env.get(expr, "")
-    return "${" + expr + "}"
+def _eval_compose_brace(expr: str, env: Mapping[str, str]) -> tuple[str, bool]:
+    """Evaluate one Compose `${...}` expression against *env*.
+
+    Returns `(text, should_expand)`: default/alternate words expand further,
+    while substituted env values and literals never re-interpolate.
+    """
+    if match := _COMPOSE_BRACE_OP_RE.match(expr):
+        name, op, word = match.group(1), match.group(2), match.group(3)
+        val = env.get(name)
+        if op == ":-":
+            return (val, False) if val else (word, True)
+        if op == "-":
+            return (val, False) if val is not None else (word, True)
+        if op == ":+":
+            return (word, True) if val else ("", False)
+        if op == "+":
+            return (word, True) if val is not None else ("", False)
+        if op == ":?":
+            return (val, False) if val else ("", False)
+        return (val, False) if val is not None else ("", False)
+    if _COMPOSE_VAR_NAME_RE.match(expr):
+        return env.get(expr, ""), False
+    return "${" + expr + "}", False
 
 
 def _task_direct_ar_targets(
@@ -1109,6 +1121,11 @@ async def run_phase(
             current_host_diff_ids = frozenset(
                 await asyncio.to_thread(local_layer_diff_ids)
             )
+    resolved_direct_ar_targets: set[tuple[str, str | None]] = {
+        (staged_images.get(ref, ref), plat)
+        for ref, plat in direct_ar_targets
+        if registry_region_for(staged_images.get(ref, ref)) is not None
+    }
     failed_direct_ar_targets: set[tuple[str, str | None]] = set()
     failed_prepull_rx_by_target: dict[tuple[str, str], int] = {}
     failed_prepull_added_diff_ids: set[str] = set()
@@ -1122,7 +1139,7 @@ async def run_phase(
             )
         staged_targets = {(ref, _norm_platform(None)) for ref in staged_images.values()}
         for ref, plat in sorted(
-            direct_ar_targets, key=lambda item: (item[0], item[1] or "")
+            resolved_direct_ar_targets, key=lambda item: (item[0], item[1] or "")
         ):
             norm_plat = _norm_platform(plat)
             if (ref, norm_plat) in staged_targets or (
@@ -1492,7 +1509,7 @@ async def run_phase(
                         newly_pulled_direct.add((ref, _norm_platform(None)))
         elif prepull_ar_image is None:
             newly_pulled_direct = {
-                (ref, _norm_platform(plat)) for ref, plat in direct_ar_targets
+                (ref, _norm_platform(plat)) for ref, plat in resolved_direct_ar_targets
             }
         host_ar_target_candidates = {
             (ref, _norm_platform(None))
