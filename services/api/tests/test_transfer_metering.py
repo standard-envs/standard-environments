@@ -45,11 +45,14 @@ class _FakeSession:
     event_keys: set[str] = field(default_factory=set)
     inserted_events: list[dict[str, Any]] = field(default_factory=list)
     ledger_entries: list[dict[str, Any]] = field(default_factory=list)
+    price_queries: list[str] = field(default_factory=list)
 
     async def scalars(self, stmt: Any) -> list[Any]:
-        """Serve `compute_prices` lookups."""
-        sql = str(stmt.compile(dialect=PG))
+        """Serve `compute_prices` lookups and record the compiled SQL."""
+        compiled = stmt.compile(dialect=PG, compile_kwargs={"literal_binds": True})
+        sql = str(compiled)
         if "FROM compute_prices" in sql:
+            self.price_queries.append(sql)
             return list(self.prices)
         return []
 
@@ -235,6 +238,19 @@ async def test_recorder_rejects_negative_bytes() -> None:
     with pytest.raises(ValueError, match="non-negative"):
         await record_transfer_event(session, _meta(), -1)
     session.scalar.assert_not_awaited()
+
+
+async def test_transfer_rate_query_filters_by_transfer_sku_prefixes() -> None:
+    """`_transfer_rates` filters `compute_prices` by the transfer kind's prefixes."""
+    session = _FakeSession(prices=[_price_row()], markup=_markup_row("1.25"))
+    await record_transfer_event(
+        cast(AsyncSession, session), _meta(), ONE_GIB, occurred_at=NOW
+    )
+    assert len(session.price_queries) == 1
+    sql = session.price_queries[0]
+    assert "Network Internet Data Transfer Out from Americas to Americas" in sql
+    assert "Network Data Transfer Out via Carrier Peering Network" in sql
+    assert "LIKE" in sql
 
 
 async def _run_asgi(

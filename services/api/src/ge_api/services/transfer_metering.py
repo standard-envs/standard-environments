@@ -99,11 +99,19 @@ async def _transfer_rates(
     if kind is TransferKind.INGRESS:
         return Decimal(0), Decimal(0)
     spec = TRANSFER_SKU[kind]
+    if not spec.sku_prefixes:
+        return None, None
     on = occurred_at.astimezone(BILL_DAY).date()
     regions: list[str | None] = (
         [spec.region]
         if spec.region is not None
         else ([region, GLOBAL_REGION] if region != GLOBAL_REGION else [GLOBAL_REGION])
+    )
+    sku_filter = sa.or_(
+        *(
+            ComputePrice.sku.startswith(prefix, autoescape=True)
+            for prefix in spec.sku_prefixes
+        )
     )
     newest_per = [ComputePrice.sku, ComputePrice.source, ComputePrice.region]
     rows = list(
@@ -111,6 +119,7 @@ async def _transfer_rates(
             sa.select(ComputePrice)
             .distinct(*newest_per)
             .where(
+                sku_filter,
                 sa.or_(*(ComputePrice.region.is_not_distinct_from(r) for r in regions)),
                 ComputePrice.effective_from <= on,
             )

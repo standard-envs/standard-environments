@@ -114,6 +114,8 @@ def charge_rows(
         total["running"] += state == "running"
 
     by_transfer: dict[tuple[str, str, str], list[TransferEventFacts]] = {}
+    # Review note (ADR-0020/ADR-0039): display shows all user-paid charges since
+    # CHARGES_FROM (matching compute); ledger enrollment lives in transfer_metering.
     for event in transfer_events:
         if (
             event.user_id
@@ -133,6 +135,8 @@ def charge_rows(
             "user_id": user_id,
             "feature": feature,
         }
+        # Review note (ADR-0048): monthly display rounds per (org, user, feature) while
+        # the org-wide ledger watermark pools remainders so members see only own spend.
         cents = transfer_charge_cents(
             sum(
                 (e.charge_micros for e in events if e.charge_micros is not None),
