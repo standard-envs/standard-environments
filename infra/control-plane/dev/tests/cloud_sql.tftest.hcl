@@ -67,14 +67,14 @@ run "dev_database_contract" {
 
   assert {
     condition = google_iam_workload_identity_pool_provider.github_migrations.attribute_condition == join(" && ", [
-      "assertion.repository == 'davidbzyk/general-environments'",
+      "assertion.repository == 'standard-envs/standard-environments'",
       "assertion.repository_id == '1338716389'",
-      "assertion.repository_owner_id == '130847618'",
+      "assertion.repository_owner_id == '368983307'",
       "assertion.actor_id == '130847618'",
       "assertion.event_name in ['workflow_dispatch', 'workflow_run', 'schedule']",
       "assertion.ref == 'refs/heads/main'",
-      "assertion.sub == 'repo:davidbzyk@130847618/general-environments@1338716389:environment:database-migration-dev'",
-      "assertion.workflow_ref == 'davidbzyk/general-environments/.github/workflows/migrate-database.yml@refs/heads/main'",
+      "assertion.sub == 'repo:standard-envs@368983307/standard-environments@1338716389:environment:database-migration-dev'",
+      "assertion.workflow_ref == 'standard-envs/standard-environments/.github/workflows/migrate-database.yml@refs/heads/main'",
     ])
     error_message = "Migration OIDC must bind the immutable repository, protected environment, and main workflow."
   }
