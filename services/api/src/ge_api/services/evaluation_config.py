@@ -52,7 +52,10 @@ from ge_core.harbor.launch_options import (
     provider_row_for_harness,
     user_facing_launch_options,
 )
-from ge_core.harbor.provider_support import recorded_gateway_channels
+from ge_core.harbor.provider_support import (
+    gateway_channel_for,
+    recorded_gateway_channels,
+)
 from ge_core.harbor.source_approval import image_digest
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
@@ -889,6 +892,7 @@ def _safe_options(
     compaction_settings: Mapping[str, Any] | None = None,
     agent_routed: bool | None = None,
     judge_env: Mapping[str, str] | None = None,
+    judge_proxy: bool = False,
 ) -> tuple[dict[str, object], dict[str, object], bool] | None:
     """A stored trial config's admitted options, its environment identity and whether
     its agent was told to compact against the route's context length; None if unsafe."""
@@ -916,7 +920,10 @@ def _safe_options(
         if agent_routed:
             agent_channel = _recorded_channel(harness, config.get("agent"))
         # A judge on a saved key reaches the gateway under its own key, route or not.
-        if uses_gateway_route or is_own_key_judge_route(
+        judge = judge_provider_for_selector((judge_env or {}).get("REWARDKIT_JUDGE"))
+        if judge_proxy and judge and judge.harness:
+            verifier_channel = gateway_channel_for(judge.harness)
+        elif uses_gateway_route or is_own_key_judge_route(
             (judge_env or {}).get("REWARDKIT_JUDGE", "")
         ):
             verifier_channel = gateway_protocol_definition(
@@ -1386,8 +1393,9 @@ def evaluate_configuration(
         # `compact_at` is on a route's parameters only when it applied compaction.
         _compaction_context_length(model_parameters),
         compaction_settings,
-        agent_uses_gateway_route,
+        True if agent_proxy else agent_uses_gateway_route,
         judge_env=_grader_judge_env(config, judge_env or {}),
+        judge_proxy=judge_proxy,
     )
     if safe_options is None:
         return UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED

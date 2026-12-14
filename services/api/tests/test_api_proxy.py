@@ -642,7 +642,10 @@ async def test_plain_listing_retry_is_only_for_an_unsupported_query(monkeypatch)
     assert listed.models[0].provider_model_id == "deepseek-flash"
 
 
-async def test_benchmark_child_binds_both_cli_proxies_without_litellm(monkeypatch):
+@pytest.mark.parametrize("paired", [False, True])
+async def test_benchmark_child_binds_both_cli_proxies_without_litellm(
+    monkeypatch, paired
+):
     """Exercise task admission, credential selection and the separate judge channel."""
     from ge_api.db.tables import UserCredential
     from ge_api.services import credentials
@@ -665,6 +668,9 @@ async def test_benchmark_child_binds_both_cli_proxies_without_litellm(monkeypatc
             ("anthropic", "claude-haiku-5-5"),
         )
     ]
+    from ge_core.ports.model_gateway import ModelTarget
+
+    agent.proxy_models.append("gpt-6")
     rows = {row.credential_id: row for row in (agent, judge)}
     session = AsyncMock()
     session.add = MagicMock()
@@ -702,8 +708,15 @@ async def test_benchmark_child_binds_both_cli_proxies_without_litellm(monkeypatc
         may_spend_owner_keys=False,
         meter=NoopCostMeter(MeterSettings(default_max_job_usd=10.0)),
         model_catalogs=(),
-        agents=["codex"],
-        models=["openai/gpt-6-luna"],
+        keeps_default_effort=paired,
+        agents=[] if paired else ["codex"],
+        models=None if paired else ["openai/gpt-6-luna"],
+        targets=[
+            ModelTarget("codex", "openai/gpt-6-luna"),
+            ModelTarget("pi", "openai/gpt-6"),
+        ]
+        if paired
+        else None,
         credential_id=agent.credential_id,
         judge_credential_id=judge.credential_id,
         env={
@@ -714,13 +727,19 @@ async def test_benchmark_child_binds_both_cli_proxies_without_litellm(monkeypatc
         platform_gateway=None,
         gateway_lifecycle=lifecycle,
         cheaperinference_byok_enabled=True,
-        agent_options={"reasoning_effort": "xhigh"},
+        agent_options=None if paired else {"reasoning_effort": "xhigh"},
         catalogs=catalogs,
         submitted_by="owner",
         environment="gcpbatch",
         run_group_id=uuid4(),
     )
     assert job.gateway_route is None and not lifecycle.mock_calls
+    if paired:
+        assert job.harbor_job_config["agents"] == [
+            {"name": "codex", "model_name": "openai/gpt-6-luna"},
+            {"name": "pi", "model_name": "openai/gpt-6"},
+        ]
+        return
     assert job.harbor_job_config["agents"] == [
         {
             "name": "codex",

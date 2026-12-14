@@ -333,3 +333,80 @@ async def test_proxy_cli_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(CredentialForbidden):
         await plugin_runs.activate_gateway(deps, session, route, payer="different-user")
     store.get.assert_awaited_once_with("file:proxy")
+
+
+@pytest.mark.parametrize(
+    ("kind", "checks"),
+    [
+        (CredentialKind.API_PROXY, False),
+        (CredentialKind.API_PROXY, True),
+        (CredentialKind.API_KEY, False),
+    ],
+)
+async def test_queued_proxy_launch_restores_the_original_model(
+    kind: CredentialKind, checks: bool
+) -> None:
+    """Only an unminted proxy route becomes a native agent binding on claim."""
+    from ge_api.db.tables import JobGatewayRoute, JobSubmission
+    from ge_core.models.credential import CredentialRole
+
+    credential = UserCredential(
+        credential_id=uuid4(), user_id="owner", kind=kind, secret_ref="vault/ref"
+    )
+    route = JobGatewayRoute(
+        credential_id=credential.credential_id,
+        credential_secret_ref="vault/ref",
+        model="openai/gpt-6-luna",
+        deployment_alias="own-key-alias",
+        job_id=uuid4(),
+    )
+    job = JobSubmission(
+        job_id=route.job_id,
+        submitted_by="owner",
+        gateway_route=route,
+        harbor_job_config={
+            "agents": [
+                {
+                    "name": "codex",
+                    "model_name": "openai/own-key-alias",
+                    "kwargs": {"reasoning_effort": "high"},
+                }
+            ],
+            "gateway_channel": {"protocol": "openai_compatible"},
+        },
+    )
+    session = AsyncMock(spec=AsyncSession)
+    if checks:
+        job.harbor_job_config.update(agents=[{"name": "nop"}, {"name": "oracle"}])
+        job.harbor_job_config[worker_service.CHECKS_CONFIG_KEY] = {
+            "agent": "codex",
+            "model": "openai/openai/gpt-6-luna",
+            "kwargs": {},
+        }
+    session.get.return_value = credential
+    await worker_service._bind_queued_proxy(session, job)
+    if kind is CredentialKind.API_KEY:
+        assert job.gateway_route is route
+        session.delete.assert_not_awaited()
+        return
+    session.delete.assert_awaited_once_with(route)
+    assert job.gateway_route is None
+    assert [(row.role, row.credential_id) for row in job.credentials] == [
+        (CredentialRole.AGENT, credential.credential_id)
+    ]
+    if checks:
+        assert (
+            job.harbor_job_config[worker_service.CHECKS_CONFIG_KEY]["model"]
+            == "openai/gpt-6-luna"
+        )
+        assert job.harbor_job_config["agents"] == [{"name": "nop"}, {"name": "oracle"}]
+        return
+    assert job.harbor_job_config == {
+        "agents": [
+            {
+                "name": "codex",
+                "model_name": "openai/gpt-6-luna",
+                "kwargs": {"reasoning_effort": "high"},
+            }
+        ]
+    }

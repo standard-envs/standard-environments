@@ -54,6 +54,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import ORMExecuteState, Session
+from sqlalchemy.orm.attributes import set_committed_value
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -331,6 +332,7 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
+from ge_core.harbor.provider_support import proxy_launch
 from ge_core.harbor.regrade_policy import (
     recorded_trial_complete,
 )
@@ -664,6 +666,46 @@ def _forget_agent_token_without_judge_key(row: JobGatewayRoute | None) -> None:
     # `prepare` and `release` both revoke a key with no saved token by its alias.
     if row is not None and row.judge_secret_ref and row.judge_token_id is None:
         row.token_id = None
+
+
+async def _bind_queued_proxy(session: AsyncSession, job: JobSubmission) -> None:
+    """Bind a queued proxy directly before the gateway issues a key."""
+    route = job.gateway_route
+    if (
+        route is None
+        or route.credential_id is None
+        or route.token_id
+        or route.judge_token_id
+    ):
+        return
+    credential = await session.get(UserCredential, route.credential_id)
+    if (
+        credential is None
+        or credential.kind is not CredentialKind.API_PROXY
+        or credential.user_id != job.submitted_by
+        or credential.secret_ref != route.credential_secret_ref
+    ):
+        return
+    config = dict(job.harbor_job_config)
+    for key in ("gateway_channel", "gateway_compaction", OWN_KEY_BUDGET_CONFIG_KEY):
+        config.pop(key, None)
+    if checker := config.get(CHECKS_CONFIG_KEY):
+        model, kwargs = proxy_launch(
+            checker["agent"], route.model, checker.get("kwargs") or {}
+        )
+        config[CHECKS_CONFIG_KEY] = {**checker, "model": model, "kwargs": kwargs}
+    else:
+        config["agents"] = [
+            {**entry, "model_name": route.model} for entry in config["agents"]
+        ]
+    job.harbor_job_config = config
+    if job.credential_for(CredentialRole.AGENT) is None:
+        job.credentials.append(
+            JobCredential(role=CredentialRole.AGENT, credential_id=route.credential_id)
+        )
+    await session.delete(route)
+    set_committed_value(job, "gateway_route", None)
+    await session.flush()
 
 
 def _judge_selector(job: JobSubmission) -> str | None:
@@ -2732,6 +2774,7 @@ class JobService:
         # long as the job waited. The vault is the only path to it: reading
         # `~/.codex/auth.json` from the runner would ignore whose job this is
         # and record provenance that is a guess (SPEC 5.3c, ticket 101).
+        await _bind_queued_proxy(session, job)
         bindings = {b.role: b.credential_id for b in job.credentials}
         # A judge on a saved API key reaches it through the gateway, so the key stays
         # out of the job's spec; the route below reads it to write the gateway's entry.

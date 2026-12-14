@@ -403,13 +403,17 @@ def _agent_entries(
     agents: Sequence[str],
     models: Sequence[str] | None = None,
     targets: Sequence[ModelTarget] | None = None,
+    *,
+    direct_proxy: bool = False,
 ) -> list[dict[str, Any]]:
     """Harbor's `agents` entries: one per target, else one per agent and model."""
     if targets:
         return [
             {
                 "name": target.harness,
-                "model_name": f"openrouter/{target.provider_model_id}",
+                "model_name": target.provider_model_id
+                if direct_proxy
+                else f"openrouter/{target.provider_model_id}",
             }
             for target in targets
         ]
@@ -4550,6 +4554,7 @@ def task_job_config(
     models: list[str] | None = None,
     targets: Sequence[ModelTarget] | None = None,
     n_attempts: int = 1,
+    direct_proxy: bool = False,
     gateway_channel: GatewayChannel | None = None,
     gateway_compaction: Mapping[str, CompactionSetting] | None = None,
     agent_kwargs: Mapping[str, Any] | None = None,
@@ -4593,7 +4598,7 @@ def task_job_config(
     `gateway_compaction`: each agent's own compaction setting by agent name, frozen
     the same way; the launch fills its blanks for that agent's entry only.
     """
-    entries = _agent_entries(agents, models, targets)
+    entries = _agent_entries(agents, models, targets, direct_proxy=direct_proxy)
     if agent_kwargs:
         # `agents[].kwargs` is Harbor's own shape; the runner keeps it beside
         # the admitted route (agent model effort, 2026-09-14).
@@ -4853,6 +4858,7 @@ async def submit_task_job(
         # 1610: only the gateway records which provider served a CLI's calls.
         platform_gateway = gateway_lifecycle
         redirected = True
+    proxy_targets: tuple[ModelTarget, ...] = ()
     if selected_key is not None and selected_key.kind is CredentialKind.API_PROXY:
         # Older cards sent the proxy as an exact gateway target.
         platform_gateway = None
@@ -4863,7 +4869,7 @@ async def submit_task_job(
             models = list(
                 dict.fromkeys(target.provider_model_id for target in normalized_targets)
             )
-            normalized_targets = ()
+            proxy_targets, normalized_targets = normalized_targets, ()
         byok_row = None
     else:
         byok_row = _byok_launch_row(
@@ -5002,9 +5008,10 @@ async def submit_task_job(
         if normalized_targets
         else agents
     )
+    launch_targets = proxy_targets or normalized_targets
     credential_run_seconds = _declared_run_seconds(
         task_continuation,
-        _lead_waves(n_attempts, normalized_targets, effective_agents, models),
+        _lead_waves(n_attempts, launch_targets, effective_agents, models),
     )
     if not effective_agents:
         raise JobSubmissionRefused("a job needs at least one agent to run")
@@ -5014,7 +5021,7 @@ async def submit_task_job(
         raise JobSubmissionRefused(
             "exact model targets require a submitter and model gateway"
         )
-    trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
+    trial_count = n_attempts * (len(launch_targets) or len(effective_agents))
     base_estimated_usd, estimated_usd, additional_estimated_usd = _launch_estimate_usd(
         gateway_intent,
         agents=effective_agents,
@@ -5393,7 +5400,10 @@ async def submit_task_job(
         task,
         agents=launched_agents,
         models=[gateway_intent.plan.harbor_model] if gateway_intent else models,
-        targets=None if gateway_model is not None else normalized_targets,
+        targets=None
+        if gateway_model is not None
+        else proxy_targets or normalized_targets,
+        direct_proxy=bool(proxy_targets),
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
         # Frozen only for an agent the route applies compaction to; off sends nothing.
@@ -5412,7 +5422,8 @@ async def submit_task_job(
         release_digests=digests,
         continuation=plan_continuation(
             task_continuation,
-            [target.harness for target in normalized_targets] or launched_agents,
+            [target.harness for target in proxy_targets or normalized_targets]
+            or launched_agents,
         ),
         skill_overlay=skill_overlay,
         team_environment_kwargs=(

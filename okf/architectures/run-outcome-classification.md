@@ -935,6 +935,12 @@ produced a completely graded replacement trial. `reward_policy.py` prefers the `
 then the highest available dimension for display; run summaries aggregate those
 retained values. This presentation policy does not recompute Harbor metrics.
 
+For a CLI proxy trial the recorder recognizes the agent and judge independently.
+It checks the retained base URL, credential variable and host list against the
+selected CLI channel. The public configuration identifies the proxy roles and
+omits the endpoints and keys. An unrecognized environment still leaves the
+configuration unresolved.
+
 Every newly ingested trial also projects a public-safe evaluation configuration
 from the retained result: resolved model and provider, harness and observed
 harness version, credential funding source, reasoning effort, admitted
