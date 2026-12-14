@@ -1,0 +1,37 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-945-shared-evidence-trial-probe"
+  at: "2026-12-14T05:52:49.243090Z"
+  kind: reread
+  status: pass
+  method: "Read lines 4170-4220 of okf/architectures/run-submission.md against run_group_visibility.py (_hidden_trials_probe, _hidden_group_arms, _group_inputs_readable, group_trial_evidence_readable_to, group_trial_data_readable_to, shared_analysis, _hidden_shared_group_ids) and test_analysis_facts_sharing.py; the rest of run-submission.md was not re-read."
+  details: "Updated group_trial_evidence_readable_to paragraph (lines 4194-4202) to document _hidden_trials_probe correlated EXISTS (... OFFSET 0) boundary while keeping submitter override, trial-less job arm, unpurged semantics, and join-arm controls intact."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-945-shared-evidence-trial-probe"
+  at: "2026-12-14T05:52:51.501322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched all five notes for group_trial_evidence, _hidden_group_arms, _group_inputs_readable, run_group_visibility, shared_analysis, and _hidden_trials_probe with zero matches; none of the five notes was otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent9/sta-945-shared-evidence-trial-probe"
+  at: "2026-12-14T05:52:51.501322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched all five notes for group_trial_evidence, _hidden_group_arms, _group_inputs_readable, run_group_visibility, shared_analysis, and _hidden_trials_probe with zero matches; none of the five notes was otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-945-shared-evidence-trial-probe"
+  at: "2026-12-14T05:52:51.501322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched all five notes for group_trial_evidence, _hidden_group_arms, _group_inputs_readable, run_group_visibility, shared_analysis, and _hidden_trials_probe with zero matches; none of the five notes was otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/sta-945-shared-evidence-trial-probe"
+  at: "2026-12-14T05:52:51.501322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched all five notes for group_trial_evidence, _hidden_group_arms, _group_inputs_readable, run_group_visibility, shared_analysis, and _hidden_trials_probe with zero matches; none of the five notes was otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-945-shared-evidence-trial-probe"
+  at: "2026-12-14T05:52:51.501322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched all five notes for group_trial_evidence, _hidden_group_arms, _group_inputs_readable, run_group_visibility, shared_analysis, and _hidden_trials_probe with zero matches; none of the five notes was otherwise re-read."
