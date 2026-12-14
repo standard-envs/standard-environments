@@ -159,3 +159,24 @@
   status: pass
   method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md lines 75-97 after round-9 fixes."
   details: "Documented multi-platform (ref, platform) lists in pulled_ref_platforms and Compose service platform propagation into --platform direct AR pre-pulls."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T08:13:31.934031Z"
+  kind: reread
+  status: pass
+  method: "re-read okf/adrs/adr-0048-per-user-transfer-metering.md L75-97 after Round-10 redesign & fixes"
+  details: "direct PhaseUsage.nat_bytes, 6 GCS dual-regions, atomic record_close retry, exact arm64/v8 match, per-(ref,platform) partial pulls"
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T08:16:14.520745Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0048 L1-96 and compute-usage-metering.md L150-175 after Round-10 redesign & fixes"
+  details: "direct PhaseUsage.nat_bytes, drop cas_write_bytes/registry_pull_incomplete/bytes_written, 6 GCS dual-regions, atomic record_close retry, exact arm64/v8 match, per-(ref,platform) partial pulls"
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T08:16:14.520745Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0048 L1-96 and compute-usage-metering.md L150-175 after Round-10 redesign & fixes"
+  details: "direct PhaseUsage.nat_bytes, drop cas_write_bytes/registry_pull_incomplete/bytes_written, 6 GCS dual-regions, atomic record_close retry, exact arm64/v8 match, per-(ref,platform) partial pulls"

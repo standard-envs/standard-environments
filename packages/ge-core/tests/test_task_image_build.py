@@ -1243,3 +1243,25 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     )
     assert dual_tracker.finish() == ([arm_ref], {})
     assert dual_tracker.finish_platforms() == {arm_ref: ["linux/amd64", "linux/arm64"]}
+
+    # Completing linux/amd64 on a multi-platform digest must NOT drop partial
+    # pull bytes recorded on an incomplete linux/arm64 step of the same digest.
+    partial_plat_tracker = image_build._BuildPullTracker(
+        {"dual:1": arm_ref},
+        default_platform="linux/amd64",
+        ref_platforms={arm_ref: ["linux/amd64", "linux/arm64"]},
+    )
+    partial_plat_tracker.feed(
+        (
+            f"#5 [linux/amd64 a 1/1] FROM {arm_ref}\n"
+            f"#5 {layer_a} 10.0MB / 10.0MB 0.1s done\n"
+            "#5 DONE 0.2s\n"
+            f"#6 [linux/arm64 b 1/1] FROM {arm_ref}\n"
+            f"#6 {layer_b} 500.0MB / 900.0MB 2.0s\n"
+        ).encode()
+    )
+    assert partial_plat_tracker.finish_platforms() == {arm_ref: ["linux/amd64"]}
+    assert partial_plat_tracker.finish_partial_by_platform() == {
+        arm_ref: {"linux/arm64": 500_000_000}
+    }
+    assert partial_plat_tracker.finish() == ([arm_ref], {arm_ref: 500_000_000})

@@ -491,15 +491,20 @@ def _split_digest_reference(reference: str) -> tuple[str, str, str]:
     return _normalize_ar_host(host), path, digest
 
 
+def _canonical_variant(arch: str, variant: str | None) -> str | None:
+    """Canonicalize equivalent OCI variants without turning baselines into wildcards."""
+    if arch == "arm64" and variant in (None, "v8"):
+        return "v8"
+    return variant
+
+
 def _parse_platform(platform: str) -> tuple[str, str, str | None]:
     """Normalize an OCI platform string like `linux/arm64/v8` -> `(os, arch, var)`."""
     parts = [p.strip().lower() for p in platform.split("/") if p.strip()]
     os_name = parts[0] if len(parts) >= 1 else "linux"
     arch = parts[1] if len(parts) >= 2 else "amd64"
     arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(arch, arch)
-    variant = parts[2] if len(parts) >= 3 else None
-    if arch == "arm64" and variant == "v8":
-        variant = None
+    variant = _canonical_variant(arch, parts[2] if len(parts) >= 3 else None)
     return os_name, arch, variant
 
 
@@ -517,13 +522,13 @@ def _select_platform(
         entry_os = str(item.get("os") or "").lower()
         entry_arch = str(item.get("architecture") or "").lower()
         entry_arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(entry_arch, entry_arch)
-        entry_variant = str(item.get("variant") or "").lower() or None
-        if entry_arch == "arm64" and entry_variant == "v8":
-            entry_variant = None
+        entry_variant = _canonical_variant(
+            entry_arch, str(item.get("variant") or "").lower() or None
+        )
         if (
             entry_os == want_os
             and entry_arch == want_arch
-            and (want_variant is None or entry_variant == want_variant)
+            and entry_variant == want_variant
         ):
             digest = entry.get("digest")
             return digest if isinstance(digest, str) else None

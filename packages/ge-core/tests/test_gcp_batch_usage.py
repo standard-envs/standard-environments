@@ -387,17 +387,23 @@ def test_a_finished_multi_step_trial_counts_a_failed_copy_in_one_step(tmp_path: 
 
 def test_phase_usage_transfer_bytes_default_to_none_for_legacy_json() -> None:
     """Older usage.json payloads without transfer byte fields validate with Nones."""
+    from pydantic import ValidationError
+
     from ge_core.gcp_batch.usage import PhaseUsage
 
     usage = PhaseUsage.model_validate_json('{"samples": 3, "disk_peak_gib": 12}')
     assert (
         usage.cas_read_bytes,
-        usage.cas_write_bytes,
         usage.registry_pull_bytes,
         usage.registry_pull_bytes_by_region,
+        usage.nat_bytes,
         usage.net_rx_bytes,
         usage.net_tx_bytes,
     ) == (None, None, None, None, None, None)
+    assert PhaseUsage(nat_bytes=0).nat_bytes == 0
+    assert PhaseUsage(nat_bytes=1234).nat_bytes == 1234
+    with pytest.raises(ValidationError):
+        PhaseUsage(nat_bytes=-1)
 
 
 def test_vm_net_bytes_excludes_loopback_and_docker_virtual_interfaces(

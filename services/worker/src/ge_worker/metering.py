@@ -468,6 +468,9 @@ _MULTI_REGIONS = frozenset({"us", "europe", "asia"})
 _DUAL_REGIONS: dict[str, frozenset[str]] = {
     "nam4": frozenset({"us-central1", "us-east1"}),
     "eur4": frozenset({"europe-north1", "europe-west4"}),
+    "eur5": frozenset({"europe-west1", "europe-west2"}),
+    "eur7": frozenset({"europe-west2", "europe-west3"}),
+    "eur8": frozenset({"europe-west3", "europe-west6"}),
     "asia1": frozenset({"asia-northeast1", "asia-northeast2"}),
 }
 
@@ -477,7 +480,8 @@ def _same_gcs_location(attempt_region: str, cas_region: str) -> bool:
 
     Per GCP Cloud Storage network pricing, a single region is NOT same-location
     as a multi-region (`us`, `europe`, `asia`); only exact single-region matches
-    and predefined dual-region members (`nam4`, `eur4`, `asia1`) are exempt.
+    and predefined dual-region members (`nam4`, `eur4`, `eur5`, `eur7`, `eur8`,
+    `asia1`) are exempt.
     """
     if attempt_region == cas_region:
         return True
@@ -503,7 +507,13 @@ async def _record_vm_transfers(
     *,
     external_ip: bool | None = None,
 ) -> None:
-    """Emit idempotent `vm_transfer` events in a savepoint so faults keep the close."""
+    """Emit idempotent `vm_transfer` events atomically with the attempt close.
+
+    Runs in the caller's transaction alongside `_record_estimate` and `_record_charge`:
+    `close_job_attempts` isolates all metering writes in a savepoint (leaving
+    `usage_close_pending=True` for `close_terminal_attempts` to retry) and
+    `JobUsageMeter.ended` rolls back and defers to the terminal sweep on fault.
+    """
     legs: list[tuple[TransferKind, str, int]] = []
     if (
         attempt.region is not None
@@ -532,58 +542,25 @@ async def _record_vm_transfers(
                 (TransferKind.AR_INTER_REGION_US, "egress", used.registry_pull_bytes)
             )
     use_external_ip = ctx.external_ip if external_ip is None else external_ip
-    if not use_external_ip and (
-        used.net_rx_bytes is not None or used.net_tx_bytes is not None
-    ):
-        # Subtract Private Google Access traffic (CAS/AR rx and CAS/named tx) from NAT.
-        ar_rx_measured = not used.registry_pull_incomplete and (
-            used.registry_pull_bytes_by_region is not None
-            or used.registry_pull_bytes is not None
-        )
-        if ar_rx_measured:
-            total_ar_rx = (
-                sum(max(n, 0) for n in used.registry_pull_bytes_by_region.values())
-                if used.registry_pull_bytes_by_region is not None
-                else (used.registry_pull_bytes or 0)
-            )
-            pga_rx = (used.cas_read_bytes or 0) + total_ar_rx
-            nat_rx = max((used.net_rx_bytes or 0) - pga_rx, 0)
-        else:
-            # Skip NAT rx when AR pull accounting is incomplete or unmeasured so
-            # unmeasured Private Google Access AR bytes are never billed as NAT.
-            nat_rx = 0
-        pga_tx = used.cas_write_bytes or 0
-        nat_tx = max((used.net_tx_bytes or 0) - pga_tx, 0)
-        nat_bytes = nat_rx + nat_tx
-        if nat_bytes > 0:
-            legs.append((TransferKind.CLOUD_NAT_PROCESSING, "nat", nat_bytes))
-    if not legs:
-        return
-    try:
-        async with session.begin_nested():
-            for kind, direction, n_bytes in legs:
-                await record_transfer_event(
-                    session,
-                    TransferMeta(
-                        user_id=attempt.user_id,
-                        organization_id=attempt.organization_id,
-                        feature="vm_transfer",
-                        subject_kind="attempt",
-                        subject_id=str(attempt.attempt_id),
-                        transfer_kind=kind,
-                        direction=direction,
-                        region=attempt.region,
-                        payer=Payer.USER,
-                        event_key=f"vm:{attempt.attempt_id}:{kind.value}",
-                    ),
-                    n_bytes,
-                    occurred_at=ended_at,
-                )
-    except Exception:  # noqa: BLE001 -- transfer metering never rolls back compute close
-        logger.warning(
-            "vm transfer metering failed for attempt %s",
-            attempt.attempt_id,
-            exc_info=True,
+    if not use_external_ip and used.nat_bytes is not None and used.nat_bytes > 0:
+        legs.append((TransferKind.CLOUD_NAT_PROCESSING, "nat", used.nat_bytes))
+    for kind, direction, n_bytes in legs:
+        await record_transfer_event(
+            session,
+            TransferMeta(
+                user_id=attempt.user_id,
+                organization_id=attempt.organization_id,
+                feature="vm_transfer",
+                subject_kind="attempt",
+                subject_id=str(attempt.attempt_id),
+                transfer_kind=kind,
+                direction=direction,
+                region=attempt.region,
+                payer=Payer.USER,
+                event_key=f"vm:{attempt.attempt_id}:{kind.value}",
+            ),
+            n_bytes,
+            occurred_at=ended_at,
         )
 
 

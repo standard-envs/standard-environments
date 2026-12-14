@@ -13,7 +13,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ge_cli_core.harbor.safe_read import read_confined_text, resolve_chosen_root
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, collection_lost
@@ -60,14 +60,13 @@ class PhaseUsage(BaseModel):
     #: The container limits trials ran under; None is the task's declaration.
     limit_cpus: int | None = None
     limit_memory_mib: int | None = None
-    #: Exact CAS bytes read/written and AR bytes pulled (total + per registry region).
+    #: Exact CAS bytes read and AR bytes pulled (total + per registry region).
     cas_read_bytes: int | None = None
-    cas_write_bytes: int | None = None
     registry_pull_bytes: int | None = None
     registry_pull_bytes_by_region: dict[str, int] | None = None
-    #: True when any AR pull measurement failed or stayed unmeasured (skip NAT rx).
-    registry_pull_incomplete: bool = False
-    #: Host VM NIC byte deltas from `/proc/net/dev` (excluding lo and Docker vifs).
+    #: Direct Cloud NAT bytes processed on no-external-IP VMs (None when unmeasured).
+    nat_bytes: int | None = Field(default=None, ge=0)
+    #: Raw host VM NIC byte deltas from `/proc/net/dev` (excluding lo and Docker vifs).
     net_rx_bytes: int | None = None
     net_tx_bytes: int | None = None
     samples: int = 0

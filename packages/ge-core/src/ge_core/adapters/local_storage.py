@@ -155,17 +155,11 @@ class LocalFileStorage:
         self._root.mkdir(parents=True, exist_ok=True)
         self._upload_concurrency = upload_concurrency
         self._bytes_read = 0
-        self._bytes_written = 0
 
     @property
     def bytes_read(self) -> int:
         """Exact object bytes read through this local storage adapter."""
         return self._bytes_read
-
-    @property
-    def bytes_written(self) -> int:
-        """Exact object bytes newly written through this local storage adapter."""
-        return self._bytes_written
 
     @property
     def upload_concurrency(self) -> int:
@@ -205,7 +199,6 @@ class LocalFileStorage:
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(data)
                 os.replace(tmp_name, target)
-                self._bytes_written += len(data)
             except BaseException:
                 Path(tmp_name).unlink(missing_ok=True)
                 raise
@@ -255,7 +248,6 @@ class LocalFileStorage:
                 raise ValueError(f"staged source changed for {digest}")
             size_bytes = tmp_path.stat().st_size
             os.replace(tmp_path, target)
-            self._bytes_written += size_bytes
         except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
@@ -495,9 +487,7 @@ class LocalFileStorage:
                     if _sha256_file(Path(tmp_name)) != digest:
                         raise ValueError(f"source changed while layering: {path}")
                     os.replace(tmp_name, target)
-                    written = target.stat().st_size
-                    stored_bytes += written
-                    self._bytes_written += written
+                    stored_bytes += target.stat().st_size
                 except BaseException:
                     Path(tmp_name).unlink(missing_ok=True)
                     raise

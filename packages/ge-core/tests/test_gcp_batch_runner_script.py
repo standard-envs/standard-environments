@@ -1437,8 +1437,6 @@ async def test_run_phase_records_cas_registry_and_net_transfer_bytes_in_usage(
         return 50_000
 
     before_cas_read = task_cas.bytes_read
-    before_tree_write = trees.bytes_written
-    before_named_write = named.bytes_written
     await run_phase(
         job_id=manifest.job_id,
         phase=BatchPhase.AGENT,
@@ -1458,15 +1456,13 @@ async def test_run_phase_records_cas_registry_and_net_transfer_bytes_in_usage(
     )
     assert usage.cas_read_bytes == task_cas.bytes_read - before_cas_read
     assert usage.cas_read_bytes is not None and usage.cas_read_bytes > 0
-    assert usage.cas_write_bytes is not None and usage.cas_write_bytes > 0
-    assert usage.cas_write_bytes >= trees.bytes_written - before_tree_write
-    assert named.bytes_written > before_named_write
     assert prepulled == [direct_west]
     assert usage.registry_pull_bytes_by_region == {
         "us-east1": 10_000,
         "us-west1": 80_000,
     }
     assert usage.registry_pull_bytes == 90_000
+    assert usage.nat_bytes is None
     assert (usage.net_rx_bytes, usage.net_tx_bytes) == (90_000, 7200)
 
 
@@ -1955,11 +1951,16 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         )
     builders = _source_build_pull_evidence(trials_dir, [base_ref, part_ref])
     assert len(builders) == 2
-    assert builders[0] == ({"linux/arm64": {base_ref}}, {part_ref: 1_000_000})
-    assert builders[1] == ({"linux/arm64": {base_ref}}, {part_ref: 1_000_000})
+    assert builders[0] == (
+        {"linux/arm64": {base_ref}},
+        {(part_ref, "linux/arm64"): 1_000_000},
+    )
+    assert builders[1] == (
+        {"linux/arm64": {base_ref}},
+        {(part_ref, "linux/arm64"): 1_000_000},
+    )
 
-    # 3. Failed direct pre-pull is NOT billed when Harbor never pulled it;
-    #    and a failing measure_registry_pull sets `registry_pull_incomplete=True`.
+    # 3. Failed direct pre-pull is NOT billed when Harbor never pulled it.
     harbor = _fake_harbor(tmp_path)
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
     stored_interp = await task_cas.put_dir_layered(single_interp_task)
@@ -2007,7 +2008,7 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     usage_none = PhaseUsage.model_validate_json(
         await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
     )
-    assert usage_none.registry_pull_incomplete is False
+    assert usage_none.nat_bytes is None
 
     # Failed same-region pre-pull transferring 500 MB before returning non-zero
     # preserves those 500 MB in pull_by_region so 0 bytes leak to Cloud NAT.
@@ -2055,29 +2056,7 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     assert usage_500.registry_pull_bytes_by_region == {"us-west1": 500_000_000}
     assert usage_500.registry_pull_bytes == 500_000_000
     assert usage_500.net_rx_bytes == 500_000_000
-    assert usage_500.registry_pull_incomplete is False
-
-    # Failed pre-pull with unreadable NIC rx marks registry_pull_incomplete=True.
-    await run_phase(
-        job_id=manifest.job_id,
-        phase=BatchPhase.AGENT,
-        named=named,
-        task_cas_for=_stores(task_cas, trees),
-        work=tmp_path / "work_fail_unknown_rx",
-        secret=None,
-        harbor_bin=str(harbor),
-        poll_seconds=0.05,
-        stage=lambda _images: None,
-        usage=_Sampled(),
-        net_dev=net_dev,
-        prepull_ar_image=lambda _ref, _dev: (False, None),
-        local_repo_digests=lambda: frozenset(),
-        measure_registry_pull=spy_measure,
-    )
-    usage_unknown = PhaseUsage.model_validate_json(
-        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
-    )
-    assert usage_unknown.registry_pull_incomplete is True
+    assert usage_500.nat_bytes is None
 
     # 500 MB failed pre-pull + Harbor completes 1 GB image + 500 MB internet rx ->
     # fallback subtracts recorded 500 MB so total AR = 1 GB (leaving 500 MB NAT).
@@ -2150,8 +2129,8 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         ({"linux/arm64": {base_ref}, "linux/amd64": {part_ref}}, {})
     ]
 
-    # Now simulate Harbor actually pulling `interp_ref` after pre-pull failed,
-    # while `measure_registry_pull` returns None -> `registry_pull_incomplete=True`.
+    # Now simulate Harbor actually pulling `interp_ref` after pre-pull failed;
+    # fallback runs once and never raises when measure_registry_pull returns None.
     snapshots = [frozenset(), frozenset({interp_ref})]
     await run_phase(
         job_id=manifest.job_id,
@@ -2173,7 +2152,7 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     usage_inc = PhaseUsage.model_validate_json(
         await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
     )
-    assert usage_inc.registry_pull_incomplete is True
+    assert usage_inc.nat_bytes is None
 
     # 4. End-to-end 2-builder run sums both arm64 pulls (2x) + both 1 MB partials.
     sidecar = "us-east1-docker.pkg.dev/p/ge/sidecar@sha256:" + "1" * 64
@@ -2401,3 +2380,71 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     )
     assert usage_plat.registry_pull_bytes_by_region == {"us-west1": 75_000_000}
     assert usage_plat.registry_pull_bytes == 75_000_000
+
+    # 7. Same digest completes linux/amd64 (100 MB) and cancels linux/arm64 after
+    # 500 MB partial progress in one builder -> preserves both (600 MB total).
+    await named.write(
+        manifest_object(manifest2.job_id, BatchPhase.AGENT),
+        manifest2.model_dump_json().encode(),
+    )
+    mixed_partial_ev = json.dumps(
+        {
+            "role": "environment",
+            "command": ["buildx", "build", "--builder"],
+            "platform": "linux/amd64",
+            "pulled_refs": [base_ref],
+            "pulled_ref_platforms": {base_ref: ["linux/amd64"]},
+            "partial_pull_bytes": {base_ref: 500_000_000},
+            "partial_pull_bytes_by_platform": {
+                base_ref: {"linux/amd64": 50_000_000, "linux/arm64": 500_000_000}
+            },
+        }
+    )
+    work_mp = tmp_path / "work_mixed_partial"
+    job_dir_mp = work_mp / "runner" / str(manifest2.job_id)
+    res_mp = job_dir_mp / "jobs" / str(manifest2.job_id) / "result.json"
+    net_mp = tmp_path / "net_mp"
+    net_mp.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    net_mp_after = (
+        "Inter-| R | T\\n face |b\\n ens4: 900000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    harbor_mp = tmp_path / "fake-harbor-mp"
+    harbor_mp.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_mp}/jobs/{manifest2.job_id}/t1"\n'
+        f"printf '%s\\n' '{mixed_partial_ev}' > "
+        f'"{job_dir_mp}/jobs/{manifest2.job_id}/t1/image-build-environment.jsonl"\n'
+        f'printf "{net_mp_after}" > "{net_mp}"\n'
+        f'printf \'{{"id":"{manifest2.job_id}"}}\' > "{res_mp}"\n'
+        "exit 0\n"
+    )
+    harbor_mp.chmod(0o755)
+    await run_phase(
+        job_id=manifest2.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_mp,
+        secret=None,
+        harbor_bin=str(harbor_mp),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(fake_docker)),
+        usage=_Sampled(),
+        net_dev=net_mp,
+        measure_registry_pull=measure_by_plat,
+    )
+    # Only completed amd64 partial (50 MB) is dropped; arm64 partial (500 MB) +
+    # completed amd64 (100 MB) sum to 600 MB in us-west1.
+    assert _source_build_pull_evidence(job_dir_mp, [base_ref]) == [
+        ({"linux/amd64": {base_ref}}, {(base_ref, "linux/arm64"): 500_000_000})
+    ]
+    usage_mp = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest2.job_id, BatchPhase.AGENT))
+    )
+    assert usage_mp.registry_pull_bytes_by_region == {
+        "us-east1": 0,
+        "us-west1": 600_000_000,
+    }
+    assert usage_mp.registry_pull_bytes == 600_000_000

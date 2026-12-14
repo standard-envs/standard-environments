@@ -721,3 +721,87 @@ async def test_compressed_layer_bytes_respects_target_platform():
     assert await resolver.compressed_layer_bytes_by_region(
         [ref], platforms={ref: "linux/arm64"}
     ) == {"us-west1": 900}
+
+    # Index listing arm64/v9 before arm64/v8 (or baseline arm64) must not select v9
+    # for either `linux/arm64/v8` or `linux/arm64`, while `linux/arm64/v9` selects v9.
+    v9_idx = "sha256:" + "3" * 64
+    v9_digest = "sha256:" + "4" * 64
+    v8_digest = "sha256:" + "5" * 64
+    base_idx = "sha256:" + "6" * 64
+    v9_ref = f"us-west1-docker.pkg.dev/p/ge/arm-v9-first@{v9_idx}"
+    base_ref = f"us-west1-docker.pkg.dev/p/ge/arm-base-second@{base_idx}"
+
+    def v9_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith(f"/manifests/{v9_idx}"):
+            return httpx.Response(
+                200,
+                json={
+                    "manifests": [
+                        {
+                            "digest": v9_digest,
+                            "platform": {
+                                "os": "linux",
+                                "architecture": "arm64",
+                                "variant": "v9",
+                            },
+                        },
+                        {
+                            "digest": v8_digest,
+                            "platform": {
+                                "os": "linux",
+                                "architecture": "arm64",
+                                "variant": "v8",
+                            },
+                        },
+                    ]
+                },
+            )
+        if path.endswith(f"/manifests/{base_idx}"):
+            return httpx.Response(
+                200,
+                json={
+                    "manifests": [
+                        {
+                            "digest": v9_digest,
+                            "platform": {
+                                "os": "linux",
+                                "architecture": "arm64",
+                                "variant": "v9",
+                            },
+                        },
+                        {
+                            "digest": v8_digest,
+                            "platform": {"os": "linux", "architecture": "arm64"},
+                        },
+                    ]
+                },
+            )
+        if path.endswith(f"/manifests/{v9_digest}"):
+            return httpx.Response(
+                200,
+                json={"layers": [{"digest": "sha256:" + "c" * 64, "size": 500}]},
+            )
+        if path.endswith(f"/manifests/{v8_digest}"):
+            return httpx.Response(
+                200,
+                json={"layers": [{"digest": "sha256:" + "d" * 64, "size": 800}]},
+            )
+        return httpx.Response(404)
+
+    v9_resolver = _resolver(v9_handler)
+    assert await v9_resolver.compressed_layer_bytes_by_region(
+        [v9_ref], platforms={v9_ref: "linux/arm64/v8"}
+    ) == {"us-west1": 800}
+    assert await v9_resolver.compressed_layer_bytes_by_region(
+        [v9_ref], platforms={v9_ref: "linux/arm64"}
+    ) == {"us-west1": 800}
+    assert await v9_resolver.compressed_layer_bytes_by_region(
+        [base_ref], platforms={base_ref: "linux/arm64/v8"}
+    ) == {"us-west1": 800}
+    assert await v9_resolver.compressed_layer_bytes_by_region(
+        [base_ref], platforms={base_ref: "linux/arm64"}
+    ) == {"us-west1": 800}
+    assert await v9_resolver.compressed_layer_bytes_by_region(
+        [v9_ref], platforms={v9_ref: "linux/arm64/v9"}
+    ) == {"us-west1": 500}

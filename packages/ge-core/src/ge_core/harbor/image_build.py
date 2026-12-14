@@ -183,53 +183,86 @@ class _BuildPullTracker:
         for line in lines:
             self._scan_line(line)
 
-    def finish(self) -> tuple[list[str], dict[str, int]]:
-        """Flush trailing line and return `(completed_refs, partial_bytes_by_ref)`."""
+    def _flush_pending(self) -> None:
+        """Scan any buffered trailing partial line once."""
         if self._pending:
             self._scan_line(self._pending)
             self._pending = ""
-        completed = {
-            ref
-            for step_id in self._step_done
-            if step_id in self._step_transferred
-            for ref in self._step_refs.get(step_id, ())
-        }
-        partial_by_ref_blob: dict[str, dict[str, int]] = {}
-        seen_partial_blobs: set[str] = set()
+
+    def _step_platforms(self, step_id: str, ref: str) -> list[str]:
+        """Return all normalized platforms associated with *step_id* and *ref*."""
+        if step_plat := self._step_platform.get(step_id):
+            return [step_plat]
+        if declared := self._declared_platforms.get(ref):
+            return list(declared)
+        return [self._default_platform]
+
+    def _completed_targets(self) -> set[tuple[str, str]]:
+        """Return every `(ref, platform)` pair completed with observed transfer."""
+        targets: set[tuple[str, str]] = set()
+        for step_id in self._step_done:
+            if step_id not in self._step_transferred:
+                continue
+            for ref in self._step_refs.get(step_id, ()):
+                for plat in self._step_platforms(step_id, ref):
+                    targets.add((ref, plat))
+        return targets
+
+    def finish_partial_by_platform(self) -> dict[str, dict[str, int]]:
+        """Return `{ref: {platform: bytes}}` for unfinished pulls."""
+        self._flush_pending()
+        completed_targets = self._completed_targets()
+        partial_by_target_blob: dict[tuple[str, str], dict[str, int]] = {}
+        seen_partial_blobs: set[tuple[str, str]] = set()
         for step_id, blobs in self._step_blob_bytes.items():
             if step_id in self._step_done:
                 continue
             refs = sorted(self._step_refs.get(step_id, ()))
-            if not refs or any(ref in completed for ref in refs):
+            if not refs:
                 continue
             ref = refs[0]
-            ref_blobs = partial_by_ref_blob.setdefault(ref, {})
+            step_plat = self._step_platform.get(step_id)
+            if not step_plat:
+                declared = self._declared_platforms.get(ref)
+                step_plat = (
+                    declared[0]
+                    if declared and len(declared) == 1
+                    else self._default_platform
+                )
+            if any((r, step_plat) in completed_targets for r in refs):
+                continue
+            target_blobs = partial_by_target_blob.setdefault((ref, step_plat), {})
             for blob_digest, n_bytes in blobs.items():
-                if blob_digest in seen_partial_blobs and blob_digest not in ref_blobs:
+                blob_key = (step_plat, blob_digest)
+                if blob_key in seen_partial_blobs and blob_digest not in target_blobs:
                     continue
-                seen_partial_blobs.add(blob_digest)
-                ref_blobs[blob_digest] = max(ref_blobs.get(blob_digest, 0), n_bytes)
+                seen_partial_blobs.add(blob_key)
+                target_blobs[blob_digest] = max(
+                    target_blobs.get(blob_digest, 0), n_bytes
+                )
+        by_ref: dict[str, dict[str, int]] = {}
+        for ref, plat in sorted(partial_by_target_blob):
+            total = sum(partial_by_target_blob[(ref, plat)].values())
+            if total > 0:
+                by_ref.setdefault(ref, {})[plat] = total
+        return by_ref
+
+    def finish(self) -> tuple[list[str], dict[str, int]]:
+        """Flush trailing line and return `(completed_refs, partial_bytes_by_ref)`."""
+        self._flush_pending()
+        completed = {ref for ref, _ in self._completed_targets()}
+        partial_by_plat = self.finish_partial_by_platform()
         partial_bytes = {
-            ref: total
-            for ref in sorted(partial_by_ref_blob)
-            if (total := sum(partial_by_ref_blob[ref].values())) > 0
+            ref: sum(plats.values()) for ref, plats in sorted(partial_by_plat.items())
         }
         return sorted(completed), partial_bytes
 
     def finish_platforms(self) -> dict[str, list[str]]:
         """Return `{ref: sorted_platforms}` for every completed pull step."""
+        self._flush_pending()
         by_ref: dict[str, set[str]] = {}
-        for step_id in self._step_done:
-            if step_id not in self._step_transferred:
-                continue
-            step_plat = self._step_platform.get(step_id)
-            for ref in self._step_refs.get(step_id, ()):
-                if step_plat:
-                    by_ref.setdefault(ref, set()).add(step_plat)
-                elif declared := self._declared_platforms.get(ref):
-                    by_ref.setdefault(ref, set()).update(declared)
-                else:
-                    by_ref.setdefault(ref, set()).add(self._default_platform)
+        for ref, plat in self._completed_targets():
+            by_ref.setdefault(ref, set()).add(plat)
         return {ref: sorted(plats) for ref, plats in sorted(by_ref.items())}
 
     def _scan_line(self, raw_line: str) -> None:
@@ -501,6 +534,9 @@ class TaskImageBuilder:
                     extra["pulled_ref_platforms"] = ref_platforms
                 if partial_pull_bytes:
                     extra["partial_pull_bytes"] = partial_pull_bytes
+                partial_by_plat = pull_tracker.finish_partial_by_platform()
+                if partial_by_plat:
+                    extra["partial_pull_bytes_by_platform"] = partial_by_plat
             self.record(
                 command=args[:3],
                 output=output.decode(errors="replace"),

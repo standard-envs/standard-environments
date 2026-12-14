@@ -2045,80 +2045,11 @@ async def test_all_exist_refuses_a_confirmed_absence_despite_another_error() -> 
     assert transport.batches == [keys]
 
 
-async def test_gcs_storage_location_and_retry_committed_bytes_written(
-    tmp_path: Path,
-) -> None:
-    """`location` returns lowercased bucket location; retry-committed PreconditionFailed
-    counts `bytes_written`, while an already-existing object on attempt 1 counts 0."""
-    from google.api_core.exceptions import ServiceUnavailable
-
+def test_gcs_storage_location_returns_lowercased_bucket_location() -> None:
+    """`location` returns lowercased bucket location when known, else None."""
     client = FakeStorageClient()
     bucket = client.bucket(BUCKET)
     bucket.location = "US-EAST1"
-    bucket.precondition_error = _precondition()
-    storage = gcs_storage(client, BUCKET)
-    assert storage.location == "us-east1"
-
-    # Case 1: upload commits on attempt 1, then raises transient error -> attempt 2
-    # gets PreconditionFailed -> settles via metadata -> counts bytes_written!
-    payload = b"retry-committed-bytes"
-    orig_blob = bucket.blob
-    calls = 0
-
-    def blob_retry_commit(name: str):
-        blob = orig_blob(name)
-        orig_upload = blob.upload_from_string
-
-        def flaky_upload(data: bytes, **kwargs):
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                orig_upload(data, **kwargs)
-                raise ServiceUnavailable("post-commit transport reset")
-            return orig_upload(data, **kwargs)
-
-        blob.upload_from_string = flaky_upload
-        return blob
-
-    bucket.blob = blob_retry_commit
-    await storage.put_bytes(payload)
-    assert calls == 2
-    assert storage.bytes_written == len(payload)
-
-    # Case 2: object already existed before attempt 1 (PreconditionFailed on attempt 1)
-    # -> bytes_written stays unchanged!
-    bucket.blob = orig_blob
-    preexisting = b"already-in-gcs"
-    pre_digest = digest_of(preexisting)
-    await gcs_storage(client, BUCKET).put_bytes(preexisting)
-    before = storage.bytes_written
-    await storage._upload_bytes(pre_digest, preexisting, None)
-    assert storage.bytes_written == before
-
-    # Case 3: file upload retry-committed -> counts bytes_written too!
-    file_data = b"retry-committed-file-payload"
-    src = tmp_path / "payload.bin"
-    src.write_bytes(file_data)
-    file_digest = digest_of(file_data)
-    fcalls = 0
-
-    def blob_file_retry_commit(name: str):
-        blob = orig_blob(name)
-        orig_uf = blob.upload_from_filename
-
-        def flaky_uf(path: str, **kwargs):
-            nonlocal fcalls
-            fcalls += 1
-            if fcalls == 1:
-                orig_uf(path, **kwargs)
-                raise ServiceUnavailable("post-commit file reset")
-            return orig_uf(path, **kwargs)
-
-        blob.upload_from_filename = flaky_uf
-        return blob
-
-    bucket.blob = blob_file_retry_commit
-    before_file = storage.bytes_written
-    await storage._upload_file(file_digest, src, len(file_data), None)
-    assert fcalls == 2
-    assert storage.bytes_written == before_file + len(file_data)
+    assert gcs_storage(client, BUCKET).location == "us-east1"
+    bucket.location = ""
+    assert gcs_storage(client, BUCKET).location is None

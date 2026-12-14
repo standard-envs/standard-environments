@@ -503,10 +503,15 @@ def _task_direct_ar_refs(
     }
 
 
+def _norm_platform(platform: str | None) -> str:
+    """Normalize an optional OCI platform string (None -> `linux/amd64`)."""
+    return (platform or "linux/amd64").strip().lower() or "linux/amd64"
+
+
 def _source_build_pull_evidence(
     job_dir: Path, approved_refs: Collection[str]
-) -> list[tuple[dict[str, set[str]], dict[str, int]]]:
-    """Per-builder `(completed_by_platform, partial_bytes_by_ref)` from
+) -> list[tuple[dict[str, set[str]], dict[tuple[str, str], int]]]:
+    """Per-builder `(completed_by_platform, partial_bytes_by_target)` from
     `image-build-*.jsonl`. Each file is an independent disposable BuildKit cache:
     deduplicate within each builder and sum across builders."""
     candidates = {
@@ -514,11 +519,10 @@ def _source_build_pull_evidence(
     }
     if not candidates:
         return []
-    builders: list[tuple[dict[str, set[str]], dict[str, int]]] = []
+    builders: list[tuple[dict[str, set[str]], dict[tuple[str, str], int]]] = []
     for log_path in sorted(job_dir.rglob("image-build-*.jsonl")):
         completed_by_platform: dict[str, set[str]] = {}
-        completed_all: set[str] = set()
-        partial_by_ref: dict[str, int] = {}
+        partial_by_target: dict[tuple[str, str], int] = {}
         with suppress(OSError, UnicodeDecodeError):
             for raw_line in log_path.read_text(encoding="utf-8").splitlines():
                 with suppress(json.JSONDecodeError):
@@ -558,24 +562,49 @@ def _source_build_pull_evidence(
                                     completed_by_platform.setdefault(
                                         ref_platform, set()
                                     ).add(ref)
-                                completed_all.add(ref)
-                    partial_map = event.get("partial_pull_bytes")
-                    if isinstance(partial_map, Mapping):
-                        for ref, n_bytes in partial_map.items():
-                            if (
+                    partial_by_plat_map = event.get("partial_pull_bytes_by_platform")
+                    if isinstance(partial_by_plat_map, Mapping):
+                        for ref, plat_bytes in partial_by_plat_map.items():
+                            if not (
                                 isinstance(ref, str)
                                 and ref in candidates
-                                and isinstance(n_bytes, int)
-                                and not isinstance(n_bytes, bool)
-                                and n_bytes > 0
+                                and isinstance(plat_bytes, Mapping)
                             ):
-                                partial_by_ref[ref] = max(
-                                    partial_by_ref.get(ref, 0), n_bytes
-                                )
-        for ref in completed_all:
-            partial_by_ref.pop(ref, None)
-        if completed_by_platform or partial_by_ref:
-            builders.append((completed_by_platform, partial_by_ref))
+                                continue
+                            for plat, n_bytes in plat_bytes.items():
+                                if (
+                                    isinstance(plat, str)
+                                    and plat.strip()
+                                    and isinstance(n_bytes, int)
+                                    and not isinstance(n_bytes, bool)
+                                    and n_bytes > 0
+                                ):
+                                    key = (ref, _norm_platform(plat))
+                                    partial_by_target[key] = max(
+                                        partial_by_target.get(key, 0), n_bytes
+                                    )
+                    else:
+                        partial_map = event.get("partial_pull_bytes")
+                        if isinstance(partial_map, Mapping):
+                            norm_default = _norm_platform(default_platform)
+                            for ref, n_bytes in partial_map.items():
+                                if (
+                                    isinstance(ref, str)
+                                    and ref in candidates
+                                    and isinstance(n_bytes, int)
+                                    and not isinstance(n_bytes, bool)
+                                    and n_bytes > 0
+                                ):
+                                    key = (ref, norm_default)
+                                    partial_by_target[key] = max(
+                                        partial_by_target.get(key, 0), n_bytes
+                                    )
+        for plat, refs in completed_by_platform.items():
+            norm_plat = _norm_platform(plat)
+            for ref in refs:
+                partial_by_target.pop((ref, norm_plat), None)
+        if completed_by_platform or partial_by_target:
+            builders.append((completed_by_platform, partial_by_target))
     return builders
 
 
@@ -692,7 +721,6 @@ async def run_phase(
     """Run one Harbor phase with pinned image aliases and publish its evidence."""
     started_at = datetime.now(UTC)
     net_start = read_net_dev(net_dev)
-    named_write_start = getattr(named, "bytes_written", None)
     raw = await named.read(manifest_object(job_id, phase))
     manifest = PhaseManifest.model_validate_json(raw)
     if manifest.job_id != job_id or manifest.phase is not phase:
@@ -821,10 +849,6 @@ async def run_phase(
     pull_measured = False
     measured_pull_targets: set[tuple[str, str]] = set()
 
-    def _norm_platform(platform: str | None) -> str:
-        """Normalize an optional OCI platform string (None -> `linux/amd64`)."""
-        return (platform or "linux/amd64").strip().lower() or "linux/amd64"
-
     def _record_pull(
         remote: str,
         n_bytes: int,
@@ -859,7 +883,6 @@ async def run_phase(
     await asyncio.to_thread(stage_fn, staged_images)
     failed_direct_ar_targets: set[tuple[str, str | None]] = set()
     failed_prepull_rx_by_target: dict[tuple[str, str], int] = {}
-    prepull_rx_unknown = False
     if not approvals and prepull_ar_image is not None:
         prepull_accepts_platform = False
         with suppress(TypeError, ValueError):
@@ -893,16 +916,13 @@ async def run_phase(
             else:
                 failed_direct_ar_targets.add((ref, plat))
                 if rx_bytes is not None:
-                    # Preserve wire rx bytes transferred before failure so PGA
-                    # traffic is never billed as Cloud NAT.
+                    # Preserve wire rx bytes transferred before failure.
                     recorded_rx = max(rx_bytes, 0)
                     key = (ref, norm_plat)
                     failed_prepull_rx_by_target[key] = (
                         failed_prepull_rx_by_target.get(key, 0) + recorded_rx
                     )
                     _record_pull(ref, recorded_rx, platform=plat, mark_measured=False)
-                else:
-                    prepull_rx_unknown = True
     pre_harbor_digests: frozenset[str] = frozenset()
     if failed_direct_ar_targets and local_repo_digests is not None:
         with suppress(Exception):
@@ -1152,15 +1172,16 @@ async def run_phase(
     lock_ar_refs = await asyncio.to_thread(_lock_ar_refs, job_dir)
     partial_source_by_region: dict[str, int] = {}
     source_batches: list[tuple[set[str], dict[str, str]]] = []
-    measured_refs_any_platform = {ref for ref, _ in measured_pull_targets}
     if approvals:
         source_dep_refs = set(manifest.images.values()) - set(staged_images.values())
         builder_evidence = await asyncio.to_thread(
             _source_build_pull_evidence, job_dir, source_dep_refs
         )
-        for completed_by_platform, partial_by_ref in builder_evidence:
-            for ref, n_bytes in partial_by_ref.items():
-                if ref in measured_refs_any_platform or ref in lock_ar_refs:
+        for completed_by_platform, partial_by_target in builder_evidence:
+            for (ref, norm_plat), n_bytes in partial_by_target.items():
+                if (ref, norm_plat) in measured_pull_targets or (
+                    ref in lock_ar_refs and norm_plat == _norm_platform(None)
+                ):
                     continue
                 region = registry_region_for(ref)
                 if region is not None and n_bytes > 0:
@@ -1216,9 +1237,7 @@ async def run_phase(
     unmeasured_host_targets = (
         all_host_ar_targets - measured_pull_targets - all_source_ar_targets
     )
-    tree_write_before = getattr(tree_cas, "bytes_written", None)
     stored = await put_run_tree(tree_cas, job_dir)
-    tree_write_after = getattr(tree_cas, "bytes_written", None)
     net_end = read_net_dev(net_dev) if net_start is not None else None
     net_rx_delta: int | None = None
     net_tx_delta: int | None = None
@@ -1270,7 +1289,6 @@ async def run_phase(
                     prior_host_rx_by_region,
                 )
             )
-    registry_pull_incomplete = prepull_rx_unknown
     if measure_registry_pull is not None:
         if measure_batches:
             accepts_platforms = False
@@ -1306,12 +1324,8 @@ async def run_phase(
                             for reg, n_bytes in extra.items()
                         }
                     _add_capped_region_bytes(extra)
-                else:
-                    registry_pull_incomplete = True
         elif not all_ar_targets or approvals:
             pull_measured = True
-    elif measure_batches:
-        registry_pull_incomplete = True
     if measured is not None:
         if limits is not None:
             measured.limit_cpus, measured.limit_memory_mib = (
@@ -1332,21 +1346,9 @@ async def run_phase(
             measured.trials_with_failed_collection = failed_collection_count(harbor_job)
         if cas_tracked:
             measured.cas_read_bytes = cas_read_bytes
-        cas_write_bytes = 0
-        cas_write_tracked = False
-        if isinstance(tree_write_before, int) and isinstance(tree_write_after, int):
-            cas_write_tracked = True
-            cas_write_bytes += max(tree_write_after - tree_write_before, 0)
-        named_write_after = getattr(named, "bytes_written", None)
-        if isinstance(named_write_start, int) and isinstance(named_write_after, int):
-            cas_write_tracked = True
-            cas_write_bytes += max(named_write_after - named_write_start, 0)
-        if cas_write_tracked:
-            measured.cas_write_bytes = cas_write_bytes
         if pull_measured:
             measured.registry_pull_bytes_by_region = dict(pull_by_region)
             measured.registry_pull_bytes = sum(pull_by_region.values())
-        measured.registry_pull_incomplete = registry_pull_incomplete
         if net_rx_delta is not None and net_tx_delta is not None:
             measured.net_rx_bytes, measured.net_tx_bytes = net_rx_delta, net_tx_delta
         try:

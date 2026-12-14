@@ -349,7 +349,6 @@ class GcsStorage:
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
         self._bytes_read = 0
-        self._bytes_written = 0
         if native_client:
             self._validate_bucket()
 
@@ -361,11 +360,6 @@ class GcsStorage:
     def bytes_read(self) -> int:
         """Exact object bytes downloaded through this storage adapter."""
         return self._bytes_read
-
-    @property
-    def bytes_written(self) -> int:
-        """Exact object bytes uploaded through this storage adapter."""
-        return self._bytes_written
 
     @property
     def location(self) -> str | None:
@@ -595,42 +589,31 @@ class GcsStorage:
 
         if await self._already_present(blob, digest, len(data), md5_when_present):
             return False
-        attempts = 0
-
-        def _do_upload() -> Any:
-            nonlocal attempts
-            attempts += 1
-            return blob.upload_from_string(
+        try:
+            await self._call(
+                blob.upload_from_string,
                 data,
                 content_type=content_type,
                 if_generation_match=0,
                 timeout=_TIMEOUT,
                 retry=None,
             )
-
-        try:
-            await self._call(_do_upload)
         except PreconditionFailed as exc:
             settled = await self._settle_from_metadata(
                 blob, digest, len(data), _md5_of(data)
             )
             if settled:
-                if attempts > 1:
-                    self._bytes_written += len(data)
                 return False
             existing = await self._read_bytes(digest)
             if existing != data:
                 raise ValueError(
                     f"existing object conflicts with digest {digest}"
                 ) from exc
-            if attempts > 1:
-                self._bytes_written += len(data)
             return False
         if blob.size is None:
             await self._reload(blob, digest)
         if int(blob.size) != len(data):
             raise ValueError(f"uploaded object size does not match for {digest}")
-        self._bytes_written += len(data)
         return True
 
     async def _upload_file(
@@ -647,21 +630,15 @@ class GcsStorage:
 
         if await self._already_present(blob, digest, size, md5_when_present):
             return False
-        attempts = 0
-
-        def _do_upload() -> Any:
-            nonlocal attempts
-            attempts += 1
-            return blob.upload_from_filename(
+        try:
+            await self._call(
+                blob.upload_from_filename,
                 str(source),
                 content_type=content_type,
                 if_generation_match=0,
                 timeout=_TIMEOUT,
                 retry=None,
             )
-
-        try:
-            await self._call(_do_upload)
         except PreconditionFailed as exc:
             # The object is already there. Ask the provider what it holds
             # rather than fetching it: on a corpus that dedups 15x, downloading
@@ -677,8 +654,6 @@ class GcsStorage:
             if (source_digest, source_size) != (digest, size):
                 raise ValueError(f"staged source changed for {digest}") from exc
             if await self._settle_from_metadata(blob, digest, size, source_md5):
-                if attempts > 1:
-                    self._bytes_written += size
                 return False
             fd, name = tempfile.mkstemp()
             os.close(fd)
@@ -689,14 +664,11 @@ class GcsStorage:
                     raise ValueError(f"staged source changed for {digest}")
             finally:
                 existing.unlink(missing_ok=True)
-            if attempts > 1:
-                self._bytes_written += size
             return False
         if blob.size is None:
             await self._reload(blob, digest)
         if int(blob.size) != size:
             raise ValueError(f"uploaded object size does not match for {digest}")
-        self._bytes_written += size
         return True
 
     async def put_bytes(
