@@ -60,13 +60,21 @@ attempt and `in_flight_charges` prices its running time; the balance moves only 
    at or after `charges_from`, since the ledger debits no earlier one. It refuses with
    `SpendRefused` when the balance less that running charge is at or below 0 cents. An
    organization with no billing row, another plan, a later enrollment or no organization at
-   all is allowed after the first read alone. It returns the organization it read.
+   all is allowed after the first read alone. It returns the organization it read, or the
+   one named when that one is not found. The payer checked is the payer billed: each
+   caller stores what the gate returned as the new row's `organization_id`, or passes it
+   to the children a fan-out queues, so nothing resolves `launch_organization` a second
+   time after the check. Otherwise a member who switches organizations mid-request could
+   be checked against one organization and billed to another.
 2. **Where it runs.** Beside each existing `enforce_ceiling`, after any idempotent replay:
    jobs, run groups, comparisons, campaign launches and joins, agent and grading retries,
    operator run-group retries, additional gradings, the first validity-gate rung, Harbor
    checks, trial analysis, plugin runs (Analyze, refinements, triggers and Slack), Task QA
-   when it starts a runtime, and trace uploads. A group, a grading press or an operator
-   retry reads each payer's balance once and passes `balance_checked=True` to its children.
+   when it starts a runtime, and trace uploads. A fan-out reads each payer's balance once:
+   a group passes the organization it read and `balance_checked=True` to its children, an
+   added judge passes `retry_grading_job` the organization read for each one it named
+   (`checked_organizations`), and an operator retry passes `balance_checked=True` and then
+   gates the organizations its replacements stored.
 3. **What goes on.** A chained gate rung (an oracle after its nop, the quality check),
    Spot and placement replacements, and an automatic retry the platform pays for
    (`payer_for(FAILED, failure_reason)` is `Payer.PLATFORM`) are accepted work and are not

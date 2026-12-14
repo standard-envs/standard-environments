@@ -526,9 +526,9 @@ def prepaid_credit_left(monkeypatch: pytest.MonkeyPatch) -> None:
     read; `test_launch_gate.py` tests the gate and a wiring test patches over this."""
     from ge_api.services import launch_gate
 
-    async def allowed(*args: object, **kwargs: object) -> None:
-        """No organization read, so nothing is refused."""
-        return None
+    async def allowed(*args: object, **kwargs: object) -> object:
+        """Refuse nothing and, as the gate does, return the organization named."""
+        return kwargs.get("organization_id")
 
     gate = launch_gate.require_prepaid_launch_balance
     # Review finding (local review, lazy imports) shown invalid: every call site imports

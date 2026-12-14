@@ -147,14 +147,11 @@ async def test_a_saved_native_pick_readmits_its_catalog_bound_option() -> None:
     assert kwargs == {"reasoning_effort": "high"}
 
 
-async def test_a_spent_organization_admits_no_harbor_checks(monkeypatch) -> None:
-    """The prepaid gate reads the pick owner's balance after the spend ceiling, and its
-    refusal comes before the lane is admitted or any row is added."""
+def _checks_scene(monkeypatch, gate: AsyncMock) -> AsyncMock:
+    """Harbor checks for one pick up to its lane admission, every step but *gate*
+    passing; returns the spend ceiling."""
     key = uuid4()
     ceiling = AsyncMock()
-    gate = AsyncMock(
-        side_effect=SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
-    )
     for name, value in {
         "_latest": AsyncMock(return_value=None),
         "_ladder_active": AsyncMock(return_value=False),
@@ -170,24 +167,58 @@ async def test_a_spent_organization_admits_no_harbor_checks(monkeypatch) -> None
         "require_prepaid_launch_balance": gate,
     }.items():
         monkeypatch.setattr(harbor_checks, name, value)
+    return ceiling
+
+
+async def _checks(session: MagicMock, admit: AsyncMock, meter: object) -> None:
+    """Press Harbor checks on one task as its pick's owner."""
+    await harbor_checks.enqueue_harbor_checks(
+        session,
+        SimpleNamespace(
+            task_id=uuid4(),
+            draft_revision_id=None,
+            archive_digest="sha256:" + "a" * 64,
+            digest="digest",
+        ),
+        submitted_by="owner",
+        pressed_by="owner",
+        meter=meter,
+        environment="gcpbatch",
+        admit=admit,
+        pick=SimpleNamespace(picked_model=None),
+        estimated_usd=1.5,
+    )
+
+
+async def test_a_spent_organization_admits_no_harbor_checks(monkeypatch) -> None:
+    """The prepaid gate reads the pick owner's balance after the spend ceiling, and its
+    refusal comes before the lane is admitted or any row is added."""
+    gate = AsyncMock(
+        side_effect=SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+    )
+    ceiling = _checks_scene(monkeypatch, gate)
     session, admit, meter = MagicMock(), AsyncMock(), object()
 
     with pytest.raises(SpendRefused):
-        await harbor_checks.enqueue_harbor_checks(
-            session,
-            SimpleNamespace(
-                task_id=uuid4(), draft_revision_id=None, archive_digest="d"
-            ),
-            submitted_by="owner",
-            pressed_by="owner",
-            meter=meter,
-            environment="gcpbatch",
-            admit=admit,
-            pick=SimpleNamespace(picked_model=None),
-            estimated_usd=1.5,
-        )
+        await _checks(session, admit, meter)
 
     ceiling.assert_awaited_once_with(meter, user_id="owner", estimated_usd=1.5)
     gate.assert_awaited_once_with(session, user_id="owner")
     admit.assert_not_awaited()
     session.add.assert_not_called()
+
+
+async def test_harbor_checks_are_filed_under_the_organization_they_read(
+    monkeypatch,
+) -> None:
+    """The job gets the organization the gate read, so a switch mid-request cannot
+    move the bill."""
+    checked = uuid4()
+    _checks_scene(monkeypatch, AsyncMock(return_value=checked))
+    session = MagicMock(flush=AsyncMock())
+    admit = AsyncMock(return_value=({}, {}))
+
+    await _checks(session, admit, object())
+
+    [job, *_] = [call.args[0] for call in session.add.call_args_list]
+    assert job.organization_id == checked

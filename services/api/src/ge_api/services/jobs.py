@@ -2306,7 +2306,7 @@ async def retry_agent_job(
                 submitted_by=submitted_by,
             )
         organization_id = await retry_organization(session, source, submitted_by)
-        await require_prepaid_launch_balance(
+        organization_id = await require_prepaid_launch_balance(
             session, user_id=submitted_by, organization_id=organization_id
         )
     except BaseException:
@@ -2459,6 +2459,8 @@ async def retry_grading_job(
     organization_cache: OrganizationCache | None = None,
     # True when a fan-out already ran the prepaid gate once for every grading.
     balance_checked: bool = False,
+    # From a fan-out that gated first: the organization read for each one it named.
+    checked_organizations: Mapping[UUID | None, UUID | None] | None = None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
     pick another reviewed judge, *task_id* pin a version, *environment* pick a lane;
@@ -2797,8 +2799,10 @@ async def retry_grading_job(
     organization_id = await retry_organization(
         session, grading, submitted_by, cache=organization_cache
     )
-    if not balance_checked:
-        await require_prepaid_launch_balance(
+    if checked_organizations is not None:
+        organization_id = checked_organizations[organization_id]
+    elif not balance_checked:
+        organization_id = await require_prepaid_launch_balance(
             session, user_id=submitted_by, organization_id=organization_id
         )
     # Another version's or lane's images were admitted and probed just above.
@@ -5496,7 +5500,7 @@ async def submit_task_job(
         await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
     if not balance_checked:
         try:
-            await require_prepaid_launch_balance(
+            organization_id = await require_prepaid_launch_balance(
                 session, user_id=submitted_by, organization_id=organization_id
             )
         except SpendRefused:

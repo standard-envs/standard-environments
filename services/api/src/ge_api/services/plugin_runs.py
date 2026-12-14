@@ -1110,7 +1110,9 @@ async def launch_plugin_run(
     if active is not None:
         return active
     try:
-        await require_prepaid_launch_balance(session, user_id=principal.user_id)
+        organization_id = await require_prepaid_launch_balance(
+            session, user_id=principal.user_id
+        )
     except SpendRefused as exc:
         raise PluginRunRefused(str(exc), code=BALANCE_EXHAUSTED) from exc
     if spec.kind is AnalysisTarget.COMPARISON:
@@ -1219,6 +1221,7 @@ async def launch_plugin_run(
         effort=_effort(picks[first].agent_options),
         credential_id=credentials[first].credential_id,
         submitted_by=principal.user_id,
+        organization_id=organization_id,
         status=AnalysisStatus.QUEUED,
         previous_analysis_id=previous_analysis_id,
         baseline_analysis_id=spec.baseline_analysis_id,

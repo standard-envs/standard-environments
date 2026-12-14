@@ -55,8 +55,8 @@ async def require_prepaid_launch_balance(
     organization_id: UUID | None = None,
     now: datetime | None = None,
 ) -> UUID | None:
-    """Refuse with `SpendRefused` per `prepaid_refusal`, reading *organization_id*, else
-    the user's launch organization, unlocked; return the one read."""
+    """Refuse per `prepaid_refusal`, reading *organization_id* or else the user's launch
+    organization, unlocked; return the organization read, which the caller stores."""
     if organization_id is None and user_id is None:
         return None
     target = (
@@ -77,7 +77,7 @@ async def require_prepaid_launch_balance(
         )
     ).one_or_none()
     if row is None:
-        return None
+        return organization_id
     now = now or datetime.now(UTC)
     if not enrolled_prepaid(charges_from=row.charges_from, plan=row.plan, now=now):
         return row.organization_id

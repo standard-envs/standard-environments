@@ -597,7 +597,9 @@ async def enqueue_harbor_checks(
         raise HarborChecksRefused(str(exc)) from exc
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
-    await require_prepaid_launch_balance(session, user_id=submitted_by)
+    organization_id = await require_prepaid_launch_balance(
+        session, user_id=submitted_by
+    )
     # Admit last: the lane's admission may start an image publish, so every refusal
     # (pick, key, options, judge, env, spend) comes before it.
     try:
@@ -626,6 +628,7 @@ async def enqueue_harbor_checks(
         env=env_rows,
         kind=GATE_KIND,
         submitted_by=submitted_by,
+        organization_id=organization_id,
         status=RunStatus.PENDING,
         environment=environment,
         **{**sandbox_columns(environment_kwargs), "sandbox_graded_in_place": True},

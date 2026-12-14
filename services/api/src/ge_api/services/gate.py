@@ -550,9 +550,12 @@ async def enqueue_gate_run_idempotent(
         )
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+    organization_id: UUID | None = None
     if predecessor_job_id is None:
         # A rung chained behind an admitted one is accepted work, so it is not gated.
-        await require_prepaid_launch_balance(session, user_id=submitted_by)
+        organization_id = await require_prepaid_launch_balance(
+            session, user_id=submitted_by
+        )
 
     job = JobSubmission(
         credentials=[
@@ -562,6 +565,7 @@ async def enqueue_gate_run_idempotent(
         env=env_rows,
         kind=GATE_KIND,
         submitted_by=submitted_by,
+        organization_id=organization_id,
         status=RunStatus.PENDING,
         environment=environment,
         harbor_job_config=gate_job_config(task_reference(task.archive_digest), rung),

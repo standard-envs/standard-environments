@@ -619,7 +619,8 @@ async def submit_group(
     )
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
-    await require_prepaid_launch_balance(
+    # Filed under the organization read, so a switch mid-request cannot move the bill.
+    organization_id = await require_prepaid_launch_balance(
         session, user_id=principal.user_id, organization_id=organization_id
     )
     from ge_api.services.skill_refinement import benchmark_skill_default
@@ -831,7 +832,8 @@ async def submit_comparison(
         return RunGroupComparisonRead(comparison_id=replayed_id, groups=replayed)
     if any(entry.replayed for entry in prepared):
         raise RunGroupRefused("idempotency key belongs to another run intent")
-    await require_prepaid_launch_balance(
+    # Filed under the organization read, so a switch mid-request cannot move the bill.
+    organization_id = await require_prepaid_launch_balance(
         session, user_id=principal.user_id, organization_id=organization_id
     )
     from ge_api.services.skill_refinement import benchmark_skill_default

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -83,19 +83,21 @@ async def test_each_payer_is_read_once_and_no_grading_reads_it_again(
     monkeypatch,
 ) -> None:
     """Three gradings under two organizations make two gate reads, and each grading
-    is queued with the balance already checked."""
-    gate = AsyncMock(return_value=None)
-    press = _press(monkeypatch, gate)
+    is queued with the organization the gate read for its own, not resolved again."""
+    read = {LAB: uuid4(), PERSONAL: uuid4()}
+
+    async def gate(_session, *, user_id, organization_id):
+        """The organization the gate read for the one it was named."""
+        return read[organization_id]
+
+    press = _press(monkeypatch, AsyncMock(side_effect=gate))
 
     result = await _add_judge(press)
 
     assert result.queued_count == 3
-    assert sorted(c.kwargs["organization_id"] for c in gate.await_args_list) == [
-        LAB,
-        PERSONAL,
-    ]
-    gate.assert_any_await(ANY, user_id="alice", organization_id=LAB)
-    assert {c.kwargs["balance_checked"] for c in press.retry.await_args_list} == {True}
+    checked = [c.kwargs["checked_organizations"] for c in press.retry.await_args_list]
+    assert checked == [read] * 3
+    assert all("balance_checked" not in c.kwargs for c in press.retry.await_args_list)
 
 
 async def test_a_spent_payer_queues_no_grading(monkeypatch) -> None:

@@ -355,7 +355,9 @@ async def enqueue_trial_analysis(
         usd_per_million_tokens=blended_usd_per_million_tokens,
     )
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
-    await require_prepaid_launch_balance(session, user_id=submitted_by)
+    organization_id = await require_prepaid_launch_balance(
+        session, user_id=submitted_by
+    )
     job_id = uuid4()
     route = None
     channel = None
@@ -466,6 +468,7 @@ async def enqueue_trial_analysis(
         credentials=credentials,
         kind=TRIAL_ANALYZE_KIND,
         submitted_by=submitted_by,
+        organization_id=organization_id,
         status=RunStatus.PENDING,
         environment=environment,
         harbor_job_config=config,

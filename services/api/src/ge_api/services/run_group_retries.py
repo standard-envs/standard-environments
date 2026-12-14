@@ -3433,7 +3433,7 @@ async def _create_run_group_attempt_replacement(
             and payer_for(AttemptOutcome.FAILED, source.failure_reason) is Payer.USER
         ):
             try:
-                await require_prepaid_launch_balance(
+                organization_id = await require_prepaid_launch_balance(
                     session,
                     user_id=source.submitted_by,
                     organization_id=organization_id,

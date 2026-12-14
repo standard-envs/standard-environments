@@ -1008,6 +1008,38 @@ async def test_only_a_first_rung_reads_the_prepaid_balance(monkeypatch) -> None:
     gate.assert_awaited_once()
 
 
+async def test_a_first_rung_is_filed_under_the_organization_it_read(
+    monkeypatch,
+) -> None:
+    """A new gate run gets the organization the gate read, so a switch mid-request
+    cannot move the bill; a chained rung, not gated, leaves it to the database."""
+    checked = uuid4()
+    monkeypatch.setattr(
+        gate_svc, "require_prepaid_launch_balance", AsyncMock(return_value=checked)
+    )
+    task_id = uuid4()
+    first = _session()
+    first.execute.return_value = _ExecuteResult(rows=[])
+    result = await gate_svc.enqueue_gate_run_idempotent(
+        first, _subject(task_id=task_id), meter=_meter(), submitted_by="user-1"
+    )
+    assert result.job.organization_id == checked
+
+    pred_id = uuid4()
+    nop = _gate_run(job_id=pred_id, task_id=task_id, rung=GateRung.NOP)
+    chained = _session({(ValidityGateRun, pred_id): nop})
+    chained.execute.side_effect = [_ExecuteResult(), _ExecuteResult(rows=[])]
+    result = await gate_svc.enqueue_gate_run_idempotent(
+        chained,
+        _subject(task_id=task_id),
+        meter=_meter(),
+        submitted_by="user-1",
+        rung=GateRung.ORACLE,
+        predecessor_job_id=pred_id,
+    )
+    assert result.job.organization_id is None
+
+
 async def test_enqueue_gate_run_idempotent_replays_active_and_predecessor() -> None:
     """Matching active jobs (or recovering oracle) and predecessor replays reuse job."""
     task_id = uuid4()

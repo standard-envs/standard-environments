@@ -5,13 +5,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
-from ge_api.services import plugin_runs, skill_refinement
+from ge_api.services import live_changes, plugin_runs, skill_refinement
 from ge_api.services.analyses import AnalysisTargetMissing, AnalysisTargetSpec
 from ge_api.services.credentials import CredentialUnusable
 from ge_api.services.plugin_runs import (
@@ -989,43 +989,52 @@ async def test_cancelling_a_finished_run_does_not_rewrite_it() -> None:
     assert session.flush.await_count == 0
 
 
-async def test_a_spent_organization_launches_no_plugin_run(monkeypatch) -> None:
-    """After the pick and replay checks, the prepaid gate's refusal is the run's
-    `balance_exhausted` refusal, which a trigger or Slack order hears, unprobed."""
+async def _answer(value):
+    """An awaitable stand-in returning *value*."""
+    return value
+
+
+def _jobs_launch(monkeypatch, gate: AsyncMock, probe: object) -> tuple:
+    """A jobs analysis launched by an admin with one key, every check before the
+    prepaid *gate* passing; returns its spec and session."""
     spec = AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=(uuid4(),))
     monkeypatch.setattr(plugin_runs, "load", lambda name: _found(targets=("jobs",)))
     key = SimpleNamespace(
         credential_id="c1", user_id=ADMIN.user_id, label="key", revoked_at=None
     )
     session = AsyncMock()
+    session.add = MagicMock()
+    session.add_all = MagicMock()
     session.get.side_effect = [SimpleNamespace(launch=PluginLaunch.ADMINS), key]
+    monkeypatch.setattr(
+        plugin_runs,
+        "launch_picks",
+        lambda *a, **k: _answer({"triage": PluginPick("claude", "m", "c1")}),
+    )
+    monkeypatch.setattr(plugin_runs, "published_skill_files", lambda found: ())
+    monkeypatch.setattr(plugin_runs, "_check_route", lambda *args, **kwargs: None)
+    monkeypatch.setattr(plugin_runs, "_check_role", lambda *args: None)
+    monkeypatch.setattr(plugin_runs, "resolve_target", lambda *a: _answer(object()))
+    monkeypatch.setattr(plugin_runs, "parties_active", lambda *a: _answer(True))
+    monkeypatch.setattr(plugin_runs, "_active_launch", lambda *a, **k: _answer(None))
+    monkeypatch.setattr(
+        skill_refinement, "active_plugin_overlay", lambda *a: _answer(None)
+    )
+    monkeypatch.setattr(plugin_runs, "CredentialPreflight", probe)
+    monkeypatch.setattr(plugin_runs, "require_prepaid_launch_balance", gate)
+    return spec, session
 
-    async def answer(value):
-        """An awaitable stand-in returning *value*."""
-        return value
 
+async def test_a_spent_organization_launches_no_plugin_run(monkeypatch) -> None:
+    """After the pick and replay checks, the prepaid gate's refusal is the run's
+    `balance_exhausted` refusal, which a trigger or Slack order hears, unprobed."""
     probe = AsyncMock()
     gate = AsyncMock(
         side_effect=SpendRefused(
             CeilingDecision(allowed=False, estimated_usd=0.0, reason="no credit")
         )
     )
-    monkeypatch.setattr(
-        plugin_runs,
-        "launch_picks",
-        lambda *a, **k: answer({"triage": PluginPick("claude", "m", "c1")}),
-    )
-    monkeypatch.setattr(plugin_runs, "published_skill_files", lambda found: ())
-    monkeypatch.setattr(plugin_runs, "_check_route", lambda *args, **kwargs: None)
-    monkeypatch.setattr(plugin_runs, "_check_role", lambda *args: None)
-    monkeypatch.setattr(plugin_runs, "resolve_target", lambda *a: answer(object()))
-    monkeypatch.setattr(plugin_runs, "parties_active", lambda *a: answer(True))
-    monkeypatch.setattr(plugin_runs, "_active_launch", lambda *a, **k: answer(None))
-    monkeypatch.setattr(
-        skill_refinement, "active_plugin_overlay", lambda *a: answer(None)
-    )
-    monkeypatch.setattr(plugin_runs, "CredentialPreflight", probe)
-    monkeypatch.setattr(plugin_runs, "require_prepaid_launch_balance", gate)
+    spec, session = _jobs_launch(monkeypatch, gate, probe)
 
     with pytest.raises(PluginRunRefused, match="no credit") as refused:
         await launch_plugin_run(
@@ -1036,3 +1045,31 @@ async def test_a_spent_organization_launches_no_plugin_run(monkeypatch) -> None:
     gate.assert_awaited_once_with(session, user_id=ADMIN.user_id)
     probe.assert_not_called()
     session.add.assert_not_called()
+
+
+async def test_a_plugin_run_is_filed_under_the_organization_it_read(
+    monkeypatch,
+) -> None:
+    """The analysis gets the organization the gate read, so a switch mid-request
+    cannot move the bill."""
+    checked = uuid4()
+    probe = MagicMock(return_value=AsyncMock())
+    spec, session = _jobs_launch(monkeypatch, AsyncMock(return_value=checked), probe)
+    picked = SimpleNamespace(name="m", stored="m")
+    monkeypatch.setattr(
+        plugin_runs, "credential_health", lambda _key: CredentialHealth.VALID
+    )
+    monkeypatch.setattr(
+        plugin_runs, "_admit_role", AsyncMock(return_value=(picked, None))
+    )
+    monkeypatch.setattr(plugin_runs, "lock_credential_admission_scope", AsyncMock())
+    monkeypatch.setattr(
+        plugin_runs, "_override_credential_refusal", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(live_changes, "notify_benchmark_analyses", AsyncMock())
+
+    analysis = await launch_plugin_run(
+        session, MagicMock(), None, spec, ADMIN, "review", catalogs=None
+    )
+
+    assert analysis.organization_id == checked

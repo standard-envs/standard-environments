@@ -245,6 +245,7 @@ async def add_judge_to_run_group(
             estimated_usd=estimate,
         )
     organization_cache: OrganizationCache = {}
+    checked: dict[UUID | None, UUID | None] = {}
     if candidates:
         # As a group submit or retry does: each job may fit, but the press is the sum.
         await enforce_ceiling(
@@ -262,10 +263,13 @@ async def add_judge_to_run_group(
                     session, grading, principal.user_id, cache=organization_cache
                 )
             )
-        for organization_id in organizations:
-            await require_prepaid_launch_balance(
+        # Each grading is filed under the organization read for it, not resolved again.
+        checked = {
+            organization_id: await require_prepaid_launch_balance(
                 session, user_id=principal.user_id, organization_id=organization_id
             )
+            for organization_id in organizations
+        }
     queued: list[JobSubmission] = []
     for trial in candidates:
         try:
@@ -289,7 +293,7 @@ async def add_judge_to_run_group(
                     lane_refusal=regrade.lane_refusal,
                     purpose=ADDITIONAL_GRADING,
                     organization_cache=organization_cache,
-                    balance_checked=True,
+                    checked_organizations=checked,
                 )
         except (
             JobSubmissionRefused,

@@ -16,6 +16,9 @@ from ge_api.services.launch_organization import retry_organization
 from ge_core.models.task import GateRung
 from ge_core.ports.runner import RunStatus
 
+#: The organization a mocked gate says it read, unlike any the launch names.
+CHECKED = UUID(int=9)
+
 
 @pytest.mark.parametrize(
     "submitter, organization", [("bob", UUID(int=1)), ("alice", None)]
@@ -222,6 +225,21 @@ async def test_automatic_retry_of_a_customer_paid_failure_is_gated(monkeypatch, 
         await call()
     gate.assert_awaited_once_with(ANY, user_id="alice", organization_id=UUID(int=1))
     builder.assert_not_called()
+
+
+@pytest.mark.parametrize("allowed", [UUID(int=1), None])
+async def test_automatic_retry_is_filed_under_the_organization_it_read(
+    monkeypatch, allowed
+):
+    """A gated replacement gets the organization the gate read, not one the database
+    resolves later, so a switch mid-request cannot move the bill."""
+    call, builder, _ = _replacement_harness(monkeypatch, allowed)
+    gate = AsyncMock(return_value=CHECKED)
+    monkeypatch.setattr(retries, "require_prepaid_launch_balance", gate)
+    with pytest.raises(RuntimeError, match="captured"):
+        await call()
+    gate.assert_awaited_once_with(ANY, user_id="alice", organization_id=allowed)
+    assert builder.call_args.kwargs["organization_id"] == CHECKED
 
 
 @pytest.mark.parametrize(
@@ -454,7 +472,7 @@ async def test_submitted_child_job_writes_organization(monkeypatch, balance_chec
     monkeypatch.setattr(jobs, "task_job_config", lambda *args, **kwargs: {})
     monkeypatch.setattr(jobs, "plan_continuation", lambda *_: None)
     monkeypatch.setattr(jobs, "enforce_ceiling", ceiling)
-    gate = AsyncMock()
+    gate = AsyncMock(return_value=CHECKED)
     monkeypatch.setattr(jobs, "require_prepaid_launch_balance", gate)
 
     with pytest.raises(RuntimeError, match="captured"):
@@ -472,7 +490,9 @@ async def test_submitted_child_job_writes_organization(monkeypatch, balance_chec
             balance_checked=balance_checked,
         )
 
-    assert constructor.call_args.kwargs["organization_id"] == UUID(int=1)
+    # A job that read the balance itself is filed under the organization it read.
+    filed = UUID(int=1) if balance_checked else CHECKED
+    assert constructor.call_args.kwargs["organization_id"] == filed
     if balance_checked:
         gate.assert_not_awaited()
     else:
@@ -560,7 +580,7 @@ async def test_individual_agent_retry_writes_source_organization(monkeypatch, al
     monkeypatch.setattr(jobs, "enforce_ceiling", AsyncMock())
     monkeypatch.setattr(jobs, "_retry_gateway_route", AsyncMock(return_value=None))
     monkeypatch.setattr(jobs, "replacement_images", images)
-    gate = AsyncMock()
+    gate = AsyncMock(return_value=CHECKED)
     monkeypatch.setattr(jobs, "require_prepaid_launch_balance", gate)
 
     await jobs.retry_agent_job(
@@ -571,20 +591,20 @@ async def test_individual_agent_retry_writes_source_organization(monkeypatch, al
         may_spend_owner_keys=False,
     )
 
-    assert constructor.call_args.kwargs["organization_id"] == allowed
-    # The balance read is the one the replacement is filed under.
+    # The replacement is filed under the organization the gate read.
+    assert constructor.call_args.kwargs["organization_id"] == CHECKED
     gate.assert_awaited_once_with(session, user_id="alice", organization_id=allowed)
 
 
-@pytest.mark.parametrize("balance_checked", [False, True])
+@pytest.mark.parametrize("checked_by", ["itself", "fan-out", "fan-out read"])
 @pytest.mark.parametrize(
     "submitter, expected", [("alice", UUID(int=1)), ("alice", None), ("bob", None)]
 )
 async def test_individual_regrade_uses_its_submitters_organization(
-    monkeypatch, submitter, expected, balance_checked
+    monkeypatch, submitter, expected, checked_by
 ):
-    """A different user's added grade cannot inherit the graded job's organization,
-    and the grade reads that organization's balance unless its fan-out already did."""
+    """A different user's added grade cannot inherit the graded job's organization;
+    the grade is filed under the organization its own or its fan-out's gate read."""
     source = MagicMock()
     source.job_id = UUID(int=2)
     source.submitted_by = "alice"
@@ -655,8 +675,13 @@ async def test_individual_regrade_uses_its_submitters_organization(
     monkeypatch.setattr(jobs, "_regrade_judge_route", gateway)
     monkeypatch.setattr(jobs, "_regrade_source_judge_route", gateway)
     monkeypatch.setattr(jobs, "source_agent_provenance", AsyncMock(return_value=None))
-    gate = AsyncMock()
+    gate = AsyncMock(return_value=CHECKED)
     monkeypatch.setattr(jobs, "require_prepaid_launch_balance", gate)
+    given = {
+        "itself": {},
+        "fan-out": {"balance_checked": True},
+        "fan-out read": {"checked_organizations": {expected: CHECKED}},
+    }[checked_by]
 
     await jobs.retry_grading_job(
         session,
@@ -667,13 +692,14 @@ async def test_individual_regrade_uses_its_submitters_organization(
         env={"REWARDKIT_JUDGE": "judge"},
         may_spend_owner_keys=False,
         purpose=jobs.ADDITIONAL_GRADING,
-        balance_checked=balance_checked,
+        **given,
     )
 
-    assert constructor.call_args.kwargs["organization_id"] == expected
-    if balance_checked:
-        gate.assert_not_awaited()
-    else:
+    filed = expected if checked_by == "fan-out" else CHECKED
+    assert constructor.call_args.kwargs["organization_id"] == filed
+    if checked_by == "itself":
         gate.assert_awaited_once_with(
             session, user_id=submitter, organization_id=expected
         )
+    else:
+        gate.assert_not_awaited()

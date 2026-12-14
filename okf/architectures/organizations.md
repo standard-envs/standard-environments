@@ -419,7 +419,12 @@ stay outside Zero.
 (`services/launch_gate.py`) reads the payer organization's `charges_from`, plan and balance
 in one statement (`organizations` left-joined to `organization_billing`, no lock), keyed by
 the organization the caller names or else `launch_organization(user_id)`, and returns that
-organization. It refuses new work with `SpendRefused` when all three hold:
+organization, or the named one when it finds none. Every caller stores the returned
+organization on the row it writes, or passes it to the children of a fan-out, so a member
+who switches organizations mid-request is billed to the organization that was checked. An
+added judge maps each organization it read to the gate's answer (`checked_organizations` on
+`retry_grading_job`); the operator retry reads the organizations its replacements stored.
+It refuses new work with `SpendRefused` when all three hold:
 
 - `charges_from` is set and not after now (the organization is enrolled);
 - its plan is `prepaid`;

@@ -190,7 +190,8 @@ async def _launch(kind: str, **fields: Any) -> None:
 async def test_a_launch_leaves_its_organization_to_the_database(
     kind: str, payers: list[UUID | None]
 ) -> None:
-    """Everything it starts is inserted with none, which the trigger fills."""
+    """With no organization from the gate, everything it starts is inserted with none,
+    which the trigger fills."""
     await _launch(kind)
     assert payers == [None] * (2 if kind == "comparison" else 1)
 
@@ -243,6 +244,18 @@ async def test_a_group_launch_reads_the_balance_once(
     await _launch(kind)
     gate.assert_awaited_once()
     assert gate.await_args.kwargs == {"user_id": "alice", "organization_id": None}
+
+
+@GROUP_LAUNCHES
+async def test_a_group_is_filed_under_the_organization_its_balance_was_read_for(
+    kind: str, payers: list[UUID | None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every group gets the organization the gate read, not one the database resolves
+    later, so switching organizations mid-request cannot move the bill."""
+    gate = AsyncMock(return_value=ORGANIZATION)
+    monkeypatch.setattr(group_router, "require_prepaid_launch_balance", gate)
+    await _launch(kind)
+    assert payers == [ORGANIZATION] * (2 if kind == "comparison" else 1)
 
 
 @GROUP_LAUNCHES

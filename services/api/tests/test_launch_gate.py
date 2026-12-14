@@ -185,6 +185,16 @@ async def test_no_organization_found_allows() -> None:
     assert await require_prepaid_launch_balance(_session(None), user_id="ann") is None
 
 
+async def test_a_named_organization_not_found_is_returned_as_named() -> None:
+    """The caller stores what the gate returns, so a named organization it could not
+    read is never swapped for the user's default, which was not checked."""
+    session = _session(None)
+    got = await require_prepaid_launch_balance(
+        session, user_id="ann", organization_id=LAB
+    )
+    assert got == LAB
+
+
 async def test_one_read_resolves_the_launch_organization() -> None:
     """With no organization given, the same read resolves the user's default one."""
     session = _session(_row(charges_from=None))
