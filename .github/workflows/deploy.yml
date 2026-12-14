@@ -687,18 +687,19 @@ jobs:
       # The owner's IAM identities live in secrets, not tfvars; the Mac's root .env holds the same TF_VAR_*.
       TF_VAR_control_plane_impersonator_members: ${{ secrets.TF_VAR_CONTROL_PLANE_IMPERSONATOR_MEMBERS }}
     steps:
-      # Plan output prints IAM members inside resource IDs, and GitHub masks only a whole
-      # secret, so mask each address the TF_VAR_* secrets carry.
-      - name: Mask the addresses inside the Terraform secrets
-        run: |
-          printenv | sed -n 's/^TF_VAR_[a-z_]*=//p' \
-            | grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+' | sort -u | sed 's/^/::add-mask::/' || true
       # The helpers come from this revision, as the apply job's do; a delayed run for an
       # older commit would otherwise run that commit's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      # Plan output prints IAM members inside resource IDs, and GitHub masks only a whole
+      # secret, so mask each address the TF_VAR_* secrets carry.
+      - name: Mask the addresses inside the Terraform secrets
+        run: |
+          printenv | sed -n 's/^TF_VAR_[a-z_]*=//p' \
+            | grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+' | sort -u | sed 's/^/::add-mask::/' || true
 
       # A merge older than the last apply changes nothing, so merges may arrive out of order.
       - name: Decide whether infra/litellm/ changed since the gateway's last apply
@@ -860,12 +861,6 @@ jobs:
       TF_VAR_developers: ${{ secrets.TF_VAR_DEVELOPERS }}
       TF_VAR_batch_worker_token_creators: ${{ secrets.TF_VAR_BATCH_WORKER_TOKEN_CREATORS }}
     steps:
-      # Plan output prints IAM members inside resource IDs, and GitHub masks only a whole
-      # secret, so mask each address the TF_VAR_* secrets carry.
-      - name: Mask the addresses inside the Terraform secrets
-        run: |
-          printenv | sed -n 's/^TF_VAR_[a-z_]*=//p' \
-            | grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+' | sort -u | sed 's/^/::add-mask::/' || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.pending.outputs.commit }}
@@ -877,6 +872,13 @@ jobs:
       - name: Skip a merge from before Deploy applied Terraform roots
         run: |
           [ -f infra/terraform-roots.toml ] || echo "SUPERSEDED=true" >> "$GITHUB_ENV"
+
+      # Plan output prints IAM members inside resource IDs, and GitHub masks only a whole
+      # secret, so mask each address the TF_VAR_* secrets carry.
+      - name: Mask the addresses inside the Terraform secrets
+        run: |
+          printenv | sed -n 's/^TF_VAR_[a-z_]*=//p' \
+            | grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+' | sort -u | sed 's/^/::add-mask::/' || true
 
       - name: Refuse a Terraform root the registry does not name
         if: env.SUPERSEDED != 'true'
