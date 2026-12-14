@@ -485,22 +485,39 @@ async def _record_vm_transfers(
         and used.cas_read_bytes > 0
     ):
         legs.append((TransferKind.GCS_INTER_REGION_NA, "egress", used.cas_read_bytes))
-    if (
-        attempt.region is not None
-        and not _same_region_scope(attempt.region, ctx.registry_region)
-        and used.registry_pull_bytes is not None
-        and used.registry_pull_bytes > 0
-    ):
-        legs.append(
-            (TransferKind.AR_INTER_REGION_US, "egress", used.registry_pull_bytes)
-        )
+    if attempt.region is not None:
+        if used.registry_pull_bytes_by_region is not None:
+            ar_inter_region_bytes = sum(
+                n
+                for src_region, n in used.registry_pull_bytes_by_region.items()
+                if n > 0 and not _same_region_scope(attempt.region, src_region)
+            )
+            if ar_inter_region_bytes > 0:
+                legs.append(
+                    (TransferKind.AR_INTER_REGION_US, "egress", ar_inter_region_bytes)
+                )
+        elif (
+            not _same_region_scope(attempt.region, ctx.registry_region)
+            and used.registry_pull_bytes is not None
+            and used.registry_pull_bytes > 0
+        ):
+            legs.append(
+                (TransferKind.AR_INTER_REGION_US, "egress", used.registry_pull_bytes)
+            )
     if not ctx.external_ip and (
         used.net_rx_bytes is not None or used.net_tx_bytes is not None
     ):
-        # Subtract Private Google Access downloads (CAS/AR) that bypass Cloud NAT.
-        pga_rx = (used.cas_read_bytes or 0) + (used.registry_pull_bytes or 0)
+        # Subtract Private Google Access traffic (CAS/AR rx and CAS/named tx) from NAT.
+        total_ar_rx = (
+            sum(max(n, 0) for n in used.registry_pull_bytes_by_region.values())
+            if used.registry_pull_bytes_by_region is not None
+            else (used.registry_pull_bytes or 0)
+        )
+        pga_rx = (used.cas_read_bytes or 0) + total_ar_rx
+        pga_tx = used.cas_write_bytes or 0
         nat_rx = max((used.net_rx_bytes or 0) - pga_rx, 0)
-        nat_bytes = nat_rx + (used.net_tx_bytes or 0)
+        nat_tx = max((used.net_tx_bytes or 0) - pga_tx, 0)
+        nat_bytes = nat_rx + nat_tx
         if nat_bytes > 0:
             legs.append((TransferKind.CLOUD_NAT_PROCESSING, "nat", nat_bytes))
     if not legs:

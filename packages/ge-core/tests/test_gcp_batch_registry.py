@@ -494,26 +494,36 @@ def test_the_metadata_type_is_public():
     assert returned.__name__ in registry.__all__
 
 
-async def test_compressed_layer_bytes_deduplicates_shared_layers_across_images():
-    """Shared base layer digests are counted once across pulled AR images."""
+async def test_compressed_layer_bytes_dedups_skips_cached_and_groups_by_region():
+    """Per-region AR bytes deduplicate shared layers and exclude cached diff_ids."""
     d1 = "sha256:" + "1" * 64
     d2 = "sha256:" + "2" * 64
+    d3 = "sha256:" + "3" * 64
     shared = "sha256:" + "a" * 64
     unique = "sha256:" + "b" * 64
+    cached_layer = "sha256:" + "9" * 64
     cfg1 = "sha256:" + "c" * 64
     cfg2 = "sha256:" + "d" * 64
+    cfg3 = "sha256:" + "e" * 64
+    diff_shared = "sha256:" + "4" * 64
+    diff_unique = "sha256:" + "5" * 64
+    diff_cached = "sha256:" + "6" * 64
 
     def handler(request: httpx.Request) -> httpx.Response:
-        """Serve two manifests sharing one base layer."""
-        if request.url.path.endswith(f"/manifests/{d1}"):
+        """Serve manifests and OCI config blobs across us-east1 and us-west1."""
+        path = request.url.path
+        if path.endswith(f"/manifests/{d1}"):
             return httpx.Response(
                 200,
                 json={
                     "config": {"digest": cfg1, "size": 100},
-                    "layers": [{"digest": shared, "size": 1000}],
+                    "layers": [
+                        {"digest": cached_layer, "size": 9000},
+                        {"digest": shared, "size": 1000},
+                    ],
                 },
             )
-        if request.url.path.endswith(f"/manifests/{d2}"):
+        if path.endswith(f"/manifests/{d2}"):
             return httpx.Response(
                 200,
                 json={
@@ -524,16 +534,44 @@ async def test_compressed_layer_bytes_deduplicates_shared_layers_across_images()
                     ],
                 },
             )
+        if path.endswith(f"/manifests/{d3}"):
+            return httpx.Response(
+                200,
+                json={
+                    "config": {"digest": cfg3, "size": 150},
+                    "layers": [{"digest": cached_layer, "size": 9000}],
+                },
+            )
+        if path.endswith(f"/blobs/{cfg1}"):
+            return httpx.Response(
+                200, json={"rootfs": {"diff_ids": [diff_cached, diff_shared]}}
+            )
+        if path.endswith(f"/blobs/{cfg2}"):
+            return httpx.Response(
+                200, json={"rootfs": {"diff_ids": [diff_shared, diff_unique]}}
+            )
+        if path.endswith(f"/blobs/{cfg3}"):
+            return httpx.Response(200, json={"rootfs": {"diff_ids": [diff_cached]}})
         return httpx.Response(404)
 
     resolver = _resolver(handler)
     refs = [
         f"us-east1-docker.pkg.dev/p/ge/a@{d1}",
-        f"us-east1-docker.pkg.dev/p/ge/b@{d2}",
+        f"us-west1-docker.pkg.dev/p/ge/b@{d2}",
+        f"us-west1-docker.pkg.dev/p/ge/c@{d3}",
         "ghcr.io/org/ignored@sha256:" + "f" * 64,
     ]
-    assert await resolver.compressed_layer_bytes_for(refs) == 1800
-    assert await resolver.compressed_layer_bytes_for([]) == 0
+    # d3 is 100% cached -> 0 bytes (config skipped); d1 skips cached_layer -> 1100;
+    # d2 skips shared (already counted in d1) -> cfg2 (200) + unique (500) = 700.
+    by_region = await resolver.compressed_layer_bytes_by_region(
+        refs, cached_diff_ids={diff_cached}
+    )
+    assert by_region == {"us-east1": 1100, "us-west1": 700}
+    assert (
+        await resolver.compressed_layer_bytes_for(refs, cached_diff_ids={diff_cached})
+        == 1800
+    )
+    assert await resolver.compressed_layer_bytes_by_region([]) == {}
 
 
 def test_registry_region_for_extracts_artifact_registry_region():

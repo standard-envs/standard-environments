@@ -367,3 +367,142 @@ async def test_vm_transfer_error_is_isolated_in_savepoint_and_keeps_close(
     assert session.savepoints == 1
     assert attempt.attempt_id in session.closed
     assert len(session.measurements) == 1
+
+
+async def test_pga_uploads_are_excluded_from_cloud_nat_processing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Same-region 1 GiB PGA upload yields 0 NAT; excess tx above PGA bills NAT."""
+    gib = 1024**3
+    attempt = _attempt(region="us-east1")
+    session = _Session(attempt)
+    spy = AsyncMock()
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", spy)
+
+    await record_close(
+        cast(AsyncSession, session),
+        attempt.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage={
+            "cas_read_bytes": 100_000,
+            "cas_write_bytes": gib,
+            "net_rx_bytes": 100_000,
+            "net_tx_bytes": gib,
+        },
+        vm_transfer=VmTransferContext(
+            cas_region="us-east1", registry_region="us-east1", external_ip=False
+        ),
+    )
+    spy.assert_not_awaited()
+
+    # Excess tx beyond PGA upload bills only the non-PGA remainder.
+    attempt2 = _attempt(region="us-east1")
+    session2 = _Session(attempt2)
+    recorded: list[tuple[TransferKind | str, int]] = []
+
+    async def capture(
+        _s: AsyncSession, meta: TransferMeta, n: int, **_kw: Any
+    ) -> RecordedTransfer:
+        """Capture transfer kind and byte count."""
+        recorded.append((meta.transfer_kind, n))
+        return RecordedTransfer(uuid4(), Decimal(1), Decimal(2), 0)
+
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture)
+    await record_close(
+        cast(AsyncSession, session2),
+        attempt2.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage={
+            "cas_write_bytes": gib,
+            "net_rx_bytes": 0,
+            "net_tx_bytes": gib + 500_000,
+        },
+        vm_transfer=VmTransferContext(
+            cas_region="us-east1", registry_region="us-east1", external_ip=False
+        ),
+    )
+    assert recorded == [(TransferKind.CLOUD_NAT_PROCESSING, 500_000)]
+
+
+async def test_per_region_ar_classification_and_all_region_pga_nat_subtraction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Per-image AR regions classify independently of runner registry_region."""
+    recorded: list[tuple[TransferKind | str, int]] = []
+
+    async def capture(
+        _s: AsyncSession, meta: TransferMeta, n: int, **_kw: Any
+    ) -> RecordedTransfer:
+        """Capture transfer kind and byte count."""
+        recorded.append((meta.transfer_kind, n))
+        return RecordedTransfer(uuid4(), Decimal(1), Decimal(2), 0)
+
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture)
+
+    # Case 1: VM & runner in us-east1, workload image pulled from us-west1 -> bills 500.
+    attempt_east = _attempt(region="us-east1")
+    await record_close(
+        cast(AsyncSession, _Session(attempt_east)),
+        attempt_east.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage={
+            "registry_pull_bytes": 600,
+            "registry_pull_bytes_by_region": {"us-east1": 100, "us-west1": 500},
+            "net_rx_bytes": 600,
+            "net_tx_bytes": 0,
+        },
+        vm_transfer=VmTransferContext(
+            cas_region="us-east1", registry_region="us-east1", external_ip=False
+        ),
+    )
+    # Only us-west1 (500) is inter-region AR; all 600 AR rx bytes are excluded from NAT.
+    assert recorded == [(TransferKind.AR_INTER_REGION_US, 500)]
+
+    # Case 2: VM in us-west1, runner in us-east1, image in us-west1 -> 0 inter-region.
+    recorded.clear()
+    attempt_west = _attempt(region="us-west1")
+    await record_close(
+        cast(AsyncSession, _Session(attempt_west)),
+        attempt_west.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage={
+            "registry_pull_bytes": 500,
+            "registry_pull_bytes_by_region": {"us-west1": 500},
+        },
+        vm_transfer=VmTransferContext(
+            cas_region="us-east1", registry_region="us-east1", external_ip=True
+        ),
+    )
+    assert recorded == []
+
+    # Case 3: VM in us-central1, multi-region `us` (500) + `europe-west1` (200) -> 200.
+    recorded.clear()
+    attempt_central = _attempt(region="us-central1")
+    await record_close(
+        cast(AsyncSession, _Session(attempt_central)),
+        attempt_central.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage={
+            "registry_pull_bytes": 700,
+            "registry_pull_bytes_by_region": {"us": 500, "europe-west1": 200},
+            "net_rx_bytes": 750,
+            "net_tx_bytes": 10,
+        },
+        vm_transfer=VmTransferContext(
+            cas_region="us-east1", registry_region="us-east1", external_ip=False
+        ),
+    )
+    assert recorded == [
+        (TransferKind.AR_INTER_REGION_US, 200),
+        (TransferKind.CLOUD_NAT_PROCESSING, 60),
+    ]

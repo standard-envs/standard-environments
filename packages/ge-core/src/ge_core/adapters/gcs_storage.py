@@ -348,6 +348,7 @@ class GcsStorage:
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
         self._bytes_read = 0
+        self._bytes_written = 0
         if native_client:
             self._validate_bucket()
 
@@ -359,6 +360,11 @@ class GcsStorage:
     def bytes_read(self) -> int:
         """Exact object bytes downloaded through this storage adapter."""
         return self._bytes_read
+
+    @property
+    def bytes_written(self) -> int:
+        """Exact object bytes uploaded through this storage adapter."""
+        return self._bytes_written
 
     @property
     def upload_concurrency(self) -> int:
@@ -600,6 +606,7 @@ class GcsStorage:
             await self._reload(blob, digest)
         if int(blob.size) != len(data):
             raise ValueError(f"uploaded object size does not match for {digest}")
+        self._bytes_written += len(data)
         return True
 
     async def _upload_file(
@@ -655,6 +662,7 @@ class GcsStorage:
             await self._reload(blob, digest)
         if int(blob.size) != size:
             raise ValueError(f"uploaded object size does not match for {digest}")
+        self._bytes_written += size
         return True
 
     async def put_bytes(

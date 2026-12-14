@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -227,20 +227,25 @@ class RegistryImageResolver:
         ]
         return sum(size for size in sizes if isinstance(size, int)) or None
 
-    async def compressed_layer_bytes_for(self, references: Iterable[str]) -> int | None:
-        """Sum deduplicated linux/amd64 compressed config+layer bytes for AR refs."""
+    async def compressed_layer_bytes_by_region(
+        self,
+        references: Iterable[str],
+        *,
+        cached_diff_ids: Collection[str] = (),
+    ) -> dict[str, int] | None:
+        """Sum deduplicated uncached linux/amd64 compressed AR bytes by region."""
         ar_refs = sorted(
-            {
-                ref
-                for ref in references
-                if ref and ref.split("/", 1)[0].endswith(ARTIFACT_REGISTRY_SUFFIX)
-            }
+            {ref for ref in references if ref and registry_region_for(ref) is not None}
         )
         if not ar_refs:
-            return 0
-        seen: dict[str, int] = {}
-        unkeyed = 0
+            return {}
+        cached = frozenset(cached_diff_ids)
+        seen: set[str] = set()
+        by_region: dict[str, int] = {}
         for reference in ar_refs:
+            region = registry_region_for(reference)
+            if region is None:
+                continue
             resolved = (
                 reference
                 if "@sha256:" in reference
@@ -252,21 +257,78 @@ class RegistryImageResolver:
                 return None
             if manifest is False:
                 continue
-            for item in [
-                manifest.get("config") or {},
-                *(manifest.get("layers") or []),
-            ]:
+            layers = manifest.get("layers") or []
+            diff_ids = (
+                await self._config_diff_ids(host, path, manifest)
+                if cached and layers
+                else None
+            )
+            layer_bytes = 0
+            uncached_layer_seen = False
+            for idx, item in enumerate(layers):
                 if not isinstance(item, dict):
                     continue
+                if (
+                    cached
+                    and diff_ids is not None
+                    and idx < len(diff_ids)
+                    and diff_ids[idx] in cached
+                ):
+                    continue
+                uncached_layer_seen = True
                 size = item.get("size")
                 if not isinstance(size, int) or size < 0:
                     continue
                 blob_digest = item.get("digest")
                 if isinstance(blob_digest, str) and blob_digest:
-                    seen.setdefault(blob_digest, size)
-                else:
-                    unkeyed += size
-        return sum(seen.values()) + unkeyed
+                    if blob_digest in seen:
+                        continue
+                    seen.add(blob_digest)
+                layer_bytes += size
+            # Skip config when every layer of a multi-layer image is already cached.
+            added = layer_bytes
+            cfg = manifest.get("config")
+            if (not layers or uncached_layer_seen) and isinstance(cfg, dict):
+                size = cfg.get("size")
+                blob_digest = cfg.get("digest")
+                if isinstance(size, int) and size >= 0:
+                    if not isinstance(blob_digest, str) or not blob_digest:
+                        added += size
+                    elif blob_digest not in seen:
+                        seen.add(blob_digest)
+                        added += size
+            if added:
+                by_region[region] = by_region.get(region, 0) + added
+        return by_region
+
+    async def compressed_layer_bytes_for(
+        self,
+        references: Iterable[str],
+        *,
+        cached_diff_ids: Collection[str] = (),
+    ) -> int | None:
+        """Sum deduplicated uncached linux/amd64 compressed AR bytes across refs."""
+        by_region = await self.compressed_layer_bytes_by_region(
+            references, cached_diff_ids=cached_diff_ids
+        )
+        return None if by_region is None else sum(by_region.values())
+
+    async def _config_diff_ids(
+        self, host: str, path: str, manifest: Mapping[str, Any]
+    ) -> list[str] | None:
+        """Return OCI `rootfs.diff_ids` for *manifest*, or None when unreadable."""
+        config = manifest.get("config")
+        config_digest = config.get("digest") if isinstance(config, dict) else None
+        if not isinstance(config_digest, str) or not config_digest:
+            return None
+        blob = await self._get_json(host, path, "blobs", config_digest, CONFIG_ACCEPT)
+        if not isinstance(blob, dict):
+            return None
+        rootfs = blob.get("rootfs")
+        diff_ids = rootfs.get("diff_ids") if isinstance(rootfs, dict) else None
+        if not isinstance(diff_ids, list):
+            return None
+        return [d for d in diff_ids if isinstance(d, str)]
 
     async def metadata_for(self, reference: str) -> ImageMetadata:
         """233a: the image's OCI labels and the `Entrypoint` naming its runner module,

@@ -392,10 +392,12 @@ def test_phase_usage_transfer_bytes_default_to_none_for_legacy_json() -> None:
     usage = PhaseUsage.model_validate_json('{"samples": 3, "disk_peak_gib": 12}')
     assert (
         usage.cas_read_bytes,
+        usage.cas_write_bytes,
         usage.registry_pull_bytes,
+        usage.registry_pull_bytes_by_region,
         usage.net_rx_bytes,
         usage.net_tx_bytes,
-    ) == (None, None, None, None)
+    ) == (None, None, None, None, None, None)
 
 
 def test_vm_net_bytes_excludes_loopback_and_docker_virtual_interfaces(

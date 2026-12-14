@@ -51,6 +51,12 @@ class LocalNamedObjectStore:
     def __init__(self, root: Path) -> None:
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
+        self._bytes_written = 0
+
+    @property
+    def bytes_written(self) -> int:
+        """Exact bytes written through this named object store."""
+        return self._bytes_written
 
     def _path(self, name: str) -> Path:
         if name.startswith("/") or ".." in Path(name).parts:
@@ -76,6 +82,7 @@ class LocalNamedObjectStore:
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_bytes(data)
         tmp.replace(path)
+        self._bytes_written += len(data)
 
     def open_read(self, name: str) -> IO[bytes]:
         """The object at *name*, read as it streams."""
@@ -144,6 +151,12 @@ class GcsNamedObjectStore:
             )
         self._client: Any = client
         self._bucket: Any = client.bucket(bucket)
+        self._bytes_written = 0
+
+    @property
+    def bytes_written(self) -> int:
+        """Exact bytes uploaded through this GCS named object store."""
+        return self._bytes_written
 
     async def close(self) -> None:
         await asyncio.to_thread(self._client.close)
@@ -175,6 +188,7 @@ class GcsNamedObjectStore:
         await asyncio.to_thread(
             blob.upload_from_string, data, content_type="application/json"
         )
+        self._bytes_written += len(data)
 
     def open_read(self, name: str) -> IO[bytes]:
         """A reader downloading *name* in chunks; never the whole object at once."""

@@ -1356,38 +1356,89 @@ async def test_a_graders_lowered_limits_reach_harbor_and_its_usage(
 async def test_run_phase_records_cas_registry_and_net_transfer_bytes_in_usage(
     tmp_path: Path,
 ) -> None:
-    """`run_phase` writes CAS read, registry pull, and host NIC deltas to usage.json."""
+    """`run_phase` records CAS read/write, per-region wire AR pulls, and NIC deltas."""
+    from functools import partial
+
     from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.runner import stage_images
     from ge_core.gcp_batch.usage import PhaseUsage
 
     harbor = _fake_harbor(tmp_path)
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
-    net_dev = tmp_path / "net_dev"
-    net_dev.write_text(
-        "Inter-| Receive | Transmit\n"
-        " face |bytes packets errs drop fifo frame compressed multicast"
-        "|bytes packets errs drop fifo colls carrier compressed\n"
-        "    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n"
-        "  ens4: 1000 1 0 0 0 0 0 0 2000 1 0 0 0 0 0 0\n"
+    east_img = "us-east1-docker.pkg.dev/p/ge/east@sha256:" + "a" * 64
+    west_img = "us-west1-docker.pkg.dev/p/ge/west@sha256:" + "b" * 64
+    direct_west = "us-west1-docker.pkg.dev/pub/repo/direct@sha256:" + "c" * 64
+    # Rewrite task.toml in task_cas to declare a direct digest-pinned AR image.
+    task_src = tmp_path / "direct-task"
+    task_src.mkdir()
+    (task_src / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{direct_west}"\n'
     )
-    measured_refs: list[list[str]] = []
+    direct_stored = await task_cas.put_dir_layered(task_src)
+    manifest = manifest.model_copy(
+        update={
+            "task_archive_digests": [direct_stored.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{direct_stored.digest}"}],
+            },
+            "images": {"east:1": east_img, "west:1": west_img},
+        }
+    )
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
 
-    async def measure_pull(refs) -> int:
-        """Record inspected refs before staging and return compressed pull size."""
-        measured_refs.append(list(refs))
-        return 42_000
+    net_dev = tmp_path / "net_dev"
+    net_rx = [1000]
+    net_tx = [2000]
 
-    async def bump_net() -> None:
-        """Advance `/proc/net/dev` counters mid-phase before usage.json writes."""
+    def write_net() -> None:
+        """Write current simulated `/proc/net/dev` counters."""
         net_dev.write_text(
             "Inter-| Receive | Transmit\n"
             " face |bytes packets errs drop fifo frame compressed multicast"
             "|bytes packets errs drop fifo colls carrier compressed\n"
             "    lo: 9999 1 0 0 0 0 0 0 9999 1 0 0 0 0 0 0\n"
-            "  ens4: 5500 5 0 0 0 0 0 0 9200 5 0 0 0 0 0 0\n"
+            f"  ens4: {net_rx[0]} 5 0 0 0 0 0 0 {net_tx[0]} 5 0 0 0 0 0 0\n"
         )
 
-    before_cas = task_cas.bytes_read
+    write_net()
+    # Fake docker advances ens4 rx by 10_000 for east_img and 30_000 for west_img.
+    east_line = (
+        "Inter-| R | T\\n face |b\\n ens4: 11000 5 0 0 0 0 0 0 2000 5 0 0 0 0 0 0\\n"
+    )
+    west_line = (
+        "Inter-| R | T\\n face |b\\n ens4: 41000 5 0 0 0 0 0 0 2000 5 0 0 0 0 0 0\\n"
+    )
+    fake_docker = tmp_path / "docker"
+    fake_docker.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pull" ]; then\n'
+        f'  if [ "$3" = "{east_img}" ]; then\n'
+        f'    printf "{east_line}" > "{net_dev}"\n'
+        "  fi\n"
+        f'  if [ "$3" = "{west_img}" ]; then\n'
+        f'    printf "{west_line}" > "{net_dev}"\n'
+        "  fi\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    fake_docker.chmod(0o755)
+    prepulled: list[str] = []
+
+    def fake_prepull(ref: str, _dev: Path) -> int:
+        """Simulate pre-pulling the direct digest-pinned AR image (50_000 wire rx)."""
+        prepulled.append(ref)
+        net_rx[0] = 91_000
+        net_tx[0] = 9200
+        write_net()
+        return 50_000
+
+    before_cas_read = task_cas.bytes_read
+    before_tree_write = trees.bytes_written
+    before_named_write = named.bytes_written
     await run_phase(
         job_id=manifest.job_id,
         phase=BatchPhase.AGENT,
@@ -1397,37 +1448,59 @@ async def test_run_phase_records_cas_registry_and_net_transfer_bytes_in_usage(
         secret=None,
         harbor_bin=str(harbor),
         poll_seconds=0.05,
-        stage=lambda _images: None,
-        before_submit=bump_net,
+        stage=partial(stage_images, docker=str(fake_docker)),
         usage=_Sampled(),
         net_dev=net_dev,
-        measure_registry_pull=measure_pull,
+        prepull_ar_image=fake_prepull,
     )
     usage = PhaseUsage.model_validate_json(
         await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
     )
-    assert usage.cas_read_bytes == task_cas.bytes_read - before_cas
+    assert usage.cas_read_bytes == task_cas.bytes_read - before_cas_read
     assert usage.cas_read_bytes is not None and usage.cas_read_bytes > 0
-    assert usage.registry_pull_bytes == 42_000
-    assert (usage.net_rx_bytes, usage.net_tx_bytes) == (4500, 7200)
-    assert measured_refs == [list(manifest.images.values())]
+    assert usage.cas_write_bytes is not None and usage.cas_write_bytes > 0
+    assert usage.cas_write_bytes >= trees.bytes_written - before_tree_write
+    assert named.bytes_written > before_named_write
+    assert prepulled == [direct_west]
+    assert usage.registry_pull_bytes_by_region == {
+        "us-east1": 10_000,
+        "us-west1": 80_000,
+    }
+    assert usage.registry_pull_bytes == 90_000
+    assert (usage.net_rx_bytes, usage.net_tx_bytes) == (90_000, 7200)
 
 
-def test_uncached_registry_refs_skips_baked_local_images_and_non_ar_hosts(
-    tmp_path: Path,
-) -> None:
-    """Locally cached AR images and non-AR registries are excluded from pulls."""
-    from ge_core.gcp_batch.runner import _uncached_registry_refs
+def test_task_direct_ar_refs_and_local_docker_diff_ids(tmp_path: Path) -> None:
+    """Discover direct AR pins in task.toml/Compose and read local Docker diff_ids."""
+    from ge_core.gcp_batch.runner import (
+        _local_docker_layer_diff_ids,
+        _prepull_ar_image,
+        _task_direct_ar_refs,
+    )
 
-    cached = "us-east1-docker.pkg.dev/p/ge/baked@sha256:" + "a" * 64
-    missing = "us-east1-docker.pkg.dev/p/ge/fresh@sha256:" + "b" * 64
-    external = "ghcr.io/org/image@sha256:" + "c" * 64
+    toml_ref = "us-west1-docker.pkg.dev/pub/repo/a@sha256:" + "a" * 64
+    compose_ref = "europe-west1-docker.pkg.dev/pub/repo/b@sha256:" + "b" * 64
+    (tmp_path / "task.toml").write_text(f'[environment]\ndocker_image = "{toml_ref}"\n')
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "environment" / "docker-compose.yaml").write_text(
+        f"services:\n  db:\n    image: {compose_ref}\n  web:\n    image: nginx:1\n"
+    )
+    assert _task_direct_ar_refs(tmp_path) == {toml_ref, compose_ref}
+
+    layers_json = '["sha256:aaa","sha256:bbb"]'
     fake_docker = tmp_path / "docker"
     fake_docker.write_text(
-        f'#!/bin/sh\nif [ "$5" = "{cached}" ]; then echo sha256:local; exit 0; fi\n'
+        "#!/bin/sh\n"
+        'if [ "$2" = "ls" ]; then echo "img1"; exit 0; fi\n'
+        f'if [ "$2" = "inspect" ]; then echo \'{layers_json}\'; exit 0; fi\n'
         "exit 1\n"
     )
     fake_docker.chmod(0o755)
-    assert _uncached_registry_refs(
-        [cached, missing, missing, external], docker=str(fake_docker)
-    ) == [missing]
+    assert _local_docker_layer_diff_ids(docker=str(fake_docker)) == frozenset(
+        {"sha256:aaa", "sha256:bbb"}
+    )
+    # Fail-open when docker pull returns non-zero.
+    assert (
+        _prepull_ar_image(toml_ref, tmp_path / "missing", docker=str(fake_docker))
+        is None
+    )

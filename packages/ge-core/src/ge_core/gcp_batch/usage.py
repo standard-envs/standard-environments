@@ -60,9 +60,11 @@ class PhaseUsage(BaseModel):
     #: The container limits trials ran under; None is the task's declaration.
     limit_cpus: int | None = None
     limit_memory_mib: int | None = None
-    #: Exact CAS bytes downloaded and compressed AR bytes pulled during the phase.
+    #: Exact CAS bytes read/written and AR bytes pulled (total + per registry region).
     cas_read_bytes: int | None = None
+    cas_write_bytes: int | None = None
     registry_pull_bytes: int | None = None
+    registry_pull_bytes_by_region: dict[str, int] | None = None
     #: Host VM NIC byte deltas from `/proc/net/dev` (excluding lo and Docker vifs).
     net_rx_bytes: int | None = None
     net_tx_bytes: int | None = None

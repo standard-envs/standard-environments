@@ -40,3 +40,24 @@
   status: pass
   method: "Read ADR-0041 in full against metering.py (record_close, close_job_attempts, close_terminal_attempts)."
   details: "Confirmed terminal recovery job-mark locking, savepoint mark-clearing, and close-transaction ownership are unchanged; optional vm_transfer context threads through and VM transfer recording is isolated in its own nested savepoint."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T03:57:01.555174Z"
+  kind: reread
+  status: pass
+  method: "Re-read updated ADR-0048 and compute-usage-metering.md sections against the PR #3978 redesign (gcs_storage.py, local_storage.py, objects.py, registry.py, usage.py, runner.py, metering.py)."
+  details: "Updated VM transfer metering docs for PGA upload exclusion (cas_write_bytes), wire-measured per-region AR pulls (registry_pull_bytes_by_region), cached Docker layer exclusion, and direct digest-pinned AR task/Compose/lock capture."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T03:57:01.555174Z"
+  kind: reread
+  status: pass
+  method: "Re-read updated ADR-0048 and compute-usage-metering.md sections against the PR #3978 redesign (gcs_storage.py, local_storage.py, objects.py, registry.py, usage.py, runner.py, metering.py)."
+  details: "Updated VM transfer metering docs for PGA upload exclusion (cas_write_bytes), wire-measured per-region AR pulls (registry_pull_bytes_by_region), cached Docker layer exclusion, and direct digest-pinned AR task/Compose/lock capture."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T03:57:03.881789Z"
+  kind: reread
+  status: pass
+  method: "Read usage.json and NamedObjectStore passages (lines 1-45 and 270-310) against objects.py bytes_written and PhaseUsage transfer fields; other sections not re-read."
+  details: "Confirmed two-vm-gcp-batch.md NamedObjectStore and usage.json contracts are unchanged by additive bytes_written and optional transfer fields."

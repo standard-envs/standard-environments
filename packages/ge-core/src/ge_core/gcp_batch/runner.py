@@ -20,7 +20,8 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+import tomllib
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from contextlib import nullcontext, suppress
 from datetime import UTC, datetime
 from functools import partial
@@ -33,7 +34,12 @@ from pydantic import TypeAdapter, ValidationError
 from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_cli_core.scrubber import Scrubber, scrub_materials
 from ge_core.adapters.local_runner import LocalHarborRunner, _runner_state_event
-from ge_core.bundle import bundle_path, materialise_bundle, skill_reference_parts
+from ge_core.bundle import (
+    COMPOSE_FILES,
+    bundle_path,
+    materialise_bundle,
+    skill_reference_parts,
+)
 from ge_core.filesystem_events import _AsyncTreeChanges
 from ge_core.gcp_batch.client import WORK_DIR, read_secret_version
 from ge_core.gcp_batch.manifest import (
@@ -53,9 +59,9 @@ from ge_core.gcp_batch.manifest import (
 )
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.gcp_batch.registry import (
-    ARTIFACT_REGISTRY_SUFFIX,
     ImageResolveError,
     RegistryImageResolver,
+    registry_region_for,
 )
 from ge_core.gcp_batch.usage import (
     PhaseUsage,
@@ -228,6 +234,8 @@ def stage_images(
     *,
     docker: str = "docker",
     login: Callable[[], None] | None = None,
+    net_dev: Path | None = None,
+    on_pull_bytes: Callable[[str, int], None] | None = None,
 ) -> None:
     """Pull each registry digest and tag names that are not digest references;
     *login* runs before each pull, because a registry token lasts about an hour."""
@@ -235,10 +243,72 @@ def stage_images(
     for local, remote in sorted(images.items()):
         if login is not None:
             login()
+        before_net = (
+            read_net_dev(net_dev)
+            if net_dev is not None
+            and on_pull_bytes is not None
+            and registry_region_for(remote) is not None
+            else None
+        )
         subprocess.run([docker, "pull", "--quiet", remote], check=True, timeout=1800)
+        if before_net is not None and net_dev is not None and on_pull_bytes is not None:
+            after_net = read_net_dev(net_dev)
+            if after_net is not None:
+                on_pull_bytes(remote, net_dev_delta(before_net, after_net)[0])
         if "@" not in local:
             subprocess.run([docker, "tag", remote, local], check=True, timeout=60)
         logger.info("staged image %s <- %s", local, remote)
+
+
+def _task_direct_ar_refs(task_root: Path) -> set[str]:
+    """Direct digest-pinned AR image refs in *task_root*'s task.toml and Compose."""
+    from ge_core.harbor.image_sources import parse_compose, prebuilt_role_images
+
+    found: set[str] = set()
+    task_toml = task_root / "task.toml"
+    if task_toml.is_file():
+        with suppress(OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+            raw = tomllib.loads(task_toml.read_text(encoding="utf-8"))
+            for ref in prebuilt_role_images(raw).values():
+                if "@sha256:" in ref and registry_region_for(ref) is not None:
+                    found.add(ref)
+    compose_paths = [task_root / name for name in COMPOSE_FILES]
+    compose_paths.extend(sorted(task_root.glob("steps/*/tests/docker-compose.yaml")))
+    for compose_path in compose_paths:
+        if not compose_path.is_file():
+            continue
+        with suppress(OSError, UnicodeDecodeError):
+            doc = parse_compose(compose_path.read_text(encoding="utf-8"))
+            services = doc.get("services")
+            if not isinstance(services, Mapping):
+                continue
+            for cfg in services.values():
+                compose_ref: object = (
+                    cfg.get("image") if isinstance(cfg, Mapping) else None
+                )
+                if (
+                    isinstance(compose_ref, str)
+                    and "@sha256:" in compose_ref
+                    and registry_region_for(compose_ref) is not None
+                ):
+                    found.add(compose_ref)
+    return found
+
+
+def _lock_ar_refs(job_dir: Path) -> set[str]:
+    """Artifact Registry image refs recorded in Harbor `lock.json` files."""
+    found: set[str] = set()
+    for lock_path in job_dir.rglob("lock.json"):
+        with suppress(OSError, json.JSONDecodeError):
+            lock = json.loads(lock_path.read_text())
+            env = lock.get("environment") if isinstance(lock, dict) else None
+            if not isinstance(env, dict):
+                continue
+            for key in ("docker_image", "image", "prebuilt_image"):
+                value = env.get(key)
+                if isinstance(value, str) and registry_region_for(value) is not None:
+                    found.add(value)
+    return found
 
 
 def image_digests(job_dir: Path, staged: Iterable[str] = ()) -> dict[str, str]:
@@ -299,12 +369,17 @@ async def run_phase(
     usage: UsageSampler | None = None,
     limits: ContainerLimits | None = None,
     net_dev: Path = Path("/proc/net/dev"),
-    measure_registry_pull: Callable[[Iterable[str]], Awaitable[int | None]]
+    measure_registry_pull: Callable[
+        [Iterable[str], Collection[str]], Awaitable[dict[str, int] | None]
+    ]
     | None = None,
+    prepull_ar_image: Callable[[str, Path], int | None] | None = None,
+    local_layer_diff_ids: Callable[[], Collection[str]] | None = None,
 ) -> PhaseDone:
     """Run one Harbor phase with pinned image aliases and publish its evidence."""
     started_at = datetime.now(UTC)
     net_start = read_net_dev(net_dev)
+    named_write_start = getattr(named, "bytes_written", None)
     raw = await named.read(manifest_object(job_id, phase))
     manifest = PhaseManifest.model_validate_json(raw)
     if manifest.job_id != job_id or manifest.phase is not phase:
@@ -332,6 +407,7 @@ async def run_phase(
     dependency_hosts: set[str] = set()
     cas_read_bytes = 0
     cas_tracked = isinstance(getattr(task_cas, "bytes_read", None), int)
+    direct_ar_refs: set[str] = set()
 
     def _add_cas_delta(store: ObjectStorage, before: int | None) -> None:
         """Accumulate *store*'s read byte delta when it tracks `bytes_read`."""
@@ -345,6 +421,7 @@ async def run_phase(
         before = getattr(task_cas, "bytes_read", None)
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
         _add_cas_delta(task_cas, before)
+        direct_ar_refs.update(await asyncio.to_thread(_task_direct_ar_refs, task_root))
         sources = await asyncio.to_thread(inspect_image_sources, task_root)
         if sources is not None:
             if manifest.source_build_protocol != 3:
@@ -411,14 +488,44 @@ async def run_phase(
     }
     if digest_aliases:
         spec.environment_kwargs["images"] = digest_aliases
-    registry_pull_bytes: int | None = None
-    if measure_registry_pull is not None:
-        try:
-            registry_pull_bytes = await measure_registry_pull(manifest.images.values())
-        except Exception:  # noqa: BLE001 -- metering must never fail a phase
-            logger.warning("registry pull byte measurement failed", exc_info=True)
+    cached_diff_ids: frozenset[str] = frozenset()
+    if measure_registry_pull is not None and local_layer_diff_ids is not None:
+        with suppress(Exception):
+            cached_diff_ids = frozenset(await asyncio.to_thread(local_layer_diff_ids))
+    pull_by_region: dict[str, int] = {}
+    pull_measured = False
+    measured_pull_refs: set[str] = set()
+
+    def _record_pull(remote: str, n_bytes: int) -> None:
+        """Accumulate actual wire rx bytes for *remote* under its AR region."""
+        nonlocal pull_measured
+        region = registry_region_for(remote)
+        if region is None:
+            return
+        pull_measured = True
+        measured_pull_refs.add(remote)
+        pull_by_region[region] = pull_by_region.get(region, 0) + max(n_bytes, 0)
+
+    stage_fn: Callable[[dict[str, str]], None]
+    if stage is stage_images:
+        stage_fn = partial(stage_images, net_dev=net_dev, on_pull_bytes=_record_pull)
+    elif isinstance(stage, partial) and stage.func is stage_images:
+        stage_fn = partial(
+            stage_images,
+            *stage.args,
+            **stage.keywords,
+            net_dev=net_dev,
+            on_pull_bytes=_record_pull,
+        )
+    else:
+        stage_fn = stage
     # Task source dependencies are fetched only inside the isolated builder.
-    await asyncio.to_thread(stage, staged_images)
+    await asyncio.to_thread(stage_fn, staged_images)
+    if not approvals and prepull_ar_image is not None:
+        for ref in sorted(direct_ar_refs - set(staged_images.values())):
+            pulled = await asyncio.to_thread(prepull_ar_image, ref, net_dev)
+            if pulled is not None:
+                _record_pull(ref, pulled)
     disk_used = {"staged": _disk_gib(work)[0]}
 
     token_channel = (
@@ -661,7 +768,31 @@ async def run_phase(
     (job_dir / "disk.json").write_text(
         json.dumps({"used_gib": disk_used, "total_gib": disk_total}), encoding="utf-8"
     )
+    lock_ar_refs = await asyncio.to_thread(_lock_ar_refs, job_dir)
+    all_ar_refs = {
+        ref
+        for ref in (*manifest.images.values(), *direct_ar_refs, *lock_ar_refs)
+        if registry_region_for(ref) is not None
+    }
+    unmeasured_ar_refs = all_ar_refs - measured_pull_refs
+    if measure_registry_pull is not None:
+        if unmeasured_ar_refs:
+            try:
+                extra = await measure_registry_pull(unmeasured_ar_refs, cached_diff_ids)
+            except Exception:  # noqa: BLE001 -- metering must never fail a phase
+                logger.warning("registry pull byte measurement failed", exc_info=True)
+                extra = None
+            if extra is not None:
+                pull_measured = True
+                for region, n_bytes in extra.items():
+                    pull_by_region[region] = pull_by_region.get(region, 0) + max(
+                        n_bytes, 0
+                    )
+        elif not all_ar_refs:
+            pull_measured = True
+    tree_write_before = getattr(tree_cas, "bytes_written", None)
     stored = await put_run_tree(tree_cas, job_dir)
+    tree_write_after = getattr(tree_cas, "bytes_written", None)
     if measured is not None:
         if limits is not None:
             measured.limit_cpus, measured.limit_memory_mib = (
@@ -682,8 +813,20 @@ async def run_phase(
             measured.trials_with_failed_collection = failed_collection_count(harbor_job)
         if cas_tracked:
             measured.cas_read_bytes = cas_read_bytes
-        if registry_pull_bytes is not None:
-            measured.registry_pull_bytes = registry_pull_bytes
+        cas_write_bytes = 0
+        cas_write_tracked = False
+        if isinstance(tree_write_before, int) and isinstance(tree_write_after, int):
+            cas_write_tracked = True
+            cas_write_bytes += max(tree_write_after - tree_write_before, 0)
+        named_write_after = getattr(named, "bytes_written", None)
+        if isinstance(named_write_start, int) and isinstance(named_write_after, int):
+            cas_write_tracked = True
+            cas_write_bytes += max(named_write_after - named_write_start, 0)
+        if cas_write_tracked:
+            measured.cas_write_bytes = cas_write_bytes
+        if pull_measured:
+            measured.registry_pull_bytes_by_region = dict(pull_by_region)
+            measured.registry_pull_bytes = sum(pull_by_region.values())
         net_end = read_net_dev(net_dev) if net_start is not None else None
         if net_start is not None and net_end is not None:
             measured.net_rx_bytes, measured.net_tx_bytes = net_dev_delta(
@@ -779,49 +922,76 @@ def _vm_metadata_access_token() -> str:
         return str(json.load(resp)["access_token"])
 
 
-def _uncached_registry_refs(
-    references: Iterable[str], *, docker: str = "docker"
-) -> list[str]:
-    """Artifact Registry refs not already present in the VM's local Docker store."""
-    ar_refs = sorted(
-        {
-            ref
-            for ref in references
-            if ref and ref.split("/", 1)[0].endswith(ARTIFACT_REGISTRY_SUFFIX)
-        }
-    )
-    uncached: list[str] = []
-    for ref in ar_refs:
-        try:
-            out = subprocess.run(
-                [docker, "image", "inspect", "--format", "{{.Id}}", ref],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            uncached.append(ref)
-            continue
-        if out.returncode != 0 or not out.stdout.strip():
-            uncached.append(ref)
-    return uncached
+def _local_docker_layer_diff_ids(docker: str = "docker") -> frozenset[str]:
+    """Uncompressed layer diff-IDs already present in the VM's local Docker store."""
+    try:
+        listed = subprocess.run(
+            [docker, "image", "ls", "-aq"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        ids = [line.strip() for line in listed.stdout.splitlines() if line.strip()]
+        if listed.returncode != 0 or not ids:
+            return frozenset()
+        inspected = subprocess.run(
+            [docker, "image", "inspect", "--format", "{{json .RootFS.Layers}}", *ids],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return frozenset()
+    if inspected.returncode != 0:
+        return frozenset()
+    found: set[str] = set()
+    for line in inspected.stdout.splitlines():
+        with suppress(json.JSONDecodeError):
+            layers = json.loads(line)
+            if isinstance(layers, list):
+                found.update(d for d in layers if isinstance(d, str))
+    return frozenset(found)
 
 
-async def _measure_registry_pull_bytes(
-    references: Iterable[str], *, docker: str = "docker"
+def _prepull_ar_image(
+    remote: str, net_dev: Path = Path("/proc/net/dev"), *, docker: str = "docker"
 ) -> int | None:
-    """Measure deduplicated compressed AR layer bytes for uncached *references*."""
-    uncached = await asyncio.to_thread(
-        _uncached_registry_refs, list(references), docker=docker
-    )
-    if not uncached:
-        return 0
+    """Best-effort pull of one direct AR ref, returning host NIC rx delta bytes."""
+    before = read_net_dev(net_dev)
+    try:
+        out = subprocess.run(
+            [docker, "pull", "--quiet", remote],
+            check=False,
+            capture_output=True,
+            timeout=1800,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0 or before is None:
+        return None
+    after = read_net_dev(net_dev)
+    return None if after is None else net_dev_delta(before, after)[0]
+
+
+async def _measure_registry_pull_bytes_by_region(
+    references: Iterable[str],
+    cached_diff_ids: Collection[str] = (),
+) -> dict[str, int] | None:
+    """Measure deduplicated uncached compressed AR bytes by region for *references*."""
+    ar_refs = [
+        ref for ref in references if ref and registry_region_for(ref) is not None
+    ]
+    if not ar_refs:
+        return {}
     resolver = RegistryImageResolver(
         token=lambda: asyncio.to_thread(_vm_metadata_access_token)
     )
     try:
-        return await resolver.compressed_layer_bytes_for(uncached)
+        return await resolver.compressed_layer_bytes_by_region(
+            ar_refs, cached_diff_ids=cached_diff_ids
+        )
     except (ImageResolveError, ValueError):
         logger.warning("registry compressed layer lookup failed", exc_info=True)
         return None
@@ -901,7 +1071,9 @@ def main(argv: list[str] | None = None) -> int:
             stage=stage,
             usage=UsageSampler(disk=args.work),
             limits=container_limits(os.environ),
-            measure_registry_pull=_measure_registry_pull_bytes,
+            measure_registry_pull=_measure_registry_pull_bytes_by_region,
+            prepull_ar_image=_prepull_ar_image,
+            local_layer_diff_ids=_local_docker_layer_diff_ids,
         )
 
     done = asyncio.run(_run())
