@@ -552,8 +552,10 @@ the task rubrics. No named judge means the verifier receives no key. One
 compatible model runs on the matching CLI. Other cases require a judge selection.
 The runner uses the agent proxy host for inference only. A verifier with an
 allowlist receives the judge proxy host independently. The private credential
-payload carries each URL. A mixed job delivers the shared agent credential
-under each CLI's own variable names through the private per-agent channel.
+payload carries each URL. A private multi-model job signs a grant per model.
+The runner matches each grant by harness and model so two trials using the
+same CLI receive only the grant for their own model. Public proxies share
+the saved key under each CLI's own variable names.
 Credentialless entries receive none. Exact targets keep each harness paired
 with its model through admission, spend estimates, trial counts and launch.
 For jobs queued before the switch, the worker converts a proxy route to an

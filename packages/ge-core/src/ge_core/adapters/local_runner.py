@@ -58,6 +58,7 @@ from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentCon
 from ge_cli_core.credential_channel import (
     SERVICE_CHANNEL_PATH_ENV,
     RoleCredentialChannel,
+    agent_model_key,
 )
 from ge_cli_core.harbor.supervisor import hold_forwarded_signals
 from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_NAMES, api_judge_model_fill
@@ -1137,20 +1138,29 @@ class LocalHarborRunner:
             and material.proxy_url
             and material.proxy_key_env
             and not spec.harbor_job_config.get(CHECKS_CONFIG_KEY)
-            and (len(entries) != 1 or entries[0]["name"] in credentialless_harnesses())
+            and (
+                material.proxy_model_keys
+                or len(entries) != 1
+                or entries[0]["name"] in credentialless_harnesses()
+            )
         ):
-            # Each client reads the same key under its own names in the private pipe.
-            key = material.env[material.proxy_key_env]
             agent_unset = agent_unset.union(agent_env)
             agent_env = {}
             for entry in entries:
                 name = entry["name"]
                 if name in credentialless_harnesses():
                     continue
+                if material.proxy_model_keys:
+                    model = entry["model_name"]
+                    key = material.proxy_model_keys[model.rsplit("/", 1)[-1]]
+                    target = agent_model_key(name, model)
+                else:
+                    key = material.env[material.proxy_key_env]
+                    target = name
                 env = gateway_channel_for(name).runtime_env(
                     key=key, base_url=material.proxy_url
                 )
-                per_agent[name] = {"env": env}
+                per_agent[target] = {"env": env}
                 agent_unset = agent_unset.union(env)
         if spec.model_route is not None:
             runtime = spec.model_route.runtime

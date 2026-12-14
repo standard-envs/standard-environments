@@ -165,6 +165,8 @@ For a linked network the CLI posts to
 (`GE_WORKER_TASK_QA_API_URL` or `GE_API_WEB_ORIGIN`). The web route forwards the
 request to the API without cookies. The API verifies a signed grant against
 the current proxy secret, vault reference, URL, credential ID and network ID.
+The worker signs a separate grant for each selected agent model. The private
+channel uses the harness and model together to match a grant to a trial.
 A refresh leaves the models selected for a running role unchanged. An agent with no explicit
 model uses the saved list. A task-default proxy judge gets only the rubric model. The task workflow, analysis or chat generation must
 still be active. External review orders expire after the workflows' 60 minutes.

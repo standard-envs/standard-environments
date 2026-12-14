@@ -535,3 +535,60 @@ async def test_proxy_judge_transport_follows_selected_cli(monkeypatch, task_defa
         "OPENAI_API_KEY": "client",
         "OPENAI_BASE_URL": row.proxy_url + "/v1",
     }
+
+
+@pytest.mark.parametrize("second", ["codex", "copilot-cli"])
+async def test_private_proxy_trials_only_receive_their_own_model(
+    tmp_path, monkeypatch, second
+):
+    """Neither the phase payload nor a repeated harness may widen a trial's grant."""
+    from ge_api.routers import cli_proxy
+    from ge_api.services.api_proxy import ProxyUse, proxy_material
+    from ge_cli_core.credential_channel import RoleCredentialChannel
+    from ge_cli_core.harbor.supervisor import _inject_channels
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.gcp_batch.manifest import SecretPayload
+    from ge_core.models.credential import CredentialRole
+    from ge_core.ports.runner import JobSpec
+
+    monkeypatch.setenv("GE_WORKER_TASK_QA_API_URL", "https://app.example")
+    row, db = _proxy(), AsyncMock()
+    row.proxy_models = ["gpt-5", "gpt-6-luna"]
+    entries = [
+        {"name": "codex", "model_name": "openai/gpt-5"},
+        {"name": second, "model_name": "gpt-6-luna"},
+    ]
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        workflow_run_id="first",
+        status="running",
+        cancel_requested_at=None,
+        harbor_job_config={"agents": entries},
+    )
+    db.get.return_value = job
+    material = proxy_material(
+        row, "client", None, ProxyUse.job(job, CredentialRole.AGENT)
+    )
+    payload = SecretPayload(credential=material)
+    received = SecretPayload.model_validate_json(payload.model_dump_json())
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config=job.harbor_job_config,
+        credential=received.credential,
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    config = runner._render_config(spec)
+    agent, judge = runner._credential_channels(spec, tmp_path)
+    _inject_channels(
+        config, RoleCredentialChannel.from_payload(agent.to_payload()), judge
+    )
+    for entry, expected in zip(config["agents"], row.proxy_models, strict=True):
+        env = entry["env"]
+        token = env[
+            "OPENAI_API_KEY" if entry["name"] == "codex" else "COPILOT_PROVIDER_API_KEY"
+        ]
+        assert await cli_proxy._authorize(db, row, "client", token) == {expected}
+        assert token not in repr((payload, agent))
+        assert token not in judge.env.values()
+        assert token not in agent.env.values()
+        assert sum(token in e["env"].values() for e in config["agents"]) == 1

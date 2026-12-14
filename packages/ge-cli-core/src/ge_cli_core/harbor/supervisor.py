@@ -17,6 +17,7 @@ from uuid import UUID
 
 from ge_cli_core.credential_channel import (
     RoleCredentialChannel,
+    agent_model_key,
 )
 
 _PROCESS_GROUP_GRACE_SECONDS = 5.0
@@ -97,8 +98,12 @@ def _inject_channels(
                 existing.pop(name, None)
             existing.update(agent_channel.env)
             # An entry's own values (its compaction setting) follow the shared ones.
-            own = agent_channel.per_agent.get(agent.get("name") or "", {})
+            name = agent.get("name") or ""
+            own = agent_channel.per_agent.get(name, {})
             existing.update(own.get("env", {}))
+            if isinstance(model := agent.get("model_name"), str):
+                selected = agent_channel.per_agent.get(agent_model_key(name, model), {})
+                existing.update(selected.get("env", {}))
             channel_kwargs = {**agent_channel.kwargs, **own.get("kwargs", {})}
             if channel_kwargs:
                 kwargs = agent.setdefault("kwargs", {})

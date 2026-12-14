@@ -5,7 +5,7 @@ import json
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -433,9 +433,20 @@ def proxy_material(
         gateway_channel_for(harness) if harness else proxy_channel(credential.provider)
     )
     address = proxy_address(credential)
-    values = channel.runtime_env(key=proxy_key(credential, key, use), base_url=address)
+    model_keys: dict[str, str] = {}
+    values: dict[str, str]
+    if credential.tailnet_id and use and use.kind == "job" and len(use.models) > 1:
+        for model in use.models:
+            slug = model.rsplit("/", 1)[-1]
+            model_keys[slug] = proxy_key(credential, key, replace(use, models=(model,)))
+        values = {}
+    else:
+        values = channel.runtime_env(
+            key=proxy_key(credential, key, use), base_url=address
+        )
     return CredentialMaterial(
         env=values,
+        proxy_model_keys=model_keys,
         proxy_url=address,
         proxy_key_env=channel.api_key_env,
         unset=PROVIDER_ENV_SURFACE.difference(values),
