@@ -52,13 +52,13 @@ def test_the_migrators_identity_admits_every_event_the_workflow_runs_on() -> Non
 
 
 def test_migration_runs_on_a_tick_the_owner_dispatch_or_a_release() -> None:
-    """ADR-0028: a four-hourly tick, an owner dispatch and a published release migrate,
+    """ADR-0028: an hourly tick, an owner dispatch and a published release migrate,
     not a merge; `pending` starts the migrate job only for an unapplied migration."""
     config = workflow()
     assert config["on"] == {
         "workflow_dispatch": "",
-        # Every four hours, away from the hour because GitHub starts a cron late.
-        "schedule": [{"cron": "23 */4 * * *"}],
+        # Every hour, away from the hour because GitHub starts a cron late.
+        "schedule": [{"cron": "23 * * * *"}],
         # No branch filter: a release run's head_branch is its tag, never main.
         "workflow_run": {"workflows": ["Release"], "types": ["completed"]},
     }

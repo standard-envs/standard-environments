@@ -218,7 +218,7 @@ until that write is reconciled.
 LiteLLM's Prisma migrations are never run against GE, and GE Alembic is never
 run against LiteLLM.
 
-After the initial cutover, the migration workflow runs on the four-hourly tick or after a
+After the initial cutover, the migration workflow runs on the hourly tick or after a
 published release's `Release` run (ADR-0028), not on a merge, migrating when its `pending`
 job finds something to apply (the
 [migrations runbook](../runbooks/approved-database-migrations.md#release-sequence) lists
