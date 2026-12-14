@@ -1480,12 +1480,20 @@ def test_task_direct_ar_refs_and_local_docker_diff_ids(tmp_path: Path) -> None:
 
     toml_ref = "us-west1-docker.pkg.dev/pub/repo/a@sha256:" + "a" * 64
     compose_ref = "europe-west1-docker.pkg.dev/pub/repo/b@sha256:" + "b" * 64
-    (tmp_path / "task.toml").write_text(f'[environment]\ndocker_image = "{toml_ref}"\n')
+    step_yml_ref = "us-central1-docker.pkg.dev/pub/repo/step@sha256:" + "d" * 64
+    (tmp_path / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{toml_ref}"\n\n[[steps]]\nname = "grade"\n'
+    )
     (tmp_path / "environment").mkdir()
     (tmp_path / "environment" / "docker-compose.yaml").write_text(
         f"services:\n  db:\n    image: {compose_ref}\n  web:\n    image: nginx:1\n"
     )
-    assert _task_direct_ar_refs(tmp_path) == {toml_ref, compose_ref}
+    step_dir = tmp_path / "steps" / "grade" / "tests"
+    step_dir.mkdir(parents=True)
+    (step_dir / "docker-compose.yml").write_text(
+        f"services:\n  verifier:\n    image: {step_yml_ref}\n"
+    )
+    assert _task_direct_ar_refs(tmp_path) == {toml_ref, compose_ref, step_yml_ref}
 
     layers_json = '["sha256:aaa","sha256:bbb"]'
     fake_docker = tmp_path / "docker"
@@ -1504,3 +1512,116 @@ def test_task_direct_ar_refs_and_local_docker_diff_ids(tmp_path: Path) -> None:
         _prepull_ar_image(toml_ref, tmp_path / "missing", docker=str(fake_docker))
         is None
     )
+
+
+async def test_source_build_cancelled_before_pull_bills_zero_for_unpulled_dep(
+    tmp_path: Path,
+) -> None:
+    """Unpulled source-build deps record 0 bytes; fetched ones are capped by rx."""
+    from functools import partial
+
+    from ge_core.gcp_batch.egress import sidecar_local_name
+    from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.runner import (
+        _cap_bytes_by_region,
+        _source_build_fetched_ar_refs,
+        stage_images,
+    )
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    sidecar = "us-east1-docker.pkg.dev/p/ge/sidecar@sha256:" + "1" * 64
+    dep_unpulled = (
+        "us-west1-docker.pkg.dev/p/ge-source-mirror/ubuntu@sha256:" + "2" * 64
+    )
+    dep_fetched = "us-west1-docker.pkg.dev/p/ge-source-mirror/python@sha256:" + "3" * 64
+
+    logs = tmp_path / "build-logs"
+    logs.mkdir()
+    layer_sha = "sha256:" + "9" * 64
+    (logs / "image-build-environment.jsonl").write_text(
+        json.dumps(
+            {
+                "role": "environment",
+                "command": ["buildx", "build", "--builder"],
+                "output": (
+                    f"#4 [internal] load metadata for {dep_unpulled}\n"
+                    f"#5 [1/2] FROM {dep_fetched}\n"
+                    f"#5 {layer_sha} 10.0MB / 10.0MB 0.3s done\n"
+                    "#5 DONE 0.5s\n"
+                ),
+            }
+        )
+        + "\n"
+    )
+    assert _source_build_fetched_ar_refs(logs, [dep_unpulled, dep_fetched]) == {
+        dep_fetched
+    }
+    assert _cap_bytes_by_region({"us-west1": 500, "us-east1": 300}, 400) == {
+        "us-east1": 300,
+        "us-west1": 100,
+    }
+
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    src_task = tmp_path / "source-task"
+    (src_task / "environment").mkdir(parents=True)
+    (src_task / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy = "on_demand"\n\n'
+        '[metadata.ge.build_network]\nmode = "none"\n\n'
+        f'[metadata.ge.source_images]\n"ubuntu:22.04" = "{dep_unpulled}"\n'
+    )
+    (src_task / "environment" / "Dockerfile").write_text(
+        "FROM ubuntu:22.04\nRUN echo ok\n"
+    )
+    stored_src = await task_cas.put_dir_layered(src_task)
+    manifest = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_src.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_src.digest}"}],
+            },
+            "images": {
+                sidecar_local_name(): sidecar,
+                "ubuntu:22.04": dep_unpulled,
+            },
+        }
+    )
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    net_dev = tmp_path / "net_dev"
+    net_dev.write_text(
+        "Inter-| R | T\n face |b\n ens4: 1000 1 0 0 0 0 0 0 1000 1 0 0 0 0 0 0\n"
+    )
+    fake_docker = tmp_path / "docker"
+    fake_docker.write_text("#!/bin/sh\nexit 0\n")
+    fake_docker.chmod(0o755)
+    fallback_calls: list[set[str]] = []
+
+    async def fallback_measure(refs, _cached) -> dict[str, int]:
+        """Record any fallback measurement calls."""
+        fallback_calls.append(set(refs))
+        return {"us-west1": 1_000_000_000}
+
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(fake_docker)),
+        usage=_Sampled(),
+        net_dev=net_dev,
+        measure_registry_pull=fallback_measure,
+    )
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert fallback_calls == []
+    assert usage.registry_pull_bytes_by_region == {"us-east1": 0}
+    assert usage.registry_pull_bytes == 0

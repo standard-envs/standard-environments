@@ -16,6 +16,7 @@ import copy
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -36,9 +37,11 @@ from ge_cli_core.scrubber import Scrubber, scrub_materials
 from ge_core.adapters.local_runner import LocalHarborRunner, _runner_state_event
 from ge_core.bundle import (
     COMPOSE_FILES,
+    STEP_COMPOSE_FILES,
     bundle_path,
     materialise_bundle,
     skill_reference_parts,
+    step_compose_files,
 )
 from ge_core.filesystem_events import _AsyncTreeChanges
 from ge_core.gcp_batch.client import WORK_DIR, read_secret_version
@@ -266,17 +269,28 @@ def _task_direct_ar_refs(task_root: Path) -> set[str]:
 
     found: set[str] = set()
     task_toml = task_root / "task.toml"
+    task_toml_bytes: bytes | None = None
     if task_toml.is_file():
-        with suppress(OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
-            raw = tomllib.loads(task_toml.read_text(encoding="utf-8"))
+        with suppress(OSError):
+            task_toml_bytes = task_toml.read_bytes()
+    if task_toml_bytes is not None:
+        with suppress(tomllib.TOMLDecodeError, UnicodeDecodeError):
+            raw = tomllib.loads(task_toml_bytes.decode("utf-8"))
             for ref in prebuilt_role_images(raw).values():
                 if "@sha256:" in ref and registry_region_for(ref) is not None:
                     found.add(ref)
+    steps = step_compose_files(task_toml_bytes) if task_toml_bytes is not None else ()
     compose_paths = [task_root / name for name in COMPOSE_FILES]
-    compose_paths.extend(sorted(task_root.glob("steps/*/tests/docker-compose.yaml")))
+    if steps:
+        compose_paths.extend(task_root / name for name in steps)
+    else:
+        for pattern in STEP_COMPOSE_FILES:
+            compose_paths.extend(sorted(task_root.glob(pattern)))
+    seen_paths: set[Path] = set()
     for compose_path in compose_paths:
-        if not compose_path.is_file():
+        if compose_path in seen_paths or not compose_path.is_file():
             continue
+        seen_paths.add(compose_path)
         with suppress(OSError, UnicodeDecodeError):
             doc = parse_compose(compose_path.read_text(encoding="utf-8"))
             services = doc.get("services")
@@ -293,6 +307,78 @@ def _task_direct_ar_refs(task_root: Path) -> set[str]:
                 ):
                     found.add(compose_ref)
     return found
+
+
+_BUILDKIT_STEP_RE = re.compile(r"^#(\d+)\s+(.*)$")
+_BUILDKIT_TRANSFER_RE = re.compile(
+    r"^(?:sha256:[0-9a-f]{64}\b|extracting\s+sha256:[0-9a-f]{64}\b|DONE\b)"
+)
+
+
+def _source_build_fetched_ar_refs(
+    job_dir: Path, approved_refs: Collection[str]
+) -> set[str]:
+    """Approved AR refs with actual BuildKit pull evidence in `image-build-*.jsonl`."""
+    candidates = [
+        ref for ref in approved_refs if ref and registry_region_for(ref) is not None
+    ]
+    if not candidates:
+        return set()
+    fetched: set[str] = set()
+    for log_path in job_dir.rglob("image-build-*.jsonl"):
+        with suppress(OSError, UnicodeDecodeError):
+            for raw_line in log_path.read_text(encoding="utf-8").splitlines():
+                with suppress(json.JSONDecodeError):
+                    event = json.loads(raw_line)
+                    if not isinstance(event, dict):
+                        continue
+                    cmd = event.get("command")
+                    output = event.get("output")
+                    if (
+                        not isinstance(cmd, list)
+                        or cmd[:2] != ["buildx", "build"]
+                        or not isinstance(output, str)
+                    ):
+                        continue
+                    step_refs: dict[str, set[str]] = {}
+                    step_fetched: set[str] = set()
+                    step_cached: set[str] = set()
+                    for line in output.splitlines():
+                        match = _BUILDKIT_STEP_RE.match(line.strip())
+                        if not match:
+                            continue
+                        step_id, body = match.group(1), match.group(2)
+                        if "FROM " in body and "[internal] load metadata" not in body:
+                            for ref in candidates:
+                                if ref in body:
+                                    step_refs.setdefault(step_id, set()).add(ref)
+                        if step_id in step_refs:
+                            if body == "CACHED" or body.endswith(" CACHED"):
+                                step_cached.add(step_id)
+                            elif _BUILDKIT_TRANSFER_RE.match(body):
+                                step_fetched.add(step_id)
+                    for step_id in step_fetched - step_cached:
+                        fetched.update(step_refs[step_id])
+    return fetched
+
+
+def _cap_bytes_by_region(by_region: Mapping[str, int], limit: int) -> dict[str, int]:
+    """Cap per-region fallback bytes to *limit* so estimates never exceed NIC rx."""
+    if limit <= 0:
+        return {}
+    total = sum(max(n, 0) for n in by_region.values())
+    if total <= limit:
+        return {r: max(n, 0) for r, n in by_region.items() if n > 0}
+    capped: dict[str, int] = {}
+    remaining = limit
+    for region in sorted(by_region):
+        n = max(by_region[region], 0)
+        if n <= 0 or remaining <= 0:
+            continue
+        take = min(n, remaining)
+        capped[region] = take
+        remaining -= take
+    return capped
 
 
 def _lock_ar_refs(job_dir: Path) -> set[str]:
@@ -769,12 +855,28 @@ async def run_phase(
         json.dumps({"used_gib": disk_used, "total_gib": disk_total}), encoding="utf-8"
     )
     lock_ar_refs = await asyncio.to_thread(_lock_ar_refs, job_dir)
+    if approvals:
+        source_dep_refs = set(manifest.images.values()) - set(staged_images.values())
+        fetched_source_refs = await asyncio.to_thread(
+            _source_build_fetched_ar_refs, job_dir, source_dep_refs
+        )
+        candidate_ar_refs = (
+            set(staged_images.values()) | fetched_source_refs | lock_ar_refs
+        )
+    else:
+        candidate_ar_refs = set(staged_images.values()) | direct_ar_refs | lock_ar_refs
     all_ar_refs = {
-        ref
-        for ref in (*manifest.images.values(), *direct_ar_refs, *lock_ar_refs)
-        if registry_region_for(ref) is not None
+        ref for ref in candidate_ar_refs if registry_region_for(ref) is not None
     }
     unmeasured_ar_refs = all_ar_refs - measured_pull_refs
+    tree_write_before = getattr(tree_cas, "bytes_written", None)
+    stored = await put_run_tree(tree_cas, job_dir)
+    tree_write_after = getattr(tree_cas, "bytes_written", None)
+    net_end = read_net_dev(net_dev) if net_start is not None else None
+    net_rx_delta: int | None = None
+    net_tx_delta: int | None = None
+    if net_start is not None and net_end is not None:
+        net_rx_delta, net_tx_delta = net_dev_delta(net_start, net_end)
     if measure_registry_pull is not None:
         if unmeasured_ar_refs:
             try:
@@ -783,16 +885,22 @@ async def run_phase(
                 logger.warning("registry pull byte measurement failed", exc_info=True)
                 extra = None
             if extra is not None:
+                if net_rx_delta is not None:
+                    wire_ar_rx = sum(pull_by_region.values())
+                    remaining_rx = max(
+                        net_rx_delta
+                        - (cas_read_bytes if cas_tracked else 0)
+                        - wire_ar_rx,
+                        0,
+                    )
+                    extra = _cap_bytes_by_region(extra, remaining_rx)
                 pull_measured = True
                 for region, n_bytes in extra.items():
                     pull_by_region[region] = pull_by_region.get(region, 0) + max(
                         n_bytes, 0
                     )
-        elif not all_ar_refs:
+        elif not all_ar_refs or approvals:
             pull_measured = True
-    tree_write_before = getattr(tree_cas, "bytes_written", None)
-    stored = await put_run_tree(tree_cas, job_dir)
-    tree_write_after = getattr(tree_cas, "bytes_written", None)
     if measured is not None:
         if limits is not None:
             measured.limit_cpus, measured.limit_memory_mib = (
@@ -827,11 +935,8 @@ async def run_phase(
         if pull_measured:
             measured.registry_pull_bytes_by_region = dict(pull_by_region)
             measured.registry_pull_bytes = sum(pull_by_region.values())
-        net_end = read_net_dev(net_dev) if net_start is not None else None
-        if net_start is not None and net_end is not None:
-            measured.net_rx_bytes, measured.net_tx_bytes = net_dev_delta(
-                net_start, net_end
-            )
+        if net_rx_delta is not None and net_tx_delta is not None:
+            measured.net_rx_bytes, measured.net_tx_bytes = net_rx_delta, net_tx_delta
         try:
             await named.write(
                 usage_object(job_id, phase), measured.model_dump_json().encode()

@@ -61,3 +61,10 @@
   status: pass
   method: "Read usage.json and NamedObjectStore passages (lines 1-45 and 270-310) against objects.py bytes_written and PhaseUsage transfer fields; other sections not re-read."
   details: "Confirmed two-vm-gcp-batch.md NamedObjectStore and usage.json contracts are unchanged by additive bytes_written and optional transfer fields."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T04:20:50.576060Z"
+  kind: reread
+  status: pass
+  method: "Re-read Decision section lines 75-86 of ADR-0048 after round-3 edits against runner.py (_task_direct_ar_refs using COMPOSE_FILES/STEP_COMPOSE_FILES/step_compose_files, _source_build_fetched_ar_refs parsing image-build-*.jsonl BuildKit pull evidence, and _cap_bytes_by_region)."
+  details: "Updated ADR-0048 Decision 6 for shared STEP_COMPOSE_FILES (.yaml/.yml) discovery and BuildKit pull-evidence gating + NIC rx capping on source-build fallback."
