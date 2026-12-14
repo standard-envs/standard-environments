@@ -558,6 +558,8 @@ secret version. A pause can clear IDs while a key is live. The worker releases
 the old aliases before deleting the route and keeps it for retry if release
 fails. It restores the original model for the task or Harbor checker.
 Missing or stale model rates never block a BYOK launch.
+For a proxy agent, ingestion validates the model and options against the
+CLI transport. A judge-only proxy leaves the agent's identity checks unchanged.
 A proxy can report a vendor's model name without proving its identity. Ingestion
 and configuration backfill therefore group these scores under `api-proxy`
 with a model name beginning `proxy-agent/`, `proxy-judge/` or

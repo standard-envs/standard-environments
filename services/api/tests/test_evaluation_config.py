@@ -2503,3 +2503,23 @@ def test_direct_proxy_records_cli_channels_without_endpoint_identity(agent, judg
     assert result is not None and result[1]
     assert result[0]["model_provider"] == "api-proxy"
     assert ".example" not in json.dumps(result[0])
+
+
+@pytest.mark.parametrize("override", [None, False])
+def test_antigravity_proxy_uses_the_recorded_cli_protocol(override):
+    """An OpenAI proxy can run a model outside the native Antigravity catalog."""
+    trial = _agy_trial("openai", "gpt-5", model_name="openai/gpt-5")
+    assert resolved_config(trial, judge_proxy=True) is None
+    result = resolved_config(
+        trial,
+        agent_proxy=True,
+        agent_uses_gateway_route=override,
+        agent_credential_provider=CredentialProvider.OPENAI,
+    )
+    assert result is not None
+    record, digest = result
+    assert record["model_provider"] == "api-proxy"
+    assert record["model_name"] == "proxy-agent/openai/gpt-5"
+    assert digest
+    trial["agent_info"]["model_info"]["name"] = "other"
+    assert resolved_config(trial, agent_proxy=True) is None

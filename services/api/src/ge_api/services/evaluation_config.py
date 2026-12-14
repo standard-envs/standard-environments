@@ -890,13 +890,13 @@ def _safe_options(
     agent_credential_provider: CredentialProvider | None,
     compaction_context_length: int | None = None,
     compaction_settings: Mapping[str, Any] | None = None,
-    agent_routed: bool | None = None,
+    *,
+    agent_routed: bool,
     judge_env: Mapping[str, str] | None = None,
     judge_proxy: bool = False,
 ) -> tuple[dict[str, object], dict[str, object], bool] | None:
     """A stored trial config's admitted options, its environment identity and whether
     its agent was told to compact against the route's context length; None if unsafe."""
-    agent_routed = uses_gateway_route if agent_routed is None else agent_routed
     if any(
         not isinstance(name, str) or name not in _CONFIG_METADATA_KEYS
         for name in config
@@ -1362,15 +1362,18 @@ def evaluate_configuration(
     if not any(name in JUDGE_ENV_NAMES for name in judge_env or {}):
         # Runs before the job kept its judge rows name the judge in the grader's env.
         judge_env = {**(judge_env or {}), **recorded_judge}
+    agent_routed = agent_proxy or (
+        uses_gateway_route
+        if agent_uses_gateway_route is None
+        else agent_uses_gateway_route
+    )
     identity = _model_identity(
         harness,
         config,
         model_info,
         resolved_model_name,
         self_hosted_model,
-        routed=uses_gateway_route
-        if agent_uses_gateway_route is None
-        else agent_uses_gateway_route,
+        routed=agent_routed,
     )
     if identity is None:
         return UnrecordedReason.MODEL_IDENTITY_UNPROVEN
@@ -1393,7 +1396,7 @@ def evaluate_configuration(
         # `compact_at` is on a route's parameters only when it applied compaction.
         _compaction_context_length(model_parameters),
         compaction_settings,
-        True if agent_proxy else agent_uses_gateway_route,
+        agent_routed=agent_routed,
         judge_env=_grader_judge_env(config, judge_env or {}),
         judge_proxy=judge_proxy,
     )
