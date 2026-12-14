@@ -1669,20 +1669,22 @@ class JobService:
         session: AsyncSession,
         job: JobSubmission,
         bindings: dict[CredentialRole, UUID],
-    ) -> str | None:
-        """The own-key route the tasks' rubrics give a bound saved key (a rubric naming
-        no judge drops the binding); `UnroutableTaskJudge` when none serves it."""
+    ) -> dict[str, str]:
+        """Inspect saved keys and proxies before handing a task its default judge."""
         credential = await session.get(UserCredential, bindings[CredentialRole.JUDGE])
-        if credential is None or credential.kind not in GATEWAY_KINDS:
-            return None
-        selector = await task_default_judge_for(
+        if credential is None or credential.kind not in (
+            *GATEWAY_KINDS,
+            CredentialKind.API_PROXY,
+        ):
+            return {}
+        selectors = await task_default_judge_for(
             self._services.storage, job.harbor_job_config, credential
         )
-        if selector is None:
+        if not selectors:
             # No rubric names a judge: Reward Kit raises NoJudgeError, and no model is
             # known to route, so the key is not handed over.
             del bindings[CredentialRole.JUDGE]
-        return selector
+        return selectors
 
     async def _end_judge_route(self, session: AsyncSession, job_id: UUID) -> None:
         """Mark a finished job's judge route ended, so its key can be revoked."""
@@ -2779,10 +2781,10 @@ class JobService:
         # A judge on a saved API key reaches it through the gateway, so the key stays
         # out of the job's spec; the route below reads it to write the gateway's entry.
         judge_selector = _judge_selector(job)
-        task_default_selector: str | None = None
-        if judge_selector is None and CredentialRole.JUDGE in bindings:
+        task_default_env: dict[str, str] = {}
+        if not judge_selector and CredentialRole.JUDGE in bindings:
             try:
-                task_default_selector = await self._task_default_judge_selector(
+                task_default_env = await self._task_default_judge_selector(
                     session, job, bindings
                 )
             except UnroutableTaskJudge as exc:
@@ -2800,7 +2802,7 @@ class JobService:
                 await self._discard_grading_retry_wrapper(job)
                 await self._nack_unavailable_bundle(session, job, exc)
                 return job
-            judge_selector = task_default_selector
+            judge_selector = task_default_env.get(JUDGE_SELECTOR)
         gateway_judge_credential = (
             bindings.pop(CredentialRole.JUDGE, None)
             if own_key_judge_row(judge_selector or "") is not None
@@ -2855,6 +2857,7 @@ class JobService:
                     user_id=job.submitted_by,
                     harness=harness,
                     job=job,
+                    judge_defaults=task_default_env,
                 )
             except (
                 CredentialUnusable,
@@ -3015,10 +3018,7 @@ class JobService:
             # Non-secret selectors like `REWARDKIT_JUDGE`. Submission validates
             # exact registered pairs, and the runner repeats the check at the
             # process boundary so even a raw insert cannot smuggle a credential.
-            extra_env={row.name: row.value for row in job.env}
-            | (
-                {JUDGE_SELECTOR: task_default_selector} if task_default_selector else {}
-            ),
+            extra_env={row.name: row.value for row in job.env} | task_default_env,
             credential=credentials.get(CredentialRole.AGENT),
             judge_credential=credentials.get(CredentialRole.JUDGE),
             model_route=model_route,

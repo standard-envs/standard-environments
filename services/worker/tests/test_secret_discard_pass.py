@@ -410,3 +410,42 @@ async def test_queued_proxy_launch_restores_the_original_model(
             }
         ]
     }
+
+
+@pytest.mark.parametrize("model", [None, "openai/gpt-6-luna"])
+async def test_private_proxy_judge_uses_only_the_rubric_model(monkeypatch, model):
+    """A task without a named judge receives no key. A rubric selects the native CLI."""
+    from ge_api.services.api_proxy import ProxyUse
+    from ge_core.models.credential import CredentialRole
+    from ge_worker import judge_inspection
+
+    service = SimpleNamespace(_services=SimpleNamespace(storage=object()))
+    row = UserCredential(
+        kind=CredentialKind.API_PROXY,
+        provider=CredentialProvider.OPENAI,
+        proxy_models=["gpt-6-luna", "gpt-5"],
+        credential_id=uuid4(),
+    )
+    db = AsyncMock()
+    db.get.return_value = row
+    bindings = {CredentialRole.JUDGE: row.credential_id}
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        workflow_run_id="active",
+        env=[],
+        harbor_job_config={"tasks": [{"path": "bundle"}]},
+    )
+    files = (
+        {"tests/rubric.toml": f'[judge]\njudge = "{model}"\n[[criterion]]\n'.encode()}
+        if model
+        else {}
+    )
+    monkeypatch.setattr(judge_inspection, "_read", AsyncMock(return_value=files))
+    env = await JobService._task_default_judge_selector(service, db, job, bindings)
+    if model is None:
+        assert not bindings
+        assert not env
+    else:
+        assert env["REWARDKIT_JUDGE"] == "codex"
+        assert env["REWARDKIT_MODEL"] == "gpt-6-luna"
+        assert ProxyUse.job(job, CredentialRole.JUDGE, env).models == ("gpt-6-luna",)

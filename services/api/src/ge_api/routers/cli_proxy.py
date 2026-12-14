@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
-from contextlib import AsyncExitStack
+import mmap
+import re
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from uuid import UUID
 
+import anyio
 import httpx
 import jwt
 import sqlalchemy as sa
@@ -22,6 +26,7 @@ from ge_api.services.tailnets import peer_transport, tailnet_key
 from ge_core.models.credential import CredentialKind, CredentialShapeRejected
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound
+from ge_core.storage_stream import STREAM_CHUNK_BYTES
 
 router = APIRouter(prefix="/cli-proxy", include_in_schema=False)
 
@@ -69,18 +74,49 @@ async def _active(session: DbSession, use: ProxyUse) -> bool:
     return False
 
 
-def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Reject ambiguous JSON before the proxy's own decoder chooses a model."""
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("duplicate JSON field")
-    return fields
+# Skip escaped characters and strings without copying prompt or tool payloads.
+_TOKEN = re.compile(rb'"[^"\\]*+(?:\\.[^"\\]*+)*+"|[{}\[\],:]')
+
+
+def _check_model(fd: int, models: set[str]) -> None:
+    """Inspect one top-level model in the original bytes, including escaped names."""
+    depth = 0
+    found = False
+    field = False
+    previous = b""
+    # One Unicode scalar occupies at most two JSON \u escapes plus quotes.
+    longest = 12 * max(map(len, models | {"model"})) + 2
+    with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as data:
+        for match in _TOKEN.finditer(data):
+            start, end = match.span()
+            token = data[start : start + 1]
+            if depth == 1 and field and previous == b":" and token != b'"':
+                raise ValueError("invalid model")
+            if depth == 1 and token == b'"':
+                value = json.loads(data[start:end]) if end - start <= longest else None
+                if previous in (b"{", b","):
+                    field = value == "model"
+                    if field and found:
+                        raise ValueError("duplicate model")
+                elif previous == b":" and field:
+                    if value not in models:
+                        raise ValueError("other model")
+                    found = True
+            if token in (b"{", b"["):
+                if not depth and token != b"{":
+                    raise ValueError("expected object")
+                depth += 1
+            elif token in (b"}", b"]"):
+                depth -= 1
+            previous = token
+    if not found or depth:
+        raise ValueError("missing model")
 
 
 async def _authorize(
-    request: Request, session: DbSession, row: UserCredential, key: str, token: str
-) -> None:
-    """Check the private grant and selected model before opening the owner's network."""
+    session: DbSession, row: UserCredential, key: str, token: str
+) -> set[str]:
+    """Verify a live launch before reading its body."""
     try:
         claims = signed_tokens.verified(
             token, proxy_signing_key(row, key), "cli-proxy", ["sub", "jti"]
@@ -88,14 +124,35 @@ async def _authorize(
         use = ProxyUse(**json.loads(claims["sub"]))
         if not await _active(session, use):
             raise HTTPException(403)
-        body = json.loads(await request.body(), object_pairs_hook=_unique_fields)
-        models = {name.rsplit("/", 1)[-1] for name in use.models} or set(
+        return {name.rsplit("/", 1)[-1] for name in use.models} or set(
             row.proxy_models or ()
         )
-        if not isinstance(body, dict) or body.get("model") not in models:
-            raise HTTPException(403)
     except (jwt.PyJWTError, ValueError, TypeError, RecursionError):
         raise HTTPException(403) from None
+
+
+@asynccontextmanager
+async def _request_content(
+    request: Request, session: DbSession, row: UserCredential, key: str, token: str
+) -> AsyncIterator[AsyncIterator[bytes]]:
+    """Spool the CLI request privately and replay it after model validation."""
+    models = await _authorize(session, row, key, token)
+    await session.commit()  # Release the database connection during the upload.
+    async with anyio.TemporaryFile(mode="w+b") as body:
+        async for chunk in request.stream():
+            await body.write(chunk)
+        await body.seek(0)
+        try:
+            await anyio.to_thread.run_sync(_check_model, body.wrapped.fileno(), models)
+        except (ValueError, TypeError):
+            raise HTTPException(403) from None
+
+        async def chunks() -> AsyncIterator[bytes]:
+            """Replay the original request in bounded reads."""
+            while chunk := await body.read(STREAM_CHUNK_BYTES):
+                yield chunk
+
+        yield chunks()
 
 
 async def _relay(
@@ -125,16 +182,22 @@ async def _relay(
     )
     if not row or not row.tailnet_id or not row.proxy_url:
         raise HTTPException(403)
-    url, network = row.proxy_url, row.tailnet_id
+    url, network, owner = row.proxy_url, row.tailnet_id, row.user_id
+    stack = AsyncExitStack()
     try:
         key = await services.secrets.get(row.secret_ref)
-        await _authorize(request, session, row, key, signature)
-        auth = await tailnet_key(session, services.secrets, row.user_id, network)
-    except (CredentialShapeRejected, SecretNotFound):
-        raise HTTPException(403) from None
-    await session.commit()
-    if not auth:
-        raise HTTPException(403)
+        content = await stack.enter_async_context(
+            _request_content(request, session, row, key, signature)
+        )
+        auth = await tailnet_key(session, services.secrets, owner, network)
+        await session.commit()
+        if not auth:
+            raise HTTPException(403)
+    except BaseException as exc:
+        await stack.aclose()
+        if isinstance(exc, (CredentialShapeRejected, SecretNotFound)):
+            raise HTTPException(403) from None
+        raise
     headers = {
         k: v
         for k, v in request.headers.items()
@@ -159,7 +222,6 @@ async def _relay(
         headers.setdefault("anthropic-version", "2023-06-01")
     else:
         headers["authorization"] = "Bearer " + key
-    stack = AsyncExitStack()
     try:
         pool = await stack.enter_async_context(
             peer_transport(network, auth.secret, url)
@@ -172,7 +234,7 @@ async def _relay(
                 url + "/v1/" + operation,
                 headers=headers,
                 params=str(request.query_params),
-                content=request.stream(),
+                content=content,
             )
         )
         if reply.is_redirect:

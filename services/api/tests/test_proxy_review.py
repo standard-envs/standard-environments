@@ -297,18 +297,17 @@ async def test_private_grant_lifetime_tracks_each_launch(kind, active, stopped):
     from ge_api.routers import cli_proxy
     from ge_api.services.api_proxy import ProxyUse, proxy_key
 
-    row, session, request = _proxy(), AsyncMock(), AsyncMock()
-    request.body.return_value = b'{"model":"gpt-5","input":"hello"}'
+    row, session = _proxy(), AsyncMock()
     launch = SimpleNamespace(
         status=active, generation=4, workflow_run_id="4", cancel_requested_at=None
     )
     session.get.return_value = launch
     scope = ProxyUse(kind, str(uuid4()), ("openai/gpt-5",), "4")
     token = proxy_key(row, "client", scope)
-    await cli_proxy._authorize(request, session, row, "client", token)
+    assert await cli_proxy._authorize(session, row, "client", token) == {"gpt-5"}
     launch.status = stopped
     with pytest.raises(HTTPException) as exc:
-        await cli_proxy._authorize(request, session, row, "client", token)
+        await cli_proxy._authorize(session, row, "client", token)
     assert exc.value.status_code == 403
 
 
@@ -325,3 +324,31 @@ def test_private_task_grants_keep_selected_models_separate():
     )
     assert ProxyUse.job(job, CredentialRole.AGENT).models == ("openai/gpt-5",)
     assert ProxyUse.job(job, CredentialRole.JUDGE).models == ("claude-haiku-5-5",)
+
+
+async def test_relay_validates_chunked_prompt_without_buffering_request():
+    """Model selection can follow a prompt and split over network chunks."""
+    from starlette.requests import Request
+
+    from ge_api.routers import cli_proxy
+    from ge_api.services.api_proxy import ProxyUse, proxy_key
+
+    row, session = _proxy(), AsyncMock()
+    key = proxy_key(row, "client", ProxyUse("review", "code-review", ("gpt-5",)))
+    parts = [
+        b'{"prompt":"a\\"model", "nested":{"model":"other"}, "mo',
+        b'del":"gpt-',
+        b'5"}',
+    ]
+    receive = AsyncMock(
+        side_effect=[
+            {"type": "http.request", "body": p, "more_body": i + 1 < len(parts)}
+            for i, p in enumerate(parts)
+        ]
+    )
+    request = Request({"type": "http", "headers": []}, receive)
+    request.body = AsyncMock(side_effect=AssertionError("whole request buffered"))
+    async with cli_proxy._request_content(
+        request, session, row, "client", key
+    ) as content:
+        assert b"".join([chunk async for chunk in content]) == b"".join(parts)

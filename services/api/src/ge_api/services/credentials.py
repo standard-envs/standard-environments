@@ -1599,6 +1599,7 @@ async def resolve_job_credentials(
     user_id: str,
     harness: str | None = None,
     job: JobSubmission | None = None,
+    judge_defaults: Mapping[str, str] | None = None,
     now: datetime | None = None,
 ) -> dict[CredentialRole, CredentialMaterial]:
     """Resolve each credential without collapsing its security role.
@@ -1619,7 +1620,9 @@ async def resolve_job_credentials(
             user_id=user_id,
             now=now,
             harness=harness if role is CredentialRole.AGENT else None,
-            proxy_use=ProxyUse.job(job, role) if job is not None else None,
+            proxy_use=ProxyUse.job(job, role, judge_defaults)
+            if job is not None
+            else None,
         )
     return resolved_by_role
 

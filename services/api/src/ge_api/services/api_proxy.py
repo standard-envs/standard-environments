@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -361,11 +362,18 @@ class ProxyUse:
     generation: str | None = None
 
     @classmethod
-    def job(cls, job: JobSubmission, role: CredentialRole) -> "ProxyUse":
+    def job(
+        cls,
+        job: JobSubmission,
+        role: CredentialRole,
+        judge_defaults: Mapping[str, str] | None = None,
+    ) -> "ProxyUse":
         """Bind the agent and verifier to their own selections and workflow."""
         config = job.harbor_job_config
         if role is CredentialRole.JUDGE:
             names = [row.value for row in job.env if row.name == "REWARDKIT_MODEL"]
+            if judge_defaults:
+                names = [judge_defaults.get("REWARDKIT_MODEL", "")]
         elif checks := config.get(CHECKS_CONFIG_KEY):
             names = [checks.get("model")]
         else:

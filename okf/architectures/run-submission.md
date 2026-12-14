@@ -540,6 +540,9 @@ The benchmark launcher submits a native credential with its selected agent.
 Grading binds a separate credential matching the CLI judge. Each role reads
 its own proxy endpoint and key without a LiteLLM route. Switching from a
 Studio server drops the alias and local options before the next selection.
+With a proxy judge credential and no explicit judge, the worker inspects
+the task rubrics. No named judge means the verifier receives no key. One
+compatible model runs on the matching CLI. Other cases require a judge selection.
 The runner uses the agent proxy host for inference only. A verifier with an
 allowlist receives the judge proxy host independently. The private credential
 payload carries each URL. A mixed job delivers the shared agent credential

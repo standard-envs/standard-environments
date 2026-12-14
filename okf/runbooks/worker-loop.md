@@ -883,6 +883,12 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
 
 ## Recovery and diagnosis
 
+When a run leaves its judge to the task, check the rubric TOML files before
+investigating the connection. With a CLI proxy the worker drops an unused
+judge credential and sends no key. If the rubrics disagree or their model
+is missing from the saved list, choose the CLI judge and model explicitly.
+A matching rubric uses that CLI directly, so there is no LiteLLM key to inspect.
+
 - A dead worker's step moves to another process after its heartbeat timeout
   (`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120). SIGTERM stops polling
   and gives a step in flight one heartbeat timeout to finish (on the main VM, the three

@@ -163,10 +163,12 @@ For a linked network the CLI posts to
 (`GE_WORKER_TASK_QA_API_URL` or `GE_API_WEB_ORIGIN`). The web route forwards the
 request to the API without cookies. The API verifies a signed grant against
 the current proxy secret, vault reference, URL, credential ID and network ID.
-The grant names the models selected for one role. A default without an explicit
-model uses the saved list. The task workflow, analysis or chat generation must
+The grant names the models selected for one role. An agent with no explicit
+model uses the saved list. A task-default proxy judge gets only the rubric model. The task workflow, analysis or chat generation must
 still be active. External review orders expire after the workflows' 60 minutes.
-The API reads the JSON model before opening the socket and streams the response.
+Before opening the socket the API spools each request to an anonymous temporary
+file. It checks the top-level JSON model through a read-only mapping, replays
+the original bytes in chunks and streams the response. The request owns the file.
 It opens the saved network and substitutes the stored client key for that hop.
 `ge-tailnet` joins an ephemeral userspace node with in-memory state, selects
 the advertised peer by its full DNS name and bridges TLS bytes over a private
@@ -1103,6 +1105,10 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   none at submit: the `google` row serves `ModelSurface.TASK_JUDGE`, the judge a task's own
   rubric names, but the launch no longer hands it to the verifier (next bullet). Cursor, Meta and xAI with no selector
   are unverified against LiteLLM (2026-11-21, issue 2493).
+- **A task-default judge on a CLI proxy.** The same rubric inspection below drops
+  an unused judge binding before the worker reads its secret. A single listed
+  rubric model selects the matching native judge CLI, model and default effort.
+  Incompatible or mixed rubrics need an explicit judge. No gateway route is created.
 - **A task-default judge on a saved key (2026-11-21, #2527).** When the job names no
   `REWARDKIT_JUDGE` and binds a saved API key as judge, the worker reads every rubric TOML
   the task and its steps carry (`task_judge.RUBRIC_GLOBS`) and never gives the verifier the raw
