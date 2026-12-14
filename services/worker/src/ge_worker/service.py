@@ -447,6 +447,7 @@ from ge_worker.local_supervisors import (
 )
 from ge_worker.metering import (
     JobUsageMeter,
+    VmTransferContext,
     close_job_attempts,
     close_terminal_attempts,
     measured_agent_disk,
@@ -2315,6 +2316,13 @@ class JobService:
             return eligible[0]
         return declared_fallback(settings, requested_machine_type, vm_count)
 
+    def _vm_transfer_context(self) -> VmTransferContext | None:
+        """Batch transfer regions and NAT mode from service settings when bound."""
+        services = getattr(self, "_services", None)
+        if services is None:
+            return None
+        return vm_transfer_context_from_settings(services.settings.gcpbatch)
+
     def _runner_for(
         self, job: JobSubmission, *, session: AsyncSession | None = None
     ) -> JobRunner:
@@ -2327,9 +2335,7 @@ class JobService:
             runner.use_launch_meter(
                 JobUsageMeter(
                     self._sessionmaker,
-                    vm_transfer=vm_transfer_context_from_settings(
-                        self._services.settings.gcpbatch
-                    ),
+                    vm_transfer=self._vm_transfer_context(),
                 )
             )
         if isinstance(runner, RunnerImageProfiles):
@@ -4646,9 +4652,7 @@ class JobService:
             status,
             lambda: self._phase_report(job),
             datetime.now(UTC),
-            vm_transfer=vm_transfer_context_from_settings(
-                self._services.settings.gcpbatch
-            ),
+            vm_transfer=self._vm_transfer_context(),
         )
         if job.kind == TRIAL_ANALYZE_KIND and status is RunStatus.CANCELLED:
             await record_trial_analysis(
@@ -8972,9 +8976,7 @@ class JobService:
                 session,
                 self._phase_report,
                 datetime.now(UTC),
-                vm_transfer=vm_transfer_context_from_settings(
-                    self._services.settings.gcpbatch
-                ),
+                vm_transfer=self._vm_transfer_context(),
             )
             if closed:
                 await session.commit()
