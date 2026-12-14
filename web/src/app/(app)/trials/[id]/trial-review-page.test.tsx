@@ -8,7 +8,7 @@ import type { Transcript } from "@/contracts";
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import * as reviewsApi from "@/data/human-reviews-client";
-import { trialDetail } from "@/data/trial.test-support";
+import { rewardsRead, trialDetail } from "@/data/trial.test-support";
 import * as hooks from "@/data/hooks";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 
@@ -184,9 +184,9 @@ it("lists saved preference decisions when the trial has no readable verdict", as
 
 it("names a worked no-answer's 0 without claiming a board counts this trial", async () => {
   renderPage(TRIAL, undefined, { score_reason: "no_answer", no_answer_counts: true });
-  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/rewards")
-    ? Response.json([{ dimension: "reward", value: 0, status: "scored" }])
-    : new Response("{}", { status: 404 }));
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    rewardsRead(String(url), [{ dimension: "reward", value: 0, status: "scored" }])
+    ?? new Response("{}", { status: 404 }));
 
   expect(await screen.findByText("no answer")).toHaveAttribute(
     "title",
@@ -196,9 +196,9 @@ it("names a worked no-answer's 0 without claiming a board counts this trial", as
 
 it("names a refusal's 0 in the trial header", async () => {
   renderPage(TRIAL, undefined, { score_reason: "refusal" });
-  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/rewards")
-    ? Response.json([{ dimension: "reward", value: 0, status: "scored" }])
-    : new Response("{}", { status: 404 }));
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    rewardsRead(String(url), [{ dimension: "reward", value: 0, status: "scored" }])
+    ?? new Response("{}", { status: 404 }));
 
   expect(await screen.findByText("refusal")).toBeInTheDocument();
   expect(screen.queryByText("no answer")).toBeNull();
@@ -215,9 +215,7 @@ it("says a reference-solution refusal is a task defect", async () => {
     },
   });
   vi.mocked(fetch).mockImplementation(async (url) =>
-    String(url).endsWith("/rewards")
-      ? Response.json([])
-      : new Response("{}", { status: 404 }),
+    rewardsRead(String(url), []) ?? new Response("{}", { status: 404 }),
   );
 
   expect(
@@ -233,9 +231,9 @@ it("says why a scored trial is not on the leaderboard", async () => {
   renderPage(TRIAL, undefined, {
     leaderboard_unrecorded: { reason: "agent_option_not_accepted", text: "The run used an agent option the leaderboard does not accept." },
   });
-  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/rewards")
-    ? Response.json([{ dimension: "reward", value: 1, status: "scored" }])
-    : new Response("{}", { status: 404 }));
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    rewardsRead(String(url), [{ dimension: "reward", value: 1, status: "scored" }])
+    ?? new Response("{}", { status: 404 }));
 
   expect(await screen.findByText(/^Not on the leaderboard:/)).toHaveTextContent(
     "Not on the leaderboard: The run used an agent option the leaderboard does not accept.",

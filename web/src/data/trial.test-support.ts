@@ -21,3 +21,11 @@ export function trialDetail(
     ...overrides,
   };
 }
+
+/** A rewards read as the API answers it: the opted-in wrapper, else the plain array. */
+export function rewardsRead(url: string, rows: unknown[]): Response | null {
+  const [path, query] = url.split("?");
+  if (!path.endsWith("/rewards")) return null;
+  return Response.json(query === "include_declared_grading_type=true"
+    ? { rewards: rows, declared_grading_type: null } : rows);
+}
