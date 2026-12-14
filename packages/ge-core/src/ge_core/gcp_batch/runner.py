@@ -35,7 +35,11 @@ from pydantic import TypeAdapter, ValidationError
 
 from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_cli_core.scrubber import Scrubber, scrub_materials
-from ge_core.adapters.local_runner import LocalHarborRunner, _runner_state_event
+from ge_core.adapters.local_runner import (
+    LocalHarborRunner,
+    _runner_state_event,
+    compose_interpolation_env,
+)
 from ge_core.bundle import (
     bundle_path,
     materialise_bundle,
@@ -587,20 +591,21 @@ def _compose_interpolation_env(
     base_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Build the sanitized Compose interpolation variable set from
-    `LocalHarborRunner.compose_interpolation_env` (the single source of truth
-    for Harbor's child-env allowlist + service channel — never ambient
-    `os.environ` such as `GE_RUNNER_IMAGE` and never raw secret values)."""
+    `local_runner.compose_interpolation_env` (the single source of truth for
+    Harbor's child-env allowlist + service channel — never ambient `os.environ`
+    such as `GE_RUNNER_IMAGE` and never raw secret values)."""
     resolved_spec = (
         spec
         if spec is not None
         else _build_spec(manifest, manifest.harbor_job_config, secret)
     )
-    return LocalHarborRunner(
-        Path("/"),
+    return compose_interpolation_env(
+        resolved_spec,
         assume_egress_kernel_support=True,
         container_cpus=container_cpus,
         container_memory_mib=container_memory_mib,
-    ).compose_interpolation_env(resolved_spec, base_env=base_env)
+        base_env=base_env,
+    )
 
 
 def _norm_platform(platform: str | None) -> str:

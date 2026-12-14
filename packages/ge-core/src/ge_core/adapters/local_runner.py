@@ -1053,41 +1053,15 @@ class LocalHarborRunner:
         base_env: Mapping[str, str] | None = None,
     ) -> dict[str, str]:
         """Sanitized Compose interpolation variables matching Harbor's actual child
-        environment (`_child_env` allowlist + `_service_channel` judge slice),
-        never ambient host variables outside `DOCKER_CLIENT_ENV_NAMES` and never
-        raw credential values."""
-        if base_env is None:
-            env = (
-                dict(self._bootstrap_env)
-                if self._bootstrap_env is not None
-                else docker_client_environment()
-            )
-        else:
-            env = {"PATH": base_env.get("PATH", os.defpath)}
-            env.update(
-                {
-                    name: base_env[name]
-                    for name in DOCKER_CLIENT_ENV_NAMES
-                    if name in base_env
-                }
-            )
-        for name, value in spec.extra_env.items():
-            if name in JOB_ENV_SELECTOR_NAMES and not _credential_bearing(value):
-                env[name] = value
-        for item in job_required_host_vars(spec.harbor_job_config):
-            if item.section == "environment" and item.var in spec.task_secrets:
-                env[item.var] = "1" if spec.task_secrets[item.var] else ""
-        if self._assume_egress_kernel_support:
-            env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] = "assumed"
-        env.update({k: str(v) for k, v in self._container_limits.items() if v})
-        with contextlib.suppress(UnsafeModelRoute):
-            service_env = self._service_channel(self._verifier_channel(spec)).env
-            for key, value in service_env.items():
-                if key in JOB_ENV_SELECTOR_NAMES and not _credential_bearing(value):
-                    env[key] = value
-                else:
-                    env[key] = "1" if value else ""
-        return env
+        environment (`_child_env` allowlist + `_service_channel` judge slice)."""
+        return compose_interpolation_env(
+            spec,
+            assume_egress_kernel_support=self._assume_egress_kernel_support,
+            container_cpus=self._container_limits[CONTAINER_CPUS_ENV],
+            container_memory_mib=self._container_limits[CONTAINER_MEMORY_ENV],
+            bootstrap_env=self._bootstrap_env,
+            base_env=base_env,
+        )
 
     @staticmethod
     def _verifier_channel(spec: JobSpec) -> RoleCredentialChannel:
@@ -2296,6 +2270,58 @@ class LocalHarborRunner:
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
         """Harbor's `JobResult`, as a dict, verbatim (SPEC 7.1 category A)."""
         return await asyncio.to_thread(self._collect_sync, handle)
+
+
+def compose_interpolation_env(
+    spec: JobSpec,
+    *,
+    assume_egress_kernel_support: bool = False,
+    container_cpus: int | None = None,
+    container_memory_mib: int | None = None,
+    bootstrap_env: Mapping[str, str] | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Sanitized Compose interpolation variables matching Harbor's actual child
+    environment (`_child_env` allowlist + `_service_channel` judge slice), never
+    ambient host variables outside `DOCKER_CLIENT_ENV_NAMES` and never raw
+    credential values."""
+    if base_env is None:
+        env = (
+            dict(bootstrap_env)
+            if bootstrap_env is not None
+            else docker_client_environment()
+        )
+    else:
+        env = {"PATH": base_env.get("PATH", os.defpath)}
+        env.update(
+            {
+                name: base_env[name]
+                for name in DOCKER_CLIENT_ENV_NAMES
+                if name in base_env
+            }
+        )
+    for name, value in spec.extra_env.items():
+        if name in JOB_ENV_SELECTOR_NAMES and not _credential_bearing(value):
+            env[name] = value
+    for item in job_required_host_vars(spec.harbor_job_config):
+        if item.section == "environment" and item.var in spec.task_secrets:
+            env[item.var] = "1" if spec.task_secrets[item.var] else ""
+    if assume_egress_kernel_support:
+        env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] = "assumed"
+    if container_cpus:
+        env[CONTAINER_CPUS_ENV] = str(container_cpus)
+    if container_memory_mib:
+        env[CONTAINER_MEMORY_ENV] = str(container_memory_mib)
+    with contextlib.suppress(UnsafeModelRoute):
+        service_env = LocalHarborRunner._service_channel(
+            LocalHarborRunner._verifier_channel(spec)
+        ).env
+        for key, value in service_env.items():
+            if key in JOB_ENV_SELECTOR_NAMES and not _credential_bearing(value):
+                env[key] = value
+            else:
+                env[key] = "1" if value else ""
+    return env
 
 
 def _pid_alive(pid: int) -> bool:
