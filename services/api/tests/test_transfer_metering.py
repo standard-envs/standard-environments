@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -16,8 +17,9 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import ComputeMarkup, ComputePrice
-from ge_api.services.local_transfer import record_upload
+from ge_api.db.tables import ComputeMarkup, ComputePrice, TransferUsageEvent
+from ge_api.routers import skill_overlays
+from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_api.services.transfer_metering import (
     MeteredResponse,
     MeteredStreamingResponse,
@@ -28,11 +30,84 @@ from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import TransferKind
 from ge_core.metering.usage import PLATFORM_TRANSFER_ACCOUNT, PriceSource
 from ge_core.models.market import LedgerEntryKind
+from ge_core.ports.identity import Principal, Role
 
 PG = postgresql.dialect()
 ORG_ID = "00000000-0000-4000-8000-0000000000aa"
 NOW = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
 ONE_GIB = 1024**3
+
+
+def _allowed_transfer_values(column: str) -> set[str]:
+    """Read the literals in the transfer table's CHECK for a given column."""
+    expected = f"ck_transfer_usage_events_{column}_known"
+    (constraint,) = (
+        item
+        for item in TransferUsageEvent.__table__.constraints
+        if item.name == expected
+    )
+    clause = str(constraint.sqltext)
+    prefix = f"{column} IN ("
+    assert clause.startswith(prefix) and clause.endswith(")")
+    return {item.strip().strip("'") for item in clause[len(prefix) : -1].split(",")}
+
+
+@pytest.mark.parametrize("classification", list(LocalTransfer))
+def test_local_transfer_classification_fits_the_stored_checks(classification):
+    """Every pair available to local upload and download routes fits the schema."""
+    feature, subject_kind = classification.value
+    assert feature in _allowed_transfer_values("feature")
+    assert subject_kind in _allowed_transfer_values("subject_kind")
+
+
+async def test_skill_upload_emits_a_valid_ingress_pair(monkeypatch):
+    """An accepted skill archive uses only classifications the ledger can store."""
+    overlay_id = UUID(int=42)
+    principal = Principal(user_id="u1", role=Role.CONTRIBUTOR)
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [UUID(ORG_ID), UUID(int=99)]
+
+    async def body():
+        """Deliver compressed input in two chunks."""
+        yield b"first"
+        yield b"second"
+
+    async def store(_db, _storage, chunks, **kwargs):
+        """Consume the archive body and return the persisted skill identity."""
+        assert b"".join([chunk async for chunk in chunks]) == b"firstsecond"
+        return SimpleNamespace(
+            overlay_id=overlay_id,
+            owner_id="u1",
+            manifest_digest="sha256:" + "a" * 64,
+            folders=["demo"],
+            file_count=1,
+            unpacked_bytes=3,
+            label=None,
+            created_at=NOW,
+        )
+
+    monkeypatch.setattr(skill_overlays, "store_skill_overlay", store)
+    response = await skill_overlays.upload_skill_overlay(
+        principal,
+        session,
+        None,
+        SimpleNamespace(stream=body),
+        SimpleNamespace(
+            settings=SimpleNamespace(identity=SimpleNamespace(api_key_prefix="test-"))
+        ),
+        None,
+        label=None,
+        allow=None,
+    )
+
+    assert response.overlay_id == overlay_id
+    params = session.scalar.await_args.args[0].compile(dialect=PG).params
+    assert (params["feature"], params["subject_kind"]) == (
+        "task_push",
+        "upload_session",
+    )
+    assert params["subject_id"] == str(overlay_id)
+    assert params["bytes"] == 11
 
 
 async def test_local_ingress_records_org_bytes_and_zero_cost():
@@ -43,7 +118,7 @@ async def test_local_ingress_records_org_bytes_and_zero_cost():
     session.scalar.side_effect = [organization_id, UUID(int=99)]
 
     await record_upload(
-        session, "u1", "task_push", "task", UUID(int=7), 24, upload_id=upload_id
+        session, "u1", LocalTransfer.TASK_PUSH, UUID(int=7), 24, upload_id=upload_id
     )
 
     assert session.scalar.await_count == 2

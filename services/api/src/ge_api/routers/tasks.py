@@ -73,7 +73,11 @@ from ge_api.services.gate import (
     quality_check_credential_id,
 )
 from ge_api.services.gate_read import read_task_validity_gate
-from ge_api.services.local_transfer import PAYMENT_REQUIRED, paid_download
+from ge_api.services.local_transfer import (
+    PAYMENT_REQUIRED,
+    LocalTransfer,
+    paid_download,
+)
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.run_visibility import graded_counts
 from ge_api.services.submission_eligibility import read_credential_provenance
@@ -485,7 +489,7 @@ async def download_task_archive(
     try:
         digest = await read_visible_task_digest(session, principal, task_id)
         transfer = await paid_download(
-            session, principal.user_id, "task_pull", "task", task_id
+            session, principal.user_id, LocalTransfer.TASK_PULL, task_id
         )
         await session.close()
         chunks = await task_archive_chunks(storage, digest)

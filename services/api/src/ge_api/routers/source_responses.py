@@ -10,7 +10,11 @@ from uuid import UUID
 from fastapi import HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.services.local_transfer import PAYMENT_REQUIRED, paid_download
+from ge_api.services.local_transfer import (
+    PAYMENT_REQUIRED,
+    LocalTransfer,
+    paid_download,
+)
 from ge_api.services.transfer_metering import MeteredResponse, TransferMeta
 from ge_cli_core.harness_package import SourceFiles
 
@@ -55,12 +59,11 @@ async def meter_source_file(
     response: Response,
     session: AsyncSession,
     user_id: str,
-    feature: str,
-    subject_kind: str,
+    classification: LocalTransfer,
     subject_id: str | UUID,
 ) -> Response:
     """Apply the paid download rule to an authorized raw source attachment."""
-    transfer = await paid_download(session, user_id, feature, subject_kind, subject_id)
+    transfer = await paid_download(session, user_id, classification, subject_id)
     return _metered(response, transfer)
 
 

@@ -25,7 +25,7 @@ from ge_api.services.harness_versions import (
     version_files,
 )
 from ge_api.services.harness_workers import source_stream
-from ge_api.services.local_transfer import paid_download
+from ge_api.services.local_transfer import LocalTransfer, paid_download
 from ge_api.services.mcp_catalog import (
     README,
     CatalogEntry,
@@ -133,7 +133,7 @@ async def mcp_file(
     response = file_response(await version_files(storage, archive), path, raw)
     if raw:
         return await meter_source_file(
-            response, session, principal.user_id, "mcp_pull", "mcp_server", slug
+            response, session, principal.user_id, LocalTransfer.MCP_PULL, slug
         )
     return response
 
@@ -157,7 +157,7 @@ async def mcp_archive(
         None
         if request.method == "HEAD"
         else await paid_download(
-            session, principal.user_id, "mcp_pull", "mcp_server", slug
+            session, principal.user_id, LocalTransfer.MCP_PULL, slug
         )
     )
     await session.close()

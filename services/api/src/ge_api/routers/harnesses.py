@@ -40,7 +40,12 @@ from ge_api.services.harness_versions import (
     version_files,
 )
 from ge_api.services.harness_workers import source_stream, source_thread
-from ge_api.services.local_transfer import UploadBytes, paid_download, record_upload
+from ge_api.services.local_transfer import (
+    LocalTransfer,
+    UploadBytes,
+    paid_download,
+    record_upload,
+)
 from ge_api.services.repo_sources import SourceUnavailable
 from ge_cli_core.harness_package import (
     MAX_FILES,
@@ -134,8 +139,7 @@ async def upload(
     await record_upload(
         session,
         principal.user_id,
-        "harness_push",
-        "harness_version",
+        LocalTransfer.HARNESS_PUSH,
         row.version_id,
         body.received,
     )
@@ -162,7 +166,7 @@ async def download(
         None
         if request.method == "HEAD"
         else await paid_download(
-            session, principal.user_id, "harness_pull", "harness_version", version_id
+            session, principal.user_id, LocalTransfer.HARNESS_PULL, version_id
         )
     )
     await session.close()
@@ -265,7 +269,10 @@ async def source_archive(
             None
             if request.method == "HEAD"
             else await paid_download(
-                session, principal.user_id, "harness_pull", "harness", name
+                session,
+                principal.user_id,
+                LocalTransfer.HARNESS_PULL,
+                f"{name}@{revision}",
             )
         )
         await session.close()
@@ -333,7 +340,11 @@ async def file(
     )
     if raw:
         return await meter_source_file(
-            response, session, principal.user_id, "harness_pull", "harness", name
+            response,
+            session,
+            principal.user_id,
+            LocalTransfer.HARNESS_PULL,
+            f"{name}@{revision}",
         )
     return response
 
@@ -398,8 +409,7 @@ async def private_file(
             response,
             session,
             principal.user_id,
-            "harness_pull",
-            "harness_version",
+            LocalTransfer.HARNESS_PULL,
             version_id,
         )
     return response

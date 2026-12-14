@@ -47,7 +47,11 @@ from ge_api.services.benchmark_builder_tools import (
 )
 from ge_api.services.forks import ForkSetChanged
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.local_transfer import PAYMENT_REQUIRED, paid_download
+from ge_api.services.local_transfer import (
+    PAYMENT_REQUIRED,
+    LocalTransfer,
+    paid_download,
+)
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
     accept_runtime_event,
@@ -536,7 +540,7 @@ async def artifact(
         raise HTTPException(404, "Conversation artifact not found")
     item = row.artifacts[index]
     transfer = await paid_download(
-        db, principal.user_id, "artifact_download", "task_qa_session", session_id
+        db, principal.user_id, LocalTransfer.CONVERSATION_DOWNLOAD, session_id
     )
     await db.close()
     return artifact_download(storage, session_id, index, item, transfer=transfer)

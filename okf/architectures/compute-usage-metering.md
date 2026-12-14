@@ -159,7 +159,8 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 
 STA-958 records local upload and download traffic in that book. The owner transfer
 reconciliation includes zero-cost ingress for accepted task, harness, skill overlay and
-trace uploads. User-visible Charges includes the paid download features.
+trace uploads. `LocalTransfer` assigns the stored feature and subject pair before the
+recorder writes each event. User-visible Charges includes the paid download features.
 
 An estimate (`pricing.py`) prices each billable part of an attempt's shape (cores,
 RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` row in

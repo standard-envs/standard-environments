@@ -743,9 +743,8 @@ async def test_finalize_bills_the_conversion_to_the_organization_the_gate_read(
         ingress.assert_awaited_once_with(
             session,
             OWNER.user_id,
-            "trace_push",
-            "trace_group",
-            GROUP_ID,
+            trace_upload_finalize.LocalTransfer.TRACE_PUSH,
+            SESSION_ID,
             len(body),
             upload_id=SESSION_ID,
         )

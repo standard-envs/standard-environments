@@ -70,6 +70,11 @@ Two constraints govern the design:
 6. **Local transfers ([STA-958](https://linear.app/standard-environments/issue/STA-958)).** The API meters task archives, harness and MCP source archives and raw source files, trial files and reports, and saved Task QA trace attachments. The prepaid launch credit check returns the exact organization charged for bytes sent. HEAD, GitHub redirects, inline previews and platform admin diagnostics have no local transfer charge.
 7. **Upload volume.** Task and trace session finalization record the verified size of needed files once per session. Multipart bundle uploads record the compressed bundle part, and harness and skill overlay uploads record the compressed request body. Ingress costs and charges are zero. The owner reconciliation includes ingress volume.
 
+Local routes select a feature and subject from `LocalTransfer`, using the transfer
+table's existing classifications. Harness and skill uploads use `task_push`.
+Trace ingress is keyed to its upload session. Saved conversation attachments use
+the conversation ID as their `attempt` subject, and analysis reports use the trial ID.
+
 ## Consequences
 
 - Sub-cent pulls never leak revenue and never overcharge; an enrolled organization's prepaid balance tracks exact accrued transfer charges within `< 1¢` in real time.

@@ -90,7 +90,11 @@ from ge_api.services.jobs import (
     judge_selectors_for_jobs,
     retry_grading_job,
 )
-from ge_api.services.local_transfer import PAYMENT_REQUIRED, paid_download
+from ge_api.services.local_transfer import (
+    PAYMENT_REQUIRED,
+    LocalTransfer,
+    paid_download,
+)
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.retained_grading import (
     RetainedGradingRead,
@@ -1261,7 +1265,7 @@ async def get_trial_analysis_report(
     if analysis.report is None:
         raise HTTPException(status_code=404, detail="Analysis report is not available")
     transfer = await paid_download(
-        session, principal.user_id, "artifact_download", "trial_analysis", analysis_id
+        session, principal.user_id, LocalTransfer.TRIAL_DOWNLOAD, trial_id
     )
     digest = await retain_analysis_markdown(session, analysis, services.storage)
     size = await services.storage.stat(digest)
@@ -1954,7 +1958,7 @@ async def _trial_download_transfer(
     """Retain the checked payer and release the DB or unused artifact storage."""
     try:
         transfer = await paid_download(
-            session, principal.user_id, "artifact_download", "trial", trial_id
+            session, principal.user_id, LocalTransfer.TRIAL_DOWNLOAD, trial_id
         )
         await session.close()
     except BaseException:

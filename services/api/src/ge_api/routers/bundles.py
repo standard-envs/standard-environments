@@ -36,7 +36,7 @@ from ge_api.services.bundles import (
     index_prepared_bundle,
     prepare_stored_bundle,
 )
-from ge_api.services.local_transfer import UploadBytes, record_upload
+from ge_api.services.local_transfer import LocalTransfer, UploadBytes, record_upload
 from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.task_reads import task_read
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
@@ -137,8 +137,7 @@ async def ingest(
     await record_upload(
         session,
         principal.user_id,
-        "task_push",
-        "task",
+        LocalTransfer.TASK_PUSH,
         result.task.task_id,
         body.received,
     )

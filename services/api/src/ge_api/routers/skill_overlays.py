@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from ge_api.deps import CoreServices, CurrentUser, DbSession, Storage, UploadSlot
 from ge_api.schemas import SkillOverlayRead
 from ge_api.services.bundle_stream import UploadRefused
-from ge_api.services.local_transfer import UploadBytes, record_upload
+from ge_api.services.local_transfer import LocalTransfer, UploadBytes, record_upload
 from ge_api.services.skill_overlays import (
     MAX_OVERLAY_UNPACKED_BYTES,
     SkillOverlayNotFound,
@@ -89,8 +89,7 @@ async def upload_skill_overlay(
     await record_upload(
         session,
         principal.user_id,
-        "skill_overlay_push",
-        "skill_overlay",
+        LocalTransfer.SKILL_OVERLAY_PUSH,
         row.overlay_id,
         body.received,
     )

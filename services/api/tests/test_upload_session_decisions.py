@@ -713,8 +713,7 @@ async def test_task_finalize_records_manifest_and_result(monkeypatch, frozen, cr
     record.assert_awaited_once_with(
         db,
         OWNER.user_id,
-        "task_push",
-        "task",
+        uploads.LocalTransfer.TASK_PUSH,
         version.task_id,
         len(content),
         upload_id=row.session_id,

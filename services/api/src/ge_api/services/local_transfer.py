@@ -3,6 +3,7 @@
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 from uuid import UUID
 
@@ -27,11 +28,24 @@ _DOWNLOAD_REFUSAL = (
 )
 
 
+class LocalTransfer(Enum):
+    """Feature and subject pairs written by the local transfer routes."""
+
+    TASK_PULL = ("task_pull", "task")
+    HARNESS_PULL = ("harness_pull", "harness_version")
+    MCP_PULL = ("mcp_pull", "mcp_server")
+    TRIAL_DOWNLOAD = ("artifact_download", "trial")
+    CONVERSATION_DOWNLOAD = ("artifact_download", "attempt")
+    TASK_PUSH = ("task_push", "task")
+    HARNESS_PUSH = ("task_push", "harness_version")
+    SKILL_OVERLAY_PUSH = ("task_push", "upload_session")
+    TRACE_PUSH = ("trace_push", "upload_session")
+
+
 async def paid_download(
     session: AsyncSession,
     user_id: str,
-    feature: str,
-    subject_kind: str,
+    transfer: LocalTransfer,
     subject_id: str | UUID,
 ) -> TransferMeta:
     """Check the caller's credit and keep that same payer for the response."""
@@ -39,6 +53,7 @@ async def paid_download(
         organization_id = await require_prepaid_launch_balance(session, user_id=user_id)
     except SpendRefused as exc:
         raise HTTPException(402, _DOWNLOAD_REFUSAL) from exc
+    feature, subject_kind = transfer.value
     return TransferMeta(
         user_id=user_id,
         organization_id=str(organization_id) if organization_id is not None else None,
@@ -64,8 +79,7 @@ class UploadBytes:
 async def record_upload(
     session: AsyncSession,
     user_id: str,
-    feature: str,
-    subject_kind: str,
+    transfer: LocalTransfer,
     subject_id: str | UUID,
     n_bytes: int,
     *,
@@ -74,6 +88,7 @@ async def record_upload(
     """Record accepted ingress at zero cost in the upload transaction."""
     if not n_bytes:
         return
+    feature, subject_kind = transfer.value
     await session.flush()
     try:
         async with session.begin_nested():
