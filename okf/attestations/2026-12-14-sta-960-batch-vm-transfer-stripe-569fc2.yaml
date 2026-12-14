@@ -327,3 +327,10 @@
   status: pass
   method: "Re-read both notes in full after Round 21 edits (adr-0048 L1-96, compute-usage-metering L1-703) and verified against both Round-21 fixes."
   details: "Updated ADR-0048 and compute-usage-metering for Round 21: shared host_seen_blobs (exclude_blobs/seen_blobs_out) deduplication across host fallback groups and Google live Artifact Registry Network Inter Region Egress SKU prefixes."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "antigravity/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T14:46:18.904258Z"
+  kind: reread
+  status: pass
+  method: "Re-read adr-0048-per-user-transfer-metering.md in full (L1-96) after Round 22 edits and verified against both Round-22 fixes."
+  details: "Updated ADR-0048 for Round 22: volumes_only host pre-pull on on-demand source-build tasks and platform-aware (repo@digest, platform) local_repo_digests diff."

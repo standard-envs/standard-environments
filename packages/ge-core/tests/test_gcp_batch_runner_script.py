@@ -3589,3 +3589,222 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         "us-east1": 80_000_000,
         "us-west1": 120_000_000,
     }
+
+    # 21. On-demand source task with BOTH a builder-managed image-only AR
+    # Compose service (`image: <svc_ar>`) and a Compose image volume mount
+    # (`volumes: [{type: image, source: <vol_ar>}]`) pre-pulls ONLY `<vol_ar>`
+    # on host Docker (never duplicating `<svc_ar>` that BuildKit owns).
+    builder_svc_west = "us-west1-docker.pkg.dev/pub/repo/builder-svc@sha256:" + "2" * 64
+    sb_both_task = tmp_path / "source-build-svc-and-vol"
+    (sb_both_task / "environment").mkdir(parents=True)
+    (sb_both_task / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy = "on_demand"\n\n'
+        '[metadata.ge.build_network]\nmode = "none"\n\n'
+        f'[metadata.ge.source_images]\n"base:1" = "{src_base_east}"\n'
+        f'"{builder_svc_west}" = "{builder_svc_west}"\n'
+    )
+    (sb_both_task / "environment" / "Dockerfile").write_text("FROM base:1\n")
+    (sb_both_task / "environment" / "docker-compose.yaml").write_text(
+        "services:\n"
+        "  main:\n"
+        "    build:\n"
+        "      context: .\n"
+        "    volumes:\n"
+        "      - type: image\n"
+        f"        source: {vol_mount_west}\n"
+        "        target: /data\n"
+        "  helper:\n"
+        f"    image: {builder_svc_west}\n"
+    )
+    stored_sb_both = await task_cas.put_dir_layered(sb_both_task)
+    manifest_sb_both = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_sb_both.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_sb_both.digest}"}],
+            },
+            "images": {
+                sidecar_local_name(): src_base_east,
+                "base:1": src_base_east,
+                builder_svc_west: builder_svc_west,
+            },
+        }
+    )
+    await named.write(
+        manifest_object(manifest_sb_both.job_id, BatchPhase.AGENT),
+        manifest_sb_both.model_dump_json().encode(),
+    )
+    work_sb_both = tmp_path / "work_sb_both"
+    job_dir_sb_both = work_sb_both / "runner" / str(manifest_sb_both.job_id)
+    res_sb_both = (
+        job_dir_sb_both / "jobs" / str(manifest_sb_both.job_id) / "result.json"
+    )
+    net_sb_both = tmp_path / "net_sb_both"
+    net_sb_both.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    harbor_sb_both = tmp_path / "harbor_sb_both"
+    harbor_sb_both.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_sb_both}/jobs/{manifest_sb_both.job_id}"\n'
+        f'printf \'{{"id":"{manifest_sb_both.job_id}"}}\' > "{res_sb_both}"\n'
+        "exit 0\n"
+    )
+    harbor_sb_both.chmod(0o755)
+    both_prepulled: list[tuple[str, str | None]] = []
+
+    def prepull_both(
+        ref: str, _dev: Path, *, platform: str | None = None
+    ) -> tuple[bool, int]:
+        both_prepulled.append((ref, platform))
+        return True, 50_000_000
+
+    await run_phase(
+        job_id=manifest_sb_both.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_sb_both,
+        secret=None,
+        harbor_bin=str(harbor_sb_both),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_sb_both,
+        prepull_ar_image=prepull_both,
+    )
+    assert both_prepulled == [(vol_mount_west, None)]
+
+    # 22. `_local_docker_repo_digests` returns `(repo@sha256:..., platform)` pairs
+    # from `docker image inspect` (canonicalizing `linux/arm64/v8` -> `linux/arm64`),
+    # and when both amd64 & arm64 pre-pulls fail but Harbor completes ONLY amd64,
+    # fallback bills ONLY amd64 (100 MB, NOT 1,000 MB).
+    from ge_core.gcp_batch.runner import _local_docker_repo_digests
+
+    multi_idx_ref = "us-west1-docker.pkg.dev/pub/repo/multi-idx@sha256:" + "3" * 64
+    fake_docker_digests = tmp_path / "docker_digests"
+    fake_docker_digests.write_text(
+        "#!/bin/sh\n"
+        'if [ "$2" = "ls" ]; then printf "sha256:img1\\nsha256:img2\\n"; exit 0; fi\n'
+        'if [ "$2" = "inspect" ]; then '
+        f'printf "linux/amd64\\t{multi_idx_ref}\\n'
+        f'linux/arm64/v8\\t{vol_mount_west}\\n"; exit 0; fi\n'
+        "exit 1\n"
+    )
+    fake_docker_digests.chmod(0o755)
+    assert _local_docker_repo_digests(docker=str(fake_docker_digests)) == frozenset(
+        {(multi_idx_ref, "linux/amd64"), (vol_mount_west, "linux/arm64")}
+    )
+
+    dual_plat_task = tmp_path / "dual-plat-failed-task"
+    (dual_plat_task / "environment").mkdir(parents=True)
+    (dual_plat_task / "task.toml").write_text('version = "1.0"\n')
+    (dual_plat_task / "environment" / "docker-compose.yaml").write_text(
+        "services:\n"
+        "  svc_amd:\n"
+        f"    image: {multi_idx_ref}\n"
+        "    platform: linux/amd64\n"
+        "  svc_arm:\n"
+        f"    image: {multi_idx_ref}\n"
+        "    platform: linux/arm64\n"
+    )
+    stored_dual = await task_cas.put_dir_layered(dual_plat_task)
+    manifest_dual = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_dual.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_dual.digest}"}],
+            },
+            "images": {},
+        }
+    )
+    await named.write(
+        manifest_object(manifest_dual.job_id, BatchPhase.AGENT),
+        manifest_dual.model_dump_json().encode(),
+    )
+    work_dual = tmp_path / "work_dual_plat_fail"
+    job_dir_dual = work_dual / "runner" / str(manifest_dual.job_id)
+    res_dual = job_dir_dual / "jobs" / str(manifest_dual.job_id) / "result.json"
+    net_dual = tmp_path / "net_dual"
+    net_dual.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    net_dual_1500 = (
+        "Inter-| R | T\\n face |b\\n ens4: 1500000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    harbor_dual = tmp_path / "harbor_dual"
+    harbor_dual.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_dual}/jobs/{manifest_dual.job_id}"\n'
+        f'printf "{net_dual_1500}" > "{net_dual}"\n'
+        f'printf \'{{"id":"{manifest_dual.job_id}"}}\' > "{res_dual}"\n'
+        "exit 0\n"
+    )
+    harbor_dual.chmod(0o755)
+    dual_snaps = [frozenset(), frozenset({(multi_idx_ref, "linux/amd64")})]
+    dual_measured: list[list[tuple[str, str]]] = []
+
+    async def measure_dual(_refs, _cached, *, targets=None, **_kw) -> dict[str, int]:
+        tlist = list(targets or [])
+        dual_measured.append(tlist)
+        total = 0
+        for _ref, plat in tlist:
+            total += 100_000_000 if plat == "linux/amd64" else 900_000_000
+        return {"us-west1": total}
+
+    await run_phase(
+        job_id=manifest_dual.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_dual,
+        secret=None,
+        harbor_bin=str(harbor_dual),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_dual,
+        prepull_ar_image=lambda _ref, _dev, platform=None: (False, 0),
+        local_repo_digests=lambda: dual_snaps.pop(0),
+        measure_registry_pull=measure_dual,
+    )
+    assert dual_measured == [[(multi_idx_ref, "linux/amd64")]]
+    usage_dual = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest_dual.job_id, BatchPhase.AGENT))
+    )
+    assert usage_dual.registry_pull_bytes_by_region == {"us-west1": 100_000_000}
+    assert usage_dual.registry_pull_bytes == 100_000_000
+
+    # 23. Security: honor Compose `pull_policy` (`never`/`build`, including
+    # interpolated `${POLICY:-never}`) and skip profiled services (`profiles: [...]`)
+    # so unused/never-pulled AR images are never pre-pulled.
+    active_ref = "us-west1-docker.pkg.dev/pub/repo/active@sha256:" + "4" * 64
+    never_ref = "europe-west1-docker.pkg.dev/pub/repo/never@sha256:" + "5" * 64
+    build_pol_ref = "asia-east1-docker.pkg.dev/pub/repo/buildpol@sha256:" + "6" * 64
+    prof_ref = "europe-west1-docker.pkg.dev/pub/repo/profiled@sha256:" + "7" * 64
+    prof_vol_ref = "asia-east1-docker.pkg.dev/pub/repo/profvol@sha256:" + "8" * 64
+    policy_task = tmp_path / "pull-policy-and-profiles"
+    (policy_task / "environment").mkdir(parents=True)
+    (policy_task / "task.toml").write_text('version = "1.0"\n')
+    (policy_task / "environment" / "docker-compose.yaml").write_text(
+        "services:\n"
+        "  active:\n"
+        f"    image: {active_ref}\n"
+        "    pull_policy: always\n"
+        "  never_svc:\n"
+        f"    image: {never_ref}\n"
+        "    pull_policy: ${UNSET_POLICY:-never}\n"
+        "  build_svc:\n"
+        f"    image: {build_pol_ref}\n"
+        "    pull_policy: build\n"
+        "  debug_svc:\n"
+        f"    image: {prof_ref}\n"
+        "    profiles: [debug]\n"
+        "    volumes:\n"
+        "      - type: image\n"
+        f"        source: {prof_vol_ref}\n"
+        "        target: /dbg\n"
+    )
+    assert _task_direct_ar_refs(policy_task) == {active_ref}

@@ -403,8 +403,15 @@ def _task_direct_ar_targets(
     phase: BatchPhase | None = None,
     verifier_disabled: bool = False,
     env: Mapping[str, str] | None = None,
+    volumes_only: bool = False,
 ) -> set[tuple[str, str | None]]:
-    """Direct digest-pinned `(ar_ref, compose_platform)` pairs active for *phase*."""
+    """Direct digest-pinned `(ar_ref, compose_platform)` pairs active for *phase*.
+
+    When *volumes_only* is True (on-demand source-build tasks where
+    `TaskImageBuilder` owns service images and `SourceDockerEnvironment`
+    rewrites them to local tags), skips `prebuilt_role_images` and service
+    `image:` declarations and collects only Compose `type: image` volume mounts.
+    """
     from ge_core.harbor.image_sources import (
         EXECUTED_COMPOSE_FILE,
         parse_compose,
@@ -426,7 +433,7 @@ def _task_direct_ar_targets(
     include_environment, include_verifier = _active_direct_ar_roles(
         raw, phase=phase, verifier_disabled=verifier_disabled
     )
-    if raw is not None:
+    if raw is not None and not volumes_only:
         for role, ref in prebuilt_role_images(raw).items():
             if role == "environment" and not include_environment:
                 continue
@@ -468,6 +475,8 @@ def _task_direct_ar_targets(
             for cfg in services.values():
                 if not isinstance(cfg, Mapping):
                     continue
+                if cfg.get("profiles"):
+                    continue
                 raw_platform = cfg.get("platform")
                 service_platform: str | None = None
                 if isinstance(raw_platform, str):
@@ -478,9 +487,22 @@ def _task_direct_ar_targets(
                     )
                     if resolved_plat and _SAFE_PLATFORM_RE.fullmatch(resolved_plat):
                         service_platform = resolved_plat
+                raw_policy = cfg.get("pull_policy")
+                pull_policy = (
+                    _resolve_compose_image_interpolation(raw_policy, env)
+                    .strip()
+                    .lower()
+                    if isinstance(raw_policy, str)
+                    else ""
+                )
                 raw_refs: list[tuple[str, str | None]] = []
                 compose_ref: object = cfg.get("image")
-                if isinstance(compose_ref, str) and "build" not in cfg:
+                if (
+                    not volumes_only
+                    and isinstance(compose_ref, str)
+                    and "build" not in cfg
+                    and pull_policy not in {"never", "build"}
+                ):
                     raw_refs.append((compose_ref, service_platform))
                 volumes = cfg.get("volumes")
                 if isinstance(volumes, list):
@@ -590,7 +612,21 @@ def _compose_interpolation_env(
 
 def _norm_platform(platform: str | None) -> str:
     """Normalize an optional OCI platform string (None -> `linux/amd64`)."""
-    return (platform or "linux/amd64").strip().lower() or "linux/amd64"
+    raw = (platform or "linux/amd64").strip().lower() or "linux/amd64"
+    parts = [p for p in raw.split("/") if p]
+    if not parts:
+        return "linux/amd64"
+    os_name = parts[0]
+    arch = parts[1] if len(parts) >= 2 else "amd64"
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(arch, arch)
+    variant = parts[2] if len(parts) >= 3 else ""
+    if (
+        (arch == "amd64" and variant == "v1")
+        or (arch == "arm64" and variant == "v8")
+        or (arch == "arm" and variant == "v7")
+    ):
+        variant = ""
+    return f"{os_name}/{arch}/{variant}" if variant else f"{os_name}/{arch}"
 
 
 def _source_build_pull_plan(
@@ -943,7 +979,7 @@ async def run_phase(
     | None = None,
     prepull_ar_image: Callable[..., int | tuple[bool, int | None] | None] | None = None,
     local_layer_diff_ids: Callable[[], Collection[str]] | None = None,
-    local_repo_digests: Callable[[], Collection[str]] | None = None,
+    local_repo_digests: Callable[[], Collection[str | tuple[str, str]]] | None = None,
 ) -> PhaseDone:
     """Run one Harbor phase with pinned image aliases and publish its evidence."""
     started_at = datetime.now(UTC)
@@ -994,6 +1030,7 @@ async def run_phase(
         before = getattr(task_cas, "bytes_read", None)
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
         _add_cas_delta(task_cas, before)
+        sources = await asyncio.to_thread(inspect_image_sources, task_root)
         direct_ar_targets.update(
             await asyncio.to_thread(
                 _task_direct_ar_targets,
@@ -1001,9 +1038,9 @@ async def run_phase(
                 phase=phase,
                 verifier_disabled=verifier_disabled,
                 env=compose_env,
+                volumes_only=(sources is not None),
             )
         )
-        sources = await asyncio.to_thread(inspect_image_sources, task_root)
         if sources is not None:
             if manifest.source_build_protocol != 3:
                 raise PhaseSetupError("source task requires source-build protocol 3")
@@ -1179,10 +1216,24 @@ async def run_phase(
                             after_pull_diff_ids - current_host_diff_ids
                         )
                     current_host_diff_ids = after_pull_diff_ids
-    pre_harbor_digests: frozenset[str] = frozenset()
+
+    def _norm_repo_digest_items(
+        items: Collection[str | tuple[str, str]],
+    ) -> frozenset[tuple[str, str | None]]:
+        normalized: set[tuple[str, str | None]] = set()
+        for item in items:
+            if isinstance(item, tuple) and len(item) == 2:
+                normalized.add((str(item[0]), _norm_platform(item[1])))
+            elif isinstance(item, str):
+                normalized.add((item, None))
+        return frozenset(normalized)
+
+    pre_harbor_digests: frozenset[tuple[str, str | None]] = frozenset()
     if local_repo_digests is not None:
         with suppress(Exception):
-            pre_harbor_digests = frozenset(await asyncio.to_thread(local_repo_digests))
+            pre_harbor_digests = _norm_repo_digest_items(
+                await asyncio.to_thread(local_repo_digests)
+            )
     pre_harbor_diff_ids = current_host_diff_ids
     pre_failed_baseline_diff_ids = pre_harbor_diff_ids - failed_prepull_added_diff_ids
     disk_used = {"staged": _disk_gib(work)[0]}
@@ -1489,19 +1540,28 @@ async def run_phase(
     newly_pulled_direct: set[tuple[str, str]] = set()
     if local_repo_digests is not None:
         with suppress(Exception):
-            post_digests = frozenset(await asyncio.to_thread(local_repo_digests))
+            post_digests = _norm_repo_digest_items(
+                await asyncio.to_thread(local_repo_digests)
+            )
             added_digests = post_digests - pre_harbor_digests
             failed_by_ref: dict[str, set[str]] = {}
             for ref, plat in failed_direct_ar_targets:
                 failed_by_ref.setdefault(ref, set()).add(_norm_platform(plat))
-            for ref in added_digests:
+            for ref, plat in added_digests:
                 if ref == runner_image or registry_region_for(ref) is None:
                     continue
-                if ref in failed_by_ref:
-                    for norm_plat in failed_by_ref[ref]:
-                        newly_pulled_direct.add((ref, norm_plat))
-                elif (ref, _norm_platform(None)) not in measured_pull_targets:
-                    newly_pulled_direct.add((ref, _norm_platform(None)))
+                if plat is not None:
+                    if (ref, plat) not in measured_pull_targets:
+                        newly_pulled_direct.add((ref, plat))
+                else:
+                    failed_plats = failed_by_ref.get(ref)
+                    target_plat = (
+                        next(iter(failed_plats))
+                        if failed_plats and len(failed_plats) == 1
+                        else _norm_platform(None)
+                    )
+                    if (ref, target_plat) not in measured_pull_targets:
+                        newly_pulled_direct.add((ref, target_plat))
     elif prepull_ar_image is None:
         newly_pulled_direct = {
             (ref, _norm_platform(plat)) for ref, plat in resolved_direct_ar_targets
@@ -1994,18 +2054,34 @@ def _prepull_ar_image(
     return out.returncode == 0, rx
 
 
-def _local_docker_repo_digests(docker: str = "docker") -> frozenset[str]:
-    """Return `repo@sha256:...` digests currently present in the local Docker store."""
+def _local_docker_repo_digests(
+    docker: str = "docker",
+) -> frozenset[tuple[str, str]]:
+    """Return `(repo@sha256:..., platform)` pairs present in the local Docker store."""
     try:
-        out = subprocess.run(
+        listed = subprocess.run(
+            [docker, "image", "ls", "-aq", "--no-trunc"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        ids = list(
+            dict.fromkeys(
+                line.strip() for line in listed.stdout.splitlines() if line.strip()
+            )
+        )
+        if listed.returncode != 0 or not ids:
+            return frozenset()
+        inspected = subprocess.run(
             [
                 docker,
                 "image",
-                "ls",
-                "--digests",
-                "--no-trunc",
+                "inspect",
                 "--format",
-                "{{.Repository}}@{{.Digest}}",
+                "{{.Os}}/{{.Architecture}}{{if .Variant}}/{{.Variant}}{{end}}"
+                '\t{{join .RepoDigests " "}}',
+                *ids,
             ],
             check=False,
             capture_output=True,
@@ -2014,13 +2090,18 @@ def _local_docker_repo_digests(docker: str = "docker") -> frozenset[str]:
         )
     except (OSError, subprocess.TimeoutExpired):
         return frozenset()
-    if out.returncode != 0:
+    if inspected.returncode != 0:
         return frozenset()
-    return frozenset(
-        line.strip()
-        for line in out.stdout.splitlines()
-        if "@sha256:" in line and "<none>" not in line
-    )
+    found: set[tuple[str, str]] = set()
+    for line in inspected.stdout.splitlines():
+        plat_raw, sep, digests_raw = line.partition("\t")
+        if not sep:
+            continue
+        plat = _norm_platform(plat_raw if "/" in plat_raw and plat_raw != "/" else None)
+        for token in digests_raw.split():
+            if "@sha256:" in token and "<none>" not in token:
+                found.add((token, plat))
+    return frozenset(found)
 
 
 async def _measure_registry_pull_bytes_by_region(
