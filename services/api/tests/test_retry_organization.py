@@ -18,18 +18,37 @@ from ge_core.ports.runner import RunStatus
 
 #: The organization a mocked gate says it read, unlike any the launch names.
 CHECKED = UUID(int=9)
+#: The organization a failed attempt was admitted under.
+ADMITTED = UUID(int=8)
 
 
 @pytest.mark.parametrize(
     "submitter, organization", [("bob", UUID(int=1)), ("alice", None)]
 )
-async def test_retry_organization_skips_queries_for_other_users_and_empty_org(
+async def test_retry_organization_reads_the_launch_organization_when_none_is_kept(
     submitter, organization
 ):
-    """Different submitters and missing organizations cannot copy a payer."""
+    """A different submitter or a missing organization copies no payer: the retry
+    reads the submitter's launch organization itself, not leaving it to the trigger."""
+    from sqlalchemy.dialects import postgresql
+
     source = SimpleNamespace(submitted_by="alice", organization_id=organization)
+    session = SimpleNamespace(scalar=AsyncMock(return_value=CHECKED))
+    assert await retry_organization(session, source, submitter) == CHECKED
+    query = session.scalar.await_args.args[0]
+    sql = str(
+        query.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert sql == f"SELECT launch_organization('{submitter}') AS launch_organization_1"
+
+
+async def test_a_platform_retry_reads_no_organization() -> None:
+    """A launch no user made has no launch organization to read."""
+    source = SimpleNamespace(submitted_by=None, organization_id=None)
     session = SimpleNamespace(scalar=AsyncMock())
-    assert await retry_organization(session, source, submitter) is None
+    assert await retry_organization(session, source, None) is None
     session.scalar.assert_not_awaited()
 
 
@@ -61,6 +80,9 @@ async def test_entitlement_query_excludes_internal_membership_without_role():
     ) in sql
     assert "organization_members.user_id = 'alice'" in sql
     assert "organization_members.organization_id = organizations.organization_id" in sql
+    # One read: an organization the submitter may no longer use falls back in SQL.
+    assert sql.startswith("SELECT coalesce((SELECT organizations.organization_id")
+    assert sql.endswith("), launch_organization('alice')) AS coalesce_1")
 
 
 @pytest.mark.parametrize("allowed", [UUID(int=1), None])
@@ -154,6 +176,7 @@ def _replacement_harness(monkeypatch, allowed, failure_reason=None, regrades=Non
         gateway_route=None,
         credentials=[],
         failure_reason=failure_reason,
+        organization_id=ADMITTED,
     )
     current = SimpleNamespace(job_id=source.job_id, attempt_number=0)
     session = MagicMock()
@@ -269,6 +292,7 @@ async def test_a_regrade_retry_is_paid_as_its_failed_grading_says(
         gateway_route=None,
         credentials=[],
         failure_reason=agent,
+        organization_id=UUID(int=10),
     )
     monkeypatch.setattr(retries, "_agent_run_source", AsyncMock(return_value=(run, 0)))
     refused = SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
@@ -283,6 +307,7 @@ async def test_a_regrade_retry_is_paid_as_its_failed_grading_says(
             await call()
         gate.assert_not_awaited()
         assert builder.call_args.args[0] is run
+        assert builder.call_args.kwargs["organization_id"] == ADMITTED
 
 
 @pytest.mark.parametrize(
@@ -292,12 +317,15 @@ async def test_automatic_retry_of_a_platform_paid_failure_is_not_gated(
     monkeypatch, reason
 ):
     """Recovery from the platform's own failure never reads the balance."""
-    call, builder, _ = _replacement_harness(monkeypatch, UUID(int=1), reason)
+    call, builder, entitlement = _replacement_harness(monkeypatch, UUID(int=1), reason)
     gate = AsyncMock()
     monkeypatch.setattr(retries, "require_prepaid_launch_balance", gate)
     with pytest.raises(RuntimeError, match="captured"):
         await call()
     gate.assert_not_awaited()
+    # Recovery stays under the organization the failed attempt was admitted under.
+    assert builder.call_args.kwargs["organization_id"] == ADMITTED
+    entitlement.assert_not_awaited()
 
 
 @pytest.mark.parametrize("kind", ["group", "comparison", "campaign"])
@@ -544,11 +572,11 @@ async def test_submitted_child_job_writes_organization(monkeypatch, balance_chec
         )
 
 
-@pytest.mark.parametrize("allowed", [UUID(int=1), None])
-async def test_quality_check_copies_oracle_organization(monkeypatch, allowed):
-    """The oracle's organization is used only while its owner may use it."""
+async def test_quality_check_copies_oracle_organization(monkeypatch):
+    """The check is accepted work behind the oracle, so it is filed under the oracle's
+    organization, even if its owner has switched since."""
     session = MagicMock()
-    session.scalar = AsyncMock(side_effect=[None, allowed])
+    session.scalar = AsyncMock(return_value=None)
     session.flush = AsyncMock()
     oracle_run = SimpleNamespace(
         rung=GateRung.ORACLE,
@@ -582,7 +610,8 @@ async def test_quality_check_copies_oracle_organization(monkeypatch, allowed):
         session, oracle_run, oracle_job, meter=MagicMock()
     )
 
-    assert constructor.call_args.kwargs["organization_id"] == allowed
+    assert constructor.call_args.kwargs["organization_id"] == UUID(int=1)
+    session.scalar.assert_awaited_once()
 
 
 @pytest.mark.parametrize("allowed", [UUID(int=1), None])

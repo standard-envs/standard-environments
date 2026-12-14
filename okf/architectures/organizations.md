@@ -171,15 +171,22 @@ can itemize by user name.
   launcher column (`submitted_by` / `user_id`) is non-null, covering every
   existing and future writer while preserving explicit `organization_id` values
   passed by a retry, a rerun or PR C.
-- **Retries and reruns:** Agent retries, regrades, run-group retries and the
-  oracle's quality check copy their source job's organization when the new
-  job has the same submitter and that person may still launch under it. The
+- **Retries and reruns:** Agent retries, regrades and run-group retries copy
+  their source job's organization when the new job has the same submitter and
+  that person may still launch under it. The
   source organization qualifies if it is the submitter's current default, or
   if it is not internal and the submitter is a member. Internal membership
   alone is insufficient: the current role must make it the default. Run-group
   reruns, comparison reruns and campaign rejoins apply the same rule to the
   source group and pass it to both the new group and its child jobs. Otherwise
-  the insert trigger selects the new submitter's default organization. A
+  `retry_organization` reads the new submitter's launch organization in the
+  same statement (`coalesce(..., launch_organization(user))`), and the row
+  stores it rather than leaving it to the insert trigger (STA-950).
+- **Accepted follow-on work keeps its admitted organization (STA-950):** an
+  oracle rung takes its nop's `organization_id`, the oracle's quality check
+  takes the oracle's, and an automatic run-group retry the platform pays for
+  takes the failed attempt's, even when the submitter has switched or left
+  since. None of them is gated, so none may be filed somewhere not checked. A
   submitter's personal organization always qualifies, so a retry or rerun of a
   run from before they joined a shared one stays personal.
 - **No launch names its organization:** nothing in a request, from a browser or an
@@ -423,7 +430,9 @@ organization, or the named one when it finds none. Every caller stores the retur
 organization on the row it writes, or passes it to the children of a fan-out, so a member
 who switches organizations mid-request is billed to the organization that was checked. An
 added judge maps each organization it read to the gate's answer (`checked_organizations` on
-`retry_grading_job`); the operator retry reads the organizations its replacements stored.
+`retry_grading_job`); the operator retry gates the organizations its replacements stored,
+which `retry_organization` resolved explicitly. Work that skips the gate keeps the
+organization it was admitted under (see Retries and reruns above).
 It refuses new work with `SpendRefused` when all three hold:
 
 - `charges_from` is set and not after now (the organization is enrolled);

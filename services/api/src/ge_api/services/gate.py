@@ -550,12 +550,14 @@ async def enqueue_gate_run_idempotent(
         )
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
-    organization_id: UUID | None = None
     if predecessor_job_id is None:
-        # A rung chained behind an admitted one is accepted work, so it is not gated.
         organization_id = await require_prepaid_launch_balance(
             session, user_id=submitted_by
         )
+    else:
+        # A chained rung is accepted work: not gated, and filed under its nop's payer.
+        predecessor = await session.get_one(JobSubmission, predecessor_job_id)
+        organization_id = predecessor.organization_id
 
     job = JobSubmission(
         credentials=[

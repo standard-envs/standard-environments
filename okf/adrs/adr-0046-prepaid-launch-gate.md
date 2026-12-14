@@ -80,7 +80,11 @@ attempt and `in_flight_charges` prices its running time; the balance moves only 
    (`payer_for(FAILED, failure_reason)` is `Payer.PLATFORM`) are accepted work and are not
    gated. An automatic retry the customer pays for is, and a refusal ends it as
    `replacement_refused`. The payer is the failed attempt's, read before a local
-   regrade's retry switches to the agent run it clones. A retry or rerun someone presses
+   regrade's retry switches to the agent run it clones. Work that is not gated keeps the
+   organization it was admitted under: an oracle rung its nop's, the quality check the
+   oracle's, and a platform-paid automatic retry the failed attempt's, so no ungated row is
+   left for the insert trigger to file under an organization nobody checked. A retry's own
+   fallback organization is read by `retry_organization`, not by the trigger. A retry or rerun someone presses
    is new work and is gated whatever caused the failure.
 4. **How it answers.** 402 with a message that names no amount, since a plain member may not
    read the balance (ADR-0043 decision 6, ADR-0020). A plugin run's refusal is

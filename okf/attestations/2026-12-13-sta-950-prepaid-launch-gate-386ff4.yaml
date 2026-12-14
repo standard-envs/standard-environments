@@ -159,3 +159,17 @@
   status: pass
   method: "Read the passages edited for the retry payer (organizations.md Not gated paragraph, run-submission.md automatic-retry prepaid sentence, ADR-0046 decision 3) against run_group_retries._create_run_group_attempt_replacement: payer is read from the failed execution next to its classification, before _agent_run_source swaps source for a local regrade, and gates only when it is Payer.USER; test_retry_organization's test_a_regrade_retry_is_paid_as_its_failed_grading_says covers both directions. Scope is the edited passages."
   details: "An automatic retry's payer is the failed attempt's, read before a local regrade's retry switches to the agent run it clones (Codex review on PR #3968)."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T02:28:00.574092Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the follow-on organization rule (organizations.md Retries and reruns plus the new Accepted follow-on work bullet and the gate section's binding paragraph; ADR-0046 decision 3) against launch_organization.retry_organization/_retry_payer (coalesce with launch_organization in one statement), gate.enqueue_gate_run_idempotent (chained rung reads its nop job's organization_id), draft_quality.enqueue_draft_quality_check (oracle_job.organization_id) and run_group_retries._create_run_group_attempt_replacement (platform-paid automatic retry keeps the failed attempt's organization); test_retry_organization and test_gate_service_unit cover each. Scope is the edited passages."
+  details: "Accepted follow-on work (chained gate rungs, the quality check, platform-paid automatic retries) keeps the organization it was admitted under, and retry_organization resolves its fallback launch organization explicitly, so no gated or follow-on row is left for the insert trigger (Codex Security review on PR #3968, redesign ruling)."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T02:28:00.574092Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for the follow-on organization rule (organizations.md Retries and reruns plus the new Accepted follow-on work bullet and the gate section's binding paragraph; ADR-0046 decision 3) against launch_organization.retry_organization/_retry_payer (coalesce with launch_organization in one statement), gate.enqueue_gate_run_idempotent (chained rung reads its nop job's organization_id), draft_quality.enqueue_draft_quality_check (oracle_job.organization_id) and run_group_retries._create_run_group_attempt_replacement (platform-paid automatic retry keeps the failed attempt's organization); test_retry_organization and test_gate_service_unit cover each. Scope is the edited passages."
+  details: "Accepted follow-on work (chained gate rungs, the quality check, platform-paid automatic retries) keeps the organization it was admitted under, and retry_organization resolves its fallback launch organization explicitly, so no gated or follow-on row is left for the insert trigger (Codex Security review on PR #3968, redesign ruling)."

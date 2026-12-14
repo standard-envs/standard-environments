@@ -3246,8 +3246,10 @@ async def _create_run_group_attempt_replacement(
         if operator_request_id is None
         else _operator_retry_classification(source)
     )
-    # The failed attempt's payer, read before `source` may become the run it clones.
+    # The failed attempt's payer and organization, read before `source` may become the
+    # run it clones.
     payer = payer_for(AttemptOutcome.FAILED, source.failure_reason)
+    admitted_organization = source.organization_id
     source_attempt_number = current.attempt_number
     cas_regrade = _is_grading_replacement(source.harbor_job_config)
     # A Docker regrade keeps its agents and names a trial, so no rerun may clone it.
@@ -3425,11 +3427,15 @@ async def _create_run_group_attempt_replacement(
             refusal = source_agent_failure_refusal(provenance_failure(provenance))
             assert refusal is not None
             raise RunGroupRefused(refusal)
-        organization_id = await retry_organization(
-            session, source, source.submitted_by, cache=organization_cache
-        )
         # An automatic retry of a failure the customer pays for is new work; of one
-        # the platform pays for, recovery (STA-741 decision 3).
+        # the platform pays for, recovery that stays where it was admitted (STA-741 d3).
+        organization_id = (
+            admitted_organization
+            if operator_request_id is None and payer is not Payer.USER
+            else await retry_organization(
+                session, source, source.submitted_by, cache=organization_cache
+            )
+        )
         if operator_request_id is None and payer is Payer.USER:
             try:
                 organization_id = await require_prepaid_launch_balance(
