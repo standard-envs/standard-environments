@@ -537,6 +537,9 @@ The normal locked comparison still checks fanout, environment, credentials,
 budget, and gateway identity before returning the active job. A new job checks the selected login's model list. An API proxy uses its
 own saved listing to check both the model and any selected reasoning effort.
 The benchmark launcher submits a native credential with its selected agent.
+Complete this round keeps proxy trials separate from native trials because
+the proxy changes the recorded model identity. A native round can still use
+either a login or a native API key for the same CLI and provider.
 Grading binds a separate credential matching the CLI judge. Each role reads
 its own proxy endpoint and key without a LiteLLM route. Switching from a
 Studio server drops the alias and local options before the next selection.
