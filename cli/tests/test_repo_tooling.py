@@ -173,6 +173,10 @@ def test_the_copied_hook_tooling_imports_on_a_bare_interpreter(tmp_path: Path) -
     assert result.returncode == 0, result.stderr
 
 
+#: The cache `suite_lock` uses: the account's home, which `HOME` does not move.
+ACCOUNT_CACHE = Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".cache"
+
+
 def _load_suite_lock():
     path = Path(__file__).parents[2] / "scripts" / "suite_lock.py"
     spec = importlib.util.spec_from_file_location("ge_test_suite_lock", path)
@@ -223,7 +227,7 @@ def test_suite_lock_path_ignores_process_temp_directory_overrides(
     monkeypatch.setenv("TMP", "/var/tmp/other-third")
 
     assert first == suite_lock.lock_path(uid=501)
-    assert first == str(Path.home() / ".cache" / "ge-gate" / "ge-full-suite-501.lock")
+    assert first == str(ACCOUNT_CACHE / "ge-gate" / "ge-full-suite-501.lock")
 
 
 def test_the_suite_lock_follows_the_account_and_not_home(tmp_path: Path) -> None:
@@ -276,13 +280,13 @@ def test_a_suite_run_through_the_lock_keeps_its_temp_files_under_the_cache(
         for slots in held:
             slots.close()
 
-    expected = Path.home() / ".cache" / "ge-gate-tmp" / Path.cwd().name
+    expected = ACCOUNT_CACHE / "ge-gate-tmp" / Path.cwd().name
     folder, worker = seen.read_text().splitlines()
     assert Path(folder) == expected
     taken = {f"gw{index}" for slots in held for index in slots.indexes}
     assert re.fullmatch(r"gw\d+", worker) and worker not in taken
     assert suite_lock.gate_temp_dir("/work/trees/ticket-123") == str(
-        Path.home() / ".cache" / "ge-gate-tmp" / "ticket-123"
+        ACCOUNT_CACHE / "ge-gate-tmp" / "ticket-123"
     )
 
 
@@ -292,14 +296,14 @@ def test_a_gate_temp_folder_already_chosen_is_kept(
     """The hook checks a pushed commit out into a folder named `tree`; suites started
     there keep the temp folder the gate chose for the worktree that pushed."""
     suite_lock = _load_suite_lock()
-    chosen = Path.home() / ".cache" / "ge-gate-tmp" / "ticket-123"
+    chosen = ACCOUNT_CACHE / "ge-gate-tmp" / "ticket-123"
     monkeypatch.setenv("TMPDIR", str(chosen))
     monkeypatch.chdir(tmp_path)
 
     assert suite_lock.gate_temp_dir() == str(chosen)
     monkeypatch.setenv("TMPDIR", str(tmp_path / "elsewhere"))
     assert suite_lock.gate_temp_dir() == str(
-        Path.home() / ".cache" / "ge-gate-tmp" / tmp_path.name
+        ACCOUNT_CACHE / "ge-gate-tmp" / tmp_path.name
     )
 
 
@@ -309,7 +313,7 @@ def test_the_gate_points_everything_it_starts_at_its_own_temp_folder(
     """The classifier's runs (suites, contracts, the pushed-tree checkout) take the one
     folder `suite_lock.gate_temp_dir` names, whatever `TMPDIR` the caller had."""
     scripts = Path(__file__).parents[2] / "scripts"
-    expected = Path.home() / ".cache" / "ge-gate-tmp" / tmp_path.name
+    expected = ACCOUNT_CACHE / "ge-gate-tmp" / tmp_path.name
     program = (
         "import os, stat, run_touched_tests as gate;"
         "os.umask(0o022);"
