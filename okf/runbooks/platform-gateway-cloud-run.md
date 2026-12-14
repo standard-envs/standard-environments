@@ -221,6 +221,15 @@ client's 10, because the job's first call can reach a gateway instance that is s
 starting, which takes about 60 seconds; the attempt of 2026-11-23 06:18:58Z exited 1 on an
 unreachable gateway while one started, and its retry passed (the exact call is not logged). Like any code change, it reaches the job when `catalog_sync_image` moves.
 
+The CheaperInference job's task timeout is 1800 seconds, as the OpenRouter job's is. It was
+300 seconds until 2026-12-14, when passes reached it; at setup they took 32 to 40 seconds. The
+alert triage's log search found that day's four passes ending 12 to 13 seconds later each run,
+and the 18:22Z pass's container exited 0 one second before Cloud Run stopped the task at 300
+seconds. Why passes grew is not known. The `executions list` command above shows each pass's
+duration, so watch it for further growth. Deploy's `gateway` job leaves the catalog-sync jobs
+outside its target, so a timeout change goes live only by a hand `apply` of this root (section 1);
+until then that job's whole-root check reports it as `Terraform drift`.
+
 The OpenRouter exact-row job uses the same image and service account. Its
 command is `python -m ge_core.adapters.provider_sync_cli` with
 `GE_PROVIDER_SYNC_ID=openrouter`, because the image entrypoint is the

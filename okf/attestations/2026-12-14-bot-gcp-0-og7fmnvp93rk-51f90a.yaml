@@ -1,0 +1,14 @@
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/bot/gcp-0.og7fmnvp93rk"
+  at: "2026-12-14T18:31:01.588248Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog-sync paragraphs of section 1 against google_cloud_run_v2_job.catalog_sync in infra/litellm/gcp/main.tf (timeout now 1800s) and the new security.tftest.hcl assertion, run terraform test there (11 passed), and read the Deploy gateway-job paragraph that leaves the catalog-sync jobs outside its target. The pass durations come from the alert triage's log search, not read here."
+  details: "Records the catalog-sync task timeout raised from 300s to 1800s after passes reached 300 s on 2026-12-14, and that it needs a hand apply."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot/gcp-0.og7fmnvp93rk"
+  at: "2026-12-14T18:31:04.801198Z"
+  kind: reread
+  status: pass
+  method: "Read the GE Cloud Run error log line entry against the cloud_run_errors policy in infra/control-plane/dev/alerting.tf and the catalog-sync job in infra/litellm/gcp/main.tf; the 2026-12-14 log facts come from the alert triage's log search and were not read here. Did not reread other sections."
+  details: "Adds the 2026-12-14 catalog-sync task-timeout firing to the alert entry."

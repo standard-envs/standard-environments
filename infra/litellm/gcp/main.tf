@@ -526,8 +526,9 @@ resource "google_cloud_run_v2_job" "catalog_sync" {
     parallelism = 1
 
     template {
+      # Passes reached the old 300s timeout on 2026-12-14; 1800s matches the OpenRouter job.
       service_account = google_service_account.catalog_sync.email
-      timeout         = "300s"
+      timeout         = "1800s"
       max_retries     = 1
 
       containers {
