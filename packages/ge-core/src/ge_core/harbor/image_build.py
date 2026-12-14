@@ -94,14 +94,17 @@ _SIZE_UNIT_BYTES: dict[str, int] = {
 }
 
 
-def _build_platform_from_args(args: tuple[str, ...]) -> str:
-    """Extract `--platform` from `buildx build` *args*, defaulting to `linux/amd64`."""
+def _build_platform_from_args(
+    args: tuple[str, ...], *, default: str | None = None
+) -> str:
+    """Extract `--platform` from `buildx build` *args*, defaulting to *default* or
+    `host_platform()`."""
     for idx, arg in enumerate(args):
         if arg.startswith("--platform=") and (val := arg.split("=", 1)[1].strip()):
             return val
         if arg == "--platform" and idx + 1 < len(args) and args[idx + 1].strip():
             return args[idx + 1].strip()
-    return "linux/amd64"
+    return default or host_platform()
 
 
 def _strip_ref_tag(ref: str) -> str:
@@ -115,19 +118,21 @@ def _strip_ref_tag(ref: str) -> str:
     return f"{head}@{digest}"
 
 
-def _parse_buildkit_fetch_header(body: str) -> tuple[str | None, str | None] | None:
-    """Extract `(parsed_ref, parsed_context)` from a BuildKit fetch step header."""
+def _parse_buildkit_fetch_header(
+    body: str,
+) -> tuple[str | None, str | None, bool] | None:
+    """Extract `(parsed_ref, parsed_context, is_frontend)` from a fetch step header."""
     match = _BUILDKIT_FETCH_HEADER_RE.match(body)
     if not match:
         return None
     if match.group(1):
-        return match.group(1), None
+        return match.group(1), None, False
     if match.group(2) is not None and match.group(3):
-        return match.group(3), match.group(2).strip()
+        return match.group(3), match.group(2).strip(), False
     if match.group(4):
-        return match.group(4), None
+        return match.group(4), None, True
     if match.group(5):
-        return match.group(5), None
+        return match.group(5), None, True
     return None
 
 
@@ -200,10 +205,16 @@ class _BuildPullTracker:
         registry_images: Mapping[str, str],
         *,
         default_platform: str = "linux/amd64",
+        builder_platform: str | None = None,
+        frontend_refs: Sequence[str] | set[str] | frozenset[str] | None = None,
         ref_platforms: Mapping[str, Sequence[str] | str] | None = None,
         stage_platforms: Mapping[tuple[str, str], str | None] | None = None,
     ) -> None:
         self._default_platform = default_platform
+        self._builder_platform = (builder_platform or host_platform()).strip().lower()
+        self._frontend_refs: frozenset[str] | None = (
+            frozenset(frontend_refs) if frontend_refs is not None else None
+        )
         self._declared_platforms: dict[str, list[str]] = {}
         for ref, value in (ref_platforms or {}).items():
             if isinstance(value, str):
@@ -244,6 +255,7 @@ class _BuildPullTracker:
         self._step_refs: dict[str, list[str]] = {}
         self._step_platform: dict[str, str] = {}
         self._step_stage: dict[str, str] = {}
+        self._step_is_frontend: set[str] = set()
         self._step_done: set[str] = set()
         self._step_transferred: set[str] = set()
         self._step_transfer_order: list[str] = []
@@ -273,6 +285,10 @@ class _BuildPullTracker:
         """Return the single normalized platform pulled by *step_id* for *ref*."""
         if step_plat := self._step_platform.get(step_id):
             return step_plat
+        if step_id in self._step_is_frontend and (
+            self._frontend_refs is None or ref in self._frontend_refs
+        ):
+            return self._builder_platform
         if (stage := self._step_stage.get(step_id)) is not None:
             key = (stage, ref)
             if key in self._stage_platforms:
@@ -428,10 +444,12 @@ class _BuildPullTracker:
             return
         header_match = _parse_buildkit_fetch_header(body)
         if header_match is not None:
-            parsed_ref, parsed_context = header_match
+            parsed_ref, parsed_context, is_frontend = header_match
             plat_match = _BUILDKIT_HEADER_PLATFORM_RE.match(body)
             if plat_match:
                 self._step_platform[step_id] = plat_match.group(1).lower()
+            elif is_frontend:
+                self._step_is_frontend.add(step_id)
             elif bracket_match := _BUILDKIT_HEADER_BRACKET_RE.match(body):
                 tokens = bracket_match.group(1).split()
                 if len(tokens) == 1 and _BUILDKIT_STEP_FRAC_RE.match(tokens[0]):
@@ -663,11 +681,18 @@ class TaskImageBuilder:
             if active_images is not None
             else self._active_role_registry_images()
         )
-        build_platform = _build_platform_from_args(args) if is_build else "linux/amd64"
+        builder_host_platform = host_platform()
+        build_platform = (
+            _build_platform_from_args(args, default=builder_host_platform)
+            if is_build
+            else builder_host_platform
+        )
         pull_tracker = (
             _BuildPullTracker(
                 pull_targets,
                 default_platform=build_platform,
+                builder_platform=builder_host_platform,
+                frontend_refs=getattr(self, "_active_build_frontend_refs", None),
                 ref_platforms=getattr(self, "_active_build_ref_platforms", None),
                 stage_platforms=getattr(self, "_active_build_stage_platforms", None),
             )
@@ -991,6 +1016,19 @@ class TaskImageBuilder:
             for alias, ref in self.registry_images.items()
             if alias in recipe_deps or ref in recipe_deps
         }
+        frontend_ref = (
+            self.registry_images.get(recipe.frontend)
+            or (
+                recipe.frontend
+                if recipe.frontend in self.registry_images.values()
+                else None
+            )
+            if recipe.frontend
+            else None
+        )
+        self._active_build_frontend_refs: frozenset[str] | None = (
+            frozenset({frontend_ref}) if frontend_ref else frozenset()
+        )
         builder_host_platform = host_platform()
         target_build_platform = self.platforms[recipe.key]
         self._active_build_stage_platforms = _dockerfile_stage_platforms(
@@ -1019,6 +1057,7 @@ class TaskImageBuilder:
             raise
         finally:
             self._active_build_images = None
+            self._active_build_frontend_refs = None
             self._active_build_ref_platforms = None
             self._active_build_stage_platforms = None
         self.layouts[recipe.key] = layout

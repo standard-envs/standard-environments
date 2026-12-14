@@ -61,6 +61,7 @@ from ge_core.metering.payer import (
 )
 from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
+    GCS_ZONE_PAIR_KIND,
     GLOBAL_REGION,
     AttemptShape,
     PriceRow,
@@ -567,11 +568,9 @@ def _region_continent(
     *,
     gcs: bool = False,
 ) -> str | None:
-    """Map a GCP region, multi-region, or dual-region to its continental zone."""
+    """Map a GCP region, multi-region, or dual-region to its billing zone."""
     loc = region.strip().lower()
-    if loc == "us" or loc.startswith("us-") or loc == "nam4":
-        return "us"
-    if loc.startswith("northamerica-"):
+    if loc == "us" or loc.startswith(("us-", "northamerica-")) or loc == "nam4":
         return "na"
     if (
         (gcs and loc == "eu")
@@ -580,6 +579,8 @@ def _region_continent(
         or loc in {"eur4", "eur5", "eur7", "eur8"}
     ):
         return "eu"
+    if gcs and loc == "asia-southeast2":
+        return "id"
     if loc == "asia" or loc.startswith("asia-") or loc == "asia1":
         return "asia"
     if loc.startswith("southamerica-"):
@@ -602,33 +603,52 @@ def _region_continent(
     return None
 
 
+_GCS_SAME_ZONE_KIND: dict[str, TransferKind] = {
+    "na": TransferKind.GCS_INTER_REGION_NA,
+    "eu": TransferKind.GCS_INTER_REGION_EU,
+    "asia": TransferKind.GCS_INTER_REGION_ASIA,
+    "au": TransferKind.GCS_INTER_REGION_OCEANIA,
+    "sa": TransferKind.GCS_INTER_REGION_LATAM,
+    "me": TransferKind.GCS_INTER_REGION_ME,
+}
+
+
 def _gcs_transfer_kind(
     cas_region: str,
     dst_region: str,
     cas_data_locations: Container[str] = (),
 ) -> TransferKind:
-    """Classify a non-exempt GCS CAS pull by source/destination pricing class."""
+    """Classify a non-exempt GCS CAS pull by exact source/destination pricing class."""
     src = _region_continent(cas_region, cas_data_locations, gcs=True)
     dst = _region_continent(dst_region, gcs=True)
-    if src in {"us", "na"} and dst in {"us", "na"}:
-        return TransferKind.GCS_INTER_REGION_NA
-    if src == "eu" and dst == "eu":
-        return TransferKind.GCS_INTER_REGION_EU
-    if src == "asia" and dst == "asia":
-        return TransferKind.GCS_INTER_REGION_ASIA
+    if src is not None and dst is not None:
+        if src == dst and src in _GCS_SAME_ZONE_KIND:
+            return _GCS_SAME_ZONE_KIND[src]
+        if (pair := GCS_ZONE_PAIR_KIND.get((src, dst))) is not None:
+            return pair
+        if (pair := GCS_ZONE_PAIR_KIND.get((dst, src))) is not None:
+            return pair
     return TransferKind.GCS_INTER_CONTINENTAL
 
 
 def _ar_transfer_kind(src_region: str, dst_region: str) -> TransferKind:
-    """Classify an inter-region AR pull by source/destination pricing class."""
+    """Classify an inter-region AR pull by exact source/destination pricing class."""
     src = _region_continent(src_region)
     dst = _region_continent(dst_region)
-    if src in {"us", "na"} and dst in {"us", "na"}:
+    if src == "au" or dst == "au":
+        return TransferKind.AR_INTER_CONTINENTAL_OCEANIA
+    if src == "na" and dst == "na":
         return TransferKind.AR_INTER_REGION_US
     if src == "eu" and dst == "eu":
         return TransferKind.AR_INTER_REGION_EU
     if src == "asia" and dst == "asia":
         return TransferKind.AR_INTER_REGION_ASIA
+    if src == "me" and dst == "me":
+        return TransferKind.AR_INTER_REGION_ME
+    if src == "af" or dst == "af":
+        return TransferKind.AR_INTER_CONTINENTAL_AFRICA
+    if src == "me" or dst == "me":
+        return TransferKind.AR_INTER_CONTINENTAL_ME
     return TransferKind.AR_INTER_CONTINENTAL
 
 

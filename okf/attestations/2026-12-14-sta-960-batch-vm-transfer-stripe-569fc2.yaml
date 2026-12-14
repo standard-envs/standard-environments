@@ -341,3 +341,10 @@
   status: pass
   method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md in full (L1-97) after Round-23 redesign edits against packages/ge-core/src/ge_core/metering/pricing.py, packages/ge-core/src/ge_core/adapters/local_runner.py, packages/ge-core/src/ge_core/gcp_batch/runner.py, and services/worker/src/ge_worker/metering.py; targeted pytest (292 passed), ruff, mypy, and polling_policy passed."
   details: "Round-23 redesign: verified Google Cloud Storage Billing SKU descriptions in TRANSFER_SKU (global-normalized), GCS 'eu' multi-region code in metering.py, and LocalHarborRunner.compose_interpolation_env single source of truth for Harbor child-env + service-channel Compose interpolation."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "antigravity/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T16:14:10.619247Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md in full (L1-97) after Round-24 redesign edits against pricing.py, metering.py, registry.py, and image_build.py."
+  details: "Round-24 redesign: 1:1 GCS 8-zone/28-pair and AR 8-SKU live provider transfer matrices, fail-closed None on failed _config_diff_ids with nonempty cache baseline, and host_platform attribution for external Dockerfile syntax frontends."

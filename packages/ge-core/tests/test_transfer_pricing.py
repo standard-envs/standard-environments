@@ -141,14 +141,29 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
     ar_asia_sku = (
         "Artifact Registry Network Inter Region Egress AsiaPacfic to AsiaPacfic"
     )
+    ar_me_sku = "Artifact Registry Network Inter Region Egress MiddleEast to MiddleEast"
     ar_ic_sku = (
         "Artifact Registry Network Inter Region Egress Intercontinental (Excl Oceania)"
+    )
+    ar_oceania_sku = (
+        "Artifact Registry Network Inter Region Egress Intercontinental to/from Oceania"
+    )
+    ar_africa_sku = (
+        "Artifact Registry Network Inter Region Egress Intercontinental to/from Africa"
+    )
+    ar_ic_me_sku = (
+        "Artifact Registry Network Inter Region Egress Intercontinental "
+        "to/from MiddleEast (Excl Oceania)"
     )
     ar_rows = [
         _row(ar_na_sku, "gibibyte", "0.01", region=GLOBAL_REGION),
         _row(ar_eu_sku, "gibibyte", "0.02", region=GLOBAL_REGION),
         _row(ar_asia_sku, "gibibyte", "0.05", region=GLOBAL_REGION),
+        _row(ar_me_sku, "gibibyte", "0.08", region=GLOBAL_REGION),
         _row(ar_ic_sku, "gibibyte", "0.08", region=GLOBAL_REGION),
+        _row(ar_oceania_sku, "gibibyte", "0.15", region=GLOBAL_REGION),
+        _row(ar_africa_sku, "gibibyte", "0.11", region=GLOBAL_REGION),
+        _row(ar_ic_me_sku, "gibibyte", "0.11", region=GLOBAL_REGION),
     ]
     for row in ar_rows:
         assert prices_sku(row.sku)
@@ -157,7 +172,11 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
     assert transfer_kind_of(ar_na_sku) is TransferKind.AR_INTER_REGION_US
     assert transfer_kind_of(ar_eu_sku) is TransferKind.AR_INTER_REGION_EU
     assert transfer_kind_of(ar_asia_sku) is TransferKind.AR_INTER_REGION_ASIA
+    assert transfer_kind_of(ar_me_sku) is TransferKind.AR_INTER_REGION_ME
     assert transfer_kind_of(ar_ic_sku) is TransferKind.AR_INTER_CONTINENTAL
+    assert transfer_kind_of(ar_oceania_sku) is TransferKind.AR_INTER_CONTINENTAL_OCEANIA
+    assert transfer_kind_of(ar_africa_sku) is TransferKind.AR_INTER_CONTINENTAL_AFRICA
+    assert transfer_kind_of(ar_ic_me_sku) is TransferKind.AR_INTER_CONTINENTAL_ME
     assert transfer_rate_micros(
         TransferKind.AR_INTER_REGION_US, "us-east1", ar_rows, DEC
     ) == Decimal("10000")
@@ -168,13 +187,33 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
         TransferKind.AR_INTER_REGION_ASIA, "asia-east1", ar_rows, DEC
     ) == Decimal("50000")
     assert transfer_rate_micros(
+        TransferKind.AR_INTER_REGION_ME, "me-west1", ar_rows, DEC
+    ) == Decimal("80000")
+    assert transfer_rate_micros(
         TransferKind.AR_INTER_CONTINENTAL, "europe-west1", ar_rows, DEC
     ) == Decimal("80000")
+    assert transfer_rate_micros(
+        TransferKind.AR_INTER_CONTINENTAL_OCEANIA,
+        "australia-southeast1",
+        ar_rows,
+        DEC,
+    ) == Decimal("150000")
+    assert transfer_rate_micros(
+        TransferKind.AR_INTER_CONTINENTAL_AFRICA, "africa-south1", ar_rows, DEC
+    ) == Decimal("110000")
+    assert transfer_rate_micros(
+        TransferKind.AR_INTER_CONTINENTAL_ME, "me-west1", ar_rows, DEC
+    ) == Decimal("110000")
 
     # Documented Google Cloud Storage Billing Catalog SKU descriptions
-    # (https://cloud.google.com/storage/pricing-announce): inter-region,
-    # multi-region within continent, and cross-continent transfer SKUs.
+    # (`https://cloud.google.com/skus/sku-groups/cloud-storage` +
+    # `https://cloud.google.com/storage/pricing-announce`): 1:1 per route with
+    # zero prefix shadowing between differently-priced pairs.
     documented_gcs_skus: list[tuple[str, TransferKind]] = [
+        (
+            "Network Data Transfer GCP Inter Region within North America",
+            TransferKind.GCS_INTER_REGION_NA,
+        ),
         (
             "Network Data Transfer GCP Inter Region within Northern America",
             TransferKind.GCS_INTER_REGION_NA,
@@ -200,33 +239,54 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
             TransferKind.GCS_INTER_REGION_ASIA,
         ),  # 990F-BF38-8D3C
         (
+            "Network Data Transfer GCP Inter Region within Oceania",
+            TransferKind.GCS_INTER_REGION_OCEANIA,
+        ),  # 3DCF-1741-642F
+        (
+            "Network Data Transfer GCP Inter Region within Latin America",
+            TransferKind.GCS_INTER_REGION_LATAM,
+        ),  # F3A4-ED7C-EF4B
+        (
+            "Network Data Transfer GCP Inter Region within Middle East",
+            TransferKind.GCS_INTER_REGION_ME,
+        ),
+        (
+            "Network Data Transfer GCP Inter Region between North America and Europe",
+            TransferKind.GCS_INTER_NA_EU,
+        ),
+        (
             "GCP Storage Data Transfer between Northern America and Europe",
-            TransferKind.GCS_INTER_CONTINENTAL,
+            TransferKind.GCS_INTER_NA_EU,
         ),  # C7FF-4F9E-C0DB
         (
+            "Network Data Transfer GCP Inter Region between North America and Asia",
+            TransferKind.GCS_INTER_NA_ASIA,
+        ),
+        (
             "GCP Storage Data Transfer between Northern America and Asia",
-            TransferKind.GCS_INTER_CONTINENTAL,
+            TransferKind.GCS_INTER_NA_ASIA,
         ),  # 6B37-399C-BF69
         (
+            "Network Data Transfer GCP Inter Region between "
+            "North America and Indonesia",
+            TransferKind.GCS_INTER_NA_ID,
+        ),
+        (
             "GCP Storage Data Transfer between Europe and Asia",
-            TransferKind.GCS_INTER_CONTINENTAL,
+            TransferKind.GCS_INTER_EU_ASIA,
         ),  # EF0A-B3BA-32CA
         (
             "GCP Storage Data Transfer between Northern America and Oceania",
-            TransferKind.GCS_INTER_CONTINENTAL,
+            TransferKind.GCS_INTER_NA_OCEANIA,
         ),  # 27F0-D54C-619A
         (
             "GCP Storage Data Transfer between Northern America and Latin America",
-            TransferKind.GCS_INTER_CONTINENTAL,
+            TransferKind.GCS_INTER_NA_LATAM,
         ),  # BB86-91E8-5450
         (
-            "Network Data Transfer GCP Inter Region within Latin America",
-            TransferKind.GCS_INTER_CONTINENTAL,
-        ),  # F3A4-ED7C-EF4B
-        (
-            "Network Data Transfer GCP Inter Region within Oceania",
-            TransferKind.GCS_INTER_CONTINENTAL,
-        ),  # 3DCF-1741-642F
+            "Network Data Transfer GCP Inter Region between Middle East and Africa",
+            TransferKind.GCS_INTER_ME_AF,
+        ),
     ]
     for sku, want_kind in documented_gcs_skus:
         assert prices_sku(sku), sku
@@ -234,6 +294,8 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
         assert price_region_for(sku, "europe-west4") == GLOBAL_REGION, sku
         assert is_transfer_bill_line("Cloud Storage", sku), sku
 
+    # With BOTH NA/EU ($0.05) and NA/Asia ($0.08) rows present, each route
+    # resolves its own exact price (never overcharging Europe/US at $0.08).
     gcs_rows = [
         _row(
             "Network Data Transfer GCP Inter Region within Northern America",
@@ -265,6 +327,18 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
             "0.05",
             region=GLOBAL_REGION,
         ),
+        _row(
+            "Network Data Transfer GCP Inter Region between North America and Oceania",
+            "gibibyte",
+            "0.10",
+            region=GLOBAL_REGION,
+        ),
+        _row(
+            "Network Data Transfer GCP Inter Region within Latin America",
+            "gibibyte",
+            "0.14",
+            region=GLOBAL_REGION,
+        ),
     ]
     assert transfer_rate_micros(
         TransferKind.GCS_INTER_REGION_NA, "us-east1", gcs_rows, DEC
@@ -279,8 +353,17 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
         TransferKind.GCS_INTER_REGION_ASIA, "asia-east1", gcs_rows, DEC
     ) == Decimal("80000")
     assert transfer_rate_micros(
-        TransferKind.GCS_INTER_CONTINENTAL, "asia-east1", gcs_rows, DEC
+        TransferKind.GCS_INTER_NA_EU, "eu", gcs_rows, DEC
+    ) == Decimal("50000")
+    assert transfer_rate_micros(
+        TransferKind.GCS_INTER_NA_ASIA, "asia-east1", gcs_rows, DEC
     ) == Decimal("80000")
+    assert transfer_rate_micros(
+        TransferKind.GCS_INTER_NA_OCEANIA, "australia-southeast1", gcs_rows, DEC
+    ) == Decimal("100000")
+    assert transfer_rate_micros(
+        TransferKind.GCS_INTER_REGION_LATAM, "southamerica-east1", gcs_rows, DEC
+    ) == Decimal("140000")
 
 
 @pytest.mark.parametrize(

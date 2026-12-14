@@ -366,11 +366,14 @@ class RegistryImageResolver:
             if manifest is False:
                 continue
             layers = manifest.get("layers") or []
-            diff_ids = (
-                await self._config_diff_ids(host, path, manifest)
-                if cached and layers
-                else None
-            )
+            diff_ids: list[str] | None = None
+            if cached and layers:
+                diff_ids = await self._config_diff_ids(host, path, manifest)
+                # When a nonempty host cache baseline cannot be reconciled against
+                # manifest layers, treat transfer usage as unknown rather than
+                # billing already-cached layers as uncached bytes.
+                if diff_ids is None or len(diff_ids) != len(layers):
+                    return None
             norm_target = (
                 reference,
                 _parse_platform(target_platform or "linux/amd64"),

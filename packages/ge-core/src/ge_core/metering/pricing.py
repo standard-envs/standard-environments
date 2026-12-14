@@ -84,10 +84,45 @@ class TransferKind(StrEnum):
     GCS_INTER_REGION_NA = "gcs_inter_region_na"
     GCS_INTER_REGION_EU = "gcs_inter_region_eu"
     GCS_INTER_REGION_ASIA = "gcs_inter_region_asia"
+    GCS_INTER_REGION_OCEANIA = "gcs_inter_region_oceania"
+    GCS_INTER_REGION_LATAM = "gcs_inter_region_latam"
+    GCS_INTER_REGION_ME = "gcs_inter_region_me"
+    GCS_INTER_NA_EU = "gcs_inter_na_eu"
+    GCS_INTER_NA_ASIA = "gcs_inter_na_asia"
+    GCS_INTER_NA_ID = "gcs_inter_na_id"
+    GCS_INTER_NA_OCEANIA = "gcs_inter_na_oceania"
+    GCS_INTER_NA_LATAM = "gcs_inter_na_latam"
+    GCS_INTER_NA_ME = "gcs_inter_na_me"
+    GCS_INTER_NA_AF = "gcs_inter_na_af"
+    GCS_INTER_EU_ASIA = "gcs_inter_eu_asia"
+    GCS_INTER_EU_ID = "gcs_inter_eu_id"
+    GCS_INTER_EU_OCEANIA = "gcs_inter_eu_oceania"
+    GCS_INTER_EU_LATAM = "gcs_inter_eu_latam"
+    GCS_INTER_EU_ME = "gcs_inter_eu_me"
+    GCS_INTER_EU_AF = "gcs_inter_eu_af"
+    GCS_INTER_ASIA_ID = "gcs_inter_asia_id"
+    GCS_INTER_ASIA_OCEANIA = "gcs_inter_asia_oceania"
+    GCS_INTER_ASIA_LATAM = "gcs_inter_asia_latam"
+    GCS_INTER_ASIA_ME = "gcs_inter_asia_me"
+    GCS_INTER_ASIA_AF = "gcs_inter_asia_af"
+    GCS_INTER_ID_OCEANIA = "gcs_inter_id_oceania"
+    GCS_INTER_ID_LATAM = "gcs_inter_id_latam"
+    GCS_INTER_ID_ME = "gcs_inter_id_me"
+    GCS_INTER_ID_AF = "gcs_inter_id_af"
+    GCS_INTER_OCEANIA_LATAM = "gcs_inter_oceania_latam"
+    GCS_INTER_OCEANIA_ME = "gcs_inter_oceania_me"
+    GCS_INTER_OCEANIA_AF = "gcs_inter_oceania_af"
+    GCS_INTER_LATAM_ME = "gcs_inter_latam_me"
+    GCS_INTER_LATAM_AF = "gcs_inter_latam_af"
+    GCS_INTER_ME_AF = "gcs_inter_me_af"
     GCS_INTER_CONTINENTAL = "gcs_inter_continental"
     AR_INTER_REGION_US = "ar_inter_region_us"
     AR_INTER_REGION_EU = "ar_inter_region_eu"
     AR_INTER_REGION_ASIA = "ar_inter_region_asia"
+    AR_INTER_REGION_ME = "ar_inter_region_me"
+    AR_INTER_CONTINENTAL_OCEANIA = "ar_inter_continental_oceania"
+    AR_INTER_CONTINENTAL_AFRICA = "ar_inter_continental_africa"
+    AR_INTER_CONTINENTAL_ME = "ar_inter_continental_me"
     AR_INTER_CONTINENTAL = "ar_inter_continental"
     CLOUD_NAT_PROCESSING = "cloud_nat_processing"
     INGRESS = "ingress"
@@ -102,6 +137,77 @@ class TransferSku:
     region: str | None = None
     #: Reconciliation bucket for owner-only monthly transfer summaries.
     category: str = "api_egress"
+
+
+#: Canonical GCS billing zone labels in Google Cloud Billing SKU order
+#: (`https://cloud.google.com/skus/sku-groups/cloud-storage`).
+_GCS_ZONE_LABEL: dict[str, str] = {
+    "na": "North America",
+    "eu": "Europe",
+    "asia": "Asia",
+    "id": "Indonesia",
+    "au": "Oceania",
+    "sa": "Latin America",
+    "me": "Middle East",
+    "af": "Africa",
+}
+
+#: All 28 unordered cross-zone GCS routes in canonical Google Cloud SKU order.
+GCS_ZONE_PAIR_KIND: dict[tuple[str, str], TransferKind] = {
+    ("na", "eu"): TransferKind.GCS_INTER_NA_EU,
+    ("na", "asia"): TransferKind.GCS_INTER_NA_ASIA,
+    ("na", "id"): TransferKind.GCS_INTER_NA_ID,
+    ("na", "au"): TransferKind.GCS_INTER_NA_OCEANIA,
+    ("na", "sa"): TransferKind.GCS_INTER_NA_LATAM,
+    ("na", "me"): TransferKind.GCS_INTER_NA_ME,
+    ("na", "af"): TransferKind.GCS_INTER_NA_AF,
+    ("eu", "asia"): TransferKind.GCS_INTER_EU_ASIA,
+    ("eu", "id"): TransferKind.GCS_INTER_EU_ID,
+    ("eu", "au"): TransferKind.GCS_INTER_EU_OCEANIA,
+    ("eu", "sa"): TransferKind.GCS_INTER_EU_LATAM,
+    ("eu", "me"): TransferKind.GCS_INTER_EU_ME,
+    ("eu", "af"): TransferKind.GCS_INTER_EU_AF,
+    ("asia", "id"): TransferKind.GCS_INTER_ASIA_ID,
+    ("asia", "au"): TransferKind.GCS_INTER_ASIA_OCEANIA,
+    ("asia", "sa"): TransferKind.GCS_INTER_ASIA_LATAM,
+    ("asia", "me"): TransferKind.GCS_INTER_ASIA_ME,
+    ("asia", "af"): TransferKind.GCS_INTER_ASIA_AF,
+    ("id", "au"): TransferKind.GCS_INTER_ID_OCEANIA,
+    ("id", "sa"): TransferKind.GCS_INTER_ID_LATAM,
+    ("id", "me"): TransferKind.GCS_INTER_ID_ME,
+    ("id", "af"): TransferKind.GCS_INTER_ID_AF,
+    ("au", "sa"): TransferKind.GCS_INTER_OCEANIA_LATAM,
+    ("au", "me"): TransferKind.GCS_INTER_OCEANIA_ME,
+    ("au", "af"): TransferKind.GCS_INTER_OCEANIA_AF,
+    ("sa", "me"): TransferKind.GCS_INTER_LATAM_ME,
+    ("sa", "af"): TransferKind.GCS_INTER_LATAM_AF,
+    ("me", "af"): TransferKind.GCS_INTER_ME_AF,
+}
+
+
+def _gcs_pair_sku(zone_a: str, zone_b: str) -> TransferSku:
+    """Build exact live + legacy Google Cloud Storage SKU prefixes for a zone pair."""
+    label_a = _GCS_ZONE_LABEL[zone_a]
+    label_b = _GCS_ZONE_LABEL[zone_b]
+    prefixes: list[str] = [
+        f"Network Data Transfer GCP Inter Region between {label_a} and {label_b}",
+    ]
+    if zone_a == "na":
+        prefixes.extend(
+            [
+                "Network Data Transfer GCP Inter Region between "
+                f"Northern America and {label_b}",
+                f"GCP Storage Data Transfer between Northern America and {label_b}",
+                f"GCP Storage Data Transfer between North America and {label_b}",
+            ]
+        )
+    else:
+        prefixes.append(f"GCP Storage Data Transfer between {label_a} and {label_b}")
+    return TransferSku(
+        sku_prefixes=tuple(prefixes),
+        region=GLOBAL_REGION,
+        category="vm_inter_region",
+    )
 
 
 #: One registry for transfer SKU matching, price sync, and rate lookup (ADR-0048).
@@ -124,6 +230,7 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
     ),
     TransferKind.GCS_INTER_REGION_NA: TransferSku(
         sku_prefixes=(
+            "Network Data Transfer GCP Inter Region within North America",
             "Network Data Transfer GCP Inter Region within Northern America",
             "Network Data Transfer GCP Multi-region within Northern America",
             "Inter-region Data Transfer Out from Northern America to Northern America",
@@ -150,16 +257,27 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
         region=GLOBAL_REGION,
         category="vm_inter_region",
     ),
+    TransferKind.GCS_INTER_REGION_OCEANIA: TransferSku(
+        sku_prefixes=("Network Data Transfer GCP Inter Region within Oceania",),
+        region=GLOBAL_REGION,
+        category="vm_inter_region",
+    ),
+    TransferKind.GCS_INTER_REGION_LATAM: TransferSku(
+        sku_prefixes=("Network Data Transfer GCP Inter Region within Latin America",),
+        region=GLOBAL_REGION,
+        category="vm_inter_region",
+    ),
+    TransferKind.GCS_INTER_REGION_ME: TransferSku(
+        sku_prefixes=("Network Data Transfer GCP Inter Region within Middle East",),
+        region=GLOBAL_REGION,
+        category="vm_inter_region",
+    ),
+    **{
+        kind: _gcs_pair_sku(zone_a, zone_b)
+        for (zone_a, zone_b), kind in GCS_ZONE_PAIR_KIND.items()
+    },
     TransferKind.GCS_INTER_CONTINENTAL: TransferSku(
-        sku_prefixes=(
-            "GCP Storage Data Transfer between Northern America and Asia",
-            "GCP Storage Data Transfer between Europe and Asia",
-            "GCP Storage Data Transfer between Northern America and Europe",
-            "GCP Storage Data Transfer between ",
-            "Network Data Transfer GCP Inter Region within Latin America",
-            "Network Data Transfer GCP Inter Region within Oceania",
-            "Inter-continental Data Transfer Out",
-        ),
+        sku_prefixes=("Inter-continental Data Transfer Out",),
         region=GLOBAL_REGION,
         category="vm_inter_region",
     ),
@@ -178,9 +296,41 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
         region=GLOBAL_REGION,
         category="vm_inter_region",
     ),
+    TransferKind.AR_INTER_REGION_ME: TransferSku(
+        sku_prefixes=(
+            "Artifact Registry Network Inter Region Egress MiddleEast to MiddleEast",
+        ),
+        region=GLOBAL_REGION,
+        category="vm_inter_region",
+    ),
+    TransferKind.AR_INTER_CONTINENTAL_OCEANIA: TransferSku(
+        sku_prefixes=(
+            "Artifact Registry Network Inter Region Egress Intercontinental "
+            "to/from Oceania",
+        ),
+        region=GLOBAL_REGION,
+        category="vm_inter_region",
+    ),
+    TransferKind.AR_INTER_CONTINENTAL_AFRICA: TransferSku(
+        sku_prefixes=(
+            "Artifact Registry Network Inter Region Egress Intercontinental "
+            "to/from Africa",
+        ),
+        region=GLOBAL_REGION,
+        category="vm_inter_region",
+    ),
+    TransferKind.AR_INTER_CONTINENTAL_ME: TransferSku(
+        sku_prefixes=(
+            "Artifact Registry Network Inter Region Egress Intercontinental "
+            "to/from MiddleEast",
+        ),
+        region=GLOBAL_REGION,
+        category="vm_inter_region",
+    ),
     TransferKind.AR_INTER_CONTINENTAL: TransferSku(
         sku_prefixes=(
-            "Artifact Registry Network Inter Region Egress Intercontinental",
+            "Artifact Registry Network Inter Region Egress Intercontinental "
+            "(Excl Oceania)",
         ),
         region=GLOBAL_REGION,
         category="vm_inter_region",

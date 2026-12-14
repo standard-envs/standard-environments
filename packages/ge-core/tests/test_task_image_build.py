@@ -1164,7 +1164,7 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     assert "partial_pull_bytes" not in build_events[0]
     # Second build aborted before pulling any layers -> empty pulled_refs.
     assert build_events[1]["pulled_refs"] == []
-    assert build_events[1]["platform"] == "linux/amd64"
+    assert build_events[1]["platform"] == image_build.host_platform()
     assert "partial_pull_bytes" not in build_events[1]
     # Third build cancelled after 1 MB partial progress -> partial_pull_bytes only.
     assert build_events[2]["pulled_refs"] == []
@@ -1573,4 +1573,55 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     assert oci_plat_tracker.finish_pulled_targets() == [
         [amd_ref, "linux/s390x"],
         [arm_ref, "linux/ppc64le"],
+    ]
+
+    # Security: external Dockerfile syntax frontends (`# syntax=...`) are
+    # fetched & executed by BuildKit on the builder host platform (`host_platform()`),
+    # never the `--platform` output target — both when frontend-only and when
+    # the same ref is also used in a `FROM` stage.
+    frontend_ref = "us-west1-docker.pkg.dev/p/ge/syntax-frontend@sha256:" + "7" * 64
+    layer_f = "sha256:" + "8" * 64
+    fe_only_tracker = image_build._BuildPullTracker(
+        {"syntax:1": frontend_ref, "base:1": arm_ref},
+        default_platform="linux/arm64",
+        builder_platform="linux/amd64",
+        frontend_refs=frozenset({frontend_ref}),
+    )
+    fe_only_tracker.feed(
+        (
+            f"#2 resolve image config for docker-image://{frontend_ref}\n"
+            f"#2 {layer_f} 40.0MB / 40.0MB 0.3s done\n"
+            "#2 DONE 0.4s\n"
+            f"#3 [1/1] FROM {arm_ref}\n"
+            f"#3 {layer_b} 60.0MB / 60.0MB 0.3s done\n"
+            "#3 DONE 0.4s\n"
+        ).encode()
+    )
+    assert fe_only_tracker.finish_pulled_targets() == [
+        [frontend_ref, "linux/amd64"],
+        [arm_ref, "linux/arm64"],
+    ]
+
+    # Same ref used as both `# syntax=...` frontend and `FROM` base in an arm64
+    # build on an amd64 builder: frontend step -> amd64, FROM step -> arm64.
+    dual_fe_tracker = image_build._BuildPullTracker(
+        {"dual:1": frontend_ref},
+        default_platform="linux/arm64",
+        builder_platform="linux/amd64",
+        frontend_refs=frozenset({frontend_ref}),
+        stage_platforms={("stage-0", frontend_ref): None},
+    )
+    dual_fe_tracker.feed(
+        (
+            f"#2 docker-image://{frontend_ref}\n"
+            f"#2 {layer_f} 40.0MB / 40.0MB 0.3s done\n"
+            "#2 DONE 0.4s\n"
+            f"#3 [1/1] FROM {frontend_ref}\n"
+            f"#3 {layer_b} 60.0MB / 60.0MB 0.3s done\n"
+            "#3 DONE 0.4s\n"
+        ).encode()
+    )
+    assert dual_fe_tracker.finish_pulled_targets() == [
+        [frontend_ref, "linux/amd64"],
+        [frontend_ref, "linux/arm64"],
     ]

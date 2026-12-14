@@ -873,7 +873,7 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
         (
             "eu",
             "us-east1",
-            TransferKind.GCS_INTER_CONTINENTAL,
+            TransferKind.GCS_INTER_NA_EU,
             "eu",
         ),
         (
@@ -885,8 +885,26 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
         (
             "asia-east1",
             "us-east1",
-            TransferKind.GCS_INTER_CONTINENTAL,
+            TransferKind.GCS_INTER_NA_ASIA,
             "asia-east1",
+        ),
+        (
+            "asia-southeast2",
+            "us-east1",
+            TransferKind.GCS_INTER_NA_ID,
+            "asia-southeast2",
+        ),
+        (
+            "australia-southeast1",
+            "us-east1",
+            TransferKind.GCS_INTER_NA_OCEANIA,
+            "australia-southeast1",
+        ),
+        (
+            "southamerica-east1",
+            "southamerica-west1",
+            TransferKind.GCS_INTER_REGION_LATAM,
+            "southamerica-east1",
         ),
     ):
         cas_detailed.clear()
@@ -909,7 +927,8 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
     monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture)
 
     # GCS multi-region `EU` preserves unknown-placement withholding when
-    # `placement_known=False`, while AR keeps `europe` (not `eu`).
+    # `placement_known=False`, while AR keeps `europe` (not `eu`) and gives
+    # Oceania/Africa/Middle East their own distinct AR pricing classes.
     from ge_worker.metering import (
         GCS_MULTI_REGIONS,
         _ar_transfer_kind,
@@ -924,6 +943,29 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
         is TransferKind.AR_INTER_REGION_EU
     )
     assert _ar_transfer_kind("eu", "europe-west4") is TransferKind.AR_INTER_CONTINENTAL
+    assert (
+        _ar_transfer_kind("australia-southeast1", "us-east1")
+        is TransferKind.AR_INTER_CONTINENTAL_OCEANIA
+    )
+    assert (
+        _ar_transfer_kind("australia-southeast1", "australia-southeast2")
+        is TransferKind.AR_INTER_CONTINENTAL_OCEANIA
+    )
+    assert (
+        _ar_transfer_kind("africa-south1", "us-east1")
+        is TransferKind.AR_INTER_CONTINENTAL_AFRICA
+    )
+    assert (
+        _ar_transfer_kind("me-west1", "us-east1")
+        is TransferKind.AR_INTER_CONTINENTAL_ME
+    )
+    assert (
+        _ar_transfer_kind("me-west1", "me-central1") is TransferKind.AR_INTER_REGION_ME
+    )
+    assert (
+        _ar_transfer_kind("europe-west1", "us-east1")
+        is TransferKind.AR_INTER_CONTINENTAL
+    )
 
     # Configurable US dual-region (`location="us"` + `data_locations`): member
     # regions (`us-central1` + `us-east4`) are exempt; nonmembers and plain `us`

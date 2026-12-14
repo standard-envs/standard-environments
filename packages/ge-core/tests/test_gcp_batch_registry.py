@@ -1020,3 +1020,61 @@ async def test_shared_layer_attributes_to_supplying_registry_by_order_and_blobs(
         exclude_blobs=host_seen,
         seen_blobs_out=host_seen,
     ) == {"us-west1": 10_000_000}
+
+    # 6. Failed `_config_diff_ids` lookup with a nonempty `cached_diff_ids`
+    # baseline returns `None` (unknown transfer usage) instead of billing
+    # already-cached layers as uncached bytes.
+    cfg_digest = "sha256:" + "9" * 64
+    cached_diff = "sha256:" + "a" * 64
+    new_diff = "sha256:" + "b" * 64
+    cached_ref = f"us-west1-docker.pkg.dev/p/ge/cached@{amd_m}"
+    cfg_status = [200]
+    cfg_diffs = [[cached_diff, new_diff]]
+
+    def cache_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith(f"/manifests/{amd_m}"):
+            return httpx.Response(
+                200,
+                json={
+                    "config": {"digest": cfg_digest, "size": 0},
+                    "layers": [
+                        {"digest": "sha256:" + "c" * 64, "size": 500_000_000},
+                        {"digest": "sha256:" + "d" * 64, "size": 100_000_000},
+                    ],
+                },
+            )
+        if path.endswith(f"/blobs/{cfg_digest}"):
+            if cfg_status[0] != 200:
+                return httpx.Response(cfg_status[0])
+            return httpx.Response(
+                200, json={"rootfs": {"type": "layers", "diff_ids": cfg_diffs[0]}}
+            )
+        return httpx.Response(404)
+
+    cache_resolver = _resolver(cache_handler)
+    assert await cache_resolver.compressed_layer_bytes_by_region(
+        [cached_ref], cached_diff_ids={cached_diff}
+    ) == {"us-west1": 100_000_000}
+    cfg_status[0] = 500
+    assert (
+        await cache_resolver.compressed_layer_bytes_by_region(
+            [cached_ref], cached_diff_ids={cached_diff}
+        )
+        is None
+    )
+    cfg_status[0] = 404
+    assert (
+        await cache_resolver.compressed_layer_bytes_by_region(
+            [cached_ref], cached_diff_ids={cached_diff}
+        )
+        is None
+    )
+    cfg_status[0] = 200
+    cfg_diffs[0] = [cached_diff]
+    assert (
+        await cache_resolver.compressed_layer_bytes_by_region(
+            [cached_ref], cached_diff_ids={cached_diff}
+        )
+        is None
+    )
