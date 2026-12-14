@@ -2,16 +2,12 @@
 
 **Evaluate and refine agentic workflows for any business outcome.**
 
-Your workflows get better on their own, and every change is proven on evaluations
-built from your own work before it ships.
+Take a workflow, create or refine a skill from it, set it up to refine itself, build
+evaluations from it, and benchmark it against other models and harnesses, or against
+any open-source benchmark.
 
-Standard Environments closes the loop between running agents and improving them.
-When a run of your workflow ends, its traces come in, an agent reads what
-happened and plans changes to the workflow's skills, plugins and code, each change
-tied to the evidence behind it. The loop stops at the plan for you to review or
-opens a pull request. Then it turns the refined skills into Harbor evaluations, so
-you can test the change across models, harnesses and reasoning levels, on cost and
-reliability as well as score, before you ship it.
+Every change is tied to the run evidence behind it and proven on evaluations built
+from your own work before it ships, on cost and reliability as well as score.
 
 Standard Environments is also a benchmark platform: a forkable catalog of open-source
 benchmarks, evaluations built from your own apps and data, runs on your own keys
@@ -20,36 +16,39 @@ every transcript. Anyone can read the public results at
 [standardenvs.com](https://standardenvs.com); running work there is invite-only
 early access for now.
 
-## The loop: trace to skill to eval
+## From workflow to benchmark
 
 Today the loop runs as the Trace to Skill plugin for your coding agent, and it is
 moving into the app.
 
-1. **Collect.** Your workflow (agent lanes, an agent team, a pipeline) saves each
-   run's agent logs to a run folder. Any harness works, and 72 are supported out of
-   the box, including Claude Code, Codex, Antigravity, Grok and pi. Saving a run sends
-   an event, and the loop wakes on it; nothing polls.
-2. **Refine.** A planner reads the run's whole session tree (the lead and every seat
-   under it) along with the run's tickets, review rounds and grades. It writes a plan
-   for the workflow's own repository where every item cites the run evidence it rests
-   on, then stops at the plan or builds it and opens a pull request. Lanes can be
-   refined one by one, or grouped so that one master plan merges repeated findings and
-   settles conflicting ones on the evidence. The loop refines its own runs too.
-3. **Learn skills.** Sessions become evidence packets, and your agent proposes a
-   skill in which every step cites real events. The skill is tested against a
-   baseline in paired trials, a person approves it, and it exports as a Claude Code
-   or Codex plugin.
+1. **Take a workflow.** Your workflow (agent lanes, an agent team, a pipeline) saves
+   each run's agent logs to a run folder. Any harness works, and 72 are supported out
+   of the box, including Claude Code, Codex, Antigravity, Grok and pi.
+2. **Create or refine a skill.** Sessions become evidence packets, and your agent
+   proposes a new skill in which every step cites real events. For skills, plugins
+   and code the workflow already has, a planner reads the run's whole session tree
+   (the lead and every seat under it) along with the run's tickets, review rounds and
+   grades, and writes a plan for the workflow's own repository where every item cites
+   the run evidence it rests on. It stops at the plan or builds it and opens a pull
+   request. A new skill is tested against a baseline in paired trials, a person
+   approves it, and it exports as a Claude Code or Codex plugin.
+3. **Let it refine itself.** Saving a run sends an event, and the loop wakes on it;
+   nothing polls. Lanes can be refined one by one, or grouped so that one master plan
+   merges repeated findings and settles conflicting ones on the evidence. The loop
+   refines its own runs too.
 4. **Build evals.** A skill or plugin becomes a Harbor task. A builder agent creates
    it in a container, and it is kept only if it passes every check: `harbor lint`,
    `harbor check` against Harbor's quality rubric, doing nothing scores zero, the
    reference solution scores full marks, and `harbor analyze` finds no reward hacking.
    You choose the shape: a single-agent task, ordered steps, or a multi-agent
    coordination task.
-5. **Test before you ship.** Run those evaluations here across the models and
-   harnesses you are choosing between, your own harnesses included, and compare
-   precision, recall, F1, cost and tokens on the same cases as the baseline. The
-   evaluations are ordinary Harbor tasks you own, so they change as the business
-   does: new data, harder cases, different judges.
+5. **Benchmark across models and harnesses.** Run those evaluations here across the
+   models, harnesses and reasoning levels you are choosing between, your own
+   harnesses included, and compare precision, recall, F1, cost and tokens on the same
+   cases as the baseline. The evaluations are ordinary Harbor tasks you own, so they
+   change as the business does: new data, harder cases, different judges.
+6. **Benchmark on open-source benchmarks.** Do the same on any open-source benchmark
+   in the catalog, or fork the tasks you need into a benchmark of your own.
 
 ## The platform
 
