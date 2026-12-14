@@ -540,7 +540,11 @@ The benchmark launcher submits a native credential with its selected agent.
 Complete this round keeps proxy trials separate from native trials because
 the proxy changes the recorded model identity. A native round can still use
 either a login or a native API key for the same CLI and provider.
-Grading binds a separate credential matching the CLI judge. Each role reads
+Grading binds a separate credential matching the CLI judge. The selected
+judge harness determines its transport variables, including when a rubric
+supplies the judge. On claim, the worker restores a queued proxy judge's
+old own-key selector to the matching CLI and model even when the agent
+has no gateway route. A native API key keeps its own-key selector. Each role reads
 its own proxy endpoint and key without a LiteLLM route. Switching from a
 Studio server drops the alias and local options before the next selection.
 With a proxy judge credential and no explicit judge, the worker inspects

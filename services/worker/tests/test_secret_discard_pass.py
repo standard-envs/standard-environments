@@ -469,7 +469,7 @@ async def test_private_proxy_judge_uses_only_the_rubric_model(monkeypatch, model
         else {}
     )
     monkeypatch.setattr(judge_inspection, "_read", AsyncMock(return_value=files))
-    env = await JobService._task_default_judge_selector(service, db, job, bindings)
+    env = await JobService._resolve_judge_selectors(service, db, job, bindings)
     if model is None:
         assert not bindings
         assert not env
@@ -512,3 +512,48 @@ async def test_queued_proxy_keeps_a_mismatched_route(owner: str, ref: str) -> No
     assert job.gateway_route is route
     assert not job.credentials
     assert job.harbor_job_config == {"agents": [{"name": "codex"}]}
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "cli"),
+    [
+        (CredentialProvider.OPENAI, "gpt-5", "codex"),
+        (CredentialProvider.ANTHROPIC, "claude-haiku-5-5", "claude-code"),
+    ],
+)
+@pytest.mark.parametrize("kind", [CredentialKind.API_PROXY, CredentialKind.API_KEY])
+async def test_queued_judge_route_with_a_native_agent(provider, model, cli, kind):
+    """An old judge alone can name an own-key route even without an agent route."""
+    from ge_api.db.tables import JobEnv, JobSubmission
+    from ge_core.models.credential import CredentialRole
+
+    credential = UserCredential(
+        credential_id=uuid4(),
+        user_id="owner",
+        provider=provider,
+        kind=kind,
+        proxy_models=[model],
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = credential
+    selector = f"openai/byok/{provider.value}/{model}"
+    job = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="owner",
+        harbor_job_config={},
+        env=[
+            JobEnv(name="REWARDKIT_JUDGE", value=selector),
+            JobEnv(name="REWARDKIT_JUDGE_EFFORT", value="medium"),
+        ],
+    )
+    bindings = {CredentialRole.JUDGE: credential.credential_id}
+    service = SimpleNamespace(_services=SimpleNamespace(storage=object()))
+    await JobService._resolve_judge_selectors(service, session, job, bindings)
+    assert bindings == {CredentialRole.JUDGE: credential.credential_id}
+    env = {row.name: row.value for row in job.env}
+    if kind is CredentialKind.API_KEY:
+        assert env["REWARDKIT_JUDGE"] == selector
+    else:
+        assert env["REWARDKIT_JUDGE"] == cli
+        assert env["REWARDKIT_MODEL"] == model
+        assert "REWARDKIT_JUDGE_EFFORT" not in env

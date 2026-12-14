@@ -196,6 +196,7 @@ from ge_api.services.jobs import (
     prepare_grading_retry,
     prepare_task_job,
     publish_org,
+    regrade_env,
     same_stored_estimate,
     shipped_regrade_root,
     stored_estimate_rose,
@@ -258,7 +259,12 @@ from ge_api.services.worker_wakes import WorkerWakesUnavailable, worker_wakes
 from ge_api.services.workos_invitations import WorkOSInvitations
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_cli_core.models.credential import GATEWAY_KINDS
-from ge_cli_core.models.model_providers import litellm_byok_provider, own_key_judge_row
+from ge_cli_core.models.job_env import effort_selector
+from ge_cli_core.models.model_providers import (
+    litellm_byok_provider,
+    own_key_judge_model,
+    own_key_judge_row,
+)
 from ge_cli_core.models.model_shapes import (
     SELF_HOSTED_MODEL_PREFIX,
     is_self_hosted_model,
@@ -441,7 +447,7 @@ from ge_worker.ingest import (
     ingest_job_result,
     record_job_spend_without_result,
 )
-from ge_worker.judge_inspection import task_default_judge_for
+from ge_worker.judge_inspection import proxy_judge, task_default_judge_for
 from ge_worker.local_supervisors import (
     adopt_and_mark_exited_supervisors,
     watch_local_supervisors,
@@ -1667,18 +1673,31 @@ class JobService:
             job, await lifecycle.runtime(route), current_gateway=current_gateway
         )
 
-    async def _task_default_judge_selector(
+    async def _resolve_judge_selectors(
         self,
         session: AsyncSession,
         job: JobSubmission,
         bindings: dict[CredentialRole, UUID],
     ) -> dict[str, str]:
-        """Inspect saved keys and proxies before handing a task its default judge."""
+        """Restore a queued proxy judge or inspect the task's default judge."""
+        selector = _judge_selector(job)
+        if selector and own_key_judge_row(selector) is None:
+            return {}
         credential = await session.get(UserCredential, bindings[CredentialRole.JUDGE])
         if credential is None or credential.kind not in (
             *GATEWAY_KINDS,
             CredentialKind.API_PROXY,
         ):
+            return {}
+        if selector:
+            if credential.kind is CredentialKind.API_PROXY:
+                env = {item.name: item.value for item in job.env}
+                direct = proxy_judge(
+                    [own_key_judge_model(selector)],
+                    credential,
+                    env.get(effort_selector(selector) or ""),
+                )
+                job.env = regrade_env(job.env, direct)
             return {}
         selectors = await task_default_judge_for(
             self._services.storage, job.harbor_job_config, credential
@@ -2798,11 +2817,10 @@ class JobService:
         bindings = {b.role: b.credential_id for b in job.credentials}
         # A judge on a saved API key reaches it through the gateway, so the key stays
         # out of the job's spec; the route below reads it to write the gateway's entry.
-        judge_selector = _judge_selector(job)
         task_default_env: dict[str, str] = {}
-        if not judge_selector and CredentialRole.JUDGE in bindings:
+        if CredentialRole.JUDGE in bindings:
             try:
-                task_default_env = await self._task_default_judge_selector(
+                task_default_env = await self._resolve_judge_selectors(
                     session, job, bindings
                 )
             except UnroutableTaskJudge as exc:
@@ -2820,7 +2838,7 @@ class JobService:
                 await self._discard_grading_retry_wrapper(job)
                 await self._nack_unavailable_bundle(session, job, exc)
                 return job
-            judge_selector = task_default_env.get(JUDGE_SELECTOR)
+        judge_selector = task_default_env.get(JUDGE_SELECTOR) or _judge_selector(job)
         gateway_judge_credential = (
             bindings.pop(CredentialRole.JUDGE, None)
             if own_key_judge_row(judge_selector or "") is not None

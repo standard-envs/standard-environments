@@ -86,6 +86,7 @@ from ge_api.services.user_cli_models import (
     record_listing,
     request_sign_in_listings,
 )
+from ge_cli_core.models.job_env import judge_provider_for_selector
 from ge_cli_core.models.model_providers import (
     gateway_only_credential_providers,
     litellm_byok_provider,
@@ -1612,6 +1613,10 @@ async def resolve_job_credentials(
     role gets its own environment, so neither can erase or override the other.
     """
     resolved_by_role: dict[CredentialRole, CredentialMaterial] = {}
+    judge_env = {row.name: row.value for row in job.env} if job is not None else {}
+    judge_env.update(judge_defaults or {})
+    judge = judge_provider_for_selector(judge_env.get("REWARDKIT_JUDGE"))
+    judge_harness = judge.harness if judge else None
     for role, credential_id in bindings.items():
         resolved_by_role[role] = await resolve_for_run(
             session,
@@ -1619,7 +1624,7 @@ async def resolve_job_credentials(
             credential_id=credential_id,
             user_id=user_id,
             now=now,
-            harness=harness if role is CredentialRole.AGENT else None,
+            harness=harness if role is CredentialRole.AGENT else judge_harness,
             proxy_use=ProxyUse.job(job, role, judge_defaults)
             if job is not None
             else None,

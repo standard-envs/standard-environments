@@ -61,8 +61,10 @@ async def _read(
         ) from exc
 
 
-def _proxy_judge(names: list[str | None], credential: UserCredential) -> dict[str, str]:
-    """Use the matching native CLI only when the rubrics identify one listed model."""
+def proxy_judge(
+    names: list[str | None], credential: UserCredential, effort: str | None = None
+) -> dict[str, str]:
+    """Select the matching CLI for a queued or rubric judge on one listed model."""
     named = {name for name in names if name}
     if not named:
         return {}
@@ -79,7 +81,7 @@ def _proxy_judge(names: list[str | None], credential: UserCredential) -> dict[st
             env = pick_judge_env(
                 row.harness,
                 model,
-                None,
+                effort,
                 credential_kind=credential.kind,
                 credential_provider=credential.provider.value,
                 through_gateway=False,
@@ -109,7 +111,7 @@ async def task_default_judge_for(
         names.extend(await asyncio.to_thread(rubric_judge_names, files))
         del files  # a view is freed before the next read starts, so two never overlap
     if credential.kind is CredentialKind.API_PROXY:
-        return _proxy_judge(names, credential)
+        return proxy_judge(names, credential)
     selector = task_default_judge_selector(names, credential.provider.value)
     try:
         key_names = env_for(credential.provider, credential.kind, "-").env

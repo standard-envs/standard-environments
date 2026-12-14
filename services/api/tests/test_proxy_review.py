@@ -494,3 +494,44 @@ def test_proxy_estimate_preserves_exact_pairs_and_matrices(exact, expected):
         judge_selector=None,
         proxy_targets=targets if exact else (),
     ) == (expected, expected, 0.0)
+
+
+@pytest.mark.parametrize("task_default", [False, True])
+async def test_proxy_judge_transport_follows_selected_cli(monkeypatch, task_default):
+    """Codex checks use the OpenAI protocol even on an Anthropic proxy."""
+    from datetime import UTC, datetime
+
+    from ge_api.services import credentials
+    from ge_core.models.credential import CredentialRole
+
+    row = _proxy()
+    row.provider = CredentialProvider.ANTHROPIC
+    row.tailnet_id = None
+    env = {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "claude-haiku-5-5"}
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        workflow_run_id="current",
+        harbor_job_config={},
+        env=[]
+        if task_default
+        else [SimpleNamespace(name=k, value=v) for k, v in env.items()],
+    )
+    monkeypatch.setattr(
+        credentials,
+        "_runnable_secret",
+        AsyncMock(return_value=(row, "client", datetime.now(UTC))),
+    )
+    monkeypatch.setattr(credentials, "record_credential_use", AsyncMock())
+    materials = await credentials.resolve_job_credentials(
+        AsyncMock(),
+        MagicMock(),
+        bindings={CredentialRole.JUDGE: row.credential_id},
+        user_id=row.user_id,
+        harness="claude-code",
+        job=job,
+        judge_defaults=env if task_default else {},
+    )
+    assert materials[CredentialRole.JUDGE].env == {
+        "OPENAI_API_KEY": "client",
+        "OPENAI_BASE_URL": row.proxy_url + "/v1",
+    }
