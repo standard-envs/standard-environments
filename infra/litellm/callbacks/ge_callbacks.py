@@ -332,4 +332,6 @@ async def _serve_from_saved_key(
         data["reasoning_effort"] = level
 
 
+# Production had zero job or plugin gateway routes for API proxies on
+# 2026-12-14. No running client needed the old /ge-cli forwarder at cutover.
 proxy_handler_instance = ServingProviderStamp()

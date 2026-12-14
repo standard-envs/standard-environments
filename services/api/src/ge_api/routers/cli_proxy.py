@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import mmap
+import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -149,7 +151,9 @@ async def _request_content(
     await session.commit()  # Release the database connection during the upload.
     # The model may follow the entire prompt. Keep those bytes off the heap
     # until the complete object has been checked, then close on request delivery.
-    async with anyio.TemporaryFile(mode="w+b") as body:
+    async with anyio.TemporaryFile(
+        mode="w+b", dir=os.getenv("GE_CLI_PROXY_SPOOL")
+    ) as body:
         async for chunk in request.stream():
             await body.write(chunk)
         await body.seek(0)
@@ -219,6 +223,10 @@ async def _relay(
         await session.commit()
     except BaseException as exc:
         await stack.aclose()
+        if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            raise HTTPException(
+                507, "Private CLI proxy upload storage is full."
+            ) from None
         if isinstance(exc, (CredentialShapeRejected, SecretNotFound)):
             raise HTTPException(403) from None
         raise

@@ -377,7 +377,9 @@ def test_private_task_grants_keep_selected_models_separate():
     assert ProxyUse.job(job, CredentialRole.JUDGE).models == ("claude-haiku-5-5",)
 
 
-async def test_relay_validates_chunked_prompt_without_buffering_request(monkeypatch):
+async def test_relay_validates_chunked_prompt_without_buffering_request(
+    monkeypatch, tmp_path
+):
     """Model selection can follow a prompt and split over network chunks."""
     from starlette.requests import Request
 
@@ -388,12 +390,14 @@ async def test_relay_validates_chunked_prompt_without_buffering_request(monkeypa
     key = proxy_key(row, "client", ProxyUse("review", "code-review", ("gpt-5",)))
     from contextlib import asynccontextmanager
 
+    monkeypatch.setenv("GE_CLI_PROXY_SPOOL", str(tmp_path))
     temporary = cli_proxy.anyio.TemporaryFile
     files = []
 
     @asynccontextmanager
     async def tracked(**kwargs):
         """Observe the actual spool while the streaming response is still open."""
+        assert kwargs.get("dir") == str(tmp_path)
         async with temporary(**kwargs) as file:
             files.append(file)
             yield file
@@ -419,6 +423,39 @@ async def test_relay_validates_chunked_prompt_without_buffering_request(monkeypa
         assert model == "gpt-5"
         assert b"".join([chunk async for chunk in content]) == b"".join(parts)
         assert files[0].closed
+
+
+async def test_private_relay_full_spool_releases_file(monkeypatch):
+    """A full private upload volume closes the file before contacting the peer."""
+    import errno
+
+    from starlette.requests import Request
+
+    from ge_api.routers import cli_proxy
+    from ge_api.services.api_proxy import ProxyUse, proxy_key
+
+    row, services, session = _proxy(), MagicMock(), AsyncMock()
+    session.scalar.return_value = row
+    services.secrets.get = AsyncMock(return_value="client")
+    token = proxy_key(row, "client", ProxyUse("review", "code-review", ("gpt-5",)))
+    spool = MagicMock()
+    spool.__aenter__.return_value.write = AsyncMock(
+        side_effect=OSError(errno.ENOSPC, "full")
+    )
+    monkeypatch.setattr(cli_proxy.anyio, "TemporaryFile", MagicMock(return_value=spool))
+    peer = MagicMock()
+    monkeypatch.setattr(cli_proxy, "peer_transport", peer)
+    request = Request(
+        {"type": "http", "headers": []},
+        AsyncMock(return_value={"type": "http.request", "body": b'{"model":"gpt-5"}'}),
+    )
+    with pytest.raises(HTTPException) as error:
+        await cli_proxy._relay(
+            request, session, services, row.credential_id, "responses", token
+        )
+    assert error.value.status_code == 507
+    spool.__aexit__.assert_awaited_once()
+    peer.assert_not_called()
 
 
 @pytest.mark.parametrize("change", ["cancel", "retry", "revoke", "rotate", "delist"])

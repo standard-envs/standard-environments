@@ -154,7 +154,9 @@ discovery. Omitting the network on a key rotation retains the link. Explicit
 null clears it. For a public proxy
 the API checks every resolved address.
 A CLI API proxy has no LiteLLM registration, saved-key sync, named gateway
-address or virtual key. The worker gives each CLI its endpoint and key through
+address or virtual key. On 2026-12-14 production had no job or plugin
+gateway routes for proxy credentials, so removing the old forwarder needed no drain.
+The worker gives each CLI its endpoint and key through
 its existing provider settings. The CLI sends the model ID and selected effort
 to the public proxy directly. The proxy controls what the client key can do.
 Both the credentials guide and `landing/public/llms.txt` advise using a
@@ -171,7 +173,9 @@ A refresh leaves the models selected for a running role unchanged. An agent or C
 no explicit model uses the saved list. A task-default proxy judge gets only the rubric model. The task workflow, analysis or chat generation must
 still be active. External review orders expire after the workflows' 60 minutes.
 Before opening the socket the API spools each request to an anonymous temporary
-file. It reads one top-level `model` field through a read-only mapping.
+file. The control-plane image puts these files on the container's private
+`/dev/shm` so uploads cannot fill `/run/ge`. A full upload volume returns 507
+before the API contacts the peer. The API reads one top-level `model` field through a read-only mapping.
 Duplicate or mixed-case spellings are ambiguous across peers. After the
 upload it reloads the credential and key, then checks the grant, launch and
 requested model again before connecting. It replays the original bytes in

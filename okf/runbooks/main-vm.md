@@ -1284,7 +1284,10 @@ process writes is in memory and is gone with the container. The secret does not 
 `GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the four
 runs with a read-only root filesystem, so a write anywhere else fails instead of landing
 in the container layer on the boot disk, and `TMPDIR=/run/ge` sends a library's temp
-files (an upload's spool, for one) to the same folder. The static guard
+files to the same folder. For private CLI proxy uploads, the control-plane
+image sets `GE_CLI_PROXY_SPOOL=/dev/shm`. Docker gives each container its
+own shared memory filesystem (64 MiB by default). An upload that exhausts it
+returns 507 and leaves the API's scratch space available. The static guard
 (`packages/ge-core/tests/control_plane_allowlist.toml`) lists the writers as `SCRATCH`:
 a vendor CLI home per model-listing call and the worker's
 catalog search build (54.3 MB a version on 2026-11-09). Each is removed by its writer
