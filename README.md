@@ -51,28 +51,6 @@ moving into the app.
    evaluations are ordinary Harbor tasks you own, so they change as the business
    does: new data, harder cases, different judges.
 
-## Choosing an agent for an outcome
-
-Choosing an agent for an outcome means finding the setup that meets your bar on
-your own work, at a cost and speed you will accept. Analyze compares run
-groups on the tasks they share, so each choice rests on the same cases:
-
-- **Cost and tokens**, with reward-versus-cost frontiers that show which setup buys
-  the most score per dollar. Runs on a subscription show their API-equivalent cost.
-- **Time**: how long each trial takes, and time to first token at p50 and p90.
-- **Quality**: reward, the agent's precision, recall and F1, and a model-judged
-  rate of invented claims.
-- **Reliability**: pass@k and pass^k across reruns, and paired significance tests
-  that say whether a gap between two setups is real.
-- **Tool use, grader agreement** (ROC-AUC, precision and recall against a reference
-  judge), and results per task and per sector.
-
-In our own [code-review case study](https://standardenvs.com/blog/evaluation-refinement-loops/),
-one round of ten review tasks cost $18.92 on Claude Haiku at high effort and $414.24
-on Grok 4.7 Build Fast at extra-high effort, and the cheaper setup scored higher
-(0.45 against 0.37 mean score). Price did not predict quality; only running both
-on the same cases showed it.
-
 ## The platform
 
 - **Fork open benchmarks.** Read how each task and grader is built, fork the tasks
@@ -113,13 +91,10 @@ These are plans, not features yet:
 
 ## How it is built
 
-**Harbor is the first-class citizen.** [Harbor](https://harborframework.com/docs)
-owns execution, grading (rewardkit), adapters, metrics, pass@k and container
-providers. This repository owns the marketplace, the calibration loop, the dataset
-and app catalog, credentials and routing, and the authoring experience. The test
-for that boundary is to delete our domain tables: a plain Harbor installation
-should remain, and a task built here also runs under stock `harbor run`. Harbor is
-pinned to a commit of our `harbor-patches` fork, which is not public yet.
+**Built on Harbor.** [Harbor](https://harborframework.com/docs) runs and grades
+every task. Standard Environments adds the catalog, the refinement loop, evaluation
+building, analysis and the web app on top, and every task here is a standard Harbor
+task.
 
 ```
             browser ─────────────── /sync/* ─────────┐          se CLI
