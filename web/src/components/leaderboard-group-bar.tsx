@@ -1,6 +1,6 @@
 "use client";
 
-import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
+import { hashKey, partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
@@ -8,7 +8,7 @@ import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
-import { groupChangedAt, hiddenResult, pageReadResult, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, hiddenResult, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
@@ -214,7 +214,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // Review finding (a deleted first group stays selected) shown invalid: the kept id is used only
   // while the list is hidden, and the list's next answer replaces it.
   // The first group's id is kept while a purge hides the list, so the list's return starts no new read of a refused page.
-  const effectiveGroupId = groupId ?? (first?.owner === ownerScope ? first.id : null);
+  const effectiveGroupId = groupId ?? (listedFirst !== undefined ? listedFirst : first?.owner === ownerScope ? first.id : null);
   const pageScope = groupScopes.page(ownerKey, effectiveGroupId, partitionId);
   const pageRefused = useQueryScopeAccessRefused(pageScope);
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
@@ -234,10 +234,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const restEnabled = enabled && (!summaryRefused || (pageRefused && effectiveGroupId !== null)) && navigationRestored && (effectiveGroupId !== null || !groupsQuery.isPending)
     && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : pageRefused ? Number.isFinite(live.freshAfter) : !live.page && live.fallbackReady)
     && (!owner.groupRequired || effectiveGroupId !== null);
+  const leaderboardSubject = liveSubject.leaderboard(benchmarkId);
+  const readRest = useLeaderboardRestEnabled({
+    key: hashKey(restKey), subject: leaderboardSubject, scope: ownerScope, enabled: restEnabled, hasRow: !!live.row,
+    eligible: live.coldNoRow && !needsFullPage && !pageRefused && !summaryRefused && revision === null && offset === 0 && sort.length <= 1,
+  });
   const restQuery = useBenchmarkQuery({
     // A group named by the link needs no summary first; without one the first group is the summary's.
     // An owner with no legacy group has no page to read until a group is saved.
-    enabled: restEnabled,
+    enabled: readRest,
     queryKey: restKey,
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
     ...(needsFullPage ? {retry: false, refetchOnMount: false, refetchOnReconnect: false, refetchOnWindowFocus: false} : {}),
@@ -269,7 +274,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   useReadRefusedAgain(pageRefused && restEnabled, restQuery, live.row);
   useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision, !unsettledFullPage && !pageRefused);
   useLiveSubjects([
-    restEnabled && (revision === null ? !live.row : !!restQuery.data?.building) && liveSubject.leaderboard(benchmarkId),
+    restEnabled && (revision === null ? !live.row : !!restQuery.data?.building) && leaderboardSubject,
   ], restKey);
   // Review finding (Zero's page shows over a refused key) shown invalid: a REST answer for any page
   // of the scope lifts its refusal, and REST does not re-read a key while Zero has its page.

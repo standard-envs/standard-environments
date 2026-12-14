@@ -948,7 +948,10 @@ carries it). With no remembered choice a dataset card opens on Model groups when
 viewer's own setup holds a group (audience Yours), else when the public setup does (Public),
 else on Standard; `GET /datasets/{id}/leaderboard/model-groups/default` answers which, and
 names each audience's saved setup (`settings_ids`).
-Its rows follow the custom benchmark round rules: pass@k over every attempt, no "Next"
+A visible cold Model groups first page or a named Standard group page can wait
+up to one second for live coverage after Zero confirms it has no stored row.
+The Library Standard completed-round table has its own stored REST read.
+Its Model groups rows follow the custom benchmark round rules: pass@k over every attempt, no "Next"
 marker or "partial" usage label, and an unfinished group unranked ("—") in a lighter font with
 its figures so far. The Standard view's closest-incomplete-round panel adds `score_so_far`,
 the mean reward of the tasks the round covers so far, shown as "Mean so far" in the same

@@ -2,11 +2,11 @@
 
 import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
-import { groupChangedAt, pageReadResult, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { effortLabel } from "@/lib/effort-label";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
@@ -164,30 +164,38 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const noPage = settingsId === null || summaryQuery.data?.groups.length === 0;
   const live = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: ownerKind === "dataset" ? "dataset" : "benchmark", offset, sort }, !!settingsId);
   const sortKey = sort.join(","), freshAfter = live.freshAfter;
-  const summaryScope = modelGroupScopes.summary(ownerKey), pagesScope = modelGroupScopes.page(ownerKey);
+  const summaryScope = modelGroupScopes.summary(ownerKey);
+  const pagesScope = useMemo(/** Keep the dedicated page scope stable for its cache reads. */ () => modelGroupScopes.page(ownerKey), [ownerKey]);
   const summaryRefused = useQueryScopeAccessRefused(summaryScope), pageRefused = useQueryScopeAccessRefused(pagesScope);
-  const restKey = [...pagesScope, { offset, sort: sortKey, freshAfter }];
+  const restKey = useMemo(/** Keep the page's key stable while its first read waits. */ () =>
+    [...pagesScope, { offset, sort: sortKey, freshAfter }], [pagesScope, offset, sortKey, freshAfter]);
   // Only a REST read shows a refused page again, so it runs whatever Zero holds and whatever the setup answers.
   const restEnabled = !!settingsId && !noPage && (pageRefused ? Number.isFinite(freshAfter) : !summaryRefused && !live.page && live.fallbackReady);
+  const ownerScope = JSON.stringify(ownerKey), leaderboardSubject = liveSubject.leaderboard(benchmarkId);
+  const pageScope = useMemo(/** Identify the page while its evidence query subscribes. */ () => hashKey(restKey), [restKey]);
+  const readRest = useLeaderboardRestEnabled({
+    key: pageScope, subject: leaderboardSubject, scope: ownerScope, selection: settingsId ?? null, enabled: restEnabled, hasRow: !!live.row,
+    eligible: live.coldNoRow && !pageRefused && !summaryRefused && !summaryQuery.data?.unavailable
+      && !modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) && offset === 0 && sort.length <= 1,
+  });
   const restQuery = useBenchmarkQuery({
     queryKey: restKey,
     // Review (#1382, a pre-save Zero row kept after a save): the save's definition mark deletes the page's
     // stored keys in its own commit (`mark_boards`). Zero drops the row once that delete replicates, and then
     // this REST read answers live, as Standard's does.
     // A disabled Zero read reports `fallbackReady`, so the setup is checked first: with none there is no page to read.
-    enabled: restEnabled,
+    enabled: readRest,
     ...(keepComparisonFocus ? {} : { refetchOnWindowFocus: false }),
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     queryFn: /** Aggregate matching runs for every configured model group. */ ({ signal }) => fetchModelGroupPage(ownerKind, benchmarkId, audience, offset, sort, signal),
   });
-  const pageScope = JSON.stringify(restKey);
-  const evidenceSnapshot = useCallback(/** Include successful reads even when only an unsaved preview's trial visibility changed. */ () => JSON.stringify([pageScope, queryClient.getQueryState(JSON.parse(pageScope))?.dataUpdateCount ?? 0]), [pageScope, queryClient]);
+  const evidenceSnapshot = useCallback(/** Include successful reads even when only an unsaved preview's trial visibility changed. */ () => JSON.stringify([pageScope, queryClient.getQueryCache().get(pageScope)?.state.dataUpdateCount ?? 0]), [pageScope, queryClient]);
   const evidenceGeneration = useSyncExternalStore(
     useCallback(/** Observe successful page writes without adding a refresh or polling loop. */ (listener: () => void) => queryClient.getQueryCache().subscribe(listener), [queryClient]),
     evidenceSnapshot, evidenceSnapshot,
   );
   useRestFollowsStoredRow(restKey, live, null, !pageRefused);
-  useLiveSubjects([restEnabled && !live.row && liveSubject.leaderboard(benchmarkId)], restKey);
+  useLiveSubjects([restEnabled && !live.row && leaderboardSubject], restKey);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt, pageRefused);
   // The rules list names each group's effort as its row does, the level its runs ran at rather than the request.
   // A page holds 50 groups and the largest setup has 7 (2026-11-09), so every saved group is on it.
@@ -214,7 +222,6 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   // `noPage` is the first branch of the render below. An unavailable scope hides the table, so a cached or stored page marks
   // nothing until the scope is available again.
   useMarkContent((!scopeUnavailable && query.data !== undefined && !query.data.building) || (noPage && summaryQuery.data !== undefined));
-  const ownerScope = JSON.stringify(ownerKey);
   const accessScope = JSON.stringify([ownerScope, canEdit, summary?.editable, summary?.archived, summary?.task_count, settingsQuery.data?.tasks.map(/** Track access to each visible task family and version. */ (task) => [task.task_id, ...task.versions]).sort()]);
   const [access, setAccess] = useState({ scope: accessScope, unavailable: scopeUnavailable, generation: 0 });
   if (access.scope !== accessScope || access.unavailable !== scopeUnavailable) setAccess({ scope: accessScope, unavailable: scopeUnavailable, generation: access.generation + 1 });

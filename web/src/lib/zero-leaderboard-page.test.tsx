@@ -37,11 +37,11 @@ class HeldRead {
 }
 
 /** Show what the hook gives a page: its row ids, rows, the line it was calculated, and when REST may answer. */
-function Probe({ input }: { input: ZeroPageInput }) {
-  const live = useZeroLeaderboardPage(input);
+function Probe({ input, enabled }: { input: ZeroPageInput; enabled?: boolean }) {
+  const live = useZeroLeaderboardPage(input, enabled);
   return <output data-testid="out">{JSON.stringify({
     ids: live.page?.items.map((row) => row.rank), offset: live.page?.offset, computed: live.page?.computed_at,
-    updating: live.page?.scores_updating, fallback: live.fallbackReady, freshAfter: live.freshAfter > 0,
+    updating: live.page?.scores_updating, fallback: live.fallbackReady, coldNoRow: live.coldNoRow, freshAfter: live.freshAfter > 0,
     evidence: live.page?.items[0]?.evidence, evidenceRef: live.page?.items[0]?.evidence_ref })}</output>;
 }
 /** The hook state the test component renders, parsed. */
@@ -685,6 +685,7 @@ it("never shows another setup's row for a model page", /** A row naming a differ
   synced.zero = pageReplica(/** Answer with a different setup's row. */ () => modelRow("44444444-4444-4444-8444-444444444444"));
   render(<Probe input={{ settingsId: SETUP, owner: "benchmark" }} />);
   expect(out().ids).toBeUndefined();
+  expect(out().coldNoRow).toBe(false);
 });
 
 describe("fallback reasons", () => {
@@ -711,6 +712,7 @@ describe("fallback reasons", () => {
   it.each(Object.keys(CASES) as LeaderboardReason[])("reports %s once, under the query that holds the page", (reason) => {
     CASES[reason]();
     expect(fallbacks()).toEqual([`leaderboards.page: ${reason}`]);
+    expect(out().coldNoRow).toBe(reason === "no-row");
   });
 
   it("names the query it opened, for each owner kind", () => {
@@ -802,9 +804,18 @@ describe("fallback reasons", () => {
 
   it("reports nothing while a replica is on its way, for a disabled read, or while a row is shown", () => {
     synced.zero = pageReplica((args) => pageRow(args));
-    const view = render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
-    synced.zero = undefined;
+    const input = { benchmarkId: PAGE_BENCHMARK };
+    const view = render(<Probe input={input} />);
+    expect(out().coldNoRow).toBe(false);
     view.unmount();
+    const replica = pageReplica(() => undefined);
+    synced.zero = replica;
+    const disabled = render(<Probe input={input} enabled={false} />);
+    expect(out().coldNoRow).toBe(false);
+    expect(out().fallback).toBe(true);
+    expect(replica.requests).toHaveLength(0);
+    disabled.unmount();
+    synced.zero = undefined;
     render(<ZeroReadStartingContext.Provider value><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
     expect(fallbacks()).toEqual([]);
   });

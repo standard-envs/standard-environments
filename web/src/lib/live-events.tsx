@@ -43,6 +43,8 @@ export class LiveEvents {
   private streamSet = "";
   // Subjects the server confirmed it hears, when each last changed, and when each query's read began.
   private readySet = new Set<string>();
+  private readyStream: EventSource | undefined;
+  private readonly firstReads = new Set<{ subject: string; release: () => void }>();
   // Subjects the last ready left out, which a subscriber asking for no catch-up still re-reads once heard.
   private unheard = new Set<string>();
   private readonly frames = new Map<string, { at: number; revision: number }>();
@@ -101,6 +103,33 @@ export class LiveEvents {
     return Math.max(this.frames.get(subject)?.revision ?? 0, this.recoveryRevision);
   }
 
+  /** Whether a fetch started for this cache key, including one whose cancellation reverted its state. */
+  hasStartedRead(hash: string): boolean {
+    return this.fetchedAt.has(hash);
+  }
+
+  /** Release a first read once its already subscribed subject answers or the stream cannot cover it. */
+  whenSubjectSettles(subject: string, release: () => void): () => void {
+    const read = { subject, release };
+    this.firstReads.add(read);
+    this.releaseFirstReads();
+    return /** Detach a read whose page or deadline moved on. */ () => { this.firstReads.delete(read); };
+  }
+
+  /** Only a current ready for a requested subject, or a stream failure, ends the startup wait. */
+  private releaseFirstReads(): void {
+    if (!this.firstReads.size) return;
+    const requested = this.streamSet.split("\n");
+    for (const read of this.firstReads) {
+      const pending = !this.hidden && !this.dropped && (this.stream && requested.includes(read.subject)
+        ? this.readyStream !== this.stream || !!this.handoverOwner && this.readySet.has(read.subject)
+        : this.scheduled && [...this.subscriptions].some(({ subjects }) => subjects.has(read.subject)));
+      if (pending) continue;
+      this.firstReads.delete(read);
+      read.release();
+    }
+  }
+
   /** Close every stream and forget what it heard; a later add starts afresh, as when a
    *  StrictMode or hidden-then-shown provider runs its effects again on the same instance. */
   close(): void {
@@ -113,7 +142,9 @@ export class LiveEvents {
     this.streamSet = "";
     this.subscriptions.clear();
     this.readySet = new Set();
+    this.readyStream = undefined;
     this.unheard = new Set();
+    this.releaseFirstReads();
     this.frames.clear();
     this.fetchedAt.clear();
     this.gates.clear();
@@ -140,7 +171,7 @@ export class LiveEvents {
     // access token's expiry and the reopen re-authorizes each subject, so a revoked reader's frames
     // stop then, hidden or visible (api-transport test "closes an idle authenticated live stream at
     // its token expiry").
-    if (hidden) return;
+    if (hidden) { this.releaseFirstReads(); return; }
     if (this.waitingForStreamId === this.stream && this.stream && this.streamIds.has(this.stream)) {
       this.waitingForStreamId = undefined;
       this.open(true);
@@ -216,7 +247,9 @@ export class LiveEvents {
       this.handoverOwner = undefined;
       this.clearHandover();
       this.readySet = new Set();
+      this.readyStream = undefined;
       this.unheard = new Set();
+      this.releaseFirstReads();
       return;
     }
     // Review note: no subject bound. The Next bridge refuses near 16 KB (measured: 300 subjects
@@ -228,6 +261,7 @@ export class LiveEvents {
     const retire = retiringId ? `&retire=${encodeURIComponent(retiringId)}` : "";
     const stream = new EventSource(`${this.url}?${query}&drain=1${retire}`);
     this.stream = stream;
+    this.readyStream = undefined;
     stream.addEventListener("stream", /** Remember the capability used to retire this stream. */ (event: MessageEvent<string>) => {
       this.streamIds.set(stream, event.data);
       if (this.waitingForStreamId === stream && stream === this.stream && !this.hidden) {
@@ -264,11 +298,13 @@ export class LiveEvents {
       // until then the old stream stays open and its frames feed `add`'s `missed` replay on a
       // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(heard);
+      this.readyStream = stream;
       const unheard = this.unheard;
       this.unheard = new Set(subjects.filter((subject) => !this.readySet.has(subject)));
       if (handover && subjects.some((subject) => !this.readySet.has(subject))) {
         this.abandonHandover();
         this.recoverHandover();
+        this.releaseFirstReads();
         return;
       }
       if (this.dropped) {
@@ -277,6 +313,7 @@ export class LiveEvents {
         this.dropped = false;
       } else if (fresh.size > 0) this.onReady(fresh, unheard);
       if (handover) this.finishHandover();
+      this.releaseFirstReads();
     });
     stream.addEventListener("resync", /** Hold or re-read subscriptions after a server-side gap. */ () => {
       if (this.handoverOwner && stream === this.stream) { this.handoverResync = true; return; }
@@ -310,11 +347,13 @@ export class LiveEvents {
         const ready = this.handoverReady;
         this.abandonHandover();
         if (ready) this.recoverHandover();
+        this.releaseFirstReads();
         return;
       }
       if (this.handoverOwner && stream === this.stream) this.abandonHandover();
       if (!this.hears(stream)) return;
       this.dropped = true;
+      this.releaseFirstReads();
       // EventSource retries a dropped connection itself; an HTTP refusal closes it.
       if (stream.readyState === EventSource.CLOSED && stream === this.stream) {
         stream.close();
@@ -348,6 +387,7 @@ export class LiveEvents {
       this.onChange(this.handoverChanges);
     }
     this.clearHandover();
+    this.releaseFirstReads();
   }
 
   /** A missing end leaves a gap; the next ready, or the ready replacement, reads once. */
