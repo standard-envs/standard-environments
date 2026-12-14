@@ -2275,3 +2275,129 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         "us-west1": 10_000_000,
     }
     assert usage_two.registry_pull_bytes == 12_000_000
+
+    # 5. Same digest pulled for BOTH amd64 (100 MB) and arm64 (900 MB) bills 1,000 MB.
+    dual_ev = json.dumps(
+        {
+            "role": "environment",
+            "command": ["buildx", "build", "--builder"],
+            "platform": "linux/amd64",
+            "pulled_refs": [base_ref],
+            "pulled_ref_platforms": {base_ref: ["linux/amd64", "linux/arm64"]},
+        }
+    )
+    work_dual = tmp_path / "work_dual"
+    job_dir_dual = work_dual / "runner" / str(manifest2.job_id)
+    res_dual = job_dir_dual / "jobs" / str(manifest2.job_id) / "result.json"
+    net_dual = tmp_path / "net_dual"
+    net_dual.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    net_dual_after = (
+        "Inter-| R | T\\n face |b\\n ens4: 1500000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    harbor_dual = tmp_path / "fake-harbor-dual"
+    harbor_dual.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_dual}/jobs/{manifest2.job_id}/t1"\n'
+        f"printf '%s\\n' '{dual_ev}' > "
+        f'"{job_dir_dual}/jobs/{manifest2.job_id}/t1/image-build-environment.jsonl"\n'
+        f'printf "{net_dual_after}" > "{net_dual}"\n'
+        f'printf \'{{"id":"{manifest2.job_id}"}}\' > "{res_dual}"\n'
+        "exit 0\n"
+    )
+    harbor_dual.chmod(0o755)
+
+    async def measure_by_plat(
+        refs, _cached, *, platforms: dict[str, str] | None = None
+    ) -> dict[str, int]:
+        plat = (platforms or {}).get(next(iter(refs)), "linux/amd64")
+        return {"us-west1": 900_000_000 if plat == "linux/arm64" else 100_000_000}
+
+    await run_phase(
+        job_id=manifest2.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_dual,
+        secret=None,
+        harbor_bin=str(harbor_dual),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(fake_docker)),
+        usage=_Sampled(),
+        net_dev=net_dual,
+        measure_registry_pull=measure_by_plat,
+    )
+    usage_dual = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest2.job_id, BatchPhase.AGENT))
+    )
+    assert usage_dual.registry_pull_bytes_by_region == {
+        "us-east1": 0,
+        "us-west1": 1_000_000_000,
+    }
+    assert usage_dual.registry_pull_bytes == 1_000_000_000
+
+    # 6. Compose service with `platform: linux/arm64` + `pull_policy: always` passes
+    # `--platform linux/arm64` to `_prepull_ar_image` and measures its wire bytes.
+    from ge_core.gcp_batch.runner import _task_direct_ar_targets
+
+    plat_task = tmp_path / "plat-compose-task"
+    (plat_task / "environment").mkdir(parents=True)
+    (plat_task / "task.toml").write_text("[environment]\n")
+    (plat_task / "environment" / "docker-compose.yaml").write_text(
+        f"services:\n  arm:\n    image: {interp_ref}\n"
+        "    platform: linux/arm64\n    pull_policy: always\n"
+    )
+    assert _task_direct_ar_targets(plat_task) == {(interp_ref, "linux/arm64")}
+    net_plat = tmp_path / "net_plat"
+    net_plat.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    args_log = tmp_path / "docker_plat_args.txt"
+    docker_plat = tmp_path / "docker_plat"
+    net_plat_after = (
+        "Inter-| R | T\\n face |b\\n ens4: 75000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    docker_plat.write_text(
+        "#!/bin/sh\n"
+        f'echo "$@" >> "{args_log}"\n'
+        f'printf "{net_plat_after}" > "{net_plat}"\n'
+        "exit 0\n"
+    )
+    docker_plat.chmod(0o755)
+    stored_plat = await task_cas.put_dir_layered(plat_task)
+    manifest_plat = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_plat.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_plat.digest}"}],
+            },
+            # Even when host-platform staged_images holds interp_ref, arm64 pre-pulls.
+            "images": {"host:1": interp_ref},
+        }
+    )
+    await named.write(
+        manifest_object(manifest_plat.job_id, BatchPhase.AGENT),
+        manifest_plat.model_dump_json().encode(),
+    )
+    await run_phase(
+        job_id=manifest_plat.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work_plat",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_plat,
+        prepull_ar_image=partial(_prepull_ar_image, docker=str(docker_plat)),
+    )
+    assert f"pull --quiet --platform linux/arm64 {interp_ref}" in args_log.read_text()
+    usage_plat = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest_plat.job_id, BatchPhase.AGENT))
+    )
+    assert usage_plat.registry_pull_bytes_by_region == {"us-west1": 75_000_000}
+    assert usage_plat.registry_pull_bytes == 75_000_000

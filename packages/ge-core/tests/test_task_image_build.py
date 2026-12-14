@@ -1199,7 +1199,7 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     )
     reg_map = {"arm:1": arm_ref, "amd:1": amd_ref}
     declared = image_build._dockerfile_ref_platforms(stage_df, reg_map)
-    assert declared == {arm_ref: "linux/arm64"}
+    assert declared == {arm_ref: ["linux/arm64"]}
     stage_tracker = image_build._BuildPullTracker(
         reg_map, default_platform="linux/amd64", ref_platforms=declared
     )
@@ -1215,6 +1215,31 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     )
     assert stage_tracker.finish() == (sorted([amd_ref, arm_ref]), {})
     assert stage_tracker.finish_platforms() == {
-        arm_ref: "linux/arm64",
-        amd_ref: "linux/amd64",
+        arm_ref: ["linux/arm64"],
+        amd_ref: ["linux/amd64"],
     }
+
+    # Same digest index pulled for BOTH amd64 and arm64 preserves BOTH platforms.
+    both_df = tmp_path / "both.Dockerfile"
+    both_df.write_text(
+        f"FROM --platform=linux/amd64 {arm_ref} AS a\n"
+        f"FROM --platform=linux/arm64 {arm_ref} AS b\n"
+    )
+    assert image_build._dockerfile_ref_platforms(both_df, {"m:1": arm_ref}) == {
+        arm_ref: ["linux/amd64", "linux/arm64"]
+    }
+    dual_tracker = image_build._BuildPullTracker(
+        {"m:1": arm_ref}, default_platform="linux/amd64"
+    )
+    dual_tracker.feed(
+        (
+            f"#5 [linux/amd64 a 1/1] FROM {arm_ref}\n"
+            f"#5 {layer_a} 100.0MB / 100.0MB 0.2s done\n"
+            "#5 DONE 0.3s\n"
+            f"#6 [linux/arm64 b 1/1] FROM {arm_ref}\n"
+            f"#6 {layer_b} 900.0MB / 900.0MB 0.5s done\n"
+            "#6 DONE 0.6s\n"
+        ).encode()
+    )
+    assert dual_tracker.finish() == ([arm_ref], {})
+    assert dual_tracker.finish_platforms() == {arm_ref: ["linux/amd64", "linux/arm64"]}

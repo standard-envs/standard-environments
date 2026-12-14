@@ -152,3 +152,10 @@
   status: pass
   method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md lines 75-97 after round-8 fixes."
   details: "Documented GCS vs AR multi-region scope split, failed pre-pull rx subtraction from completed fallback, default :443 AR host normalization, and per-stage FROM --platform / BuildKit header platform preservation."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T07:32:52.559319Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md lines 75-97 after round-9 fixes."
+  details: "Documented multi-platform (ref, platform) lists in pulled_ref_platforms and Compose service platform propagation into --platform direct AR pre-pulls."

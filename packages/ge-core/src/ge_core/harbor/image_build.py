@@ -13,7 +13,7 @@ import signal
 import tempfile
 import time
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from uuid import uuid4
 
@@ -101,26 +101,26 @@ def _build_platform_from_args(args: tuple[str, ...]) -> str:
 
 def _dockerfile_ref_platforms(
     dockerfile: Path, registry_images: Mapping[str, str]
-) -> dict[str, str]:
-    """Extract per-ref `FROM --platform=<p>` overrides declared in *dockerfile*."""
+) -> dict[str, list[str]]:
+    """Extract all per-ref `FROM --platform=<p>` overrides declared in *dockerfile*."""
     from ge_core.harbor.image_sources import dockerfile_instructions
 
-    found: dict[str, str] = {}
+    found: dict[str, set[str]] = {}
     with contextlib.suppress(OSError, UnicodeDecodeError, ImageSourceError):
         text = dockerfile.read_text(encoding="utf-8")
         for line in dockerfile_instructions(text):
             match = _DOCKERFILE_FROM_PLATFORM_RE.match(line)
             if not match:
                 continue
-            platform, dep = match.group(1).strip(), match.group(2).strip()
+            platform, dep = match.group(1).strip().lower(), match.group(2).strip()
             if not platform or "$" in platform:
                 continue
             ref = registry_images.get(dep) or (
                 dep if dep in registry_images.values() else None
             )
             if ref:
-                found[ref] = platform
-    return found
+                found.setdefault(ref, set()).add(platform)
+    return {ref: sorted(plats) for ref, plats in found.items()}
 
 
 class _BuildPullTracker:
@@ -131,10 +131,18 @@ class _BuildPullTracker:
         registry_images: Mapping[str, str],
         *,
         default_platform: str = "linux/amd64",
-        ref_platforms: Mapping[str, str] | None = None,
+        ref_platforms: Mapping[str, Sequence[str] | str] | None = None,
     ) -> None:
         self._default_platform = default_platform
-        self._declared_platforms = dict(ref_platforms or {})
+        self._declared_platforms: dict[str, list[str]] = {}
+        for ref, value in (ref_platforms or {}).items():
+            if isinstance(value, str):
+                if value.strip():
+                    self._declared_platforms[ref] = [value.strip().lower()]
+            else:
+                plats = sorted({p.strip().lower() for p in value if p.strip()})
+                if plats:
+                    self._declared_platforms[ref] = plats
         self._exact_targets: list[tuple[str, tuple[str, ...]]] = []
         digest_refs: dict[str, set[str]] = {}
         for alias, ref in registry_images.items():
@@ -208,20 +216,21 @@ class _BuildPullTracker:
         }
         return sorted(completed), partial_bytes
 
-    def finish_platforms(self) -> dict[str, str]:
-        """Return `{ref: platform}` for completed pulls from header/Dockerfile/args."""
-        result: dict[str, str] = {}
+    def finish_platforms(self) -> dict[str, list[str]]:
+        """Return `{ref: sorted_platforms}` for every completed pull step."""
+        by_ref: dict[str, set[str]] = {}
         for step_id in self._step_done:
             if step_id not in self._step_transferred:
                 continue
             step_plat = self._step_platform.get(step_id)
             for ref in self._step_refs.get(step_id, ()):
-                result[ref] = (
-                    step_plat
-                    or self._declared_platforms.get(ref)
-                    or self._default_platform
-                )
-        return result
+                if step_plat:
+                    by_ref.setdefault(ref, set()).add(step_plat)
+                elif declared := self._declared_platforms.get(ref):
+                    by_ref.setdefault(ref, set()).update(declared)
+                else:
+                    by_ref.setdefault(ref, set()).add(self._default_platform)
+        return {ref: sorted(plats) for ref, plats in sorted(by_ref.items())}
 
     def _scan_line(self, raw_line: str) -> None:
         match = _BUILDKIT_STEP_RE.match(raw_line.strip())
@@ -347,7 +356,7 @@ class TaskImageBuilder:
             self.network_created = False
             self._client_setup_pending = False
             self._active_build_images: dict[str, str] | None = None
-            self._active_build_ref_platforms: dict[str, str] | None = None
+            self._active_build_ref_platforms: dict[str, list[str]] | None = None
             # Task builds share the platform hosts; `mode = "none"` stays registry-only.
             self.network = BuildNetwork(
                 self.name,

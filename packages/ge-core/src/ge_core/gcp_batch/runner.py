@@ -387,17 +387,17 @@ def _eval_compose_brace(expr: str, env: Mapping[str, str]) -> str:
     return "${" + expr + "}"
 
 
-def _task_direct_ar_refs(
+def _task_direct_ar_targets(
     task_root: Path,
     *,
     phase: BatchPhase | None = None,
     verifier_disabled: bool = False,
     env: Mapping[str, str] | None = None,
-) -> set[str]:
-    """Direct digest-pinned AR image refs active for *phase* in *task_root*."""
+) -> set[tuple[str, str | None]]:
+    """Direct digest-pinned `(ar_ref, compose_platform)` pairs active for *phase*."""
     from ge_core.harbor.image_sources import parse_compose, prebuilt_role_images
 
-    found: set[str] = set()
+    found: set[tuple[str, str | None]] = set()
     task_toml = task_root / "task.toml"
     task_toml_bytes: bytes | None = None
     raw: dict[str, Any] | None = None
@@ -419,7 +419,7 @@ def _task_direct_ar_refs(
             if role != "environment" and not include_verifier:
                 continue
             if "@sha256:" in ref and registry_region_for(ref) is not None:
-                found.add(ref)
+                found.add((ref, None))
     compose_paths: list[Path] = []
     for name in COMPOSE_FILES:
         if name.startswith("environment/") and not include_environment:
@@ -449,6 +449,16 @@ def _task_direct_ar_refs(
             for cfg in services.values():
                 if not isinstance(cfg, Mapping):
                     continue
+                raw_platform = cfg.get("platform")
+                service_platform: str | None = None
+                if isinstance(raw_platform, str):
+                    resolved_plat = (
+                        _resolve_compose_image_interpolation(raw_platform, env)
+                        .strip()
+                        .lower()
+                    )
+                    if resolved_plat:
+                        service_platform = resolved_plat
                 raw_refs: list[str] = []
                 compose_ref: object = cfg.get("image")
                 if isinstance(compose_ref, str):
@@ -470,8 +480,27 @@ def _task_direct_ar_refs(
                         "@sha256:" in resolved_ref
                         and registry_region_for(resolved_ref) is not None
                     ):
-                        found.add(resolved_ref)
+                        found.add((resolved_ref, service_platform))
     return found
+
+
+def _task_direct_ar_refs(
+    task_root: Path,
+    *,
+    phase: BatchPhase | None = None,
+    verifier_disabled: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> set[str]:
+    """Direct digest-pinned AR image refs active for *phase* in *task_root*."""
+    return {
+        ref
+        for ref, _ in _task_direct_ar_targets(
+            task_root,
+            phase=phase,
+            verifier_disabled=verifier_disabled,
+            env=env,
+        )
+    }
 
 
 def _source_build_pull_evidence(
@@ -512,15 +541,23 @@ def _source_build_pull_evidence(
                                     if isinstance(ref_platforms, Mapping)
                                     else None
                                 )
-                                ref_platform = (
-                                    raw_ref_plat.strip()
-                                    if isinstance(raw_ref_plat, str)
+                                if isinstance(raw_ref_plat, list):
+                                    ref_plats = [
+                                        p.strip()
+                                        for p in raw_ref_plat
+                                        if isinstance(p, str) and p.strip()
+                                    ]
+                                elif (
+                                    isinstance(raw_ref_plat, str)
                                     and raw_ref_plat.strip()
-                                    else default_platform
-                                )
-                                completed_by_platform.setdefault(
-                                    ref_platform, set()
-                                ).add(ref)
+                                ):
+                                    ref_plats = [raw_ref_plat.strip()]
+                                else:
+                                    ref_plats = []
+                                for ref_platform in ref_plats or [default_platform]:
+                                    completed_by_platform.setdefault(
+                                        ref_platform, set()
+                                    ).add(ref)
                                 completed_all.add(ref)
                     partial_map = event.get("partial_pull_bytes")
                     if isinstance(partial_map, Mapping):
@@ -648,9 +685,7 @@ async def run_phase(
     net_dev: Path = Path("/proc/net/dev"),
     measure_registry_pull: Callable[..., Awaitable[dict[str, int] | None]]
     | None = None,
-    prepull_ar_image: (
-        Callable[[str, Path], int | tuple[bool, int | None] | None] | None
-    ) = None,
+    prepull_ar_image: Callable[..., int | tuple[bool, int | None] | None] | None = None,
     local_layer_diff_ids: Callable[[], Collection[str]] | None = None,
     local_repo_digests: Callable[[], Collection[str]] | None = None,
 ) -> PhaseDone:
@@ -685,7 +720,7 @@ async def run_phase(
     dependency_hosts: set[str] = set()
     cas_read_bytes = 0
     cas_tracked = isinstance(getattr(task_cas, "bytes_read", None), int)
-    direct_ar_refs: set[str] = set()
+    direct_ar_targets: set[tuple[str, str | None]] = set()
 
     def _add_cas_delta(store: ObjectStorage, before: int | None) -> None:
         """Accumulate *store*'s read byte delta when it tracks `bytes_read`."""
@@ -703,9 +738,9 @@ async def run_phase(
         before = getattr(task_cas, "bytes_read", None)
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
         _add_cas_delta(task_cas, before)
-        direct_ar_refs.update(
+        direct_ar_targets.update(
             await asyncio.to_thread(
-                _task_direct_ar_refs,
+                _task_direct_ar_targets,
                 task_root,
                 phase=phase,
                 verifier_disabled=verifier_disabled,
@@ -784,9 +819,19 @@ async def run_phase(
             cached_diff_ids = frozenset(await asyncio.to_thread(local_layer_diff_ids))
     pull_by_region: dict[str, int] = {}
     pull_measured = False
-    measured_pull_refs: set[str] = set()
+    measured_pull_targets: set[tuple[str, str]] = set()
 
-    def _record_pull(remote: str, n_bytes: int, *, mark_measured: bool = True) -> None:
+    def _norm_platform(platform: str | None) -> str:
+        """Normalize an optional OCI platform string (None -> `linux/amd64`)."""
+        return (platform or "linux/amd64").strip().lower() or "linux/amd64"
+
+    def _record_pull(
+        remote: str,
+        n_bytes: int,
+        *,
+        platform: str | None = None,
+        mark_measured: bool = True,
+    ) -> None:
         """Accumulate actual wire rx bytes for *remote* under its AR region."""
         nonlocal pull_measured
         region = registry_region_for(remote)
@@ -794,7 +839,7 @@ async def run_phase(
             return
         pull_measured = True
         if mark_measured:
-            measured_pull_refs.add(remote)
+            measured_pull_targets.add((remote, _norm_platform(platform)))
         pull_by_region[region] = pull_by_region.get(region, 0) + max(n_bytes, 0)
 
     stage_fn: Callable[[dict[str, str]], None]
@@ -812,32 +857,54 @@ async def run_phase(
         stage_fn = stage
     # Task source dependencies are fetched only inside the isolated builder.
     await asyncio.to_thread(stage_fn, staged_images)
-    failed_direct_ar_refs: set[str] = set()
-    failed_prepull_rx_by_ref: dict[str, int] = {}
+    failed_direct_ar_targets: set[tuple[str, str | None]] = set()
+    failed_prepull_rx_by_target: dict[tuple[str, str], int] = {}
     prepull_rx_unknown = False
     if not approvals and prepull_ar_image is not None:
-        for ref in sorted(direct_ar_refs - set(staged_images.values())):
-            pulled = await asyncio.to_thread(prepull_ar_image, ref, net_dev)
+        prepull_accepts_platform = False
+        with suppress(TypeError, ValueError):
+            psig = inspect.signature(prepull_ar_image)
+            prepull_accepts_platform = "platform" in psig.parameters or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD
+                for p in psig.parameters.values()
+            )
+        staged_targets = {(ref, _norm_platform(None)) for ref in staged_images.values()}
+        for ref, plat in sorted(
+            direct_ar_targets, key=lambda item: (item[0], item[1] or "")
+        ):
+            norm_plat = _norm_platform(plat)
+            if (ref, norm_plat) in staged_targets or (
+                ref,
+                norm_plat,
+            ) in measured_pull_targets:
+                continue
+            if prepull_accepts_platform and plat is not None:
+                pulled = await asyncio.to_thread(
+                    prepull_ar_image, ref, net_dev, platform=plat
+                )
+            else:
+                pulled = await asyncio.to_thread(prepull_ar_image, ref, net_dev)
             if isinstance(pulled, tuple):
                 succeeded, rx_bytes = pulled
             else:
                 succeeded, rx_bytes = (pulled is not None), pulled
             if succeeded and rx_bytes is not None:
-                _record_pull(ref, rx_bytes)
+                _record_pull(ref, rx_bytes, platform=plat)
             else:
-                failed_direct_ar_refs.add(ref)
+                failed_direct_ar_targets.add((ref, plat))
                 if rx_bytes is not None:
                     # Preserve wire rx bytes transferred before failure so PGA
                     # traffic is never billed as Cloud NAT.
                     recorded_rx = max(rx_bytes, 0)
-                    failed_prepull_rx_by_ref[ref] = (
-                        failed_prepull_rx_by_ref.get(ref, 0) + recorded_rx
+                    key = (ref, norm_plat)
+                    failed_prepull_rx_by_target[key] = (
+                        failed_prepull_rx_by_target.get(key, 0) + recorded_rx
                     )
-                    _record_pull(ref, recorded_rx, mark_measured=False)
+                    _record_pull(ref, recorded_rx, platform=plat, mark_measured=False)
                 else:
                     prepull_rx_unknown = True
     pre_harbor_digests: frozenset[str] = frozenset()
-    if failed_direct_ar_refs and local_repo_digests is not None:
+    if failed_direct_ar_targets and local_repo_digests is not None:
         with suppress(Exception):
             pre_harbor_digests = frozenset(await asyncio.to_thread(local_repo_digests))
     disk_used = {"staged": _disk_gib(work)[0]}
@@ -1085,6 +1152,7 @@ async def run_phase(
     lock_ar_refs = await asyncio.to_thread(_lock_ar_refs, job_dir)
     partial_source_by_region: dict[str, int] = {}
     source_batches: list[tuple[set[str], dict[str, str]]] = []
+    measured_refs_any_platform = {ref for ref, _ in measured_pull_targets}
     if approvals:
         source_dep_refs = set(manifest.images.values()) - set(staged_images.values())
         builder_evidence = await asyncio.to_thread(
@@ -1092,7 +1160,7 @@ async def run_phase(
         )
         for completed_by_platform, partial_by_ref in builder_evidence:
             for ref, n_bytes in partial_by_ref.items():
-                if ref in measured_pull_refs or ref in lock_ar_refs:
+                if ref in measured_refs_any_platform or ref in lock_ar_refs:
                     continue
                 region = registry_region_for(ref)
                 if region is not None and n_bytes > 0:
@@ -1100,37 +1168,54 @@ async def run_phase(
                         partial_source_by_region.get(region, 0) + n_bytes
                     )
             for platform, refs in sorted(completed_by_platform.items()):
+                norm_plat = _norm_platform(platform)
                 batch_refs = {
                     ref
                     for ref in refs
-                    if ref not in measured_pull_refs
+                    if (ref, norm_plat) not in measured_pull_targets
                     and registry_region_for(ref) is not None
                 }
                 if batch_refs:
                     source_batches.append(
                         (batch_refs, {ref: platform for ref in batch_refs})
                     )
-        host_ar_candidates = set(staged_images.values()) | lock_ar_refs
+        host_ar_target_candidates: set[tuple[str, str]] = {
+            (ref, _norm_platform(None))
+            for ref in (set(staged_images.values()) | lock_ar_refs)
+        }
     else:
-        newly_pulled_direct: set[str] = set()
-        if failed_direct_ar_refs and local_repo_digests is not None:
+        newly_pulled_direct: set[tuple[str, str]] = set()
+        if failed_direct_ar_targets and local_repo_digests is not None:
             with suppress(Exception):
                 post_digests = frozenset(await asyncio.to_thread(local_repo_digests))
                 added_digests = post_digests - pre_harbor_digests
                 newly_pulled_direct = {
-                    ref for ref in failed_direct_ar_refs if ref in added_digests
+                    (ref, _norm_platform(plat))
+                    for ref, plat in failed_direct_ar_targets
+                    if ref in added_digests
                 }
         elif prepull_ar_image is None:
-            newly_pulled_direct = set(direct_ar_refs)
-        host_ar_candidates = (
-            set(staged_images.values()) | lock_ar_refs | newly_pulled_direct
-        )
-    all_source_ar_refs = {ref for batch, _ in source_batches for ref in batch}
-    all_host_ar_refs = {
-        ref for ref in host_ar_candidates if registry_region_for(ref) is not None
+            newly_pulled_direct = {
+                (ref, _norm_platform(plat)) for ref, plat in direct_ar_targets
+            }
+        host_ar_target_candidates = {
+            (ref, _norm_platform(None))
+            for ref in (set(staged_images.values()) | lock_ar_refs)
+        } | newly_pulled_direct
+    all_source_ar_targets = {
+        (ref, _norm_platform(platforms[ref]))
+        for batch, platforms in source_batches
+        for ref in batch
     }
-    all_ar_refs = all_source_ar_refs | all_host_ar_refs
-    unmeasured_host_refs = all_host_ar_refs - measured_pull_refs - all_source_ar_refs
+    all_host_ar_targets = {
+        (ref, plat)
+        for ref, plat in host_ar_target_candidates
+        if registry_region_for(ref) is not None
+    }
+    all_ar_targets = all_source_ar_targets | all_host_ar_targets
+    unmeasured_host_targets = (
+        all_host_ar_targets - measured_pull_targets - all_source_ar_targets
+    )
     tree_write_before = getattr(tree_cas, "bytes_written", None)
     stored = await put_run_tree(tree_cas, job_dir)
     tree_write_after = getattr(tree_cas, "bytes_written", None)
@@ -1165,17 +1250,26 @@ async def run_phase(
         (batch_refs, frozenset(), platforms, {})
         for batch_refs, platforms in source_batches
     ]
-    if unmeasured_host_refs:
-        prior_host_rx_by_region: dict[str, int] = {}
-        for ref in unmeasured_host_refs:
-            prev_rx = failed_prepull_rx_by_ref.get(ref, 0)
-            if prev_rx > 0 and (reg := registry_region_for(ref)) is not None:
-                prior_host_rx_by_region[reg] = (
-                    prior_host_rx_by_region.get(reg, 0) + prev_rx
+    if unmeasured_host_targets:
+        host_by_plat: dict[str, set[str]] = {}
+        for ref, plat in unmeasured_host_targets:
+            host_by_plat.setdefault(plat, set()).add(ref)
+        for plat, refs_for_plat in sorted(host_by_plat.items()):
+            prior_host_rx_by_region: dict[str, int] = {}
+            for ref in refs_for_plat:
+                prev_rx = failed_prepull_rx_by_target.get((ref, plat), 0)
+                if prev_rx > 0 and (reg := registry_region_for(ref)) is not None:
+                    prior_host_rx_by_region[reg] = (
+                        prior_host_rx_by_region.get(reg, 0) + prev_rx
+                    )
+            measure_batches.append(
+                (
+                    refs_for_plat,
+                    cached_diff_ids,
+                    {ref: plat for ref in refs_for_plat},
+                    prior_host_rx_by_region,
                 )
-        measure_batches.append(
-            (unmeasured_host_refs, cached_diff_ids, None, prior_host_rx_by_region)
-        )
+            )
     registry_pull_incomplete = prepull_rx_unknown
     if measure_registry_pull is not None:
         if measure_batches:
@@ -1214,7 +1308,7 @@ async def run_phase(
                     _add_capped_region_bytes(extra)
                 else:
                     registry_pull_incomplete = True
-        elif not all_ar_refs or approvals:
+        elif not all_ar_targets or approvals:
             pull_measured = True
     elif measure_batches:
         registry_pull_incomplete = True
@@ -1379,13 +1473,21 @@ def _local_docker_layer_diff_ids(docker: str = "docker") -> frozenset[str]:
 
 
 def _prepull_ar_image(
-    remote: str, net_dev: Path = Path("/proc/net/dev"), *, docker: str = "docker"
+    remote: str,
+    net_dev: Path = Path("/proc/net/dev"),
+    *,
+    docker: str = "docker",
+    platform: str | None = None,
 ) -> tuple[bool, int | None]:
-    """Best-effort pull of one direct AR ref, returning `(succeeded, rx_delta)`."""
+    """Best-effort pull of one direct AR `(ref, platform)`, returning `(ok, rx)`."""
     before = read_net_dev(net_dev)
+    cmd = [docker, "pull", "--quiet"]
+    if platform:
+        cmd.extend(["--platform", platform])
+    cmd.append(remote)
     try:
         out = subprocess.run(
-            [docker, "pull", "--quiet", remote],
+            cmd,
             check=False,
             capture_output=True,
             timeout=1800,
