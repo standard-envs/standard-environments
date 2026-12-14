@@ -831,7 +831,9 @@ CheaperInference key; a separate Scheduler identity has only `run.invoker` on
 that job. The interval provides four normal attempts before the API's 24-hour
 freshness boundary. The task retries once; Scheduler retries only a failed Jobs
 API invocation, while an accepted execution that later fails waits for the next
-scheduled run or operator intervention.
+scheduled run or operator intervention. The task timeout is 1800 seconds, raised
+from 300 after a pass reached that limit on 2026-12-14; why passes grew from about
+35 seconds at setup is not known.
 
 Catalog prices are discovery and budget estimates. CheaperInference's settled
 `billed_cost_usd` is authoritative because market routing can settle below the
