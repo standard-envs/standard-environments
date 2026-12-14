@@ -1443,3 +1443,24 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
         east_mirror: {"linux/amd64": [layer_b]},
         west_mirror: {"linux/amd64": [layer_a]},
     }
+
+    # Exact full-ref matching: when an east ref is a literal suffix of a west ref
+    # sharing the same digest, a west-only fetch must attribute ONLY to west.
+    east_suffix = f"us-east1-docker.pkg.dev/p/img@{shared_digest}"
+    west_super = f"us-west1-docker.pkg.dev/wrap/{east_suffix}"
+    suffix_tracker = image_build._BuildPullTracker(
+        {"east:1": east_suffix, "west:1": west_super},
+        default_platform="linux/amd64",
+    )
+    suffix_tracker.feed(
+        (
+            f"#5 [1/2] FROM {west_super}\n"
+            f"#5 {layer_a} 500.0MB / 500.0MB 1.0s done\n"
+            "#5 DONE 1.1s\n"
+        ).encode()
+    )
+    assert suffix_tracker.finish() == ([west_super], {})
+    assert suffix_tracker.finish_pulled_targets() == [[west_super, "linux/amd64"]]
+    assert suffix_tracker.finish_pulled_blobs() == {
+        west_super: {"linux/amd64": [layer_a]}
+    }

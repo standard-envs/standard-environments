@@ -63,8 +63,12 @@ BUILDKIT_IMAGE = (
 TOOL_PROXY_ARG = "GE_BUILD_PROXY_"
 _BUILDKIT_STEP_RE = re.compile(r"^#(\d+)\s+(.*)$")
 _BUILDKIT_FETCH_HEADER_RE = re.compile(
-    r"^(?:\[[^\]]+\]\s+FROM\s+|\[context\s+[^\]]+\]\s+docker-image://"
-    r"|resolve image config for\s+docker-image://|docker-image://)"
+    r"^(?:"
+    r"\[[^\]]+\]\s+FROM\s+(?:docker-image://)?(\S+)"
+    r"|\[context\s+([^\]]+)\]\s+docker-image://(\S+)"
+    r"|resolve image config for\s+docker-image://(\S+)"
+    r"|docker-image://(\S+)"
+    r")"
 )
 _BUILDKIT_HEADER_PLATFORM_RE = re.compile(
     r"^\[(linux/(?:amd64|arm64|x86_64|aarch64|386|arm)(?:/[a-z0-9]+)?)(?:\s|\])",
@@ -98,6 +102,33 @@ def _build_platform_from_args(args: tuple[str, ...]) -> str:
         if arg == "--platform" and idx + 1 < len(args) and args[idx + 1].strip():
             return args[idx + 1].strip()
     return "linux/amd64"
+
+
+def _strip_ref_tag(ref: str) -> str:
+    """Drop an optional `:tag` before `@sha256:` for full-ref equality matching."""
+    if "@sha256:" not in ref:
+        return ref
+    head, digest = ref.split("@", 1)
+    host_repo, colon, tag = head.rpartition(":")
+    if colon and "/" not in tag:
+        head = host_repo
+    return f"{head}@{digest}"
+
+
+def _parse_buildkit_fetch_header(body: str) -> tuple[str | None, str | None] | None:
+    """Extract `(parsed_ref, parsed_context)` from a BuildKit fetch step header."""
+    match = _BUILDKIT_FETCH_HEADER_RE.match(body)
+    if not match:
+        return None
+    if match.group(1):
+        return match.group(1), None
+    if match.group(2) is not None and match.group(3):
+        return match.group(3), match.group(2).strip()
+    if match.group(4):
+        return match.group(4), None
+    if match.group(5):
+        return match.group(5), None
+    return None
 
 
 def _dockerfile_stage_platforms(
@@ -175,25 +206,26 @@ class _BuildPullTracker:
             for (stage, ref), plat in (stage_platforms or {}).items()
             if stage.strip() and ref
         }
-        self._exact_targets: list[tuple[str, tuple[str, ...]]] = []
+        self._ref_by_exact: dict[str, str] = {}
+        self._ref_by_alias: dict[str, str] = {}
         digest_refs: dict[str, set[str]] = {}
         for alias, ref in registry_images.items():
             if not ref:
                 continue
-            tokens: list[str] = [ref]
+            self._ref_by_exact[ref] = ref
+            self._ref_by_exact.setdefault(_strip_ref_tag(ref), ref)
             if alias:
-                tokens.append(f"[context {alias}]")
-            self._exact_targets.append((ref, tuple(tokens)))
+                self._ref_by_alias[alias] = ref
             if "@sha256:" in ref:
                 digest_token = "@" + ref.split("@", 1)[1]
                 digest_refs.setdefault(digest_token, set()).add(ref)
         # Use digest-only matching only when that digest uniquely identifies one target.
-        self._unique_digest_targets: list[tuple[str, str]] = [
-            (next(iter(refs)), digest_token)
+        self._ref_by_unique_digest: dict[str, str] = {
+            digest_token: next(iter(refs))
             for digest_token, refs in digest_refs.items()
             if len(refs) == 1
-        ]
-        self._targets = self._exact_targets
+        }
+        self._has_targets = bool(self._ref_by_exact)
         self._pending = ""
         self._step_refs: dict[str, list[str]] = {}
         self._step_platform: dict[str, str] = {}
@@ -206,7 +238,7 @@ class _BuildPullTracker:
 
     def feed(self, chunk: bytes) -> None:
         """Scan *chunk* line by line so 1 MiB tail eviction never drops pull lines."""
-        if not self._targets or not chunk:
+        if not self._has_targets or not chunk:
             return
         text = self._pending + chunk.decode(errors="replace")
         lines = text.splitlines(keepends=True)
@@ -352,7 +384,9 @@ class _BuildPullTracker:
         step_id, body = match.group(1), match.group(2)
         if "[internal] load metadata" in body:
             return
-        if _BUILDKIT_FETCH_HEADER_RE.match(body):
+        header_match = _parse_buildkit_fetch_header(body)
+        if header_match is not None:
+            parsed_ref, parsed_context = header_match
             plat_match = _BUILDKIT_HEADER_PLATFORM_RE.match(body)
             if plat_match:
                 self._step_platform[step_id] = plat_match.group(1).lower()
@@ -362,15 +396,18 @@ class _BuildPullTracker:
                     self._step_stage[step_id] = "stage-0"
                 elif len(tokens) >= 2 and _BUILDKIT_STEP_FRAC_RE.match(tokens[-1]):
                     self._step_stage[step_id] = tokens[0].lower()
-            matched_exact = False
-            for ref, tokens in self._exact_targets:
-                if any(token in body for token in tokens):
-                    self._record_step_ref(step_id, ref)
-                    matched_exact = True
-            if not matched_exact:
-                for ref, digest_token in self._unique_digest_targets:
-                    if digest_token in body:
-                        self._record_step_ref(step_id, ref)
+            matched: str | None = None
+            if parsed_ref:
+                matched = self._ref_by_exact.get(parsed_ref) or self._ref_by_exact.get(
+                    _strip_ref_tag(parsed_ref)
+                )
+            if matched is None and parsed_context:
+                matched = self._ref_by_alias.get(parsed_context)
+            if matched is None and parsed_ref and "@sha256:" in parsed_ref:
+                digest_token = "@" + parsed_ref.split("@", 1)[1]
+                matched = self._ref_by_unique_digest.get(digest_token)
+            if matched is not None:
+                self._record_step_ref(step_id, matched)
             return
         if body.startswith("CACHED"):
             self._step_cached.add(step_id)

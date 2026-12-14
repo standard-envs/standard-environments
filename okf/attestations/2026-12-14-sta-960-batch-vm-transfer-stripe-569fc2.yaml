@@ -236,3 +236,10 @@
   status: pass
   method: "read okf/architectures/per-task-image-builds.md (L1-189) and okf/runbooks/dataset-image-readiness.md (L1-524) in full against image_sources.py delta"
   details: "Attestation only: image_sources.py extracted _resolve_from_template and added dockerfile_stage_platforms for BuildKit pull-platform metering; admission, dependency discovery, readiness, and build-network contracts unchanged."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T10:04:14.842651Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0048 L80-96 after Round-13 single-call per-builder targets deduplication fix"
+  details: "one targets=[(ref, platform), ...] resolver call per builder so shared blobs deduplicate across all platforms of one builder"

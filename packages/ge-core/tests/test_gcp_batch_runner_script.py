@@ -2517,13 +2517,13 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         "exit 0\n"
     )
     harbor_sh.chmod(0o755)
-    seen_order: list[list[str]] = []
-    seen_blobs: list[dict[str, set[str]]] = []
+    seen_targets: list[list[tuple[str, str]]] = []
+    seen_blobs: list[dict[tuple[str, str], set[str]]] = []
 
     async def measure_shared(
-        refs, _cached, *, transferred_blobs=None, **_kw
+        refs, _cached, *, targets=None, transferred_blobs=None, **_kw
     ) -> dict[str, int]:
-        seen_order.append(list(refs))
+        seen_targets.append(list(targets or []))
         seen_blobs.append({k: set(v) for k, v in (transferred_blobs or {}).items()})
         return {"us-west1": 510_000_000, "us-east1": 10_000_000}
 
@@ -2541,12 +2541,144 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         net_dev=net_sh,
         measure_registry_pull=measure_shared,
     )
-    assert seen_order == [[west_s, east_s]]
-    assert seen_blobs == [{west_s: {shared_b}, east_s: {east_b}}]
+    assert seen_targets == [[(west_s, "linux/amd64"), (east_s, "linux/amd64")]]
+    assert seen_blobs == [
+        {(west_s, "linux/amd64"): {shared_b}, (east_s, "linux/amd64"): {east_b}}
+    ]
     usage_sh = PhaseUsage.model_validate_json(
         await named.read(usage_object(manifest_shared.job_id, BatchPhase.AGENT))
     )
     assert usage_sh.registry_pull_bytes_by_region == {
         "us-east1": 10_000_000,
         "us-west1": 510_000_000,
+    }
+
+    # 9. One builder pulling both amd64 and arm64 of the SAME index is sent as ONE
+    # `targets=` call so shared blobs deduplicate once (120 MB, never 220 MB).
+    await named.write(
+        manifest_object(manifest2.job_id, BatchPhase.AGENT),
+        manifest2.model_dump_json().encode(),
+    )
+    multi_calls: list[list[tuple[str, str]]] = []
+    multi_blobs: list[dict[tuple[str, str], set[str]]] = []
+    shared_l = "sha256:" + "7" * 64
+    amd_l = "sha256:" + "8" * 64
+    arm_l = "sha256:" + "9" * 64
+    multi_ev = json.dumps(
+        {
+            "role": "environment",
+            "command": ["buildx", "build", "--builder"],
+            "platform": "linux/amd64",
+            "pulled_refs": [base_ref],
+            "pulled_targets": [[base_ref, "linux/amd64"], [base_ref, "linux/arm64"]],
+            "pulled_ref_blobs": {
+                base_ref: {
+                    "linux/amd64": [shared_l, amd_l],
+                    "linux/arm64": [arm_l],
+                }
+            },
+        }
+    )
+    work_multi = tmp_path / "work_multi_one_call"
+    job_dir_multi = work_multi / "runner" / str(manifest2.job_id)
+    res_multi = job_dir_multi / "jobs" / str(manifest2.job_id) / "result.json"
+    net_multi = tmp_path / "net_multi"
+    net_multi.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    net_multi_after = (
+        "Inter-| R | T\\n face |b\\n ens4: 500000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    harbor_multi = tmp_path / "fake-harbor-multi"
+    harbor_multi.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_multi}/jobs/{manifest2.job_id}/t1"\n'
+        f"printf '%s\\n' '{multi_ev}' > "
+        f'"{job_dir_multi}/jobs/{manifest2.job_id}/t1/image-build-environment.jsonl"\n'
+        f'printf "{net_multi_after}" > "{net_multi}"\n'
+        f'printf \'{{"id":"{manifest2.job_id}"}}\' > "{res_multi}"\n'
+        "exit 0\n"
+    )
+    harbor_multi.chmod(0o755)
+
+    async def measure_one_builder(
+        _refs, _cached, *, targets=None, transferred_blobs=None, **_kw
+    ) -> dict[str, int]:
+        multi_calls.append(list(targets or []))
+        multi_blobs.append({k: set(v) for k, v in (transferred_blobs or {}).items()})
+        return {"us-west1": 120_000_000}
+
+    await run_phase(
+        job_id=manifest2.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_multi,
+        secret=None,
+        harbor_bin=str(harbor_multi),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(fake_docker)),
+        usage=_Sampled(),
+        net_dev=net_multi,
+        measure_registry_pull=measure_one_builder,
+    )
+    assert multi_calls == [[(base_ref, "linux/amd64"), (base_ref, "linux/arm64")]]
+    assert multi_blobs == [
+        {
+            (base_ref, "linux/amd64"): {shared_l, amd_l},
+            (base_ref, "linux/arm64"): {arm_l},
+        }
+    ]
+    usage_multi = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest2.job_id, BatchPhase.AGENT))
+    )
+    assert usage_multi.registry_pull_bytes_by_region == {
+        "us-east1": 0,
+        "us-west1": 120_000_000,
+    }
+
+    # Two independent builders each pulling both platforms -> two calls (240 MB).
+    work_two_multi = tmp_path / "work_two_multi_builders"
+    job_dir_tm = work_two_multi / "runner" / str(manifest2.job_id)
+    res_tm = job_dir_tm / "jobs" / str(manifest2.job_id) / "result.json"
+    net_tm = tmp_path / "net_tm"
+    net_tm.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    harbor_tm = tmp_path / "fake-harbor-tm"
+    harbor_tm.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_tm}/jobs/{manifest2.job_id}/t1" '
+        f'"{job_dir_tm}/jobs/{manifest2.job_id}/t2"\n'
+        f"printf '%s\\n' '{multi_ev}' > "
+        f'"{job_dir_tm}/jobs/{manifest2.job_id}/t1/image-build-environment.jsonl"\n'
+        f"printf '%s\\n' '{multi_ev}' > "
+        f'"{job_dir_tm}/jobs/{manifest2.job_id}/t2/image-build-environment.jsonl"\n'
+        f'printf "{net_multi_after}" > "{net_tm}"\n'
+        f'printf \'{{"id":"{manifest2.job_id}"}}\' > "{res_tm}"\n'
+        "exit 0\n"
+    )
+    harbor_tm.chmod(0o755)
+    multi_calls.clear()
+    await run_phase(
+        job_id=manifest2.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_two_multi,
+        secret=None,
+        harbor_bin=str(harbor_tm),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(fake_docker)),
+        usage=_Sampled(),
+        net_dev=net_tm,
+        measure_registry_pull=measure_one_builder,
+    )
+    assert len(multi_calls) == 2
+    usage_tm = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest2.job_id, BatchPhase.AGENT))
+    )
+    assert usage_tm.registry_pull_bytes_by_region == {
+        "us-east1": 0,
+        "us-west1": 240_000_000,
     }

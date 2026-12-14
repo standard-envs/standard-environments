@@ -23,7 +23,7 @@ import signal
 import subprocess
 import sys
 import tomllib
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import nullcontext, suppress
 from datetime import UTC, datetime
 from functools import partial
@@ -1248,8 +1248,12 @@ async def run_phase(
     )
     lock_ar_refs = await asyncio.to_thread(_lock_ar_refs, job_dir)
     partial_source_by_region: dict[str, int] = {}
-    source_batches: list[
-        tuple[list[str], dict[str, str], dict[str, set[str]] | None]
+    # Each entry is one independent disposable BuildKit builder:
+    # `(ordered_targets, blobs_by_target)`. Passing all targets of one builder
+    # in one resolver call deduplicates shared blobs across multi-platform pulls
+    # of the same index while keeping independent builders separate.
+    source_builders: list[
+        tuple[list[tuple[str, str]], dict[tuple[str, str], set[str]]]
     ] = []
     if approvals:
         source_dep_refs = set(manifest.images.values()) - set(staged_images.values())
@@ -1267,34 +1271,19 @@ async def run_phase(
                     partial_source_by_region[region] = (
                         partial_source_by_region.get(region, 0) + n_bytes
                     )
-            # Pack distinct refs of one builder into one ordered batch (preserving
-            # observed transfer order so shared blobs attribute to the supplying
-            # region); spill only duplicate-ref additional platforms into extra batches.
-            builder_waves: list[
-                tuple[list[str], dict[str, str], dict[str, set[str]]]
-            ] = []
+            builder_targets: list[tuple[str, str]] = []
+            builder_blobs: dict[tuple[str, str], set[str]] = {}
             for ref, platform in completed_ordered:
                 norm_plat = _norm_platform(platform)
                 if (ref, norm_plat) in measured_pull_targets or registry_region_for(
                     ref
                 ) is None:
                     continue
-                placed = False
-                for wave_refs, wave_plats, wave_blobs in builder_waves:
-                    if ref not in wave_plats:
-                        wave_refs.append(ref)
-                        wave_plats[ref] = platform
-                        if observed := blobs_by_target.get((ref, norm_plat)):
-                            wave_blobs[ref] = set(observed)
-                        placed = True
-                        break
-                if not placed:
-                    init_blobs: dict[str, set[str]] = {}
-                    if observed := blobs_by_target.get((ref, norm_plat)):
-                        init_blobs[ref] = set(observed)
-                    builder_waves.append(([ref], {ref: platform}, init_blobs))
-            for wave_refs, wave_plats, wave_blobs in builder_waves:
-                source_batches.append((wave_refs, wave_plats, wave_blobs or None))
+                builder_targets.append((ref, platform))
+                if observed := blobs_by_target.get((ref, norm_plat)):
+                    builder_blobs[(ref, norm_plat)] = set(observed)
+            if builder_targets:
+                source_builders.append((builder_targets, builder_blobs))
         host_ar_target_candidates: set[tuple[str, str]] = {
             (ref, _norm_platform(None))
             for ref in (set(staged_images.values()) | lock_ar_refs)
@@ -1319,9 +1308,9 @@ async def run_phase(
             for ref in (set(staged_images.values()) | lock_ar_refs)
         } | newly_pulled_direct
     all_source_ar_targets = {
-        (ref, _norm_platform(platforms[ref]))
-        for batch, platforms, _blobs in source_batches
-        for ref in batch
+        (ref, _norm_platform(platform))
+        for builder_targets, _blobs in source_builders
+        for ref, platform in builder_targets
     }
     all_host_ar_targets = {
         (ref, plat)
@@ -1357,64 +1346,133 @@ async def run_phase(
     if partial_source_by_region:
         _add_capped_region_bytes(partial_source_by_region)
     # Disposable BuildKit starts with an empty cache separate from host Docker;
-    # each builder file is measured independently and summed.
-    measure_batches: list[
-        tuple[
-            Collection[str],
-            frozenset[str],
-            Mapping[str, str] | None,
-            dict[str, set[str]] | None,
-            dict[str, int],
-        ]
-    ] = [
-        (batch_refs, frozenset(), platforms, blobs, {})
-        for batch_refs, platforms, blobs in source_batches
-    ]
-    if unmeasured_host_targets:
-        host_by_plat: dict[str, set[str]] = {}
-        for ref, plat in unmeasured_host_targets:
-            host_by_plat.setdefault(plat, set()).add(ref)
-        for plat, refs_for_plat in sorted(host_by_plat.items()):
+    # each builder file is measured in one call so shared blobs deduplicate across
+    # all platforms of that builder while independent builders stay separate.
+    if measure_registry_pull is not None:
+        accepts_platforms = False
+        accepts_targets = False
+        accepts_transferred_blobs = False
+        with suppress(TypeError, ValueError):
+            sig = inspect.signature(measure_registry_pull)
+            has_varkw = any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+            accepts_platforms = "platforms" in sig.parameters or has_varkw
+            accepts_targets = "targets" in sig.parameters or has_varkw
+            accepts_transferred_blobs = (
+                "transferred_blobs" in sig.parameters or has_varkw
+            )
+        measure_batches: list[
+            tuple[
+                Collection[str],
+                frozenset[str],
+                Mapping[str, str] | None,
+                list[tuple[str, str]] | None,
+                Mapping[str, set[str]] | Mapping[tuple[str, str], set[str]] | None,
+                dict[str, int],
+            ]
+        ] = []
+        for builder_targets, builder_blobs in source_builders:
+            if accepts_targets:
+                ordered_refs = list(dict.fromkeys(ref for ref, _ in builder_targets))
+                measure_batches.append(
+                    (
+                        ordered_refs,
+                        frozenset(),
+                        None,
+                        builder_targets,
+                        builder_blobs or None,
+                        {},
+                    )
+                )
+            else:
+                # Legacy test-double fallback when `measure_registry_pull` does not
+                # accept `targets=...`.
+                waves: list[tuple[list[str], dict[str, str], dict[str, set[str]]]] = []
+                for ref, platform in builder_targets:
+                    norm_plat = _norm_platform(platform)
+                    placed = False
+                    for wave_refs, wave_plats, wave_blobs in waves:
+                        if ref not in wave_plats:
+                            wave_refs.append(ref)
+                            wave_plats[ref] = platform
+                            if obs := builder_blobs.get((ref, norm_plat)):
+                                wave_blobs[ref] = set(obs)
+                            placed = True
+                            break
+                    if not placed:
+                        init_blobs: dict[str, set[str]] = {}
+                        if obs := builder_blobs.get((ref, norm_plat)):
+                            init_blobs[ref] = set(obs)
+                        waves.append(([ref], {ref: platform}, init_blobs))
+                for wave_refs, wave_plats, wave_blobs in waves:
+                    measure_batches.append(
+                        (
+                            wave_refs,
+                            frozenset(),
+                            wave_plats,
+                            None,
+                            wave_blobs or None,
+                            {},
+                        )
+                    )
+        if unmeasured_host_targets:
+            host_targets = sorted(unmeasured_host_targets)
             prior_host_rx_by_region: dict[str, int] = {}
-            for ref in refs_for_plat:
+            for ref, plat in host_targets:
                 prev_rx = failed_prepull_rx_by_target.get((ref, plat), 0)
                 if prev_rx > 0 and (reg := registry_region_for(ref)) is not None:
                     prior_host_rx_by_region[reg] = (
                         prior_host_rx_by_region.get(reg, 0) + prev_rx
                     )
-            measure_batches.append(
-                (
-                    refs_for_plat,
-                    cached_diff_ids,
-                    {ref: plat for ref in refs_for_plat},
-                    None,
-                    prior_host_rx_by_region,
+            if accepts_targets:
+                measure_batches.append(
+                    (
+                        list(dict.fromkeys(ref for ref, _ in host_targets)),
+                        cached_diff_ids,
+                        None,
+                        host_targets,
+                        None,
+                        prior_host_rx_by_region,
+                    )
                 )
-            )
-    if measure_registry_pull is not None:
+            else:
+                host_by_plat: dict[str, set[str]] = {}
+                for ref, plat in host_targets:
+                    host_by_plat.setdefault(plat, set()).add(ref)
+                for plat, refs_for_plat in sorted(host_by_plat.items()):
+                    plat_prior_rx: dict[str, int] = {}
+                    for ref in refs_for_plat:
+                        prev_rx = failed_prepull_rx_by_target.get((ref, plat), 0)
+                        if (
+                            prev_rx > 0
+                            and (reg := registry_region_for(ref)) is not None
+                        ):
+                            plat_prior_rx[reg] = plat_prior_rx.get(reg, 0) + prev_rx
+                    measure_batches.append(
+                        (
+                            refs_for_plat,
+                            cached_diff_ids,
+                            {ref: plat for ref in refs_for_plat},
+                            None,
+                            None,
+                            plat_prior_rx,
+                        )
+                    )
         if measure_batches:
-            accepts_platforms = False
-            accepts_transferred_blobs = False
-            with suppress(TypeError, ValueError):
-                sig = inspect.signature(measure_registry_pull)
-                has_varkw = any(
-                    p.kind is inspect.Parameter.VAR_KEYWORD
-                    for p in sig.parameters.values()
-                )
-                accepts_platforms = "platforms" in sig.parameters or has_varkw
-                accepts_transferred_blobs = (
-                    "transferred_blobs" in sig.parameters or has_varkw
-                )
             for (
                 refs_batch,
                 batch_cached,
                 batch_platforms,
+                batch_targets,
                 batch_blobs,
                 prior_rx,
             ) in measure_batches:
                 try:
                     kwargs: dict[str, Any] = {}
-                    if (
+                    if accepts_targets and batch_targets is not None:
+                        kwargs["targets"] = batch_targets
+                    elif (
                         accepts_platforms
                         and batch_platforms
                         and any(p != "linux/amd64" for p in batch_platforms.values())
@@ -1654,14 +1712,28 @@ async def _measure_registry_pull_bytes_by_region(
     cached_diff_ids: Collection[str] = (),
     *,
     platforms: Mapping[str, str] | None = None,
-    transferred_blobs: Mapping[str, Collection[str]] | None = None,
+    targets: Sequence[tuple[str, str]] | None = None,
+    transferred_blobs: Mapping[str, Collection[str]]
+    | Mapping[tuple[str, str], Collection[str]]
+    | None = None,
 ) -> dict[str, int] | None:
     """Measure deduplicated uncached compressed AR bytes by region for *references*."""
-    ar_refs = [
-        ref for ref in references if ref and registry_region_for(ref) is not None
-    ]
-    if not ar_refs:
-        return {}
+    if targets is not None:
+        ar_targets = [
+            (ref, plat)
+            for ref, plat in targets
+            if ref and registry_region_for(ref) is not None
+        ]
+        if not ar_targets:
+            return {}
+        ar_refs: list[str] = []
+    else:
+        ar_targets = None
+        ar_refs = [
+            ref for ref in references if ref and registry_region_for(ref) is not None
+        ]
+        if not ar_refs:
+            return {}
     resolver = RegistryImageResolver(
         token=lambda: asyncio.to_thread(_vm_metadata_access_token)
     )
@@ -1670,6 +1742,7 @@ async def _measure_registry_pull_bytes_by_region(
             ar_refs,
             cached_diff_ids=cached_diff_ids,
             platforms=platforms,
+            targets=ar_targets,
             transferred_blobs=transferred_blobs,
         )
     except (ImageResolveError, ValueError):

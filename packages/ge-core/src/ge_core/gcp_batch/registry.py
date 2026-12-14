@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -265,47 +265,77 @@ class RegistryImageResolver:
 
     async def compressed_layer_bytes_by_region(
         self,
-        references: Iterable[str],
+        references: Iterable[str] = (),
         *,
         cached_diff_ids: Collection[str] = (),
         platforms: Mapping[str, str] | None = None,
-        transferred_blobs: Mapping[str, Collection[str]] | None = None,
+        targets: Sequence[tuple[str, str]] | None = None,
+        transferred_blobs: Mapping[str, Collection[str]]
+        | Mapping[tuple[str, str], Collection[str]]
+        | None = None,
     ) -> dict[str, int] | None:
         """Sum deduplicated uncached compressed AR bytes by region and platform.
 
-        Preserves caller order when *references* is an ordered `list`/`tuple` so
-        shared blobs attribute to the registry that actually pulled them first;
-        when *transferred_blobs* is given, any blob positively observed on one or
-        more refs is attributed only to those supplying refs.
+        Preserves caller order when *targets* or an ordered *references*
+        `list`/`tuple` is passed so shared blobs attribute to the registry that
+        actually pulled them first; *targets* (`[(ref, platform), ...]`) lets one
+        call deduplicate shared blobs across multiple platforms of the same index
+        within one builder. When *transferred_blobs* is given (keyed by `ref` or
+        `(ref, platform)`), any blob positively observed on one or more targets
+        is attributed only to those supplying targets.
         """
-        if isinstance(references, (list, tuple)):
-            ar_refs = list(
+        ordered_targets: list[tuple[str, str]]
+        if targets is not None:
+            ordered_targets = list(
                 dict.fromkeys(
-                    ref
-                    for ref in references
+                    (ref, plat.strip() or "linux/amd64")
+                    for ref, plat in targets
                     if ref and registry_region_for(ref) is not None
                 )
             )
         else:
-            ar_refs = sorted(
-                {
-                    ref
-                    for ref in references
-                    if ref and registry_region_for(ref) is not None
-                }
-            )
-        if not ar_refs:
+            if isinstance(references, (list, tuple)):
+                ar_refs = list(
+                    dict.fromkeys(
+                        ref
+                        for ref in references
+                        if ref and registry_region_for(ref) is not None
+                    )
+                )
+            else:
+                ar_refs = sorted(
+                    {
+                        ref
+                        for ref in references
+                        if ref and registry_region_for(ref) is not None
+                    }
+                )
+            ordered_targets = [
+                (
+                    ref,
+                    platforms.get(ref, "linux/amd64")
+                    if platforms is not None
+                    else "linux/amd64",
+                )
+                for ref in ar_refs
+            ]
+        if not ordered_targets:
             return {}
-        blob_suppliers: dict[str, set[str]] = {}
+        blob_suppliers: dict[str, set[str | tuple[str, str]]] = {}
         if transferred_blobs is not None:
-            for sup_ref, digests in transferred_blobs.items():
+            for sup_key, digests in transferred_blobs.items():
+                norm_key: str | tuple[str, str] = (
+                    (sup_key[0], (sup_key[1] or "linux/amd64").strip().lower())
+                    if isinstance(sup_key, tuple)
+                    else sup_key
+                )
                 for sup_digest in digests:
                     if isinstance(sup_digest, str) and sup_digest:
-                        blob_suppliers.setdefault(sup_digest, set()).add(sup_ref)
+                        blob_suppliers.setdefault(sup_digest, set()).add(norm_key)
         cached = frozenset(cached_diff_ids)
         seen: set[str] = set()
         by_region: dict[str, int] = {}
-        for reference in ar_refs:
+        for reference, target_platform in ordered_targets:
             region = registry_region_for(reference)
             if region is None:
                 continue
@@ -315,11 +345,6 @@ class RegistryImageResolver:
                 else await self.digest_for(reference)
             )
             host, path, digest = _split_digest_reference(resolved)
-            target_platform = (
-                platforms.get(reference, "linux/amd64")
-                if platforms is not None
-                else "linux/amd64"
-            )
             manifest = await self._platform_manifest(
                 host, path, digest, platform=target_platform
             )
@@ -333,6 +358,7 @@ class RegistryImageResolver:
                 if cached and layers
                 else None
             )
+            norm_target = (reference, target_platform.strip().lower() or "linux/amd64")
             layer_bytes = 0
             uncached_layer_seen = False
             for idx, item in enumerate(layers):
@@ -352,7 +378,11 @@ class RegistryImageResolver:
                 blob_digest = item.get("digest")
                 if isinstance(blob_digest, str) and blob_digest:
                     suppliers = blob_suppliers.get(blob_digest)
-                    if suppliers is not None and reference not in suppliers:
+                    if (
+                        suppliers is not None
+                        and norm_target not in suppliers
+                        and reference not in suppliers
+                    ):
                         continue
                     if blob_digest in seen:
                         continue

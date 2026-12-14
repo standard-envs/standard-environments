@@ -915,3 +915,62 @@ async def test_shared_layer_attributes_to_supplying_registry_by_order_and_blobs(
         "us-west1": 510_000_000,
         "us-east1": 10_000_000,
     }
+
+    # 3. Same multi-platform index pulled for BOTH amd64 and arm64 in one builder
+    # via `targets=` deduplicates their shared 100 MB layer once (120 MB, not 220 MB).
+    idx_digest = "sha256:" + "9" * 64
+    amd_m = "sha256:" + "3" * 64
+    arm_m = "sha256:" + "4" * 64
+    shared_100 = "sha256:" + "5" * 64
+    amd_10 = "sha256:" + "6" * 64
+    arm_10 = "sha256:" + "7" * 64
+    multi_ref = f"us-west1-docker.pkg.dev/p/ge/multi-shared@{idx_digest}"
+
+    def multi_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith(f"/manifests/{idx_digest}"):
+            return httpx.Response(
+                200,
+                json={
+                    "manifests": [
+                        {
+                            "digest": amd_m,
+                            "platform": {"os": "linux", "architecture": "amd64"},
+                        },
+                        {
+                            "digest": arm_m,
+                            "platform": {"os": "linux", "architecture": "arm64"},
+                        },
+                    ]
+                },
+            )
+        if path.endswith(f"/manifests/{amd_m}"):
+            return httpx.Response(
+                200,
+                json={
+                    "layers": [
+                        {"digest": shared_100, "size": 100_000_000},
+                        {"digest": amd_10, "size": 10_000_000},
+                    ]
+                },
+            )
+        if path.endswith(f"/manifests/{arm_m}"):
+            return httpx.Response(
+                200,
+                json={
+                    "layers": [
+                        {"digest": shared_100, "size": 100_000_000},
+                        {"digest": arm_10, "size": 10_000_000},
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    multi_resolver = _resolver(multi_handler)
+    assert await multi_resolver.compressed_layer_bytes_by_region(
+        targets=[(multi_ref, "linux/amd64"), (multi_ref, "linux/arm64")],
+        transferred_blobs={
+            (multi_ref, "linux/amd64"): [shared_100, amd_10],
+            (multi_ref, "linux/arm64"): [arm_10],
+        },
+    ) == {"us-west1": 120_000_000}
