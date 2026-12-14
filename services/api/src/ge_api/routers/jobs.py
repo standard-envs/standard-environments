@@ -103,10 +103,8 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
-from ge_api.services.visibility import (
-    job_detail_granted_to,
-    runnable_to,
-)
+from ge_api.services.task_access import runnable_to, visible_to
+from ge_api.services.visibility import job_detail_granted_to
 from ge_cli_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
@@ -551,14 +549,30 @@ async def get_active_job(
     summary="A submitted job's current state",
 )
 async def get_job(
-    principal: CurrentUser, session: DbSession, live_relays: LiveRelays, job_id: UUID
+    principal: CurrentUser,
+    session: DbSession,
+    live_relays: LiveRelays,
+    job_id: UUID,
+    include_navigation_task: bool = False,
 ) -> JobSubmissionRead:
-    """Poll readable job evidence, keeping operational fields with its owner/admin."""
+    """Read job evidence and, on request, the viewer's exact task target."""
     # Review finding shown invalid: a campaign job's `submitted_by` is no new exposure.
     # `run_read` shows it on every public run row by the principal's 2026-08-27 ruling,
     # and a campaign's tasks are public; `contributor_ref` keeps it off the tile only.
     job = await _readable_job(session, principal, job_id, board=True)
-    return await _read(session, job, principal, live_relay_store=live_relays)
+    read = await _read(session, job, principal, live_relay_store=live_relays)
+    if not include_navigation_task:
+        return read
+    task_id = (
+        await session.scalar(
+            sa.select(Task.task_id).where(
+                Task.task_id == job.task_id, visible_to(principal)
+            )
+        )
+        if job.task_id is not None
+        else None
+    )
+    return read.model_copy(update={"navigation_task_id": task_id})
 
 
 @router.post(

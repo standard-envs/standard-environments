@@ -658,6 +658,7 @@ it("workbench's grading retry chip follows the replacement job's changes until i
       ...JOB,
       id: REPLACEMENT,
       kind: "grading-retry",
+      navigationTaskId: TASK_ID,
       status: jobReads >= 2 ? "succeeded" : "running",
       trialIds: [],
       liveTrialIds: [],

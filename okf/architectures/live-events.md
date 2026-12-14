@@ -1062,6 +1062,11 @@ after any in-flight read settles. Only a fresh target for the same viewer and sc
 can open the workbench. The destination also checks access on its own read,
 including when opened directly in a new tab.
 
+The grading replacement status on the trial and workbench follows job events
+using its opt-in job detail. It offers an action only with a settled target for
+the current trial, viewer and replacement. Activation re-reads that detail.
+
+
 `web/eslint.config.mjs` refuses a `refetchInterval` that is not `false`, any `setInterval`, a
 sleep inside a loop, and a refetch inside a loop, outside tests. Three lines carry a reasoned
 disable: the API keys page's clock, the grade panel's score animation, and the repo import

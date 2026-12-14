@@ -16939,6 +16939,18 @@
             ],
             "title": "Model Sampling"
           },
+          "navigation_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Navigation Task Id"
+          },
           "refused_env_count": {
             "default": 0,
             "minimum": 0.0,
@@ -52146,7 +52158,7 @@
     },
     "/jobs/{job_id}": {
       "get": {
-        "description": "Poll readable job evidence, keeping operational fields with its owner/admin.",
+        "description": "Read job evidence and, on request, the viewer's exact task target.",
         "operationId": "getJob",
         "parameters": [
           {
@@ -52157,6 +52169,16 @@
               "format": "uuid",
               "title": "Job Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_navigation_task",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Navigation Task",
+              "type": "boolean"
             }
           }
         ],
