@@ -52,11 +52,18 @@ from ge_core.gcp_batch.manifest import (
     usage_object,
 )
 from ge_core.gcp_batch.objects import NamedObjectStore
+from ge_core.gcp_batch.registry import (
+    ARTIFACT_REGISTRY_SUFFIX,
+    ImageResolveError,
+    RegistryImageResolver,
+)
 from ge_core.gcp_batch.usage import (
     PhaseUsage,
     UsageSampler,
     agent_output_counts,
     failed_collection_count,
+    net_dev_delta,
+    read_net_dev,
     verifier_timeouts,
 )
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
@@ -291,9 +298,13 @@ async def run_phase(
     on_started: Callable[[RunHandle], Awaitable[None]] | None = None,
     usage: UsageSampler | None = None,
     limits: ContainerLimits | None = None,
+    net_dev: Path = Path("/proc/net/dev"),
+    measure_registry_pull: Callable[[Iterable[str]], Awaitable[int | None]]
+    | None = None,
 ) -> PhaseDone:
     """Run one Harbor phase with pinned image aliases and publish its evidence."""
     started_at = datetime.now(UTC)
+    net_start = read_net_dev(net_dev)
     raw = await named.read(manifest_object(job_id, phase))
     manifest = PhaseManifest.model_validate_json(raw)
     if manifest.job_id != job_id or manifest.phase is not phase:
@@ -319,8 +330,21 @@ async def run_phase(
     shared_tasks = False
     source_registry_hosts: list[str] = []
     dependency_hosts: set[str] = set()
+    cas_read_bytes = 0
+    cas_tracked = isinstance(getattr(task_cas, "bytes_read", None), int)
+
+    def _add_cas_delta(store: ObjectStorage, before: int | None) -> None:
+        """Accumulate *store*'s read byte delta when it tracks `bytes_read`."""
+        nonlocal cas_read_bytes, cas_tracked
+        after = getattr(store, "bytes_read", None)
+        if isinstance(before, int) and isinstance(after, int):
+            cas_tracked = True
+            cas_read_bytes += max(after - before, 0)
+
     for digest in manifest.task_archive_digests:
+        before = getattr(task_cas, "bytes_read", None)
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
+        _add_cas_delta(task_cas, before)
         sources = await asyncio.to_thread(inspect_image_sources, task_root)
         if sources is not None:
             if manifest.source_build_protocol != 3:
@@ -352,11 +376,15 @@ async def run_phase(
             source_build_gcp_registry_host or sidecar.split("/", 1)[0]
         ]
     for digest in manifest.skill_overlay_digests:
+        before = getattr(task_cas, "bytes_read", None)
         await materialise_bundle(task_cas, digest, bundle_root)
+        _add_cas_delta(task_cas, before)
     if phase is BatchPhase.GRADER:
         if manifest.source_output_digest is None:
             raise PhaseSetupError("grader manifest names no source output digest")
+        before = getattr(tree_cas, "bytes_read", None)
         await tree_cas.materialise_dir(manifest.source_output_digest, source_root)
+        _add_cas_delta(tree_cas, before)
         source_job = (
             source_root / LOCAL_JOBS_SUBDIR / str(manifest.source_job_id or job_id)
         )
@@ -383,6 +411,12 @@ async def run_phase(
     }
     if digest_aliases:
         spec.environment_kwargs["images"] = digest_aliases
+    registry_pull_bytes: int | None = None
+    if measure_registry_pull is not None:
+        try:
+            registry_pull_bytes = await measure_registry_pull(manifest.images.values())
+        except Exception:  # noqa: BLE001 -- metering must never fail a phase
+            logger.warning("registry pull byte measurement failed", exc_info=True)
     # Task source dependencies are fetched only inside the isolated builder.
     await asyncio.to_thread(stage, staged_images)
     disk_used = {"staged": _disk_gib(work)[0]}
@@ -646,6 +680,15 @@ async def run_phase(
         if phase is BatchPhase.AGENT:
             # Only the agent phase's transition reads it; a grader skips the manifests.
             measured.trials_with_failed_collection = failed_collection_count(harbor_job)
+        if cas_tracked:
+            measured.cas_read_bytes = cas_read_bytes
+        if registry_pull_bytes is not None:
+            measured.registry_pull_bytes = registry_pull_bytes
+        net_end = read_net_dev(net_dev) if net_start is not None else None
+        if net_start is not None and net_end is not None:
+            measured.net_rx_bytes, measured.net_tx_bytes = net_dev_delta(
+                net_start, net_end
+            )
         try:
             await named.write(
                 usage_object(job_id, phase), measured.model_dump_json().encode()
@@ -724,11 +767,8 @@ def _load_secret_from_env(environ: dict[str, str]) -> SecretPayload | None:
         ) from None
 
 
-def _docker_login_artifact_registry(host: str) -> None:
-    """Authenticate the Docker CLI to Artifact Registry with the VM's token.
-
-    The VM service account is the identity; no key material is involved.
-    """
+def _vm_metadata_access_token() -> str:
+    """Fetch the VM service account's OAuth access token from the metadata server."""
     import urllib.request
 
     req = urllib.request.Request(
@@ -736,7 +776,60 @@ def _docker_login_artifact_registry(host: str) -> None:
         headers={"Metadata-Flavor": "Google"},
     )
     with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310 -- metadata server
-        token = json.load(resp)["access_token"]
+        return str(json.load(resp)["access_token"])
+
+
+def _uncached_registry_refs(
+    references: Iterable[str], *, docker: str = "docker"
+) -> list[str]:
+    """Artifact Registry refs not already present in the VM's local Docker store."""
+    ar_refs = sorted(
+        {
+            ref
+            for ref in references
+            if ref and ref.split("/", 1)[0].endswith(ARTIFACT_REGISTRY_SUFFIX)
+        }
+    )
+    uncached: list[str] = []
+    for ref in ar_refs:
+        try:
+            out = subprocess.run(
+                [docker, "image", "inspect", "--format", "{{.Id}}", ref],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            uncached.append(ref)
+            continue
+        if out.returncode != 0 or not out.stdout.strip():
+            uncached.append(ref)
+    return uncached
+
+
+async def _measure_registry_pull_bytes(
+    references: Iterable[str], *, docker: str = "docker"
+) -> int | None:
+    """Measure deduplicated compressed AR layer bytes for uncached *references*."""
+    uncached = await asyncio.to_thread(
+        _uncached_registry_refs, list(references), docker=docker
+    )
+    if not uncached:
+        return 0
+    resolver = RegistryImageResolver(
+        token=lambda: asyncio.to_thread(_vm_metadata_access_token)
+    )
+    try:
+        return await resolver.compressed_layer_bytes_for(uncached)
+    except (ImageResolveError, ValueError):
+        logger.warning("registry compressed layer lookup failed", exc_info=True)
+        return None
+
+
+def _docker_login_artifact_registry(host: str) -> None:
+    """Authenticate the Docker CLI to Artifact Registry with the VM's token."""
+    token = _vm_metadata_access_token()
     subprocess.run(
         ["docker", "login", "-u", "oauth2accesstoken", "--password-stdin", host],
         input=token.encode(),
@@ -808,6 +901,7 @@ def main(argv: list[str] | None = None) -> int:
             stage=stage,
             usage=UsageSampler(disk=args.work),
             limits=container_limits(os.environ),
+            measure_registry_pull=_measure_registry_pull_bytes,
         )
 
     done = asyncio.run(_run())

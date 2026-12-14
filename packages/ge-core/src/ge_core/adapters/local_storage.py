@@ -154,6 +154,12 @@ class LocalFileStorage:
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
         self._upload_concurrency = upload_concurrency
+        self._bytes_read = 0
+
+    @property
+    def bytes_read(self) -> int:
+        """Exact object bytes read through this local storage adapter."""
+        return self._bytes_read
 
     @property
     def upload_concurrency(self) -> int:
@@ -562,6 +568,7 @@ class LocalFileStorage:
                 ):
                     out.unlink(missing_ok=True)
                     raise ValueError(f"layer blob does not match {entry.path!r}")
+                self._bytes_read += entry.size
                 out.chmod(entry.mode or REGULAR_MODE)
         except BaseException:
             for child in target.iterdir():
@@ -588,7 +595,9 @@ class LocalFileStorage:
         path = self._path_for(digest)
         if not path.exists():
             raise FileNotFoundError(f"no object for {digest}")
-        return path.read_bytes()
+        data = path.read_bytes()
+        self._bytes_read += len(data)
+        return data
 
     async def get_bytes(self, digest: str) -> bytes:
         return await asyncio.to_thread(self._get_bytes_sync, digest)
@@ -598,7 +607,9 @@ class LocalFileStorage:
             raise ValueError("max_bytes must be positive")
         path = self._path_for(digest)
         with path.open("rb") as source:
-            return source.read(max_bytes)
+            data = source.read(max_bytes)
+        self._bytes_read += len(data)
+        return data
 
     async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
         return await asyncio.to_thread(self._get_prefix_sync, digest, max_bytes)
@@ -610,7 +621,9 @@ class LocalFileStorage:
             raise FileNotFoundError(f"no object for {digest}")
         with path.open("rb") as source:
             source.seek(start)
-            return source.read(end - start + 1)
+            data = source.read(end - start + 1)
+        self._bytes_read += len(data)
+        return data
 
     def open_reader(
         self,
@@ -628,7 +641,9 @@ class LocalFileStorage:
             """Bytes *start* through *end* of the object file."""
             with path.open("rb") as source:
                 source.seek(start)
-                return source.read(end - start + 1)
+                data = source.read(end - start + 1)
+            self._bytes_read += len(data)
+            return data
 
         reader = VerifyingReader(
             fetch, digest=digest, size=expected_size, chunk_bytes=chunk_bytes

@@ -1,0 +1,300 @@
+"""Unit tests for Batch VM inter-region/NAT transfer metering on `record_close`."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any, cast
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import ComputeUsageAttempt
+from ge_api.services.transfer_metering import RecordedTransfer, TransferMeta
+from ge_core.config import GcpBatchSettings
+from ge_core.metering.payer import AttemptOutcome, Payer
+from ge_core.metering.pricing import TransferKind
+from ge_core.metering.usage import UsageSource
+from ge_worker.metering import (
+    VmTransferContext,
+    record_close,
+    vm_transfer_context_from_settings,
+)
+
+PG = postgresql.dialect()
+ORG_ID = str(uuid4())
+LAUNCH_AT = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
+RUNNING_AT = LAUNCH_AT + timedelta(seconds=30)
+ENDED_AT = RUNNING_AT + timedelta(seconds=300)
+
+
+class _Rows:
+    """Minimal stand-in for `sqlalchemy.Result`."""
+
+    def __init__(self, items: list[Any]) -> None:
+        """Store *items*."""
+        self._items = items
+
+    def __iter__(self) -> Any:
+        """Iterate stored items."""
+        return iter(self._items)
+
+    def all(self) -> list[Any]:
+        """Return all stored items."""
+        return list(self._items)
+
+    def one_or_none(self) -> Any:
+        """Return first item or None."""
+        return next(iter(self._items), None)
+
+
+@dataclass
+class _Session:
+    """Mock `AsyncSession` capturing closes and measurements."""
+
+    attempt: ComputeUsageAttempt
+    closed: set[UUID] = field(default_factory=set)
+    measurements: list[dict[str, Any]] = field(default_factory=list)
+
+    async def get(self, _model: Any, _pk: Any) -> Any:
+        """Return no job row for measurement identity lookup."""
+        return None
+
+    async def scalar(self, stmt: Any) -> Any:
+        """Serve attempt lookup and close insert idempotency."""
+        compiled = stmt.compile(dialect=PG)
+        sql, bound = str(compiled), dict(compiled.params)
+        if "FROM compute_usage_attempts" in sql:
+            return self.attempt
+        if sql.startswith("INSERT INTO compute_usage_closes"):
+            if bound["attempt_id"] in self.closed:
+                return None
+            self.closed.add(bound["attempt_id"])
+            return bound["attempt_id"]
+        raise AssertionError(sql)
+
+    async def scalars(self, _stmt: Any, params: Any = None, **_: Any) -> _Rows:
+        """Return empty closed-month list or fake estimate IDs."""
+        return _Rows([uuid4() for _ in params] if isinstance(params, list) else [])
+
+    async def execute(self, stmt: Any, *_args: Any, **_kw: Any) -> Any:
+        """Record measurement inserts and return no org enrollment."""
+        compiled = stmt.compile(dialect=PG)
+        sql, bound = str(compiled), dict(compiled.params)
+        if "FROM organizations" in sql:
+            return _Rows([])
+        if sql.startswith("INSERT INTO compute_usage_measurements"):
+            self.measurements.append(bound)
+            return None
+        raise AssertionError(sql)
+
+
+def _attempt(**overrides: Any) -> ComputeUsageAttempt:
+    """Build a user-paid Batch attempt in a non-home region."""
+    data: dict[str, Any] = {
+        "attempt_id": uuid4(),
+        "attempt_key": "ge-job-agent",
+        "source": UsageSource.LIVE,
+        "user_id": "alice",
+        "organization_id": ORG_ID,
+        "feature": "harbor_run",
+        "lane": "gcpbatch",
+        "subject_kind": "job",
+        "subject_id": str(uuid4()),
+        "machine_type": "n2-standard-4",
+        "vcpus": Decimal(4),
+        "memory_mib": 16384,
+        "region": "us-central1",
+        "provisioning_model": "STANDARD",
+        "cost_micros_per_second": Decimal(560),
+        "charge_micros_per_second": Decimal(700),
+        "started_at": LAUNCH_AT,
+    } | overrides
+    return ComputeUsageAttempt(**data)
+
+
+def test_vm_transfer_context_from_settings_parses_regions_and_external_ip() -> None:
+    """Derive CAS/registry regions and NAT flag from `GcpBatchSettings`."""
+    settings = GcpBatchSettings(
+        region="us-east1",
+        registry_host="us-west1-docker.pkg.dev",
+        external_ip=False,
+    )
+    assert vm_transfer_context_from_settings(settings) == VmTransferContext(
+        cas_region="us-east1",
+        registry_region="us-west1",
+        external_ip=False,
+    )
+    fallback = GcpBatchSettings(
+        region="us-east4",
+        runner_image="us-central1-docker.pkg.dev/p/ge/runner:main",
+        external_ip=True,
+    )
+    assert vm_transfer_context_from_settings(fallback) == VmTransferContext(
+        cas_region="us-east4",
+        registry_region="us-central1",
+        external_ip=True,
+    )
+
+
+async def test_record_close_persists_bytes_and_emits_inter_region_and_nat_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Winning user close records all 4 byte cols and 3 idempotent transfer legs."""
+    attempt = _attempt(region="us-central1")
+    session = _Session(attempt)
+    recorded: list[tuple[TransferMeta, int, datetime | None]] = []
+
+    async def fake_record(
+        _session: AsyncSession,
+        meta: TransferMeta,
+        n_bytes: int,
+        *,
+        occurred_at: datetime | None = None,
+    ) -> RecordedTransfer:
+        """Capture emitted VM transfer calls."""
+        recorded.append((meta, n_bytes, occurred_at))
+        return RecordedTransfer(uuid4(), Decimal(1), Decimal(2), 0)
+
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", fake_record)
+    usage = {
+        "samples": 2,
+        "cas_read_bytes": 50_000,
+        "registry_pull_bytes": 120_000,
+        "net_rx_bytes": 70_000,
+        "net_tx_bytes": 30_000,
+    }
+    ctx = VmTransferContext(
+        cas_region="us-east1", registry_region="us-east1", external_ip=False
+    )
+
+    assert await record_close(
+        cast(AsyncSession, session),
+        attempt.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage=usage,
+        vm_transfer=ctx,
+    )
+    # Repeat close is a no-op for transfer events.
+    assert await record_close(
+        cast(AsyncSession, session),
+        attempt.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage=usage,
+        vm_transfer=ctx,
+    )
+
+    assert session.measurements[0]["cas_read_bytes"] == 50_000
+    assert session.measurements[0]["registry_pull_bytes"] == 120_000
+    assert session.measurements[0]["net_rx_bytes"] == 70_000
+    assert session.measurements[0]["net_tx_bytes"] == 30_000
+
+    assert len(recorded) == 3
+    by_kind = {meta.transfer_kind: (meta, n, when) for meta, n, when in recorded}
+    assert set(by_kind) == {
+        TransferKind.GCS_INTER_REGION_NA,
+        TransferKind.AR_INTER_REGION_US,
+        TransferKind.CLOUD_NAT_PROCESSING,
+    }
+    for kind, expected_dir, expected_bytes in (
+        (TransferKind.GCS_INTER_REGION_NA, "egress", 50_000),
+        (TransferKind.AR_INTER_REGION_US, "egress", 120_000),
+        (TransferKind.CLOUD_NAT_PROCESSING, "nat", 100_000),
+    ):
+        meta, n_bytes, when = by_kind[kind]
+        assert meta.feature == "vm_transfer"
+        assert meta.subject_kind == "attempt"
+        assert meta.subject_id == str(attempt.attempt_id)
+        assert meta.event_key == f"vm:{attempt.attempt_id}:{kind.value}"
+        assert meta.direction == expected_dir
+        assert meta.region == "us-central1"
+        assert meta.payer is Payer.USER
+        assert meta.user_id == "alice"
+        assert meta.organization_id == ORG_ID
+        assert n_bytes == expected_bytes
+        assert when == ENDED_AT
+
+
+@pytest.mark.parametrize(
+    ("region", "outcome", "external_ip", "usage"),
+    [
+        pytest.param(
+            "us-east1",
+            AttemptOutcome.COMPLETED,
+            True,
+            {
+                "cas_read_bytes": 100,
+                "registry_pull_bytes": 200,
+                "net_rx_bytes": 300,
+                "net_tx_bytes": 400,
+            },
+            id="same-region-and-external-ip",
+        ),
+        pytest.param(
+            "us-central1",
+            AttemptOutcome.PREEMPTED,
+            False,
+            {
+                "cas_read_bytes": 100,
+                "registry_pull_bytes": 200,
+                "net_rx_bytes": 300,
+                "net_tx_bytes": 400,
+            },
+            id="platform-paid",
+        ),
+        pytest.param(
+            None,
+            AttemptOutcome.COMPLETED,
+            True,
+            {"cas_read_bytes": 100, "registry_pull_bytes": 200},
+            id="unknown-region",
+        ),
+        pytest.param(
+            "us-central1",
+            AttemptOutcome.COMPLETED,
+            False,
+            {
+                "cas_read_bytes": 0,
+                "registry_pull_bytes": 0,
+                "net_rx_bytes": 0,
+                "net_tx_bytes": 0,
+            },
+            id="zero-bytes",
+        ),
+    ],
+)
+async def test_record_close_skips_vm_transfer_when_inapplicable(
+    monkeypatch: pytest.MonkeyPatch,
+    region: str | None,
+    outcome: AttemptOutcome,
+    external_ip: bool,
+    usage: dict[str, int],
+) -> None:
+    """Same-region, external-IP, platform-paid, unknown-region, or 0-byte skip."""
+    attempt = _attempt(region=region)
+    session = _Session(attempt)
+    spy = AsyncMock()
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", spy)
+
+    await record_close(
+        cast(AsyncSession, session),
+        attempt.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=outcome,
+        usage=usage,
+        vm_transfer=VmTransferContext(
+            cas_region="us-east1",
+            registry_region="us-east1",
+            external_ip=external_ip,
+        ),
+    )
+    spy.assert_not_awaited()

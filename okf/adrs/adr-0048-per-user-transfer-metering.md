@@ -13,12 +13,21 @@ timestamp: "2026-12-14T02:00:00Z"
 status: stable
 sources:
   - "services/api/migrations/versions/20261214_transfer_metering.py"
+  - "services/api/migrations/versions/20261214_vm_transfer_and_stripe.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
+  - "services/api/src/ge_api/db/tables/stripe_billing.py"
+  - "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
+  - "packages/ge-core/src/ge_core/adapters/local_storage.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/registry.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/usage.py"
   - "packages/ge-core/src/ge_core/metering/pricing.py"
   - "packages/ge-core/src/ge_core/metering/charges.py"
   - "packages/ge-core/src/ge_core/adapters/price_catalog.py"
   - "packages/ge-core/src/ge_core/models/market.py"
   - "services/worker/src/ge_worker/billing_sync.py"
+  - "services/worker/src/ge_worker/metering.py"
+  - "services/worker/src/ge_worker/service.py"
   - "services/api/src/ge_api/services/transfer_metering.py"
   - "services/api/src/ge_api/services/local_transfer.py"
   - "services/api/src/ge_api/services/compute_charges.py"
@@ -31,14 +40,17 @@ related:
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
   - "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
   - "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  - "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
   - "okf/architectures/compute-usage-metering.md"
 depends_on:
   - "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
   - "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  - "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
   - "okf/architectures/compute-usage-metering.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-957"
+  - "https://linear.app/standard-environments/issue/STA-960"
   - "https://linear.app/standard-environments/issue/STA-922"
   - "https://linear.app/standard-environments/issue/STA-66"
   - "https://linear.app/standard-environments/issue/STA-958"
@@ -48,7 +60,7 @@ links:
 
 ## Status
 
-Accepted for [STA-957](https://linear.app/standard-environments/issue/STA-957) (Transfer Metering PR 1 of 3), amending [ADR-0019](adr-0019-public-address-in-the-run-charge.md) Decision 5 per the principal's 2026-12-13 ruling on [STA-66](https://linear.app/standard-environments/issue/STA-66) (*"NAT pulls we def have to chartge for cause they be pushing and pulling from local"*). Route wiring (PR 2) and Batch VM measurements (PR 3) follow in separate PRs.
+Accepted for [STA-957](https://linear.app/standard-environments/issue/STA-957) (Transfer Metering PR 1 of 3) and extended by [STA-960](https://linear.app/standard-environments/issue/STA-960) (PR 3: Batch VM transfer measurement and Stripe transfer meter delivery), amending [ADR-0019](adr-0019-public-address-in-the-run-charge.md) Decision 5 per the principal's 2026-12-13 ruling on [STA-66](https://linear.app/standard-environments/issue/STA-66) (*"NAT pulls we def have to chartge for cause they be pushing and pulling from local"*). Route wiring (PR 2) lands independently.
 
 ## Context
 
@@ -66,6 +78,7 @@ Two constraints govern the design:
 3. **Unified pricing registry (`TRANSFER_SKU`) & catalog/export sync.** `packages/ge-core/src/ge_core/metering/pricing.py` defines `TRANSFER_SKU` (`api_egress`, `gcs_internet_egress`, `gcs_inter_region_na`, `ar_inter_region_us`, `cloud_nat_processing`, and `$0` `ingress`). `prices_sku()` accepts transfer SKUs while `part_of()` leaves them `other` so `RUN_COMPUTE` pool allocation is untouched. `CATALOG_SERVICES` adds Cloud Storage (`95FF-2EF5-5EA1`) beside Compute Engine (`6F81-5844-456A`) and Cloud Run (`152E-C115-5142`), and `billing_sync._refresh_prices` learns transfer SKU prices from `compute_bill_lines` as fallback (converting `byte`, `gigabyte`, and `gibibyte` units to micro-dollars per GiB). Local pushes remain `$0` transfer charge (free GCP ingress); Cloud SQL remains in the markup.
 4. **Shared ASGI metering wrappers (`MeteredStreamingResponse`, `MeteredResponse`).** Count exact transmitted body bytes after ASGI `send` on non-`HEAD` 2xx responses and record one event in `finally:` under `anyio.CancelScope(shield=True)` with a fresh pooled session, logging DB errors fail-open so metering never breaks downloads.
 5. **ADR-0020-safe `Settings → Charges` projection & `VIEWS_VERSION = 5`.** `sync_charges` groups user-paid non-ingress transfer events by `(month, organization_id, user_id, feature)`, sums exact `charge_micros`, rounds half-up to whole cents (`transfer_charge_cents`), and writes one `subject_kind='transfer_month'`, `subject_id=month` row in `compute_charges` while merging into `compute_charge_totals` (zero new columns, zero cost/rate exposure). `compute_usage_month_views` bumps `VIEWS_VERSION` from 4 to 5, adding an owner-only `transfer` reconciliation summary (estimated cost vs charged vs billed egress/NAT lines outside `RUN_COMPUTE`) without altering `month_lines` or `compute_month_closes`.
+6. **Batch VM transfer measurement & Stripe meter delivery (`STA-960`).** `PhaseUsage` (`usage.json`) and `compute_usage_measurements` add four nullable `BigInteger` columns (`cas_read_bytes`, `registry_pull_bytes`, `net_rx_bytes`, `net_tx_bytes`, each `>= 0`). The in-VM Batch runner (`ge_core.gcp_batch.runner`) records exact CAS download bytes from `GcsStorage`/`LocalFileStorage.bytes_read`, deduplicated compressed `linux/amd64` config+layer bytes via `RegistryImageResolver.compressed_layer_bytes_for` for uncached `*-docker.pkg.dev` refs in `manifest.images` (skipping locally cached images and excluding the host-pulled `runner_image`), and host `/proc/net/dev` start/end deltas excluding `lo`, `docker*`, `br-*`, and `veth*`. On winning `Payer.USER` closes, `record_close` uses `VmTransferContext` (derived from `GcpBatchSettings` in `JobService`) to emit idempotent `vm_transfer` events (`occurred_at = ended_at`, `event_key = vm:{attempt_id}:{transfer_kind}`) for inter-region CAS (`gcs_inter_region_na`), inter-region AR (`ar_inter_region_us`), and Cloud NAT (`cloud_nat_processing` when `not external_ip`). In `transfer_metering._accumulate_and_post_ledger`, whole-cent `transfer_charge` ledger postings also atomically enqueue `StripeUsageDelivery(attempt_id=None, transfer_event_id=event_id, identifier=ge:transfer:{event_id}, event_occurred_at=min(occurred_at, now))` and send `queue:stripe-usage` when `stripe_usage_from` covers `occurred_at` ([ADR-0047](adr-0047-stripe-usage-meter-delivery.md)); any sub-cent watermark remainder accumulated before `stripe_usage_from` rides into the first post-`stripe_usage_from` whole-cent debit.
 
 6. **Local transfers ([STA-958](https://linear.app/standard-environments/issue/STA-958)).** The API meters task archives, harness and MCP source archives and raw source files, trial files and reports, and saved Task QA trace attachments. The prepaid launch credit check returns the exact organization charged for bytes sent. HEAD, GitHub redirects, inline previews and platform admin diagnostics have no local transfer charge.
 7. **Upload volume.** Task and trace session finalization record the verified size of needed files once per session. Multipart bundle uploads record the compressed bundle part, and harness and skill overlay uploads record the compressed request body. Ingress costs and charges are zero. The owner reconciliation includes ingress volume.
@@ -80,4 +93,4 @@ the conversation ID as their `attempt` subject, and analysis reports use the tri
 
 - Sub-cent pulls never leak revenue and never overcharge; an enrolled organization's prepaid balance tracks exact accrued transfer charges within `< 1¢` in real time.
 - Existing `Settings → Charges` tables and Zero queries need zero schema changes; `computeFeatureLabel` displays `Task pulls`, `Harness pulls`, `MCP pulls`, `Artifact downloads`, and `VM transfer`.
-- Batch VM measurements are covered by Transfer Metering PR 3.
+- PR 1 (`STA-957`) ships schema, pricing, recorder, ASGI wrappers, and projections; PR 2 (`STA-958`) wires local pull/download metering, upload telemetry, and prepaid balance gating; PR 3 (`STA-960`) wires Batch VM inter-region/NAT metering and Stripe Billing Meter delivery for whole-cent `transfer_charge` entries.

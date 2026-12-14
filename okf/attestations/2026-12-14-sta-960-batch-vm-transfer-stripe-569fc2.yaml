@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T02:55:21.732990Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0047, ADR-0048, and compute-usage-metering.md in full and updated them against 20261214_vm_transfer_and_stripe.py, compute_usage.py, stripe_billing.py, transfer_metering.py, metering.py, service.py, usage.py, runner.py, registry.py, gcs_storage.py, and local_storage.py."
+  details: "Documented Batch VM transfer byte measurements (cas_read_bytes, registry_pull_bytes, net_rx_bytes, net_tx_bytes), vm_transfer event emission on record_close, and Stripe Billing Meter delivery for whole-cent transfer_charge entries (attempt_id nullable, transfer_event_id unique with XOR check, identifier ge:transfer:{event_id})."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T02:55:21.732990Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0047, ADR-0048, and compute-usage-metering.md in full and updated them against 20261214_vm_transfer_and_stripe.py, compute_usage.py, stripe_billing.py, transfer_metering.py, metering.py, service.py, usage.py, runner.py, registry.py, gcs_storage.py, and local_storage.py."
+  details: "Documented Batch VM transfer byte measurements (cas_read_bytes, registry_pull_bytes, net_rx_bytes, net_tx_bytes), vm_transfer event emission on record_close, and Stripe Billing Meter delivery for whole-cent transfer_charge entries (attempt_id nullable, transfer_event_id unique with XOR check, identifier ge:transfer:{event_id})."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T02:55:21.732990Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0047, ADR-0048, and compute-usage-metering.md in full and updated them against 20261214_vm_transfer_and_stripe.py, compute_usage.py, stripe_billing.py, transfer_metering.py, metering.py, service.py, usage.py, runner.py, registry.py, gcs_storage.py, and local_storage.py."
+  details: "Documented Batch VM transfer byte measurements (cas_read_bytes, registry_pull_bytes, net_rx_bytes, net_tx_bytes), vm_transfer event emission on record_close, and Stripe Billing Meter delivery for whole-cent transfer_charge entries (attempt_id nullable, transfer_event_id unique with XOR check, identifier ge:transfer:{event_id})."

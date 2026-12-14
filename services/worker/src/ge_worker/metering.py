@@ -34,6 +34,11 @@ from ge_api.db.tables import (
     StripeUsageDelivery,
 )
 from ge_api.services.compute_usage import current_markup
+from ge_api.services.transfer_metering import (
+    DEFAULT_TRANSFER_REGION,
+    TransferMeta,
+    record_transfer_event,
+)
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as BATCH_JOB_PREFIX
 from ge_core.adapters.cloud_run_jobs import (
@@ -43,7 +48,9 @@ from ge_core.adapters.cloud_run_jobs import (
     LaunchRecorder,
 )
 from ge_core.bundle import task_reference_digest
+from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
+from ge_core.gcp_batch.registry import registry_region_for
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.metering.charges import charge_cents
 from ge_core.metering.payer import (
@@ -57,6 +64,7 @@ from ge_core.metering.pricing import (
     GLOBAL_REGION,
     AttemptShape,
     PriceRow,
+    TransferKind,
     estimate_from_rate,
     has_priced_parts,
     rate_micros,
@@ -79,6 +87,30 @@ logger = logging.getLogger(__name__)
 
 #: Why the runner re-created a phase's Batch job: its placement loop moved on.
 REPLACED_REASON = SystemErrorKind.CAPACITY_UNAVAILABLE.value
+
+
+@dataclass(frozen=True, slots=True)
+class VmTransferContext:
+    """Home regions and network mode for classifying Batch VM transfer bytes."""
+
+    cas_region: str = DEFAULT_TRANSFER_REGION
+    registry_region: str = DEFAULT_TRANSFER_REGION
+    external_ip: bool = True
+
+
+def vm_transfer_context_from_settings(
+    settings: GcpBatchSettings,
+) -> VmTransferContext:
+    """Build `VmTransferContext` from Batch estate *settings*."""
+    cas_region = settings.region or DEFAULT_TRANSFER_REGION
+    registry_region = (
+        registry_region_for(settings.registry_host, settings.runner_image) or cas_region
+    )
+    return VmTransferContext(
+        cas_region=cas_region,
+        registry_region=registry_region,
+        external_ip=settings.external_ip,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,6 +456,57 @@ async def record_start(
     return bool(await record_missing_starts(session, {attempt_key: running_at}))
 
 
+async def _record_vm_transfers(
+    session: AsyncSession,
+    attempt: ComputeUsageAttempt,
+    used: PhaseUsage,
+    ended_at: datetime,
+    ctx: VmTransferContext,
+) -> None:
+    """Emit idempotent `vm_transfer` events for inter-region pulls and Cloud NAT."""
+    legs: list[tuple[TransferKind, str, int]] = []
+    if (
+        attempt.region is not None
+        and attempt.region != ctx.cas_region
+        and used.cas_read_bytes is not None
+        and used.cas_read_bytes > 0
+    ):
+        legs.append((TransferKind.GCS_INTER_REGION_NA, "egress", used.cas_read_bytes))
+    if (
+        attempt.region is not None
+        and attempt.region != ctx.registry_region
+        and used.registry_pull_bytes is not None
+        and used.registry_pull_bytes > 0
+    ):
+        legs.append(
+            (TransferKind.AR_INTER_REGION_US, "egress", used.registry_pull_bytes)
+        )
+    if not ctx.external_ip and (
+        used.net_rx_bytes is not None or used.net_tx_bytes is not None
+    ):
+        nat_bytes = (used.net_rx_bytes or 0) + (used.net_tx_bytes or 0)
+        if nat_bytes > 0:
+            legs.append((TransferKind.CLOUD_NAT_PROCESSING, "nat", nat_bytes))
+    for kind, direction, n_bytes in legs:
+        await record_transfer_event(
+            session,
+            TransferMeta(
+                user_id=attempt.user_id,
+                organization_id=attempt.organization_id,
+                feature="vm_transfer",
+                subject_kind="attempt",
+                subject_id=str(attempt.attempt_id),
+                transfer_kind=kind,
+                direction=direction,
+                region=attempt.region,
+                payer=Payer.USER,
+                event_key=f"vm:{attempt.attempt_id}:{kind.value}",
+            ),
+            n_bytes,
+            occurred_at=ended_at,
+        )
+
+
 async def record_close(
     session: AsyncSession,
     attempt_key: str,
@@ -437,6 +520,7 @@ async def record_close(
     approximations: tuple[str, ...] = (),
     usage: Mapping[str, Any] | None = None,
     closed_months: Container[str] | None = None,
+    vm_transfer: VmTransferContext | None = None,
 ) -> bool:
     """Close *attempt_key* once and write its estimate and any ledger charge from its
     launch rate; False when the attempt was never recorded."""
@@ -469,6 +553,7 @@ async def record_close(
         .on_conflict_do_nothing(index_elements=["attempt_id"])
         .returning(ComputeUsageClose.attempt_id)
     )
+    used = PhaseUsage.model_validate(usage) if usage else None
     # Review note (PR 3162): live close estimate writes are covered by mock unit tests
     # in test_metering_shadow_charges.py; DB-backed tests are barred by Tests rule 9.
     if closed_id is not None:
@@ -481,8 +566,12 @@ async def record_close(
             closed_months=closed_months,
         )
         await _record_charge(session, attempt, payer, running_at, ended_at)
-    if usage:
-        await _record_measurement(session, attempt, PhaseUsage.model_validate(usage))
+        if used is not None and payer is Payer.USER:
+            await _record_vm_transfers(
+                session, attempt, used, ended_at, vm_transfer or VmTransferContext()
+            )
+    if used is not None:
+        await _record_measurement(session, attempt, used)
     return True
 
 
@@ -643,10 +732,13 @@ class JobUsageMeter:
         self,
         sessionmaker: async_sessionmaker[AsyncSession],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        *,
+        vm_transfer: VmTransferContext | None = None,
     ) -> None:
         """Write through *sessionmaker*, committing each record itself."""
         self._sessionmaker = sessionmaker
         self._clock = clock
+        self._vm_transfer = vm_transfer
 
     async def launched(self, record: LaunchRecord) -> None:
         """Write the attempt before the runner's create call; a failure is logged."""
@@ -728,6 +820,7 @@ class JobUsageMeter:
                 failure_reason=None if ending.completed else REPLACED_REASON,
                 machine_type=ending.machine_type,
                 usage=ending.usage,
+                vm_transfer=self._vm_transfer,
             )
             await session.commit()
 
@@ -753,6 +846,7 @@ async def close_job_attempts(
     *,
     final: bool = False,
     closed_months: Container[str] | None = None,
+    vm_transfer: VmTransferContext | None = None,
 ) -> None:
     """`_close_job_attempts` in a savepoint; a failure is logged and rolled back to it,
     never raised into the job's terminal ack (the books never fail a job)."""
@@ -766,6 +860,7 @@ async def close_job_attempts(
                 now,
                 final=final,
                 closed_months=closed_months,
+                vm_transfer=vm_transfer,
             )
             if final:
                 job.usage_close_pending = False
@@ -782,6 +877,7 @@ async def _close_job_attempts(
     *,
     final: bool = False,
     closed_months: Container[str] | None = None,
+    vm_transfer: VmTransferContext | None = None,
 ) -> None:
     """At job terminal, close every attempt of *job* still open (KTD4).
 
@@ -851,6 +947,7 @@ async def _close_job_attempts(
             approximations=approximations,
             usage=record.get("usage") if record else None,
             closed_months=closed_months,
+            vm_transfer=vm_transfer,
         )
 
 
@@ -858,6 +955,8 @@ async def close_terminal_attempts(
     session: AsyncSession,
     metadata: Callable[[JobSubmission], Awaitable[Mapping[str, Any] | None]],
     now: datetime,
+    *,
+    vm_transfer: VmTransferContext | None = None,
 ) -> int:
     """Recover marked terminal jobs, locking each against a concurrent late attempt."""
     jobs = (
@@ -880,6 +979,7 @@ async def close_terminal_attempts(
             job.finished_at or now,
             final=True,
             closed_months=closed_months,
+            vm_transfer=vm_transfer,
         )
     return len(jobs)
 
@@ -1090,6 +1190,7 @@ __all__ = [
     "trace_conversion_attempt_key",
     "JobUsageMeter",
     "Launch",
+    "VmTransferContext",
     "close_job_attempts",
     "estimate_amount_row",
     "insert_estimate_amounts",
@@ -1099,4 +1200,5 @@ __all__ = [
     "record_launch",
     "record_missing_starts",
     "record_start",
+    "vm_transfer_context_from_settings",
 ]

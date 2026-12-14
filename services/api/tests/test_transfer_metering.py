@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -26,6 +26,7 @@ from ge_api.services.transfer_metering import (
     TransferMeta,
     record_transfer_event,
 )
+from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import TransferKind
 from ge_core.metering.usage import PLATFORM_TRANSFER_ACCOUNT, PriceSource
@@ -132,6 +133,18 @@ async def test_local_ingress_records_org_bytes_and_zero_cost():
     session.execute.assert_not_awaited()
 
 
+class _Rows:
+    """Minimal stand-in for `sqlalchemy.Result`."""
+
+    def __init__(self, items: list[Any]) -> None:
+        """Store *items*."""
+        self._items = items
+
+    def one_or_none(self) -> Any:
+        """Return first row or None."""
+        return next(iter(self._items), None)
+
+
 @dataclass
 class _FakeSession:
     """In-memory mock `AsyncSession` for `record_transfer_event` tests."""
@@ -139,10 +152,14 @@ class _FakeSession:
     prices: list[ComputePrice] = field(default_factory=list)
     markup: ComputeMarkup | None = None
     charges_from: datetime | None = None
+    stripe_usage_from: datetime | None = None
+    org_exists: bool = True
     watermarks: dict[UUID, Decimal] = field(default_factory=dict)
     event_keys: set[str] = field(default_factory=set)
     inserted_events: list[dict[str, Any]] = field(default_factory=list)
     ledger_entries: list[dict[str, Any]] = field(default_factory=list)
+    stripe_deliveries: list[dict[str, Any]] = field(default_factory=list)
+    wakes: list[tuple[str, str]] = field(default_factory=list)
     price_queries: list[str] = field(default_factory=list)
 
     async def scalars(self, stmt: Any) -> list[Any]:
@@ -155,14 +172,12 @@ class _FakeSession:
         return []
 
     async def scalar(self, stmt: Any) -> Any:
-        """Handle markup, enrollment, event insert, and atomic watermark upsert."""
+        """Handle markup, event insert, watermark upsert, and ledger insert."""
         compiled = stmt.compile(dialect=PG)
         sql = str(compiled)
         params = compiled.params
         if "FROM compute_markups" in sql:
             return self.markup
-        if "FROM organizations" in sql:
-            return self.charges_from
         if sql.startswith("INSERT INTO transfer_usage_events"):
             key = params.get("event_key")
             if key is not None:
@@ -178,20 +193,31 @@ class _FakeSession:
             new_total = self.watermarks.get(org_id, Decimal(0)) + added
             self.watermarks[org_id] = new_total
             return new_total
+        if sql.startswith("INSERT INTO ledger_entries"):
+            entry_id = uuid4()
+            self.ledger_entries.append({**params, "entry_id": entry_id})
+            return entry_id
         raise AssertionError(f"unexpected scalar SQL: {sql}")
 
-    async def execute(self, stmt: Any) -> None:
-        """Handle watermark decrement and `ledger_entries` inserts."""
+    async def execute(self, stmt: Any) -> Any:
+        """Handle enrollment read, watermark decrement, Stripe outbox, and wakes."""
         compiled = stmt.compile(dialect=PG)
         sql = str(compiled)
         params = compiled.params
+        if "FROM organizations" in sql:
+            if not self.org_exists:
+                return _Rows([])
+            return _Rows([(self.charges_from, self.stripe_usage_from)])
         if sql.startswith("UPDATE transfer_ledger_watermarks"):
             org_id = params["organization_id_1"]
             self.watermarks[org_id] = Decimal(params["unposted_micros"])
-            return
-        if sql.startswith("INSERT INTO ledger_entries"):
-            self.ledger_entries.append(dict(params))
-            return
+            return None
+        if sql.startswith("INSERT INTO stripe_usage_deliveries"):
+            self.stripe_deliveries.append(dict(params))
+            return None
+        if sql.startswith("SELECT pg_notify"):
+            self.wakes.append(tuple(params.values()))
+            return None
         raise AssertionError(f"unexpected execute SQL: {sql}")
 
 
@@ -505,3 +531,73 @@ async def test_metered_response_skips_head_and_non_2xx_and_fails_open_on_db_erro
         MeteredResponse(b"payload", transfer=meta, session_factory=sf), method="GET"
     )
     assert status == 200 and b"".join(body) == b"payload"
+
+
+async def test_transfer_charge_enqueues_stripe_delivery_and_wakes_worker() -> None:
+    """Whole-cent transfer debits enqueue Stripe outbox + NOTIFY when enrolled."""
+    session = _FakeSession(
+        prices=[_price_row()],
+        markup=_markup_row("1.25"),
+        charges_from=NOW - timedelta(hours=1),
+        stripe_usage_from=NOW,
+    )
+    with patch("ge_api.services.transfer_metering.datetime", wraps=datetime) as clock:
+        clock.now.return_value = NOW + timedelta(seconds=5)
+        recorded = await record_transfer_event(
+            cast(AsyncSession, session),
+            _meta(event_key="stripe-1"),
+            ONE_GIB,
+            occurred_at=NOW,
+        )
+    assert recorded.posted_cents == 15
+    assert len(session.ledger_entries) == 1
+    entry_id = session.ledger_entries[0]["entry_id"]
+    assert session.stripe_deliveries == [
+        {
+            "entry_id": entry_id,
+            "attempt_id": None,
+            "transfer_event_id": recorded.event_id,
+            "organization_id": UUID(ORG_ID),
+            "amount_usd_cents": 15,
+            "identifier": f"ge:transfer:{recorded.event_id}",
+            "event_occurred_at": NOW,
+        }
+    ]
+    assert session.wakes == [(QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT)]
+
+
+async def test_transfer_stripe_clamps_future_ts_and_skips_unenrolled() -> None:
+    """Future occurred_at clamps to now; unenrolled or pre-boundary skips outbox."""
+    future = NOW + timedelta(minutes=10)
+    enrolled = _FakeSession(
+        prices=[_price_row()],
+        markup=_markup_row("1.25"),
+        charges_from=NOW,
+        stripe_usage_from=NOW,
+    )
+    with patch("ge_api.services.transfer_metering.datetime", wraps=datetime) as clock:
+        clock.now.return_value = NOW
+        await record_transfer_event(
+            cast(AsyncSession, enrolled),
+            _meta(event_key="future-1"),
+            ONE_GIB,
+            occurred_at=future,
+        )
+    assert enrolled.stripe_deliveries[0]["event_occurred_at"] == NOW
+
+    before_stripe = _FakeSession(
+        prices=[_price_row()],
+        markup=_markup_row("1.25"),
+        charges_from=NOW - timedelta(hours=1),
+        stripe_usage_from=NOW + timedelta(seconds=1),
+    )
+    recorded = await record_transfer_event(
+        cast(AsyncSession, before_stripe),
+        _meta(event_key="before-stripe"),
+        ONE_GIB,
+        occurred_at=NOW,
+    )
+    assert recorded.posted_cents == 15
+    assert len(before_stripe.ledger_entries) == 1
+    assert before_stripe.stripe_deliveries == []
+    assert before_stripe.wakes == []

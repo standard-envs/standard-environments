@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -81,6 +81,19 @@ class ImageResolver(Protocol):
     async def confirm(self, reference: str) -> None:
         """Raise ImageNotFound unless the digest reference's manifest exists now."""
         ...
+
+
+def registry_region_for(*references: str | None) -> str | None:
+    """Extract the GCP region from the first `<region>-docker.pkg.dev` host/ref."""
+    for reference in references:
+        if not reference:
+            continue
+        host = reference.strip().split("/", 1)[0]
+        if host.endswith(ARTIFACT_REGISTRY_SUFFIX):
+            region = host[: -len(ARTIFACT_REGISTRY_SUFFIX)]
+            if region:
+                return region
+    return None
 
 
 def split_reference(reference: str) -> tuple[str, str, str]:
@@ -213,6 +226,47 @@ class RegistryImageResolver:
             if isinstance(item, dict)
         ]
         return sum(size for size in sizes if isinstance(size, int)) or None
+
+    async def compressed_layer_bytes_for(self, references: Iterable[str]) -> int | None:
+        """Sum deduplicated linux/amd64 compressed config+layer bytes for AR refs."""
+        ar_refs = sorted(
+            {
+                ref
+                for ref in references
+                if ref and ref.split("/", 1)[0].endswith(ARTIFACT_REGISTRY_SUFFIX)
+            }
+        )
+        if not ar_refs:
+            return 0
+        seen: dict[str, int] = {}
+        unkeyed = 0
+        for reference in ar_refs:
+            resolved = (
+                reference
+                if "@sha256:" in reference
+                else await self.digest_for(reference)
+            )
+            host, path, digest = _split_digest_reference(resolved)
+            manifest = await self._platform_manifest(host, path, digest)
+            if manifest is None:
+                return None
+            if manifest is False:
+                continue
+            for item in [
+                manifest.get("config") or {},
+                *(manifest.get("layers") or []),
+            ]:
+                if not isinstance(item, dict):
+                    continue
+                size = item.get("size")
+                if not isinstance(size, int) or size < 0:
+                    continue
+                blob_digest = item.get("digest")
+                if isinstance(blob_digest, str) and blob_digest:
+                    seen.setdefault(blob_digest, size)
+                else:
+                    unkeyed += size
+        return sum(seen.values()) + unkeyed
 
     async def metadata_for(self, reference: str) -> ImageMetadata:
         """233a: the image's OCI labels and the `Entrypoint` naming its runner module,
@@ -348,5 +402,6 @@ __all__ = [
     "ImageMissingError",
     "ImageResolver",
     "RegistryImageResolver",
+    "registry_region_for",
     "split_reference",
 ]

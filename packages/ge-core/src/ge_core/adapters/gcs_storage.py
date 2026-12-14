@@ -347,12 +347,18 @@ class GcsStorage:
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
+        self._bytes_read = 0
         if native_client:
             self._validate_bucket()
 
     async def close(self) -> None:
         """Close the SDK client."""
         await asyncio.to_thread(self._client.close)
+
+    @property
+    def bytes_read(self) -> int:
+        """Exact object bytes downloaded through this storage adapter."""
+        return self._bytes_read
 
     @property
     def upload_concurrency(self) -> int:
@@ -444,6 +450,7 @@ class GcsStorage:
             )
         if digest_bytes(data) != digest:
             raise ValueError(f"object content does not match digest {digest}")
+        self._bytes_read += len(data)
         return data
 
     async def _read_prefix(self, digest: str, max_bytes: int) -> bytes:
@@ -466,6 +473,7 @@ class GcsStorage:
             raise FileNotFoundError(f"no object for {digest}") from exc
         if len(data) != expected_size:
             raise ValueError(f"object prefix size does not match for {digest}")
+        self._bytes_read += len(data)
         return data
 
     async def _download_file(
@@ -487,6 +495,7 @@ class GcsStorage:
                 raise ValueError(
                     f"downloaded blob does not match content address {digest}"
                 )
+            self._bytes_read += actual_size
             return actual_size
         except BaseException:
             await asyncio.to_thread(target.unlink, missing_ok=True)
@@ -924,12 +933,14 @@ class GcsStorage:
         retried on transient provider errors (blocking)."""
         for attempt in range(_MAX_ATTEMPTS):
             try:
-                return cast(
+                data = cast(
                     "bytes",
                     blob.download_as_bytes(
                         start=start, end=end, timeout=_TIMEOUT, retry=None
                     ),
                 )
+                self._bytes_read += len(data)
+                return data
             except RequestRangeNotSatisfiable:
                 return b""
             except (NotFound, FileNotFoundError) as exc:

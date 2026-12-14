@@ -383,3 +383,57 @@ def test_a_finished_multi_step_trial_counts_a_failed_copy_in_one_step(tmp_path: 
             (unit / "manifest.json").write_text(json.dumps([convention_row(), row]))
 
     assert failed_collection_count(tmp_path) == 1
+
+
+def test_phase_usage_transfer_bytes_default_to_none_for_legacy_json() -> None:
+    """Older usage.json payloads without transfer byte fields validate with Nones."""
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    usage = PhaseUsage.model_validate_json('{"samples": 3, "disk_peak_gib": 12}')
+    assert (
+        usage.cas_read_bytes,
+        usage.registry_pull_bytes,
+        usage.net_rx_bytes,
+        usage.net_tx_bytes,
+    ) == (None, None, None, None)
+
+
+def test_vm_net_bytes_excludes_loopback_and_docker_virtual_interfaces(
+    tmp_path: Path,
+) -> None:
+    """`/proc/net/dev` ignores lo and Docker vifs and sums non-negative deltas."""
+    from ge_core.gcp_batch.usage import net_dev_delta, read_net_dev, vm_net_bytes
+
+    start_text = (
+        "Inter-|   Receive |  Transmit\n"
+        " face |bytes packets errs drop fifo frame compressed multicast"
+        "|bytes packets errs drop fifo colls carrier compressed\n"
+        "    lo: 1000 10 0 0 0 0 0 0 1000 10 0 0 0 0 0 0\n"
+        "docker0: 2000 10 0 0 0 0 0 0 2000 10 0 0 0 0 0 0\n"
+        "br-abcd1234: 3000 10 0 0 0 0 0 0 3000 10 0 0 0 0 0 0\n"
+        "veth99aa: 4000 10 0 0 0 0 0 0 4000 10 0 0 0 0 0 0\n"
+        "  ens4: 10000 10 0 0 0 0 0 0 5000 10 0 0 0 0 0 0\n"
+        "  eth1: 500 1 0 0 0 0 0 0 300 1 0 0 0 0 0 0\n"
+    )
+    end_text = (
+        "Inter-|   Receive |  Transmit\n"
+        " face |bytes packets errs drop fifo frame compressed multicast"
+        "|bytes packets errs drop fifo colls carrier compressed\n"
+        "    lo: 99999 10 0 0 0 0 0 0 99999 10 0 0 0 0 0 0\n"
+        "docker0: 88888 10 0 0 0 0 0 0 88888 10 0 0 0 0 0 0\n"
+        "br-abcd1234: 77777 10 0 0 0 0 0 0 77777 10 0 0 0 0 0 0\n"
+        "veth99aa: 66666 10 0 0 0 0 0 0 66666 10 0 0 0 0 0 0\n"
+        "  ens4: 25000 20 0 0 0 0 0 0 12000 20 0 0 0 0 0 0\n"
+        "  eth1: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n"
+    )
+    start = vm_net_bytes(start_text)
+    end = vm_net_bytes(end_text)
+    assert set(start) == {"ens4", "eth1"}
+    assert start["ens4"] == (10000, 5000)
+    # eth1 counter reset clamps to 0; ens4 contributes +15000 rx, +7000 tx.
+    assert net_dev_delta(start, end) == (15000, 7000)
+
+    dev = tmp_path / "net_dev"
+    dev.write_text(start_text)
+    assert read_net_dev(dev) == start
+    assert read_net_dev(tmp_path / "missing") is None

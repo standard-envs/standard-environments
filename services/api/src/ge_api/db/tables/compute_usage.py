@@ -215,6 +215,22 @@ class ComputeUsageMeasurement(Base):
         sa.CheckConstraint(
             "verifier_timeouts >= 0", name="verifier_timeouts_non_negative"
         ),
+        sa.CheckConstraint(
+            "cas_read_bytes IS NULL OR cas_read_bytes >= 0",
+            name="cas_read_bytes_non_negative",
+        ),
+        sa.CheckConstraint(
+            "registry_pull_bytes IS NULL OR registry_pull_bytes >= 0",
+            name="registry_pull_bytes_non_negative",
+        ),
+        sa.CheckConstraint(
+            "net_rx_bytes IS NULL OR net_rx_bytes >= 0",
+            name="net_rx_bytes_non_negative",
+        ),
+        sa.CheckConstraint(
+            "net_tx_bytes IS NULL OR net_tx_bytes >= 0",
+            name="net_tx_bytes_non_negative",
+        ),
         sa.Index("ix_compute_usage_measurements_task", "task_digest", "agent", "model"),
     )
 
@@ -250,6 +266,11 @@ class ComputeUsageMeasurement(Base):
     #: The container limits trials ran under; NULL is the task's declaration.
     limit_cpus: Mapped[int | None] = mapped_column(sa.Integer)
     limit_memory_mib: Mapped[int | None] = mapped_column(sa.Integer)
+    #: Exact CAS and AR pull bytes and host NIC deltas; NULL from older VMs.
+    cas_read_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    registry_pull_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    net_rx_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    net_tx_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
     samples: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     interval_seconds: Mapped[Decimal] = mapped_column(sa.Numeric, nullable=False)
     recorded_at: Mapped[datetime] = created_at()

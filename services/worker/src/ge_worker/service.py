@@ -455,6 +455,7 @@ from ge_worker.metering import (
     record_missing_starts,
     task_qa_attempt_key,
     trace_conversion_attempt_key,
+    vm_transfer_context_from_settings,
 )
 from ge_worker.phases import (
     PREPARE_WAIT_REASONS,
@@ -2323,7 +2324,14 @@ class JobService:
             raise UnservedEnvironment(job.environment)
         if isinstance(runner, RunnerLaunchMetering):
             # Bound in place before any job-local copy: probe caches key on the object.
-            runner.use_launch_meter(JobUsageMeter(self._sessionmaker))
+            runner.use_launch_meter(
+                JobUsageMeter(
+                    self._sessionmaker,
+                    vm_transfer=vm_transfer_context_from_settings(
+                        self._services.settings.gcpbatch
+                    ),
+                )
+            )
         if isinstance(runner, RunnerImageProfiles):
             runner = runner.for_preparation(
                 getattr(job, "external_ref", None),
@@ -4638,6 +4646,9 @@ class JobService:
             status,
             lambda: self._phase_report(job),
             datetime.now(UTC),
+            vm_transfer=vm_transfer_context_from_settings(
+                self._services.settings.gcpbatch
+            ),
         )
         if job.kind == TRIAL_ANALYZE_KIND and status is RunStatus.CANCELLED:
             await record_trial_analysis(
@@ -8958,7 +8969,12 @@ class JobService:
             return 0
         async with self._sessionmaker() as session:
             closed = await close_terminal_attempts(
-                session, self._phase_report, datetime.now(UTC)
+                session,
+                self._phase_report,
+                datetime.now(UTC),
+                vm_transfer=vm_transfer_context_from_settings(
+                    self._services.settings.gcpbatch
+                ),
             )
             if closed:
                 await session.commit()

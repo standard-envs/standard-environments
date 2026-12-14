@@ -22,10 +22,12 @@ from ge_api.db.tables import (
     ComputePrice,
     LedgerEntry,
     Organization,
+    StripeUsageDelivery,
     TransferLedgerWatermark,
     TransferUsageEvent,
 )
 from ge_api.services.compute_usage import current_markup
+from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
     GLOBAL_REGION,
@@ -163,11 +165,16 @@ async def _accumulate_and_post_ledger(
     occurred_at: datetime,
 ) -> int:
     """Add *charge_micros* to an enrolled org's watermark and post whole-cent debits."""
-    charges_from = await session.scalar(
-        sa.select(Organization.charges_from).where(
-            Organization.organization_id == org_uuid
+    enrollment = (
+        await session.execute(
+            sa.select(Organization.charges_from, Organization.stripe_usage_from).where(
+                Organization.organization_id == org_uuid
+            )
         )
-    )
+    ).one_or_none()
+    if enrollment is None:
+        return 0
+    charges_from, stripe_usage_from = enrollment
     if charges_from is None or occurred_at < charges_from:
         return 0
     wm = pg_insert(TransferLedgerWatermark).values(
@@ -197,8 +204,9 @@ async def _accumulate_and_post_ledger(
         .where(TransferLedgerWatermark.organization_id == org_uuid)
         .values(unposted_micros=remainder, updated_at=sa.func.now())
     )
-    await session.execute(
-        sa.insert(LedgerEntry).values(
+    entry_id = await session.scalar(
+        sa.insert(LedgerEntry)
+        .values(
             kind=LedgerEntryKind.TRANSFER_CHARGE,
             amount_usd_cents=cents,
             debit_account=account_for(
@@ -209,7 +217,29 @@ async def _accumulate_and_post_ledger(
             ref_type="transfer_usage_event",
             ref_id=event_id,
         )
+        .returning(LedgerEntry.entry_id)
     )
+    if (
+        entry_id is not None
+        and stripe_usage_from is not None
+        and occurred_at >= stripe_usage_from
+    ):
+        await session.execute(
+            pg_insert(StripeUsageDelivery)
+            .values(
+                entry_id=entry_id,
+                attempt_id=None,
+                transfer_event_id=event_id,
+                organization_id=org_uuid,
+                amount_usd_cents=cents,
+                identifier=f"ge:transfer:{event_id}",
+                event_occurred_at=min(occurred_at, datetime.now(UTC)),
+            )
+            .on_conflict_do_nothing(index_elements=[StripeUsageDelivery.entry_id])
+        )
+        await session.execute(
+            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT))
+        )
     return cents
 
 

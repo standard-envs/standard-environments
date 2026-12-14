@@ -1351,3 +1351,83 @@ async def test_a_graders_lowered_limits_reach_harbor_and_its_usage(
     )
     assert (usage.limit_cpus, usage.limit_memory_mib) == (2, 6144)
     assert usage.verifier_timeouts == 1
+
+
+async def test_run_phase_records_cas_registry_and_net_transfer_bytes_in_usage(
+    tmp_path: Path,
+) -> None:
+    """`run_phase` writes CAS read, registry pull, and host NIC deltas to usage.json."""
+    from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    net_dev = tmp_path / "net_dev"
+    net_dev.write_text(
+        "Inter-| Receive | Transmit\n"
+        " face |bytes packets errs drop fifo frame compressed multicast"
+        "|bytes packets errs drop fifo colls carrier compressed\n"
+        "    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n"
+        "  ens4: 1000 1 0 0 0 0 0 0 2000 1 0 0 0 0 0 0\n"
+    )
+    measured_refs: list[list[str]] = []
+
+    async def measure_pull(refs) -> int:
+        """Record inspected refs before staging and return compressed pull size."""
+        measured_refs.append(list(refs))
+        return 42_000
+
+    async def bump_net() -> None:
+        """Advance `/proc/net/dev` counters mid-phase before usage.json writes."""
+        net_dev.write_text(
+            "Inter-| Receive | Transmit\n"
+            " face |bytes packets errs drop fifo frame compressed multicast"
+            "|bytes packets errs drop fifo colls carrier compressed\n"
+            "    lo: 9999 1 0 0 0 0 0 0 9999 1 0 0 0 0 0 0\n"
+            "  ens4: 5500 5 0 0 0 0 0 0 9200 5 0 0 0 0 0 0\n"
+        )
+
+    before_cas = task_cas.bytes_read
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        before_submit=bump_net,
+        usage=_Sampled(),
+        net_dev=net_dev,
+        measure_registry_pull=measure_pull,
+    )
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert usage.cas_read_bytes == task_cas.bytes_read - before_cas
+    assert usage.cas_read_bytes is not None and usage.cas_read_bytes > 0
+    assert usage.registry_pull_bytes == 42_000
+    assert (usage.net_rx_bytes, usage.net_tx_bytes) == (4500, 7200)
+    assert measured_refs == [list(manifest.images.values())]
+
+
+def test_uncached_registry_refs_skips_baked_local_images_and_non_ar_hosts(
+    tmp_path: Path,
+) -> None:
+    """Locally cached AR images and non-AR registries are excluded from pulls."""
+    from ge_core.gcp_batch.runner import _uncached_registry_refs
+
+    cached = "us-east1-docker.pkg.dev/p/ge/baked@sha256:" + "a" * 64
+    missing = "us-east1-docker.pkg.dev/p/ge/fresh@sha256:" + "b" * 64
+    external = "ghcr.io/org/image@sha256:" + "c" * 64
+    fake_docker = tmp_path / "docker"
+    fake_docker.write_text(
+        f'#!/bin/sh\nif [ "$5" = "{cached}" ]; then echo sha256:local; exit 0; fi\n'
+        "exit 1\n"
+    )
+    fake_docker.chmod(0o755)
+    assert _uncached_registry_refs(
+        [cached, missing, missing, external], docker=str(fake_docker)
+    ) == [missing]

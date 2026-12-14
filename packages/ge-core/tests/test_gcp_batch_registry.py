@@ -492,3 +492,57 @@ def test_the_metadata_type_is_public():
 
     returned = get_type_hints(registry.ImageResolver.metadata_for)["return"]
     assert returned.__name__ in registry.__all__
+
+
+async def test_compressed_layer_bytes_deduplicates_shared_layers_across_images():
+    """Shared base layer digests are counted once across pulled AR images."""
+    d1 = "sha256:" + "1" * 64
+    d2 = "sha256:" + "2" * 64
+    shared = "sha256:" + "a" * 64
+    unique = "sha256:" + "b" * 64
+    cfg1 = "sha256:" + "c" * 64
+    cfg2 = "sha256:" + "d" * 64
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve two manifests sharing one base layer."""
+        if request.url.path.endswith(f"/manifests/{d1}"):
+            return httpx.Response(
+                200,
+                json={
+                    "config": {"digest": cfg1, "size": 100},
+                    "layers": [{"digest": shared, "size": 1000}],
+                },
+            )
+        if request.url.path.endswith(f"/manifests/{d2}"):
+            return httpx.Response(
+                200,
+                json={
+                    "config": {"digest": cfg2, "size": 200},
+                    "layers": [
+                        {"digest": shared, "size": 1000},
+                        {"digest": unique, "size": 500},
+                    ],
+                },
+            )
+        return httpx.Response(404)
+
+    resolver = _resolver(handler)
+    refs = [
+        f"us-east1-docker.pkg.dev/p/ge/a@{d1}",
+        f"us-east1-docker.pkg.dev/p/ge/b@{d2}",
+        "ghcr.io/org/ignored@sha256:" + "f" * 64,
+    ]
+    assert await resolver.compressed_layer_bytes_for(refs) == 1800
+    assert await resolver.compressed_layer_bytes_for([]) == 0
+
+
+def test_registry_region_for_extracts_artifact_registry_region():
+    """Parse `<region>-docker.pkg.dev` from host or full image references."""
+    from ge_core.gcp_batch.registry import registry_region_for
+
+    assert registry_region_for("us-east1-docker.pkg.dev") == "us-east1"
+    assert (
+        registry_region_for(None, "us-west1-docker.pkg.dev/p/ge/runner@sha256:abc")
+        == "us-west1"
+    )
+    assert registry_region_for("ghcr.io/org/app:1", None) is None
