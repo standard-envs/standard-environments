@@ -9,7 +9,7 @@ tags:
   - agent-harness
   - muse-code
   - meta
-timestamp: "2026-12-12T16:44:03Z"
+timestamp: "2026-12-14T02:15:51Z"
 status: stable
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
@@ -38,7 +38,8 @@ supersedes: []
 # Muse Code Harness: Credentials, Model List and Launch Options
 
 The [CLI API proxy provider list](../adrs/adr-0040-cli-api-proxy.md) excludes
-Meta. The native Muse choices are unchanged.
+Meta. The registry's `cli_kinds` returns the two native Muse credentials.
+Muse has no compatible proxy channel for another provider's credential.
 
 muse-code runs on a Meta API key or, since 2026-11-21, a `muse login` sign-in, through
 the `muse` provider row (`meta/` model prefix, credential provider `meta`, kinds

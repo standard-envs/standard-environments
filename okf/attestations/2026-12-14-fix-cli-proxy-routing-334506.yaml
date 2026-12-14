@@ -58,3 +58,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for API proxy, api_proxy and gateway key references in these dependent notes. Checked the edited Task QA and security paragraphs and the CLI path in web/src/proxy.ts. Did not reread unrelated authoring, comparison, historical reviews or docs page behavior."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T02:15:42.518338Z"
+  kind: reread
+  status: pass
+  method: "Read the Muse Code harness note and checked MODEL_PROVIDERS[\"muse\"], _credential_kinds, supports_proxy and plugin_gateway_channel. The Meta row still offers exactly oauth_subscription and api_key, has no proxy channel and keeps its own MuseModelsCatalog."
