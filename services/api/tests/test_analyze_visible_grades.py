@@ -221,9 +221,11 @@ async def test_the_grade_read_keeps_both_visibility_predicates_and_order(
     def marker(name: str):
         """A predicate stand-in that records the viewer it was built for."""
 
-        def build(principal: Principal) -> sa.ColumnElement[bool]:
+        def build(
+            principal: Principal, *, candidate_job_ids: Any = None
+        ) -> sa.ColumnElement[bool]:
             """A marker clause for *principal*."""
-            seen.append((name, principal))
+            seen.append((name, principal, candidate_job_ids))
             return sa.literal_column(name, sa.Boolean)
 
         return build
@@ -239,18 +241,25 @@ async def test_the_grade_read_keeps_both_visibility_predicates_and_order(
     [params] = session.params
     flat = " ".join(sql.split())
     assert len(seen) == 2
-    assert dict(seen) == {"trial_marker": CONTRIBUTOR, "job_marker": CONTRIBUTOR}
+    assert {n: p for n, p, _ in seen} == {
+        "trial_marker": CONTRIBUTOR,
+        "job_marker": CONTRIBUTOR,
+    }
+    assert all(c is not None for _, _, c in seen)
     assert "ANY (array(" not in flat
     roots_match = re.search(
-        r"FROM trial_grades JOIN \(SELECT DISTINCT "
+        r"WITH grade_roots AS \(SELECT DISTINCT "
         r"trial_outcomes\.root_trial_id(?: AS root_trial_id)? "
         r"FROM trial_outcomes WHERE trial_outcomes\.trial_id = ANY "
-        r"\(%\((\w+)\)s::UUID\[\]\)\) AS grade_roots ON "
-        r"grade_roots\.root_trial_id = trial_grades\.run_trial_id",
+        r"\(%\((\w+)\)s::UUID\[\]\)\)",
         flat,
     )
     assert roots_match is not None
     assert params[roots_match.group(1)] == trial_ids
+    assert (
+        "FROM trial_grades JOIN grade_roots ON "
+        "grade_roots.root_trial_id = trial_grades.run_trial_id" in flat
+    )
     trial_match = re.search(
         r"JOIN LATERAL \(SELECT trials\.task_id(?: AS task_id)?, "
         r"trials\.task_digest(?: AS task_digest)? FROM trials WHERE "
@@ -306,10 +315,16 @@ async def test_visible_grades_compiles_real_visibility_predicates_for_every_role
     [sql] = session.sql
     flat = " ".join(sql.split())
     assert "ANY (array(" not in flat
-    assert (
-        "AS grade_roots ON grade_roots.root_trial_id = trial_grades.run_trial_id"
-        in flat
-    )
+    if principal.is_admin:
+        assert (
+            ") AS grade_roots ON grade_roots.root_trial_id = trial_grades.run_trial_id"
+            in flat
+        )
+    else:
+        assert (
+            "JOIN grade_roots ON grade_roots.root_trial_id = trial_grades.run_trial_id"
+            in flat
+        )
     assert "JOIN LATERAL (" in flat
     assert ") AS visible_trial ON true" in flat
     assert ") AS visible_job ON true" in flat
@@ -317,3 +332,67 @@ async def test_visible_grades_compiles_real_visibility_predicates_for_every_role
         "LEFT OUTER JOIN tasks AS tasks_1 ON tasks_1.task_id = visible_trial.task_id"
         in flat
     )
+
+
+@pytest.mark.asyncio
+async def test_visible_grades_scopes_candidates_with_both_job_ids_using_in() -> None:
+    """visible_grades shares one grade_roots CTE, anchors shared_job to both
+    grading_job_id and Trial.job_id via aliases, and keeps IN + STA-949 laterals."""
+    session = _Session([])
+    trial_ids = [uuid4(), uuid4()]
+    assert await visible_grades(session, CONTRIBUTOR, trial_ids) == []
+
+    [sql] = session.sql
+    [params] = session.params
+    flat = " ".join(sql.split())
+    assert re.search(
+        r"grade_roots AS \(SELECT DISTINCT trial_outcomes\.root_trial_id "
+        r"AS root_trial_id FROM trial_outcomes WHERE trial_outcomes\.trial_id = ANY "
+        r"\(%\((\w+)\)s::UUID\[\]\)\)",
+        flat,
+    )
+    assert list(params.values()).count(trial_ids) == 1
+    assert "FROM trial_grades AS candidate_grade JOIN grade_roots ON" in flat
+    assert (
+        "JOIN trials AS candidate_grade_trial ON "
+        "candidate_grade_trial.trial_id = candidate_grade.grade_trial_id" in flat
+    )
+    assert "candidate_grade_trial.job_id IS NOT NULL" in flat
+    assert "candidate_grade.grading_job_id AS job_id" in flat
+    assert "JOIN LATERAL (" in flat
+    assert ") AS visible_trial ON true" in flat
+    assert ") AS visible_job ON true" in flat
+    # Keeps existing IN boundary (never switches to EXISTS on visible_grades).
+    assert not re.search(
+        r"EXISTS \(SELECT 1 FROM (anon_\d+) WHERE "
+        r"\1\.job_id = (?:trials|job_submissions)\.job_id\)",
+        flat,
+    )
+    assert re.search(r"trials\.job_id IN \(SELECT (anon_\d+)\.job_id FROM \1\)", flat)
+    assert re.search(
+        r"job_submissions\.job_id IN \(SELECT (anon_\d+)\.job_id FROM \1\)", flat
+    )
+
+
+@pytest.mark.asyncio
+async def test_visible_grades_admin_preserves_subquery_and_skips_candidates() -> None:
+    """Admins keep the original grade_roots subquery and build no unused candidates."""
+    session = _Session([])
+    trial_ids = [uuid4(), uuid4()]
+    assert await visible_grades(session, ADMIN, trial_ids) == []
+
+    [sql] = session.sql
+    [params] = session.params
+    flat = " ".join(sql.split())
+    assert not flat.startswith("WITH ")
+    assert "grade_roots AS (" not in flat
+    assert (
+        ") AS grade_roots ON grade_roots.root_trial_id = trial_grades.run_trial_id"
+        in flat
+    )
+    assert "candidate_grade" not in flat
+    assert "candidate_grade_trial" not in flat
+    assert list(params.values()).count(trial_ids) == 1
+    assert "JOIN LATERAL (" in flat
+    assert ") AS visible_trial ON true" in flat
+    assert ") AS visible_job ON true" in flat
