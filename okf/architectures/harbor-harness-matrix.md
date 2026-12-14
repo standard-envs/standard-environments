@@ -11,7 +11,7 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-12-12T16:44:03Z"
+timestamp: "2026-12-14T02:19:48Z"
 status: stable
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"

@@ -10,7 +10,7 @@ tags:
   - byok
   - credentials
   - token-isolation
-timestamp: "2026-12-12T16:44:03Z"
+timestamp: "2026-12-14T02:19:48Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/_vault_auth.py"
@@ -137,7 +137,9 @@ the live proxies first. The secret registry protects active network key referenc
 A listing retains the first 512 matching IDs within 500 characters including
 the protocol prefix. The CLI reads its role's address and client key through
 `proxy_material`. Private addresses use the [Tailscale path](platform-gateway.md).
-The provider's OAuth tokens stay with the proxy.
+The provider's OAuth tokens stay with the proxy. The private role payload
+carries the endpoint in `CredentialMaterial.proxy_url` so the runner can
+assign network access to the agent and verifier separately.
 
 ## Selection and delivery
 
