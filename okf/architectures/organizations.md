@@ -462,6 +462,7 @@ owner must add some; it names no amount, because a plain member may not read the
 | Plugin runs: Analyze, refinements, triggers, Slack | `launch_plugin_run`, after its replay | `balance_exhausted`, 402 on the routes |
 | Task QA and Benchmark Builder | creating a session, opening one, or a message to an idle or failed one | 402 |
 | Trace upload | finalizing a trace group, on the folder owner | 402 |
+| Paid downloads | once per authorized attachment GET, on the caller's launch organization | 402 |
 
 Not gated, as work already accepted: an oracle rung chained behind its nop, the quality
 check, Spot and placement replacements, an automatic retry the platform pays for
@@ -473,6 +474,9 @@ is new work. `JobService.submit` in the worker has no production caller and is n
 
 A Task QA session stores the organization the gate returned each time its runtime starts;
 a trace group stores it once, at finalize. The worker passes it to `cloud_run_recorder`.
+On paid downloads, the response meter uses the organization the gate checked. An
+authorized HEAD, text preview or direct GitHub redirect skips the download credit check.
+An owner can add prepaid credit from Settings → Charges before the caller retries.
 Since no organization is enrolled, nothing is refused yet.
 
 ## Members and invitations (step 3, STA-65)

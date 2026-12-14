@@ -136,7 +136,7 @@ class _ArchivePathIndex:
 
 def _archive_error(response: httpx.Response, task_id: str) -> str:
     """Format an actionable error message for a failed archive download."""
-    detail = _push._detail(response)
+    detail = _push.archive_error_detail(response)
     if response.status_code == 404:
         return f"task {task_id} not found or not visible ({detail})"
     if response.status_code == 409:

@@ -6,6 +6,7 @@ import io
 import json
 import random
 import tarfile
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -19,10 +20,13 @@ from starlette.types import Message
 
 from ge_api.deps import get_current_user, get_object_storage, get_session
 from ge_api.main import create_app
+from ge_api.routers import tasks
 from ge_api.routers.tasks import download_task_archive
+from ge_api.schemas import CredentialProvenanceRead
+from ge_api.services import launch_gate, local_transfer, transfer_metering
 from ge_api.services.task_archive import _blob_chunks
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import BillingPlan, Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import CorruptObject, VerifyingReader
 
@@ -34,10 +38,13 @@ _MEMBER_BYTES = {
 
 
 @pytest.fixture
-def archives():
+def archives(monkeypatch):
     """Wire the real app to an owner and a query/storage double."""
     app = create_app()
     session = AsyncMock()
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.one_or_none.return_value = None
+    monkeypatch.setattr(transfer_metering, "_record_best_effort", AsyncMock())
     storage = MagicMock(spec=ObjectStorage)
     app.dependency_overrides[get_current_user] = lambda: Principal(
         user_id="owner", role=Role.CONTRIBUTOR
@@ -152,6 +159,136 @@ async def test_legacy_task_archive_passes_through_stored_bytes(archives):
     storage.stat.assert_awaited_once_with(digest)
     storage.open_reader.assert_called_once_with(digest, expected_size=len(data))
     assert readers[digest].closed
+
+
+async def test_spent_prepaid_org_cannot_pull_task_archive(archives, monkeypatch):
+    """Refuse an authorized task pull before touching storage when credit is spent."""
+    app, session, storage = archives
+    data = _legacy_tar()
+    digest = digest_bytes(data)
+    _mock_objects(session, storage, digest, {digest: data})
+    session.execute.return_value.one_or_none.return_value = SimpleNamespace(
+        organization_id=UUID("f834127f-bfff-4def-a8ca-6da66931c3b9"),
+        charges_from=datetime(2026, 1, 1, tzinfo=UTC),
+        plan=BillingPlan.PREPAID,
+        balance_cents=10,
+    )
+    monkeypatch.setattr(
+        launch_gate,
+        "in_flight_charges",
+        AsyncMock(return_value=SimpleNamespace(total_in_flight_cents=10)),
+    )
+    monkeypatch.setattr(
+        local_transfer,
+        "require_prepaid_launch_balance",
+        launch_gate.require_prepaid_launch_balance,
+    )
+
+    response = await _get(app)
+
+    assert response.status_code == 402
+    assert "add credit" in response.json()["detail"]
+    storage.get_prefix.assert_not_awaited()
+
+
+async def test_task_archive_meters_wire_bytes_against_the_checked_org(
+    archives, monkeypatch
+):
+    """Count the actual gzip body using the organization returned by the gate."""
+    app, session, storage = archives
+    data = _legacy_tar()
+    digest = digest_bytes(data)
+    _mock_objects(session, storage, digest, {digest: data})
+    organization_id = UUID("f834127f-bfff-4def-a8ca-6da66931c3b9")
+    session.execute.return_value.one_or_none.return_value = SimpleNamespace(
+        organization_id=organization_id,
+        charges_from=None,
+        plan=None,
+        balance_cents=None,
+    )
+    monkeypatch.setattr(
+        local_transfer,
+        "require_prepaid_launch_balance",
+        launch_gate.require_prepaid_launch_balance,
+    )
+
+    response = await _get(app)
+
+    assert response.content == data
+    transfer, sent, _ = transfer_metering._record_best_effort.await_args.args
+    assert (transfer.organization_id, transfer.user_id) == (
+        str(organization_id),
+        "owner",
+    )
+    assert (transfer.feature, transfer.subject_id, sent) == (
+        "task_pull",
+        str(_TASK_ID),
+        len(data),
+    )
+    assert session.execute.await_count == 1
+
+
+async def test_task_detail_returns_null_for_the_legacy_bundle_url(
+    archives, monkeypatch
+):
+    """An authorized detail read exposes metadata without signing a storage URL."""
+    app, session, storage = archives
+    session.scalar.return_value = SimpleNamespace(
+        task_id=_TASK_ID,
+        org="acme",
+        name="demo",
+        version=1,
+        digest=digest_bytes(b"task"),
+        archive_digest=digest_bytes(b"archive"),
+        state="accepted",
+        provenance="benchmark_reference",
+        visibility="benchmark",
+        contributor_id="owner",
+        forked_from_digest=None,
+        title="Demo",
+        summary=None,
+        domain=None,
+        category=None,
+        difficulty=None,
+        tags=[],
+        profile_version=None,
+        task_format_version="1.1",
+        has_structured_prompt=False,
+        has_golden_trajectory=False,
+        app_slugs=[],
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+        superseded_by_task_id=None,
+    )
+    session.get.return_value = None
+    storage.url_for.return_value = "https://storage.example.test/fixture"
+    for related in (
+        "attach_task_taxonomy",
+        "attach_run_readiness",
+        "attach_source_benchmark",
+        "attach_fork_origin",
+        "authored_task_run_status",
+        "read_task_validity_gate",
+    ):
+        monkeypatch.setattr(tasks, related, AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        tasks,
+        "read_task_capabilities",
+        AsyncMock(return_value=SimpleNamespace(can_run=True, can_save_private=True)),
+    )
+    monkeypatch.setattr(
+        tasks,
+        "read_credential_provenance",
+        AsyncMock(return_value=CredentialProvenanceRead()),
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://local"
+    ) as client:
+        response = await client.get(f"/tasks/{_TASK_ID}")
+
+    assert response.status_code == 200
+    assert response.json()["bundle_url"] is None
+    storage.url_for.assert_not_awaited()
 
 
 async def test_absent_and_invisible_tasks_have_the_same_404_without_storage(archives):

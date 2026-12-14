@@ -117,6 +117,8 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   a fresh interpreter that marks those packages and `ge_core` unimportable, as they are where `se`
   is installed alone. It imports every `ge_cli` module but `_registry` and `_gateway_smoke`, and
   checks that help still runs, that none of them loads, and that neither group is listed.
+- **Download errors (STA-958).** The standalone task, harness and MCP archive clients share
+  HTTP 402 handling inside `ge_cli`. They direct the caller to an organization owner to add credit.
 - **`ge-cli-core`, first slice (STA-786).** A workspace package, `packages/ge-cli-core`, for
   Python 3.12 and up, with no dependency beyond the standard library.
   - It holds `credential_channel`, `task_layout`, `trace_layout`, `harbor/scoring` and

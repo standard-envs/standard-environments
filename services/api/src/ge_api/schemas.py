@@ -455,9 +455,7 @@ class TaskDetail(TaskRead):
     credential_provenance: CredentialProvenanceRead = Field(
         default_factory=CredentialProvenanceRead
     )
-    #: Presigned (or file://) URL for the bundle archive. Always generated
-    #: through the storage port, never assembled from a bucket name, so the
-    #: bucket can stop being public without touching this response.
+    #: Legacy field. Use the authenticated task archive endpoint.
     bundle_url: str | None = None
 
 

@@ -51334,6 +51334,9 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -51437,6 +51440,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization cannot pull raw files"
           },
           "422": {
             "content": {
@@ -51548,6 +51554,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
           },
           "422": {
             "content": {
@@ -51696,6 +51705,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization cannot pull raw files"
           },
           "422": {
             "content": {
@@ -52872,6 +52884,9 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -52989,6 +53004,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization cannot pull raw files"
           },
           "422": {
             "content": {
@@ -60973,6 +60991,9 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -62606,7 +62627,7 @@
     },
     "/tasks/{task_id}": {
       "get": {
-        "description": "One task version, with its gate result and a bundle download URL.",
+        "description": "One task version with its gate result and provenance.",
         "operationId": "getTask",
         "parameters": [
           {
@@ -62675,6 +62696,9 @@
               }
             },
             "description": "A storage or integrity failure after headers interrupts the body. Complete the download and verify the gzip trailer before using it."
+          },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
           },
           "404": {
             "description": "No visible task at this ID"
@@ -64618,6 +64642,9 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -64979,6 +65006,9 @@
           "200": {
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -65310,6 +65340,9 @@
           "200": {
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -65490,6 +65523,9 @@
         "responses": {
           "200": {
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
           },
           "422": {
             "content": {
@@ -65747,6 +65783,9 @@
         "responses": {
           "200": {
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
           },
           "422": {
             "content": {

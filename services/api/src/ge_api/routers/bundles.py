@@ -36,6 +36,7 @@ from ge_api.services.bundles import (
     index_prepared_bundle,
     prepare_stored_bundle,
 )
+from ge_api.services.local_transfer import LocalTransfer, UploadBytes, record_upload
 from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.task_reads import task_read
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
@@ -119,10 +120,11 @@ async def ingest(
     """Store a bundle file by file and index it under Harbor's per-file digest; a file
     that looks like a credential refuses it unless an `allow` glob names its path."""
     key_prefix = services.settings.identity.api_key_prefix
+    body = UploadBytes()
     with ingest_refusals():
         streamed = await store_streamed_bundle(
             storage,
-            _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES),
+            body.count(_bundle_part(request, max_bytes=MAX_BUNDLE_BYTES)),
             member_scan=member_scan(key_prefix, allow or ()),
         )
         await check_upload_secrets(storage, streamed, allow=allow or ())
@@ -132,6 +134,13 @@ async def ingest(
         result = await index_prepared_bundle(session, principal, prepared)
         if result.created:
             await follow_pushed_version(session, principal, result.task)
+    await record_upload(
+        session,
+        principal.user_id,
+        LocalTransfer.TASK_PUSH,
+        result.task.task_id,
+        body.received,
+    )
     if not result.created:
         response.status_code = status.HTTP_200_OK
     return await ingest_response(session, result, principal)

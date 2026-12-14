@@ -11,7 +11,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, Storage
 from ge_api.routers.source_admission import source_slot
-from ge_api.routers.source_responses import ARCHIVE_BODY, FILE_BODY, file_response
+from ge_api.routers.source_responses import (
+    ARCHIVE_BODY,
+    FILE_BODY,
+    archive_response,
+    file_response,
+    meter_source_file,
+)
 from ge_api.services.harness_sources import SourceTree
 from ge_api.services.harness_versions import (
     StoredArchive,
@@ -19,6 +25,7 @@ from ge_api.services.harness_versions import (
     version_files,
 )
 from ge_api.services.harness_workers import source_stream
+from ge_api.services.local_transfer import LocalTransfer, paid_download
 from ge_api.services.mcp_catalog import (
     README,
     CatalogEntry,
@@ -107,7 +114,7 @@ async def mcp_tree(
     responses=FILE_BODY,
 )
 async def mcp_file(
-    _principal: CurrentUser,
+    principal: CurrentUser,
     session: DbSession,
     storage: Storage,
     slug: str,
@@ -123,7 +130,12 @@ async def mcp_file(
         archive = await session.get(McpCatalogVersion, (slug, revision))
     if archive is None:
         raise HTTPException(404, "MCP server revision not found")
-    return file_response(await version_files(storage, archive), path, raw)
+    response = file_response(await version_files(storage, archive), path, raw)
+    if raw:
+        return await meter_source_file(
+            response, session, principal.user_id, LocalTransfer.MCP_PULL, slug
+        )
+    return response
 
 
 @router.get(
@@ -133,14 +145,24 @@ async def mcp_file(
     responses=ARCHIVE_BODY,
 )
 async def mcp_archive(
-    _principal: CurrentUser, session: DbSession, storage: Storage, slug: str
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    slug: str,
+    request: Request,
 ) -> Response:
     """Download the current source archive."""
     row = await _server(session, slug)
-    return Response(
-        await archive_bytes(storage, row),
-        media_type="application/gzip",
-        headers={"Content-Disposition": f'attachment; filename="{row.slug}.tar.gz"'},
+    transfer = (
+        None
+        if request.method == "HEAD"
+        else await paid_download(
+            session, principal.user_id, LocalTransfer.MCP_PULL, slug
+        )
+    )
+    await session.close()
+    return archive_response(
+        await archive_bytes(storage, row), f"{row.slug}.tar.gz", transfer
     )
 
 
@@ -148,12 +170,14 @@ async def mcp_archive(
     "/{slug}/archive", dependencies=[Depends(source_slot)], response_class=Response
 )
 async def mcp_archive_head(
-    _principal: CurrentUser, session: DbSession, storage: Storage, slug: str
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    slug: str,
+    request: Request,
 ) -> Response:
     """The download's checks and headers without its body."""
-    response = await mcp_archive(_principal, session, storage, slug)
-    response.body = b""
-    return response
+    return await mcp_archive(principal, session, storage, slug, request)
 
 
 @router.post(

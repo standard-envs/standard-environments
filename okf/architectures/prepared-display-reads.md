@@ -244,8 +244,9 @@ the combined, explicit root or per-step trajectory it answers a bodyless 204 whe
 authorized, resolved, unpurged trial's current scrubbed read returns the reader's one
 unavailable value (`read_artifact` answers not in the catalog, not on disk and refused by its
 safety checks alike, so an unreadable trajectory is a 204 too). An unresolved or denied trial,
-a purged run, a thrown error (503 included), any other artifact and every download keep their
-status, with `private, no-store` on all of them. `fetchTracePreview` always sends the flag and
+a purged run, a thrown error (503 included), and any other artifact keep their status.
+Downloads use their own status and may return HTTP 402 under the prepaid download rule.
+All of these responses use `private, no-store`. `fetchTracePreview` always sends the flag and
 reads a 204 or an older server's 404 as `null`, so the recorded fallback of the workbench and
 the trial page, the Traces panel and live-completion recovery behave alike on every lane and harness.
 A first Zero task digest matching the REST cache confirms that content without another

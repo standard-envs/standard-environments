@@ -2357,6 +2357,9 @@ written again in between is refused (422) and its digest key is never written. S
 copies stay until the task is indexed and are then deleted, so a finalize that failed
 partway on a storage error runs again over the same files. A skipped file whose stored
 copy is missing is refused by name (422), also on a store that finds that only on read.
+STA-958 records only the needed files' verified bytes as zero-charge ingress when
+finalize commits. A repeat finalize records no new bytes, and a multipart upload to
+`POST /bundles` records the compressed bundle part.
 The read-back takes files in order: those of at most 1 MiB are fetched from storage eight
 at a time and then hashed and scanned one at a time (the scan has one time budget), a larger
 file streams by itself, and a group's publishes run together, so a task of many small files
@@ -3685,6 +3688,14 @@ credentials and captures and continue masking with remaining live vault keys plu
 shape patterns (text from an opaque removed key without a known prefix is no longer
 masked by exact value; only a genuine vault or database outage still fails closed
 with 503 or retries).
+
+On every lane, explicit trial output, trace, file and folder archive downloads and saved
+trial analysis report downloads meter sent bytes as `artifact_download`. The API applies
+the prepaid credit check after authorizing the trial or report and before sending the
+attachment, returning HTTP 402 when the caller's enrolled prepaid organization runs
+out of available credit. Read-only previews continue through their existing routes.
+[Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
+
 Since 2026-11-15 a trial's files are served under the same exact scrubber, on every lane
 (`resolve_trial_artifacts(secrets=...)`): file and trace listings, trace previews and
 downloads, outputs, grading details, the run folder's files and archive, and Task QA's

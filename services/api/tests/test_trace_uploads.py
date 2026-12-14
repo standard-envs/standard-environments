@@ -31,7 +31,7 @@ from ge_api.db.tables import (
 from ge_api.deps import require_roles
 from ge_api.routers import uploads as uploads_router
 from ge_api.schemas import UploadFileRef, UploadSessionCreate
-from ge_api.services import upload_sessions
+from ge_api.services import trace_upload_finalize, upload_sessions
 from ge_api.services.bundle_stream import staged_upload
 from ge_api.services.upload_sessions import (
     UploadForbidden,
@@ -59,6 +59,7 @@ DEV_USER = Principal(user_id="dev-user", role=Role.DEV)
 FOLDER_ID = UUID(int=10)
 GROUP_ID = UUID(int=20)
 SESSION_ID = UUID(int=30)
+EVENT_ID = UUID(int=50)
 NOW = datetime(2026, 12, 4, 15, 0, tzinfo=UTC)
 _MIGRATION_PATH = (
     Path(__file__).resolve().parents[1]
@@ -568,7 +569,10 @@ def test_principal_has_any_role_shared_by_require_roles() -> None:
     assert "ge_api.deps" not in source
 
 
-async def test_trace_upload_transfer_stages_end_to_end() -> None:
+@pytest.mark.parametrize("admitted_org", [UUID(int=41), None])
+async def test_trace_upload_transfer_stages_end_to_end(
+    admitted_org: UUID | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`Role.LAB` runs open -> targets -> needed_file -> staged_upload -> finalize."""
     lead = b'{"type":"user","message":{"role":"user","content":"hi"}}\n'
     lane = b'{"type":"assistant","message":{"role":"assistant","content":"ok"}}\n'
@@ -629,8 +633,13 @@ async def test_trace_upload_transfer_stages_end_to_end() -> None:
         folder_id=FOLDER_ID, owner_id=LAB_USER.user_id, name="Lab runs", created_at=NOW
     )
     fin_db = AsyncMock(spec=AsyncSession)
-    fin_db.scalar.side_effect = [session_row, folder, session_row]
+    fin_db.scalar.side_effect = [session_row, folder, session_row, EVENT_ID]
     fin_db.scalars.return_value = file_rows
+    monkeypatch.setattr(
+        trace_upload_finalize,
+        "require_prepaid_launch_balance",
+        AsyncMock(return_value=admitted_org),
+    )
     result = await finalize(
         fin_db, cast(ObjectStorage, storage), LAB_USER, SESSION_ID, key_prefix="ge-sk-"
     )
@@ -639,6 +648,24 @@ async def test_trace_upload_transfer_stages_end_to_end() -> None:
     assert result.group.source == TraceSource.CLAUDE_CODE
     assert result.group.lane_count == 2
     assert result.group.byte_count == len(lead) + len(lane)
+    transfer = (
+        fin_db.scalar.await_args.args[0].compile(dialect=postgresql.dialect()).params
+    )
+    assert (transfer["feature"], transfer["subject_kind"]) == (
+        "trace_push",
+        "upload_session",
+    )
+    assert transfer["subject_id"] == str(SESSION_ID)
+    assert result.group.organization_id == admitted_org
+    assert transfer["organization_id"] == (
+        str(admitted_org) if admitted_org is not None else None
+    )
+    assert not any(
+        "launch_organization" in _sql(call.args[0])
+        for call in fin_db.scalar.await_args_list
+    )
+    assert transfer["bytes"] == len(lead) + len(lane)
+    assert transfer["charge_micros"] == 0
     assert result.group.upload_manifest_digest is not None
     entries = decode_layer_manifest(
         storage.published[result.group.upload_manifest_digest]
@@ -685,7 +712,13 @@ async def test_owned_folder_id_open_and_finalize_succeeds() -> None:
     file_rows = [r for r in added_rows if isinstance(r, UploadSessionFile)]
     storage.staged[upload_sessions.staged_name(SESSION_ID, 0)] = lead
     fin_db = AsyncMock(spec=AsyncSession)
-    fin_db.scalar.side_effect = [session_row, FOLDER_ID, folder, session_row]
+    fin_db.scalar.side_effect = [
+        session_row,
+        FOLDER_ID,
+        folder,
+        session_row,
+        EVENT_ID,
+    ]
     fin_db.scalars.return_value = file_rows
     result = await finalize(
         fin_db, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
@@ -786,7 +819,7 @@ async def test_trace_layout_validation_runs_off_event_loop() -> None:
             folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Offloop", created_at=NOW
         )
         fin_db = AsyncMock(spec=AsyncSession)
-        fin_db.scalar.side_effect = [session_row, folder, session_row]
+        fin_db.scalar.side_effect = [session_row, folder, session_row, EVENT_ID]
         fin_db.scalars.return_value = file_rows
         await finalize(
             fin_db, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"

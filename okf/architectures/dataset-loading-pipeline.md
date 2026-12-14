@@ -892,6 +892,10 @@ collect results for training need the whole tree. Four routes now expose it:
 `/files/download?path=` serves one file whole, and `/files/archive` streams the folder as one
 `tar.gz`.
 
+Since STA-958, the download and archive check the caller's prepaid credit after folder
+authorization and meter bytes sent under that same organization.
+[Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
+
 The folder is the submitter's and an admin's only (`viewer_owns`), decided before any tree is
 fetched. It is narrower than trace visibility on purpose: a public benchmark trial shows its
 traces to everyone, while the folder holds `config.json`, sessions and logs, which is the run
