@@ -24,7 +24,8 @@ moving into the app.
 1. **Take a workflow.** Your workflow (agent lanes, an agent team, a pipeline) saves
    each run's agent logs to a run folder. Any harness works. More than 70 are
    supported out of the box, including Claude Code, Codex, Antigravity, Grok and pi,
-   and the Harnesses page lets you open most of them and browse their source.
+   and on the Harnesses page you can browse any harness's source, fork it and push
+   your version back to the platform.
 2. **Create or refine a skill.** Sessions become evidence packets, and your agent
    proposes a new skill in which every step cites real events. For skills, plugins
    and code the workflow already has, a planner reads the run's whole session tree
@@ -42,7 +43,10 @@ moving into the app.
    `harbor check` against Harbor's quality rubric, doing nothing scores zero, the
    reference solution scores full marks, and `harbor analyze` finds no reward hacking.
    You choose the shape: a single-agent task, ordered steps, or a multi-agent
-   coordination task.
+   coordination task. If the eval builder is too much at first, start from the
+   `se` CLI: `se task ls` finds tasks that fit what you need, `se task fork` checks
+   out a private copy, you change the data that goes in and comes out, `se run` runs
+   it locally, and `se push` sends it back to run on the platform.
 5. **Benchmark across models and harnesses.** Run those evaluations here across the
    models, harnesses and reasoning levels you are choosing between, your own
    harnesses included, and compare precision, recall, F1, cost and tokens on the same
@@ -142,7 +146,7 @@ task.
 | Orchestrator | `services/orchestrator/` | Temporal workers for dataset publication and for runner images, which the signer builds on Cloud Build and signs (`infra/runner-builder/`). |
 | Gateway runtime | `services/gateway-runtime/` | Inference-only facade in front of the platform LiteLLM gateway. |
 | Zero | `services/zero/` | Self-hosted Rocicorp Zero on its own VM: a read replica of task, trial, run and leaderboard display rows that keeps open pages current. Cloud SQL stays authoritative and every write goes through the API. |
-| CLI | `cli/` | `se` (also installed as `ge`): a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`se task init/validate`, `se run`, `se grade`, `se doctor`, `se registry …`). It does not call the API. |
+| CLI | `cli/` | `se` (also installed as `ge`): a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`se task init/validate`, `se run`, `se grade`, `se doctor`, `se registry …`). `se auth`, `se task ls/pull/fork`, `se push` and `se harness pull/push` reach the platform with your login; the rest runs locally. |
 | CLI contracts | `packages/ge-cli-core/` | The task layout, validity gate and Harbor scoring contracts the CLI shares with the platform, so a task checked on a laptop and on the server is checked by one definition. |
 | Core | `packages/ge-core/` | Shared contracts: ports, domain models, settings, and the local and cloud adapters. Application code imports protocols from `ge_core.ports`; `ge_core.adapters.factory` is the one wiring point. |
 | Criteria | `packages/ge-criteria/` | Rewardkit-compatible `@criterion` functions that score spreadsheets, documents, databases and structured output. |
