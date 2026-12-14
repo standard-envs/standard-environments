@@ -177,7 +177,7 @@ related:
 
 # Browser Live Events
 
-CLAUDE.md Code rule 10 forbids polling in every layer. A page that waits for something
+CLAUDE.md Code rule 10 forbids polling in every application layer. A page that waits for something
 (a job to start, scores to be stored, a model list to land) waits for an event instead of
 re-reading on a timer. The event path reuses what already runs: Postgres NOTIFY, the API's
 one LISTEN connection per replica, and the SSE response shape of the Task QA stream.
@@ -1136,6 +1136,12 @@ running and samples again, for up to two minutes (about twice a deploy restart);
 for a read a change notice started, it gives up and re-checks the list. The load task's lease-clear
 backoff never sleeps past the lease.
 
+## GitHub PR watching
+
+Code rule 10 allows the [developer PR watcher](../runbooks/pre-push-reviews.md#automatic-pr-watching)
+to read GitHub on a schedule outside the application. This exception covers only
+PR watching. Application jobs, plugins and pages still wait for events.
+
 ## Additional polling identified for conversion
 
 `scripts/polling_guard/common.py` defines shared site identity, runtime input
@@ -1574,9 +1580,7 @@ authorization and durable evidence rules.
   before checking its completion attribute. `packages/ge-core/src/ge_core/runner_bootstrap.py`
   installs checksum-pinned wheels and has no recurring wait loop.
 - `scripts/prod_logs.py` runs `gcloud logging read` every 5 s in the `mise run main-vm:logs` task;
-  Cloud Logging has a tail stream. `scripts/watch_pr.py` polls GitHub every 150 s by
-  default; `scripts/watch_pr_hook.py` and `.codex/hooks.json` can rearm it. Authenticated
-  GitHub events must replace it before automatic PR monitoring resumes.
+  Cloud Logging has a tail stream.
 - `packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py` signals a second
   `tmux wait-for` token, named from the action's status name, after every
   duration-bounded command. The first token serves the foreground wait, whose client can

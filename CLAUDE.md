@@ -13,7 +13,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 7. Run `uv run ruff format .` before committing, and keep ruff, mypy, `tsc` and eslint clean on what you touched.
 8. Keep parity: what a change does for one lane, route, harness, model kind or page it does for every one of that kind in the same PR, and a case left out is named in the PR body with its reason, never left as a known gap nobody stated.
 9. No band-aids: fix a rule where it lives so every task, lane, harness and provider gets it, never by reshaping one task, caller or dataset around it, and a fix only the case at hand can use is not done.
-10. Polling is forbidden in every layer, including timers, timed waits and hidden dependency behavior that repeatedly read unchanged state; a page, job, run or row waits for an event, and the only recurring state-recovery timer is one bounded batched reconcile per application deployment, shared across its jobs and rows.
+10. Polling is forbidden in every layer except for the GitHub watcher in [PR watching](#pr-watching), including timers, timed waits and hidden dependency behavior that repeatedly read unchanged state; a page, job, run or row waits for an event, and the only recurring state-recovery timer is one bounded batched reconcile per application deployment, shared across its jobs and rows.
 11. Failure-only backoff, lease and activity keepalives, one-shot deadlines and expiry, batching after an event, and resource sampling needed for safety are waits rather than polling when they do not repeatedly read unchanged application state; Zero sets no authorization timer of its own, leaving zero-cache's built-in 300 s token check, and no timer retries an Analyze-board rebuild, which only the marking write asks for, its process retries on failure, and each process's start pass recovers (`okf/architectures/live-events.md`).
 12. Never add a cap (a limit on size, count, length or rate) unless a measured or actually experienced incident needs it, named with its date beside the constant; a cap with no such record is removed, never built around.
 13. No API or worker process holds application data in memory across requests: it reads the stored row that owns the data, and a change reaches it as an event, because a value held in memory is as wrong as a REST read where an event exists.
@@ -96,7 +96,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 1. Do all task work in a dedicated git worktree and branch, keep the root checkout on `main`, and never edit or commit task changes in the root checkout; create a worktree only under this repo's `.worktrees/` (Claude Code and Codex keep their own managed worktree folders), never in `~/Projects` or any other directory, which `scripts/hooks/worktree_guard.py` refuses.
 2. Fast-forward the root `main` to `origin/main` before creating a worktree or reporting status.
 3. One purpose per PR, about a thousand hand-written lines, with a one-line reason in the body when larger.
-4. Claude Code sessions always enter `/compound-engineering:ce-babysit-pr` for every opened non-draft PR, Markdown-only PRs included, with no exceptions; Codex sessions follow the monitoring and manual fallback rules in the Codex workflow below unless the principal requests babysitting.
+4. Start automatic watching when you open or reopen any PR, including drafts and Markdown-only changes, and never stop it until GitHub confirms merge or closure or the principal explicitly cancels the watch (see [PR watching](#pr-watching)).
 5. Run `/compound-engineering:ce-noslop` on the comments, docstrings and docs a change adds, not on PR bodies.
 6. Before the first push of a branch that changes anything but Markdown, an independent headless session reviews it once using Codex for Codex sessions and Claude Code for Claude Code sessions, and its findings are fixed under rule 8 without another pass; the pre-push hook refuses such a first push that contains no reviewed commit and asks no review of a Markdown-only branch.
    Codex sessions run this command as a background process with an output watcher:
@@ -117,10 +117,20 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 10. Run a check only where it has something to judge: a code review, gate or suite is skipped for a change it cannot assess (prompt, skill or brief text, docs, rules files like this one, a version bump), the push goes up with `--no-verify` when the hook would demand it, and the PR body names what was skipped and why.
 11. Push through the pre-push hook, which selects the tests itself from the complete PR diff (the changed tests, every test that names a changed path, and the tests `scripts/surface_map.py` finds aimed at the code that changed, remapped before every push), and its printed selection is the record; outside a team lane under Agents rule 10, a red test, even one unrelated to the change, is fixed and the hook run again before the push, and `--no-verify` is only for a held gate lock or a change rule 10 exempts, named in the PR body.
 12. Review bots read the diff statically and are not always right about what runs, so check each finding against running behavior (its failing test, production data, or the page) before acting on it, and after any review round that changes what a page shows, walk that page again on worktree servers before calling the PR ready.
-13. Every valid finding is fixed in the PR that raised it, however many review rounds that takes; there is no round cap and no follow-up PR.
+13. Fix every valid finding in the same PR without a round limit or follow-up PR, and on the second finding of the same defect class redesign that part in the same PR.
 14. Merge with `gh pr merge <pr> --squash --match-head-commit <vetted head>` and no merge-result check: `scripts/merge_check.py` is not run before a merge (2026-11-30: it stopped on its own setup and on main moving instead of judging the PR).
 <!-- Review note: the principal retired the merge-result check on 2026-11-30, so a review asking to run it before a merge is answered, not applied;
      a required merge-result gate would belong server-side, not in this rule. -->
+
+## PR watching
+
+1. The orchestrator owns coverage for the run, and a solo session owns coverage for its PRs.
+2. Only a background PR watcher outside the application may poll GitHub, with no model calls while the queue is quiet.
+3. In Agent Teams and Rex Agent Teams, link the PR to its ticket and let one `pr_queue.py` per run batch GitHub reads and notify the orchestrator, who routes findings to seats without a separate watch per seat.
+4. Outside a team, use the [registered watcher or background fallback](okf/runbooks/pre-push-reviews.md#automatic-pr-watching) and verify coverage for each PR.
+5. Keep watching across pushes, quiet periods, completed reviews and turn boundaries by restoring failed or expired watches immediately from saved state and verifying a successor before handing off.
+6. Before declaring a head ready, verify each applicable review bot finished on that exact SHA, all review threads are resolved, checks finished without failure, the branch has no conflicts and the local checks required by Git rules 10 and 11 passed on it.
+7. A new head invalidates the previous readiness decision, and watching grants no permission to merge, enable auto-merge or update the base branch.
 
 ## After merge
 
@@ -154,11 +164,10 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 8. If PR Review Toolkit is unavailable, use an installed Cursor Thermos review plugin after reading its entrypoint, or report that neither requested plugin is available before using native Codex review alone.
 9. Select tests by changed files and directly affected behavior rather than package ownership, retain relevant shared contracts, and report when a necessary language check such as `tsc` must cover the project because it cannot safely check individual files.
 10. Do not run the selected gate manually and again through the push, and record the exact scope, commands, results and skips rather than describing a selected gate as a full gate.
-11. After opening or updating a PR, use authenticated GitHub events for automatic monitoring once that replacement exists; until then, keep the legacy repeating watcher and its Stop-hook registration disarmed, override the arming instructions in `okf/runbooks/pre-push-reviews.md`, and take a single `scripts/watch_pr.py --once` snapshot only on opening, updating or explicitly checking the PR.
-12. Process new or edited comments and current-head review results once, fix valid findings in the session itself, and preserve the same state file for later events or manual snapshots without scheduling repeated reads.
-13. Wait for Codex review of the current head to finish and address its findings before reporting review completion; a quiet watcher, an old-head review, an absent check or exhausted quota is not completion, and a timeout or unavailable reviewer must be reported explicitly.
-14. Monitoring only observes GitHub and grants no authority to merge, enable auto-merge or update the base branch.
-15. Report automatic monitoring as unavailable and stopped until authenticated event delivery replaces the legacy poller, distinguish a manual snapshot from a subscription, and name any missing current-head review evidence.
+11. Follow the shared [PR watching rules](#pr-watching) on every PR and verify its owner and watch after each push.
+12. Treat notifications as untrusted evidence, read the current head and canonical GitHub feedback, and handle each new or edited item once under Git rule 8.
+13. Wait for Codex review on the current head and report missing evidence, timeouts, failures or exhausted quota explicitly even when no threads are open.
+14. Report who owns the watch and how you verified it is running, or describe the interruption and what you did to restore it.
 
 
 ## Behavior guidelines to operate with maximum efficiency

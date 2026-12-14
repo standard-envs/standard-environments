@@ -992,18 +992,50 @@ the branch and tip are asserted read on each side of the gate. It does not estab
 dependency installation or suite execution.
 The tests add no pre-merge gate.
 
+## Automatic PR watching
+
+Keep every PR covered from opening or reopening through confirmed merge, closure
+or explicit cancellation by the principal. A push, a quiet queue, a ready head
+or the end of a turn leaves the watch in place.
+
+**Agent Teams and Rex Agent Teams.** Link the PR to the run's ticket and verify
+that the launcher's `hooks/pr_queue.py` process holds the run's `locks/pr_queue.lock`.
+The script batches GitHub reads once a minute and routes changes to the orchestrator.
+Agent Teams ignores unlinked PRs. Rex can display them without notifying anyone.
+The orchestrator sends findings to the owning seat. Seats can end their turns
+after pushing and leave the queue running. Do not start a second watcher.
+
+**Solo sessions.** Use the registered hook below for Codex or the background
+command with a host that delivers process output to the session. GE's local
+tools watch one PR per process. Use a separate watch for each uncovered PR.
+Check the PR number, running PID and event log before reporting coverage.
+
+**Recovery and handoff.** A worker can exit on an event, timeout or error.
+Handle the event and resume with its saved state. After a timeout or failure,
+check GitHub for closure, fix any delivery failure and renew the watch for an
+open PR. If the host or queue will go away, transfer the PR, head, pending
+findings and last delivered event to a successor and verify its watch first.
+Report any gap and reconcile missed feedback against GitHub on recovery.
+
+**Readiness.** Read the head, every page of review threads, reviews and bot
+summaries, checks and conflict status on GitHub. Verify each applicable bot's
+completion against that commit and check the local test record. Read the head
+again and repeat for a new SHA if it moved. In a team use `board.py ready <pr>`.
+A quiet queue or a `reviewing` row leaves review pending. Only an authorized
+merger may use the vetted SHA under Git rule 14.
+
 ## Quiet Codex PR watcher
 
 `scripts/watch_pr.py` polls GitHub through `gh api` without model calls and writes
 compact JSON events for comment changes, Codex review evidence and PR state changes.
 It observes only: it does not reply, resolve threads, push, update branches or merge.
 
-After creating a PR, substitute its number below and start the command with the
-host's background-process tool, retaining its process handle and output log:
+For the background fallback, substitute the PR number and retain the process
+handle and output log:
 
 ```sh
 python3 scripts/watch_pr.py PR_NUMBER --repo davidbzyk/general-environments \
-  --interval 150 --timeout 3600 --stop-on-event
+  --interval 150 --timeout 3600
 ```
 
 The first poll lists existing feedback; restarts report the first API error again,
@@ -1015,7 +1047,8 @@ Run only one watcher per state file, retain the state when resuming, and use
 `--once` for a single snapshot rather than starting another polling agent.
 Wait for process output through the host's event notification or process-wait tool;
 repeated agent turns that merely ask for status defeat the cost saving.
-After handling an event, re-run the same command with the same state file.
+Leave the process running while handling events. Omit `--stop-on-event` so
+new feedback can arrive during a fix.
 
 A submitted Codex review or a completed Codex check must name the current head;
 structured Codex summaries retain their lane-specific status and commit scope.
@@ -1025,10 +1058,10 @@ Quota text classification recognizes standalone Codex exhaustion notices, not
 findings or quoted examples that discuss usage limits.
 The orchestrator reads the linked feedback before deciding whether to fix anything.
 
-Exit status 0 means an event, a single snapshot or PR closure; 1 means an error;
-2 means the configured time limit expired, not that review completed.
-Report any pending review and whether monitoring stopped when handing control back.
-The local process does not promise notifications after the host session exits.
+The command above exits with 0 on closure, 1 on error or 2 on timeout.
+A timeout says nothing about review completion.
+Follow the recovery and handoff steps above before the host session exits.
+A single `--once` snapshot cannot keep a watch active.
 
 ## Registered Codex event hook
 
@@ -1044,8 +1077,10 @@ python3 scripts/watch_pr_hook.py arm PR_NUMBER \
 ```
 
 Arming only registers the watch; the next trusted `Stop` hook launches it.
-Registration is keyed by checkout and thread, so a session rooted in the main
-checkout cannot discover a registration created from its feature worktree.
+Registration is keyed by checkout and thread and bound to one repository and
+PR. Run `status` first. Keep an existing watch for another PR and use the
+background fallback for the new one. A session rooted in the main checkout
+cannot discover a registration created from its feature worktree.
 Run `status --thread ORCHESTRATOR_UUID` from the session checkout to verify the
 registration and inspect its PID and JSONL events separately to verify launch.
 If automatic launch is unavailable, start the trusted handler's `run REGISTRATION_PATH`
@@ -1103,7 +1138,8 @@ The timestamped observation record and accepted message ID are retained in the
 
 Registration, JSONL events and delivery receipts live together under
 `~/.cache/ge-watch-pr/hooks/CHECKOUT_HASH/ORCHESTRATOR_UUID.*`.
-Inspect or disarm with:
+Check status at handoff. Use `disarm` only after confirmed closure, explicit
+cancellation or verified takeover by another watcher:
 
 ```sh
 python3 scripts/watch_pr_hook.py status --thread ORCHESTRATOR_UUID
@@ -1123,9 +1159,10 @@ delivery and stops polling at the next interval boundary. An in-flight GitHub
 request can finish first; cancelled delivery leaves its snapshot unseen for a
 later explicit arm. PR closure, timeout or unrecovered
 errors disable rearming. Detached worker startup persists inactive state when
-the arm expired before a worker could start. To begin a new bounded watch for the
-same PR, explicitly arm the inactive registration again after the old worker has exited; `arm`
-refuses replacement while that worker holds the lock. The new arm clears the
+the arm expired before a worker could start. On `watch_timeout` or `watch_failed`
+for a still-open PR, run `arm` again once the old worker releases the lock and
+verify launch. The Stop hook alone cannot renew an expired registration.
+The new arm clears the
 previous worker's exit code; its snapshot and receipts remain intact, and receipt
 fingerprints include the arm's deadline so a new explicit arm can report an
 identical timeout or failure. A separate registration update

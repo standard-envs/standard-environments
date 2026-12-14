@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/continuous-pr-watching"
+  at: "2026-12-14T10:13:37.261432Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the guide for live-events, watch, GitHub, PR and review. Only the dependency names live-events. Did not reread the rest of the guide."
+  details: "The GitHub watcher exception applies to development tooling. In-app documentation and application events are unchanged."
