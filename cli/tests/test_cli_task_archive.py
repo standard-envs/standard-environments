@@ -359,6 +359,19 @@ def test_pull_archive_surfaces_http_errors_and_cleans_staging(
     assert [p.name for p in tmp_path.iterdir()] == ["keep.txt"]
 
 
+def test_pull_archive_explains_how_to_retry_a_prepaid_refusal(tmp_path: Path) -> None:
+    """A bare 402 tells the user where an owner can add credit."""
+    dest = tmp_path / "checkout"
+    with (
+        _client(b"", status=402) as client,
+        pytest.raises(_push.PushRefused, match="add credit in Settings → Charges"),
+    ):
+        _task_archive.pull_archive(
+            LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"
+        )
+    assert not dest.exists()
+
+
 def test_pull_archive_preserves_local_os_error_detail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

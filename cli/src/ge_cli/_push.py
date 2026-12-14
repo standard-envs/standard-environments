@@ -713,6 +713,16 @@ def _detail(response: httpx.Response) -> str:
         return f"HTTP {response.status_code}"
 
 
+def archive_error_detail(response: httpx.Response) -> str:
+    """Tell a caller how to retry a pull refused for lack of prepaid credit."""
+    if response.status_code == 402:
+        return (
+            "The organization paying for this download has no prepaid credit left. "
+            "Ask an owner to add credit in Settings → Charges, then retry."
+        )
+    return _detail(response)
+
+
 def client() -> httpx.Client:
     """An HTTP client with upload-sized timeouts."""
     return httpx.Client(timeout=_TIMEOUT, follow_redirects=False)

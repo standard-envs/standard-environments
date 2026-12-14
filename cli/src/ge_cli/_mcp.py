@@ -9,7 +9,7 @@ import httpx
 import typer
 
 from ge_cli import _push
-from ge_cli._harness import write_archive
+from ge_cli._harness import download_archive
 from ge_cli_core.harness_package import local_files, pack, scan_source
 
 app = typer.Typer(help="Push and pull catalogue MCP servers.", no_args_is_help=True)
@@ -77,13 +77,12 @@ def pull(
     try:
         login = _push.load_login()
         with _push.client() as client:
-            response = client.get(
+            download_archive(
+                client,
+                login,
                 f"{login.url}/mcp-catalog/{slug}/archive",
-                headers=login.headers,
+                destination,
             )
-            if not response.is_success:
-                raise ValueError(_push._detail(response))
-            write_archive(destination, response.content)
     except (ValueError, OSError, httpx.HTTPError) as exc:
         raise typer.BadParameter(str(exc)) from exc
     typer.echo(f"Downloaded {slug} to {destination}")

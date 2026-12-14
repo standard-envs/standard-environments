@@ -801,6 +801,12 @@ The order a worker issues names `plugin` only when it is not the default: `Sessi
 unknown fields, and a job started between the VM release and the plugin job's image update still
 runs the previous model.
 
+The conversation's saved trace download checks prepaid credit after the owner and
+scope checks. It returns HTTP 402 for an enrolled prepaid launch organization with
+no available credit and records sent bytes as `artifact_download` under the checked
+organization. Admin-only downloads from Settings stay outside the user charge path.
+[Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
+
 ## Runtime and storage
 
 `TaskQaWorkflow` owns one deployment-scoped session generation. The dispatcher

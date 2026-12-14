@@ -64,6 +64,10 @@ STA-775 adds `GET /tasks/{task_id}/archive` under `tasks`. The gzip response is
 `file-or-stream`, with `web/src/data/dataset-client.ts` listed for the task page's
 download link. [Task bundle downloads](task-bundle-downloads.md)
 
+STA-958 adds HTTP 402 to paid file and archive GETs across tasks, harnesses, MCP, trials
+and Task QA. The task detail response retains `bundle_url` as a nullable field and returns
+null. [Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
+
 STA-852 adds four owner-scoped Settings operations for saved Tailscale keys.
 The web client reads the names and IDs when a network control opens. Creating,
 replacing and removing a key use POST, PUT and DELETE. The gateway's private

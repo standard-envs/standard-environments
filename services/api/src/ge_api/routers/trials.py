@@ -90,6 +90,7 @@ from ge_api.services.jobs import (
     judge_selectors_for_jobs,
     retry_grading_job,
 )
+from ge_api.services.local_transfer import PAYMENT_REQUIRED, paid_download
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.retained_grading import (
     RetainedGradingRead,
@@ -111,6 +112,7 @@ from ge_api.services.task_tree import (
     read_visible_task_manifest,
 )
 from ge_api.services.transcript_projection import projected_transcript
+from ge_api.services.transfer_metering import MeteredStreamingResponse, TransferMeta
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
     enqueue_trial_analysis,
@@ -1242,7 +1244,10 @@ async def get_trial_analysis_attempt(
 @router.get(
     "/{trial_id}/analyses/{analysis_id}/report",
     response_class=Response,
-    responses={200: {"content": {"text/markdown": {"schema": {"type": "string"}}}}},
+    responses={
+        200: {"content": {"text/markdown": {"schema": {"type": "string"}}}},
+        402: PAYMENT_REQUIRED,
+    },
 )
 async def get_trial_analysis_report(
     principal: CurrentUser,
@@ -1255,6 +1260,9 @@ async def get_trial_analysis_report(
     analysis = await _visible_analysis(principal, session, trial_id, analysis_id)
     if analysis.report is None:
         raise HTTPException(status_code=404, detail="Analysis report is not available")
+    transfer = await paid_download(
+        session, principal.user_id, "artifact_download", "trial_analysis", analysis_id
+    )
     digest = await retain_analysis_markdown(session, analysis, services.storage)
     size = await services.storage.stat(digest)
 
@@ -1268,8 +1276,9 @@ async def get_trial_analysis_report(
     filename = f"analysis-{timestamp}-{analysis_id}.md"
     await session.commit()
     await session.close()
-    return StreamingResponse(
+    return MeteredStreamingResponse(
         iterate_in_threadpool(read()),
+        transfer=transfer,
         media_type="text/markdown",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
@@ -1634,6 +1643,7 @@ async def get_trial_projected_transcript(
     "/{trial_id}/outputs/download",
     summary="One retained output, scrubbed, as a file",
     response_class=StreamingResponse,
+    responses={402: PAYMENT_REQUIRED},
 )
 async def download_trial_output(
     principal: CurrentUser,
@@ -1660,6 +1670,7 @@ async def download_trial_output(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
+    transfer = await _trial_download_transfer(session, principal, trial_id, resolved)
     download = await _open_resolved_download(
         resolved, open_output_member_download, archive, member
     )
@@ -1668,8 +1679,7 @@ async def download_trial_output(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"no output {member!r} for trial {trial_id}",
         )
-    await session.close()
-    return _attachment(download, resolved)
+    return _AttachmentResponse(download, resolved, transfer)
 
 
 @router.get(
@@ -1717,6 +1727,7 @@ async def get_trial_output(
     "/{trial_id}/artifacts/{name:path}/download",
     summary="One trace, whole and scrubbed, as a file",
     response_class=StreamingResponse,
+    responses={402: PAYMENT_REQUIRED},
 )
 async def download_trial_artifact(
     principal: CurrentUser,
@@ -1746,16 +1757,14 @@ async def download_trial_artifact(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
+    transfer = await _trial_download_transfer(session, principal, trial_id, resolved)
     download = await _open_resolved_download(resolved, open_artifact_download, name)
     if download is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"no artifact {name!r} for trial {trial_id}",
         )
-    # Authorization done, only file reads remain: release the pooled
-    # connection before a long download, as stream_trial does (Devin, PR 103).
-    await session.close()
-    return _attachment(download, resolved)
+    return _AttachmentResponse(download, resolved, transfer)
 
 
 @router.get(
@@ -1891,32 +1900,41 @@ async def _run_folder_of(
 _TRAJECTORY_DOWNLOAD_SECONDS = 60.0
 
 
-class _AttachmentResponse(StreamingResponse):
+class _AttachmentResponse(MeteredStreamingResponse):
     """A download that closes its chunks and the trial's bucket client however the
     body ends; the combined trajectory download also has a send deadline."""
 
     def __init__(
-        self, download: ArtifactDownload, resolved: ResolvedTrialArtifacts
+        self,
+        download: ArtifactDownload,
+        resolved: ResolvedTrialArtifacts,
+        transfer: TransferMeta,
     ) -> None:
         """Retain the closeable iterator, including before the first body chunk."""
         self.download = download
         self.resolved = resolved
         super().__init__(
             iterate_in_threadpool(download.chunks),
+            transfer=transfer,
             media_type=download.media_type,
             headers={
                 "Content-Disposition": f'attachment; filename="{download.filename}"'
             },
         )
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Bound blocked sends when a deadline is set, then release both resources."""
+    async def stream_response(self, send: Send) -> None:
+        """Apply the trajectory send deadline before metering settles the bytes."""
         deadline = _TRAJECTORY_DOWNLOAD_SECONDS if self.download.deadline else None
         try:
             async with asyncio.timeout(deadline):
-                await super().__call__(scope, receive, send)
+                await super().stream_response(send)
         except TimeoutError:
             logger.info("Trajectory download exceeded its response deadline")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Release both resources however the response ends."""
+        try:
+            await super().__call__(scope, receive, send)
         finally:
             with anyio.CancelScope(shield=True):
                 close = getattr(self.download.chunks, "close", None)
@@ -1927,12 +1945,23 @@ class _AttachmentResponse(StreamingResponse):
                     await self.resolved.aclose()
 
 
-def _attachment(
-    download: ArtifactDownload, resolved: ResolvedTrialArtifacts
-) -> StreamingResponse:
-    """The download as an attachment; its file and the trial's bucket client close
-    when the body ends, fails or is abandoned."""
-    return _AttachmentResponse(download, resolved)
+async def _trial_download_transfer(
+    session: DbSession,
+    principal: Principal,
+    trial_id: UUID,
+    resolved: ResolvedTrialArtifacts,
+) -> TransferMeta:
+    """Retain the checked payer and release the DB or unused artifact storage."""
+    try:
+        transfer = await paid_download(
+            session, principal.user_id, "artifact_download", "trial", trial_id
+        )
+        await session.close()
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await resolved.aclose()
+        raise
+    return transfer
 
 
 @router.get(
@@ -2006,6 +2035,7 @@ async def get_trial_file(
     "/{trial_id}/files/download",
     summary="One file of the run folder, whole and scrubbed (451)",
     response_class=StreamingResponse,
+    responses={402: PAYMENT_REQUIRED},
 )
 async def download_trial_file(
     principal: CurrentUser,
@@ -2029,14 +2059,14 @@ async def download_trial_file(
         secrets=services.secrets,
         phase=phase,
     )
+    transfer = await _trial_download_transfer(session, principal, trial_id, resolved)
     download = await _open_resolved_download(resolved, open_run_file_download, path)
     if download is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"no file {path!r} for trial {trial_id}",
         )
-    await session.close()
-    return _attachment(download, resolved)
+    return _AttachmentResponse(download, resolved, transfer)
 
 
 @router.get(
@@ -2083,6 +2113,7 @@ async def list_trial_build_logs(
     "/{trial_id}/files/archive",
     summary="The whole run folder as one scrubbed tar.gz (451)",
     response_class=StreamingResponse,
+    responses={402: PAYMENT_REQUIRED},
 )
 async def download_trial_run_folder(
     principal: CurrentUser,
@@ -2105,8 +2136,7 @@ async def download_trial_run_folder(
         secrets=services.secrets,
         phase=phase,
     )
-    # Packing reads files only: release the pooled connection first.
-    await session.close()
+    transfer = await _trial_download_transfer(session, principal, trial_id, resolved)
     try:
         download = await _open_resolved_download(resolved, open_run_folder_archive)
     except RunFolderTooLarge as refusal:
@@ -2114,7 +2144,7 @@ async def download_trial_run_folder(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(refusal)
         ) from refusal
     assert download is not None
-    return _attachment(download, resolved)
+    return _AttachmentResponse(download, resolved, transfer)
 
 
 async def _run_reader(resolved: ResolvedTrialArtifacts, reader: Any, *args: Any) -> Any:
@@ -2148,7 +2178,7 @@ async def _read_resolved_artifact(
 async def _open_resolved_download(
     resolved: ResolvedTrialArtifacts, reader: Any, *args: Any
 ) -> ArtifactDownload | None:
-    """A download whose chunks still read the trial: `_attachment` releases the
+    """A download whose chunks still read the trial: the response releases the
     bucket client after the response, and a refusal releases it now."""
     try:
         download = await _run_reader(resolved, reader, *args)

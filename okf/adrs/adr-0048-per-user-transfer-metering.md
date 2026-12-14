@@ -20,6 +20,7 @@ sources:
   - "packages/ge-core/src/ge_core/models/market.py"
   - "services/worker/src/ge_worker/billing_sync.py"
   - "services/api/src/ge_api/services/transfer_metering.py"
+  - "services/api/src/ge_api/services/local_transfer.py"
   - "services/api/src/ge_api/services/compute_charges.py"
   - "services/api/src/ge_api/services/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage_projection.py"
@@ -40,6 +41,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-957"
   - "https://linear.app/standard-environments/issue/STA-922"
   - "https://linear.app/standard-environments/issue/STA-66"
+  - "https://linear.app/standard-environments/issue/STA-958"
 ---
 
 # ADR-0048: Per-User Transfer Metering, Watermarks, and Charges Projection
@@ -65,8 +67,11 @@ Two constraints govern the design:
 4. **Shared ASGI metering wrappers (`MeteredStreamingResponse`, `MeteredResponse`).** Count exact transmitted body bytes after ASGI `send` on non-`HEAD` 2xx responses and record one event in `finally:` under `anyio.CancelScope(shield=True)` with a fresh pooled session, logging DB errors fail-open so metering never breaks downloads.
 5. **ADR-0020-safe `Settings → Charges` projection & `VIEWS_VERSION = 5`.** `sync_charges` groups user-paid non-ingress transfer events by `(month, organization_id, user_id, feature)`, sums exact `charge_micros`, rounds half-up to whole cents (`transfer_charge_cents`), and writes one `subject_kind='transfer_month'`, `subject_id=month` row in `compute_charges` while merging into `compute_charge_totals` (zero new columns, zero cost/rate exposure). `compute_usage_month_views` bumps `VIEWS_VERSION` from 4 to 5, adding an owner-only `transfer` reconciliation summary (estimated cost vs charged vs billed egress/NAT lines outside `RUN_COMPUTE`) without altering `month_lines` or `compute_month_closes`.
 
+6. **Local transfers ([STA-958](https://linear.app/standard-environments/issue/STA-958)).** The API meters task archives, harness and MCP source archives and raw source files, trial files and reports, and saved Task QA trace attachments. The prepaid launch credit check returns the exact organization charged for bytes sent. HEAD, GitHub redirects, inline previews and platform admin diagnostics have no local transfer charge.
+7. **Upload volume.** Task and trace session finalization record the verified size of needed files once per session. Multipart bundle uploads record the compressed bundle part, and harness and skill overlay uploads record the compressed request body. Ingress costs and charges are zero. The owner reconciliation includes ingress volume.
+
 ## Consequences
 
 - Sub-cent pulls never leak revenue and never overcharge; an enrolled organization's prepaid balance tracks exact accrued transfer charges within `< 1¢` in real time.
 - Existing `Settings → Charges` tables and Zero queries need zero schema changes; `computeFeatureLabel` displays `Task pulls`, `Harness pulls`, `MCP pulls`, `Artifact downloads`, and `VM transfer`.
-- PR 1 ships schema, pricing, recorder, ASGI wrappers, and projections without yet wiring download routes (PR 2) or Batch VM measurements (PR 3), so production records zero transfer charges until PR 2 lands.
+- Batch VM measurements are covered by Transfer Metering PR 3.

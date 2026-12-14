@@ -37,10 +37,13 @@ access. Absent and invisible IDs both return 404 before any storage access. Befo
 the route returns 409 for an indexed task with a missing or invalid archive and 503 if storage
 is temporarily unreachable.
 
-After copying the archive digest the route releases its database connection and checks the
-CAS object type. A legacy gzip tar uses the object's stored size and verified reader to return
-the original bytes. The last chunk is held until the reader verifies EOF. For a layered bundle
-the API verifies the manifest digest and canonical entries first. It streams a PAX tar with
+Task detail's legacy `bundle_url` field always returns null. The archive route first authorizes
+the task and checks the caller's launch organization. An enrolled prepaid organization with
+no available credit receives HTTP 402. The API copies the checked organization and archive digest,
+releases the database connection and checks the CAS object type. A legacy gzip tar uses the
+object's stored size and verified reader to return the original bytes. The last chunk is
+held until the reader verifies EOF. For a layered bundle the API first verifies the manifest
+digest and canonical entries. It streams a PAX tar with
 root-relative paths, directory entries and regular files with the recorded 0644 or 0755 mode.
 Tar ownership and timestamps are zeroed. Each blob is read at its manifest size through its
 verified EOF. The framing and gzip compression are shared with the trial run-folder download.
@@ -51,6 +54,8 @@ The response uses `application/gzip`, `Content-Disposition: attachment` with a
 CAS holds the manifest or legacy tar and the addressed blobs. A storage or integrity failure
 after HTTP 200 headers terminates the body early and closes the active reader. Both OpenAPI
 and the Task format guide tell clients to complete the download and verify the gzip trailer.
+The transfer meter records delivered body bytes as `task_pull`, including bytes sent before
+an interrupted response, under the organization used for the credit check.
 
 ## CLI client
 
@@ -73,6 +78,8 @@ discovery and archive checkout using the stored `se auth` API key:
   before creating a private copy through `POST /forks`. It reports the new version's UUID
   before downloading that version with the same extractor. If the checkout fails, the
   recovery command pulls the existing fork. [ADR-0031](../adrs/adr-0031-cli-task-fork-roundtrip.md)
+- **Prepaid credit**. If an archive request returns HTTP 402, ask an organization owner
+  to add credit in Settings → Charges, then retry the pull.
 - **Staging and extraction refusals**: downloads `GET /tasks/{task_id}/archive` with
   `Accept-Encoding: identity` (`follow_redirects=False`) into a private staging dir, drains and
   verifies the complete gzip stream, rejects symlinks, hardlinks, FIFOs, devices, `.git`/`.hg`/`.svn`

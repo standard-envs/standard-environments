@@ -129,7 +129,7 @@ The built-in agent plugins are SE Analyze, Task QA, the benchmark builder and sk
 
 ### MCP servers
 
-**MCP** is a catalog of Model Context Protocol servers. Search across names, groups, descriptions and tool names, read and download a server's source, and copy a ready `[[environment.mcp_servers]]` snippet into a task's `task.toml` to give the agent that server.
+**MCP** is a catalog of Model Context Protocol servers. Search across names, groups, descriptions and tool names, browse a server's source, and copy a ready `[[environment.mcp_servers]]` snippet into a task's `task.toml` to give the agent that server. Signed-in users can download the archive or individual raw files from the app.
 
 ### Organizations and task orgs
 

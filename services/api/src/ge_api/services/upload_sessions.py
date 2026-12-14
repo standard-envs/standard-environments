@@ -47,6 +47,7 @@ from ge_api.services.bundles import (
     prepare_stored_bundle,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
+from ge_api.services.local_transfer import record_upload
 from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.trace_upload_finalize import (
     NoOpScan as _NoOpScan,  # noqa: F401
@@ -698,6 +699,15 @@ async def _finalize(
         await follow_pushed_version(session, principal, result.task)
     row.task_id = result.task.task_id
     row.finalized_at = datetime.now(UTC)
+    await record_upload(
+        session,
+        principal.user_id,
+        "task_push",
+        "task",
+        row.task_id,
+        sum(file.size for file in files if file.needed),
+        upload_id=row.session_id,
+    )
     await session.commit()
     await _drop_staged(storage, staged)
     return result

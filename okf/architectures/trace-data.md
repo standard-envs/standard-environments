@@ -123,6 +123,9 @@ notifies the job dispatcher in the same commit, so the conversion worker
 (STA-283, step 5 of STA-172) consumes uploaded groups without polling. `UploadSession.kind` loads and binds
 through an `UploadSessionKind` `TypeDecorator` over the text column. Repeat
 finalize returns HTTP 200 with the same `TraceGroupRead`.
+The successful finalize records the verified size of needed files as zero-charge
+ingress once per upload session. Repeat finalize and reused stored files add no ingress
+volume. [Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
 
 Since STA-950 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)), once the folder is
 found to be the caller's and before any staged file is read, a new group's finalize reads the

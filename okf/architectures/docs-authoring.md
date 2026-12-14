@@ -76,6 +76,8 @@ The Custom benchmarks guide explains how Community search and filters narrow pub
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
+STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP,
+Read a trial and Settings → Charges. The billing guide also explains zero-charge upload transfer.
 The CLI guide explains trace group discovery, local masking, named-folder upload,
 and the trace folder listing (STA-174). Its layout paragraph names a Harbor trial's
 `agent/trajectory.json` or a step's `steps/<step>/agent/trajectory.json` as uploading

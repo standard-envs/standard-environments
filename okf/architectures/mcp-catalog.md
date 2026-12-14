@@ -38,6 +38,11 @@ The MCP catalogue pages (`/mcp` and `/mcp/[slug]`, added in STA-475) show the se
 
 ## M2: automatic sync and CLI
 
+Archive GETs and file GETs with `raw=true` meter sent bytes as `mcp_pull`. They return
+HTTP 402 when the caller's enrolled prepaid organization has no available credit.
+Text previews and archive HEAD remain available. The CLI tells the caller to ask
+an owner to add credit in Settings → Charges. [Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
+
 `McpCatalogSyncWorkflow` runs one `mcp_catalog_sync` activity on `ge-dataset-publish`; the activity reads `GE_API_MCP_CATALOG_INDEX_ROOT` and calls the same `sync_catalog` loop as `ge-ingest mcp-catalog-sync`. `TemporalDatasetWorkflowClient.start_mcp_catalog_sync` starts it with the stable id `mcp-catalog-sync`, `USE_EXISTING` and `start_signal="ask"`, so a trigger during a run runs one more pass; `ge-ingest mcp-catalog-start` starts that workflow by hand. The activity returns the stored/unchanged/refused/failed tally and fails the workflow, naming the servers, when any failed. On 2026-12-06 one full
 local sync of the 93-row extract stored 89 servers, refused 4 credential-bearing ones and
 took 7.6 s cold (7.2 s unchanged); the same 16,270,799 archive bytes uploaded from beast

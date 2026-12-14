@@ -73,6 +73,7 @@ from ge_api.services.gate import (
     quality_check_credential_id,
 )
 from ge_api.services.gate_read import read_task_validity_gate
+from ge_api.services.local_transfer import PAYMENT_REQUIRED, paid_download
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.run_visibility import graded_counts
 from ge_api.services.submission_eligibility import read_credential_provenance
@@ -413,10 +414,9 @@ async def list_task_facets(
 async def get_task(
     principal: CurrentUser,
     session: DbSession,
-    storage: Storage,
     task_id: UUID,
 ) -> TaskDetail:
-    """One task version, with its gate result and a bundle download URL."""
+    """One task version with its gate result and provenance."""
     # The predicate goes in the WHERE rather than into an `if` after the fetch,
     # which collapses "does not exist" and "you may not see it" into one code
     # path. 404 for both, deliberately: telling a stranger that a task exists
@@ -449,12 +449,6 @@ async def get_task(
         gate.evidence_history_id if gate is not None else None,
         checked_at=gate.checked_at if gate is not None else None,
     )
-    # Through the port, never assembled from a bucket name -- that is what lets
-    # the bucket stop being public without touching this response. Addressed by
-    # `archive_digest`: `digest` is Harbor's content hash, which names no object.
-    detail.bundle_url = (
-        await storage.url_for(task.archive_digest) if task.archive_digest else None
-    )
     return detail
 
 
@@ -472,6 +466,7 @@ async def get_task(
                 ARCHIVE_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}
             },
         },
+        402: PAYMENT_REQUIRED,
         404: {"description": "No visible task at this ID"},
         409: {
             "description": "Indexed task archive missing or invalid before streaming"
@@ -489,6 +484,9 @@ async def download_task_archive(
     """Authorize the exact version and release the DB before reading its archive."""
     try:
         digest = await read_visible_task_digest(session, principal, task_id)
+        transfer = await paid_download(
+            session, principal.user_id, "task_pull", "task", task_id
+        )
         await session.close()
         chunks = await task_archive_chunks(storage, digest)
     except TaskTreeNotFound as exc:
@@ -499,7 +497,7 @@ async def download_task_archive(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
-    return TaskArchiveResponse(task_id, chunks)
+    return TaskArchiveResponse(task_id, chunks, transfer)
 
 
 @router.get(

@@ -1,0 +1,56 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/STA-958"
+  at: "2026-12-14T03:07:29.196771Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR Decision against the MCP section of landing/public/llms.txt and landing/wrangler.jsonc. The text lists the signed-in raw-file and archive actions and the file remains static."
+  details: "STA-958 describes the MCP download surfaces in the public catalog."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/STA-958"
+  at: "2026-12-14T03:07:31.415773Z"
+  kind: reread
+  status: pass
+  method: "Read the Landing Worker static files passage against landing/public/llms.txt and run_worker_first in landing/wrangler.jsonc. The MCP sentence is copied as written by the existing build."
+  details: "STA-958 updates MCP download wording in the static file."
+- note: "okf/architectures/live-events.md"
+  by: "codex/STA-958"
+  at: "2026-12-14T03:07:33.636609Z"
+  kind: reread
+  status: pass
+  method: "Read the trial stream authorization and subscriptions passage and compared the trials router diff. The new admission check and response metering are on attachment GETs outside that stream."
+  details: "STA-958 meters bytes at the attachment response boundary."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/STA-958"
+  at: "2026-12-14T03:07:35.844373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for artifact and download references after task-qa.md changed. Did not reread their conversation, proposal or comparison setup contracts."
+  details: "STA-958 documents the saved Task QA trace download in the shared Task QA note."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/STA-958"
+  at: "2026-12-14T03:07:35.844373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for artifact and download references after task-qa.md changed. Did not reread their conversation, proposal or comparison setup contracts."
+  details: "STA-958 documents the saved Task QA trace download in the shared Task QA note."
+- note: "okf/adrs/adr-0028-task-archive-downloads.md"
+  by: "codex/STA-958"
+  at: "2026-12-14T03:12:23.071830Z"
+  kind: reread
+  status: pass
+  method: "Read the task archive decisions and API and CLI passages against the routers/tasks.py authorization and HTTP responses, services/task_archive.py CAS framing and cleanup, and _task_archive.py stream and refusal handling. Compared bytes and billing with the board-run local CAS and PostgreSQL proof."
+  details: "STA-958 closes the signed bundle URL and meters the canonical archive through the prepaid download check."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "codex/STA-958"
+  at: "2026-12-14T03:12:23.071830Z"
+  kind: reread
+  status: pass
+  method: "Read the task archive decisions and API and CLI passages against the routers/tasks.py authorization and HTTP responses, services/task_archive.py CAS framing and cleanup, and _task_archive.py stream and refusal handling. Compared bytes and billing with the board-run local CAS and PostgreSQL proof."
+  details: "STA-958 closes the signed bundle URL and meters the canonical archive through the prepaid download check."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/STA-958"
+  at: "2026-12-14T03:12:25.311119Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for dataset-loading-pipeline, download and run folder in the orchestration note. Did not reread workflow or schedule behavior."
+  details: "The dataset loading note describes the run-folder download credit check."

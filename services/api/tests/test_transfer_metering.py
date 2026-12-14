@@ -17,6 +17,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import ComputeMarkup, ComputePrice
+from ge_api.services.local_transfer import record_upload
 from ge_api.services.transfer_metering import (
     MeteredResponse,
     MeteredStreamingResponse,
@@ -32,6 +33,28 @@ PG = postgresql.dialect()
 ORG_ID = "00000000-0000-4000-8000-0000000000aa"
 NOW = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
 ONE_GIB = 1024**3
+
+
+async def test_local_ingress_records_org_bytes_and_zero_cost():
+    """An accepted upload writes zero-priced ingress with the finalize key."""
+    organization_id = UUID(ORG_ID)
+    upload_id = UUID(int=42)
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [organization_id, UUID(int=99)]
+
+    await record_upload(
+        session, "u1", "task_push", "task", UUID(int=7), 24, upload_id=upload_id
+    )
+
+    assert session.scalar.await_count == 2
+    params = session.scalar.await_args.args[0].compile(dialect=PG).params
+    assert params["event_key"] == f"upload:{upload_id}"
+    assert params["organization_id"] == ORG_ID
+    assert params["user_id"] == "u1"
+    assert params["direction"] == "ingress"
+    assert params["bytes"] == 24
+    assert params["cost_micros"] == params["charge_micros"] == Decimal(0)
+    session.execute.assert_not_awaited()
 
 
 @dataclass

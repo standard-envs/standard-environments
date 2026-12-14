@@ -25,6 +25,7 @@ from ge_api.services import traces as trace_service
 from ge_api.services.bundle_stream import MemberScan, UploadRefused
 from ge_api.services.launch_gate import require_prepaid_launch_balance
 from ge_api.services.live_changes import notify_trace_folder
+from ge_api.services.local_transfer import record_upload
 from ge_cli_core.trace_layout import (
     MAX_CODEX_META_LINE_BYTES,
     TraceGroupLayout,
@@ -329,6 +330,15 @@ async def finalize_trace_group(
     await session.flush()
     row.trace_group_id = group.group_id
     row.finalized_at = now
+    await record_upload(
+        session,
+        principal.user_id,
+        "trace_push",
+        "trace_group",
+        group.group_id,
+        sum(file.size for file in files if file.needed),
+        upload_id=row.session_id,
+    )
     await notify_trace_folder(session, folder.folder_id)
     await session.commit()
     await drop_staged(storage, staged)

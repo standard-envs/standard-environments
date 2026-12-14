@@ -694,10 +694,12 @@ async def test_task_finalize_records_manifest_and_result(monkeypatch, frozen, cr
 
     index = AsyncMock(return_value=result)
     follow = AsyncMock()
+    record = AsyncMock()
     monkeypatch.setattr(uploads, "check_upload_secrets", check)
     monkeypatch.setattr(uploads, "prepare_stored_bundle", prepare)
     monkeypatch.setattr(uploads, "index_prepared_bundle", index)
     monkeypatch.setattr(uploads, "follow_pushed_version", follow)
+    monkeypatch.setattr(uploads, "record_upload", record)
     got = await uploads.finalize(
         db, store, OWNER, row.session_id, key_prefix="synthetic"
     )
@@ -708,6 +710,15 @@ async def test_task_finalize_records_manifest_and_result(monkeypatch, frozen, cr
     else:
         follow.assert_not_awaited()
     assert (row.task_id, row.finalized_at) == (version.task_id, NOW)
+    record.assert_awaited_once_with(
+        db,
+        OWNER.user_id,
+        "task_push",
+        "task",
+        version.task_id,
+        len(content),
+        upload_id=row.session_id,
+    )
     assert db.log[-2:] == ["commit", ("drop", name, "v8")]
     assert not store.staged
     assert store.log[-1] == ("drop", name, "v8")

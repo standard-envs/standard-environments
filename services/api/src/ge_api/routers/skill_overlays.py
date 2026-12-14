@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from ge_api.deps import CoreServices, CurrentUser, DbSession, Storage, UploadSlot
 from ge_api.schemas import SkillOverlayRead
 from ge_api.services.bundle_stream import UploadRefused
+from ge_api.services.local_transfer import UploadBytes, record_upload
 from ge_api.services.skill_overlays import (
     MAX_OVERLAY_UNPACKED_BYTES,
     SkillOverlayNotFound,
@@ -66,11 +67,12 @@ async def upload_skill_overlay(
 ) -> SkillOverlayRead:
     """The body is a `.tar.gz` whose top level is skill folders, each with a
     `SKILL.md`; it is stored file by file in CAS as it arrives."""
+    body = UploadBytes()
     try:
         row = await store_skill_overlay(
             session,
             storage,
-            _capped(request, MAX_OVERLAY_UNPACKED_BYTES),
+            body.count(_capped(request, MAX_OVERLAY_UNPACKED_BYTES)),
             owner_id=principal.user_id,
             label=label,
             key_prefix=services.settings.identity.api_key_prefix,
@@ -84,6 +86,14 @@ async def upload_skill_overlay(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
+    await record_upload(
+        session,
+        principal.user_id,
+        "skill_overlay_push",
+        "skill_overlay",
+        row.overlay_id,
+        body.received,
+    )
     await session.commit()
     return SkillOverlayRead.model_validate(row)
 

@@ -54,6 +54,7 @@ from ge_api.services.run_groups import can_read_run_group, read_run_group
 from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL
+from ge_api.services.transfer_metering import MeteredStreamingResponse, TransferMeta
 from ge_api.services.visibility import (
     job_evidence_allowed,
     trial_visible_to,
@@ -638,7 +639,12 @@ async def runtime_allowed(
 
 
 def artifact_download(
-    storage: ObjectStorage, session_id: UUID, index: int, item: dict[str, Any]
+    storage: ObjectStorage,
+    session_id: UUID,
+    index: int,
+    item: dict[str, Any],
+    *,
+    transfer: TransferMeta | None = None,
 ) -> StreamingResponse:
     """One retained trace of a conversation as an attachment, streamed from the CAS
     64 KiB at a time and closed when the caller leaves."""
@@ -653,16 +659,17 @@ def artifact_download(
             reader.close()
 
     suffix = "json" if item["format"] == "atif" else "jsonl"
-    return StreamingResponse(
-        chunks(),
-        media_type="application/json" if suffix == "json" else "application/x-ndjson",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="task-qa-{session_id}-{index}.{suffix}"'
-            ),
-            "Cache-Control": "private, no-store",
-        },
-    )
+    media_type = "application/json" if suffix == "json" else "application/x-ndjson"
+    filename = f"task-qa-{session_id}-{index}.{suffix}"
+    headers = {
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Cache-Control": "private, no-store",
+    }
+    if transfer is not None:
+        return MeteredStreamingResponse(
+            chunks(), media_type=media_type, headers=headers, transfer=transfer
+        )
+    return StreamingResponse(chunks(), media_type=media_type, headers=headers)
 
 
 async def owned_session(

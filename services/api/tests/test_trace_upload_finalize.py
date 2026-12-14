@@ -47,6 +47,14 @@ SESSION_ID = UUID(int=30)
 NOW = datetime(2026, 12, 4, 15, 0, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def ingress(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Capture the telemetry write separately from the trace finalize queries."""
+    record = AsyncMock()
+    monkeypatch.setattr(trace_upload_finalize, "record_upload", record)
+    return record
+
+
 class _OpenedStaged:
     """In-memory staged object handle matching `storage.open_staged()`."""
 
@@ -681,7 +689,7 @@ async def test_finalize_tracks_earlier_batch_digests_on_later_failure() -> None:
 
 @pytest.mark.parametrize("credit_left", [True, False])
 async def test_finalize_bills_the_conversion_to_the_organization_the_gate_read(
-    credit_left: bool, monkeypatch: pytest.MonkeyPatch
+    credit_left: bool, monkeypatch: pytest.MonkeyPatch, ingress: AsyncMock
 ) -> None:
     """The group records the owner's launch organization; a spent one is refused
     before any staged file is read or published."""
@@ -727,10 +735,20 @@ async def test_finalize_bills_the_conversion_to_the_organization_the_gate_read(
             await call
         assert storage.published == {}
         session.add.assert_not_called()
+        ingress.assert_not_awaited()
     else:
         result = await call
         assert isinstance(result, upload_sessions.TraceUploadResult)
         assert result.group.organization_id == organization
+        ingress.assert_awaited_once_with(
+            session,
+            OWNER.user_id,
+            "trace_push",
+            "trace_group",
+            GROUP_ID,
+            len(body),
+            upload_id=SESSION_ID,
+        )
     gate.assert_awaited_once_with(session, user_id=OWNER.user_id)
 
 

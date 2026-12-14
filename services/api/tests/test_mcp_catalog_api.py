@@ -4,6 +4,7 @@ import io
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from uuid import UUID
 
 import httpx
 import pytest
@@ -13,8 +14,9 @@ from ge_api import deps
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.main import _apply_private_cache_boundary
 from ge_api.routers import harnesses, mcp_catalog, source_admission
+from ge_api.services import launch_gate, local_transfer, transfer_metering
 from ge_cli_core.harness_package import pack
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import BillingPlan, Principal, Role
 
 FILES = {"README.md": b"A server.\n", "docs/README.md": b"nested\n", "s.py": b"x\n"}
 ARCHIVE = pack(FILES)
@@ -54,6 +56,9 @@ def session():
         )
     )
     session.scalars = AsyncMock(return_value=[row])
+    session.execute = AsyncMock(return_value=Mock())
+    session.execute.return_value.one_or_none.return_value = None
+    session.close = AsyncMock()
     return session
 
 
@@ -67,10 +72,11 @@ def storage():
 
 
 @pytest.fixture
-def client(session, storage):
+def client(session, storage, monkeypatch):
     """The router alone, with the caller's role read from a test header."""
     app = FastAPI()
     app.include_router(mcp_catalog.router)
+    monkeypatch.setattr(transfer_metering, "_record_best_effort", AsyncMock())
 
     async def principal(request: Request) -> Principal:
         """Sign in as the header's role, or refuse when it is absent."""
@@ -301,6 +307,44 @@ async def test_the_archive_head_matches_get_without_a_body(client):
         )
     assert got.content == ARCHIVE and head.content == b""
     assert head.headers["content-disposition"] == got.headers["content-disposition"]
+
+
+async def test_prepaid_mcp_source_gate_applies_only_to_get_downloads(
+    client, session, monkeypatch
+):
+    """An empty prepaid balance leaves source previews and HEAD available."""
+    session.execute.return_value.one_or_none.return_value = SimpleNamespace(
+        organization_id=UUID("f834127f-bfff-4def-a8ca-6da66931c3b9"),
+        charges_from=datetime(2026, 1, 1, tzinfo=UTC),
+        plan=BillingPlan.PREPAID,
+        balance_cents=0,
+    )
+    monkeypatch.setattr(
+        launch_gate,
+        "in_flight_charges",
+        AsyncMock(return_value=SimpleNamespace(total_in_flight_cents=0)),
+    )
+    monkeypatch.setattr(
+        local_transfer,
+        "require_prepaid_launch_balance",
+        launch_gate.require_prepaid_launch_balance,
+    )
+    url = "/mcp-catalog/archipelago-calendar"
+    async with client:
+        archive = await client.get(f"{url}/archive", headers=SIGNED_IN)
+        raw = await client.get(f"{url}/file?path=README.md&raw=true", headers=SIGNED_IN)
+        head = await client.head(f"{url}/archive", headers=SIGNED_IN)
+        preview = await client.get(f"{url}/file?path=README.md", headers=SIGNED_IN)
+    assert (
+        archive.status_code,
+        raw.status_code,
+        head.status_code,
+        preview.status_code,
+    ) == (402, 402, 200, 200)
+    assert not head.content
+    assert preview.content == b"A server.\n"
+    assert session.execute.await_count == 2
+    transfer_metering._record_best_effort.assert_not_awaited()
 
 
 def _push_params(**changed):

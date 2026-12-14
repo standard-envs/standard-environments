@@ -15,7 +15,13 @@ from starlette.responses import RedirectResponse
 from ge_api.db.tables import HarnessVersion
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Github, Storage
 from ge_api.routers.source_admission import public_file_slot, source_slot
-from ge_api.routers.source_responses import ARCHIVE_BODY, FILE_BODY, file_response
+from ge_api.routers.source_responses import (
+    ARCHIVE_BODY,
+    FILE_BODY,
+    archive_response,
+    file_response,
+    meter_source_file,
+)
 from ge_api.services.harness_catalog import default_view
 from ge_api.services.harness_sources import (
     SourceTree,
@@ -34,6 +40,7 @@ from ge_api.services.harness_versions import (
     version_files,
 )
 from ge_api.services.harness_workers import source_stream, source_thread
+from ge_api.services.local_transfer import UploadBytes, paid_download, record_upload
 from ge_api.services.repo_sources import SourceUnavailable
 from ge_cli_core.harness_package import (
     MAX_FILES,
@@ -108,12 +115,13 @@ async def upload(
     settings: ApiConfig,
 ) -> HarnessVersion:
     """Parse the caller's source archive as it arrives, then store it."""
+    body = UploadBytes()
     try:
         # Review note: no upload slot or body deadline here or on the MCP push, on
         # purpose (STA-489): neither had a dated incident (CLAUDE.md Code rules 12, 14).
         # Leaving mid-body ends the parse; after the whole body it runs on, as before.
-        files = await source_stream(unpack, request.stream())
-        return await ingest(
+        files = await source_stream(unpack, body.count(request.stream()))
+        row = await ingest(
             session,
             storage,
             principal.user_id,
@@ -123,6 +131,15 @@ async def upload(
         )
     except (ValueError, UnicodeError) as exc:
         raise HTTPException(422, str(exc)) from exc
+    await record_upload(
+        session,
+        principal.user_id,
+        "harness_push",
+        "harness_version",
+        row.version_id,
+        body.received,
+    )
+    return row
 
 
 @router.get(
@@ -137,15 +154,20 @@ async def download(
     storage: Storage,
     version_id: UUID,
     settings: ApiConfig,
+    request: Request,
 ) -> Response:
     """Download the exact version the caller owns."""
     row = await owned(session, principal.user_id, version_id, settings)
-    data = await archive_bytes(storage, row)
-    return Response(
-        data,
-        media_type="application/gzip",
-        headers={"Content-Disposition": f'attachment; filename="{row.name}.tar.gz"'},
+    transfer = (
+        None
+        if request.method == "HEAD"
+        else await paid_download(
+            session, principal.user_id, "harness_pull", "harness_version", version_id
+        )
     )
+    await session.close()
+    data = await archive_bytes(storage, row)
+    return archive_response(data, f"{row.name}.tar.gz", transfer)
 
 
 @router.head(
@@ -159,11 +181,10 @@ async def download_head(
     storage: Storage,
     version_id: UUID,
     settings: ApiConfig,
+    request: Request,
 ) -> Response:
     """Verify private archive access and return GET headers without a response body."""
-    response = await download(principal, session, storage, version_id, settings)
-    response.body = b""
-    return response
+    return await download(principal, session, storage, version_id, settings, request)
 
 
 class SourceUnavailableView(BaseModel):
@@ -217,6 +238,8 @@ async def tree(
 )
 async def source_archive(
     principal: CurrentUser,
+    session: DbSession,
+    request: Request,
     name: str,
     revision: str,
     view: Literal["original", "adapter"] = "original",
@@ -238,16 +261,20 @@ async def source_archive(
             )
         if revision != current_revision:
             raise ValueError("Installed source changed; reload before downloading")
+        transfer = (
+            None
+            if request.method == "HEAD"
+            else await paid_download(
+                session, principal.user_id, "harness_pull", "harness", name
+            )
+        )
+        await session.close()
         archive = await source_thread(pack, contents)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return Response(
-        archive,
-        media_type="application/gzip",
-        headers={"Content-Disposition": f'attachment; filename="{name}-{view}.tar.gz"'},
-    )
+    return archive_response(archive, f"{name}-{view}.tar.gz", transfer)
 
 
 @router.head(
@@ -255,14 +282,14 @@ async def source_archive(
 )
 async def source_archive_head(
     principal: CurrentUser,
+    session: DbSession,
+    request: Request,
     name: str,
     revision: str,
     view: Literal["original", "adapter"] = "original",
 ) -> Response:
     """Validate the same archive and return its GET headers without a response body."""
-    response = await source_archive(principal, name, revision, view)
-    response.body = b""
-    return response
+    return await source_archive(principal, session, request, name, revision, view)
 
 
 @router.get(
@@ -273,6 +300,7 @@ async def source_archive_head(
 )
 async def file(
     principal: CurrentUser,
+    session: DbSession,
     name: str,
     revision: str,
     path: str,
@@ -295,7 +323,7 @@ async def file(
         raise HTTPException(
             502, "Source file unavailable; retry or open upstream"
         ) from exc
-    return Response(
+    response = Response(
         content,
         media_type="application/octet-stream" if raw else "text/plain",
         headers={
@@ -303,6 +331,11 @@ async def file(
             **({"Content-Disposition": "attachment"} if raw else {}),
         },
     )
+    if raw:
+        return await meter_source_file(
+            response, session, principal.user_id, "harness_pull", "harness", name
+        )
+    return response
 
 
 @router.get("/versions/{version_id}", response_model=VersionRead)
@@ -359,7 +392,17 @@ async def private_file(
 ) -> Response:
     """Preview text or download exact file bytes after the same source authorization."""
     row = await owned(session, principal.user_id, version_id, settings)
-    return file_response(await version_files(storage, row), path, raw)
+    response = file_response(await version_files(storage, row), path, raw)
+    if raw:
+        return await meter_source_file(
+            response,
+            session,
+            principal.user_id,
+            "harness_pull",
+            "harness_version",
+            version_id,
+        )
+    return response
 
 
 class RepositoryImport(BaseModel):
