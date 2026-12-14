@@ -43,6 +43,7 @@ _MIGRATION_PATH = (
 _LATER_COLUMN_MIGRATIONS = (
     _MIGRATION_PATH.with_name("20261212_ledger_compute_charge.py"),
     _MIGRATION_PATH.with_name("20261213_stripe_prepaid.py"),
+    _MIGRATION_PATH.with_name("20261214_stripe_usage_delivery.py"),
 )
 
 
@@ -226,9 +227,13 @@ def test_organization_tables_never_collide_with_task_orgs() -> None:
         "ck_organizations_name_present",
         "ck_organizations_personal_has_creator",
         "ck_organizations_stripe_customer_billable",
+        "ck_organizations_stripe_usage_billable",
     }
     assert checks["ck_organizations_stripe_customer_billable"] == (
         "stripe_customer_id IS NULL OR kind <> 'internal'"
+    )
+    assert checks["ck_organizations_stripe_usage_billable"] == (
+        "stripe_usage_from IS NULL OR kind <> 'internal'"
     )
 
 

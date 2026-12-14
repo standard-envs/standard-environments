@@ -398,6 +398,12 @@ Each succeeded refund or dispute withdrawal debits the balance once. A failed or
 canceled refund restores any posted debit once. A dispute inquiry moves no money and a
 dispute win is handled manually. The Stripe payment records stay private to the API.
 
+[Stripe usage delivery](../adrs/adr-0047-stripe-usage-meter-delivery.md) has its
+own organization enrollment, `stripe_usage_from`. Billable organizations can
+enroll from a future date. The worker sends the ledger cents for launches
+covered by both charge and Stripe enrollment. Enrollment and the delivery log
+stay outside Zero.
+
 ## Members and invitations (step 3, STA-65)
 
 `services/api/src/ge_api/routers/organizations.py` answers a browser session only;

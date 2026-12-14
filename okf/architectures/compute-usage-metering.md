@@ -567,6 +567,15 @@ each entry moves its organization's `organization_billing.balance_cents` at comm
 [Stripe Checkout](organizations.md#stripe-checkout-sta-937) funds that same balance, and
 successful refunds and dispute withdrawals lower it. A failed or canceled refund restores its posted debit.
 
+With [Stripe usage enrollment](../adrs/adr-0047-stripe-usage-meter-delivery.md),
+the close also writes a meter delivery in the ledger transaction. The launch
+must meet both `charges_from` and `stripe_usage_from`, including on a recovery
+close or backfill. `stripe_usage_from` defaults to NULL, accepts a future time
+for billable organizations, and excludes attempts launched before that time.
+The control worker sends the ledger's whole cents to the configured Stripe
+meter. It records delivery and failures in the private outbox. Settings →
+Charges continues to read the local usage books and wallet.
+
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
 unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them. Both leave out launches before
 `CHARGES_FROM` and attempts with no user.

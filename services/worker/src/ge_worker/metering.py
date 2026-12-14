@@ -31,8 +31,10 @@ from ge_api.db.tables import (
     JobSubmission,
     LedgerEntry,
     Organization,
+    StripeUsageDelivery,
 )
 from ge_api.services.compute_usage import current_markup
+from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as BATCH_JOB_PREFIX
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionState,
@@ -268,16 +270,22 @@ async def _record_charge(
     )
     if not cents or attempt.organization_id is None:
         return
-    # The attempt keeps the id as text; bound back as a UUID it reads the primary key.
-    charges_from = await session.scalar(
-        sa.select(Organization.charges_from).where(
-            Organization.organization_id == UUID(attempt.organization_id)
+    organization_id = UUID(attempt.organization_id)
+    enrollment = (
+        await session.execute(
+            sa.select(Organization.charges_from, Organization.stripe_usage_from).where(
+                Organization.organization_id == organization_id
+            )
         )
-    )
+    ).one_or_none()
+    if enrollment is None:
+        return
+    charges_from, stripe_usage_from = enrollment
     if charges_from is None or attempt.started_at < charges_from:
         return
-    await session.execute(
-        sa.insert(LedgerEntry).values(
+    entry_id = await session.scalar(
+        sa.insert(LedgerEntry)
+        .values(
             kind=LedgerEntryKind.COMPUTE_CHARGE,
             amount_usd_cents=cents,
             debit_account=account_for(
@@ -288,6 +296,24 @@ async def _record_charge(
             ref_type="compute_usage_attempt",
             ref_id=attempt.attempt_id,
         )
+        .returning(LedgerEntry.entry_id)
+    )
+    if stripe_usage_from is None or attempt.started_at < stripe_usage_from:
+        return
+    await session.execute(
+        pg_insert(StripeUsageDelivery)
+        .values(
+            entry_id=entry_id,
+            attempt_id=attempt.attempt_id,
+            organization_id=organization_id,
+            amount_usd_cents=cents,
+            identifier=f"ge:attempt:{attempt.attempt_id}",
+            event_occurred_at=min(ended_at, datetime.now(UTC)),
+        )
+        .on_conflict_do_nothing(index_elements=[StripeUsageDelivery.entry_id])
+    )
+    await session.execute(
+        sa.select(sa.func.pg_notify(QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT))
     )
 
 

@@ -283,6 +283,17 @@ re-mints every client.
   `charge.dispute.funds_withdrawn`. Checkout answers
   503 when its API key or return origin is missing, and the signed endpoint answers
   404 when its signing secret is missing.
+  For [Stripe usage delivery](../adrs/adr-0047-stripe-usage-meter-delivery.md), set
+  `GE_WORKER_STRIPE_METER_SECRET_KEY` and `GE_WORKER_STRIPE_METER_EVENT_NAME` in
+  the control-plane env file. Use a separate restricted key with Customers and
+  Billing Meter Events write access in the same Stripe account and mode as
+  Checkout. Compose masks it in the API, score and finish workers. Configure
+  the meter to sum integer USD cents from `value` for the customer in
+  `stripe_customer_id`. The main worker leaves delivery off until both settings
+  are set. Enroll a billable organization with a future `stripe_usage_from`
+  after the key and meter are ready. Attempts must also meet `charges_from`.
+  The worker logs permanent failures with their ledger entry ID. Read
+  `stripe_usage_deliveries` for that ID to see the outcome and retry deadline.
   The five `GE_API_GITHUB_APP_*` rows are the laptop's values: one App serves every origin
   whose callback it registers (`okf/architectures/repo-sources.md`). They first reached
   production as version 13 on 2026-10-11; before that, prod's GitHub routes answered 503.
