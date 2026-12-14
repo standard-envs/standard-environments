@@ -43,8 +43,8 @@ moving into the app.
    it in a container, and it is kept only if it passes every check: `harbor lint`,
    `harbor check` against Harbor's quality rubric, doing nothing scores zero, the
    reference solution scores full marks, and `harbor analyze` finds no reward hacking.
-   You choose the shape, a single task or ordered steps, and team (multi-agent) tasks
-   come next.
+   You choose the shape: a single-agent task, ordered steps, or a multi-agent
+   coordination task.
 5. **Test before you ship.** Run those evaluations here across the models and
    harnesses you are choosing between, your own harnesses included, and compare
    precision, recall, F1, cost and tokens on the same cases as the baseline. The
