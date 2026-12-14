@@ -335,9 +335,8 @@ def test_shared_job_exists_uses_exists_and_keeps_parents_unconstrained() -> None
 
 
 def test_trial_readable_builds_evidence_clause_once_per_call() -> None:
-    """trial_readable_to and trial_visible_to_candidates build trial_evidence_allowed
-    once per call, anchor candidate_job_ids strictly to the recursive seed, and keep
-    unscoped, admin, and purge SQL shapes intact."""
+    """Build trial evidence once and restrict only the recursive seed
+    for candidate-scoped reads."""
     from ge_api.services import visibility
 
     viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
