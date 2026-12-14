@@ -157,6 +157,8 @@ A CLI API proxy has no LiteLLM registration, saved-key sync, named gateway
 address or virtual key. The worker gives each CLI its endpoint and key through
 its existing provider settings. The CLI sends the model ID and selected effort
 to the public proxy directly. The proxy controls what the client key can do.
+Both the credentials guide and `landing/public/llms.txt` advise using a
+dedicated key for trusted runners and tasks because the runner receives it.
 
 For a linked network the CLI posts to
 `/api/cli-proxy/<credential_id>/v1/<operation>` on the public HTTPS origin

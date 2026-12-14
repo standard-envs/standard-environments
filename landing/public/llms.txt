@@ -64,7 +64,7 @@ A trial page shows everything one attempt did: the transcript, the files, the gr
 Runs use credentials you save in **Settings → Credentials**:
 
 - **Sign-ins (subscriptions)**: Claude Code, Codex, Antigravity, Grok, Cursor and Muse Code.
-- **CLI API proxy**. Save an HTTPS base URL and proxy client key for OpenAI, Anthropic, Antigravity, xAI or DeepSeek. Private routes use a saved Tailscale connection. Choose the proxy as a CLI credential for tasks, benchmark agents, compatible CLI judges and plugin roles. Select the model and reasoning effort from the saved list. Refresh models updates it on demand. Backend calls use the proxy URL and client key directly. CLI proxies bypass LiteLLM.
+- **CLI API proxy**. Save an HTTPS base URL and proxy client key for OpenAI, Anthropic, Antigravity, xAI or DeepSeek. For public proxies, the runner receives the client key. Use a dedicated key and choose only runners and tasks you trust. Private routes use a saved Tailscale connection and keep both keys off the runner. Choose the proxy as a CLI credential for tasks, benchmark agents, compatible CLI judges and plugin roles. Select the model and reasoning effort from the saved list. Refresh models updates it on demand. Backend calls use the proxy URL and client key directly. CLI proxies bypass LiteLLM.
 - **API keys**: Anthropic, OpenAI, Google, OpenRouter, DeepSeek, CheaperInference, Cursor and Meta.
 - **Your own hardware**: any OpenAI-compatible server, including Unsloth Studio, LM Studio, Ollama, vLLM, llama.cpp and LiteLLM. Connect it through an outbound relay, so no inbound port is opened, or at a public HTTPS address.
 
