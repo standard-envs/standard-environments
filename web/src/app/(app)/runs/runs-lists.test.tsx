@@ -477,9 +477,8 @@ describe("RunsLists table", () => {
     expect(
       screen.queryByTitle(/trajectory is not readable/),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Execution logs" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Execution logs" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Execution logs" })).not.toBeInTheDocument();
   });
 
   it.each([TASK_ID, null])("links retry and replacement jobs only for a known task (%s)", async (taskId) => {
@@ -499,6 +498,7 @@ describe("RunsLists table", () => {
     } else {
       expect(await screen.findByText(`agent retry · ${retryOfJobId}`)).toBeInTheDocument();
       expect(screen.getByText(`replacement running · ${replacedByJobId}`)).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /agent retry|replacement running/ })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /agent retry|replacement running/ })).not.toBeInTheDocument();
     }
   });
@@ -1050,15 +1050,21 @@ describe("RunsLists table", () => {
     expect(unknown).toHaveClass("text-ok");
   });
 
-  it("routes a finished run to its ingested trial", async () => {
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
+  it("routes a finished run to its ingested trial and its submitter logs to the exact job", async () => {
+    const displayed = run();
+    const read = vi.spyOn(jobsApi, "fetchJob").mockResolvedValue(authorizedJob(displayed));
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([displayed]));
 
     renderRuns();
 
     expect(
       await screen.findByRole("link", { name: "apex-agents/world131-ib-05" }),
     ).toHaveAttribute("href", `/trials/${TRIAL_ID}`);
-    expect(screen.getByRole("button", { name: "Execution logs" })).not.toHaveAttribute("href");
+    const logs = screen.getByRole("button", { name: "Execution logs" });
+    expect(logs).not.toHaveAttribute("href");
+    await userEvent.click(logs);
+    expect(read).toHaveBeenCalledExactlyOnceWith(displayed.jobId, { includeNavigationTask: true });
+    expect(routerPush).toHaveBeenCalledExactlyOnceWith(`/tasks/${TASK_ID}?job=${displayed.jobId}`);
   });
 
   it("sends the search to the server rather than filtering a page client-side", async () => {
