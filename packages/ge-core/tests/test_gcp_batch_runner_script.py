@@ -2079,6 +2079,77 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     )
     assert usage_unknown.registry_pull_incomplete is True
 
+    # 500 MB failed pre-pull + Harbor completes 1 GB image + 500 MB internet rx ->
+    # fallback subtracts recorded 500 MB so total AR = 1 GB (leaving 500 MB NAT).
+    net_reconcile = tmp_path / "net_reconcile"
+    net_reconcile.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    work_rec = tmp_path / "work_reconcile"
+    job_dir_rec = work_rec / "runner" / str(manifest.job_id)
+    res_rec = job_dir_rec / "jobs" / str(manifest.job_id) / "result.json"
+    net_rec_after = (
+        "Inter-| R | T\\n face |b\\n ens4: 1500000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    harbor_rec = tmp_path / "fake-harbor-reconcile"
+    harbor_rec.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_rec}/jobs/{manifest.job_id}"\n'
+        f'printf "{net_rec_after}" > "{net_reconcile}"\n'
+        f'printf \'{{"id":"{manifest.job_id}"}}\' > "{res_rec}"\n'
+        "exit 0\n"
+    )
+    harbor_rec.chmod(0o755)
+    rec_snaps = [frozenset(), frozenset({interp_ref})]
+
+    async def measure_1gb(_refs, _cached) -> dict[str, int]:
+        return {"us-west1": 1_000_000_000}
+
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_rec,
+        secret=None,
+        harbor_bin=str(harbor_rec),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_reconcile,
+        prepull_ar_image=lambda _ref, _dev: (False, 500_000_000),
+        local_repo_digests=lambda: rec_snaps.pop(0),
+        measure_registry_pull=measure_1gb,
+    )
+    usage_rec = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert usage_rec.registry_pull_bytes_by_region == {"us-west1": 1_000_000_000}
+    assert usage_rec.registry_pull_bytes == 1_000_000_000
+    assert usage_rec.net_rx_bytes == 1_500_000_000
+
+    # Per-ref pulled_ref_platforms splits arm64 stage from amd64 build platform.
+    mixed_dir = tmp_path / "mixed-plat"
+    mixed_dir.mkdir()
+    (mixed_dir / "image-build-environment.jsonl").write_text(
+        json.dumps(
+            {
+                "role": "environment",
+                "command": ["buildx", "build", "--builder"],
+                "platform": "linux/amd64",
+                "pulled_refs": [base_ref, part_ref],
+                "pulled_ref_platforms": {
+                    base_ref: "linux/arm64",
+                    part_ref: "linux/amd64",
+                },
+            }
+        )
+        + "\n"
+    )
+    assert _source_build_pull_evidence(mixed_dir, [base_ref, part_ref]) == [
+        ({"linux/arm64": {base_ref}, "linux/amd64": {part_ref}}, {})
+    ]
+
     # Now simulate Harbor actually pulling `interp_ref` after pre-pull failed,
     # while `measure_registry_pull` returns None -> `registry_pull_incomplete=True`.
     snapshots = [frozenset(), frozenset({interp_ref})]

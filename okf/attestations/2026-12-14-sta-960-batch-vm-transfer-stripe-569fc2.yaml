@@ -145,3 +145,10 @@
   status: pass
   method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md lines 75-97 after round-7 fixes."
   details: "Documented Compose image volume mounts, exact-ref/unique-digest BuildKit matching, preserved rx bytes on failed direct pre-pulls, idempotent upgrade rerun, and GCS dual-region scopes (nam4/eur4/asia1)."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T07:01:12.201038Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md lines 75-97 after round-8 fixes."
+  details: "Documented GCS vs AR multi-region scope split, failed pre-pull rx subtraction from completed fallback, default :443 AR host normalization, and per-stage FROM --platform / BuildKit header platform preservation."

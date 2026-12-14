@@ -497,18 +497,30 @@ def _source_build_pull_evidence(
                     if not isinstance(event, dict):
                         continue
                     raw_platform = event.get("platform")
-                    platform = (
+                    default_platform = (
                         raw_platform.strip()
                         if isinstance(raw_platform, str) and raw_platform.strip()
                         else "linux/amd64"
                     )
+                    ref_platforms = event.get("pulled_ref_platforms")
                     pulled = event.get("pulled_refs")
                     if isinstance(pulled, list):
                         for ref in pulled:
                             if isinstance(ref, str) and ref in candidates:
-                                completed_by_platform.setdefault(platform, set()).add(
-                                    ref
+                                raw_ref_plat = (
+                                    ref_platforms.get(ref)
+                                    if isinstance(ref_platforms, Mapping)
+                                    else None
                                 )
+                                ref_platform = (
+                                    raw_ref_plat.strip()
+                                    if isinstance(raw_ref_plat, str)
+                                    and raw_ref_plat.strip()
+                                    else default_platform
+                                )
+                                completed_by_platform.setdefault(
+                                    ref_platform, set()
+                                ).add(ref)
                                 completed_all.add(ref)
                     partial_map = event.get("partial_pull_bytes")
                     if isinstance(partial_map, Mapping):
@@ -801,6 +813,7 @@ async def run_phase(
     # Task source dependencies are fetched only inside the isolated builder.
     await asyncio.to_thread(stage_fn, staged_images)
     failed_direct_ar_refs: set[str] = set()
+    failed_prepull_rx_by_ref: dict[str, int] = {}
     prepull_rx_unknown = False
     if not approvals and prepull_ar_image is not None:
         for ref in sorted(direct_ar_refs - set(staged_images.values())):
@@ -816,7 +829,11 @@ async def run_phase(
                 if rx_bytes is not None:
                     # Preserve wire rx bytes transferred before failure so PGA
                     # traffic is never billed as Cloud NAT.
-                    _record_pull(ref, rx_bytes, mark_measured=False)
+                    recorded_rx = max(rx_bytes, 0)
+                    failed_prepull_rx_by_ref[ref] = (
+                        failed_prepull_rx_by_ref.get(ref, 0) + recorded_rx
+                    )
+                    _record_pull(ref, recorded_rx, mark_measured=False)
                 else:
                     prepull_rx_unknown = True
     pre_harbor_digests: frozenset[str] = frozenset()
@@ -1142,11 +1159,23 @@ async def run_phase(
         _add_capped_region_bytes(partial_source_by_region)
     # Disposable BuildKit starts with an empty cache separate from host Docker;
     # each builder file is measured independently and summed.
-    measure_batches: list[tuple[set[str], frozenset[str], Mapping[str, str] | None]] = [
-        (batch_refs, frozenset(), platforms) for batch_refs, platforms in source_batches
+    measure_batches: list[
+        tuple[set[str], frozenset[str], Mapping[str, str] | None, dict[str, int]]
+    ] = [
+        (batch_refs, frozenset(), platforms, {})
+        for batch_refs, platforms in source_batches
     ]
     if unmeasured_host_refs:
-        measure_batches.append((unmeasured_host_refs, cached_diff_ids, None))
+        prior_host_rx_by_region: dict[str, int] = {}
+        for ref in unmeasured_host_refs:
+            prev_rx = failed_prepull_rx_by_ref.get(ref, 0)
+            if prev_rx > 0 and (reg := registry_region_for(ref)) is not None:
+                prior_host_rx_by_region[reg] = (
+                    prior_host_rx_by_region.get(reg, 0) + prev_rx
+                )
+        measure_batches.append(
+            (unmeasured_host_refs, cached_diff_ids, None, prior_host_rx_by_region)
+        )
     registry_pull_incomplete = prepull_rx_unknown
     if measure_registry_pull is not None:
         if measure_batches:
@@ -1157,7 +1186,7 @@ async def run_phase(
                     p.kind is inspect.Parameter.VAR_KEYWORD
                     for p in sig.parameters.values()
                 )
-            for refs_batch, batch_cached, batch_platforms in measure_batches:
+            for refs_batch, batch_cached, batch_platforms, prior_rx in measure_batches:
                 try:
                     if (
                         accepts_platforms
@@ -1175,6 +1204,13 @@ async def run_phase(
                     )
                     extra = None
                 if extra is not None:
+                    if prior_rx:
+                        # Avoid double-counting layers already recorded during a
+                        # failed pre-pull that Harbor later completed.
+                        extra = {
+                            reg: max(n_bytes - prior_rx.get(reg, 0), 0)
+                            for reg, n_bytes in extra.items()
+                        }
                     _add_capped_region_bytes(extra)
                 else:
                     registry_pull_incomplete = True

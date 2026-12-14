@@ -583,8 +583,42 @@ def test_registry_region_for_extracts_artifact_registry_region():
         registry_region_for(None, "us-west1-docker.pkg.dev/p/ge/runner@sha256:abc")
         == "us-west1"
     )
+    assert (
+        registry_region_for("us-west1-docker.pkg.dev:443/p/ge/runner@sha256:abc")
+        == "us-west1"
+    )
     assert registry_region_for("us-docker.pkg.dev/p/ge/runner@sha256:abc") == "us"
     assert registry_region_for("ghcr.io/org/app:1", None) is None
+
+
+async def test_default_https_port_443_ar_ref_meters_and_non_443_refused():
+    """Explicit `:443` AR refs normalize to strict HTTPS host; `:8443` stays refused."""
+    from ge_core.gcp_batch.registry import registry_region_for
+
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        return httpx.Response(
+            200, json={"layers": [{"digest": "sha256:" + "a" * 64, "size": 420}]}
+        )
+
+    resolver = _resolver(handler)
+    ref_443 = f"us-west1-docker.pkg.dev:443/p/ge/app@{DIGEST}"
+    assert registry_region_for(ref_443) == "us-west1"
+    assert await resolver.compressed_layer_bytes_by_region([ref_443]) == {
+        "us-west1": 420
+    }
+    assert seen_urls == [
+        f"https://us-west1-docker.pkg.dev/v2/p/ge/app/manifests/{DIGEST}"
+    ]
+    assert (
+        registry_region_for(f"attacker.example?x=-docker.pkg.dev:443/p/img@{DIGEST}")
+        is None
+    )
+    assert (
+        registry_region_for(f"us-west1-docker.pkg.dev:8443/p/ge/app@{DIGEST}") is None
+    )
 
 
 async def test_crafted_host_suffix_never_receives_bearer_token():

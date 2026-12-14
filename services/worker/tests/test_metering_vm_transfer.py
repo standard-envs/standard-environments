@@ -314,11 +314,20 @@ async def test_record_close_skips_vm_transfer_when_inapplicable(
 async def test_multi_region_home_and_pga_only_nat_do_not_overcharge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Multi-region `us` covers `us-central1`; PGA-only NIC rx yields 0 NAT bytes."""
+    """GCS multi-region `us` -> `us-central1` bills inter-region CAS (per GCP
+    pricing); AR multi-region `us` -> `us-central1` stays 0; PGA-only NIC rx
+    yields 0 NAT bytes."""
     attempt = _attempt(region="us-central1")
     session = _Session(attempt)
-    spy = AsyncMock()
-    monkeypatch.setattr("ge_worker.metering.record_transfer_event", spy)
+    recorded: list[tuple[TransferKind | str, int]] = []
+
+    async def capture(
+        _s: AsyncSession, meta: TransferMeta, n: int, **_kw: Any
+    ) -> RecordedTransfer:
+        recorded.append((meta.transfer_kind, n))
+        return RecordedTransfer(uuid4(), Decimal(1), Decimal(2), 0)
+
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture)
 
     await record_close(
         cast(AsyncSession, session),
@@ -336,8 +345,8 @@ async def test_multi_region_home_and_pga_only_nat_do_not_overcharge(
             cas_region="us", registry_region="us", external_ip=False
         ),
     )
-    spy.assert_not_awaited()
-    assert session.savepoints == 0
+    assert recorded == [(TransferKind.GCS_INTER_REGION_NA, 500_000)]
+    assert session.savepoints == 1
 
 
 async def test_vm_transfer_error_is_isolated_in_savepoint_and_keeps_close(

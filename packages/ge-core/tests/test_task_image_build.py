@@ -1188,3 +1188,33 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
         ).encode()
     )
     assert tracker.finish() == ([west_mirror], {})
+
+    # Per-stage `FROM --platform=linux/arm64` inside a `linux/amd64` build preserves
+    # arm64 for that ref while other refs stay linux/amd64.
+    arm_ref = "us-west1-docker.pkg.dev/p/ge/arm-tool@sha256:" + "f" * 64
+    amd_ref = "us-west1-docker.pkg.dev/p/ge/amd-base@sha256:" + "9" * 64
+    stage_df = tmp_path / "stage.Dockerfile"
+    stage_df.write_text(
+        f"FROM --platform=linux/arm64 {arm_ref} AS helper\nFROM {amd_ref}\n"
+    )
+    reg_map = {"arm:1": arm_ref, "amd:1": amd_ref}
+    declared = image_build._dockerfile_ref_platforms(stage_df, reg_map)
+    assert declared == {arm_ref: "linux/arm64"}
+    stage_tracker = image_build._BuildPullTracker(
+        reg_map, default_platform="linux/amd64", ref_platforms=declared
+    )
+    stage_tracker.feed(
+        (
+            f"#5 [linux/arm64 helper 1/1] FROM {arm_ref}\n"
+            f"#5 {layer_a} 90.0MB / 90.0MB 0.3s done\n"
+            "#5 DONE 0.4s\n"
+            f"#6 [stage-1 1/1] FROM {amd_ref}\n"
+            f"#6 {layer_b} 10.0MB / 10.0MB 0.1s done\n"
+            "#6 DONE 0.2s\n"
+        ).encode()
+    )
+    assert stage_tracker.finish() == (sorted([amd_ref, arm_ref]), {})
+    assert stage_tracker.finish_platforms() == {
+        arm_ref: "linux/arm64",
+        amd_ref: "linux/amd64",
+    }

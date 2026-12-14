@@ -472,14 +472,26 @@ _DUAL_REGIONS: dict[str, frozenset[str]] = {
 }
 
 
+def _same_gcs_location(attempt_region: str, cas_region: str) -> bool:
+    """Whether *attempt_region* is same-location as GCS *cas_region*.
+
+    Per GCP Cloud Storage network pricing, a single region is NOT same-location
+    as a multi-region (`us`, `europe`, `asia`); only exact single-region matches
+    and predefined dual-region members (`nam4`, `eur4`, `asia1`) are exempt.
+    """
+    if attempt_region == cas_region:
+        return True
+    members = _DUAL_REGIONS.get(cas_region)
+    return members is not None and attempt_region in members
+
+
 def _same_region_scope(attempt_region: str, home_region: str) -> bool:
-    """Whether *attempt_region* sits within *home_region* (exact, multi, or dual)."""
+    """Whether *attempt_region* sits within AR *home_region* (exact or multi-region)."""
     if attempt_region == home_region:
         return True
-    if home_region in _MULTI_REGIONS and attempt_region.startswith(f"{home_region}-"):
-        return True
-    members = _DUAL_REGIONS.get(home_region)
-    return members is not None and attempt_region in members
+    return home_region in _MULTI_REGIONS and attempt_region.startswith(
+        f"{home_region}-"
+    )
 
 
 async def _record_vm_transfers(
@@ -495,7 +507,7 @@ async def _record_vm_transfers(
     legs: list[tuple[TransferKind, str, int]] = []
     if (
         attempt.region is not None
-        and not _same_region_scope(attempt.region, ctx.cas_region)
+        and not _same_gcs_location(attempt.region, ctx.cas_region)
         and used.cas_read_bytes is not None
         and used.cas_read_bytes > 0
     ):

@@ -66,6 +66,11 @@ _BUILDKIT_FETCH_HEADER_RE = re.compile(
     r"^(?:\[[^\]]+\]\s+FROM\s+|\[context\s+[^\]]+\]\s+docker-image://"
     r"|resolve image config for\s+docker-image://|docker-image://)"
 )
+_BUILDKIT_HEADER_PLATFORM_RE = re.compile(
+    r"^\[(linux/(?:amd64|arm64|x86_64|aarch64|386|arm)(?:/[a-z0-9]+)?)(?:\s|\])",
+    re.I,
+)
+_DOCKERFILE_FROM_PLATFORM_RE = re.compile(r"^\s*FROM\s+--platform=(\S+)\s+(\S+)", re.I)
 _BUILDKIT_BLOB_PROGRESS_RE = re.compile(
     r"^(sha256:[0-9a-f]{64})\s+([0-9]+(?:\.[0-9]+)?)\s*"
     r"(B|kB|KB|KiB|MB|MiB|GB|GiB|TB|TiB)\s*/"
@@ -94,10 +99,42 @@ def _build_platform_from_args(args: tuple[str, ...]) -> str:
     return "linux/amd64"
 
 
+def _dockerfile_ref_platforms(
+    dockerfile: Path, registry_images: Mapping[str, str]
+) -> dict[str, str]:
+    """Extract per-ref `FROM --platform=<p>` overrides declared in *dockerfile*."""
+    from ge_core.harbor.image_sources import dockerfile_instructions
+
+    found: dict[str, str] = {}
+    with contextlib.suppress(OSError, UnicodeDecodeError, ImageSourceError):
+        text = dockerfile.read_text(encoding="utf-8")
+        for line in dockerfile_instructions(text):
+            match = _DOCKERFILE_FROM_PLATFORM_RE.match(line)
+            if not match:
+                continue
+            platform, dep = match.group(1).strip(), match.group(2).strip()
+            if not platform or "$" in platform:
+                continue
+            ref = registry_images.get(dep) or (
+                dep if dep in registry_images.values() else None
+            )
+            if ref:
+                found[ref] = platform
+    return found
+
+
 class _BuildPullTracker:
     """Scan BuildKit `--progress plain` output incrementally before tail truncation."""
 
-    def __init__(self, registry_images: Mapping[str, str]) -> None:
+    def __init__(
+        self,
+        registry_images: Mapping[str, str],
+        *,
+        default_platform: str = "linux/amd64",
+        ref_platforms: Mapping[str, str] | None = None,
+    ) -> None:
+        self._default_platform = default_platform
+        self._declared_platforms = dict(ref_platforms or {})
         self._exact_targets: list[tuple[str, tuple[str, ...]]] = []
         digest_refs: dict[str, set[str]] = {}
         for alias, ref in registry_images.items():
@@ -119,6 +156,7 @@ class _BuildPullTracker:
         self._targets = self._exact_targets
         self._pending = ""
         self._step_refs: dict[str, set[str]] = {}
+        self._step_platform: dict[str, str] = {}
         self._step_done: set[str] = set()
         self._step_transferred: set[str] = set()
         self._step_cached: set[str] = set()
@@ -170,6 +208,21 @@ class _BuildPullTracker:
         }
         return sorted(completed), partial_bytes
 
+    def finish_platforms(self) -> dict[str, str]:
+        """Return `{ref: platform}` for completed pulls from header/Dockerfile/args."""
+        result: dict[str, str] = {}
+        for step_id in self._step_done:
+            if step_id not in self._step_transferred:
+                continue
+            step_plat = self._step_platform.get(step_id)
+            for ref in self._step_refs.get(step_id, ()):
+                result[ref] = (
+                    step_plat
+                    or self._declared_platforms.get(ref)
+                    or self._default_platform
+                )
+        return result
+
     def _scan_line(self, raw_line: str) -> None:
         match = _BUILDKIT_STEP_RE.match(raw_line.strip())
         if not match:
@@ -178,6 +231,9 @@ class _BuildPullTracker:
         if "[internal] load metadata" in body:
             return
         if _BUILDKIT_FETCH_HEADER_RE.match(body):
+            plat_match = _BUILDKIT_HEADER_PLATFORM_RE.match(body)
+            if plat_match:
+                self._step_platform[step_id] = plat_match.group(1).lower()
             matched_exact = False
             for ref, tokens in self._exact_targets:
                 if any(token in body for token in tokens):
@@ -291,6 +347,7 @@ class TaskImageBuilder:
             self.network_created = False
             self._client_setup_pending = False
             self._active_build_images: dict[str, str] | None = None
+            self._active_build_ref_platforms: dict[str, str] | None = None
             # Task builds share the platform hosts; `mode = "none"` stays registry-only.
             self.network = BuildNetwork(
                 self.name,
@@ -396,7 +453,16 @@ class TaskImageBuilder:
             if active_images is not None
             else self._active_role_registry_images()
         )
-        pull_tracker = _BuildPullTracker(pull_targets) if is_build else None
+        build_platform = _build_platform_from_args(args) if is_build else "linux/amd64"
+        pull_tracker = (
+            _BuildPullTracker(
+                pull_targets,
+                default_platform=build_platform,
+                ref_platforms=getattr(self, "_active_build_ref_platforms", None),
+            )
+            if is_build
+            else None
+        )
 
         async def drain() -> None:
             assert process.stdout is not None
@@ -420,7 +486,10 @@ class TaskImageBuilder:
             if pull_tracker is not None:
                 pulled_refs, partial_pull_bytes = pull_tracker.finish()
                 extra["pulled_refs"] = pulled_refs
-                extra["platform"] = _build_platform_from_args(args)
+                extra["platform"] = build_platform
+                ref_platforms = pull_tracker.finish_platforms()
+                if ref_platforms:
+                    extra["pulled_ref_platforms"] = ref_platforms
                 if partial_pull_bytes:
                     extra["partial_pull_bytes"] = partial_pull_bytes
             self.record(
@@ -699,6 +768,9 @@ class TaskImageBuilder:
             for alias, ref in self.registry_images.items()
             if alias in recipe_deps or ref in recipe_deps
         }
+        self._active_build_ref_platforms = _dockerfile_ref_platforms(
+            dockerfile, self._active_build_images
+        )
         try:
             await self.command(*args, timeout=timeout)
         except BaseException as exc:
@@ -711,6 +783,7 @@ class TaskImageBuilder:
             raise
         finally:
             self._active_build_images = None
+            self._active_build_ref_platforms = None
         self.layouts[recipe.key] = layout
         image_id = (
             await self.command("image", "inspect", "--format", "{{.Id}}", tag)

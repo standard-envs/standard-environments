@@ -87,6 +87,15 @@ class ImageResolver(Protocol):
         ...
 
 
+def _normalize_ar_host(host: str) -> str:
+    """Strip default HTTPS port `:443` from a strict AR host; leave others intact."""
+    if host.endswith(":443"):
+        candidate = host[:-4]
+        if _ARTIFACT_REGISTRY_HOST_RE.fullmatch(candidate) is not None:
+            return candidate
+    return host
+
+
 def _artifact_registry_region(host: str) -> str | None:
     """Return `<region>` only when *host* is strictly `<region>-docker.pkg.dev`."""
     match = _ARTIFACT_REGISTRY_HOST_RE.fullmatch(host)
@@ -94,14 +103,14 @@ def _artifact_registry_region(host: str) -> str | None:
 
 
 def registry_region_for(*references: str | None) -> str | None:
-    """Extract the GCP region from the first `<region>-docker.pkg.dev` host/ref."""
+    """Extract the GCP region from the first `<region>-docker.pkg.dev[:443]` ref."""
     for reference in references:
         if not reference:
             continue
         stripped = reference.strip()
         if not stripped or any(ch.isspace() for ch in stripped):
             continue
-        host = stripped.split("/", 1)[0]
+        host = _normalize_ar_host(stripped.split("/", 1)[0])
         region = _artifact_registry_region(host)
         if region is not None:
             return region
@@ -118,7 +127,7 @@ def split_reference(reference: str) -> tuple[str, str, str]:
     path, sep, tag = rest.rpartition(":")
     if not sep or "/" in tag or not path or not tag:
         raise ValueError(f"reference {reference!r} has no tag")
-    return host, path, tag
+    return _normalize_ar_host(host), path, tag
 
 
 class RegistryImageResolver:
@@ -479,7 +488,7 @@ def _split_digest_reference(reference: str) -> tuple[str, str, str]:
     repository, colon, tag = path.rpartition(":")
     if colon and "/" not in tag:
         path = repository
-    return host, path, digest
+    return _normalize_ar_host(host), path, digest
 
 
 def _parse_platform(platform: str) -> tuple[str, str, str | None]:
