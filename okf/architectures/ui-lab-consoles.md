@@ -146,6 +146,9 @@ Harbor payload; when it contains an embedded trajectory, playback reads the raw
 detail separately without caching that document. Starting a grading retry cancels
 pending detail reads and refreshes only detail and retry state. Completion cancels
 pending detail reads and invalidates every trial query.
+The trial and workbench render the grading replacement's status as an action
+when its exact task version is readable. Selection rechecks the replacement's
+job detail before opening its workbench. A withheld or unresolved target is text.
 Published-task, draft and trial workspaces use the same data hook.
 
 Retained run, trial, transcript and trajectory views label token subtotals and cost

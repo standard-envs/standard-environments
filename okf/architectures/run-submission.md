@@ -1460,6 +1460,11 @@ since in production they were mostly quotas that reset hours later.
   that the group's failed current slots carry: the registry-retryable ones, and
   `platform_failure` (ticket 445, below).
 
+On every lane, a trial or workbench's grading retry status opens the replacement's
+own task version. The authorized job detail returns a nullable navigation task
+only for requests with include_navigation_task. The action checks that detail
+again before opening. The original trial and its grading keep their own reads.
+
 ## Operator retry, result recovery and judge switch (ticket 445, 2026-09-18)
 
 Principal rulings: "everything should be retryable and with a different judge if

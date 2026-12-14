@@ -47,6 +47,11 @@ with a positive target. The retained task reference, rewards and transcript use
 existing trial authorization. Activating Open task rechecks trial detail before
 opening the workbench.
 
+A grading replacement's workbench target comes from the replacement job's
+opted-in detail, which checks that job's task even when it grades a version other
+than the trial's original. The protected action re-reads that detail on selection.
+
+
 The schema guard permits the prepared task `document` and trial `metadata` JSON
 columns; SQL queries relational identity and revision fields rather than JSON fields.
 Preparation serializes task content and bounds and scrubs trial metadata. Task reads

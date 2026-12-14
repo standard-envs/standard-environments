@@ -1,0 +1,91 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:28.170578Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against the opted-in job detail route, exact visible_to lookup, TrialGradingRetryControl, useWorkbenchNavigation, and both seeded guide blocks. Adjacent unrelated sections were not reread."
+  details: "The grading replacement chip on both hosts checks its exact task on initial job detail and again on selection."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:28.170578Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against the opted-in job detail route, exact visible_to lookup, TrialGradingRetryControl, useWorkbenchNavigation, and both seeded guide blocks. Adjacent unrelated sections were not reread."
+  details: "The grading replacement chip on both hosts checks its exact task on initial job detail and again on selection."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:28.170578Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against the opted-in job detail route, exact visible_to lookup, TrialGradingRetryControl, useWorkbenchNavigation, and both seeded guide blocks. Adjacent unrelated sections were not reread."
+  details: "The grading replacement chip on both hosts checks its exact task on initial job detail and again on selection."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:28.170578Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against the opted-in job detail route, exact visible_to lookup, TrialGradingRetryControl, useWorkbenchNavigation, and both seeded guide blocks. Adjacent unrelated sections were not reread."
+  details: "The grading replacement chip on both hosts checks its exact task on initial job detail and again on selection."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:28.170578Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against the opted-in job detail route, exact visible_to lookup, TrialGradingRetryControl, useWorkbenchNavigation, and both seeded guide blocks. Adjacent unrelated sections were not reread."
+  details: "The grading replacement chip on both hosts checks its exact task on initial job detail and again on selection."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:30.457516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Reviewed the live-events and run-submission diff, searched downstream notes for grading replacement, retry, navigation_task_id, include_navigation_task and the changed source references, and inspected matching passages. No full reread."
+  details: "Downstream workflow and artifact contracts are outside the opted-in grading replacement navigation read."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:30.457516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Reviewed the live-events and run-submission diff, searched downstream notes for grading replacement, retry, navigation_task_id, include_navigation_task and the changed source references, and inspected matching passages. No full reread."
+  details: "Downstream workflow and artifact contracts are outside the opted-in grading replacement navigation read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:30.457516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Reviewed the live-events and run-submission diff, searched downstream notes for grading replacement, retry, navigation_task_id, include_navigation_task and the changed source references, and inspected matching passages. No full reread."
+  details: "Downstream workflow and artifact contracts are outside the opted-in grading replacement navigation read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:30.457516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Reviewed the live-events and run-submission diff, searched downstream notes for grading replacement, retry, navigation_task_id, include_navigation_task and the changed source references, and inspected matching passages. No full reread."
+  details: "Downstream workflow and artifact contracts are outside the opted-in grading replacement navigation read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:30.457516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Reviewed the live-events and run-submission diff, searched downstream notes for grading replacement, retry, navigation_task_id, include_navigation_task and the changed source references, and inspected matching passages. No full reread."
+  details: "Downstream workflow and artifact contracts are outside the opted-in grading replacement navigation read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:32.683310Z"
+  kind: reread
+  status: pass
+  method: "Searched the task QA and relay notes for client.ts, fetchJob, grading and navigation; checked their cited reader and launch paths against the client diff. Verified only the new grading chip requests navigation and the default fetchJob status path and launch contracts are unchanged. Other sections were not reread."
+  details: "Recorded no behavior change for Task QA or the self-hosted relay from the optional job navigation field."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:45:32.683310Z"
+  kind: reread
+  status: pass
+  method: "Searched the task QA and relay notes for client.ts, fetchJob, grading and navigation; checked their cited reader and launch paths against the client diff. Verified only the new grading chip requests navigation and the default fetchJob status path and launch contracts are unchanged. Other sections were not reread."
+  details: "Recorded no behavior change for Task QA or the self-hosted relay from the optional job navigation field."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:56:03.589211Z"
+  kind: reread
+  status: pass
+  method: "Read the updated grading paragraph against the two query keys in TrialGradingRetryControl, the ordinary observer in TrialRunAnalyze, and LiveEvents rerun and reread. Read the focused test output. Adjacent sections were not reread."
+  details: "Grading job events share the ordinary job prefix and keep separate response and activation keys."

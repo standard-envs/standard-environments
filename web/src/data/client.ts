@@ -87,6 +87,7 @@ export interface PlatformJob {
   readonly submittedBy?: string | null;
   readonly id: string;
   readonly taskId?: string;
+  readonly navigationTaskId?: string | null;
   readonly draftRevisionId?: string;
   readonly submittedAt: string;
   readonly kind: string;
@@ -213,6 +214,7 @@ const jobWireSchema = z.object({
   submitted_by: z.string().nullable().optional(),
   job_id: z.string().uuid(),
   task_id: z.string().uuid().nullable().default(null),
+  navigation_task_id: z.string().uuid().nullable().optional().catch(undefined),
   submitted_at: z.string().datetime({ offset: true }),
   kind: z.string().min(1),
   status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
@@ -743,6 +745,7 @@ async function parsedJobResponse(response: Response): Promise<PlatformJob> {
   return {
     id: wire.job_id,
     ...(wire.task_id ? { taskId: wire.task_id } : {}),
+    ...(wire.navigation_task_id !== undefined ? { navigationTaskId: wire.navigation_task_id } : {}),
     ...(wire.draft_revision_id
       ? { draftRevisionId: wire.draft_revision_id }
       : {}),
@@ -852,8 +855,11 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
 }
 
 /** Read durable state; TanStack Query owns how often this is called. */
-export function fetchJob(jobId: string): Promise<PlatformJob> {
-  return jobRequest(`/jobs/${jobId}`, {
+export function fetchJob(jobId: string, options?: { includeNavigationTask?: boolean }): Promise<PlatformJob> {
+  const path = options?.includeNavigationTask
+    ? `/jobs/${jobId}?include_navigation_task=true`
+    : `/jobs/${jobId}`;
+  return jobRequest(path, {
     method: "GET",
   });
 }

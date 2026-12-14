@@ -17,6 +17,7 @@ import { JudgeControls, LaneReadinessRecheck, useJudgeSetup } from "@/components
 import {
   fetchJob,
   isActiveStatus,
+  type PlatformJob,
 } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
 import {
@@ -43,6 +44,8 @@ import {
   type TrialAttemptFailure,
 } from "@/data/trial-stream";
 import { cn } from "@/lib/utils";
+import { useWorkbenchNavigation } from "@/lib/workbench-navigation";
+import { useZeroListChange } from "@/lib/zero-reads";
 
 const NO_JUDGE_HINT =
   "this run had no judge; a judge-graded task stays unscored unless you change the judge";
@@ -85,6 +88,13 @@ function FailureNote({
   );
 }
 
+/** Use the replacement's own exact task when the job detail authorizes it. */
+function gradingWorkbenchHref(job: PlatformJob, jobId: string | null): string | null {
+  return job.id === jobId && job.navigationTaskId === job.taskId
+    ? taskJobHref(job.id, job.navigationTaskId)
+    : null;
+}
+
 /** Offer a grading retry and let the caller place its judge picker. */
 export function TrialGradingRetryControl({
   trialId,
@@ -114,15 +124,20 @@ export function TrialGradingRetryControl({
   const stateStatus = state.data?.replacementStatus ?? null;
   // An active replacement re-reads the small job row when that job changes, not the
   // trial detail (Codex PR 395 r6).
-  const replacementKey = queryKeys.job(replacementJobId ?? "", devUserId);
+  const generation = useZeroListChange();
+  const jobKey = queryKeys.job(replacementJobId ?? "", devUserId);
+  const replacementKey = [...jobKey, "navigation", trialId, generation] as const;
   const replacementJob = useQuery({
     queryKey: replacementKey,
-    queryFn: () => fetchJob(replacementJobId ?? ""),
+    queryFn: () => fetchJob(replacementJobId ?? "", { includeNavigationTask: true }),
     enabled: replacementJobId !== null,
   });
+  const hasCurrentReplacement = replacementJobId !== null && state.isSuccess && state.fetchStatus === "idle";
+  const navigation = useWorkbenchNavigation(replacementKey, replacementJob.refetch, hasCurrentReplacement);
   const replacementMoving = replacementJobId !== null && isActiveStatus(stateStatus)
     && (replacementJob.data?.status === undefined || isActiveStatus(replacementJob.data.status));
-  useLiveSubjects([replacementMoving && liveSubject.job(replacementJobId)], replacementKey);
+  // One job event refreshes both response shapes through their shared prefix.
+  useLiveSubjects([replacementMoving && liveSubject.job(replacementJobId)], jobKey);
   const replacementStatus =
     replacementJob.data?.id === replacementJobId
       ? replacementJob.data.status
@@ -243,17 +258,28 @@ export function TrialGradingRetryControl({
   }
   if (!state.data) return null;
   const { attemptFailure, judgeSwitchable, sourceJudge } = state.data;
-  const replacementHref = replacementJobId && replacementJob.data?.id === replacementJobId && !replacementJob.isError
-    ? taskJobHref(replacementJobId, replacementJob.data.taskId) : null;
+  const replacementHref = hasCurrentReplacement && replacementJob.isSuccess && replacementJob.fetchStatus === "idle"
+    ? gradingWorkbenchHref(replacementJob.data, replacementJobId) : null;
   const replacementChip = (
     <Chip tone={active ? "accent" : replacementStatus === "succeeded" ? "ok" : "err"}>
       {active ? "retrying grading" : `grading retry ${replacementStatus ?? "unknown"}`}
       {!replacementHref && replacementJobId ? ` · ${replacementJobId}` : null}
     </Chip>
   );
-  const replacement = replacementHref ? (
-    <Link href={replacementHref} className="inline-flex">{replacementChip}</Link>
-  ) : replacementJobId ? replacementChip : null;
+  const replacement = replacementJobId ? (
+    <>
+      {replacementHref ? (
+        <button
+          type="button"
+          className="inline-flex"
+          onClick={() => void navigation.open((job) => gradingWorkbenchHref(job, replacementJobId))}
+        >
+          {replacementChip}
+        </button>
+      ) : replacementChip}
+      {navigation.notice && <span role="alert" className="text-err">{navigation.notice}</span>}
+    </>
+  ) : null;
   if (!state.data.retryable) {
     const offer = state.data.latestVersionRerun;
     // No agent output: the offer runs this trial's task alone, and a finished press
