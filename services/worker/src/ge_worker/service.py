@@ -2317,19 +2317,28 @@ class JobService:
         return declared_fallback(settings, requested_machine_type, vm_count)
 
     def _vm_transfer_context(self) -> VmTransferContext | None:
-        """Batch transfer regions and NAT mode from service settings when bound."""
+        """Batch transfer regions from service settings and CAS bucket placement."""
         services = getattr(self, "_services", None)
         if services is None:
             return None
         storage_settings = getattr(services.settings, "storage", None)
-        storage_region = getattr(storage_settings, "region", None)
-        if not storage_region:
-            storage_region = getattr(
-                getattr(services, "storage", None), "location", None
-            )
+        storage = getattr(services, "storage", None)
+        storage_settings_region = getattr(storage_settings, "region", None)
+        storage_location = getattr(storage, "location", None)
+        storage_region = storage_settings_region or storage_location
+        cas_data_locations: frozenset[str] = frozenset()
+        if storage is not None and (
+            not storage_settings_region
+            or not storage_location
+            or storage_settings_region.strip().lower() == storage_location
+        ):
+            raw_locs = getattr(storage, "data_locations", ())
+            if isinstance(raw_locs, (set, frozenset, list, tuple)):
+                cas_data_locations = frozenset(raw_locs)
         return vm_transfer_context_from_settings(
             services.settings.gcpbatch,
             cas_region=storage_region,
+            cas_data_locations=cas_data_locations,
         )
 
     def _runner_for(

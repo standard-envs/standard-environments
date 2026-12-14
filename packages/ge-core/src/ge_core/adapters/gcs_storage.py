@@ -370,6 +370,18 @@ class GcsStorage:
         return None
 
     @property
+    def data_locations(self) -> frozenset[str]:
+        """Lowercased member regions of a configurable GCS dual-region bucket."""
+        raw = getattr(self._bucket, "data_locations", None)
+        if isinstance(raw, (list, tuple, set, frozenset)):
+            return frozenset(
+                item.strip().lower()
+                for item in raw
+                if isinstance(item, str) and item.strip()
+            )
+        return frozenset()
+
+    @property
     def upload_concurrency(self) -> int:
         """The `StorageSettings.upload_concurrency` this store was opened with."""
         return self._upload_concurrency

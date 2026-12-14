@@ -508,21 +508,49 @@ def _norm_platform(platform: str | None) -> str:
     return (platform or "linux/amd64").strip().lower() or "linux/amd64"
 
 
-def _source_build_pull_evidence(
+def _source_build_pull_plan(
     job_dir: Path, approved_refs: Collection[str]
-) -> list[tuple[dict[str, set[str]], dict[tuple[str, str], int]]]:
-    """Per-builder `(completed_by_platform, partial_bytes_by_target)` from
-    `image-build-*.jsonl`. Each file is an independent disposable BuildKit cache:
-    deduplicate within each builder and sum across builders."""
+) -> list[
+    tuple[
+        list[tuple[str, str]],
+        dict[tuple[str, str], set[str]],
+        dict[tuple[str, str], int],
+    ]
+]:
+    """Per-builder `(ordered_completed_targets, blobs_by_target, partial_by_target)`
+    from `image-build-*.jsonl`. Preserves first-observed transfer order and per-target
+    observed `sha256:` blob digests so shared layers credit the supplying region."""
     candidates = {
         ref for ref in approved_refs if ref and registry_region_for(ref) is not None
     }
     if not candidates:
         return []
-    builders: list[tuple[dict[str, set[str]], dict[tuple[str, str], int]]] = []
+    builders: list[
+        tuple[
+            list[tuple[str, str]],
+            dict[tuple[str, str], set[str]],
+            dict[tuple[str, str], int],
+        ]
+    ] = []
     for log_path in sorted(job_dir.rglob("image-build-*.jsonl")):
-        completed_by_platform: dict[str, set[str]] = {}
+        completed_ordered: list[tuple[str, str]] = []
+        completed_seen: set[tuple[str, str]] = set()
+        blobs_by_target: dict[tuple[str, str], set[str]] = {}
         partial_by_target: dict[tuple[str, str], int] = {}
+
+        def _add_completed(
+            ref: str,
+            plat: str,
+            *,
+            seen: set[tuple[str, str]] = completed_seen,
+            ordered: list[tuple[str, str]] = completed_ordered,
+        ) -> None:
+            norm = _norm_platform(plat)
+            key = (ref, norm)
+            if key not in seen:
+                seen.add(key)
+                ordered.append((ref, plat.strip() or "linux/amd64"))
+
         with suppress(OSError, UnicodeDecodeError):
             for raw_line in log_path.read_text(encoding="utf-8").splitlines():
                 with suppress(json.JSONDecodeError):
@@ -535,33 +563,69 @@ def _source_build_pull_evidence(
                         if isinstance(raw_platform, str) and raw_platform.strip()
                         else "linux/amd64"
                     )
-                    ref_platforms = event.get("pulled_ref_platforms")
-                    pulled = event.get("pulled_refs")
-                    if isinstance(pulled, list):
-                        for ref in pulled:
-                            if isinstance(ref, str) and ref in candidates:
-                                raw_ref_plat = (
-                                    ref_platforms.get(ref)
-                                    if isinstance(ref_platforms, Mapping)
-                                    else None
-                                )
-                                if isinstance(raw_ref_plat, list):
-                                    ref_plats = [
-                                        p.strip()
-                                        for p in raw_ref_plat
-                                        if isinstance(p, str) and p.strip()
-                                    ]
-                                elif (
-                                    isinstance(raw_ref_plat, str)
-                                    and raw_ref_plat.strip()
+                    pulled_targets = event.get("pulled_targets")
+                    if isinstance(pulled_targets, list):
+                        for pair in pulled_targets:
+                            if (
+                                isinstance(pair, list)
+                                and len(pair) == 2
+                                and isinstance(pair[0], str)
+                                and pair[0] in candidates
+                                and isinstance(pair[1], str)
+                                and pair[1].strip()
+                            ):
+                                _add_completed(pair[0], pair[1].strip())
+                    else:
+                        ref_platforms = event.get("pulled_ref_platforms")
+                        pulled = event.get("pulled_refs")
+                        if isinstance(pulled, list):
+                            for ref in pulled:
+                                if isinstance(ref, str) and ref in candidates:
+                                    raw_ref_plat = (
+                                        ref_platforms.get(ref)
+                                        if isinstance(ref_platforms, Mapping)
+                                        else None
+                                    )
+                                    if isinstance(raw_ref_plat, list):
+                                        ref_plats = [
+                                            p.strip()
+                                            for p in raw_ref_plat
+                                            if isinstance(p, str) and p.strip()
+                                        ]
+                                    elif (
+                                        isinstance(raw_ref_plat, str)
+                                        and raw_ref_plat.strip()
+                                    ):
+                                        ref_plats = [raw_ref_plat.strip()]
+                                    else:
+                                        ref_plats = []
+                                    for ref_platform in ref_plats or [default_platform]:
+                                        _add_completed(ref, ref_platform)
+                    pulled_blobs = event.get("pulled_ref_blobs")
+                    if isinstance(pulled_blobs, Mapping):
+                        for ref, plat_blobs in pulled_blobs.items():
+                            if not (
+                                isinstance(ref, str)
+                                and ref in candidates
+                                and isinstance(plat_blobs, Mapping)
+                            ):
+                                continue
+                            for plat, digests in plat_blobs.items():
+                                if not (
+                                    isinstance(plat, str)
+                                    and plat.strip()
+                                    and isinstance(digests, list)
                                 ):
-                                    ref_plats = [raw_ref_plat.strip()]
-                                else:
-                                    ref_plats = []
-                                for ref_platform in ref_plats or [default_platform]:
-                                    completed_by_platform.setdefault(
-                                        ref_platform, set()
-                                    ).add(ref)
+                                    continue
+                                valid = {
+                                    d
+                                    for d in digests
+                                    if isinstance(d, str) and d.startswith("sha256:")
+                                }
+                                if valid:
+                                    blobs_by_target.setdefault(
+                                        (ref, _norm_platform(plat)), set()
+                                    ).update(valid)
                     partial_by_plat_map = event.get("partial_pull_bytes_by_platform")
                     if isinstance(partial_by_plat_map, Mapping):
                         for ref, plat_bytes in partial_by_plat_map.items():
@@ -599,13 +663,26 @@ def _source_build_pull_evidence(
                                     partial_by_target[key] = max(
                                         partial_by_target.get(key, 0), n_bytes
                                     )
-        for plat, refs in completed_by_platform.items():
-            norm_plat = _norm_platform(plat)
-            for ref in refs:
-                partial_by_target.pop((ref, norm_plat), None)
-        if completed_by_platform or partial_by_target:
-            builders.append((completed_by_platform, partial_by_target))
+        for ref, norm_plat in completed_seen:
+            partial_by_target.pop((ref, norm_plat), None)
+        if completed_ordered or partial_by_target:
+            builders.append((completed_ordered, blobs_by_target, partial_by_target))
     return builders
+
+
+def _source_build_pull_evidence(
+    job_dir: Path, approved_refs: Collection[str]
+) -> list[tuple[dict[str, set[str]], dict[tuple[str, str], int]]]:
+    """Per-builder `(completed_by_platform, partial_bytes_by_target)` view."""
+    out: list[tuple[dict[str, set[str]], dict[tuple[str, str], int]]] = []
+    for completed_ordered, _blobs, partial_by_target in _source_build_pull_plan(
+        job_dir, approved_refs
+    ):
+        completed_by_platform: dict[str, set[str]] = {}
+        for ref, plat in completed_ordered:
+            completed_by_platform.setdefault(plat, set()).add(ref)
+        out.append((completed_by_platform, partial_by_target))
+    return out
 
 
 def _source_build_fetched_ar_refs(
@@ -1171,13 +1248,15 @@ async def run_phase(
     )
     lock_ar_refs = await asyncio.to_thread(_lock_ar_refs, job_dir)
     partial_source_by_region: dict[str, int] = {}
-    source_batches: list[tuple[set[str], dict[str, str]]] = []
+    source_batches: list[
+        tuple[list[str], dict[str, str], dict[str, set[str]] | None]
+    ] = []
     if approvals:
         source_dep_refs = set(manifest.images.values()) - set(staged_images.values())
-        builder_evidence = await asyncio.to_thread(
-            _source_build_pull_evidence, job_dir, source_dep_refs
+        builder_plans = await asyncio.to_thread(
+            _source_build_pull_plan, job_dir, source_dep_refs
         )
-        for completed_by_platform, partial_by_target in builder_evidence:
+        for completed_ordered, blobs_by_target, partial_by_target in builder_plans:
             for (ref, norm_plat), n_bytes in partial_by_target.items():
                 if (ref, norm_plat) in measured_pull_targets or (
                     ref in lock_ar_refs and norm_plat == _norm_platform(None)
@@ -1188,18 +1267,34 @@ async def run_phase(
                     partial_source_by_region[region] = (
                         partial_source_by_region.get(region, 0) + n_bytes
                     )
-            for platform, refs in sorted(completed_by_platform.items()):
+            # Pack distinct refs of one builder into one ordered batch (preserving
+            # observed transfer order so shared blobs attribute to the supplying
+            # region); spill only duplicate-ref additional platforms into extra batches.
+            builder_waves: list[
+                tuple[list[str], dict[str, str], dict[str, set[str]]]
+            ] = []
+            for ref, platform in completed_ordered:
                 norm_plat = _norm_platform(platform)
-                batch_refs = {
+                if (ref, norm_plat) in measured_pull_targets or registry_region_for(
                     ref
-                    for ref in refs
-                    if (ref, norm_plat) not in measured_pull_targets
-                    and registry_region_for(ref) is not None
-                }
-                if batch_refs:
-                    source_batches.append(
-                        (batch_refs, {ref: platform for ref in batch_refs})
-                    )
+                ) is None:
+                    continue
+                placed = False
+                for wave_refs, wave_plats, wave_blobs in builder_waves:
+                    if ref not in wave_plats:
+                        wave_refs.append(ref)
+                        wave_plats[ref] = platform
+                        if observed := blobs_by_target.get((ref, norm_plat)):
+                            wave_blobs[ref] = set(observed)
+                        placed = True
+                        break
+                if not placed:
+                    init_blobs: dict[str, set[str]] = {}
+                    if observed := blobs_by_target.get((ref, norm_plat)):
+                        init_blobs[ref] = set(observed)
+                    builder_waves.append(([ref], {ref: platform}, init_blobs))
+            for wave_refs, wave_plats, wave_blobs in builder_waves:
+                source_batches.append((wave_refs, wave_plats, wave_blobs or None))
         host_ar_target_candidates: set[tuple[str, str]] = {
             (ref, _norm_platform(None))
             for ref in (set(staged_images.values()) | lock_ar_refs)
@@ -1225,7 +1320,7 @@ async def run_phase(
         } | newly_pulled_direct
     all_source_ar_targets = {
         (ref, _norm_platform(platforms[ref]))
-        for batch, platforms in source_batches
+        for batch, platforms, _blobs in source_batches
         for ref in batch
     }
     all_host_ar_targets = {
@@ -1264,10 +1359,16 @@ async def run_phase(
     # Disposable BuildKit starts with an empty cache separate from host Docker;
     # each builder file is measured independently and summed.
     measure_batches: list[
-        tuple[set[str], frozenset[str], Mapping[str, str] | None, dict[str, int]]
+        tuple[
+            Collection[str],
+            frozenset[str],
+            Mapping[str, str] | None,
+            dict[str, set[str]] | None,
+            dict[str, int],
+        ]
     ] = [
-        (batch_refs, frozenset(), platforms, {})
-        for batch_refs, platforms in source_batches
+        (batch_refs, frozenset(), platforms, blobs, {})
+        for batch_refs, platforms, blobs in source_batches
     ]
     if unmeasured_host_targets:
         host_by_plat: dict[str, set[str]] = {}
@@ -1286,30 +1387,44 @@ async def run_phase(
                     refs_for_plat,
                     cached_diff_ids,
                     {ref: plat for ref in refs_for_plat},
+                    None,
                     prior_host_rx_by_region,
                 )
             )
     if measure_registry_pull is not None:
         if measure_batches:
             accepts_platforms = False
+            accepts_transferred_blobs = False
             with suppress(TypeError, ValueError):
                 sig = inspect.signature(measure_registry_pull)
-                accepts_platforms = "platforms" in sig.parameters or any(
+                has_varkw = any(
                     p.kind is inspect.Parameter.VAR_KEYWORD
                     for p in sig.parameters.values()
                 )
-            for refs_batch, batch_cached, batch_platforms, prior_rx in measure_batches:
+                accepts_platforms = "platforms" in sig.parameters or has_varkw
+                accepts_transferred_blobs = (
+                    "transferred_blobs" in sig.parameters or has_varkw
+                )
+            for (
+                refs_batch,
+                batch_cached,
+                batch_platforms,
+                batch_blobs,
+                prior_rx,
+            ) in measure_batches:
                 try:
+                    kwargs: dict[str, Any] = {}
                     if (
                         accepts_platforms
                         and batch_platforms
                         and any(p != "linux/amd64" for p in batch_platforms.values())
                     ):
-                        extra = await measure_registry_pull(
-                            refs_batch, batch_cached, platforms=batch_platforms
-                        )
-                    else:
-                        extra = await measure_registry_pull(refs_batch, batch_cached)
+                        kwargs["platforms"] = batch_platforms
+                    if accepts_transferred_blobs and batch_blobs:
+                        kwargs["transferred_blobs"] = batch_blobs
+                    extra = await measure_registry_pull(
+                        refs_batch, batch_cached, **kwargs
+                    )
                 except Exception:  # noqa: BLE001 -- metering must never fail a phase
                     logger.warning(
                         "registry pull byte measurement failed", exc_info=True
@@ -1539,6 +1654,7 @@ async def _measure_registry_pull_bytes_by_region(
     cached_diff_ids: Collection[str] = (),
     *,
     platforms: Mapping[str, str] | None = None,
+    transferred_blobs: Mapping[str, Collection[str]] | None = None,
 ) -> dict[str, int] | None:
     """Measure deduplicated uncached compressed AR bytes by region for *references*."""
     ar_refs = [
@@ -1551,7 +1667,10 @@ async def _measure_registry_pull_bytes_by_region(
     )
     try:
         return await resolver.compressed_layer_bytes_by_region(
-            ar_refs, cached_diff_ids=cached_diff_ids, platforms=platforms
+            ar_refs,
+            cached_diff_ids=cached_diff_ids,
+            platforms=platforms,
+            transferred_blobs=transferred_blobs,
         )
     except (ImageResolveError, ValueError):
         logger.warning("registry compressed layer lookup failed", exc_info=True)

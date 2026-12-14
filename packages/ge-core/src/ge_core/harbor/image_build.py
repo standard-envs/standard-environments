@@ -72,10 +72,6 @@ _BUILDKIT_HEADER_PLATFORM_RE = re.compile(
 )
 _BUILDKIT_HEADER_BRACKET_RE = re.compile(r"^\[([^\]]+)\]\s+FROM\s+")
 _BUILDKIT_STEP_FRAC_RE = re.compile(r"^\d+/\d+$")
-_DOCKERFILE_FROM_RE = re.compile(
-    r"^\s*FROM(?:\s+--platform=(\S+))?\s+(\S+)(?:\s+AS\s+(\S+))?",
-    re.I,
-)
 _BUILDKIT_BLOB_PROGRESS_RE = re.compile(
     r"^(sha256:[0-9a-f]{64})\s+([0-9]+(?:\.[0-9]+)?)\s*"
     r"(B|kB|KB|KiB|MB|MiB|GB|GiB|TB|TiB)\s*/"
@@ -105,49 +101,46 @@ def _build_platform_from_args(args: tuple[str, ...]) -> str:
 
 
 def _dockerfile_stage_platforms(
-    dockerfile: Path, registry_images: Mapping[str, str]
+    dockerfile: Path,
+    registry_images: Mapping[str, str],
+    *,
+    build_args: Mapping[str, str] | None = None,
 ) -> dict[tuple[str, str], str | None]:
     """Map `(stage_key, ref) -> platform_or_None` for every `FROM` in *dockerfile*.
 
-    `None` means the stage omitted `--platform` and inherits the build's default
-    platform (never another stage's `--platform` override).
+    Reuses `image_sources.dockerfile_stage_platforms` for full global `ARG` and
+    recipe *build_args* resolution. Explicit `AS <name>` aliases always take
+    precedence over generated `stage-<idx>` keys regardless of stage order.
     """
-    from ge_core.harbor.image_sources import dockerfile_instructions
+    from ge_core.harbor.image_sources import dockerfile_stage_platforms
 
-    found: dict[tuple[str, str], str | None] = {}
-    stage_idx = 0
+    generated: dict[tuple[str, str], str | None] = {}
+    explicit: dict[tuple[str, str], str | None] = {}
     with contextlib.suppress(OSError, UnicodeDecodeError, ImageSourceError):
         text = dockerfile.read_text(encoding="utf-8")
-        for line in dockerfile_instructions(text):
-            match = _DOCKERFILE_FROM_RE.match(line)
-            if not match:
-                continue
-            raw_platform = match.group(1)
-            dep = match.group(2).strip()
-            stage_name = match.group(3)
-            platform: str | None = None
-            if raw_platform is not None:
-                candidate = raw_platform.strip().lower()
-                if candidate and "$" not in candidate:
-                    platform = candidate
+        for stage_idx, stage_alias, dep, platform in dockerfile_stage_platforms(
+            text, build_args
+        ):
             ref = registry_images.get(dep) or (
                 dep if dep in registry_images.values() else None
             )
             if ref:
-                found[(f"stage-{stage_idx}", ref)] = platform
-                if stage_name and stage_name.strip():
-                    found[(stage_name.strip().lower(), ref)] = platform
-            stage_idx += 1
-    return found
+                generated[(f"stage-{stage_idx}", ref)] = platform
+                if stage_alias:
+                    explicit[(stage_alias, ref)] = platform
+    return {**generated, **explicit}
 
 
 def _dockerfile_ref_platforms(
-    dockerfile: Path, registry_images: Mapping[str, str]
+    dockerfile: Path,
+    registry_images: Mapping[str, str],
+    *,
+    build_args: Mapping[str, str] | None = None,
 ) -> dict[str, list[str]]:
     """Extract all per-ref `FROM --platform=<p>` overrides declared in *dockerfile*."""
     found: dict[str, set[str]] = {}
     for (_stage, ref), platform in _dockerfile_stage_platforms(
-        dockerfile, registry_images
+        dockerfile, registry_images, build_args=build_args
     ).items():
         if platform:
             found.setdefault(ref, set()).add(platform)
@@ -202,11 +195,12 @@ class _BuildPullTracker:
         ]
         self._targets = self._exact_targets
         self._pending = ""
-        self._step_refs: dict[str, set[str]] = {}
+        self._step_refs: dict[str, list[str]] = {}
         self._step_platform: dict[str, str] = {}
         self._step_stage: dict[str, str] = {}
         self._step_done: set[str] = set()
         self._step_transferred: set[str] = set()
+        self._step_transfer_order: list[str] = []
         self._step_cached: set[str] = set()
         self._step_blob_bytes: dict[str, dict[str, int]] = {}
 
@@ -251,41 +245,69 @@ class _BuildPullTracker:
             return declared[0]
         return self._default_platform
 
-    def _completed_targets(self) -> set[tuple[str, str]]:
-        """Return every `(ref, platform)` pair completed with observed transfer."""
-        targets: set[tuple[str, str]] = set()
-        for step_id in self._step_done:
-            if step_id not in self._step_transferred:
+    def _completed_targets_ordered(self) -> list[tuple[str, str]]:
+        """Return completed `(ref, platform)` pairs in first-observed transfer order."""
+        ordered: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for step_id in self._step_transfer_order:
+            if step_id not in self._step_done:
                 continue
             for ref in self._step_refs.get(step_id, ()):
-                targets.add((ref, self._step_platform_for(step_id, ref)))
-        return targets
+                target = (ref, self._step_platform_for(step_id, ref))
+                if target not in seen:
+                    seen.add(target)
+                    ordered.append(target)
+        return ordered
+
+    def _completed_targets(self) -> set[tuple[str, str]]:
+        """Return every `(ref, platform)` pair completed with observed transfer."""
+        return set(self._completed_targets_ordered())
+
+    def finish_pulled_targets(self) -> list[list[str]]:
+        """Return completed `[ref, platform]` pairs in first-observed transfer order."""
+        self._flush_pending()
+        return [[ref, plat] for ref, plat in self._completed_targets_ordered()]
+
+    def finish_pulled_blobs(self) -> dict[str, dict[str, list[str]]]:
+        """Return `{ref: {platform: sorted_blob_digests}}` for completed steps."""
+        self._flush_pending()
+        by_target: dict[tuple[str, str], set[str]] = {}
+        for step_id in self._step_transfer_order:
+            if step_id not in self._step_done:
+                continue
+            blobs = self._step_blob_bytes.get(step_id)
+            if not blobs:
+                continue
+            for ref in self._step_refs.get(step_id, ()):
+                target = (ref, self._step_platform_for(step_id, ref))
+                by_target.setdefault(target, set()).update(blobs.keys())
+        out: dict[str, dict[str, list[str]]] = {}
+        for ref, plat in sorted(by_target):
+            out.setdefault(ref, {})[plat] = sorted(by_target[(ref, plat)])
+        return out
 
     def finish_partial_by_platform(self) -> dict[str, dict[str, int]]:
         """Return `{ref: {platform: bytes}}` for unfinished pulls."""
         self._flush_pending()
         completed_targets = self._completed_targets()
         partial_by_target_blob: dict[tuple[str, str], dict[str, int]] = {}
-        seen_partial_blobs: set[tuple[str, str]] = set()
+        seen_partial_owner: dict[tuple[str, str], tuple[str, str]] = {}
         for step_id, blobs in self._step_blob_bytes.items():
             if step_id in self._step_done:
                 continue
-            refs = sorted(self._step_refs.get(step_id, ()))
+            refs = sorted(set(self._step_refs.get(step_id, ())))
             if not refs:
                 continue
             ref = refs[0]
             step_plat = self._step_platform_for(step_id, ref)
             if any((r, step_plat) in completed_targets for r in refs):
                 continue
-            target_blobs = partial_by_target_blob.setdefault((ref, step_plat), {})
+            target = (ref, step_plat)
             for blob_digest, n_bytes in blobs.items():
                 blob_key = (step_plat, blob_digest)
-                if blob_key in seen_partial_blobs and blob_digest not in target_blobs:
-                    continue
-                seen_partial_blobs.add(blob_key)
-                target_blobs[blob_digest] = max(
-                    target_blobs.get(blob_digest, 0), n_bytes
-                )
+                owner = seen_partial_owner.setdefault(blob_key, target)
+                owner_blobs = partial_by_target_blob.setdefault(owner, {})
+                owner_blobs[blob_digest] = max(owner_blobs.get(blob_digest, 0), n_bytes)
         by_ref: dict[str, dict[str, int]] = {}
         for ref, plat in sorted(partial_by_target_blob):
             total = sum(partial_by_target_blob[(ref, plat)].values())
@@ -294,14 +316,16 @@ class _BuildPullTracker:
         return by_ref
 
     def finish(self) -> tuple[list[str], dict[str, int]]:
-        """Flush trailing line and return `(completed_refs, partial_bytes_by_ref)`."""
+        """Flush trailing line and return `(ordered_completed_refs, partial_bytes)`."""
         self._flush_pending()
-        completed = {ref for ref, _ in self._completed_targets()}
+        completed = list(
+            dict.fromkeys(ref for ref, _ in self._completed_targets_ordered())
+        )
         partial_by_plat = self.finish_partial_by_platform()
         partial_bytes = {
             ref: sum(plats.values()) for ref, plats in sorted(partial_by_plat.items())
         }
-        return sorted(completed), partial_bytes
+        return completed, partial_bytes
 
     def finish_platforms(self) -> dict[str, list[str]]:
         """Return `{ref: sorted_platforms}` for every completed pull step."""
@@ -310,6 +334,16 @@ class _BuildPullTracker:
         for ref, plat in self._completed_targets():
             by_ref.setdefault(ref, set()).add(plat)
         return {ref: sorted(plats) for ref, plats in sorted(by_ref.items())}
+
+    def _record_step_ref(self, step_id: str, ref: str) -> None:
+        refs = self._step_refs.setdefault(step_id, [])
+        if ref not in refs:
+            refs.append(ref)
+
+    def _mark_transferred(self, step_id: str) -> None:
+        if step_id not in self._step_transferred:
+            self._step_transferred.add(step_id)
+            self._step_transfer_order.append(step_id)
 
     def _scan_line(self, raw_line: str) -> None:
         match = _BUILDKIT_STEP_RE.match(raw_line.strip())
@@ -331,12 +365,12 @@ class _BuildPullTracker:
             matched_exact = False
             for ref, tokens in self._exact_targets:
                 if any(token in body for token in tokens):
-                    self._step_refs.setdefault(step_id, set()).add(ref)
+                    self._record_step_ref(step_id, ref)
                     matched_exact = True
             if not matched_exact:
                 for ref, digest_token in self._unique_digest_targets:
                     if digest_token in body:
-                        self._step_refs.setdefault(step_id, set()).add(ref)
+                        self._record_step_ref(step_id, ref)
             return
         if body.startswith("CACHED"):
             self._step_cached.add(step_id)
@@ -345,11 +379,11 @@ class _BuildPullTracker:
             self._step_done.add(step_id)
             return
         if body.startswith("extracting sha256:"):
-            self._step_transferred.add(step_id)
+            self._mark_transferred(step_id)
             return
         progress = _BUILDKIT_BLOB_PROGRESS_RE.match(body)
         if progress:
-            self._step_transferred.add(step_id)
+            self._mark_transferred(step_id)
             blob_digest = progress.group(1)
             n_bytes = int(
                 round(float(progress.group(2)) * _SIZE_UNIT_BYTES[progress.group(3)])
@@ -585,9 +619,15 @@ class TaskImageBuilder:
                 pulled_refs, partial_pull_bytes = pull_tracker.finish()
                 extra["pulled_refs"] = pulled_refs
                 extra["platform"] = build_platform
+                pulled_targets = pull_tracker.finish_pulled_targets()
+                if pulled_targets:
+                    extra["pulled_targets"] = pulled_targets
                 ref_platforms = pull_tracker.finish_platforms()
                 if ref_platforms:
                     extra["pulled_ref_platforms"] = ref_platforms
+                pulled_blobs = pull_tracker.finish_pulled_blobs()
+                if pulled_blobs:
+                    extra["pulled_ref_blobs"] = pulled_blobs
                 if partial_pull_bytes:
                     extra["partial_pull_bytes"] = partial_pull_bytes
                 partial_by_plat = pull_tracker.finish_partial_by_platform()
@@ -870,10 +910,10 @@ class TaskImageBuilder:
             if alias in recipe_deps or ref in recipe_deps
         }
         self._active_build_stage_platforms = _dockerfile_stage_platforms(
-            dockerfile, self._active_build_images
+            dockerfile, self._active_build_images, build_args=recipe.args
         )
         self._active_build_ref_platforms = _dockerfile_ref_platforms(
-            dockerfile, self._active_build_images
+            dockerfile, self._active_build_images, build_args=recipe.args
         )
         try:
             await self.command(*args, timeout=timeout)

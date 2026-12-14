@@ -7,7 +7,7 @@ adopted Batch job never records an attempt twice. Nothing here refuses a launch.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Container, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -95,14 +95,17 @@ class VmTransferContext:
 
     cas_region: str = DEFAULT_TRANSFER_REGION
     registry_region: str = DEFAULT_TRANSFER_REGION
+    #: Member regions of a configurable GCS dual-region (`customPlacementConfig`).
+    cas_data_locations: frozenset[str] = frozenset()
 
 
 def vm_transfer_context_from_settings(
     settings: GcpBatchSettings,
     *,
     cas_region: str | None = None,
+    cas_data_locations: Iterable[str] = (),
 ) -> VmTransferContext:
-    """Build `VmTransferContext` from Batch *settings* and CAS bucket location."""
+    """Build `VmTransferContext` from Batch *settings* and CAS bucket placement."""
     resolved_cas = (
         (cas_region or "").strip().lower() or settings.region or DEFAULT_TRANSFER_REGION
     )
@@ -111,9 +114,15 @@ def vm_transfer_context_from_settings(
         or settings.region
         or resolved_cas
     )
+    normalized_data_locations = frozenset(
+        loc.strip().lower()
+        for loc in cas_data_locations
+        if isinstance(loc, str) and loc.strip()
+    )
     return VmTransferContext(
         cas_region=resolved_cas,
         registry_region=registry_region,
+        cas_data_locations=normalized_data_locations,
     )
 
 
@@ -473,15 +482,22 @@ _DUAL_REGIONS: dict[str, frozenset[str]] = {
 }
 
 
-def _same_gcs_location(attempt_region: str, cas_region: str) -> bool:
+def _same_gcs_location(
+    attempt_region: str,
+    cas_region: str,
+    cas_data_locations: Container[str] = (),
+) -> bool:
     """Whether *attempt_region* is same-location as GCS *cas_region*.
 
     Per GCP Cloud Storage network pricing, a single region is NOT same-location
-    as a multi-region (`us`, `europe`, `asia`); only exact single-region matches
-    and predefined dual-region members (`nam4`, `eur4`, `eur5`, `eur7`, `eur8`,
-    `asia1`) are exempt.
+    as a multi-region (`us`, `europe`, `asia`); exact single-region matches,
+    configurable dual-region members (*cas_data_locations*), and predefined
+    dual-region members (`nam4`, `eur4`, `eur5`, `eur7`, `eur8`, `asia1`) are
+    exempt.
     """
     if attempt_region == cas_region:
+        return True
+    if attempt_region in cas_data_locations:
         return True
     members = _DUAL_REGIONS.get(cas_region)
     return members is not None and attempt_region in members
@@ -513,7 +529,9 @@ async def _record_vm_transfers(
     legs: list[tuple[TransferKind, str, int]] = []
     if (
         attempt.region is not None
-        and not _same_gcs_location(attempt.region, ctx.cas_region)
+        and not _same_gcs_location(
+            attempt.region, ctx.cas_region, ctx.cas_data_locations
+        )
         and used.cas_read_bytes is not None
         and used.cas_read_bytes > 0
     ):
@@ -624,15 +642,36 @@ async def record_close(
                 ended_at,
                 vm_transfer or VmTransferContext(),
             )
-    if used is not None:
-        await _record_measurement(session, attempt, used)
+        if used is not None:
+            await _record_measurement(session, attempt, used)
+    elif used is not None:
+        # Late usage arriving after a `final=True` close with `usage=None`: write
+        # the measurement once and, on that first insertion, emit any missing
+        # idempotent VM transfer legs using the committed close's payer & ended_at.
+        inserted_measurement = await _record_measurement(session, attempt, used)
+        if inserted_measurement:
+            existing_close = (
+                await session.execute(
+                    sa.select(
+                        ComputeUsageClose.payer, ComputeUsageClose.ended_at
+                    ).where(ComputeUsageClose.attempt_id == attempt.attempt_id)
+                )
+            ).one_or_none()
+            if existing_close is not None and existing_close[0] == Payer.USER:
+                await _record_vm_transfers(
+                    session,
+                    attempt,
+                    used,
+                    existing_close[1],
+                    vm_transfer or VmTransferContext(),
+                )
     return True
 
 
 async def _record_measurement(
     session: AsyncSession, attempt: ComputeUsageAttempt, used: PhaseUsage
-) -> None:
-    """Append *used* for *attempt*, keyed by its job's one task, agent and model."""
+) -> bool:
+    """Append *used* for *attempt*, returning True iff a new row was inserted."""
     task = agent = model = None
     if attempt.subject_kind == "job":
         job = await session.get(JobSubmission, UUID(attempt.subject_id))
@@ -649,7 +688,7 @@ async def _record_measurement(
         ).items()
         if key in columns
     }
-    await session.execute(
+    result = await session.execute(
         pg_insert(ComputeUsageMeasurement)
         .values(
             attempt_id=attempt.attempt_id,
@@ -661,7 +700,9 @@ async def _record_measurement(
             interval_seconds=Decimal(str(used.interval_seconds)),
         )
         .on_conflict_do_nothing(index_elements=["attempt_id"])
+        .returning(ComputeUsageMeasurement.attempt_id)
     )
+    return result.scalar_one_or_none() is not None
 
 
 async def graded_identity(

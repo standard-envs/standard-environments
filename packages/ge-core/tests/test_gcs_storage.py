@@ -2046,10 +2046,18 @@ async def test_all_exist_refuses_a_confirmed_absence_despite_another_error() -> 
 
 
 def test_gcs_storage_location_returns_lowercased_bucket_location() -> None:
-    """`location` returns lowercased bucket location when known, else None."""
+    """`location` and `data_locations` return lowercased bucket placement metadata."""
     client = FakeStorageClient()
     bucket = client.bucket(BUCKET)
     bucket.location = "US-EAST1"
-    assert gcs_storage(client, BUCKET).location == "us-east1"
+    storage = gcs_storage(client, BUCKET)
+    assert storage.location == "us-east1"
+    assert storage.data_locations == frozenset()
+    bucket.location = "US"
+    bucket.data_locations = ["US-CENTRAL1", "US-EAST1"]
+    assert storage.location == "us"
+    assert storage.data_locations == frozenset({"us-central1", "us-east1"})
     bucket.location = ""
-    assert gcs_storage(client, BUCKET).location is None
+    bucket.data_locations = []
+    assert storage.location is None
+    assert storage.data_locations == frozenset()

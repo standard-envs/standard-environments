@@ -805,3 +805,113 @@ async def test_compressed_layer_bytes_respects_target_platform():
     assert await v9_resolver.compressed_layer_bytes_by_region(
         [v9_ref], platforms={v9_ref: "linux/arm64/v9"}
     ) == {"us-west1": 500}
+
+    # Index listing amd64/v3 before amd64/v1 (or baseline amd64) matches amd64/v1
+    # for `linux/amd64` and `linux/amd64/v1` while keeping `linux/amd64/v3` distinct.
+    amd_idx = "sha256:" + "7" * 64
+    v3_digest = "sha256:" + "8" * 64
+    v1_digest = "sha256:" + "9" * 64
+    amd_ref = f"us-west1-docker.pkg.dev/p/ge/amd-v3-first@{amd_idx}"
+
+    def amd_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith(f"/manifests/{amd_idx}"):
+            return httpx.Response(
+                200,
+                json={
+                    "manifests": [
+                        {
+                            "digest": v3_digest,
+                            "platform": {
+                                "os": "linux",
+                                "architecture": "amd64",
+                                "variant": "v3",
+                            },
+                        },
+                        {
+                            "digest": v1_digest,
+                            "platform": {
+                                "os": "linux",
+                                "architecture": "amd64",
+                                "variant": "v1",
+                            },
+                        },
+                    ]
+                },
+            )
+        if path.endswith(f"/manifests/{v3_digest}"):
+            return httpx.Response(
+                200,
+                json={"layers": [{"digest": "sha256:" + "e" * 64, "size": 300}]},
+            )
+        if path.endswith(f"/manifests/{v1_digest}"):
+            return httpx.Response(
+                200,
+                json={"layers": [{"digest": "sha256:" + "f" * 64, "size": 150}]},
+            )
+        return httpx.Response(404)
+
+    amd_resolver = _resolver(amd_handler)
+    assert await amd_resolver.compressed_layer_bytes_by_region([amd_ref]) == {
+        "us-west1": 150
+    }
+    assert await amd_resolver.compressed_layer_bytes_by_region(
+        [amd_ref], platforms={amd_ref: "linux/amd64/v1"}
+    ) == {"us-west1": 150}
+    assert await amd_resolver.compressed_layer_bytes_by_region(
+        [amd_ref], platforms={amd_ref: "linux/amd64/v3"}
+    ) == {"us-west1": 300}
+
+
+async def test_shared_layer_attributes_to_supplying_registry_by_order_and_blobs():
+    """Shared blobs across regions attribute to the supplying ref (not lexical east)."""
+    west_digest = "sha256:" + "1" * 64
+    east_digest = "sha256:" + "2" * 64
+    shared_blob = "sha256:" + "a" * 64
+    west_blob = "sha256:" + "b" * 64
+    east_blob = "sha256:" + "c" * 64
+    west_ref = f"us-west1-docker.pkg.dev/p/ge/w@{west_digest}"
+    east_ref = f"us-east1-docker.pkg.dev/p/ge/e@{east_digest}"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith(f"/manifests/{west_digest}"):
+            return httpx.Response(
+                200,
+                json={
+                    "layers": [
+                        {"digest": shared_blob, "size": 500_000_000},
+                        {"digest": west_blob, "size": 10_000_000},
+                    ]
+                },
+            )
+        if path.endswith(f"/manifests/{east_digest}"):
+            return httpx.Response(
+                200,
+                json={
+                    "layers": [
+                        {"digest": shared_blob, "size": 500_000_000},
+                        {"digest": east_blob, "size": 10_000_000},
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    resolver = _resolver(handler)
+    # 1. Ordered [west, east] assigns shared 500 MB to us-west1, not lexical us-east1.
+    assert await resolver.compressed_layer_bytes_by_region([west_ref, east_ref]) == {
+        "us-west1": 510_000_000,
+        "us-east1": 10_000_000,
+    }
+    # 2. Even if east appears first (concurrent finish), transferred_blobs attributes
+    # the shared 500 MB blob strictly to west where BuildKit downloaded it.
+    assert await resolver.compressed_layer_bytes_by_region(
+        [east_ref, west_ref],
+        transferred_blobs={
+            west_ref: [shared_blob, west_blob],
+            east_ref: [east_blob],
+        },
+    ) == {
+        "us-west1": 510_000_000,
+        "us-east1": 10_000_000,
+    }

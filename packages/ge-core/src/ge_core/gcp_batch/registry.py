@@ -269,13 +269,39 @@ class RegistryImageResolver:
         *,
         cached_diff_ids: Collection[str] = (),
         platforms: Mapping[str, str] | None = None,
+        transferred_blobs: Mapping[str, Collection[str]] | None = None,
     ) -> dict[str, int] | None:
-        """Sum deduplicated uncached compressed AR bytes by region and platform."""
-        ar_refs = sorted(
-            {ref for ref in references if ref and registry_region_for(ref) is not None}
-        )
+        """Sum deduplicated uncached compressed AR bytes by region and platform.
+
+        Preserves caller order when *references* is an ordered `list`/`tuple` so
+        shared blobs attribute to the registry that actually pulled them first;
+        when *transferred_blobs* is given, any blob positively observed on one or
+        more refs is attributed only to those supplying refs.
+        """
+        if isinstance(references, (list, tuple)):
+            ar_refs = list(
+                dict.fromkeys(
+                    ref
+                    for ref in references
+                    if ref and registry_region_for(ref) is not None
+                )
+            )
+        else:
+            ar_refs = sorted(
+                {
+                    ref
+                    for ref in references
+                    if ref and registry_region_for(ref) is not None
+                }
+            )
         if not ar_refs:
             return {}
+        blob_suppliers: dict[str, set[str]] = {}
+        if transferred_blobs is not None:
+            for sup_ref, digests in transferred_blobs.items():
+                for sup_digest in digests:
+                    if isinstance(sup_digest, str) and sup_digest:
+                        blob_suppliers.setdefault(sup_digest, set()).add(sup_ref)
         cached = frozenset(cached_diff_ids)
         seen: set[str] = set()
         by_region: dict[str, int] = {}
@@ -325,6 +351,9 @@ class RegistryImageResolver:
                     continue
                 blob_digest = item.get("digest")
                 if isinstance(blob_digest, str) and blob_digest:
+                    suppliers = blob_suppliers.get(blob_digest)
+                    if suppliers is not None and reference not in suppliers:
+                        continue
                     if blob_digest in seen:
                         continue
                     seen.add(blob_digest)
@@ -492,9 +521,13 @@ def _split_digest_reference(reference: str) -> tuple[str, str, str]:
 
 
 def _canonical_variant(arch: str, variant: str | None) -> str | None:
-    """Canonicalize equivalent OCI variants without turning baselines into wildcards."""
+    """Canonicalize OCI baseline variants without treating baselines as wildcards."""
+    if arch == "amd64" and variant in (None, "v1"):
+        return "v1"
     if arch == "arm64" and variant in (None, "v8"):
         return "v8"
+    if arch == "arm" and variant in (None, "v7"):
+        return "v7"
     return variant
 
 

@@ -2446,3 +2446,107 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         "us-west1": 600_000_000,
     }
     assert usage_mp.registry_pull_bytes == 600_000_000
+
+    # 8. Builder pulling west then east with shared blob passes observed order
+    # and per-ref transferred_blobs so west claims the shared layer (not east).
+    west_s = "us-west1-docker.pkg.dev/p/ge-source-mirror/west@sha256:" + "c" * 64
+    east_s = "us-east1-docker.pkg.dev/p/ge-source-mirror/east@sha256:" + "d" * 64
+    shared_b = "sha256:" + "5" * 64
+    east_b = "sha256:" + "6" * 64
+    shared_task = tmp_path / "shared-blob-task"
+    (shared_task / "environment").mkdir(parents=True)
+    (shared_task / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy = "on_demand"\n\n'
+        '[metadata.ge.build_network]\nmode = "none"\n\n'
+        f'[metadata.ge.source_images]\n"west:1" = "{west_s}"\n'
+        f'"east:1" = "{east_s}"\n'
+    )
+    (shared_task / "environment" / "Dockerfile").write_text(
+        "FROM west:1 AS w\nFROM east:1\nCOPY --from=w /x /x\n"
+    )
+    stored_shared = await task_cas.put_dir_layered(shared_task)
+    manifest_shared = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_shared.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_shared.digest}"}],
+            },
+            "images": {
+                sidecar_local_name(): sidecar,
+                "west:1": west_s,
+                "east:1": east_s,
+            },
+        }
+    )
+    await named.write(
+        manifest_object(manifest_shared.job_id, BatchPhase.AGENT),
+        manifest_shared.model_dump_json().encode(),
+    )
+    shared_ev = json.dumps(
+        {
+            "role": "environment",
+            "command": ["buildx", "build", "--builder"],
+            "platform": "linux/amd64",
+            "pulled_refs": [west_s, east_s],
+            "pulled_targets": [[west_s, "linux/amd64"], [east_s, "linux/amd64"]],
+            "pulled_ref_blobs": {
+                west_s: {"linux/amd64": [shared_b]},
+                east_s: {"linux/amd64": [east_b]},
+            },
+        }
+    )
+    work_sh = tmp_path / "work_shared_blob"
+    job_dir_sh = work_sh / "runner" / str(manifest_shared.job_id)
+    res_sh = job_dir_sh / "jobs" / str(manifest_shared.job_id) / "result.json"
+    net_sh = tmp_path / "net_sh"
+    net_sh.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    net_sh_after = (
+        "Inter-| R | T\\n face |b\\n ens4: 700000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    harbor_sh = tmp_path / "fake-harbor-sh"
+    harbor_sh.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_sh}/jobs/{manifest_shared.job_id}/t1"\n'
+        f"printf '%s\\n' '{shared_ev}' > "
+        f'"{job_dir_sh}/jobs/{manifest_shared.job_id}/t1/image-build-environment.jsonl"\n'
+        f'printf "{net_sh_after}" > "{net_sh}"\n'
+        f'printf \'{{"id":"{manifest_shared.job_id}"}}\' > "{res_sh}"\n'
+        "exit 0\n"
+    )
+    harbor_sh.chmod(0o755)
+    seen_order: list[list[str]] = []
+    seen_blobs: list[dict[str, set[str]]] = []
+
+    async def measure_shared(
+        refs, _cached, *, transferred_blobs=None, **_kw
+    ) -> dict[str, int]:
+        seen_order.append(list(refs))
+        seen_blobs.append({k: set(v) for k, v in (transferred_blobs or {}).items()})
+        return {"us-west1": 510_000_000, "us-east1": 10_000_000}
+
+    await run_phase(
+        job_id=manifest_shared.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_sh,
+        secret=None,
+        harbor_bin=str(harbor_sh),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(fake_docker)),
+        usage=_Sampled(),
+        net_dev=net_sh,
+        measure_registry_pull=measure_shared,
+    )
+    assert seen_order == [[west_s, east_s]]
+    assert seen_blobs == [{west_s: {shared_b}, east_s: {east_b}}]
+    usage_sh = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest_shared.job_id, BatchPhase.AGENT))
+    )
+    assert usage_sh.registry_pull_bytes_by_region == {
+        "us-east1": 10_000_000,
+        "us-west1": 510_000_000,
+    }

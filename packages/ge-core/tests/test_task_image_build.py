@@ -1159,7 +1159,7 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     # First build evicted pull lines (>1 MiB), yet kept pulled_refs + platform.
     assert base_ref not in build_events[0]["output"]
     assert copy_ref not in build_events[0]["output"]
-    assert build_events[0]["pulled_refs"] == sorted([base_ref, copy_ref])
+    assert build_events[0]["pulled_refs"] == [base_ref, copy_ref]
     assert build_events[0]["platform"] == "linux/arm64"
     assert "partial_pull_bytes" not in build_events[0]
     # Second build aborted before pulling any layers -> empty pulled_refs.
@@ -1213,7 +1213,7 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
             "#6 DONE 0.2s\n"
         ).encode()
     )
-    assert stage_tracker.finish() == (sorted([amd_ref, arm_ref]), {})
+    assert stage_tracker.finish() == ([arm_ref, amd_ref], {})
     assert stage_tracker.finish_platforms() == {
         arm_ref: ["linux/arm64"],
         amd_ref: ["linux/amd64"],
@@ -1355,3 +1355,91 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
         ).encode()
     )
     assert no_stage_tracker.finish_platforms() == {arm_ref: ["linux/amd64"]}
+
+    # ARG-based FROM ref (both Dockerfile default and recipe build_args override)
+    # resolves before matching stage platforms.
+    arg_df = tmp_path / "arg-from.Dockerfile"
+    arg_df.write_text(
+        f"ARG BASE={arm_ref}\n"
+        "ARG PLAT=linux/arm64\n"
+        "FROM --platform=${PLAT} ${BASE} AS active\n"
+    )
+    arg_stages = image_build._dockerfile_stage_platforms(arg_df, {"base:1": arm_ref})
+    assert arg_stages[("active", arm_ref)] == "linux/arm64"
+    arg_tracker = image_build._BuildPullTracker(
+        {"base:1": arm_ref},
+        default_platform="linux/amd64",
+        stage_platforms=arg_stages,
+    )
+    arg_tracker.feed(
+        (
+            f"#5 [active 1/1] FROM {arm_ref}\n"
+            f"#5 {layer_a} 10.0MB / 10.0MB 0.1s done\n"
+            "#5 DONE 0.2s\n"
+        ).encode()
+    )
+    assert arg_tracker.finish_platforms() == {arm_ref: ["linux/arm64"]}
+    override_df = tmp_path / "arg-override.Dockerfile"
+    override_df.write_text(
+        "ARG BASE=placeholder:1\nFROM --platform=linux/arm64 ${BASE} AS active\n"
+    )
+    override_stages = image_build._dockerfile_stage_platforms(
+        override_df,
+        {"base:1": arm_ref},
+        build_args={"BASE": arm_ref},
+    )
+    assert override_stages[("active", arm_ref)] == "linux/arm64"
+
+    # Explicit alias `AS stage-1` on stage 0 is NEVER overwritten by generated
+    # key `stage-1` on stage 1.
+    alias_collision_df = tmp_path / "stage-alias-collision.Dockerfile"
+    alias_collision_df.write_text(
+        f"FROM --platform=linux/arm64 {arm_ref} AS stage-1\nFROM {arm_ref} AS final\n"
+    )
+    coll_stages = image_build._dockerfile_stage_platforms(
+        alias_collision_df, {"base:1": arm_ref}
+    )
+    assert coll_stages[("stage-1", arm_ref)] == "linux/arm64"
+    assert coll_stages[("final", arm_ref)] is None
+
+    # Two unfinished steps on the same platform sharing a blob retain the largest
+    # observation (5 MB) regardless of step order.
+    for first_mb, second_mb in (("1.0MB", "5.0MB"), ("5.0MB", "1.0MB")):
+        shared_partial = image_build._BuildPullTracker(
+            {"a:1": arm_ref, "b:1": amd_ref}, default_platform="linux/amd64"
+        )
+        shared_partial.feed(
+            (
+                f"#5 [a 1/1] FROM {arm_ref}\n"
+                f"#5 {layer_a} {first_mb} / 10.0MB 0.2s\n"
+                f"#6 [b 1/1] FROM {amd_ref}\n"
+                f"#6 {layer_a} {second_mb} / 10.0MB 0.5s\n"
+            ).encode()
+        )
+        assert shared_partial.finish_partial_by_platform() == {
+            arm_ref: {"linux/amd64": 5_000_000}
+        }
+
+    # Transfer order & observed per-target blobs are preserved (west before east).
+    order_tracker = image_build._BuildPullTracker(
+        {"east:1": east_mirror, "west:1": west_mirror},
+        default_platform="linux/amd64",
+    )
+    order_tracker.feed(
+        (
+            f"#5 [w 1/1] FROM {west_mirror}\n"
+            f"#5 {layer_a} 500.0MB / 500.0MB 1.0s done\n"
+            "#5 DONE 1.1s\n"
+            f"#6 [e 1/1] FROM {east_mirror}\n"
+            f"#6 {layer_b} 10.0MB / 10.0MB 0.2s done\n"
+            "#6 DONE 0.3s\n"
+        ).encode()
+    )
+    assert order_tracker.finish_pulled_targets() == [
+        [west_mirror, "linux/amd64"],
+        [east_mirror, "linux/amd64"],
+    ]
+    assert order_tracker.finish_pulled_blobs() == {
+        east_mirror: {"linux/amd64": [layer_b]},
+        west_mirror: {"linux/amd64": [layer_a]},
+    }

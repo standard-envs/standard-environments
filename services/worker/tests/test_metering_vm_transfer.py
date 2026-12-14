@@ -55,27 +55,37 @@ class _Rows:
         """Return first item or None."""
         return next(iter(self._items), None)
 
+    def scalar_one_or_none(self) -> Any:
+        """Return single scalar value or None."""
+        return next(iter(self._items), None)
+
 
 @dataclass
 class _Session:
-    """Mock `AsyncSession` capturing closes and measurements."""
+    """Mock `AsyncSession` capturing closes, measurements, and transfer legs."""
 
     attempt: ComputeUsageAttempt
-    closed: set[UUID] = field(default_factory=set)
+    closed: dict[UUID, tuple[Payer, datetime]] = field(default_factory=dict)
+    measured_ids: set[UUID] = field(default_factory=set)
     measurements: list[dict[str, Any]] = field(default_factory=list)
+    transfer_legs: list[tuple[TransferKind | str, int]] = field(default_factory=list)
     savepoints: int = 0
 
     @asynccontextmanager
     async def begin_nested(self) -> AsyncIterator[None]:
-        """Track nested savepoints and roll back closed/measurement state on error."""
+        """Track nested savepoints and roll back all fake writes on error."""
         self.savepoints += 1
-        saved_closed = set(self.closed)
+        saved_closed = dict(self.closed)
+        saved_measured_ids = set(self.measured_ids)
         saved_measurements = list(self.measurements)
+        saved_transfer_legs = list(self.transfer_legs)
         try:
             yield
         except BaseException:
             self.closed = saved_closed
+            self.measured_ids = saved_measured_ids
             self.measurements = saved_measurements
+            self.transfer_legs = saved_transfer_legs
             raise
 
     async def get(self, _model: Any, _pk: Any) -> Any:
@@ -83,7 +93,7 @@ class _Session:
         return None
 
     async def scalar(self, stmt: Any) -> Any:
-        """Serve attempt lookup and close insert idempotency."""
+        """Serve attempt lookup, close insert, and measurement insert idempotency."""
         compiled = stmt.compile(dialect=PG)
         sql, bound = str(compiled), dict(compiled.params)
         if "FROM compute_usage_attempts" in sql:
@@ -91,7 +101,7 @@ class _Session:
         if sql.startswith("INSERT INTO compute_usage_closes"):
             if bound["attempt_id"] in self.closed:
                 return None
-            self.closed.add(bound["attempt_id"])
+            self.closed[bound["attempt_id"]] = (bound["payer"], bound["ended_at"])
             return bound["attempt_id"]
         raise AssertionError(sql)
 
@@ -100,14 +110,21 @@ class _Session:
         return _Rows([uuid4() for _ in params] if isinstance(params, list) else [])
 
     async def execute(self, stmt: Any, *_args: Any, **_kw: Any) -> Any:
-        """Record measurement inserts and return no org enrollment."""
+        """Serve org, measurement insert, and existing close lookups."""
         compiled = stmt.compile(dialect=PG)
         sql, bound = str(compiled), dict(compiled.params)
         if "FROM organizations" in sql:
             return _Rows([])
         if sql.startswith("INSERT INTO compute_usage_measurements"):
+            if bound["attempt_id"] in self.measured_ids:
+                return _Rows([])
+            self.measured_ids.add(bound["attempt_id"])
             self.measurements.append(bound)
-            return None
+            return _Rows([bound["attempt_id"]])
+        if "FROM compute_usage_closes" in sql:
+            aid = next(iter(bound.values()))
+            row = self.closed.get(aid)
+            return _Rows([row] if row is not None else [])
         raise AssertionError(sql)
 
 
@@ -364,16 +381,15 @@ async def test_vm_transfer_failure_rolls_back_close_savepoint_and_retries_durabl
             return await super().scalars(stmt, params)
 
     session = _SweepSession(attempt)
-    committed_legs: list[tuple[TransferKind | str, int]] = []
     fail_second_leg = [True]
 
     async def flaky_record(
-        _s: AsyncSession, meta: TransferMeta, n: int, **_kw: Any
+        s: AsyncSession, meta: TransferMeta, n: int, **_kw: Any
     ) -> RecordedTransfer:
         if fail_second_leg[0] and meta.transfer_kind is TransferKind.AR_INTER_REGION_US:
             fail_second_leg[0] = False
             raise RuntimeError("transient watermark lock timeout")
-        committed_legs.append((meta.transfer_kind, n))
+        cast(_Session, s).transfer_legs.append((meta.transfer_kind, n))
         return RecordedTransfer(uuid4(), Decimal(1), Decimal(2), 0)
 
     monkeypatch.setattr("ge_worker.metering.record_transfer_event", flaky_record)
@@ -398,8 +414,8 @@ async def test_vm_transfer_failure_rolls_back_close_savepoint_and_retries_durabl
 
     ctx = VmTransferContext(cas_region="us-east1", registry_region="us-east1")
 
-    # First pass fails on 2nd transfer leg: job stays healthy, savepoint rolls back,
-    # attempt remains unclosed, and usage_close_pending stays True for sweep retry.
+    # First pass fails on 2nd transfer leg: savepoint rolls back both close and
+    # the 1st transfer leg, leaving transfer_legs empty and usage_close_pending True.
     await close_job_attempts(
         cast(AsyncSession, session),
         cast(Any, job),
@@ -412,10 +428,10 @@ async def test_vm_transfer_failure_rolls_back_close_savepoint_and_retries_durabl
     )
     assert session.savepoints == 1
     assert attempt.attempt_id not in session.closed
+    assert session.transfer_legs == []
     assert job.usage_close_pending is True
 
-    # Sweep retry succeeds atomically, writing compute close + both transfer legs.
-    committed_legs.clear()
+    # Sweep retry (without clearing transfer_legs) writes close + both legs once.
     await close_job_attempts(
         cast(AsyncSession, session),
         cast(Any, job),
@@ -429,10 +445,75 @@ async def test_vm_transfer_failure_rolls_back_close_savepoint_and_retries_durabl
     assert session.savepoints == 2
     assert attempt.attempt_id in session.closed
     assert job.usage_close_pending is False
-    assert committed_legs == [
+    assert session.transfer_legs == [
         (TransferKind.GCS_INTER_REGION_NA, 100_000),
         (TransferKind.AR_INTER_REGION_US, 200_000),
     ]
+
+
+async def test_late_usage_after_final_close_emits_transfers_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A late readable phase report arriving after a `usage=None` final close
+    inserts the measurement and emits VM transfer events exactly once."""
+    attempt = _attempt(region="us-central1")
+    session = _Session(attempt)
+    recorded: list[tuple[TransferKind | str, int, datetime | None]] = []
+
+    async def capture(
+        _s: AsyncSession,
+        meta: TransferMeta,
+        n: int,
+        *,
+        occurred_at: datetime | None = None,
+    ) -> RecordedTransfer:
+        recorded.append((meta.transfer_kind, n, occurred_at))
+        return RecordedTransfer(uuid4(), Decimal(1), Decimal(2), 0)
+
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture)
+    ctx = VmTransferContext(cas_region="us-east1", registry_region="us-east1")
+
+    # 1. Final close with unreadable report (`usage=None`) closes the attempt.
+    await record_close(
+        cast(AsyncSession, session),
+        attempt.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage=None,
+        vm_transfer=ctx,
+    )
+    assert attempt.attempt_id in session.closed
+    assert recorded == []
+
+    # 2. Late usage arrives on conflict path -> inserts measurement + emits transfers
+    # using the committed close's payer and ended_at.
+    late_usage = {"cas_read_bytes": 100_000, "registry_pull_bytes": 200_000}
+    await record_close(
+        cast(AsyncSession, session),
+        attempt.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT + timedelta(minutes=5),
+        outcome=AttemptOutcome.COMPLETED,
+        usage=late_usage,
+        vm_transfer=ctx,
+    )
+    assert recorded == [
+        (TransferKind.GCS_INTER_REGION_NA, 100_000, ENDED_AT),
+        (TransferKind.AR_INTER_REGION_US, 200_000, ENDED_AT),
+    ]
+
+    # 3. Duplicate close after measurement exists emits 0 additional events.
+    await record_close(
+        cast(AsyncSession, session),
+        attempt.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT + timedelta(minutes=10),
+        outcome=AttemptOutcome.COMPLETED,
+        usage=late_usage,
+        vm_transfer=ctx,
+    )
+    assert len(recorded) == 2
 
 
 async def test_raw_nic_counters_persist_as_telemetry_without_emitting_nat_events(
@@ -668,3 +749,44 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
             ),
         )
     assert recorded == [(TransferKind.GCS_INTER_REGION_NA, 500)] * 5
+
+    # Configurable US dual-region (`location="us"` + `data_locations`): member
+    # regions are exempt; nonmembers and plain `us` multi-region remain chargeable.
+    recorded.clear()
+    cfg_ctx = vm_transfer_context_from_settings(
+        GcpBatchSettings(region="us-east1"),
+        cas_region="US",
+        cas_data_locations=["US-CENTRAL1", "US-EAST1"],
+    )
+    assert cfg_ctx.cas_data_locations == frozenset({"us-central1", "us-east1"})
+    for vm_region in ("us-central1", "us-east1"):
+        attempt_cfg = _attempt(region=vm_region)
+        await record_close(
+            cast(AsyncSession, _Session(attempt_cfg)),
+            attempt_cfg.attempt_key,
+            running_at=RUNNING_AT,
+            ended_at=ENDED_AT,
+            outcome=AttemptOutcome.COMPLETED,
+            usage={"cas_read_bytes": 500},
+            vm_transfer=cfg_ctx,
+        )
+    assert recorded == []
+
+    for cas_ctx, vm_region in (
+        (cfg_ctx, "us-west1"),
+        (
+            VmTransferContext(cas_region="us", registry_region="us-central1"),
+            "us-central1",
+        ),
+    ):
+        attempt_bill = _attempt(region=vm_region)
+        await record_close(
+            cast(AsyncSession, _Session(attempt_bill)),
+            attempt_bill.attempt_key,
+            running_at=RUNNING_AT,
+            ended_at=ENDED_AT,
+            outcome=AttemptOutcome.COMPLETED,
+            usage={"cas_read_bytes": 500},
+            vm_transfer=cas_ctx,
+        )
+    assert recorded == [(TransferKind.GCS_INTER_REGION_NA, 500)] * 2

@@ -208,3 +208,31 @@
   status: pass
   method: "re-read ADR-0048 L80-96 and compute-usage-metering.md L160-166 after STA-961 reference update"
   details: "referenced STA-961 follow-up for Cloud NAT separation"
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T09:23:03.337649Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0048 L80-96 and compute-usage-metering.md L160-167 after Round-12 redesigns & fixes"
+  details: "GCS data_locations dual-regions, OCI baseline canonicalization, shared image_sources ARG stage parser, shared-layer transfer-order/blob attribution, late-usage conflict transfer emission"
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T09:23:03.337649Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0048 L80-96 and compute-usage-metering.md L160-167 after Round-12 redesigns & fixes"
+  details: "GCS data_locations dual-regions, OCI baseline canonicalization, shared image_sources ARG stage parser, shared-layer transfer-order/blob attribution, late-usage conflict transfer emission"
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T09:24:27.462435Z"
+  kind: reread
+  status: pass
+  method: "read okf/architectures/per-task-image-builds.md (L1-189) and okf/runbooks/dataset-image-readiness.md (L1-524) in full against image_sources.py delta"
+  details: "Attestation only: image_sources.py extracted _resolve_from_template and added dockerfile_stage_platforms for BuildKit pull-platform metering; admission, dependency discovery, readiness, and build-network contracts unchanged."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T09:24:27.462435Z"
+  kind: reread
+  status: pass
+  method: "read okf/architectures/per-task-image-builds.md (L1-189) and okf/runbooks/dataset-image-readiness.md (L1-524) in full against image_sources.py delta"
+  details: "Attestation only: image_sources.py extracted _resolve_from_template and added dockerfile_stage_platforms for BuildKit pull-platform metering; admission, dependency discovery, readiness, and build-network contracts unchanged."
