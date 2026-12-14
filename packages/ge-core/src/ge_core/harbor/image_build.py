@@ -71,7 +71,7 @@ _BUILDKIT_FETCH_HEADER_RE = re.compile(
     r")"
 )
 _BUILDKIT_HEADER_PLATFORM_RE = re.compile(
-    r"^\[(linux/(?:amd64|arm64|x86_64|aarch64|386|arm)(?:/[a-z0-9]+)?)(?:\s|\])",
+    r"^\[([a-z][a-z0-9._-]*/[a-z0-9._-]+(?:/[a-z0-9._-]+)?)(?:\s|\])",
     re.I,
 )
 _BUILDKIT_HEADER_BRACKET_RE = re.compile(r"^\[([^\]]+)\]\s+FROM\s+")

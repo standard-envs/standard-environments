@@ -1548,3 +1548,29 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
         amd_ref: ["linux/amd64"],
         arm_ref: ["linux/arm64"],
     }
+
+    # BuildKit fetch headers with arbitrary OCI platforms (e.g. linux/s390x,
+    # linux/ppc64le, windows/amd64) parse the full OCI platform token while
+    # `[1/1]` and bare `[stage 1/1]` headers stay on stage/default matching.
+    oci_plat_tracker = image_build._BuildPullTracker(
+        {"s390:1": amd_ref, "ppc:1": arm_ref},
+        default_platform="linux/amd64",
+    )
+    oci_plat_tracker.feed(
+        (
+            f"#5 [linux/s390x 1/1] FROM {amd_ref}\n"
+            f"#5 {layer_a} 50.0MB / 50.0MB 0.3s done\n"
+            "#5 DONE 0.4s\n"
+            f"#6 [linux/ppc64le stage 1/1] FROM {arm_ref}\n"
+            f"#6 {layer_b} 60.0MB / 60.0MB 0.3s done\n"
+            "#6 DONE 0.4s\n"
+        ).encode()
+    )
+    assert oci_plat_tracker.finish_platforms() == {
+        amd_ref: ["linux/s390x"],
+        arm_ref: ["linux/ppc64le"],
+    }
+    assert oci_plat_tracker.finish_pulled_targets() == [
+        [amd_ref, "linux/s390x"],
+        [arm_ref, "linux/ppc64le"],
+    ]
