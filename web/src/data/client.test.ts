@@ -13,7 +13,7 @@ import { apiUrl } from "./test-support";
 
 const SHARED_BUNDLE_DIR = resolve(
   process.cwd(),
-  "../tests/fixtures/task-bundles/q3-ledger-reconcile",
+  "../packages/ge-core/tests/fixtures/task-bundles/q3-ledger-reconcile",
 );
 
 describe("shared real task bundle", () => {
