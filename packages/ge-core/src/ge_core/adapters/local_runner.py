@@ -103,7 +103,7 @@ from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_options
 from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
-from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.harbor.provider_support import gateway_channel_for, proxy_launch
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
 from ge_core.harbor.source_identity import package_roots
 from ge_core.harbor.task_env import (
@@ -375,8 +375,10 @@ def _judge_on_agent_gateway(spec: JobSpec) -> bool:
     )
 
 
-def _judge_gateway_host(spec: JobSpec) -> str | None:
-    """The gateway host this job's judge calls; None when it calls no gateway."""
+def _judge_route_host(spec: JobSpec) -> str | None:
+    """The selected judge endpoint for tasks with a verifier allowlist."""
+    if spec.judge_credential and spec.judge_credential.proxy_url:
+        return urlparse(spec.judge_credential.proxy_url).hostname
     runtime = spec.judge_gateway_runtime or (
         spec.gateway_runtime if _judge_on_agent_gateway(spec) else None
     )
@@ -759,7 +761,9 @@ class LocalHarborRunner:
         model_hosts: set[str] = set()
         # Harbor applies these hosts only to allowlist and no-network tasks, whether
         # the image is prebuilt or built from source.
+        proxy_url = spec.credential.proxy_url if spec.credential else None
         endpoints = (
+            *([proxy_url] if proxy_url else []),
             *([spec.gateway_runtime.base_url] if spec.gateway_runtime else []),
             *([spec.model_route.runtime.base_url] if spec.model_route else []),
         )
@@ -773,6 +777,11 @@ class LocalHarborRunner:
             )
             if not host_agent or host_agent in {"oracle", "nop"}:
                 continue
+            if proxy_url and agent.get("model_name"):
+                # Transport settings come from the pinned CLI after user option checks.
+                agent["model_name"], agent["kwargs"] = proxy_launch(
+                    host_agent, agent["model_name"], agent.get("kwargs") or {}
+                )
             hosts = run_hosts(host_agent, agent.get("model_name"), endpoints)
             if hosts is None:
                 if not source_image_builds:
@@ -792,11 +801,8 @@ class LocalHarborRunner:
         # One environment serves every agent: no agent's model host is a setup host.
         setup_hosts = [host for host in setup_hosts if host not in model_hosts]
         environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
-        if (judge_host := _judge_gateway_host(spec)) is not None:
-            # A task cannot name this deployment's gateway. Harbor merges the host into
-            # an allowlist only, so public and offline verifiers keep their policy. Set,
-            # not merged: nothing else writes this list (task hosts live in task.toml),
-            # and an ingested run's config must not carry its old gateway host over.
+        if (judge_host := _judge_route_host(spec)) is not None:
+            # Replace the previous run's host. Harbor applies it to allowlists only.
             config["verifier"] = {
                 **(config.get("verifier") or {}),
                 "extra_allowed_hosts": [judge_host],

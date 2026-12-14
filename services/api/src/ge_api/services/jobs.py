@@ -85,7 +85,6 @@ from ge_api.services.api_proxy import (
 )
 from ge_api.services.api_proxy import (
     proxy_catalog,
-    proxy_launch,
     proxy_provider,
     upstream_name,
 )
@@ -5420,13 +5419,6 @@ async def submit_task_job(
             team.as_env_kwargs() if team is not None and is_team_launch else None
         ),
     )
-    agent_key = selected.get(CredentialRole.AGENT)
-    if agent_key is not None and agent_key.kind is CredentialKind.API_PROXY:
-        for entry in config["agents"]:
-            if entry.get("model_name"):
-                entry["model_name"], entry["kwargs"] = proxy_launch(
-                    entry["name"], entry["model_name"], entry.get("kwargs") or {}
-                )
     # Review finding declined: Harbor's JobConfig ignores extra fields; the worker
     # reads this submit-time duration before passing the config to either runner.
     config[CREDENTIAL_RUN_SECONDS_CONFIG_KEY] = credential_run_seconds

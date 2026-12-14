@@ -707,6 +707,7 @@ class CredentialMaterial(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     unset: frozenset[str] = Field(default_factory=frozenset)
     source: CredentialSource = CredentialSource.UNKNOWN
+    proxy_url: str | None = Field(default=None, repr=False)
 
     def __repr__(self) -> str:
         """Variable names, never values.

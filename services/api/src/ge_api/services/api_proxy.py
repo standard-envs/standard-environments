@@ -331,17 +331,6 @@ def supports_proxy(harness: str) -> bool:
     )
 
 
-def proxy_launch(
-    harness: str, model: str, kwargs: dict[str, Any]
-) -> tuple[str, dict[str, Any]]:
-    """Give Harbor the CLI's transport and the exact model slug the proxy listed."""
-    channel = gateway_channel_for(harness)
-    return channel.harbor_model(model.rsplit("/", 1)[-1]), {
-        **kwargs,
-        **channel.agent_kwargs,
-    }
-
-
 def proxy_address(credential: UserCredential) -> str:
     """A public CLI connects directly. Only private sockets need the API's tailnet."""
     if not credential.proxy_url:
@@ -389,11 +378,11 @@ def proxy_material(
     channel = (
         gateway_channel_for(harness) if harness else proxy_channel(credential.provider)
     )
-    values = channel.runtime_env(
-        key=proxy_key(credential, key), base_url=proxy_address(credential)
-    )
+    address = proxy_address(credential)
+    values = channel.runtime_env(key=proxy_key(credential, key), base_url=address)
     return CredentialMaterial(
         env=values,
+        proxy_url=address,
         unset=PROVIDER_ENV_SURFACE.difference(values),
         source=credential_source_for(credential.kind),
     )

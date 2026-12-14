@@ -30,7 +30,6 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.analyze_judging import judge_label
-from ge_api.services.api_proxy import proxy_launch
 from ge_api.services.credentials import (
     CredentialUnusable,
     assert_usable_for_run,
@@ -91,6 +90,7 @@ from ge_core.harbor.launch_options import (
     spelled_scalar,
     user_facing_launch_options,
 )
+from ge_core.harbor.provider_support import proxy_launch
 from ge_core.harbor_checks import (
     CHECKS_CONFIG_KEY,
     REPORT_FILE,

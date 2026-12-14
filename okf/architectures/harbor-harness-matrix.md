@@ -195,6 +195,8 @@ which reaches both the catalog route price and the gateway registration.
 The adapter uses those settings for the proxy endpoint and client key. No
 LiteLLM route or gateway smoke proof is involved. Proxy routes offer reasoning
 effort when the harness accepts it and the saved model lists compatible levels.
+Harbor checks and trial rendering apply the pinned CLI transport settings
+after user option admission. Grok and Pi require their chat protocol options.
 
 **Own-key upstreams (2026-10-22):** a stored Anthropic, OpenAI or OpenRouter API key
 adds a `byo_api_key` route the same way, from its `PROVIDER_UPSTREAMS` row, to every

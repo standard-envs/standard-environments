@@ -24,7 +24,6 @@ from ge_api.db.tables import (
     TrialAnalysis,
     UserCredential,
 )
-from ge_api.services.api_proxy import proxy_launch
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.credentials import (
     SPENDLESS_AGENTS,
@@ -62,7 +61,6 @@ from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
-    CredentialKind,
     CredentialRole,
 )
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
@@ -98,14 +96,11 @@ class TrialAnalysisRefused(RuntimeError):
         self.code = code
 
 
-def _config(wrapper: str, *, agent: str, model: str, proxy: bool = False) -> dict:
+def _config(wrapper: str, *, agent: str, model: str) -> dict:
     """The analysis Harbor config; *wrapper* is a `local:` reference built at claim."""
-    entry: dict = {"name": agent, "model_name": model}
-    if proxy:
-        entry["model_name"], entry["kwargs"] = proxy_launch(agent, model, {})
     return {
         "n_attempts": 1,
-        "agents": [entry],
+        "agents": [{"name": agent, "model_name": model}],
         "tasks": [{"path": wrapper}],
     }
 
@@ -156,8 +151,8 @@ async def _resolve_analysis_credential(
     credential_id: UUID | None,
     submitted_by: str,
     source_agent: str | None = None,
-) -> UserCredential | None:
-    """The one credential this analysis will use (None for `nop`), resolved
+) -> UUID | None:
+    """The one credential id this analysis will use (None for `nop`), resolved
     once before the duplicate check so launch and comparison cannot disagree."""
     if _is_zero_cost(agent):
         return None
@@ -196,7 +191,7 @@ async def _resolve_analysis_credential(
             "analysis requires one exact runnable credential",
             code=BLOCKED_NO_CREDENTIAL,
         )
-    return credential
+    return credential.credential_id
 
 
 async def _retained_analysis_target(
@@ -337,9 +332,7 @@ async def enqueue_trial_analysis(
                     credential_id=credential_id,
                     submitted_by=submitted_by,
                 )
-                if (
-                    resolved.credential_id if resolved else None
-                ) != active_job.credential_for(CredentialRole.AGENT):
+                if resolved != active_job.credential_for(CredentialRole.AGENT):
                     raise TrialAnalysisRefused(
                         f"active analysis {active.job_id} uses a different credential"
                     )
@@ -440,9 +433,9 @@ async def enqueue_trial_analysis(
             raise TrialAnalysisRefused(
                 str(exc), code=BLOCKED_UNSUPPORTED_ROUTE
             ) from exc
-        selected_key = None
+        resolved_credential_id = None
     else:
-        selected_key = await _resolve_analysis_credential(
+        resolved_credential_id = await _resolve_analysis_credential(
             session,
             agent=agent,
             trial=trial,
@@ -453,22 +446,12 @@ async def enqueue_trial_analysis(
         )
 
     credentials = (
-        [
-            JobCredential(
-                role=CredentialRole.AGENT, credential_id=selected_key.credential_id
-            )
-        ]
-        if selected_key is not None
+        [JobCredential(role=CredentialRole.AGENT, credential_id=resolved_credential_id)]
+        if resolved_credential_id is not None
         else []
     )
     wrapper = wrapper_reference(f"analysis-{job_id}")
-    config = _config(
-        wrapper,
-        agent=agent,
-        model=launch_model,
-        proxy=selected_key is not None
-        and selected_key.kind is CredentialKind.API_PROXY,
-    )
+    config = _config(wrapper, agent=agent, model=launch_model)
     from ge_api.services.visibility import private_job
 
     if trial.owner_only or (target_job is not None and private_job(target_job)):

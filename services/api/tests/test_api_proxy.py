@@ -772,7 +772,9 @@ async def test_benchmark_child_binds_both_cli_proxies_without_litellm(monkeypatc
 )
 def test_proxy_launch_uses_client_protocol(agent, model, expected, kwargs):
     """Harbor's transport prefix belongs to the chosen CLI."""
-    assert api_proxy.proxy_launch(agent, model, {"effort": "high"}) == (
+    from ge_core.harbor.provider_support import proxy_launch
+
+    assert proxy_launch(agent, model, {"effort": "high"}) == (
         expected,
         {**kwargs, "effort": "high"},
     )
@@ -784,9 +786,9 @@ def test_proxy_skips_gateway_only_clients():
     assert not api_proxy.supports_proxy("kimi-code")
 
 
-async def test_analysis_lists_a_compatible_proxy_and_keeps_its_transport(monkeypatch):
+async def test_analysis_lists_a_compatible_proxy(monkeypatch):
     """An analysis on a different provider's CLI still uses its original client."""
-    from ge_api.services import credentials, trial_analysis
+    from ge_api.services import credentials
 
     proxy = SimpleNamespace(
         kind=CredentialKind.API_PROXY, provider=CredentialProvider.DEEPSEEK
@@ -805,13 +807,85 @@ async def test_analysis_lists_a_compatible_proxy_and_keeps_its_transport(monkeyp
         AsyncMock(), user_id="owner", agent="codex"
     )
     assert choices == [proxy]
-    config = trial_analysis._config(
-        "local:analysis", agent="pi", model="deepseek/deepseek-v4-pro", proxy=True
+
+
+@pytest.mark.parametrize(
+    ("provider", "cli", "slug", "transport", "required"),
+    [
+        ("openai", "codex", "openai/gpt-6-luna", "openai/gpt-6-luna", {}),
+        (
+            "anthropic",
+            "claude-code",
+            "anthropic/claude-haiku-5-5",
+            "claude-haiku-5-5",
+            {},
+        ),
+        (
+            "antigravity",
+            "antigravity-cli",
+            "antigravity/gemini-3-pro",
+            "openai/gemini-3-pro",
+            {},
+        ),
+        (
+            "xai",
+            "grok-build",
+            "xai/grok-4",
+            "openai/grok-4",
+            {"model_api_format": "openai_chat_completions"},
+        ),
+        (
+            "deepseek",
+            "pi",
+            "deepseek/deepseek-v4-pro",
+            "openai/deepseek-v4-pro",
+            {"model_api": "openai-completions"},
+        ),
+    ],
+)
+def test_harbor_role_hosts_and_transport(
+    tmp_path, provider, cli, slug, transport, required
+):
+    """Restricted tasks give each role access to its own endpoint."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.runner import JobSpec
+
+    def material(provider, role, harness):
+        """Resolve a separate public connection per role."""
+        key = SimpleNamespace(
+            provider=CredentialProvider(provider),
+            kind=CredentialKind.API_PROXY,
+            tailnet_id=None,
+            proxy_url="https://" + role + ".example.org/prefix",
+        )
+        return api_proxy.proxy_material(key, role + "-client-secret", harness)
+
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": cli, "model_name": slug}]},
+        credential=material(provider, "agent", cli),
+        judge_credential=material("anthropic", "judge", None),
+        extra_env={
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "claude-haiku-5-5",
+        },
     )
-    assert config["agents"] == [
-        {
-            "name": "pi",
-            "model_name": "openai/deepseek-v4-pro",
-            "kwargs": {"model_api": "openai-completions"},
-        }
-    ]
+    config = runner._render_config(spec)
+    agent = config["agents"][0]
+    assert "agent.example.org" in agent["extra_allowed_hosts"]
+    assert "judge.example.org" not in agent["extra_allowed_hosts"]
+    assert "agent.example.org" not in config["environment"]["extra_allowed_hosts"]
+    assert config["verifier"]["extra_allowed_hosts"] == ["judge.example.org"]
+    assert agent["model_name"] == transport
+    assert agent.get("kwargs", {}) == required
+    assert "client-secret" not in str(config)
+    a, v = runner._credential_channels(spec, tmp_path)
+    assert (
+        "agent-client-secret" in a.env.values()
+        and "judge-client-secret" not in a.env.values()
+    )
+    assert (
+        "judge-client-secret" in v.env.values()
+        and "agent-client-secret" not in v.env.values()
+    )
