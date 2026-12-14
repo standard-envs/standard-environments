@@ -889,3 +889,70 @@ def test_harbor_role_hosts_and_transport(
         "judge-client-secret" in v.env.values()
         and "agent-client-secret" not in v.env.values()
     )
+
+
+@pytest.mark.parametrize(
+    "clients",
+    [
+        ("codex", "copilot-cli"),
+        ("copilot-cli", "codex"),
+        ("nop", "codex", "copilot-cli"),
+    ],
+)
+def test_multi_harness_proxy_delivery(tmp_path, clients):
+    """A shared agent credential must arrive under each selected CLI's own names."""
+    from ge_cli_core.harbor.supervisor import _inject_channels
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.runner import JobSpec
+
+    key = SimpleNamespace(
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_PROXY,
+        tailnet_id=None,
+        proxy_url=URL,
+    )
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": cli} for cli in clients]},
+        credential=api_proxy.proxy_material(key, "client-secret", None),
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    config = runner._render_config(spec)
+    channels = runner._credential_channels(spec, tmp_path)
+    _inject_channels(config, *channels)
+    env = {a["name"]: a["env"] for a in config["agents"]}
+    assert env["copilot-cli"]["COPILOT_PROVIDER_API_KEY"] == "client-secret"
+    assert env["copilot-cli"]["COPILOT_PROVIDER_BASE_URL"] == URL + "/v1"
+    assert env["copilot-cli"]["COPILOT_PROVIDER_TYPE"] == "openai"
+    assert env["codex"]["OPENAI_API_KEY"] == "client-secret"
+    assert env["codex"]["OPENAI_BASE_URL"] == URL + "/v1"
+    assert "COPILOT_PROVIDER_API_KEY" not in env["codex"]
+    assert "OPENAI_API_KEY" not in env["copilot-cli"]
+    assert "client-secret" not in env.get("nop", {}).values()
+    assert "client-secret" not in channels[1].env.values()
+    assert "client-secret" not in repr(channels)
+
+
+def test_proxy_credentialless_entry_gets_no_agent_key(tmp_path):
+    """A verifier-only job must not give a nop agent the judge's connection."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.runner import JobSpec
+
+    key = SimpleNamespace(
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_PROXY,
+        tailnet_id=None,
+        proxy_url=URL,
+    )
+    material = api_proxy.proxy_material(key, "client-secret", None)
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": "nop"}]},
+        credential=material,
+        judge_credential=material,
+    )
+    agent, judge = LocalHarborRunner(tmp_path, harbor_bin="true")._credential_channels(
+        spec, tmp_path
+    )
+    assert "client-secret" not in agent.env.values()
+    assert judge.env["OPENAI_API_KEY"] == "client-secret"

@@ -383,6 +383,7 @@ def proxy_material(
     return CredentialMaterial(
         env=values,
         proxy_url=address,
+        proxy_key_env=channel.api_key_env,
         unset=PROVIDER_ENV_SURFACE.difference(values),
         source=credential_source_for(credential.kind),
     )

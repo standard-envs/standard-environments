@@ -103,7 +103,11 @@ from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_options
 from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
-from ge_core.harbor.provider_support import gateway_channel_for, proxy_launch
+from ge_core.harbor.provider_support import (
+    credentialless_harnesses,
+    gateway_channel_for,
+    proxy_launch,
+)
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
 from ge_core.harbor.source_identity import package_roots
 from ge_core.harbor.task_env import (
@@ -1126,6 +1130,28 @@ class LocalHarborRunner:
             agent_env = spec.credential.apply({} if spec.gateway_runtime else agent_env)
             agent_unset = spec.credential.unset
             agent_env = self._materialise_agent_credential_files(agent_env, job_dir)
+        entries = spec.harbor_job_config.get("agents") or []
+        material = spec.credential
+        if (
+            material
+            and material.proxy_url
+            and material.proxy_key_env
+            and not spec.harbor_job_config.get(CHECKS_CONFIG_KEY)
+            and (len(entries) != 1 or entries[0]["name"] in credentialless_harnesses())
+        ):
+            # Each client reads the same key under its own names in the private pipe.
+            key = material.env[material.proxy_key_env]
+            agent_unset = agent_unset.union(agent_env)
+            agent_env = {}
+            for entry in entries:
+                name = entry["name"]
+                if name in credentialless_harnesses():
+                    continue
+                env = gateway_channel_for(name).runtime_env(
+                    key=key, base_url=material.proxy_url
+                )
+                per_agent[name] = {"env": env}
+                agent_unset = agent_unset.union(env)
         if spec.model_route is not None:
             runtime = spec.model_route.runtime
             if runtime.api_key_env not in agent_env:

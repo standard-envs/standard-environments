@@ -47,7 +47,7 @@ class RoleCredentialChannel(Mapping[str, str]):
     #: Non-secret Harbor ``agents[].kwargs`` a delivery channel needs beside
     #: its variables (a gateway endpoint kwarg, a provider mode switch).
     kwargs: dict[str, Any] = field(default_factory=dict)
-    #: Non-secret values for single agent entries, keyed by `agents[].name`:
+    #: Per-client settings and credentials, keyed by `agents[].name`:
     #: `{"env": {...}, "kwargs": {...}}`, applied after the shared values.
     per_agent: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Keys the task declares as a no-default template that the role has no value

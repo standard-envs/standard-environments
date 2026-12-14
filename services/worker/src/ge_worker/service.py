@@ -104,6 +104,7 @@ from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.credentials import (
     CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
     REFRESHABLE,
+    SPENDLESS_AGENTS,
     CredentialForbidden,
     CredentialNotFound,
     CredentialRolesConflict,
@@ -2799,9 +2800,11 @@ class JobService:
                 # enqueue, where plaintext would sit in a row while queued.
                 entries = job.harbor_job_config.get("agents") or []
                 checker = job.harbor_job_config.get(CHECKS_CONFIG_KEY) or {}
-                harness = checker.get("agent") or (
-                    entries[0].get("name") if entries else None
-                )
+                # The runner expands a shared connection per CLI for a mixed job.
+                harness = checker.get("agent")
+                if not harness and len(entries) == 1:
+                    name = entries[0].get("name")
+                    harness = name if name not in SPENDLESS_AGENTS else None
                 credentials = await resolve_job_credentials(
                     session,
                     self._services.secrets,

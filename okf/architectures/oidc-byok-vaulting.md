@@ -139,7 +139,9 @@ the protocol prefix. The CLI reads its role's address and client key through
 `proxy_material`. Private addresses use the [Tailscale path](platform-gateway.md).
 The provider's OAuth tokens stay with the proxy. The private role payload
 carries the endpoint in `CredentialMaterial.proxy_url` so the runner can
-assign network access to the agent and verifier separately.
+assign network access to the agent and verifier separately. In a mixed job,
+`proxy_key_env` identifies the key already in that private payload. The
+supervisor receives each CLI's own variables through its private role file.
 
 ## Selection and delivery
 
