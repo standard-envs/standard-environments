@@ -1,7 +1,5 @@
 "use client";
 
-import { RowLink } from "@/components/ui/row-link";
-
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { rawTitle } from "@/components/task-label";
 import { UnavailablePanel } from "@/components/unavailable-panel";
@@ -10,7 +8,8 @@ import { usePersonNames } from "@/data/person-names-hooks";
 import { useActiveRuns } from "@/data/runs-hooks";
 import type { Run, RunQuery } from "@/data/runs-client";
 
-import { runHref, runLogsHref } from "./run-link";
+import { runDestination, runLogsDestination, type RunDestination } from "./run-link";
+import { RunDestinationControl, useRunNavigation } from "./run-navigation";
 import { RunTask, runTaskLabel } from "./runs-table";
 import { displayRunModels } from "@/data/runs-client";
 import { formatViewerTimestamp } from "@/lib/utils";
@@ -92,11 +91,12 @@ export function RunsActivity({
 }) {
   const active = useActiveRuns(devUserId, scope);
   const page = active.data;
+  const navigation = useRunNavigation(devUserId, JSON.stringify(scope), active.error ? undefined : page?.items);
   const people = usePersonNames((page?.items ?? []).flatMap((run) => (run.org ? [run.org] : [])));
   const groups = groupRunsByBenchmark(page?.items ?? []);
 
   return (
-    <section className="surface-card m-4 mb-0 overflow-hidden sm:m-5 sm:mb-0">
+    <section onClickCapture={navigation.followTrial} className="surface-card m-4 mb-0 overflow-hidden sm:m-5 sm:mb-0">
       <div className="flex items-center gap-2.5 px-3.5 py-2">
         <span className="section-label">in progress</span>
         <span className="font-mono text-[11px] text-faint">
@@ -157,7 +157,9 @@ export function RunsActivity({
                   <FourRowScroll label={`${task.label} active runs`} rowSelector=":scope > ul > li">
                   <ul>
                     {task.runs.map((run) => (
-                      <ActiveRunRow key={run.jobId} run={run} devUserId={devUserId} />
+                      <ActiveRunRow key={run.jobId} run={run} devUserId={devUserId}
+                        onOpen={(destination) => void navigation.open(run.jobId, destination)}
+                        notice={navigation.notice?.intent.runId === run.jobId ? navigation.notice.text : undefined} />
                     ))}
                   </ul>
                   </FourRowScroll>
@@ -177,9 +179,11 @@ export function RunsActivity({
 }
 
 /** Show live status with a link only when a readable destination exists. */
-function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
-  const href = runHref(run, devUserId);
-  const logsHref = runLogsHref(run, devUserId);
+function ActiveRunRow({ run, devUserId, onOpen, notice }: {
+  run: Run; devUserId: string; onOpen: (destination: RunDestination | null) => void; notice?: string;
+}) {
+  const destination = runDestination(run, devUserId);
+  const logs = runLogsDestination(run, devUserId);
   const detail = (
     <>
       <Chip
@@ -213,13 +217,11 @@ function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
 
   return (
     <li className="py-0.5">
-      {href ? (
-        <RowLink
-          href={href}
-          className="flex flex-wrap items-center gap-2 rounded px-1 py-1 hover:bg-elev"
-        >
+      {destination ? (
+        <RunDestinationControl destination={destination} onOpen={onOpen}
+          className="flex w-full flex-wrap items-center gap-2 rounded px-1 py-1 text-left hover:bg-elev">
           {detail}
-        </RowLink>
+        </RunDestinationControl>
       ) : (
         <span
           className="flex flex-wrap items-center gap-2 px-1 py-1"
@@ -229,7 +231,8 @@ function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
           <Chip>activity</Chip>
         </span>
       )}
-      {logsHref ? <RowLink href={logsHref} className="px-1 text-xs text-muted underline">Execution logs</RowLink> : null}
+      {logs && <RunDestinationControl destination={logs} onOpen={onOpen} className="px-1 text-xs text-muted underline">Execution logs</RunDestinationControl>}
+      {notice && <p role="status" className="px-1 text-xs text-warn">{notice}</p>}
     </li>
   );
 }
