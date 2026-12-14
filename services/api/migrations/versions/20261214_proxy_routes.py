@@ -14,16 +14,8 @@ def upgrade() -> None:
     """Keep the existing ID list readable during a rolling deploy."""
     op.add_column(
         "user_credentials",
-        sa.Column("proxy_capabilities", postgresql.JSONB()),
+        sa.Column("proxy_capabilities", postgresql.JSONB(), nullable=True),
     )
-
-    for table in ("plugin_settings", "plugin_role_settings", "user_plugin_picks"):
-        # bounded: only saved preferences for an existing CLI proxy.
-        op.execute(
-            f"""UPDATE {table} SET via_gateway = false
-                WHERE via_gateway AND credential_id IN
-                (SELECT credential_id FROM user_credentials WHERE kind = 'api_proxy')"""
-        )
 
 
 def downgrade() -> None:
