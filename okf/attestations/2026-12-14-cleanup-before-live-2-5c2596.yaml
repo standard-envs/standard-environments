@@ -1,0 +1,35 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/cleanup-before-live-2"
+  at: "2026-12-14T21:39:32.819805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: one comment under the apex pytest marker now says the suite, not the deleted frozen sample. Searched the three notes for apex, frozen, samples/ and markers: the only hits are uv --frozen lockfile flags and earlier stamp text, none about the apex marker or the sample. The notes were not otherwise reread."
+  details: "No content change; pyproject.toml's apex marker comment no longer names the deleted frozen sample."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/cleanup-before-live-2"
+  at: "2026-12-14T21:39:32.819805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: one comment under the apex pytest marker now says the suite, not the deleted frozen sample. Searched the three notes for apex, frozen, samples/ and markers: the only hits are uv --frozen lockfile flags and earlier stamp text, none about the apex marker or the sample. The notes were not otherwise reread."
+  details: "No content change; pyproject.toml's apex marker comment no longer names the deleted frozen sample."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/cleanup-before-live-2"
+  at: "2026-12-14T21:39:32.819805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: one comment under the apex pytest marker now says the suite, not the deleted frozen sample. Searched the three notes for apex, frozen, samples/ and markers: the only hits are uv --frozen lockfile flags and earlier stamp text, none about the apex marker or the sample. The notes were not otherwise reread."
+  details: "No content change; pyproject.toml's apex marker comment no longer names the deleted frozen sample."
+- note: "okf/runbooks/coverage-map.md"
+  by: "claude/cleanup-before-live-2"
+  at: "2026-12-14T21:40:15.144488Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Makefile changed: make test-apex no longer runs the deleted test_harbor_dataset_sample.py and its comment no longer names the frozen sample. Searched both notes for test-apex, apex, frozen sample, test_harbor_dataset_sample and samples/ with no match outside stamp text; the notes were not otherwise reread."
+  details: "No content change; make test-apex runs only the whole-corpus APEX suite."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/cleanup-before-live-2"
+  at: "2026-12-14T21:40:15.144488Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Makefile changed: make test-apex no longer runs the deleted test_harbor_dataset_sample.py and its comment no longer names the frozen sample. Searched both notes for test-apex, apex, frozen sample, test_harbor_dataset_sample and samples/ with no match outside stamp text; the notes were not otherwise reread."
+  details: "No content change; make test-apex runs only the whole-corpus APEX suite."
