@@ -1,10 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { PersonName, UNNAMED } from "@/components/person-name";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { confirmStripeCheckout } from "@/data/billing-client";
+import { invalidateOrganizationBalance } from "@/data/billing-hooks";
 import { CHARGE_PAGE_SIZE, type ChargeTotal } from "@/data/charges-client";
 import { useChargeRuns, useChargeTotals, useInFlightCharges } from "@/data/charges-hooks";
 import { formatCents } from "@/data/compute-usage-client";
@@ -13,6 +17,7 @@ import { usePersonNames } from "@/data/person-names-hooks";
 import { computeFeatureLabel } from "@/lib/compute-feature-label";
 import { useIdentity } from "@/lib/identity";
 import { useMarkContent } from "@/lib/page-reads";
+import { BalanceCard, type CheckoutNotice } from "./balance-card";
 
 /** Each account's own charges, with shared organization scopes for current owners. */
 export function Charges() {
@@ -23,11 +28,89 @@ export function Charges() {
 /** Keep the chosen scope only while the account owns it. */
 function AccountCharges({ viewer, email }: { viewer: string; email?: string | null }) {
   const organizations = useBillingOrganizations(viewer, email);
-  const owners = (organizations.error ? [] : organizations.data?.organizations ?? []).filter((org) => org.kind === "shared" && org.role === "owner");
+  const allOrganizations = organizations.error ? [] : organizations.data?.organizations ?? [];
+  const owners = allOrganizations.filter(/** Shared organizations the viewer currently owns. */ (org) => org.kind === "shared" && org.role === "owner");
+  const personal = allOrganizations.find(/** The viewer's own personal organization. */ (org) => org.kind === "personal" && org.role === "owner");
   const [selected, setSelected] = useState("");
-  const organizationId = owners.some((org) => org.organizationId === selected) ? selected : undefined;
+  const [notice, setNotice] = useState<(CheckoutNotice & { organizationId: string }) | null>(null);
+  const [handledReturn, setHandledReturn] = useState<string | null>(null);
+  const params = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const confirmedSessions = useRef(new Set<string>());
+  const mounted = useRef(true);
+  useEffect(/** Track component unmount so async confirmation never updates unmounted state. */ () => {
+    mounted.current = true;
+    return /** Mark component unmounted on teardown. */ () => { mounted.current = false; };
+  }, []);
+
+  const checkoutParam = params.get("checkout");
+  const orgParam = params.get("org");
+  const sessionIdParam = params.get("session_id");
+  const paramsText = params.toString();
+  const orgsSettled = organizations.data !== undefined && !organizations.error;
+  const ownedBillable = [...(personal ? [personal] : []), ...owners];
+  const matchedReturnOrg = orgParam
+    ? ownedBillable.find(/** Confirm the return org is a personal or shared org owned by this viewer. */ (org) => org.organizationId === orgParam)
+    : undefined;
+  const matchedReturnOrgId = matchedReturnOrg?.organizationId;
+  const returnKey = checkoutParam && orgsSettled ? JSON.stringify([checkoutParam, orgParam ?? "", sessionIdParam ?? ""]) : null;
+  if (!checkoutParam && handledReturn !== null) setHandledReturn(null);
+  if (returnKey && returnKey !== handledReturn) {
+    setHandledReturn(returnKey);
+    if (matchedReturnOrg?.kind === "shared") setSelected(matchedReturnOrg.organizationId);
+    if (checkoutParam === "cancelled" && matchedReturnOrg) {
+      setNotice({ organizationId: matchedReturnOrg.organizationId, tone: "warn", message: "Checkout cancelled." });
+    } else if (checkoutParam === "success" && matchedReturnOrg && sessionIdParam) {
+      setNotice({ organizationId: matchedReturnOrg.organizationId, tone: "accent", message: "Confirming checkout…" });
+    }
+  }
+
+  const organizationId = owners.some(/** Keep the selected shared organization only while owned. */ (org) => org.organizationId === selected)
+    ? selected
+    : undefined;
   // The choice is dropped only once the list settles without it; while pending or failed the viewer sees their own charges.
   if (selected && !organizationId && organizations.data && !organizations.error) setSelected("");
+
+  const balanceOrg = organizationId
+    ? owners.find(/** Match the active shared organization scope. */ (org) => org.organizationId === organizationId)
+    : personal;
+
+  useEffect(/** Confirm a validated Stripe Checkout return once per session and strip return query params. */ () => {
+    if (!checkoutParam || !orgsSettled) return;
+    const next = new URLSearchParams(paramsText);
+    next.delete("org");
+    next.delete("checkout");
+    next.delete("session_id");
+    const query = next.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+
+    if (checkoutParam !== "success" || !matchedReturnOrgId || !sessionIdParam) return;
+    if (confirmedSessions.current.has(sessionIdParam)) return;
+    confirmedSessions.current.add(sessionIdParam);
+    void confirmStripeCheckout(matchedReturnOrgId, sessionIdParam).then(
+      /** Show the settled status and refresh REST balance fallback when completed. */ (result) => {
+        if (!mounted.current) return;
+        if (result.status === "completed") {
+          setNotice({ organizationId: matchedReturnOrgId, tone: "ok", message: "Credit added." });
+          void invalidateOrganizationBalance(queryClient, viewer, matchedReturnOrgId);
+        } else if (result.status === "expired") {
+          setNotice({ organizationId: matchedReturnOrgId, tone: "warn", message: "Checkout session expired." });
+        } else {
+          setNotice({ organizationId: matchedReturnOrgId, tone: "accent", message: "Payment is still processing." });
+        }
+      },
+      /** Surface confirmation errors without retrying or polling. */ (error: unknown) => {
+        if (!mounted.current) return;
+        setNotice({
+          organizationId: matchedReturnOrgId,
+          tone: "err",
+          message: error instanceof Error ? error.message : "Checkout confirmation failed.",
+        });
+      },
+    );
+  }, [checkoutParam, matchedReturnOrgId, orgsSettled, paramsText, pathname, queryClient, router, sessionIdParam, viewer]);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
@@ -41,6 +124,17 @@ function AccountCharges({ viewer, email }: { viewer: string; email?: string | nu
         </label>
       ) : <h2 className="text-[14px] font-medium">My charges</h2>}
       {organizations.error ? <p role="alert" className="text-[12px] text-err">{organizations.error.message}</p> : null}
+      {balanceOrg ? (
+        <BalanceCard
+          key={`balance:${balanceOrg.organizationId}`}
+          viewer={viewer}
+          organizationId={balanceOrg.organizationId}
+          organizationName={balanceOrg.name}
+          kind={balanceOrg.kind}
+          notice={notice?.organizationId === balanceOrg.organizationId ? notice : null}
+          onClearNotice={/** Clear any prior checkout status banner before starting a new top-up. */ () => setNotice(null)}
+        />
+      ) : null}
       <ScopeCharges key={organizationId ?? "mine"} viewer={viewer} organizationId={organizationId} />
     </div>
   );
