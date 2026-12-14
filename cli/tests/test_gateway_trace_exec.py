@@ -707,11 +707,13 @@ def test_reasoning_levels_are_the_platforms() -> None:
 
 def test_key_placeholder_and_model_segment_match_their_owners() -> None:
     """Both are copied because `ge-cli` cannot import the API or the gateway."""
-    settings = (ROOT / "services/api/src/ge_api/routers/settings.py").read_text()
+    vault = (
+        ROOT / "services/api/src/ge_api/services/credential_vault_options.py"
+    ).read_text()
     runtime = (
         ROOT / "services/gateway-runtime/src/ge_gateway_runtime/main.py"
     ).read_text()
-    placeholder = re.search(r'^SE_KEY_PLACEHOLDER = "(.*)"$', settings, re.M)
+    placeholder = re.search(r'^SE_KEY_PLACEHOLDER = "(.*)"$', vault, re.M)
     segment = re.search(r'^_MODEL_SEGMENT = re\.compile\(r"(.*)"\)$', runtime, re.M)
 
     assert placeholder and placeholder.group(1) == _gateway_trace.KEY_PLACEHOLDER

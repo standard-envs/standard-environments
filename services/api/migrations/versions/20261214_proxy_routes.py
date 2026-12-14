@@ -27,6 +27,7 @@ def upgrade() -> None:
     )
     old = ", ".join(f"OLD.{field}" for field in fields)
     new = ", ".join(f"NEW.{field}" for field in fields)
+    # bounded: create one trigger without scanning or rewriting existing rows.
     op.execute(f"""
         CREATE TRIGGER gateway_sync_proxy_key AFTER UPDATE OF {", ".join(fields)}
         ON user_credentials FOR EACH ROW
