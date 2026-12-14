@@ -24,7 +24,6 @@ related:
   - "okf/architectures/ui-lab-consoles.md"
   - "okf/datasets/harbor-task-shape.md"
   - "okf/strategy/workflow-to-model-package.md"
-  - "okf/research/sandbox-pricing-2026-10.md"
   - "okf/architectures/harness-release-catalog.md"
   - "okf/architectures/run-submission.md"
 depends_on: []
@@ -115,15 +114,15 @@ Runs execute today on local Docker and on the platform's cloud machines on GCP. 
 
 The cost is small. The platform's 2,335 successful agent runs took a median of 16.8 minutes from start to finish, and nine in ten finished within 27 minutes. At Google's list price the median run costs about $0.06 on the platform's default machine (n2-standard-4: 4 vCPU, 16 GiB). Counting the 1,020 failed and cancelled runs as well, all recorded run time comes to about $215, or about $0.09 per successful run. These are estimates. They run high because the recorded time includes waiting for machines to start, and they price every run on the default machine, so a run that asked for a larger machine or a GPU cost more. Billing a run at twice that would come to about $0.18. The owner's whole cloud bill for the period was about $300, which also covers the database and storage.
 
-Those runs are mostly short tasks: 1,394 of the 2,335 come from the apex-agents benchmarks. The library also holds tasks that run for many hours, and the longest recorded run took 19.9 hours. At list price a 20-hour run costs about $4 on the platform's machine and about $9 at Daytona's rate, so the choice of compute matters most on long tasks.
+Those runs are mostly short tasks: 1,394 of the 2,335 come from the apex-agents benchmarks. The library also holds tasks that run for many hours, and the longest recorded run took 19.9 hours. At list price a 20-hour run costs about $4 on the platform's machine.
 
 Bringing your own sandbox is planned. It is one more thing a user can supply themselves, after model credentials and a local model. A user enters their own key for a sandbox provider and runs there, onboarded the way Harbor onboards them.
 
-Hosted sandboxes cost more than plain cloud machines. For the same reserved CPU and memory, the providers with public prices list at 1.4 to 4.7 times the Google machine the platform runs, and at 2 to 7 times Google's cheapest machine type. At list price for machine time alone, the platform's median run would cost $0.13 on Daytona, $0.19 on Modal and $0.23 on Runloop, against $0.06 on the platform's machine. So this route suits users who already pay for a sandbox, and the platform's own machines stay the low-cost default for most tasks.
+Hosted sandboxes cost more than plain cloud machines, so this route suits users who already pay for a sandbox, and the platform's own machines stay the low-cost default for most tasks.
 
-Hugging Face's sandboxes are the one cheaper exception, at $0.01 to $0.03 an hour: under $0.01 for a median run and $0.20 to $0.60 for a 20-hour run. They are experimental, and Harbor's adapter for them runs a single container from a prebuilt public image, without Docker Compose and without cutting off internet access. They are the first sandbox provider to onboard, for the tasks that fit those limits.
+Hugging Face's sandboxes are the one cheaper exception. They are experimental, and Harbor's adapter for them runs a single container from a prebuilt public image, without Docker Compose and without cutting off internet access. They are the first sandbox provider to onboard, for the tasks that fit those limits.
 
-GPU tasks are a separate case, and many of the long-running and machine-learning tasks need one. The platform's Google machines run T4 and L4 GPUs today. Hugging Face's GPU prices are close to Google's for those two ($0.40 against $0.54 an hour for a T4, $0.80 against $0.85 for an L4) and lower for larger GPUs. Harbor's Hugging Face adapter does not yet accept a task that asks for a GPU, so that route needs a patch. Harbor's GPU-capable sandboxes today are daytona, modal, gke, beam, opensandbox and prime. The [pricing note](../research/sandbox-pricing-2026-10.md) has every figure and source.
+GPU tasks are a separate case, and many of the long-running and machine-learning tasks need one. The platform's Google machines run T4 and L4 GPUs today. Hugging Face's GPU prices are close to Google's for those two and lower for larger GPUs. Harbor's Hugging Face adapter does not yet accept a task that asks for a GPU, so that route needs a patch. Harbor's GPU-capable sandboxes today are daytona, modal, gke, beam, opensandbox and prime.
 
 Harbor's supported targets are the list to onboard:
 

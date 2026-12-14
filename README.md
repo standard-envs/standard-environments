@@ -100,7 +100,6 @@ own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
 | CLI | `cli/` | `se` (also installed as `ge`): a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`se task init/validate`, `se run`, `se grade`, `se doctor`, `se registry …`). It does not call the API. |
 | Core | `packages/ge-core/` | Shared contracts: ports, domain models, settings, and the local and cloud adapters. Application code imports protocols from `ge_core.ports`; `ge_core.adapters.factory` is the one wiring point. |
 | Criteria | `packages/ge-criteria/` | Rewardkit-compatible `@criterion` functions. |
-| APEX adapter | `packages/ge-adapter-apex/` | Harbor adapter for the Mercor APEX-Agents benchmark. |
 | OKF tooling | `packages/ge-okf/` | Validation, graph extraction and freshness checks for the knowledge base in `okf/`. |
 | Cloud Run identity | `packages/ge-cloud-run-identity/` | Audience-bound Cloud Run identity tokens. |
 | Plugins | `packages/plugins/` | In-app plugins, one folder each with its `plugin.toml`: benchmark builder, run analysis, Task QA and skill-refinement. `code-review/` beside them is the pull-request review action and its evals. |
@@ -133,7 +132,6 @@ services/
 packages/
   ge-core/           ports, models, settings, adapters
   ge-criteria/       grading criteria
-  ge-adapter-apex/   APEX-Agents adapter
   ge-okf/            knowledge-base tooling
   ge-cloud-run-identity/
   plugins/           in-app plugins
@@ -238,7 +236,7 @@ Tests need no database: STA-107 removed the test-database fixtures.
 | Command | Runs |
 | --- | --- |
 | `make check` | Lint, types, all Python suites, Vitest and the production web build |
-| `make test-api`, `test-worker`, `test-orchestrator`, `test-cli`, `test-criteria`, `test-adapter-apex`, `test-okf` | One Python surface |
+| `make test-api`, `test-worker`, `test-orchestrator`, `test-cli`, `test-criteria`, `test-okf` | One Python surface |
 | `make test-web` | Vitest |
 | `make lint` | ruff, mypy, `tsc` and eslint |
 | `make contracts` | Dependency policy, OKF validate, impact and freshness, lockfiles, OpenAPI drift, the single Alembic head, and the LiteLLM Terraform tests |

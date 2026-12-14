@@ -13,7 +13,6 @@ okf/**
 .notes
 .notes/**
 .review/**
-.restless/**
 
 # Instructions written for coding agents and review bots; edited alongside bug fixes.
 CLAUDE.md

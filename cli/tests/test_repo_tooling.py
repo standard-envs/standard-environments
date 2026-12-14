@@ -785,10 +785,6 @@ def test_focused_database_suites_use_the_cross_worktree_lock(target: str, suite:
     (
         ("test-cli", 'cli -- -m "not docker"'),
         ("test-criteria", 'packages/ge-criteria -- -m "not docker"'),
-        (
-            "test-adapter-apex",
-            'packages/ge-adapter-apex -- -m "not docker and not apex"',
-        ),
     ),
 )
 def test_unlocked_suites_and_the_full_suite_run_on_the_bounded_runner(
@@ -1496,10 +1492,6 @@ def test_pre_push_skips_application_gate_for_repository_metadata(tmp_path: Path)
         (
             "packages/ge-criteria/src/ge_criteria/criteria.py",
             "packages/ge-criteria/tests",
-        ),
-        (
-            "packages/ge-adapter-apex/src/ge_adapter_apex/adapter.py",
-            "packages/ge-adapter-apex/tests",
         ),
         ("packages/ge-okf/src/ge_okf/impact.py", "packages/ge-okf/tests"),
         ("cli/src/ge_cli/main.py", "cli/tests"),

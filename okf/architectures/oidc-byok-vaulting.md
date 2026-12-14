@@ -14,7 +14,6 @@ timestamp: "2026-12-14T02:19:48Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/_vault_auth.py"
-  - "okf/research/sandbox-providers-and-byok.md"
   - "web/src/lib/credential-catalog.ts"
 verified:
   by: "claude/hf-compute-credential"
@@ -26,7 +25,6 @@ stale_after: "2027-08-29"
 related:
   - "okf/runbooks/workos-auth-foundation.md"
   - "okf/architectures/harbor-harness-matrix.md"
-  - "okf/research/sandbox-providers-and-byok.md"
 depends_on:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
 implements:

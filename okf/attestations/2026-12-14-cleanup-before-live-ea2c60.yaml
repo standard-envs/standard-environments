@@ -1,0 +1,42 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/cleanup-before-live"
+  at: "2026-12-14T18:45:11.330788Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for adapter-apex, test-adapter, Makefile and make test-; line 722's target list never named test-adapter-apex. Not re-read in full."
+  details: "Cleanup before going public: the Makefile drops test-adapter-apex and its mypy path, and test_repo_tooling.py drops the two ge-adapter-apex rows; no runbook step names them."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/cleanup-before-live"
+  at: "2026-12-14T18:45:12.601399Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for task-metadata, task_metadata and jsonl.gz; it links the note by id and quotes no folder. Not re-read in full."
+  details: "Cleanup: task-metadata-documents.md no longer names catalog/task-metadata as the records' home; the bakeoff only links that note."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/cleanup-before-live"
+  at: "2026-12-14T18:45:13.874975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for exclude.txt and restless; line 108 names only the CLAUDE.md and AGENTS.md exclusions, which stand. Not re-read in full."
+  details: "Cleanup: generator/exclude.txt drops the .restless/** line; the CLAUDE.md and AGENTS.md exclusions this note describes are unchanged."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/cleanup-before-live"
+  at: "2026-12-14T18:45:15.138663Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for pyproject, uv.lock, settings.py, restless and apex; no setup step names them. Not re-read in full."
+  details: "Cleanup: pyproject.toml and uv.lock drop ge-adapter-apex and restless-sdk, and settings.py drops RESTLESS_KEY; no WorkOS setup step uses them."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/cleanup-before-live"
+  at: "2026-12-14T18:45:16.423716Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for pyproject and restless; its ASGI mentions are local timing experiments, not the Restless wrapper. Not re-read in full."
+  details: "Cleanup: services/api/pyproject.toml drops restless-sdk; the docs seeding this note describes needs no such dependency."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/cleanup-before-live"
+  at: "2026-12-14T18:45:17.713403Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for main.py, restless, middleware and lifespan; it names main.py only for routers and exception handlers. Not re-read in full."
+  details: "Cleanup: main.py no longer wraps the FastAPI app in the Restless capture boundary; the app is now served unwrapped."

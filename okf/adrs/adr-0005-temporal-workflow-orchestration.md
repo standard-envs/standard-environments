@@ -16,7 +16,6 @@ tags:
 timestamp: "2026-10-02T19:36:02Z"
 status: stable
 sources:
-  - "okf/research/sandbox-providers-and-byok.md"
 verified:
   by: "codex/optional-runner-build-limits"
   at: "2026-10-04T18:29:12Z"

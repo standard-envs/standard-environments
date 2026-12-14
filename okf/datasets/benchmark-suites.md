@@ -21,7 +21,6 @@ verified:
 stale_after: "2027-08-29"
 related:
   - "okf/datasets/harbor-task-shape.md"
-  - "okf/datasets/apex-adapter.md"
   - "okf/architectures/harbor-harness-matrix.md"
 depends_on: []
 implements: []
@@ -47,7 +46,7 @@ supersedes: []
 | `fortress-adversarial` | 500 | `conversion_in_progress` | `NOT IN CATALOG` |
 | `fortress-benign` | 500 | `conversion_in_progress` | `NOT IN CATALOG` |
 
-Each dataset above has `docker` environments. All but `enterpriseops` declare a `separate` verifier; `enterpriseops` declares none and takes the Harbor default (shared). The `apex-agents` tasks are built by the adapter in `okf/datasets/apex-adapter.md`. The `gdpval` tasks carry 10,980 criteria in total and `healthbench` tasks carry 62,305. The other 28 datasets are in the inventory file.
+Each dataset above has `docker` environments. All but `enterpriseops` declare a `separate` verifier; `enterpriseops` declares none and takes the Harbor default (shared). The `gdpval` tasks carry 10,980 criteria in total and `healthbench` tasks carry 62,305. The other 28 datasets are in the inventory file.
 
 ## Task Checks in the Dataset Manifest
 
