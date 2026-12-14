@@ -318,10 +318,22 @@ class _BuildPullTracker:
             out.setdefault(ref, {})[plat] = sorted(by_target[(ref, plat)])
         return out
 
-    def finish_partial_by_platform(self) -> dict[str, dict[str, int]]:
-        """Return `{ref: {platform: bytes}}` for unfinished pulls."""
+    def _completed_blobs(self) -> set[str]:
+        """Return every `sha256:` blob digest observed on completed pull steps."""
+        digests: set[str] = set()
+        for step_id in self._step_transfer_order:
+            if step_id not in self._step_done:
+                continue
+            if blobs := self._step_blob_bytes.get(step_id):
+                digests.update(blobs.keys())
+        return digests
+
+    def finish_partial_blobs_by_platform(self) -> dict[str, dict[str, dict[str, int]]]:
+        """Return `{ref: {platform: {blob_digest: bytes}}}` for unfinished pulls,
+        excluding any blob already transferred by a completed pull in this builder."""
         self._flush_pending()
         completed_targets = self._completed_targets()
+        completed_blobs = self._completed_blobs()
         partial_by_target_blob: dict[tuple[str, str], dict[str, int]] = {}
         seen_partial_owner: dict[tuple[str, str], tuple[str, str]] = {}
         for step_id, blobs in self._step_blob_bytes.items():
@@ -336,15 +348,32 @@ class _BuildPullTracker:
                 continue
             target = (ref, step_plat)
             for blob_digest, n_bytes in blobs.items():
+                if blob_digest in completed_blobs:
+                    continue
                 blob_key = (step_plat, blob_digest)
                 owner = seen_partial_owner.setdefault(blob_key, target)
                 owner_blobs = partial_by_target_blob.setdefault(owner, {})
                 owner_blobs[blob_digest] = max(owner_blobs.get(blob_digest, 0), n_bytes)
-        by_ref: dict[str, dict[str, int]] = {}
+        by_ref: dict[str, dict[str, dict[str, int]]] = {}
         for ref, plat in sorted(partial_by_target_blob):
-            total = sum(partial_by_target_blob[(ref, plat)].values())
-            if total > 0:
-                by_ref.setdefault(ref, {})[plat] = total
+            filtered = {
+                digest: n
+                for digest, n in sorted(partial_by_target_blob[(ref, plat)].items())
+                if n > 0
+            }
+            if filtered:
+                by_ref.setdefault(ref, {})[plat] = filtered
+        return by_ref
+
+    def finish_partial_by_platform(self) -> dict[str, dict[str, int]]:
+        """Return `{ref: {platform: bytes}}` for unfinished pulls."""
+        by_blob = self.finish_partial_blobs_by_platform()
+        by_ref: dict[str, dict[str, int]] = {}
+        for ref, plats in sorted(by_blob.items()):
+            for plat, blobs in sorted(plats.items()):
+                total = sum(blobs.values())
+                if total > 0:
+                    by_ref.setdefault(ref, {})[plat] = total
         return by_ref
 
     def finish(self) -> tuple[list[str], dict[str, int]]:
@@ -670,6 +699,9 @@ class TaskImageBuilder:
                 partial_by_plat = pull_tracker.finish_partial_by_platform()
                 if partial_by_plat:
                     extra["partial_pull_bytes_by_platform"] = partial_by_plat
+                partial_blobs_by_plat = pull_tracker.finish_partial_blobs_by_platform()
+                if partial_blobs_by_plat:
+                    extra["partial_pull_blobs_by_platform"] = partial_blobs_by_plat
             self.record(
                 command=args[:3],
                 output=output.decode(errors="replace"),

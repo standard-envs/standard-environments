@@ -273,6 +273,7 @@ class RegistryImageResolver:
         transferred_blobs: Mapping[str, Collection[str]]
         | Mapping[tuple[str, str], Collection[str]]
         | None = None,
+        seen_blobs_out: set[str] | None = None,
     ) -> dict[str, int] | None:
         """Sum deduplicated uncached compressed AR bytes by region and platform.
 
@@ -402,6 +403,8 @@ class RegistryImageResolver:
                         added += size
             if added:
                 by_region[region] = by_region.get(region, 0) + added
+        if seen_blobs_out is not None:
+            seen_blobs_out.update(seen)
         return by_region
 
     async def compressed_layer_bytes_for(

@@ -243,3 +243,10 @@
   status: pass
   method: "re-read ADR-0048 L80-96 after Round-13 single-call per-builder targets deduplication fix"
   details: "one targets=[(ref, platform), ...] resolver call per builder so shared blobs deduplicate across all platforms of one builder"
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T10:38:26.620331Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0048 L80-96 after Round-14 partial-vs-completed blob dedup and credential-conditioned Compose interpolation fixes"
+  details: "reconciled partial pull blobs against completed pulls/manifests per builder; in-memory runtime SecretPayload env for Compose interpolation + post-Harbor local_repo_digests diff"

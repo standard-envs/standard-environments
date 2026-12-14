@@ -1464,3 +1464,27 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     assert suffix_tracker.finish_pulled_blobs() == {
         west_super: {"linux/amd64": [layer_a]}
     }
+
+    # Partial blobs already downloaded by a completed pull in the same builder
+    # are excluded from partial totals (100 MB completed + 100 MB shared + 10 MB
+    # partial -> only 10 MB partial remains).
+    dedup_partial_tracker = image_build._BuildPullTracker(
+        {"a:1": arm_ref, "b:1": amd_ref}, default_platform="linux/amd64"
+    )
+    dedup_partial_tracker.feed(
+        (
+            f"#5 [a 1/1] FROM {arm_ref}\n"
+            f"#5 {layer_a} 100.0MB / 100.0MB 0.5s done\n"
+            "#5 DONE 0.6s\n"
+            f"#6 [b 1/1] FROM {amd_ref}\n"
+            f"#6 {layer_a} 100.0MB / 100.0MB 0.1s done\n"
+            f"#6 {layer_b} 10.0MB / 50.0MB 0.2s\n"
+        ).encode()
+    )
+    assert dedup_partial_tracker.finish_partial_blobs_by_platform() == {
+        amd_ref: {"linux/amd64": {layer_b: 10_000_000}}
+    }
+    assert dedup_partial_tracker.finish_partial_by_platform() == {
+        amd_ref: {"linux/amd64": 10_000_000}
+    }
+    assert dedup_partial_tracker.finish() == ([arm_ref], {amd_ref: 10_000_000})

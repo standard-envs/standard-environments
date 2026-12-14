@@ -2682,3 +2682,207 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         "us-east1": 0,
         "us-west1": 240_000_000,
     }
+
+    # 10. Partial blob shared with a completed manifest in the same builder is
+    # reconciled via `seen_blobs_out` so only the non-shared 10 MB partial adds.
+    reconcile_partial_ev = json.dumps(
+        {
+            "role": "environment",
+            "command": ["buildx", "build", "--builder"],
+            "platform": "linux/amd64",
+            "pulled_refs": [base_ref],
+            "pulled_targets": [[base_ref, "linux/amd64"]],
+            "partial_pull_blobs_by_platform": {
+                part_ref: {
+                    "linux/amd64": {
+                        shared_l: 100_000_000,
+                        arm_l: 10_000_000,
+                    }
+                }
+            },
+        }
+    )
+    work_rp = tmp_path / "work_reconcile_partial"
+    job_dir_rp = work_rp / "runner" / str(manifest2.job_id)
+    res_rp = job_dir_rp / "jobs" / str(manifest2.job_id) / "result.json"
+    net_rp = tmp_path / "net_rp"
+    net_rp.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    harbor_rp = tmp_path / "fake-harbor-rp"
+    harbor_rp.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_rp}/jobs/{manifest2.job_id}/t1"\n'
+        f"printf '%s\\n' '{reconcile_partial_ev}' > "
+        f'"{job_dir_rp}/jobs/{manifest2.job_id}/t1/image-build-environment.jsonl"\n'
+        f'printf "{net_multi_after}" > "{net_rp}"\n'
+        f'printf \'{{"id":"{manifest2.job_id}"}}\' > "{res_rp}"\n'
+        "exit 0\n"
+    )
+    harbor_rp.chmod(0o755)
+
+    async def measure_with_seen(
+        _refs, _cached, *, seen_blobs_out: set[str] | None = None, **_kw
+    ) -> dict[str, int]:
+        if seen_blobs_out is not None:
+            seen_blobs_out.add(shared_l)
+        return {"us-west1": 100_000_000}
+
+    await run_phase(
+        job_id=manifest2.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_rp,
+        secret=None,
+        harbor_bin=str(harbor_rp),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(fake_docker)),
+        usage=_Sampled(),
+        net_dev=net_rp,
+        measure_registry_pull=measure_with_seen,
+    )
+    usage_rp = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest2.job_id, BatchPhase.AGENT))
+    )
+    assert usage_rp.registry_pull_bytes_by_region == {
+        "us-east1": 0,
+        "us-west1": 100_000_000,
+        "europe-west1": 10_000_000,
+    }
+    assert usage_rp.registry_pull_bytes == 110_000_000
+
+    # 11. Credential-conditioned Compose image (`${OPENAI_API_KEY:+<digest>}`)
+    # resolves using runtime `SecretPayload` (in-memory only, never persisted)
+    # and is pre-pulled & metered.
+    from ge_core.gcp_batch.manifest import SecretPayload
+    from ge_core.models.credential import CredentialMaterial
+
+    cred_ref = "us-west1-docker.pkg.dev/pub/repo/judge-cond@sha256:" + "e" * 64
+    cred_task = tmp_path / "cred-cond-task"
+    (cred_task / "environment").mkdir(parents=True)
+    (cred_task / "task.toml").write_text("[environment]\n")
+    (cred_task / "environment" / "docker-compose.yaml").write_text(
+        f"services:\n  judge:\n    image: ${{OPENAI_API_KEY:+{cred_ref}}}\n"
+    )
+    stored_cred = await task_cas.put_dir_layered(cred_task)
+    manifest_cred = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_cred.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_cred.digest}"}],
+            },
+            "images": {},
+            "extra_env": {},
+        }
+    )
+    await named.write(
+        manifest_object(manifest_cred.job_id, BatchPhase.AGENT),
+        manifest_cred.model_dump_json().encode(),
+    )
+    cred_prepulled: list[str] = []
+
+    def spy_cred_prepull(ref: str, _dev: Path, **_kw) -> tuple[bool, int]:
+        cred_prepulled.append(ref)
+        return (True, 85_000_000)
+
+    cred_secret = SecretPayload(
+        judge_credential=CredentialMaterial(
+            env={"OPENAI_API_KEY": "sk-test-never-persisted"}
+        )
+    )
+    await run_phase(
+        job_id=manifest_cred.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work_cred_cond",
+        secret=cred_secret,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_dev,
+        prepull_ar_image=spy_cred_prepull,
+    )
+    assert cred_prepulled == [cred_ref]
+    raw_usage = (
+        await named.read(usage_object(manifest_cred.job_id, BatchPhase.AGENT))
+    ).decode()
+    assert "sk-test-never-persisted" not in raw_usage
+    usage_cred = PhaseUsage.model_validate_json(raw_usage)
+    assert usage_cred.registry_pull_bytes_by_region == {"us-west1": 85_000_000}
+    assert usage_cred.registry_pull_bytes == 85_000_000
+
+    # 12. Even if a runtime-only AR image was NOT pre-pulled, post-Harbor
+    # `local_repo_digests` diff catches and measures it (excluding `runner_image`).
+    runtime_ar_ref = "us-west1-docker.pkg.dev/pub/repo/runtime-only@sha256:" + "f" * 64
+    runner_ref = "us-east1-docker.pkg.dev/p/ge/runner@sha256:" + "0" * 64
+    empty_task = tmp_path / "runtime-diff-task"
+    (empty_task / "environment").mkdir(parents=True)
+    (empty_task / "task.toml").write_text("[environment]\n")
+    stored_empty = await task_cas.put_dir_layered(empty_task)
+    manifest_diff = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_empty.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_empty.digest}"}],
+            },
+            "images": {},
+            "extra_env": {},
+        }
+    )
+    await named.write(
+        manifest_object(manifest_diff.job_id, BatchPhase.AGENT),
+        manifest_diff.model_dump_json().encode(),
+    )
+    diff_snaps = [frozenset(), frozenset({runtime_ar_ref, runner_ref})]
+    diff_measured: list[list[tuple[str, str]]] = []
+
+    async def measure_runtime_diff(
+        _refs, _cached, *, targets=None, **_kw
+    ) -> dict[str, int]:
+        diff_measured.append(list(targets or []))
+        return {"us-west1": 64_000_000}
+
+    net_diff = tmp_path / "net_diff"
+    net_diff.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    work_diff = tmp_path / "work_runtime_diff"
+    job_dir_diff = work_diff / "runner" / str(manifest_diff.job_id)
+    res_diff = job_dir_diff / "jobs" / str(manifest_diff.job_id) / "result.json"
+    harbor_diff = tmp_path / "fake-harbor-diff"
+    harbor_diff.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_diff}/jobs/{manifest_diff.job_id}"\n'
+        f'printf "{net_multi_after}" > "{net_diff}"\n'
+        f'printf \'{{"id":"{manifest_diff.job_id}"}}\' > "{res_diff}"\n'
+        "exit 0\n"
+    )
+    harbor_diff.chmod(0o755)
+    await run_phase(
+        job_id=manifest_diff.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_diff,
+        secret=None,
+        runner_image=runner_ref,
+        harbor_bin=str(harbor_diff),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_diff,
+        prepull_ar_image=lambda _ref, _dev: (True, 0),
+        local_repo_digests=lambda: diff_snaps.pop(0),
+        measure_registry_pull=measure_runtime_diff,
+    )
+    assert diff_measured == [[(runtime_ar_ref, "linux/amd64")]]
+    usage_diff = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest_diff.job_id, BatchPhase.AGENT))
+    )
+    assert usage_diff.registry_pull_bytes_by_region == {"us-west1": 64_000_000}
+    assert usage_diff.registry_pull_bytes == 64_000_000
