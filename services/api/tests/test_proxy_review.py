@@ -131,8 +131,21 @@ async def test_proxy_revocation_during_listing_is_respected():
 
 
 @pytest.mark.parametrize("disconnect", [True, False])
+@pytest.mark.parametrize(
+    ("operation", "provider", "agent", "model", "prefix"),
+    [
+        (
+            "messages",
+            CredentialProvider.ANTHROPIC,
+            "claude-code",
+            "claude-haiku-5-5",
+            "ANTHROPIC",
+        ),
+        ("responses", CredentialProvider.OPENAI, "codex", "gpt-5", "OPENAI"),
+    ],
+)
 async def test_private_relay_preserves_messages_and_disconnect_cleanup(
-    monkeypatch, disconnect
+    monkeypatch, disconnect, operation, provider, agent, model, prefix
 ):
     """The relay must release its lease even when the ASGI server refuses headers."""
     from contextlib import asynccontextmanager
@@ -144,23 +157,26 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     from ge_api.services.api_proxy import ProxyUse, proxy_material
 
     row, services, session = _proxy(), MagicMock(), AsyncMock()
-    row.provider = CredentialProvider.ANTHROPIC
+    row.provider = provider
     services.settings.meter.gateway_hook_token = "hook"
-    services.secrets.get = AsyncMock(side_effect=["client", "ts", "client"])
+    services.secrets.get = AsyncMock(
+        side_effect=["client", "tskey-auth-synthetic", "client"]
+    )
     session.scalar.side_effect = [row, "ref", row]
     monkeypatch.setenv("GE_WORKER_TASK_QA_API_URL", "https://app.example")
     material = proxy_material(
         row,
         "client",
-        "claude-code",
-        ProxyUse("review", "code-review", ("claude-haiku-5-5",)),
+        agent,
+        ProxyUse("review", "code-review", (model,)),
     )
-    assert (
-        material.env["ANTHROPIC_BASE_URL"]
-        == f"https://app.example/api/cli-proxy/{row.credential_id}"
+    assert material.env[
+        f"{prefix}_BASE_URL"
+    ] == f"https://app.example/api/cli-proxy/{row.credential_id}" + (
+        "/v1" if agent == "codex" else ""
     )
-    token = material.env["ANTHROPIC_API_KEY"]
-    assert token != "client" and "ts" not in token
+    token = material.env[f"{prefix}_API_KEY"]
+    assert token != "client" and "tskey-auth-synthetic" not in token
     sent = []
 
     @asynccontextmanager
@@ -180,18 +196,21 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     scope = {
         "type": "http",
         "asgi": {"spec_version": "2.4"},
-        "headers": [(b"x-api-key", token.encode())],
+        "headers": [
+            (b"x-api-key", token.encode()),
+            (b"content-encoding", b"gzip"),
+            (b"content-type", b"application/octet-stream"),
+        ],
         "query_string": b"tag=a&tag=b",
     }
-    receive = AsyncMock(
-        return_value={"type": "http.request", "body": b'{"model":"claude-haiku-5-5"}'}
-    )
+    payload = ('{"model":"' + model + '"}').encode()
+    receive = AsyncMock(return_value={"type": "http.request", "body": payload})
     response = await relay.cli_tailnet(
         Request(scope, receive),
         session,
         services,
         row.credential_id,
-        "messages",
+        operation,
     )
     if disconnect:
         with pytest.raises(RuntimeError, match="gone"):
@@ -200,7 +219,13 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     else:
         await response(scope, receive, AsyncMock())
         assert sent[0].url.params.get_list("tag") == ["a", "b"]
-        assert sent[0].headers["x-api-key"] == "client"
+        assert sent[0].content == payload
+        assert "content-encoding" not in sent[0].headers
+        assert sent[0].headers["content-type"] == "application/json"
+        if operation == "messages":
+            assert sent[0].headers["x-api-key"] == "client"
+        else:
+            assert sent[0].headers["authorization"] == "Bearer client"
         assert sent[-1] == "closed"
 
 
@@ -407,3 +432,25 @@ async def test_private_relay_honors_changes_during_upload(monkeypatch, change):
         )
     assert exc.value.status_code == 403
     peer.assert_not_called()
+
+
+async def test_relay_only_reads_a_model_from_plain_json():
+    """A compressed file can contain JSON text without being a JSON object."""
+    import gzip
+
+    from starlette.requests import Request
+
+    from ge_api.routers import cli_proxy
+    from ge_api.services.api_proxy import ProxyUse, proxy_key
+
+    row, session = _proxy(), AsyncMock()
+    grant = proxy_key(row, "client", ProxyUse("review", "code-review", ("gpt-5",)))
+    body = gzip.compress(b'{"model":"gpt-5"}', compresslevel=0, mtime=0)
+    receive = AsyncMock(return_value={"type": "http.request", "body": body})
+    request = Request(
+        {"type": "http", "headers": [(b"content-encoding", b"gzip")]}, receive
+    )
+    with pytest.raises(HTTPException) as exc:
+        async with cli_proxy._request_content(request, session, row, "client", grant):
+            pytest.fail("compressed file passed as plain JSON")
+    assert exc.value.status_code == 403

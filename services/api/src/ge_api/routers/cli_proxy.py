@@ -91,6 +91,8 @@ def _check_model(fd: int, models: set[str]) -> str:
     # One Unicode scalar occupies at most two JSON \u escapes plus quotes.
     longest = 12 * max(map(len, models | {"model"})) + 2
     with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as data:
+        if not re.match(rb"[ \t\r\n]*+\{", data):
+            raise ValueError("expected JSON object")
         for match in _TOKEN.finditer(data):
             start, end = match.span()
             token = data[start : start + 1]
@@ -107,8 +109,8 @@ def _check_model(fd: int, models: set[str]) -> str:
                         raise ValueError("other model")
                     found = value
             if token in (b"{", b"["):
-                if not depth and token != b"{":
-                    raise ValueError("expected object")
+                if not depth and previous:
+                    raise ValueError("multiple objects")
                 depth += 1
             elif token in (b"}", b"]"):
                 depth -= 1
@@ -219,8 +221,6 @@ async def _relay(
         if k
         in {
             "accept",
-            "content-type",
-            "content-encoding",
             "anthropic-version",
             "anthropic-beta",
             "openai-beta",
@@ -232,6 +232,8 @@ async def _relay(
             "x-codex-beta-features",
         }
     }
+    # The peer must read the same plain JSON bytes that supplied the model.
+    headers["content-type"] = "application/json"
     if operation in {"messages", "messages/count_tokens"}:
         headers["x-api-key"] = key
         headers.setdefault("anthropic-version", "2023-06-01")
