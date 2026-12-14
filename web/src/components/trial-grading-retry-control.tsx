@@ -125,7 +125,8 @@ export function TrialGradingRetryControl({
   // An active replacement re-reads the small job row when that job changes, not the
   // trial detail (Codex PR 395 r6).
   const generation = useZeroListChange();
-  const replacementKey = [...queryKeys.job(replacementJobId ?? "", devUserId), "navigation", trialId, generation] as const;
+  const jobKey = queryKeys.job(replacementJobId ?? "", devUserId);
+  const replacementKey = [...jobKey, "navigation", trialId, generation] as const;
   const replacementJob = useQuery({
     queryKey: replacementKey,
     queryFn: () => fetchJob(replacementJobId ?? "", { includeNavigationTask: true }),
@@ -135,7 +136,8 @@ export function TrialGradingRetryControl({
   const navigation = useWorkbenchNavigation(replacementKey, replacementJob.refetch, hasCurrentReplacement);
   const replacementMoving = replacementJobId !== null && isActiveStatus(stateStatus)
     && (replacementJob.data?.status === undefined || isActiveStatus(replacementJob.data.status));
-  useLiveSubjects([replacementMoving && liveSubject.job(replacementJobId)], replacementKey);
+  // One job event refreshes both response shapes through their shared prefix.
+  useLiveSubjects([replacementMoving && liveSubject.job(replacementJobId)], jobKey);
   const replacementStatus =
     replacementJob.data?.id === replacementJobId
       ? replacementJob.data.status

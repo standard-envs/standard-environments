@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { fetchJob } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import { appears, outsideAct } from "@/test/events";
 
 import { TrialGradingRetryControl } from "./trial-grading-retry-control";
@@ -45,15 +47,16 @@ afterEach(() => {
 });
 
 /** Mount the replacement control with its own query cache. */
-function mount({ normalStatus = false } = {}) {
+function mount({ normalStatus = false, live = false } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  const Provider = live ? LiveQueryProvider : QueryClientProvider;
   render(
-    <QueryClientProvider client={queryClient}>
+    <Provider client={queryClient}>
       <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
       {normalStatus && <OrdinaryJobStatus />}
-    </QueryClientProvider>,
+    </Provider>,
   );
   return queryClient;
 }
@@ -188,10 +191,9 @@ it("rechecks the exact replacement on activation even after a quiet withdrawal",
 
 /** A normal status consumer on the same job uses its original cache key. */
 function OrdinaryJobStatus() {
-  const status = useQuery({
-    queryKey: queryKeys.job(REPLACEMENT, "dev-contributor"),
-    queryFn: () => fetchJob(REPLACEMENT),
-  });
+  const key = queryKeys.job(REPLACEMENT, "dev-contributor");
+  const status = useQuery({ queryKey: key, queryFn: () => fetchJob(REPLACEMENT) });
+  useLiveSubjects([status.data?.status === "running" && liveSubject.job(REPLACEMENT)], key);
   return <div>{status.data && `ordinary status: ${status.data.status}`}</div>;
 }
 
@@ -236,6 +238,36 @@ it("co-mounts with ordinary status, retires on invalidation, and opens only the 
   });
   expect(push).toHaveBeenCalledExactlyOnceWith(`/tasks/${V5}?job=${REPLACEMENT}`);
   expect([ordinaryReads, navigationReads]).toEqual([2, 3]);
+});
+
+it.each([false, true])("reads each mounted job response once on a terminal event (ordinary status: %s)", async (normalStatus) => {
+  installFakeEventSource();
+  const reads = { ordinary: 0, optedIn: 0, trial: 0 };
+  let status = "running";
+  vi.stubGlobal("fetch", vi.fn(/** Serve both job shapes and the trial updated by the terminal event. */ async (url) => {
+    if (!String(url).includes("/jobs/")) {
+      reads.trial += 1;
+      return Response.json({ ...gradingHistory(), grading_retry_job_status: status });
+    }
+    const optedIn = String(url).endsWith("?include_navigation_task=true");
+    reads[optedIn ? "optedIn" : "ordinary"] += 1;
+    return Response.json({ ...gradingJob(optedIn ? V5 : undefined), status });
+  }));
+  const client = mount({ normalStatus, live: true });
+  await appears(/** Both active observers have rendered before delivery. */ () =>
+    (!normalStatus || screen.queryByText("ordinary status: running")) && screen.queryByRole("button", { name: "retrying grading" }));
+  const subject = `job:${REPLACEMENT}`;
+  expect(streamSubjects()).toEqual([subject]);
+  expect(reads).toEqual({ ordinary: Number(normalStatus), optedIn: 1, trial: 1 });
+
+  const invalidations = vi.spyOn(client, "invalidateQueries");
+  status = "succeeded";
+  await act(async () => { emitChange([subject]); });
+  await appears(/** The terminal job has refreshed the trial and both observers. */ () =>
+    (!normalStatus || screen.queryByText("ordinary status: succeeded")) && screen.queryByRole("button", { name: "grading retry succeeded" }));
+  await act(async () => { await Promise.all(invalidations.mock.results.map(({ value }) => value)); });
+  expect(reads).toEqual({ ordinary: 2 * Number(normalStatus), optedIn: 2, trial: 2 });
+  expect(streamSubjects()).toEqual([]);
 });
 
 /** A regradable trial's detail with these `grading_task_versions` rows. */

@@ -82,3 +82,10 @@
   status: pass
   method: "Searched the task QA and relay notes for client.ts, fetchJob, grading and navigation; checked their cited reader and launch paths against the client diff. Verified only the new grading chip requests navigation and the default fetchJob status path and launch contracts are unchanged. Other sections were not reread."
   details: "Recorded no behavior change for Task QA or the self-hosted relay from the optional job navigation field."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-942"
+  at: "2026-12-14T00:56:03.589211Z"
+  kind: reread
+  status: pass
+  method: "Read the updated grading paragraph against the two query keys in TrialGradingRetryControl, the ordinary observer in TrialRunAnalyze, and LiveEvents rerun and reread. Read the focused test output. Adjacent sections were not reread."
+  details: "Grading job events share the ordinary job prefix and keep separate response and activation keys."

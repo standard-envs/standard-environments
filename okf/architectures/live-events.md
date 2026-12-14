@@ -1063,8 +1063,10 @@ can open the workbench. The destination also checks access on its own read,
 including when opened directly in a new tab.
 
 The grading replacement status on the trial and workbench follows job events
-using its opt-in job detail. It offers an action only with a settled target for
-the current trial, viewer and replacement. Activation re-reads that detail.
+using the ordinary job subscription prefix. One event re-reads each mounted
+response shape once when ordinary and opt-in job details share the page.
+The action requires a settled target for the current trial, viewer and
+replacement. Activation re-reads only the opt-in detail.
 
 
 `web/eslint.config.mjs` refuses a `refetchInterval` that is not `false`, any `setInterval`, a
