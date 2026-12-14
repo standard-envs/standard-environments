@@ -272,6 +272,17 @@ re-mints every client.
   tokens as the runtime account. `infra/litellm/gcp/poc.auto.tfvars` already lists it in
   `management_invoker_members`, but on 2026-09-29 that stack's live invokers lacked it, so apply
   that stack before turning `legacy_public_management_enabled` off.
+  Stripe Checkout reads `GE_API_STRIPE_SECRET_KEY`, `GE_API_STRIPE_WEBHOOK_SECRET`
+  and `GE_API_WEB_ORIGIN` from the control-plane env file. Compose overrides both
+  Stripe secrets with empty values in the workers. Use a restricted Stripe key
+  with Customers and Checkout Sessions write access (including Session reads)
+  and read access to list Refunds. Verify those permissions in Stripe test mode.
+  Register the public `/api/stripe/webhook` endpoint for `checkout.session.completed`,
+  `checkout.session.async_payment_succeeded`, `checkout.session.expired`,
+  `charge.refunded`, `refund.updated`, `refund.failed` and
+  `charge.dispute.funds_withdrawn`. Checkout answers
+  503 when its API key or return origin is missing, and the signed endpoint answers
+  404 when its signing secret is missing.
   The five `GE_API_GITHUB_APP_*` rows are the laptop's values: one App serves every origin
   whose callback it registers (`okf/architectures/repo-sources.md`). They first reached
   production as version 13 on 2026-10-11; before that, prod's GitHub routes answered 503.

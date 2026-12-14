@@ -70,8 +70,9 @@ organizations, none enrolled, and no ledger entries (STA-917's read-only count).
 
 5. **Reversed once.** A unique index allows one entry per `reverses_entry_id`, and a trigger
    refuses a reversal unless it has its entry's kind and amount with the accounts swapped, and
-   that entry is not itself a reversal. A refund, a dispute, a withdrawn grant and a waived
-   charge are each such a mirror:
+   that entry is not itself a reversal. A withdrawn grant and a waived charge use this
+   mirror. [ADR-0045](adr-0045-stripe-prepaid-checkout.md) records processor refunds and
+   disputes as separate transactions within the original Checkout's ledger group.
 
    ```sql
    INSERT INTO ledger_entries (kind, amount_usd_cents, debit_account, credit_account,

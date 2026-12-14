@@ -328,7 +328,7 @@ authenticates every protected call independently. The bridge default is 256 MiB 
 of framing; narrower route limits apply as above. The four-minute wait for response headers
 starts once the body is sent. Once headers arrive, the deadline is cleared so long streams
 remain open; client disconnects still cancel the upstream response.
-Protected signed downloads require their own later review. The one provider event route, the WorkOS webhook relay, is described under "WorkOS webhook relay (2026-11-07)".
+Protected signed downloads require their own later review. The signed provider relays have their own exact paths and API checks.
 
 ## Verification and release limits
 
@@ -591,6 +591,13 @@ Who may do what with draft reviews and public comments, and the code that enforc
 ## Review runners relay (2026-11-15)
 
 `/api/github/review-runners` (`web/src/app/api/github/review-runners/route.ts`) is the third route left out of the AuthKit matcher for a caller that signs its body and has no session (the matcher test pins it, and that only that exact path is exempt). It accepts POST only, refuses a body over `MAX_BODY_BYTES` with 413, and forwards the raw bytes with the `X-Hub-Signature-256` and `X-GitHub-Event` headers, and no cookie or authorization, to the API's `/github/review-runners` (10 s deadline, redirects refused). It holds no secret and returns the API's status with an empty body, or 503 when the API is unreachable. The API reads its settings from `GE_API_REVIEW_RUNNERS_*` (`settings.py`), where the key's one-line `\n` escapes are restored as the platform App's are. What a verified delivery does is in [review runners](../architectures/review-runners.md).
+
+## Stripe webhook relay (STA-937)
+
+The exact `/api/stripe/webhook` path skips AuthKit for Stripe's signed POST.
+It forwards the raw body and `Stripe-Signature` to the API without browser
+credentials. The API verifies the signature and returns the delivery status.
+[ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)
 
 ## Gateway relay for a linked tailnet (STA-852)
 

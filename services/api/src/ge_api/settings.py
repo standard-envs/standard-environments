@@ -207,6 +207,9 @@ class ApiSettings(BaseSettings):
     )
     #: The Slack app's signing secret; unset, `/plugin-events/slack` answers 404.
     slack_signing_secret: SecretStr | None = Field(default=None, exclude=True)
+    stripe_secret_key: SecretStr | None = Field(default=None, exclude=True)
+    stripe_webhook_secret: SecretStr | None = Field(default=None, exclude=True)
+    web_origin: str = ""
     #: The GitHub App (`GE_API_GITHUB_APP_*`); repo sources are off when unset.
     github_app_id: int | None = None
     github_app_slug: str | None = None
