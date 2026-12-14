@@ -57,22 +57,6 @@ def upgrade() -> None:
         sa.Column("transfer_event_id", sa.Uuid(), nullable=True),
         if_not_exists=True,
     )
-    uq_name = "uq_stripe_usage_deliveries_transfer_event_id"
-    # bounded: catalog lookup for one constraint name so reruns stay idempotent.
-    op.execute(
-        f"""
-        DO $$ BEGIN
-          IF NOT EXISTS (
-            SELECT 1 FROM pg_constraint
-            WHERE conname = '{uq_name}'
-              AND conrelid = 'stripe_usage_deliveries'::regclass
-          ) THEN
-            ALTER TABLE stripe_usage_deliveries
-              ADD CONSTRAINT {uq_name} UNIQUE (transfer_event_id);
-          END IF;
-        END $$
-        """
-    )
     xor_check = "ck_stripe_usage_deliveries_exactly_one_source"
     op.execute(
         f"ALTER TABLE stripe_usage_deliveries DROP CONSTRAINT IF EXISTS {xor_check}"
@@ -84,9 +68,50 @@ def upgrade() -> None:
         postgresql_not_valid=True,
     )
 
-    # The NOT VALID adds' exclusive locks end at this commit; VALIDATE runs under
-    # SHARE UPDATE EXCLUSIVE so concurrent reads and writes continue unblocked.
+    uq_name = "uq_stripe_usage_deliveries_transfer_event_id"
+    # The column/NOT VALID adds' exclusive locks end at this commit. Build the
+    # unique index concurrently (no table lock blocking reads/writes), attach it
+    # as the constraint using metadata-only USING INDEX, and validate all CHECK
+    # constraints under SHARE UPDATE EXCLUSIVE.
     with op.get_context().autocommit_block():
+        valid = (
+            None
+            if op.get_context().as_sql
+            else op.get_bind()
+            .execute(  # bounded: single-row pg_index catalog lookup by index name
+                sa.text(
+                    "SELECT indisvalid FROM pg_index "
+                    "WHERE indexrelid = to_regclass(:name)"
+                ),
+                {"name": uq_name},
+            )
+            .scalar()
+        )
+        if valid is False:
+            op.drop_index(
+                uq_name,
+                table_name="stripe_usage_deliveries",
+                postgresql_concurrently=True,
+            )
+        op.execute(
+            f"CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS {uq_name} "
+            "ON stripe_usage_deliveries (transfer_event_id)"
+        )
+        # bounded: catalog lookup for one constraint name so reruns stay idempotent.
+        op.execute(
+            f"""
+            DO $$ BEGIN
+              IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = '{uq_name}'
+                  AND conrelid = 'stripe_usage_deliveries'::regclass
+              ) THEN
+                ALTER TABLE stripe_usage_deliveries
+                  ADD CONSTRAINT {uq_name} UNIQUE USING INDEX {uq_name};
+              END IF;
+            END $$
+            """
+        )
         for col in _MEASUREMENT_BYTE_COLUMNS:
             check_name = f"ck_compute_usage_measurements_{col}_non_negative"
             op.execute(
@@ -135,6 +160,7 @@ def downgrade() -> None:
         "stripe_usage_deliveries",
         type_="unique",
     )
+    op.execute("DROP INDEX IF EXISTS uq_stripe_usage_deliveries_transfer_event_id")
     op.drop_column("stripe_usage_deliveries", "transfer_event_id")
     op.alter_column(
         "stripe_usage_deliveries",

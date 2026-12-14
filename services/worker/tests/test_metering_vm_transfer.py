@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -17,11 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import ComputeUsageAttempt
 from ge_api.services.transfer_metering import RecordedTransfer, TransferMeta
-from ge_core.config import GcpBatchSettings
+from ge_core.config import GcpBatchSettings, StorageSettings
 from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.metering.pricing import TransferKind
 from ge_core.metering.usage import UsageSource
 from ge_core.ports.runner import RunStatus
+from ge_core.retry_policy import SystemErrorKind
 from ge_worker.metering import (
     VmTransferContext,
     close_job_attempts,
@@ -88,6 +89,9 @@ class _Session:
             self.transfer_legs = saved_transfer_legs
             raise
 
+    async def commit(self) -> None:
+        """Accept transaction commit from `JobUsageMeter._ended`."""
+
     async def get(self, _model: Any, _pk: Any) -> Any:
         """Return no job row for measurement identity lookup."""
         return None
@@ -105,9 +109,17 @@ class _Session:
             return bound["attempt_id"]
         raise AssertionError(sql)
 
-    async def scalars(self, _stmt: Any, params: Any = None, **_: Any) -> _Rows:
-        """Return empty closed-month list or fake estimate IDs."""
-        return _Rows([uuid4() for _ in params] if isinstance(params, list) else [])
+    async def scalars(self, stmt: Any, params: Any = None, **_: Any) -> _Rows:
+        """Return open attempts, empty closed-month list, or fake estimate IDs."""
+        if isinstance(params, list):
+            return _Rows([uuid4() for _ in params])
+        sql = str(stmt.compile(dialect=PG))
+        if (
+            "FROM compute_usage_attempts" in sql
+            and self.attempt.attempt_id not in self.closed
+        ):
+            return _Rows([self.attempt])
+        return _Rows([])
 
     async def execute(self, stmt: Any, *_args: Any, **_kw: Any) -> Any:
         """Serve org, measurement insert, and existing close lookups."""
@@ -486,15 +498,17 @@ async def test_late_usage_after_final_close_emits_transfers_once(
     assert attempt.attempt_id in session.closed
     assert recorded == []
 
-    # 2. Late usage arrives on conflict path -> inserts measurement + emits transfers
-    # using the committed close's payer and ended_at.
+    # 2. Late usage arrives on conflict path with a platform-paid outcome/reason ->
+    # inserts measurement + emits transfers using the committed close's payer (USER)
+    # and ended_at (NOT the retry's PLATFORM payer or timestamp).
     late_usage = {"cas_read_bytes": 100_000, "registry_pull_bytes": 200_000}
     await record_close(
         cast(AsyncSession, session),
         attempt.attempt_key,
         running_at=RUNNING_AT,
         ended_at=ENDED_AT + timedelta(minutes=5),
-        outcome=AttemptOutcome.COMPLETED,
+        outcome=AttemptOutcome.FAILED,
+        failure_reason=SystemErrorKind.PLATFORM_FAILURE.value,
         usage=late_usage,
         vm_transfer=ctx,
     )
@@ -509,7 +523,8 @@ async def test_late_usage_after_final_close_emits_transfers_once(
         attempt.attempt_key,
         running_at=RUNNING_AT,
         ended_at=ENDED_AT + timedelta(minutes=10),
-        outcome=AttemptOutcome.COMPLETED,
+        outcome=AttemptOutcome.FAILED,
+        failure_reason=SystemErrorKind.PLATFORM_FAILURE.value,
         usage=late_usage,
         vm_transfer=ctx,
     )
@@ -751,15 +766,16 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
     assert recorded == [(TransferKind.GCS_INTER_REGION_NA, 500)] * 5
 
     # Configurable US dual-region (`location="us"` + `data_locations`): member
-    # regions are exempt; nonmembers and plain `us` multi-region remain chargeable.
+    # regions (`us-central1` + `us-east4`) are exempt; nonmembers and plain `us`
+    # multi-region remain chargeable.
     recorded.clear()
     cfg_ctx = vm_transfer_context_from_settings(
         GcpBatchSettings(region="us-east1"),
         cas_region="US",
-        cas_data_locations=["US-CENTRAL1", "US-EAST1"],
+        cas_data_locations=["US-CENTRAL1", "US-EAST4"],
     )
-    assert cfg_ctx.cas_data_locations == frozenset({"us-central1", "us-east1"})
-    for vm_region in ("us-central1", "us-east1"):
+    assert cfg_ctx.cas_data_locations == frozenset({"us-central1", "us-east4"})
+    for vm_region in ("us-central1", "us-east4"):
         attempt_cfg = _attempt(region=vm_region)
         await record_close(
             cast(AsyncSession, _Session(attempt_cfg)),
@@ -790,3 +806,188 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
             vm_transfer=cas_ctx,
         )
     assert recorded == [(TransferKind.GCS_INTER_REGION_NA, 500)] * 2
+
+    # Unknown GCS placement (failed bucket.reload on multi-region/unset settings
+    # without explicit `data_locations`) must NOT bill potentially exempt
+    # dual-region member reads as inter-region CAS transfer; explicit
+    # `StorageSettings.data_locations` or single-region settings stay billable.
+    from types import SimpleNamespace
+
+    from ge_worker.service import JobService
+
+    def _ctx_for(
+        storage_cfg: StorageSettings,
+        *,
+        location: str | None = None,
+        data_locations: frozenset[str] = frozenset(),
+        placement_known: bool = False,
+    ) -> VmTransferContext:
+        fake_svc = SimpleNamespace(
+            _services=SimpleNamespace(
+                settings=SimpleNamespace(
+                    storage=storage_cfg,
+                    gcpbatch=GcpBatchSettings(region="us-east1"),
+                ),
+                storage=SimpleNamespace(
+                    location=location,
+                    data_locations=data_locations,
+                    placement_known=placement_known,
+                ),
+            )
+        )
+        ctx = JobService._vm_transfer_context(cast(JobService, fake_svc))
+        assert ctx is not None
+        return ctx
+
+    unknown_us = _ctx_for(StorageSettings(region="US"), placement_known=False)
+    assert unknown_us.cas_placement_known is False
+    recorded.clear()
+    attempt_unknown = _attempt(region="us-east4")
+    await record_close(
+        cast(AsyncSession, _Session(attempt_unknown)),
+        attempt_unknown.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage={"cas_read_bytes": 500, "registry_pull_bytes": 700},
+        vm_transfer=unknown_us,
+    )
+    # CAS skipped because placement unknown; AR inter-region still billed.
+    assert recorded == [(TransferKind.AR_INTER_REGION_US, 700)]
+
+    explicit_dual = _ctx_for(
+        StorageSettings(region="US", data_locations=["US-CENTRAL1", "US-EAST4"]),
+        placement_known=False,
+    )
+    assert explicit_dual.cas_placement_known is True
+    assert explicit_dual.cas_data_locations == frozenset({"us-central1", "us-east4"})
+
+    explicit_single = _ctx_for(
+        StorageSettings(region="us-east1"), placement_known=False
+    )
+    assert explicit_single.cas_placement_known is True
+
+
+async def test_launch_time_cas_placement_overrides_live_settings_on_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Persisted launch-time CAS placement on `PhaseRecord`/`PhaseEnding` overrides
+    live worker settings after a CAS bucket cutover, while legacy handles fall back."""
+    from types import SimpleNamespace
+
+    from ge_core.adapters.gcp_batch_runner import _ending
+    from ge_core.gcp_batch.handle import PhaseRecord
+    from ge_core.gcp_batch.usage import PhaseUsage
+    from ge_worker.metering import JobUsageMeter
+
+    recorded: list[tuple[TransferKind | str, int]] = []
+
+    async def capture(
+        _s: AsyncSession, meta: TransferMeta, n: int, **_kw: Any
+    ) -> RecordedTransfer:
+        recorded.append((meta.transfer_kind, n))
+        return RecordedTransfer(uuid4(), Decimal(1), Decimal(2), 0)
+
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture)
+
+    # 1. PhaseRecord -> _ending -> JobUsageMeter._ended uses launch-time cas_region
+    # (`us-central1`, same as VM) even though worker's live ctx moved to `us-east1`.
+    attempt_live = _attempt(region="us-central1")
+    session_live = _Session(attempt_live)
+
+    @asynccontextmanager
+    async def _sm() -> AsyncIterator[AsyncSession]:
+        yield cast(AsyncSession, session_live)
+
+    live_ctx = VmTransferContext(cas_region="us-east1", registry_region="us-central1")
+    meter = JobUsageMeter(cast(Any, _sm), vm_transfer=live_ctx)
+    assert meter.vm_transfer == live_ctx
+    phase_rec = PhaseRecord(
+        job_name=f"projects/p/locations/us-central1/jobs/{attempt_live.attempt_key}",
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        usage=PhaseUsage(cas_read_bytes=100_000, registry_pull_bytes=0),
+        cas_region="us-central1",
+        cas_data_locations=[],
+        cas_placement_known=True,
+    )
+    ending = _ending(phase_rec, ENDED_AT, completed=True)
+    assert ending.cas_region == "us-central1"
+    await meter.ended(ending)
+    assert attempt_live.attempt_id in session_live.closed
+    assert recorded == []
+
+    # 2. `close_job_attempts` reads persisted launch-time configurable dual-region
+    # placement from the phase report so a late close after bucket cutover still
+    # exempts `us-central1` reads; legacy handle without cas_* fields uses live ctx.
+    attempt_late = _attempt(region="us-central1")
+    session_late = _Session(attempt_late)
+    job_late = SimpleNamespace(
+        job_id=UUID(attempt_late.subject_id),
+        failure_reason=None,
+        usage_close_pending=True,
+    )
+
+    late_job_name = f"projects/p/locations/us-central1/jobs/{attempt_late.attempt_key}"
+
+    async def _report_with_placement() -> Mapping[str, Any]:
+        return {
+            "phases": {
+                "agent": {
+                    "job_name": late_job_name,
+                    "state": "SUCCEEDED",
+                    "running_at": RUNNING_AT.isoformat(),
+                    "ended_at": ENDED_AT.isoformat(),
+                    "usage": {"cas_read_bytes": 250_000},
+                    "cas_region": "us",
+                    "cas_data_locations": ["us-central1", "us-east4"],
+                    "cas_placement_known": True,
+                }
+            }
+        }
+
+    await close_job_attempts(
+        cast(AsyncSession, session_late),
+        cast(Any, job_late),
+        RunStatus.SUCCEEDED,
+        _report_with_placement,
+        ENDED_AT,
+        vm_transfer=live_ctx,
+    )
+    assert attempt_late.attempt_id in session_late.closed
+    assert recorded == []
+
+    # Legacy handle without cas_* falls back to live ctx (us-east1 != us-central1).
+    attempt_legacy = _attempt(region="us-central1")
+    session_legacy = _Session(attempt_legacy)
+    job_legacy = SimpleNamespace(
+        job_id=UUID(attempt_legacy.subject_id),
+        failure_reason=None,
+        usage_close_pending=True,
+    )
+    legacy_job_name = (
+        f"projects/p/locations/us-central1/jobs/{attempt_legacy.attempt_key}"
+    )
+
+    async def _legacy_report() -> Mapping[str, Any]:
+        return {
+            "phases": {
+                "agent": {
+                    "job_name": legacy_job_name,
+                    "state": "SUCCEEDED",
+                    "running_at": RUNNING_AT.isoformat(),
+                    "ended_at": ENDED_AT.isoformat(),
+                    "usage": {"cas_read_bytes": 250_000},
+                }
+            }
+        }
+
+    await close_job_attempts(
+        cast(AsyncSession, session_legacy),
+        cast(Any, job_legacy),
+        RunStatus.SUCCEEDED,
+        _legacy_report,
+        ENDED_AT,
+        vm_transfer=live_ctx,
+    )
+    assert recorded == [(TransferKind.GCS_INTER_REGION_NA, 250_000)]

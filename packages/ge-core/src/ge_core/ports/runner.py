@@ -298,6 +298,10 @@ class PhaseEnding(BaseModel):
     # Review note (PR 1374): a plain mapping keeps the port free of one lane's model;
     # its one consumer, the worker's record_close, validates it as PhaseUsage.
     usage: dict[str, Any] | None = None
+    #: Launch-time CAS bucket placement copied from the persisted phase record.
+    cas_region: str | None = None
+    cas_data_locations: list[str] | None = None
+    cas_placement_known: bool | None = None
 
 
 @runtime_checkable

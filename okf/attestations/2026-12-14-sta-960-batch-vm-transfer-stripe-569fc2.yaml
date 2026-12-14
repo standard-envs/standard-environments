@@ -257,3 +257,31 @@
   status: pass
   method: "re-read ADR-0048 L80-96 after Round-15 host-vs-builder cache-identity separation fix"
   details: "source_dep_refs taken directly from approvals; BuildKit builder pulls tracked independently of host Docker staged_images and measured_pull_targets"
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "antigravity/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T11:43:39.795246Z"
+  kind: reread
+  status: pass
+  method: "Read both notes in full after Round 16 edits (adr-0048 L1-96, compute-usage-metering L1-703) and verified against modified source files."
+  details: "Updated ADR-0048 and compute-usage-metering for Round 16 fixes: concurrent unique index build, cross-platform partial blob dedup, canonical supplier platform keys, post-staging pre-Harbor host cache snapshot, GCS bucket reload retry & unknown-placement guard, and CAS bucket cutover drain procedure."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "antigravity/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T11:43:39.795246Z"
+  kind: reread
+  status: pass
+  method: "Read both notes in full after Round 16 edits (adr-0048 L1-96, compute-usage-metering L1-703) and verified against modified source files."
+  details: "Updated ADR-0048 and compute-usage-metering for Round 16 fixes: concurrent unique index build, cross-platform partial blob dedup, canonical supplier platform keys, post-staging pre-Harbor host cache snapshot, GCS bucket reload retry & unknown-placement guard, and CAS bucket cutover drain procedure."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "antigravity/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T11:49:47.426724Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes in full after final Round 16 edits (adr-0048 L1-96, compute-usage-metering L1-703) and verified against all 9 fixes."
+  details: "Added launch-time CAS placement persistence on PhaseRecord/PhaseEnding (r4912298908) and numeric default HTTPS port canonicalization (:0443, r4912352076) alongside concurrent unique index build, cross-platform partial dedup, canonical supplier platform keys, pre-Harbor host cache snapshot, and GCS placement reload guard."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "antigravity/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T11:49:47.426724Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes in full after final Round 16 edits (adr-0048 L1-96, compute-usage-metering L1-703) and verified against all 9 fixes."
+  details: "Added launch-time CAS placement persistence on PhaseRecord/PhaseEnding (r4912298908) and numeric default HTTPS port canonicalization (:0443, r4912352076) alongside concurrent unique index build, cross-platform partial dedup, canonical supplier platform keys, pre-Harbor host cache snapshot, and GCS placement reload guard."

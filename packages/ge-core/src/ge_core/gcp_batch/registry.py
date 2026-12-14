@@ -88,11 +88,16 @@ class ImageResolver(Protocol):
 
 
 def _normalize_ar_host(host: str) -> str:
-    """Strip default HTTPS port `:443` from a strict AR host; leave others intact."""
-    if host.endswith(":443"):
-        candidate = host[:-4]
-        if _ARTIFACT_REGISTRY_HOST_RE.fullmatch(candidate) is not None:
-            return candidate
+    """Strip default HTTPS port (`:443`, `:0443`, ...) from a strict AR host."""
+    base, colon, port = host.rpartition(":")
+    if (
+        colon
+        and port.isascii()
+        and port.isdecimal()
+        and int(port) == 443
+        and _ARTIFACT_REGISTRY_HOST_RE.fullmatch(base) is not None
+    ):
+        return base
     return host
 
 
@@ -287,13 +292,17 @@ class RegistryImageResolver:
         """
         ordered_targets: list[tuple[str, str]]
         if targets is not None:
-            ordered_targets = list(
-                dict.fromkeys(
-                    (ref, plat.strip() or "linux/amd64")
-                    for ref, plat in targets
-                    if ref and registry_region_for(ref) is not None
-                )
-            )
+            seen_target_keys: set[tuple[str, tuple[str, str, str | None]]] = set()
+            ordered_targets = []
+            for ref, plat in targets:
+                if not ref or registry_region_for(ref) is None:
+                    continue
+                clean_plat = plat.strip() or "linux/amd64"
+                target_key = (ref, _parse_platform(clean_plat))
+                if target_key in seen_target_keys:
+                    continue
+                seen_target_keys.add(target_key)
+                ordered_targets.append((ref, clean_plat))
         else:
             if isinstance(references, (list, tuple)):
                 ar_refs = list(
@@ -322,11 +331,13 @@ class RegistryImageResolver:
             ]
         if not ordered_targets:
             return {}
-        blob_suppliers: dict[str, set[str | tuple[str, str]]] = {}
+        blob_suppliers: dict[
+            str, set[str | tuple[str, tuple[str, str, str | None]]]
+        ] = {}
         if transferred_blobs is not None:
             for sup_key, digests in transferred_blobs.items():
-                norm_key: str | tuple[str, str] = (
-                    (sup_key[0], (sup_key[1] or "linux/amd64").strip().lower())
+                norm_key: str | tuple[str, tuple[str, str, str | None]] = (
+                    (sup_key[0], _parse_platform(sup_key[1] or "linux/amd64"))
                     if isinstance(sup_key, tuple)
                     else sup_key
                 )
@@ -359,7 +370,10 @@ class RegistryImageResolver:
                 if cached and layers
                 else None
             )
-            norm_target = (reference, target_platform.strip().lower() or "linux/amd64")
+            norm_target = (
+                reference,
+                _parse_platform(target_platform or "linux/amd64"),
+            )
             layer_bytes = 0
             uncached_layer_seen = False
             for idx, item in enumerate(layers):

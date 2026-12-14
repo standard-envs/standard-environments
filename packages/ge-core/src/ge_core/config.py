@@ -126,6 +126,9 @@ class StorageSettings(BaseModel):
     project: str | None = None
     #: Actual GCS bucket location (e.g. `us-east1`, `us`) if distinct from Batch.
     region: str | None = None
+    #: Member regions of a configurable GCS dual-region bucket (e.g.
+    #: `["us-central1", "us-east4"]`) when the runtime lacks `storage.buckets.get`.
+    data_locations: list[str] = Field(default_factory=list)
     signing_service_account: str | None = None
     #: HTTPS connections per GCS host and the adapter's concurrent-call bound.
     http_pool_size: int = Field(default=DEFAULT_HTTP_POOL_SIZE, gt=0)

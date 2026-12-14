@@ -2626,6 +2626,17 @@ class GcpBatchRunner:
         # interval is never credited back to placement_started_at.
         if typed.live().quota_held_at is not None:
             typed = self._apply_quota_hold(typed, False)
+        meter_ctx = getattr(self._meter, "vm_transfer", None)
+        raw_cas_region = getattr(meter_ctx, "cas_region", None)
+        cas_region = raw_cas_region if isinstance(raw_cas_region, str) else None
+        raw_cas_locs = getattr(meter_ctx, "cas_data_locations", None)
+        cas_data_locations = (
+            sorted(loc for loc in raw_cas_locs if isinstance(loc, str))
+            if isinstance(raw_cas_locs, (set, frozenset, list, tuple))
+            else None
+        )
+        raw_cas_known = getattr(meter_ctx, "cas_placement_known", None)
+        cas_placement_known = raw_cas_known if isinstance(raw_cas_known, bool) else None
         record = PhaseRecord(
             job_name=view.name,
             uid=view.uid,
@@ -2641,6 +2652,9 @@ class GcpBatchRunner:
             candidate_index=position.candidate_index,
             attempt=attempt,
             skip_quota_check=intent.skip_quota_check,
+            cas_region=cas_region,
+            cas_data_locations=cas_data_locations,
+            cas_placement_known=cas_placement_known,
         )
         typed = _with_record(typed, _merge_view(record, view))
         typed = typed.model_copy(update={"advance_pending": None})
@@ -5148,6 +5162,13 @@ def _ending(record: PhaseRecord, now: datetime, *, completed: bool) -> PhaseEndi
         completed=completed,
         machine_type=record.machine_type,
         usage=record.usage.model_dump(mode="json") if record.usage else None,
+        cas_region=record.cas_region,
+        cas_data_locations=(
+            list(record.cas_data_locations)
+            if record.cas_data_locations is not None
+            else None
+        ),
+        cas_placement_known=record.cas_placement_known,
     )
 
 

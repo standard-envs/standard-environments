@@ -2986,3 +2986,120 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     )
     assert usage_sc.registry_pull_bytes_by_region == {"us-west1": 150_000_000}
     assert usage_sc.registry_pull_bytes == 150_000_000
+
+    # 14. Cross-platform shared partial blobs across events in one builder
+    # deduplicate to one 100 MB copy (not 200 MB).
+    from ge_core.gcp_batch.runner import _source_build_pull_plan
+
+    xplat_dir = tmp_path / "xplat-partial-builder"
+    xplat_dir.mkdir()
+    xblob = "sha256:" + "d" * 64
+    (xplat_dir / "image-build-environment.jsonl").write_text(
+        json.dumps(
+            {
+                "partial_pull_blobs_by_platform": {
+                    sidecar_west: {
+                        "linux/amd64": {xblob: 80_000_000},
+                        "linux/arm64": {xblob: 100_000_000},
+                    }
+                }
+            }
+        )
+        + "\n"
+    )
+    xplan = _source_build_pull_plan(xplat_dir, {sidecar_west})
+    assert len(xplan) == 1
+    _comp, _blobs, xpartial, xpblobs = xplan[0]
+    assert sum(xpartial.values()) == 100_000_000
+    assert xpblobs == {(sidecar_west, "linux/amd64"): {xblob: 100_000_000}}
+
+    # 15. Harbor fallback receives the post-staging/pre-Harbor host Docker cache
+    # snapshot so a 500 MB layer already pulled and measured during staging is NOT
+    # counted again when Harbor pulls a second AR image reusing that layer.
+    staged_base_ref = "us-west1-docker.pkg.dev/p/ge/staged-base@sha256:" + "4" * 64
+    harbor_app_ref = "us-west1-docker.pkg.dev/p/ge/harbor-app@sha256:" + "5" * 64
+    shared_layer_id = "sha256:shared-500mb-layer"
+    app_layer_id = "sha256:app-10mb-layer"
+    reuse_task = tmp_path / "reuse-staged-layer-task"
+    (reuse_task / "environment").mkdir(parents=True)
+    (reuse_task / "task.toml").write_text('version = "1.0"\n')
+    stored_reuse = await task_cas.put_dir_layered(reuse_task)
+    manifest_reuse = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_reuse.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_reuse.digest}"}],
+            },
+            "images": {"staged:1": staged_base_ref},
+        }
+    )
+    await named.write(
+        manifest_object(manifest_reuse.job_id, BatchPhase.AGENT),
+        manifest_reuse.model_dump_json().encode(),
+    )
+    work_reuse = tmp_path / "work_reuse_cache"
+    job_dir_reuse = work_reuse / "runner" / str(manifest_reuse.job_id)
+    res_reuse = job_dir_reuse / "jobs" / str(manifest_reuse.job_id) / "result.json"
+    net_reuse = tmp_path / "net_reuse"
+    net_reuse.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    net_500 = (
+        "Inter-| R | T\\n face |b\\n ens4: 500000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    net_1100 = (
+        "Inter-| R | T\\n face |b\\n ens4: 1100000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    docker_reuse = tmp_path / "docker_reuse"
+    docker_reuse.write_text(f'#!/bin/sh\nprintf "{net_500}" > "{net_reuse}"\nexit 0\n')
+    docker_reuse.chmod(0o755)
+    harbor_reuse = tmp_path / "harbor_reuse"
+    harbor_reuse.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_reuse}/jobs/{manifest_reuse.job_id}"\n'
+        f'printf "{net_1100}" > "{net_reuse}"\n'
+        f'printf \'{{"id":"{manifest_reuse.job_id}"}}\' > "{res_reuse}"\n'
+        "exit 0\n"
+    )
+    harbor_reuse.chmod(0o755)
+    # First snapshot (pre-staging) is cold; second snapshot (pre-Harbor, after
+    # staging) contains the 500 MB layer just pulled by stage_images.
+    layer_snaps = [frozenset(), frozenset({shared_layer_id})]
+    digest_snaps = [
+        frozenset({staged_base_ref}),
+        frozenset({staged_base_ref, harbor_app_ref}),
+    ]
+    observed_cached_sets: list[frozenset[str]] = []
+
+    async def measure_reuse(_refs, cached, **_kw) -> dict[str, int]:
+        observed_cached_sets.append(frozenset(cached))
+        total = 0
+        if shared_layer_id not in cached:
+            total += 500_000_000
+        if app_layer_id not in cached:
+            total += 10_000_000
+        return {"us-west1": total}
+
+    await run_phase(
+        job_id=manifest_reuse.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_reuse,
+        secret=None,
+        harbor_bin=str(harbor_reuse),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(docker_reuse)),
+        usage=_Sampled(),
+        net_dev=net_reuse,
+        local_layer_diff_ids=lambda: layer_snaps.pop(0),
+        local_repo_digests=lambda: digest_snaps.pop(0),
+        measure_registry_pull=measure_reuse,
+    )
+    assert observed_cached_sets == [frozenset({shared_layer_id})]
+    usage_reuse = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest_reuse.job_id, BatchPhase.AGENT))
+    )
+    assert usage_reuse.registry_pull_bytes_by_region == {"us-west1": 510_000_000}
+    assert usage_reuse.registry_pull_bytes == 510_000_000

@@ -446,6 +446,7 @@ from ge_worker.local_supervisors import (
     wake_exited_beside as wake_exited_beside,
 )
 from ge_worker.metering import (
+    GCS_MULTI_REGIONS,
     JobUsageMeter,
     VmTransferContext,
     close_job_attempts,
@@ -2324,21 +2325,51 @@ class JobService:
         storage_settings = getattr(services.settings, "storage", None)
         storage = getattr(services, "storage", None)
         storage_settings_region = getattr(storage_settings, "region", None)
+        raw_settings_locs = getattr(storage_settings, "data_locations", ())
+        settings_data_locations = frozenset(
+            loc.strip().lower()
+            for loc in (
+                raw_settings_locs
+                if isinstance(raw_settings_locs, (set, frozenset, list, tuple))
+                else ()
+            )
+            if isinstance(loc, str) and loc.strip()
+        )
         storage_location = getattr(storage, "location", None)
         storage_region = storage_settings_region or storage_location
-        cas_data_locations: frozenset[str] = frozenset()
-        if storage is not None and (
-            not storage_settings_region
-            or not storage_location
-            or storage_settings_region.strip().lower() == storage_location
+        cas_data_locations = settings_data_locations
+        if (
+            not cas_data_locations
+            and storage is not None
+            and (
+                not storage_settings_region
+                or not storage_location
+                or storage_settings_region.strip().lower() == storage_location
+            )
         ):
             raw_locs = getattr(storage, "data_locations", ())
             if isinstance(raw_locs, (set, frozenset, list, tuple)):
                 cas_data_locations = frozenset(raw_locs)
+        storage_placement_known = getattr(storage, "placement_known", True)
+        resolved_region = (storage_region or "").strip().lower()
+        if not storage_placement_known:
+            # When GCS bucket metadata reload failed, single-region and predefined
+            # dual-region settings are unambiguous, and explicit `data_locations`
+            # names configurable dual-region members; plain multi-region or unset
+            # region cannot distinguish a configurable dual-region from a plain
+            # multi-region bucket, so withhold CAS inter-region charges instead
+            # of billing exempt dual-region member reads.
+            cas_placement_known = bool(
+                (storage_settings_region and resolved_region not in GCS_MULTI_REGIONS)
+                or cas_data_locations
+            )
+        else:
+            cas_placement_known = True
         return vm_transfer_context_from_settings(
             services.settings.gcpbatch,
             cas_region=storage_region,
             cas_data_locations=cas_data_locations,
+            cas_placement_known=cas_placement_known,
         )
 
     def _runner_for(

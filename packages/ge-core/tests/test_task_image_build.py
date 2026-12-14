@@ -1488,3 +1488,24 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
         amd_ref: {"linux/amd64": 10_000_000}
     }
     assert dedup_partial_tracker.finish() == ([arm_ref], {amd_ref: 10_000_000})
+
+    # Shared partial blob across DIFFERENT platforms (linux/amd64 and linux/arm64)
+    # within one builder deduplicates to 100 MB (not 200 MB), retaining max bytes.
+    xplat_partial = image_build._BuildPullTracker(
+        {"a:1": arm_ref}, default_platform="linux/amd64"
+    )
+    xplat_partial.feed(
+        (
+            f"#5 [linux/amd64 1/1] FROM {arm_ref}\n"
+            f"#5 {layer_a} 80.0MB / 100.0MB 0.3s\n"
+            f"#6 [linux/arm64 1/1] FROM {arm_ref}\n"
+            f"#6 {layer_a} 100.0MB / 100.0MB 0.4s\n"
+        ).encode()
+    )
+    assert xplat_partial.finish_partial_blobs_by_platform() == {
+        arm_ref: {"linux/amd64": {layer_a: 100_000_000}}
+    }
+    assert xplat_partial.finish_partial_by_platform() == {
+        arm_ref: {"linux/amd64": 100_000_000}
+    }
+    assert xplat_partial.finish() == ([], {arm_ref: 100_000_000})

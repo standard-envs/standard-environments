@@ -2053,11 +2053,72 @@ def test_gcs_storage_location_returns_lowercased_bucket_location() -> None:
     storage = gcs_storage(client, BUCKET)
     assert storage.location == "us-east1"
     assert storage.data_locations == frozenset()
+    assert storage.placement_known is True
     bucket.location = "US"
-    bucket.data_locations = ["US-CENTRAL1", "US-EAST1"]
+    bucket.data_locations = ["US-CENTRAL1", "US-EAST4"]
     assert storage.location == "us"
-    assert storage.data_locations == frozenset({"us-central1", "us-east1"})
+    assert storage.data_locations == frozenset({"us-central1", "us-east4"})
     bucket.location = ""
     bucket.data_locations = []
     assert storage.location is None
     assert storage.data_locations == frozenset()
+
+
+def test_gcs_validate_bucket_retries_transient_reload_and_marks_denied_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_validate_bucket` retries transient `reload()` faults and leaves
+    `placement_known` False when `reload()` is denied without `buckets.get`."""
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    mod = native_gcs_module()
+
+    class _Bucket:
+        def __init__(self, reload_outcomes: list[Exception | tuple[str, list[str]]]):
+            self.name = BUCKET
+            self.location: str | None = None
+            self.data_locations: list[str] = []
+            self._outcomes = list(reload_outcomes)
+            self.reload_calls = 0
+
+        def reload(self, **_kw: object) -> None:
+            self.reload_calls += 1
+            outcome = self._outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            self.location, self.data_locations = outcome
+
+    class _Client:
+        def __init__(self, b: _Bucket):
+            self._b = b
+            self.list_calls = 0
+
+        def bucket(self, _name: str) -> _Bucket:
+            return self._b
+
+        def list_blobs(self, *_a: object, **_kw: object) -> list[object]:
+            self.list_calls += 1
+            return []
+
+    # 1. Transient 503 on reload retries without re-listing and marks placement known.
+    b_retry = _Bucket(
+        [ServiceUnavailable("try again"), ("US", ["US-CENTRAL1", "US-EAST4"])]
+    )
+    c_retry = _Client(b_retry)
+    s_retry = mod.GcsStorage(BUCKET, project=PROJECT, client=c_retry)
+    s_retry._validate_bucket()
+    assert c_retry.list_calls == 1
+    assert b_retry.reload_calls == 2
+    assert s_retry.placement_known is True
+    assert s_retry.location == "us"
+    assert s_retry.data_locations == frozenset({"us-central1", "us-east4"})
+
+    # 2. Forbidden on reload does not fail open or retry, and marks placement unknown.
+    b_denied = _Bucket([Forbidden("missing storage.buckets.get")])
+    c_denied = _Client(b_denied)
+    s_denied = mod.GcsStorage(BUCKET, project=PROJECT, client=c_denied)
+    s_denied._validate_bucket()
+    assert c_denied.list_calls == 1
+    assert b_denied.reload_calls == 1
+    assert s_denied.placement_known is False
+    assert s_denied.location is None
+    assert s_denied.data_locations == frozenset()

@@ -743,18 +743,24 @@ def _source_build_pull_plan(
         for ref, norm_plat in completed_seen:
             partial_by_target.pop((ref, norm_plat), None)
             partial_blobs_by_target.pop((ref, norm_plat), None)
+        # Deduplicate shared partial blobs by digest across the entire builder
+        # (all platforms/refs share one BuildKit content store), retaining the
+        # max observed byte count under one supplying target.
+        dedup_partial_blobs: dict[tuple[str, str], dict[str, int]] = {}
+        partial_blob_owner: dict[str, tuple[str, str]] = {}
+        for key in sorted(partial_blobs_by_target):
+            for bdigest, n_bytes in sorted(partial_blobs_by_target[key].items()):
+                if bdigest in completed_blob_set or n_bytes <= 0:
+                    continue
+                owner = partial_blob_owner.setdefault(bdigest, key)
+                owner_map = dedup_partial_blobs.setdefault(owner, {})
+                owner_map[bdigest] = max(owner_map.get(bdigest, 0), n_bytes)
         for key in list(partial_blobs_by_target):
-            filtered_blobs = {
-                d: n
-                for d, n in partial_blobs_by_target[key].items()
-                if d not in completed_blob_set and n > 0
-            }
-            if filtered_blobs:
-                partial_blobs_by_target[key] = filtered_blobs
-                partial_by_target[key] = sum(filtered_blobs.values())
-            else:
-                partial_blobs_by_target.pop(key, None)
-                partial_by_target.pop(key, None)
+            partial_blobs_by_target.pop(key, None)
+            partial_by_target.pop(key, None)
+        for key, blobs_map in dedup_partial_blobs.items():
+            partial_blobs_by_target[key] = blobs_map
+            partial_by_target[key] = sum(blobs_map.values())
         if completed_ordered or partial_by_target or partial_blobs_by_target:
             builders.append(
                 (
@@ -1019,10 +1025,12 @@ async def run_phase(
     }
     if digest_aliases:
         spec.environment_kwargs["images"] = digest_aliases
-    cached_diff_ids: frozenset[str] = frozenset()
+    pre_staging_diff_ids: frozenset[str] = frozenset()
     if measure_registry_pull is not None and local_layer_diff_ids is not None:
         with suppress(Exception):
-            cached_diff_ids = frozenset(await asyncio.to_thread(local_layer_diff_ids))
+            pre_staging_diff_ids = frozenset(
+                await asyncio.to_thread(local_layer_diff_ids)
+            )
     pull_by_region: dict[str, int] = {}
     pull_measured = False
     measured_pull_targets: set[tuple[str, str]] = set()
@@ -1105,6 +1113,16 @@ async def run_phase(
     if not approvals and local_repo_digests is not None:
         with suppress(Exception):
             pre_harbor_digests = frozenset(await asyncio.to_thread(local_repo_digests))
+    pre_harbor_diff_ids = pre_staging_diff_ids
+    if (
+        (staged_images or measured_pull_targets or failed_direct_ar_targets)
+        and measure_registry_pull is not None
+        and local_layer_diff_ids is not None
+    ):
+        with suppress(Exception):
+            pre_harbor_diff_ids = frozenset(
+                await asyncio.to_thread(local_layer_diff_ids)
+            )
     disk_used = {"staged": _disk_gib(work)[0]}
 
     token_channel = (
@@ -1553,50 +1571,77 @@ async def run_phase(
                         )
                     )
         if unmeasured_host_targets:
-            host_targets = sorted(unmeasured_host_targets)
-            prior_host_rx_by_region: dict[str, int] = {}
-            for ref, plat in host_targets:
-                prev_rx = failed_prepull_rx_by_target.get((ref, plat), 0)
-                if prev_rx > 0 and (reg := registry_region_for(ref)) is not None:
-                    prior_host_rx_by_region[reg] = (
-                        prior_host_rx_by_region.get(reg, 0) + prev_rx
-                    )
-            if accepts_targets:
-                measure_batches.append(
-                    (
-                        list(dict.fromkeys(ref for ref, _ in host_targets)),
-                        cached_diff_ids,
-                        None,
-                        host_targets,
-                        None,
-                        None,
-                        prior_host_rx_by_region,
-                    )
+            staged_ar_targets = {
+                (ref, _norm_platform(None))
+                for ref in staged_images.values()
+                if registry_region_for(ref) is not None
+            }
+            unmeasured_staged_targets = unmeasured_host_targets & staged_ar_targets
+            unmeasured_harbor_targets = unmeasured_host_targets - staged_ar_targets
+            host_fallback_groups: list[tuple[set[tuple[str, str]], frozenset[str]]] = []
+            if (
+                unmeasured_staged_targets
+                and unmeasured_harbor_targets
+                and pre_staging_diff_ids != pre_harbor_diff_ids
+            ):
+                host_fallback_groups.append(
+                    (unmeasured_staged_targets, pre_staging_diff_ids)
+                )
+                host_fallback_groups.append(
+                    (unmeasured_harbor_targets, pre_harbor_diff_ids)
                 )
             else:
-                host_by_plat: dict[str, set[str]] = {}
+                host_diff_ids = (
+                    pre_staging_diff_ids
+                    if unmeasured_staged_targets and not unmeasured_harbor_targets
+                    else pre_harbor_diff_ids
+                )
+                host_fallback_groups.append((unmeasured_host_targets, host_diff_ids))
+            for group_targets, group_cached in host_fallback_groups:
+                host_targets = sorted(group_targets)
+                prior_host_rx_by_region: dict[str, int] = {}
                 for ref, plat in host_targets:
-                    host_by_plat.setdefault(plat, set()).add(ref)
-                for plat, refs_for_plat in sorted(host_by_plat.items()):
-                    plat_prior_rx: dict[str, int] = {}
-                    for ref in refs_for_plat:
-                        prev_rx = failed_prepull_rx_by_target.get((ref, plat), 0)
-                        if (
-                            prev_rx > 0
-                            and (reg := registry_region_for(ref)) is not None
-                        ):
-                            plat_prior_rx[reg] = plat_prior_rx.get(reg, 0) + prev_rx
+                    prev_rx = failed_prepull_rx_by_target.get((ref, plat), 0)
+                    if prev_rx > 0 and (reg := registry_region_for(ref)) is not None:
+                        prior_host_rx_by_region[reg] = (
+                            prior_host_rx_by_region.get(reg, 0) + prev_rx
+                        )
+                if accepts_targets:
                     measure_batches.append(
                         (
-                            refs_for_plat,
-                            cached_diff_ids,
-                            {ref: plat for ref in refs_for_plat},
+                            list(dict.fromkeys(ref for ref, _ in host_targets)),
+                            group_cached,
+                            None,
+                            host_targets,
                             None,
                             None,
-                            None,
-                            plat_prior_rx,
+                            prior_host_rx_by_region,
                         )
                     )
+                else:
+                    host_by_plat: dict[str, set[str]] = {}
+                    for ref, plat in host_targets:
+                        host_by_plat.setdefault(plat, set()).add(ref)
+                    for plat, refs_for_plat in sorted(host_by_plat.items()):
+                        plat_prior_rx: dict[str, int] = {}
+                        for ref in refs_for_plat:
+                            prev_rx = failed_prepull_rx_by_target.get((ref, plat), 0)
+                            if (
+                                prev_rx > 0
+                                and (reg := registry_region_for(ref)) is not None
+                            ):
+                                plat_prior_rx[reg] = plat_prior_rx.get(reg, 0) + prev_rx
+                        measure_batches.append(
+                            (
+                                refs_for_plat,
+                                group_cached,
+                                {ref: plat for ref in refs_for_plat},
+                                None,
+                                None,
+                                None,
+                                plat_prior_rx,
+                            )
+                        )
         if measure_batches:
             for (
                 refs_batch,

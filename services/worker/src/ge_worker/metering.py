@@ -97,6 +97,9 @@ class VmTransferContext:
     registry_region: str = DEFAULT_TRANSFER_REGION
     #: Member regions of a configurable GCS dual-region (`customPlacementConfig`).
     cas_data_locations: frozenset[str] = frozenset()
+    #: False when a GCS bucket's metadata reload failed and settings cannot
+    #: prove whether the bucket is a plain multi-region or configurable dual-region.
+    cas_placement_known: bool = True
 
 
 def vm_transfer_context_from_settings(
@@ -104,6 +107,7 @@ def vm_transfer_context_from_settings(
     *,
     cas_region: str | None = None,
     cas_data_locations: Iterable[str] = (),
+    cas_placement_known: bool = True,
 ) -> VmTransferContext:
     """Build `VmTransferContext` from Batch *settings* and CAS bucket placement."""
     resolved_cas = (
@@ -123,6 +127,48 @@ def vm_transfer_context_from_settings(
         cas_region=resolved_cas,
         registry_region=registry_region,
         cas_data_locations=normalized_data_locations,
+        cas_placement_known=cas_placement_known,
+    )
+
+
+def _vm_transfer_for_record(
+    base: VmTransferContext | None,
+    *,
+    cas_region: str | None = None,
+    cas_data_locations: Iterable[str] | None = None,
+    cas_placement_known: bool | None = None,
+) -> VmTransferContext | None:
+    """Override live *base* CAS placement with launch-time values when persisted."""
+    if (
+        cas_region is None
+        and cas_data_locations is None
+        and cas_placement_known is None
+    ):
+        return base
+    resolved_cas = (cas_region or "").strip().lower() or (
+        base.cas_region if base is not None else DEFAULT_TRANSFER_REGION
+    )
+    resolved_locs = (
+        frozenset(
+            loc.strip().lower()
+            for loc in cas_data_locations
+            if isinstance(loc, str) and loc.strip()
+        )
+        if cas_data_locations is not None
+        else (base.cas_data_locations if base is not None else frozenset())
+    )
+    resolved_known = (
+        cas_placement_known
+        if cas_placement_known is not None
+        else (base.cas_placement_known if base is not None else True)
+    )
+    return VmTransferContext(
+        cas_region=resolved_cas,
+        registry_region=(
+            base.registry_region if base is not None else DEFAULT_TRANSFER_REGION
+        ),
+        cas_data_locations=resolved_locs,
+        cas_placement_known=resolved_known,
     )
 
 
@@ -470,7 +516,8 @@ async def record_start(
 
 
 #: GCP multi-region prefixes covering every single-region location in that continent.
-_MULTI_REGIONS = frozenset({"us", "europe", "asia"})
+GCS_MULTI_REGIONS = frozenset({"us", "europe", "asia"})
+_MULTI_REGIONS = GCS_MULTI_REGIONS
 #: GCS predefined dual-region locations mapped to their member single regions.
 _DUAL_REGIONS: dict[str, frozenset[str]] = {
     "nam4": frozenset({"us-central1", "us-east1"}),
@@ -529,13 +576,22 @@ async def _record_vm_transfers(
     legs: list[tuple[TransferKind, str, int]] = []
     if (
         attempt.region is not None
-        and not _same_gcs_location(
-            attempt.region, ctx.cas_region, ctx.cas_data_locations
-        )
         and used.cas_read_bytes is not None
         and used.cas_read_bytes > 0
     ):
-        legs.append((TransferKind.GCS_INTER_REGION_NA, "egress", used.cas_read_bytes))
+        if not ctx.cas_placement_known:
+            logger.warning(
+                "Skipping inter-region CAS transfer charge for attempt %s: "
+                "CAS bucket placement/data_locations unknown (cas_region=%s)",
+                attempt.attempt_id,
+                ctx.cas_region,
+            )
+        elif not _same_gcs_location(
+            attempt.region, ctx.cas_region, ctx.cas_data_locations
+        ):
+            legs.append(
+                (TransferKind.GCS_INTER_REGION_NA, "egress", used.cas_read_bytes)
+            )
     if attempt.region is not None:
         if used.registry_pull_bytes_by_region is not None:
             ar_inter_region_bytes = sum(
@@ -835,6 +891,11 @@ class JobUsageMeter:
         self._clock = clock
         self._vm_transfer = vm_transfer
 
+    @property
+    def vm_transfer(self) -> VmTransferContext | None:
+        """Current worker-level VM transfer context for launch-time capture."""
+        return self._vm_transfer
+
     async def launched(self, record: LaunchRecord) -> None:
         """Write the attempt before the runner's create call; a failure is logged."""
         try:
@@ -915,7 +976,12 @@ class JobUsageMeter:
                 failure_reason=None if ending.completed else REPLACED_REASON,
                 machine_type=ending.machine_type,
                 usage=ending.usage,
-                vm_transfer=self._vm_transfer,
+                vm_transfer=_vm_transfer_for_record(
+                    self._vm_transfer,
+                    cas_region=ending.cas_region,
+                    cas_data_locations=ending.cas_data_locations,
+                    cas_placement_known=ending.cas_placement_known,
+                ),
             )
             await session.commit()
 
@@ -1029,6 +1095,21 @@ async def _close_job_attempts(
         ending = (
             AttemptOutcome.NEVER_STARTED if running_at is None else reported or outcome
         )
+        raw_cas_region = record.get("cas_region") if record else None
+        raw_cas_locs = record.get("cas_data_locations") if record else None
+        raw_cas_known = record.get("cas_placement_known") if record else None
+        attempt_vm_transfer = _vm_transfer_for_record(
+            vm_transfer,
+            cas_region=raw_cas_region if isinstance(raw_cas_region, str) else None,
+            cas_data_locations=(
+                raw_cas_locs
+                if isinstance(raw_cas_locs, (list, tuple, set, frozenset))
+                else None
+            ),
+            cas_placement_known=(
+                raw_cas_known if isinstance(raw_cas_known, bool) else None
+            ),
+        )
         await record_close(
             session,
             attempt.attempt_key,
@@ -1042,7 +1123,7 @@ async def _close_job_attempts(
             approximations=approximations,
             usage=record.get("usage") if record else None,
             closed_months=closed_months,
-            vm_transfer=vm_transfer,
+            vm_transfer=attempt_vm_transfer,
         )
 
 
@@ -1277,6 +1358,7 @@ def trace_conversion_attempt_key(group_id: str) -> str:
 
 __all__ = [
     "CLOUD_RUN_LANE",
+    "GCS_MULTI_REGIONS",
     "close_cloud_run",
     "cloud_run_recorder",
     "plugin_run_attempt_key",

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import contextlib
 import dataclasses
 import gzip
 import hashlib
@@ -349,6 +348,7 @@ class GcsStorage:
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
         self._bytes_read = 0
+        self._placement_loaded = bool(self.location)
         if native_client:
             self._validate_bucket()
 
@@ -382,6 +382,11 @@ class GcsStorage:
         return frozenset()
 
     @property
+    def placement_known(self) -> bool:
+        """Whether bucket `location` and dual-region `data_locations` were loaded."""
+        return self._placement_loaded or bool(self.location)
+
+    @property
     def upload_concurrency(self) -> int:
         """The `StorageSettings.upload_concurrency` this store was opened with."""
         return self._upload_concurrency
@@ -391,21 +396,34 @@ class GcsStorage:
         return _transient(error)
 
     def _validate_bucket(self) -> None:
+        listed = False
         for attempt in range(_MAX_ATTEMPTS):
             try:
-                blobs = self._client.list_blobs(
-                    self._bucket,
-                    max_results=1,
-                    page_size=1,
-                    timeout=_TIMEOUT,
-                    retry=None,
-                )
-                next(iter(blobs), None)
-                if not getattr(self._bucket, "location", None) and hasattr(
-                    self._bucket, "reload"
-                ):
-                    with contextlib.suppress(Exception):
+                if not listed:
+                    blobs = self._client.list_blobs(
+                        self._bucket,
+                        max_results=1,
+                        page_size=1,
+                        timeout=_TIMEOUT,
+                        retry=None,
+                    )
+                    next(iter(blobs), None)
+                    listed = True
+                if not self.location and hasattr(self._bucket, "reload"):
+                    try:
                         self._bucket.reload(timeout=_TIMEOUT, retry=None)
+                    except Exception as exc:
+                        if _transient(exc) and attempt + 1 < _MAX_ATTEMPTS:
+                            raise
+                        _logger.warning(
+                            "GCS bucket %s metadata reload failed (%s); "
+                            "bucket placement/data_locations remain unknown",
+                            self._bucket.name,
+                            type(exc).__name__,
+                        )
+                        return
+                if self.location:
+                    self._placement_loaded = True
                 return
             except NotFound as exc:
                 raise FileNotFoundError(f"no GCS bucket {self._bucket.name}") from exc

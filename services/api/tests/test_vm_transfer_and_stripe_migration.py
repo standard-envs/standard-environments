@@ -56,13 +56,25 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
     created_checks: list[tuple[str, str, str, bool]] = []
     dropped_constraints: list[tuple[str, str]] = []
     dropped_cols: list[tuple[str, str]] = []
+    dropped_indexes: list[tuple[str, str | None, bool]] = []
     executed: list[str] = []
     autocommit_executed: list[str] = []
     in_autocommit = False
+    index_valid: bool | None = None
 
     from contextlib import contextmanager
 
+    class _FakeScalar:
+        def scalar(self) -> bool | None:
+            return index_valid
+
+    class _FakeBind:
+        def execute(self, *_a: Any, **_kw: Any) -> _FakeScalar:
+            return _FakeScalar()
+
     class _FakeCtx:
+        as_sql = False
+
         @contextmanager
         def autocommit_block(self) -> Any:
             nonlocal in_autocommit
@@ -79,6 +91,14 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
 
     monkeypatch.setattr(alembic.op, "f", lambda name: name)
     monkeypatch.setattr(alembic.op, "get_context", lambda: _FakeCtx())
+    monkeypatch.setattr(alembic.op, "get_bind", lambda: _FakeBind())
+    monkeypatch.setattr(
+        alembic.op,
+        "drop_index",
+        lambda name, table_name=None, **kw: dropped_indexes.append(
+            (name, table_name, bool(kw.get("postgresql_concurrently")))
+        ),
+    )
     monkeypatch.setattr(
         alembic.op,
         "add_column",
@@ -120,8 +140,17 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
     ]
     assert altered_cols == [("stripe_usage_deliveries", "attempt_id", True)]
     upgrade_sql = "\n".join(executed)
-    assert "uq_stripe_usage_deliveries_transfer_event_id" in upgrade_sql
-    assert "pg_constraint" in upgrade_sql
+    autocommit_sql = "\n".join(autocommit_executed)
+    assert (
+        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+        "uq_stripe_usage_deliveries_transfer_event_id "
+        "ON stripe_usage_deliveries (transfer_event_id)" in autocommit_executed
+    )
+    assert "UNIQUE USING INDEX uq_stripe_usage_deliveries_transfer_event_id" in (
+        autocommit_sql
+    )
+    assert "pg_constraint" in autocommit_sql
+    assert "UNIQUE (transfer_event_id)" not in upgrade_sql
     check_map = {name: (table, expr, nv) for name, table, expr, nv in created_checks}
     assert check_map["ck_stripe_usage_deliveries_exactly_one_source"] == (
         "stripe_usage_deliveries",
@@ -148,6 +177,19 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
         "ALTER TABLE stripe_usage_deliveries VALIDATE CONSTRAINT "
         "ck_stripe_usage_deliveries_exactly_one_source" in autocommit_executed
     )
+    assert dropped_indexes == []
+
+    # An interrupted concurrent index build (indisvalid=False) is dropped
+    # concurrently before recreating the unique index.
+    index_valid = False
+    module.upgrade()
+    assert dropped_indexes == [
+        (
+            "uq_stripe_usage_deliveries_transfer_event_id",
+            "stripe_usage_deliveries",
+            True,
+        )
+    ]
 
     altered_cols.clear()
     executed.clear()
@@ -177,3 +219,4 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
         "uq_stripe_usage_deliveries_transfer_event_id",
         "stripe_usage_deliveries",
     ) in dropped_constraints
+    assert "DROP INDEX IF EXISTS uq_stripe_usage_deliveries_transfer_event_id" in sql

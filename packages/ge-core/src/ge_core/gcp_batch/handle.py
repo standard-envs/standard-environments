@@ -105,6 +105,11 @@ class PhaseRecord(BaseModel):
     runner_preparation_held_at: datetime | None = None
     #: Worker admission durably reacquired the VM slot for this idle phase.
     runner_preparation_slot_acquired_at: datetime | None = None
+    #: Launch-time CAS bucket placement captured at attempt adoption so late
+    #: closes classify reads against the bucket the attempt actually read.
+    cas_region: str | None = None
+    cas_data_locations: list[str] | None = None
+    cas_placement_known: bool | None = None
 
 
 class GcpBatchHandle(BaseModel):

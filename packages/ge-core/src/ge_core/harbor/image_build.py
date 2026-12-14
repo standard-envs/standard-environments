@@ -335,7 +335,7 @@ class _BuildPullTracker:
         completed_targets = self._completed_targets()
         completed_blobs = self._completed_blobs()
         partial_by_target_blob: dict[tuple[str, str], dict[str, int]] = {}
-        seen_partial_owner: dict[tuple[str, str], tuple[str, str]] = {}
+        seen_partial_owner: dict[str, tuple[str, str]] = {}
         for step_id, blobs in self._step_blob_bytes.items():
             if step_id in self._step_done:
                 continue
@@ -350,8 +350,7 @@ class _BuildPullTracker:
             for blob_digest, n_bytes in blobs.items():
                 if blob_digest in completed_blobs:
                     continue
-                blob_key = (step_plat, blob_digest)
-                owner = seen_partial_owner.setdefault(blob_key, target)
+                owner = seen_partial_owner.setdefault(blob_digest, target)
                 owner_blobs = partial_by_target_blob.setdefault(owner, {})
                 owner_blobs[blob_digest] = max(owner_blobs.get(blob_digest, 0), n_bytes)
         by_ref: dict[str, dict[str, dict[str, int]]] = {}

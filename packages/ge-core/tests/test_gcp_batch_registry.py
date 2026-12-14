@@ -605,19 +605,32 @@ async def test_default_https_port_443_ar_ref_meters_and_non_443_refused():
 
     resolver = _resolver(handler)
     ref_443 = f"us-west1-docker.pkg.dev:443/p/ge/app@{DIGEST}"
-    assert registry_region_for(ref_443) == "us-west1"
-    assert await resolver.compressed_layer_bytes_by_region([ref_443]) == {
-        "us-west1": 420
-    }
-    assert seen_urls == [
-        f"https://us-west1-docker.pkg.dev/v2/p/ge/app/manifests/{DIGEST}"
-    ]
+    ref_0443 = f"us-west1-docker.pkg.dev:0443/p/ge/app@{DIGEST}"
+    ref_00443 = f"us-west1-docker.pkg.dev:00443/p/ge/app@{DIGEST}"
+    for canonical_ref in (ref_443, ref_0443, ref_00443):
+        seen_urls.clear()
+        assert registry_region_for(canonical_ref) == "us-west1"
+        assert await resolver.compressed_layer_bytes_by_region([canonical_ref]) == {
+            "us-west1": 420
+        }
+        assert seen_urls == [
+            f"https://us-west1-docker.pkg.dev/v2/p/ge/app/manifests/{DIGEST}"
+        ]
     assert (
         registry_region_for(f"attacker.example?x=-docker.pkg.dev:443/p/img@{DIGEST}")
         is None
     )
     assert (
         registry_region_for(f"us-west1-docker.pkg.dev:8443/p/ge/app@{DIGEST}") is None
+    )
+    assert (
+        registry_region_for(f"us-west1-docker.pkg.dev:+443/p/ge/app@{DIGEST}") is None
+    )
+    assert (
+        registry_region_for(
+            f"us-west1-docker.pkg.dev:\u0664\u0664\u0663/p/ge/app@{DIGEST}"
+        )
+        is None
     )
 
 
@@ -974,3 +987,22 @@ async def test_shared_layer_attributes_to_supplying_registry_by_order_and_blobs(
             (multi_ref, "linux/arm64"): [arm_10],
         },
     ) == {"us-west1": 120_000_000}
+
+    # 4. Canonical platform identity matches linux/amd64 <-> linux/amd64/v1 and
+    # linux/arm64 <-> linux/arm64/v8 in transferred_blobs while keeping v3 distinct.
+    assert await multi_resolver.compressed_layer_bytes_by_region(
+        targets=[(multi_ref, "linux/amd64"), (multi_ref, "linux/arm64")],
+        transferred_blobs={
+            (multi_ref, "linux/amd64/v1"): [shared_100, amd_10],
+            (multi_ref, "linux/arm64/v8"): [arm_10],
+        },
+    ) == {"us-west1": 120_000_000}
+    assert (
+        await multi_resolver.compressed_layer_bytes_by_region(
+            targets=[(multi_ref, "linux/amd64")],
+            transferred_blobs={
+                (multi_ref, "linux/amd64/v3"): [shared_100, amd_10],
+            },
+        )
+        == {}
+    )
