@@ -1,0 +1,327 @@
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
+import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
+import { FakeSource, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
+import { pageReplica } from "@/lib/zero-leaderboard-page.test-support";
+import { resetVisibility, showDocument } from "@/test/visibility";
+import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
+import { useLeaderboardComparison } from "./leaderboard-group-bar";
+import { ModelGroupsLeaderboard } from "./leaderboard-model-groups";
+import { ID, page, row, settings, SETUP } from "./leaderboard-model-groups.test-support";
+
+const synced = vi.hoisted(() => ({ zero: undefined as unknown, role: "contributor" }));
+vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "owner", role: synced.role } }) }));
+vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: {
+  page: (args: unknown) => args, datasetPage: (args: unknown) => args, modelPage: (args: unknown) => args, datasetModelPage: (args: unknown) => args,
+} } }));
+
+const SUBJECT = `leaderboard:${ID}`;
+const DEFINITION = `comparison_definition:${ID}:owner`;
+const FLAVORS = ["Model", "Standard", "Standard group link"] as const;
+type Flavor = typeof FLAVORS[number];
+
+/** Return a page with a known first-row score that can differ across reads. */
+function scoredPage(model: boolean, score: number) {
+  return model ? page({ items: [row({ mean_score: score })] })
+    : { ...standardPage, items: standardPage.items.map((item, i) => i === 0 ? { ...item, mean_score: score } : item) };
+}
+
+/** Mount the real leaderboard with a missing replica row and manually settled HTTP pages. */
+function openBoard(flavor: Flavor, { withLive = true, owner = "custom", audience = "custom", role = "contributor", stalled = false }:
+  { withLive?: boolean; owner?: "custom" | "dataset"; audience?: "custom" | "public"; role?: "contributor" | "dev"; stalled?: boolean } = {}) {
+  const model = flavor === "Model";
+  const replica = pageReplica(() => undefined);
+  if (stalled) replica.publish(() => undefined, "unknown");
+  synced.zero = replica;
+  synced.role = role;
+  localStorage.setItem(`ge.leaderboard-grouping:owner:custom:${ID}`, model ? "models" : "standard");
+  if (flavor === "Standard group link") window.history.replaceState(null, "", `/?leaderboard_group=${standardGroups.groups[0].group_id}`);
+  if (owner === "dataset" && model) window.history.replaceState(null, "", `/?leaderboard_models_audience=${audience}`);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const pages: ((response: Response) => void)[] = [];
+  let summaries = 0, setup = SETUP;
+  const heldSummary = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", vi.fn(/** Record the page requests and let definition reads answer immediately. */ (input: string) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path.endsWith("/summary") || path.endsWith("/groups")) {
+      summaries += 1;
+      const datasetGroups = { ...standardGroups, version: "v1", tasks: [], run_groups: [], task_versions: [], harness_versions: {} };
+      const answer = Response.json(model ? { ...settings(), settings_id: setup } : owner === "dataset" ? datasetGroups : standardGroups);
+      return stalled ? heldSummary.promise.then(() => answer) : Promise.resolve(answer);
+    }
+    if (path.endsWith("/default")) return Promise.resolve(Response.json({ audience: "custom", settings_ids: { custom: SETUP, public: SETUP } }));
+    return new Promise<Response>(/** Let the test choose when this read's version lands. */ (resolve) => { pages.push(resolve); });
+  }));
+  const view = owner === "custom" ? <CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" canEdit />
+    : model ? <ModelGroupsLeaderboard benchmarkId={ID} devUserId="owner" ownerKind={owner} isAdmin={role === "dev"} />
+      : <DatasetStandard />;
+  render(withLive ? <LiveQueryProvider client={client}>{view}</LiveQueryProvider> : <QueryClientProvider client={client}>{view}</QueryClientProvider>);
+  return {
+    client, replica, pages, releaseSummary: heldSummary.resolve,
+    /** How many definition summary requests have started. */
+    summaries: () => summaries,
+    /** Make the next summary return another setup while the REST page key stays the same. */
+    setSetup: (id: string) => { setup = id; },
+    /** Return the specified score to a page request that started earlier. */
+    answer: async (read: number, score: number) => {
+      await act(async () => { pages[read](Response.json(scoredPage(model, score))); });
+      await flushQueries();
+    },
+  };
+}
+
+/** Render a score from a named Library Standard group through its shared reader. */
+function DatasetStandard() {
+  const { query } = useLeaderboardComparison({ benchmarkId: ID, ownerKind: "dataset", devUserId: "owner" });
+  return <output>{query.data?.items[0]?.mean_score?.toFixed(4)}</output>;
+}
+
+/** Step only the notifications already queued by the React Query scheduler. */
+async function flushQueries() {
+  await act(async () => { await vi.advanceTimersByTimeAsync(5); });
+}
+
+/** The newest page stream must have asked for the exact leaderboard subject. */
+function leaderboardStream() {
+  const stream = FakeSource.instances.at(-1)!;
+  expect(new URL(stream.url, "http://localhost").searchParams.getAll("s")).toContain(SUBJECT);
+  return stream;
+}
+
+/** Deliver a production-shaped ready array and settle its query notifications. */
+async function ready(stream: FakeSource, subjects?: string[]) {
+  await act(async () => { stream.emit("ready", subjects && JSON.stringify(subjects)); });
+  await flushQueries();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  installFakeEventSource();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  resetVisibility();
+  window.history.replaceState(null, "", "/");
+  synced.zero = undefined;
+});
+
+describe.each(FLAVORS)("%s", (flavor) => {
+  it("subscribes before the first cold REST read and reads the covered page once", async () => {
+    const board = openBoard(flavor);
+    await flushQueries();
+    const stream = leaderboardStream();
+    expect(board.pages).toHaveLength(0);
+    expect(board.summaries()).toBe(1);
+    const definition = FakeSource.instances.find((source) => source !== stream);
+    if (definition) {
+      await ready(definition);
+      expect(board.pages).toHaveLength(0);
+    }
+    await ready(stream);
+    expect(board.pages).toHaveLength(1);
+    await board.answer(0, 0.321);
+    expect(screen.getAllByText("0.3210").length).toBeGreaterThan(0);
+    expect(board.pages).toHaveLength(1);
+    expect(board.summaries()).toBe(2);
+  });
+
+  it("catches up on late coverage after an omitted subject let the first read start", async () => {
+    const board = openBoard(flavor);
+    await flushQueries();
+    const stream = leaderboardStream();
+    expect(board.pages).toHaveLength(0);
+    await ready(stream, [DEFINITION]);
+    expect(board.pages).toHaveLength(1);
+    await ready(stream);
+    expect(board.pages).toHaveLength(1);
+    await board.answer(0, 0.321);
+    expect(board.pages).toHaveLength(2);
+    await board.answer(1, 0.654);
+    expect(screen.queryAllByText("0.3210")).toHaveLength(0);
+    expect(screen.getAllByText("0.6540").length).toBeGreaterThan(0);
+  });
+});
+
+it("does not restart the opening wait when Model replaces a setup under the same REST key", async () => {
+  const board = openBoard("Model");
+  await flushQueries();
+  leaderboardStream();
+  expect(board.pages).toHaveLength(0);
+  const replacement = "22222222-0000-4000-8000-0000000000ef";
+  board.setSetup(replacement);
+  await act(async () => {
+    await board.client.invalidateQueries({ predicate: (query) => query.queryKey.at(-1) === "summary" });
+  });
+  await flushQueries();
+  expect(board.replica.requests.at(-1)).toMatchObject({ settingsId: replacement });
+  expect(board.pages).toHaveLength(1);
+  await board.answer(0, 0.654);
+  expect(screen.getAllByText("0.6540").length).toBeGreaterThan(0);
+});
+
+it("starts REST immediately when a slow Zero read answers before the held Standard summary", async () => {
+  const board = openBoard("Standard", { stalled: true });
+  await flushQueries();
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(board.pages).toHaveLength(0);
+  await act(async () => { board.replica.publish(() => undefined, "complete"); });
+  await act(async () => { board.releaseSummary(); });
+  await flushQueries();
+  leaderboardStream();
+  expect(board.pages).toHaveLength(1);
+  await board.answer(0, 0.321);
+  expect(screen.getAllByText("0.3210").length).toBeGreaterThan(0);
+});
+
+/** Open a token replacement before its old stream ends. */
+async function replaceStream(original: FakeSource) {
+  await act(async () => {
+    original.emit("stream", "11111111-1111-4111-8111-111111111111");
+    original.emit("expiring", "10000");
+  });
+  const replacement = leaderboardStream();
+  expect(replacement).not.toBe(original);
+  return replacement;
+}
+
+it("preserves the first read deadline across stream replacement and catches up on late coverage", async () => {
+  const timer = vi.spyOn(globalThis, "setTimeout");
+  const board = openBoard("Model");
+  await flushQueries();
+  const original = leaderboardStream();
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  const replacement = await replaceStream(original);
+  await act(async () => { await vi.advanceTimersByTimeAsync(380); });
+  expect(board.pages).toHaveLength(0);
+  expect(timer.mock.calls.filter(([, delay]) => delay === 1000)).toHaveLength(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+  expect(board.pages).toHaveLength(1);
+  await ready(replacement);
+  await act(async () => { original.emit("end"); });
+  await board.answer(0, 0.321);
+  expect(board.pages).toHaveLength(2);
+  await board.answer(1, 0.654);
+  expect(screen.getAllByText("0.6540").length).toBeGreaterThan(0);
+});
+
+it.each([true, false])("opens the first read after both handover events (ready first: %s)", async (readyFirst) => {
+  const board = openBoard("Standard group link");
+  await flushQueries();
+  const original = leaderboardStream();
+  const replacement = await replaceStream(original);
+  if (readyFirst) await ready(replacement);
+  else await act(async () => { original.emit("end"); });
+  expect(board.pages).toHaveLength(0);
+  if (readyFirst) await act(async () => { original.emit("end"); });
+  else await ready(replacement);
+  expect(board.pages).toHaveLength(1);
+  await board.answer(0, 0.654);
+  expect(board.pages).toHaveLength(1);
+  expect(screen.getAllByText("0.6540").length).toBeGreaterThan(0);
+});
+
+it("re-reads when a change reaches the stream while the first covered page is in flight", async () => {
+  const board = openBoard("Model");
+  await flushQueries();
+  const stream = leaderboardStream();
+  await ready(stream);
+  expect(board.pages).toHaveLength(1);
+  await act(async () => { stream.changed([SUBJECT]); });
+  expect(board.pages).toHaveLength(1);
+  await board.answer(0, 0.321);
+  expect(board.pages).toHaveLength(2);
+  await board.answer(1, 0.654);
+  expect(screen.queryAllByText("0.3210")).toHaveLength(0);
+  expect(screen.getAllByText("0.6540").length).toBeGreaterThan(0);
+});
+
+it("retains Model recovery when a definition stream is still retiring at token handover", async () => {
+  const board = openBoard("Model");
+  await flushQueries();
+  const original = leaderboardStream();
+  expect(FakeSource.instances.filter((source) => !source.closed)).toHaveLength(2);
+  const replacement = await replaceStream(original);
+  await act(async () => { replacement.changed([SUBJECT]); original.emit("end"); });
+  expect(board.pages).toHaveLength(0);
+  await ready(replacement);
+  expect(board.pages).toHaveLength(1);
+  await board.answer(0, 0.321);
+  expect(board.pages).toHaveLength(2);
+  await board.answer(1, 0.654);
+  expect(screen.queryAllByText("0.3210")).toHaveLength(0);
+  expect(screen.getAllByText("0.6540").length).toBeGreaterThan(0);
+});
+
+it.each(["no-provider", "hidden", "stream-error"] as const)("starts REST promptly on %s", async (why) => {
+  if (why === "hidden") showDocument("hidden");
+  const board = openBoard("Model", { withLive: why !== "no-provider" });
+  await flushQueries();
+  if (why === "stream-error") {
+    expect(board.pages).toHaveLength(0);
+    const stream = leaderboardStream();
+    await act(async () => { stream.readyState = 0; stream.onerror?.(); });
+  }
+  expect(board.pages).toHaveLength(1);
+  await board.answer(0, 0.321);
+  expect(screen.getAllByText("0.3210").length).toBeGreaterThan(0);
+});
+
+it.each([true, false])("prefers an arriving Zero row (before REST: %s)", async (beforeRest) => {
+  const board = openBoard("Model");
+  await flushQueries();
+  const stream = leaderboardStream();
+  expect(board.pages).toHaveLength(0);
+  if (!beforeRest) await ready(stream);
+  await act(async () => {
+    board.replica.publish(() => ({
+      settingsId: SETUP, page: scoredPage(true, 0.654), pageId: SETUP, pageOrders: {}, computedAt: 1000, scoresUpdating: false, scoresStale: false,
+    }));
+  });
+  if (beforeRest) await ready(stream);
+  else await board.answer(0, 0.321);
+  expect(board.pages).toHaveLength(Number(!beforeRest));
+  expect(screen.queryAllByText("0.3210")).toHaveLength(0);
+  expect(screen.getAllByText("0.6540").length).toBeGreaterThan(0);
+});
+
+it("keeps ordinary catch-up when another enabled observer starts the waiting page's key", async () => {
+  const board = openBoard("Model");
+  await flushQueries();
+  expect(board.pages).toHaveLength(0);
+  const query = board.client.getQueryCache().findAll().find(({ queryKey }) => queryKey.at(-2) === "page")!;
+  const other = new QueryObserver(board.client, { ...query.options, queryKey: query.queryKey, enabled: true });
+  const stop = other.subscribe(() => {});
+  try {
+    expect(board.pages).toHaveLength(1);
+    await ready(leaderboardStream());
+    await board.answer(0, 0.321);
+    expect(board.pages).toHaveLength(2);
+    await board.answer(1, 0.654);
+    expect(screen.getAllByText("0.6540").length).toBeGreaterThan(0);
+  } finally {
+    stop();
+  }
+});
+
+it.each([
+  ["Standard group link", "custom", "contributor"],
+  ["Model", "public", "dev"],
+  ["Model", "custom", "contributor"],
+] as const)("opens a Library %s page for the %s audience (%s)", async (flavor, audience, role) => {
+  const board = openBoard(flavor, { owner: "dataset", audience, role });
+  await flushQueries();
+  const stream = leaderboardStream();
+  expect(board.pages).toHaveLength(0);
+  await ready(stream);
+  await board.answer(0, 0.321);
+  expect(board.pages).toHaveLength(1);
+  expect(screen.getAllByText("0.3210").length).toBeGreaterThan(0);
+});

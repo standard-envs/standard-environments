@@ -1062,6 +1062,15 @@ between those reads and the stream's `ready` (the stream took 0.26 to 0.77 s to 
 off the page keep detail catch-up. A REST-listed row reads detail on expand without
 adding detail catch-up. Its other panel reads keep their existing catch-up.
 
+For a visible cold Standard or Model group page after Zero reports complete no-row,
+the first REST query stays disabled while its ordinary subscription opens. The
+current stream must have requested the exact leaderboard subject. Its ready
+frame settles coverage or omission, and failure, hiding or the one-second
+deadline also releases the page. During a covering handover the wait ends after
+the old end and the buffered invalidations. Ordinary ready, change and recovery
+invalidations still run, so a page already reading catches up. See
+[ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
+
 A direct task-share change can leave a group or trial control visible until its next
 read (STA-885). While an observed refresh is pending, the protected actions retire
 and retained evidence stays visible. The controls send no workspace prefetch.
