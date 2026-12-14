@@ -17,6 +17,7 @@ from ge_api.services.compute_usage import (
     Number,
     OrganizationFacts,
     Totals,
+    TransferMonthSummary,
     accuracy,
     cloud_run_days,
     organization_of,
@@ -101,8 +102,9 @@ def month_document(
     views: Sequence[AttemptView],
     close: ComputeMonthClose | None,
     named: Mapping[str, OrganizationFacts] | None = None,
+    transfer: TransferMonthSummary | None = None,
 ) -> dict[str, Any]:
-    """Month aggregates, people and organizations before applying today's markup."""
+    """Month aggregates, people, organizations and owner transfer reconciliation."""
     totals, paid = Totals(), Totals()
     for view in views:
         totals.add(view)
@@ -127,6 +129,9 @@ def month_document(
             ComputeMonthCloseRead.model_validate(close).model_dump(mode="json")
             if close is not None
             else None
+        ),
+        "transfer": asdict(
+            transfer if transfer is not None else TransferMonthSummary()
         ),
     }
 

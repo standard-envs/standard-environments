@@ -26,6 +26,7 @@ from ge_api.db.tables import (
     ComputeUsageNumberAsk,
     ComputeUsageViewAsk,
     ComputeUsageViewState,
+    TransferUsageEvent,
 )
 from ge_api.services.compute_charges import SpendAlert, sync_charges
 from ge_api.services.compute_usage import (
@@ -43,6 +44,9 @@ from ge_api.services.compute_usage import (
     months,
     organization_facts,
     stored_month_lines,
+    summarize_transfer_month,
+    transfer_billed_cents,
+    transfer_events_for_month,
 )
 from ge_api.services.compute_usage_projection import (
     attempt_fingerprint,
@@ -67,7 +71,7 @@ FIRST_BACKOFF_SECONDS = 1.0
 _LOCK_CLASS = 1526
 _NUMBERS_LOCK = "numbers"
 _VIEWS_LOCK = "views"
-VIEWS_VERSION = 4
+VIEWS_VERSION = 5
 #: Derived from PostgreSQL v3 Bind's Int16 parameter limit (32,767) across 15 insert
 #: columns; needed by the 2026-12-03 STA-225 10k-attempt backfill (140,000 params).
 _ATTEMPT_VIEW_BATCH = 32_767 // 15
@@ -386,7 +390,20 @@ async def store_views(
     for month in sorted(built):
         lines, pools = await stored_month_lines(session, month)
         month_views = await attempt_views(session, month)
-        organizations = await organization_facts(session, month_views)
+        month_transfers = await transfer_events_for_month(session, month)
+        transfer_summary = summarize_transfer_month(
+            month_transfers, billed_cents=await transfer_billed_cents(session, month)
+        )
+        transfer_orgs = {
+            event.organization_id for event in month_transfers if event.organization_id
+        }
+        organizations = (
+            await organization_facts(
+                session, month_views, extra_organization_ids=transfer_orgs
+            )
+            if transfer_orgs
+            else await organization_facts(session, month_views)
+        )
         document = month_document(
             lines,
             pools,
@@ -394,6 +411,7 @@ async def store_views(
             await month_close(session, month),
             # Organization rows are only ever inserted, so these copies cannot go stale.
             organizations,
+            transfer=transfer_summary,
         )
         stmt = insert(ComputeUsageMonthView).values(
             month=month,
@@ -420,6 +438,7 @@ async def store_views(
                 session,
                 month,
                 month_views,
+                transfer_events=month_transfers,
                 spend_alert_threshold_cents=spend_alert_threshold_cents,
                 excluded_organizations={
                     organization_id
@@ -517,6 +536,9 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
     started = sa.func.to_char(
         sa.func.timezone(BILL_DAY.key, ComputeUsageAttempt.started_at), "YYYY-MM"
     )
+    transferred = sa.func.to_char(
+        sa.func.timezone(BILL_DAY.key, TransferUsageEvent.occurred_at), "YYYY-MM"
+    )
     every = sa.union(
         sa.select(ComputeBillLine.booked_month.label("month")),
         sa.select(sa.func.to_char(ComputeBillLine.usage_date, "YYYY-MM")),
@@ -524,6 +546,7 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
             ComputeUsageAmount.kind == AmountKind.ALLOCATED
         ),
         sa.select(started),
+        sa.select(transferred),
     ).subquery()
     stale_months = (
         sa.select(every.c.month)

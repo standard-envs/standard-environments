@@ -9,6 +9,11 @@ const FEATURE_LABELS = new Map<string, string>([
   ["alert-triage", "Alert triage"],
   ["task_qa", "Task QA"],
   ["benchmark_builder", "Benchmark builder"],
+  ["task_pull", "Task pulls"],
+  ["harness_pull", "Harness pulls"],
+  ["mcp_pull", "MCP pulls"],
+  ["artifact_download", "Artifact downloads"],
+  ["vm_transfer", "VM transfer"],
 ]);
 
 /** The display name of a compute feature, retaining new or historical identifiers. */

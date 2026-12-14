@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
+    _CENT_SNAP,
+    MICROS_PER_CENT,
     SERVICE_MINIMUM_SECONDS,
     estimate_from_rate,
     service_for,
@@ -63,3 +65,11 @@ def running_charge_cents(
     elapsed = Decimal(str(max((now - running_at).total_seconds(), 0.0)))
     minimum = SERVICE_MINIMUM_SECONDS.get(service_for(lane), Decimal(0))
     return estimate_from_rate(lane, charge_micros_per_second, max(elapsed, minimum))
+
+
+def transfer_charge_cents(total_charge_micros: Decimal) -> int:
+    """Whole cents (half up) from summed exact transfer charge micro-dollars."""
+    if total_charge_micros <= 0:
+        return 0
+    cents = (total_charge_micros / MICROS_PER_CENT).quantize(_CENT_SNAP)
+    return int(cents.quantize(Decimal(1), rounding=ROUND_HALF_UP))

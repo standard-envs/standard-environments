@@ -1,0 +1,72 @@
+---
+type: adr
+title: "ADR-0048: Per-User Transfer Metering, Watermarks, and Charges Projection"
+description: "Record per-user transfer events in exact micro-dollars, settle whole-cent debits via per-organization ledger watermarks, and project monthly transfer charges into Settings → Charges without exposing cost or rates."
+resource: "services/api/src/ge_api/services/transfer_metering.py"
+tags:
+  - adr
+  - billing
+  - compute-usage
+  - ledger
+  - organizations
+timestamp: "2026-12-14T02:00:00Z"
+status: stable
+sources:
+  - "services/api/migrations/versions/20261214_transfer_metering.py"
+  - "services/api/src/ge_api/db/tables/compute_usage.py"
+  - "packages/ge-core/src/ge_core/metering/pricing.py"
+  - "packages/ge-core/src/ge_core/metering/charges.py"
+  - "packages/ge-core/src/ge_core/adapters/price_catalog.py"
+  - "packages/ge-core/src/ge_core/models/market.py"
+  - "services/worker/src/ge_worker/billing_sync.py"
+  - "services/api/src/ge_api/services/transfer_metering.py"
+  - "services/api/src/ge_api/services/compute_charges.py"
+  - "services/api/src/ge_api/services/compute_usage.py"
+  - "services/api/src/ge_api/services/compute_usage_projection.py"
+  - "services/api/src/ge_api/services/compute_usage_stored.py"
+  - "web/src/lib/compute-feature-label.ts"
+related:
+  - "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  - "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  - "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  - "okf/architectures/compute-usage-metering.md"
+depends_on:
+  - "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  - "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  - "okf/architectures/compute-usage-metering.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-957"
+  - "https://linear.app/standard-environments/issue/STA-922"
+  - "https://linear.app/standard-environments/issue/STA-66"
+---
+
+# ADR-0048: Per-User Transfer Metering, Watermarks, and Charges Projection
+
+## Status
+
+Accepted for [STA-957](https://linear.app/standard-environments/issue/STA-957) (Transfer Metering PR 1 of 3), amending [ADR-0019](adr-0019-public-address-in-the-run-charge.md) Decision 5 per the principal's 2026-12-13 ruling on [STA-66](https://linear.app/standard-environments/issue/STA-66) (*"NAT pulls we def have to chartge for cause they be pushing and pulling from local"*). Route wiring (PR 2) and Batch VM measurements (PR 3) follow in separate PRs.
+
+## Context
+
+`ADR-0019` Decision 5 kept local pulls and outbound egress inside the 1.25× compute markup. On 2026-12-13, the principal reversed that decision so pulls and outbound transfer are metered and charged per account/organization at GCP list price × `compute_markups`.
+
+Two constraints govern the design:
+
+1. **Sub-cent rounding:** At `$0.12/GiB × 1.25 = $0.15/GiB` (`150,000` micro-dollars/GiB), every pull under `34.13 MiB` rounds to `$0.00` under per-event whole-cent rounding (100% revenue leakage), while ceiling to 1 cent per pull would overcharge tiny pulls by >1,000×.
+2. **ADR-0020 & Code rules 10/13:** Accounts never see cost, markup, or per-GiB rates; no polling timer or cross-request in-memory aggregation is permitted.
+
+## Decision
+
+1. **Append-only `transfer_usage_events` table.** Protected by `compute_usage_append_only()` (`UPDATE`/`DELETE` refused), holding soft references (`user_id`, `organization_id`, `subject_kind`, `subject_id`), exact `bytes`, and exact `Numeric` micro-dollar columns (`cost_micros_per_gib`, `charge_micros_per_gib`, `cost_micros`, `charge_micros`), plus optional unique `event_key` for idempotency. An `AFTER INSERT` statement trigger appends affected Pacific `YYYY-MM` months into `compute_usage_view_asks` (waking `queue:compute-usage`).
+2. **Exact sub-cent ledger accumulation (`transfer_ledger_watermarks` + `transfer_charge`).** For enrolled organizations (`organizations.charges_from IS NOT NULL AND occurred_at >= charges_from`, [ADR-0039](adr-0039-compute-charges-post-to-ledger.md)), `record_transfer_event` atomically upserts/locks `transfer_ledger_watermarks(organization_id)` via `INSERT ... ON CONFLICT (organization_id) DO UPDATE ... RETURNING unposted_micros` in the event's transaction. Whenever `unposted_micros >= 10,000`, it subtracts whole cents and posts one `LedgerEntry(kind='transfer_charge', debit_account='organization:<id>', credit_account='platform:transfer', transaction_id=event_id, ref_type='transfer_usage_event', ref_id=event_id)`. Because `trg_ledger_entries_balance` ([ADR-0043](adr-0043-organization-balance-and-grants.md)) is `DEFERRABLE INITIALLY DEFERRED`, lock order is strictly `transfer_ledger_watermarks(org_id)` -> (at commit) `organization_billing(org_id)`, eliminating deadlocks with concurrent transfers and compute closes.
+3. **Unified pricing registry (`TRANSFER_SKU`) & catalog/export sync.** `packages/ge-core/src/ge_core/metering/pricing.py` defines `TRANSFER_SKU` (`api_egress`, `gcs_internet_egress`, `gcs_inter_region_na`, `ar_inter_region_us`, `cloud_nat_processing`, and `$0` `ingress`). `prices_sku()` accepts transfer SKUs while `part_of()` leaves them `other` so `RUN_COMPUTE` pool allocation is untouched. `CATALOG_SERVICES` adds Cloud Storage (`95FF-2EF5-5EA1`) beside Compute Engine (`6F81-5844-456A`) and Cloud Run (`152E-C115-5142`), and `billing_sync._refresh_prices` learns transfer SKU prices from `compute_bill_lines` as fallback (converting `byte`, `gigabyte`, and `gibibyte` units to micro-dollars per GiB). Local pushes remain `$0` transfer charge (free GCP ingress); Cloud SQL remains in the markup.
+4. **Shared ASGI metering wrappers (`MeteredStreamingResponse`, `MeteredResponse`).** Count exact transmitted body bytes after ASGI `send` on non-`HEAD` 2xx responses and record one event in `finally:` under `anyio.CancelScope(shield=True)` with a fresh pooled session, logging DB errors fail-open so metering never breaks downloads.
+5. **ADR-0020-safe `Settings → Charges` projection & `VIEWS_VERSION = 5`.** `sync_charges` groups user-paid non-ingress transfer events by `(month, organization_id, user_id, feature)`, sums exact `charge_micros`, rounds half-up to whole cents (`transfer_charge_cents`), and writes one `subject_kind='transfer_month'`, `subject_id=month` row in `compute_charges` while merging into `compute_charge_totals` (zero new columns, zero cost/rate exposure). `compute_usage_month_views` bumps `VIEWS_VERSION` from 4 to 5, adding an owner-only `transfer` reconciliation summary (estimated cost vs charged vs billed egress/NAT lines outside `RUN_COMPUTE`) without altering `month_lines` or `compute_month_closes`.
+
+## Consequences
+
+- Sub-cent pulls never leak revenue and never overcharge; an enrolled organization's prepaid balance tracks exact accrued transfer charges within `< 1¢` in real time.
+- Existing `Settings → Charges` tables and Zero queries need zero schema changes; `computeFeatureLabel` displays `Task pulls`, `Harness pulls`, `MCP pulls`, `Artifact downloads`, and `VM transfer`.
+- PR 1 ships schema, pricing, recorder, ASGI wrappers, and projections without yet wiring download routes (PR 2) or Batch VM measurements (PR 3), so production records zero transfer charges until PR 2 lands.

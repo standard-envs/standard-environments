@@ -21,6 +21,7 @@ from ge_api.services.compute_usage import (
     AttemptView,
     CloseFacts,
     Totals,
+    TransferEventFacts,
     _view,
 )
 from ge_core.metering.payer import AttemptOutcome, Payer
@@ -528,3 +529,133 @@ async def test_a_page_past_the_last_run_is_empty() -> None:
         read = await routes.read_charge_runs("2026-12", session, ANN, page=page)
         assert (read.runs, read.total) == ([], 50)
     session.scalars.assert_not_awaited()
+
+
+def test_charge_rows_merges_transfer_events_with_compute_without_pk_collisions() -> (
+    None
+):
+    """Sub-cent pulls aggregate into one monthly row per feature with no cost leak."""
+    later = LAUNCHED + timedelta(hours=2)
+    transfers = [
+        # Two sub-cent task pulls totaling 15,000 micros -> 2 cents (half-up from 1.5c).
+        TransferEventFacts(
+            organization_id=LAB,
+            user_id="ann",
+            feature="task_pull",
+            direction="egress",
+            transfer_kind="api_egress",
+            bytes=50 * 1024 * 1024,
+            cost_micros=Decimal("6000"),
+            charge_micros=Decimal("7500"),
+            payer=Payer.USER,
+            occurred_at=LAUNCHED,
+        ),
+        TransferEventFacts(
+            organization_id=LAB,
+            user_id="ann",
+            feature="task_pull",
+            direction="egress",
+            transfer_kind="api_egress",
+            bytes=50 * 1024 * 1024,
+            cost_micros=Decimal("6000"),
+            charge_micros=Decimal("7500"),
+            payer=Payer.USER,
+            occurred_at=later,
+        ),
+        # Same feature as compute (`harbor_run`): merges total without duplicate PK.
+        TransferEventFacts(
+            organization_id=LAB,
+            user_id="ann",
+            feature="harbor_run",
+            direction="egress",
+            transfer_kind="api_egress",
+            bytes=1024**3,
+            cost_micros=Decimal("120000"),
+            charge_micros=Decimal("150000"),
+            payer=Payer.USER,
+            occurred_at=later,
+        ),
+        # Free ingress, platform-paid, unpriced, and pre-cutoff transfers stay excluded.
+        TransferEventFacts(
+            organization_id=LAB,
+            user_id="ann",
+            feature="task_push",
+            direction="ingress",
+            transfer_kind="ingress",
+            bytes=1024**3,
+            cost_micros=Decimal(0),
+            charge_micros=Decimal(0),
+            payer=Payer.USER,
+            occurred_at=LAUNCHED,
+        ),
+        TransferEventFacts(
+            organization_id=LAB,
+            user_id="ann",
+            feature="task_pull",
+            direction="egress",
+            transfer_kind="api_egress",
+            bytes=1024**3,
+            cost_micros=Decimal("120000"),
+            charge_micros=Decimal("150000"),
+            payer=Payer.PLATFORM,
+            occurred_at=LAUNCHED,
+        ),
+        TransferEventFacts(
+            organization_id=LAB,
+            user_id="ann",
+            feature="task_pull",
+            direction="egress",
+            transfer_kind="api_egress",
+            bytes=1024**3,
+            cost_micros=None,
+            charge_micros=None,
+            payer=Payer.USER,
+            occurred_at=LAUNCHED,
+        ),
+        TransferEventFacts(
+            organization_id=LAB,
+            user_id="ann",
+            feature="task_pull",
+            direction="egress",
+            transfer_kind="api_egress",
+            bytes=1024**3,
+            cost_micros=Decimal("120000"),
+            charge_micros=Decimal("150000"),
+            payer=Payer.USER,
+            occurred_at=LAUNCHED - timedelta(days=1),
+        ),
+    ]
+    totals, runs = charges.charge_rows("2026-12", [_attempt(cents=5)], transfers)
+    by_feature = {row["feature"]: row for row in totals}
+    assert len(totals) == len(by_feature) == 2
+    assert by_feature["harbor_run"] == _total(20, 2, 0)
+    assert by_feature["task_pull"] == _total(2, 1, 0, feature="task_pull")
+    # Every run row has a unique composite PK and zero cost/markup/rate keys (ADR-0020).
+    run_keys = [
+        (
+            r["month"],
+            r["organization_id"],
+            r["user_id"],
+            r["feature"],
+            r["subject_kind"],
+            r["subject_id"],
+        )
+        for r in runs
+    ]
+    assert len(run_keys) == len(set(run_keys)) == 3
+    transfer_run = next(r for r in runs if r["feature"] == "task_pull")
+    assert transfer_run == {
+        "month": "2026-12",
+        "organization_id": LAB,
+        "user_id": "ann",
+        "feature": "task_pull",
+        "subject_kind": "transfer_month",
+        "subject_id": "2026-12",
+        "launched_at": later,
+        "charge_cents": 2,
+        "state": "charged",
+    }
+    assert sum(r["charge_cents"] for r in runs) == sum(
+        t["charge_cents"] for t in totals
+    )
+    assert sum(t["runs"] for t in totals) == len(runs)

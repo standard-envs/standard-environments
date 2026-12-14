@@ -69,6 +69,10 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
         "https://cloudbilling.googleapis.com/v1/services/"
         f"{CATALOG_SERVICES['Cloud Run']}/skus"
     )
+    cs_url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Storage']}/skus"
+    )
     session = _FakeSession(
         {
             (ce_url, None): _Response(
@@ -99,13 +103,13 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
                             ],
                         },
                         {
-                            "skuId": "EGRESS-1",
-                            "description": "Network Internet Egress from Americas",
+                            "skuId": "SNAP-1",
+                            "description": "Storage PD Snapshot",
                             "serviceRegions": ["us-east1"],
                             "pricingInfo": [
                                 {
                                     "pricingExpression": {
-                                        "usageUnitDescription": "gibibyte",
+                                        "usageUnitDescription": "gibibyte month",
                                         "displayQuantity": 1,
                                         "tieredRates": [
                                             {
@@ -113,7 +117,7 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
                                                 "unitPrice": {
                                                     "currencyCode": "USD",
                                                     "units": "0",
-                                                    "nanos": 120000000,
+                                                    "nanos": 26000000,
                                                 },
                                             }
                                         ],
@@ -185,6 +189,39 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
                     ]
                 },
             ),
+            (cs_url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "GCS-EGRESS-1",
+                            "description": (
+                                "Download Worldwide Destinations "
+                                "(excluding Asia & Australia)"
+                            ),
+                            "serviceRegions": ["us-east1", "us-central1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "gibibyte",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 120000000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                },
+            ),
         }
     )
 
@@ -194,6 +231,7 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
     assert CATALOG_SERVICES == {
         "Compute Engine": "6F81-5844-456A",
         "Cloud Run": "152E-C115-5142",
+        "Cloud Storage": "95FF-2EF5-5EA1",
     }
     assert got == [
         CatalogPrice(
@@ -223,6 +261,13 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
             region="us-east1",
             unit="second",
             unit_price=Decimal("0.000018"),
+        ),
+        CatalogPrice(
+            sku="Download Worldwide Destinations (excluding Asia & Australia)",
+            sku_id="GCS-EGRESS-1",
+            region="global",
+            unit="gibibyte",
+            unit_price=Decimal("0.12"),
         ),
     ]
     assert all(h == {"X-Goog-User-Project": "ge-proj"} for _, _, _, h in session.calls)

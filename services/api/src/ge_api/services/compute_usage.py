@@ -33,8 +33,9 @@ from ge_api.db.tables import (
     ComputeUsageMonthAsk,
     ComputeUsageMonthLines,
     Organization,
+    TransferUsageEvent,
 )
-from ge_core.metering.charges import charge_cents
+from ge_core.metering.charges import charge_cents, transfer_charge_cents
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.metering.pricing import (
@@ -42,7 +43,10 @@ from ge_core.metering.pricing import (
     LANE_SERVICE,
     MICROS_PER_CENT,
     OTHER_PART,
+    TRANSFER_SKU,
+    TransferKind,
     is_gpu_part,
+    is_transfer_bill_line,
     part_of,
 )
 from ge_core.metering.usage import (
@@ -386,13 +390,181 @@ class OrganizationFacts:
     created_by: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class TransferEventFacts:
+    """Transfer event fields read by monthly charges and owner reconciliation."""
+
+    organization_id: str | None
+    user_id: str | None
+    feature: str
+    direction: str
+    transfer_kind: str
+    bytes: int
+    cost_micros: Decimal | None
+    charge_micros: Decimal | None
+    payer: Payer
+    occurred_at: datetime
+
+
+@dataclass(slots=True)
+class TransferCategorySummary:
+    """Monthly volume, estimated cost and charged cents for one transfer category."""
+
+    events: int = 0
+    bytes: int = 0
+    estimated_cost_cents: int = 0
+    charged_cents: int = 0
+    unpriced_events: int = 0
+
+
+@dataclass(slots=True)
+class TransferMonthSummary:
+    """Owner-only monthly transfer reconciliation: estimated vs charged vs billed."""
+
+    estimated_cost_cents: int = 0
+    charged_cents: int = 0
+    billed_cents: int = 0
+    unpriced_events: int = 0
+    by_category: dict[str, TransferCategorySummary] = field(default_factory=dict)
+
+
+async def transfer_events_for_month(
+    session: AsyncSession, month: str
+) -> list[TransferEventFacts]:
+    """Every `transfer_usage_events` row in Pacific bill month *month*."""
+    start, end = _month_bounds(month)
+    rows = (
+        await session.execute(
+            sa.select(
+                TransferUsageEvent.organization_id,
+                TransferUsageEvent.user_id,
+                TransferUsageEvent.feature,
+                TransferUsageEvent.direction,
+                TransferUsageEvent.transfer_kind,
+                TransferUsageEvent.bytes,
+                TransferUsageEvent.cost_micros,
+                TransferUsageEvent.charge_micros,
+                TransferUsageEvent.payer,
+                TransferUsageEvent.occurred_at,
+            ).where(
+                TransferUsageEvent.occurred_at >= start,
+                TransferUsageEvent.occurred_at < end,
+            )
+        )
+    ).all()
+    return [
+        TransferEventFacts(
+            organization_id=row.organization_id,
+            user_id=row.user_id,
+            feature=row.feature,
+            direction=row.direction,
+            transfer_kind=row.transfer_kind,
+            bytes=int(row.bytes),
+            cost_micros=None if row.cost_micros is None else Decimal(row.cost_micros),
+            charge_micros=(
+                None if row.charge_micros is None else Decimal(row.charge_micros)
+            ),
+            payer=row.payer,
+            occurred_at=row.occurred_at,
+        )
+        for row in rows
+    ]
+
+
+async def transfer_billed_cents(session: AsyncSession, month: str) -> int:
+    """Whole cents of egress/NAT bill lines booked in *month* outside `RUN_COMPUTE`."""
+    rows = (
+        await session.execute(
+            sa.select(
+                ComputeBillLine.service,
+                ComputeBillLine.sku,
+                ComputeBillLine.resource_name,
+                sa.func.sum(ComputeBillLine.cost_micros),
+            )
+            .where(
+                ComputeBillLine.booked_month == month,
+                ComputeBillLine.cost_class != CostClass.RUN_COMPUTE,
+            )
+            .group_by(
+                ComputeBillLine.service,
+                ComputeBillLine.sku,
+                ComputeBillLine.resource_name,
+            )
+        )
+    ).tuples()
+    micros = sum(
+        (
+            int(cost or 0)
+            for service, sku, resource_name, cost in rows
+            if is_transfer_bill_line(service, sku, resource_name)
+        ),
+        0,
+    )
+    return transfer_charge_cents(Decimal(micros))
+
+
+def summarize_transfer_month(
+    events: Sequence[TransferEventFacts], *, billed_cents: int = 0
+) -> TransferMonthSummary:
+    """Aggregate transfer events into owner-only estimated cost, charged and billed."""
+    total_cost = Decimal(0)
+    total_charge = Decimal(0)
+    unpriced = 0
+    cat_cost: dict[str, Decimal] = {}
+    cat_charge: dict[str, Decimal] = {}
+    cat_events: dict[str, int] = {}
+    cat_bytes: dict[str, int] = {}
+    cat_unpriced: dict[str, int] = {}
+    for event in events:
+        try:
+            category = TRANSFER_SKU[TransferKind(event.transfer_kind)].category
+        except ValueError:
+            category = event.transfer_kind
+        cat_events[category] = cat_events.get(category, 0) + 1
+        cat_bytes[category] = cat_bytes.get(category, 0) + event.bytes
+        if event.cost_micros is not None:
+            total_cost += event.cost_micros
+            cat_cost[category] = cat_cost.get(category, Decimal(0)) + event.cost_micros
+        elif event.direction != "ingress":
+            unpriced += 1
+            cat_unpriced[category] = cat_unpriced.get(category, 0) + 1
+        if event.payer is Payer.USER and event.charge_micros is not None:
+            total_charge += event.charge_micros
+            cat_charge[category] = (
+                cat_charge.get(category, Decimal(0)) + event.charge_micros
+            )
+    by_category = {
+        category: TransferCategorySummary(
+            events=cat_events[category],
+            bytes=cat_bytes[category],
+            estimated_cost_cents=transfer_charge_cents(
+                cat_cost.get(category, Decimal(0))
+            ),
+            charged_cents=transfer_charge_cents(cat_charge.get(category, Decimal(0))),
+            unpriced_events=cat_unpriced.get(category, 0),
+        )
+        for category in sorted(cat_events)
+    }
+    return TransferMonthSummary(
+        estimated_cost_cents=transfer_charge_cents(total_cost),
+        charged_cents=transfer_charge_cents(total_charge),
+        billed_cents=billed_cents,
+        unpriced_events=unpriced,
+        by_category=by_category,
+    )
+
+
 async def organization_facts(
-    session: AsyncSession, views: Iterable[AttemptView]
+    session: AsyncSession,
+    views: Iterable[AttemptView],
+    *,
+    extra_organization_ids: Iterable[str] = (),
 ) -> dict[str, OrganizationFacts]:
-    """The organizations *views* belong to, by id."""
+    """The organizations *views* and any transfer events belong to, by id."""
     ids = {
         view.attempt.organization_id for view in views if view.attempt.organization_id
     }
+    ids.update(org_id for org_id in extra_organization_ids if org_id)
     if not ids:
         return {}
     # An attempt keeps its organization's id as text.
@@ -986,6 +1158,16 @@ async def months(session: AsyncSession) -> list[tuple[str, bool, date | None]]:
         ).distinct()
     )
     for month in started:
+        found.setdefault(month, None)
+    transferred = await session.scalars(
+        sa.select(
+            sa.func.to_char(
+                sa.func.timezone(BILL_DAY.key, TransferUsageEvent.occurred_at),
+                "YYYY-MM",
+            )
+        ).distinct()
+    )
+    for month in transferred:
         found.setdefault(month, None)
     closed = set(await session.scalars(sa.select(ComputeMonthClose.invoice_month)))
     return [
