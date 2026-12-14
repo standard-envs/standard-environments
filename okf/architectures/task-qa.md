@@ -1626,3 +1626,11 @@ returns to task-only context; the picker height is capped to leave the transcrip
 ## Compute usage metering (2026-10-18)
 
 Each conversation generation is one compute usage attempt (`task_qa:<session>:<generation>`) under its plugin's feature (`task_qa` for Task QA, `conversation_feature` for the rest), recorded with the plugin job's template shape before `:run` and closed from the execution's own times; Settings gains the owner-only Compute usage section beside People (`compute-usage-metering.md`).
+
+Since STA-950 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)) a conversation reads the
+prepaid launch gate whenever it would start a runtime: creating a session, opening an idle or
+failed one, and a message to an idle or failed one. A message to a queued, starting or running
+session is not gated, since its runtime was admitted. An enrolled prepaid organization with no
+credit left gets 402 and the session stays as it was. Otherwise the session stores the owner's
+organization the gate read (`task_qa_sessions.organization_id`), and the worker files the
+generation's attempt there ([organizations](organizations.md#prepaid-launch-gate-sta-950)).

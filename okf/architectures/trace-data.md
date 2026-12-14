@@ -124,6 +124,15 @@ notifies the job dispatcher in the same commit, so the conversion worker
 through an `UploadSessionKind` `TypeDecorator` over the text column. Repeat
 finalize returns HTTP 200 with the same `TraceGroupRead`.
 
+Since STA-950 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)), once the folder is
+found to be the caller's and before any staged file is read, a new group's finalize reads the
+prepaid launch gate for the caller, who owns the folder and pays for the conversion. An
+enrolled prepaid organization with no credit left gets 402, and the upload stays open. The
+inserted group stores the organization the gate read (`trace_groups.organization_id`), and
+the conversion's compute attempt is filed there
+([organizations](organizations.md#prepaid-launch-gate-sta-950)). A repeat finalize and the
+conversion of a group already finalized are not gated.
+
 Shared upload-session lifecycle unit tests in `test_upload_session_decisions.py` check
 the selected row identities, staging cleanup and activity refresh using mocked sessions
 and keyed in-memory storage. They do not exercise real storage or database locking.

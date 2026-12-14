@@ -388,8 +388,10 @@ async def in_flight_charges(
     organization_id: UUID | None = None,
     month: str | None = None,
     now: datetime | None = None,
+    launched_from: datetime | None = None,
 ) -> InFlightSummary:
-    """Read open attempts from `compute_usage_active` and return live integer cents."""
+    """Read open attempts from `compute_usage_active`, those launched at or after
+    *launched_from* when given, and return live integer cents."""
     table = ComputeUsageActive
     if organization_id is not None:
         wanted = [
@@ -398,6 +400,8 @@ async def in_flight_charges(
         ]
     else:
         wanted = [table.user_id == user_id]
+    if launched_from is not None:
+        wanted.append(table.started_at >= launched_from)
     rows = list(await session.scalars(sa.select(table).where(*wanted)))
     return compute_in_flight(
         rows,

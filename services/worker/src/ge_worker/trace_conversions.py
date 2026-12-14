@@ -234,7 +234,7 @@ class TraceConversionActivities:
                 if old_manifest:
                     await remember_deleted_cas_roots(db, {old_manifest})
                 return ""
-            owner_id = folder.owner_id
+            owner_id, organization = folder.owner_id, row.organization_id
             order = TraceConvertOrder(
                 group_id=gid,
                 source=row.source,
@@ -252,6 +252,7 @@ class TraceConversionActivities:
                 deps.sessions,
                 attempt_key=trace_conversion_attempt_key(group_id),
                 user_id=owner_id,
+                organization_id=str(organization) if organization else None,
                 feature="trace_conversion",
                 subject_kind="trace_group",
                 subject_id=group_id,

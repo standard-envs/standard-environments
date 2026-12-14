@@ -120,6 +120,7 @@ from ge_api.services.evaluation_config import (
 )
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_api.services.launch_gate import require_prepaid_launch_balance
 from ge_api.services.launch_organization import OrganizationCache, retry_organization
 from ge_api.services.model_catalogs import (
     ListingVersionRefused,
@@ -263,7 +264,7 @@ from ge_core.ports.gateway_route import (
     GatewayRoutePlan,
 )
 from ge_core.ports.identity import Principal
-from ge_core.ports.meter import CostMeter, enforce_ceiling
+from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -2304,6 +2305,10 @@ async def retry_agent_job(
                 revision_id=draft_run.revision_id,
                 submitted_by=submitted_by,
             )
+        organization_id = await retry_organization(session, source, submitted_by)
+        organization_id = await require_prepaid_launch_balance(
+            session, user_id=submitted_by, organization_id=organization_id
+        )
     except BaseException:
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise
@@ -2330,7 +2335,7 @@ async def retry_agent_job(
         gateway_route=gateway_route,
         kind=source.kind,
         submitted_by=source.submitted_by,
-        organization_id=await retry_organization(session, source, source.submitted_by),
+        organization_id=organization_id,
         task_id=source.task_id,
         deployment=source.deployment,
         retry_of_job_id=source.job_id,
@@ -2452,6 +2457,10 @@ async def retry_grading_job(
     purpose: str = REPLACE_GRADING,
     walked_root: Trial | None = None,
     organization_cache: OrganizationCache | None = None,
+    # True when a fan-out already ran the prepaid gate once for every grading.
+    balance_checked: bool = False,
+    # From a fan-out that gated first: the organization read for each one it named.
+    checked_organizations: Mapping[UUID | None, UUID | None] | None = None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
     pick another reviewed judge, *task_id* pin a version, *environment* pick a lane;
@@ -2787,6 +2796,15 @@ async def retry_grading_job(
         inherits=inherits,
     )
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
+    organization_id = await retry_organization(
+        session, grading, submitted_by, cache=organization_cache
+    )
+    if checked_organizations is not None:
+        organization_id = checked_organizations[organization_id]
+    elif not balance_checked:
+        organization_id = await require_prepaid_launch_balance(
+            session, user_id=submitted_by, organization_id=organization_id
+        )
     # Another version's or lane's images were admitted and probed just above.
     if task.task_id == trial.task_id and not switched:
         hold = replacement_hold(sandbox_images, hold)
@@ -2817,9 +2835,7 @@ async def retry_grading_job(
         gateway_route=gateway_route,
         kind=grading.kind,
         submitted_by=submitted_by,
-        organization_id=await retry_organization(
-            session, grading, submitted_by, cache=organization_cache
-        ),
+        organization_id=organization_id,
         task_id=task.task_id,
         deployment=grading.deployment,
         retry_of_trial_id=trial.trial_id,
@@ -4748,6 +4764,8 @@ async def submit_task_job(
     skill_overlay: Mapping[str, Any] | None = None,
     team: TeamLaunchConfig | None = None,
     flush: bool = True,
+    # True when its group already ran the prepaid gate once for every child.
+    balance_checked: bool = False,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -5480,6 +5498,17 @@ async def submit_task_job(
         raise JobSubmissionRefused("estimated spend must be finite")
     if prepared_route is None:
         await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+    if not balance_checked:
+        try:
+            organization_id = await require_prepaid_launch_balance(
+                session, user_id=submitted_by, organization_id=organization_id
+            )
+        except SpendRefused:
+            if prepared_route is not None:
+                # As a failed insert below: roll back before the gateway cleanup.
+                await session.rollback()
+                await _abandon_prepared_route(model_gateway, prepared_route)
+            raise
 
     route_row = _model_route_row(prepared_route) if prepared_route is not None else None
 

@@ -96,6 +96,7 @@ def _session(mapping: dict[tuple[type, object], object] | None = None) -> AsyncM
     session = AsyncMock()
     rows = mapping or {}
     session.get.side_effect = lambda model, key: rows.get((model, key))
+    session.get_one.side_effect = lambda model, key: rows[(model, key)]
     added: list[object] = []
 
     def _add(obj: object) -> None:
@@ -977,6 +978,79 @@ async def test_enqueue_gate_run_idempotent_enforces_ceiling_and_creates_job(
     ]
 
 
+async def test_only_a_first_rung_reads_the_prepaid_balance(monkeypatch) -> None:
+    """A spent organization refuses a new gate run, not the oracle chained behind it."""
+    refused = SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+    gate = AsyncMock(side_effect=refused)
+    monkeypatch.setattr(gate_svc, "require_prepaid_launch_balance", gate)
+    task_id = uuid4()
+    first = _session()
+    first.execute.return_value = _ExecuteResult(rows=[])
+    with pytest.raises(SpendRefused):
+        await gate_svc.enqueue_gate_run_idempotent(
+            first, _subject(task_id=task_id), meter=_meter(), submitted_by="user-1"
+        )
+    gate.assert_awaited_once_with(first, user_id="user-1")
+    assert first.added == []
+
+    pred_id = uuid4()
+    nop = _gate_run(job_id=pred_id, task_id=task_id, rung=GateRung.NOP)
+    nop_job = SimpleNamespace(job_id=pred_id, organization_id=None)
+    chained = _session(
+        {(ValidityGateRun, pred_id): nop, (JobSubmission, pred_id): nop_job}
+    )
+    chained.execute.side_effect = [_ExecuteResult(), _ExecuteResult(rows=[])]
+    result = await gate_svc.enqueue_gate_run_idempotent(
+        chained,
+        _subject(task_id=task_id),
+        meter=_meter(),
+        submitted_by="user-1",
+        rung=GateRung.ORACLE,
+        predecessor_job_id=pred_id,
+    )
+    assert result.created is True
+    gate.assert_awaited_once()
+
+
+async def test_a_first_rung_is_filed_under_the_organization_it_read(
+    monkeypatch,
+) -> None:
+    """A new gate run gets the organization the gate read; its oracle, not gated, gets
+    the nop's, so switching organizations between rungs cannot move the bill."""
+    checked, switched_to = uuid4(), uuid4()
+    monkeypatch.setattr(
+        gate_svc, "require_prepaid_launch_balance", AsyncMock(return_value=checked)
+    )
+    task_id = uuid4()
+    first = _session()
+    first.execute.return_value = _ExecuteResult(rows=[])
+    result = await gate_svc.enqueue_gate_run_idempotent(
+        first, _subject(task_id=task_id), meter=_meter(), submitted_by="user-1"
+    )
+    assert result.job.organization_id == checked
+
+    pred_id = uuid4()
+    nop = _gate_run(job_id=pred_id, task_id=task_id, rung=GateRung.NOP)
+    nop_job = SimpleNamespace(job_id=pred_id, organization_id=checked)
+    chained = _session(
+        {(ValidityGateRun, pred_id): nop, (JobSubmission, pred_id): nop_job}
+    )
+    chained.execute.side_effect = [_ExecuteResult(), _ExecuteResult(rows=[])]
+    # The submitter has switched organizations since the nop was admitted.
+    monkeypatch.setattr(
+        gate_svc, "require_prepaid_launch_balance", AsyncMock(return_value=switched_to)
+    )
+    result = await gate_svc.enqueue_gate_run_idempotent(
+        chained,
+        _subject(task_id=task_id),
+        meter=_meter(),
+        submitted_by="user-1",
+        rung=GateRung.ORACLE,
+        predecessor_job_id=pred_id,
+    )
+    assert result.job.organization_id == checked
+
+
 async def test_enqueue_gate_run_idempotent_replays_active_and_predecessor() -> None:
     """Matching active jobs (or recovering oracle) and predecessor replays reuse job."""
     task_id = uuid4()
@@ -1146,7 +1220,12 @@ async def test_enqueue_oracle_rung_carries_nop_submitter_env_and_judge(
         "assert_usable_for_run",
         AsyncMock(return_value=_credential(credential_id=judge_id)),
     )
-    session = _session({(ValidityGateRun, nop_job.job_id): nop_run})
+    session = _session(
+        {
+            (ValidityGateRun, nop_job.job_id): nop_run,
+            (JobSubmission, nop_job.job_id): nop_job,
+        }
+    )
     session.execute.side_effect = [
         _ExecuteResult(single=None),
         _ExecuteResult(rows=[]),
