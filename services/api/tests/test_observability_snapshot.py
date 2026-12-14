@@ -5,13 +5,15 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services import observability
@@ -253,3 +255,151 @@ async def test_trial_set_refuses_a_member_invisible_after_lineage_check() -> Non
         r"WHERE trials\.trial_id = \1\.trial_id",
         " ".join(remaining.split()),
     )
+
+
+async def test_trial_set_lineage_check_scopes_candidates_with_positive_exists() -> None:
+    """The second trial-set pass anchors shared-job lineage to pending trials' jobs
+    using an aliased subquery and positive EXISTS inside the enclosing EXISTS."""
+    pending_id = uuid4()
+    session = AsyncMock(spec=AsyncSession)
+    session.scalars.return_value = [pending_id]
+    session.scalar.return_value = False
+
+    assert await observability.trial_set_readable(
+        session, OWNER, frozenset({pending_id})
+    )
+
+    stmt = session.scalar.await_args.args[0]
+    compiled = stmt.compile(dialect=postgresql.dialect())
+    flat = " ".join(str(compiled).split())
+    assert [pending_id] in compiled.params.values()
+    assert re.search(
+        r"FROM trials AS candidate_trial WHERE "
+        r"candidate_trial\.trial_id = ANY \(%\(\w+\)s::UUID\[\]\) "
+        r"AND candidate_trial\.job_id IS NOT NULL",
+        flat,
+    )
+    assert re.search(
+        r"EXISTS \(SELECT 1 FROM (anon_\d+) WHERE \1\.job_id = trials\.job_id\)",
+        flat,
+    )
+
+
+def test_shared_job_exists_uses_exists_and_keeps_parents_unconstrained() -> None:
+    """Positive-membership helper compiles to EXISTS while keeping shared_job IN and
+    leaving recursive parents and shared_all unconstrained by candidates."""
+    from ge_api.services.benchmark_access import (
+        _shared_job_ids,
+        shared_job,
+        shared_job_exists,
+    )
+
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    cand_trial = aliased(Trial, name="cand_trial")
+    trial_id = uuid4()
+    candidates = (
+        sa.select(cand_trial.job_id)
+        .where(cand_trial.trial_id == trial_id, cand_trial.job_id.is_not(None))
+        .distinct()
+    )
+
+    exists_clause = shared_job_exists(viewer, Trial.job_id, candidates)
+    in_clause = shared_job(viewer, Trial.job_id, candidate_job_ids=candidates)
+
+    assert isinstance(exists_clause, sa.Exists)
+    assert isinstance(in_clause, sa.sql.elements.BinaryExpression)
+    assert in_clause.operator is sa.sql.operators.in_op
+
+    compiled_exists = (
+        sa.select(Trial.trial_id)
+        .where(exists_clause)
+        .compile(dialect=postgresql.dialect())
+    )
+    sql_exists = " ".join(str(compiled_exists).split())
+    assert "EXISTS (SELECT 1 FROM " in sql_exists
+    assert "AS cand_trial WHERE cand_trial.trial_id =" in sql_exists
+    assert trial_id in compiled_exists.params.values()
+
+    # Recursive term, direct_jobs, and shared_all must stay unconstrained.
+    ids = _shared_job_ids(viewer, candidate_job_ids=candidates)
+    direct_jobs, _ = ids.selects
+    assert "cand_trial" not in str(direct_jobs.compile(dialect=postgresql.dialect()))
+    sql_ids = " ".join(str(ids.compile(dialect=postgresql.dialect())).split())
+    assert sql_ids.count("AS cand_trial") == 1
+    before_step, after_step = sql_ids.split("shared_source_trial", 1)
+    assert before_step.count("AS cand_trial") == 1
+    assert "cand_trial" not in after_step
+    assert "cand_trial" in str(
+        sa.select(Trial.trial_id).where(in_clause).compile(dialect=postgresql.dialect())
+    )
+
+
+def test_trial_readable_builds_evidence_clause_once_per_call() -> None:
+    """trial_readable_to and trial_visible_to_candidates build trial_evidence_allowed
+    once per call while preserving purge, admin, and shared-grant SQL shapes."""
+    from ge_api.services import visibility
+
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    admin = Principal(user_id="admin", role=Role.ADMIN)
+    cands = (uuid4(),)
+
+    cases: list[tuple[Any, list[str], list[str]]] = [
+        (
+            lambda: visibility.trial_readable_to(viewer),
+            ["trials.job_id IN (SELECT", "organization_members"],
+            ["purged_at IS NOT NULL"],
+        ),
+        (
+            lambda: visibility.trial_readable_to(viewer, candidate_job_ids=cands),
+            ["trials.job_id IN (SELECT", "organization_members"],
+            ["purged_at IS NOT NULL"],
+        ),
+        (
+            lambda: visibility.trial_readable_to(admin),
+            [],
+            ["run_groups", "purged_at IS NOT NULL"],
+        ),
+        (
+            lambda: visibility.trial_readable_to(None),
+            ["tasks.visibility"],
+            ["run_groups"],
+        ),
+        (
+            lambda: visibility.trial_readable_to(None, benchmark_id=uuid4()),
+            ["trials.job_id IN (SELECT", "custom_benchmarks"],
+            ["organization_members"],
+        ),
+        (
+            lambda: visibility.trial_visible_to_candidates(viewer, cands),
+            [
+                "purged_at IS NOT NULL",
+                "EXISTS (SELECT 1 FROM",
+                "organization_members",
+            ],
+            [],
+        ),
+        (
+            lambda: visibility.trial_visible_to_candidates(admin, cands),
+            [],
+            ["run_groups", "purged_at IS NOT NULL"],
+        ),
+    ]
+    for call, must_have, must_not_have in cases:
+        with patch.object(
+            visibility,
+            "trial_evidence_allowed",
+            wraps=visibility.trial_evidence_allowed,
+        ) as spy:
+            clause = call()
+            assert spy.call_count == 1
+        sql = " ".join(
+            str(
+                sa.select(Trial.trial_id)
+                .where(clause)
+                .compile(dialect=postgresql.dialect())
+            ).split()
+        )
+        for needle in must_have:
+            assert needle in sql
+        for forbidden in must_not_have:
+            assert forbidden not in sql
