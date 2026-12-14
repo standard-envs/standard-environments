@@ -102,7 +102,7 @@
   method: "Read the revised refund/dispute rules against the subscribed event kinds, failed-refund ledger mirror and key, and the split database transactions. Verified the new event behavior with scratch PG18 and a mock Stripe HTTP server. Live Stripe, deployment and the other passages were not verified."
 - note: "okf/runbooks/main-vm.md"
   by: "codex/sta-937-stripe-checkout"
-  at: "2026-12-13T23:48:43.979147Z"
+  at: "2026-12-14T00:30:38.000317Z"
   kind: reread
   status: pass
-  method: "Read the revised refund/dispute rules against the subscribed event kinds, failed-refund ledger mirror and key, and the split database transactions. Verified the new event behavior with scratch PG18 and a mock Stripe HTTP server. Live Stripe, deployment and the other passages were not verified."
+  method: "Read the Stripe setup against its API subscription and Stripe REST client, the main VM Compose env-file precedence, and Stripe restricted-key guidance. Other runbook passages and live Stripe access were not reverified."

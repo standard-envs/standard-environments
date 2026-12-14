@@ -273,8 +273,11 @@ re-mints every client.
   `management_invoker_members`, but on 2026-09-29 that stack's live invokers lacked it, so apply
   that stack before turning `legacy_public_management_enabled` off.
   Stripe Checkout reads `GE_API_STRIPE_SECRET_KEY`, `GE_API_STRIPE_WEBHOOK_SECRET`
-  and `GE_API_WEB_ORIGIN` from the control-plane env file. Register the public
-  `/api/stripe/webhook` endpoint for `checkout.session.completed`,
+  and `GE_API_WEB_ORIGIN` from the control-plane env file. Compose overrides both
+  Stripe secrets with empty values in the workers. Use a restricted Stripe key
+  with Customers and Checkout Sessions write access (including Session reads)
+  and read access to list Refunds. Verify those permissions in Stripe test mode.
+  Register the public `/api/stripe/webhook` endpoint for `checkout.session.completed`,
   `checkout.session.async_payment_succeeded`, `checkout.session.expired`,
   `charge.refunded`, `refund.updated`, `refund.failed` and
   `charge.dispute.funds_withdrawn`. Checkout answers
