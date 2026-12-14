@@ -6,14 +6,14 @@ Your workflows get better on their own, and every change is proven on evaluation
 built from your own work before it ships.
 
 Standard Environments closes the loop between running agents and improving them.
-When a run of your workflow ends, its traces come in, an agent reads what actually
+When a run of your workflow ends, its traces come in, an agent reads what
 happened and plans changes to the workflow's skills, plugins and code, each change
 tied to the evidence behind it. The loop stops at the plan for you to review or
 opens a pull request. Then it turns the refined skills into Harbor evaluations, so
 you can test the change across models, harnesses and reasoning levels, on cost and
 reliability as well as score, before you ship it.
 
-Around that loop sits a benchmark platform: a forkable catalog of open-source
+Standard Environments is also a benchmark platform: a forkable catalog of open-source
 benchmarks, evaluations built from your own apps and data, runs on your own keys
 and subscriptions, and analysis that puts the cost next to the score and keeps
 every transcript. Anyone can read the public results at
@@ -51,6 +51,28 @@ moving into the app.
    evaluations are ordinary Harbor tasks you own, so they change as the business
    does: new data, harder cases, different judges.
 
+## Choosing an agent for an outcome
+
+Choosing an agent for an outcome means finding the setup that meets your bar on
+your own work, at a cost and speed you will accept. Analyze compares run
+groups on the tasks they share, so each choice rests on the same cases:
+
+- **Cost and tokens**, with reward-versus-cost frontiers that show which setup buys
+  the most score per dollar. Runs on a subscription show their API-equivalent cost.
+- **Time**: how long each trial takes, and time to first token at p50 and p90.
+- **Quality**: reward, the agent's precision, recall and F1, and a model-judged
+  rate of invented claims.
+- **Reliability**: pass@k and pass^k across reruns, and paired significance tests
+  that say whether a gap between two setups is real.
+- **Tool use, grader agreement** (ROC-AUC, precision and recall against a reference
+  judge), and results per task and per sector.
+
+In our own [code-review case study](https://standardenvs.com/blog/evaluation-refinement-loops/),
+one round of ten review tasks cost $18.92 on Claude Haiku at high effort and $414.24
+on Grok 4.7 Build Fast at extra-high effort, and the cheaper setup scored higher
+(0.45 against 0.37 mean score). Price did not predict quality; only running both
+on the same cases showed it.
+
 ## The platform
 
 - **Fork open benchmarks.** Read how each task and grader is built, fork the tasks
@@ -69,7 +91,7 @@ moving into the app.
   contributors, each running their share on their own keys.
 
 A headline score rarely says which task was run, with which harness and tools, what
-the agent did, or whether it holds on a second run, and two runs of one setup often
+the agent did, or whether it holds on a second run. Two runs of one setup often
 differ by more than two setups do. So every result here keeps its configuration
 and trajectory, runs are repeated, and a task is checked before its results count.
 

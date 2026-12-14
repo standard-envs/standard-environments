@@ -444,7 +444,7 @@ committed here. `okf/coverage-policy.json` maps source files to the notes that
 cover them, and a change that touches covered code updates those notes in the same
 PR, which `make contracts` checks with `ge-okf impact` and `ge-okf freshness`. The
 graph exports (`okf/graph.json`, `graph.jsonl`, `graph.graphml`, `GRAPH_REPORT.md`)
-are git-ignored; the shared git hooks rebuild them after every pull, merge,
+are git-ignored. The shared git hooks rebuild them after every pull, merge,
 checkout, commit and rebase, and `uv run ge-okf graph okf/ -o okf/ --format all`
 rebuilds them by hand. The committed copy at `okf/diagrams/graph.html` is
 refreshed with `uv run ge-okf graph okf/ -o okf/diagrams --format html`.
