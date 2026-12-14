@@ -199,7 +199,7 @@ def pick_judge_env(
         env = {JUDGE_SELECTOR: f"{prefix}/{model}"}
     else:
         cli = _cli_judge(agent)
-        if cli is None or CredentialKind(credential_kind) not in cli.credential_kinds:
+        if cli is None or CredentialKind(credential_kind) not in cli.cli_kinds:
             return None
         env = {JUDGE_SELECTOR: cli.id, "REWARDKIT_MODEL": model}
     # The pick's own level when the judge takes it, else the judge's default.

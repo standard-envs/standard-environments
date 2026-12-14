@@ -28,7 +28,7 @@ from ge_api.services.plugin_runs import (
     refuse_keyless_own_picks,
     switch_refusal,
 )
-from ge_core.models.credential import CredentialKind
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
 
 MEMBER = Principal(user_id="member", role=Role.CONTRIBUTOR)
@@ -767,14 +767,58 @@ async def test_every_role_gets_an_own_pick_row_even_when_unset() -> None:
     ]
 
 
-async def test_external_pick_refuses_a_proxy_before_saving(monkeypatch) -> None:
-    """An external runner has no scoped gateway key for a proxy."""
-    credential = SimpleNamespace(kind=CredentialKind.API_PROXY, provider="anthropic")
+@pytest.mark.parametrize("name", ["code-review", "open-code-review"])
+async def test_external_proxy_pick_and_order(monkeypatch, name) -> None:
+    """Both review cards keep the effort and give the runner its direct CLI route."""
+    credential = SimpleNamespace(
+        kind=CredentialKind.API_PROXY,
+        provider=CredentialProvider.OPENAI,
+        user_id=ADMIN.user_id,
+        label="work",
+        proxy_models=["gpt-6-luna"],
+        proxy_url="https://proxy.example",
+        tailnet_id=None,
+        secret_ref="vault/cli",
+    )
+    found = _plugin(
+        external=True,
+        name=name,
+        roles=[SimpleNamespace(name="reviewer", harnesses=("codex",))],
+    )
     monkeypatch.setattr(
         plugin_runs, "read_credential", AsyncMock(return_value=credential)
     )
     monkeypatch.setattr(plugin_runs, "published_skill_files", lambda found: ())
-    with pytest.raises(PluginRunRefused, match="run-scoped"):
-        await plugin_runs._checked_picks(
-            AsyncMock(), ADMIN, _plugin(external=True), _pick(agent="claude-code"), None
-        )
+    pick = PluginPick(
+        "codex", "openai/gpt-6-luna", "credential", {"reasoning_effort": "xhigh"}
+    )
+    session = AsyncMock()
+    given = await plugin_runs._checked_picks(
+        session, ADMIN, found, PluginPick(None, None, None), {"reviewer": pick}
+    )
+    assert given["reviewer"].credential_id == "credential"
+    monkeypatch.setattr(plugin_runs, "load", lambda name: found)
+    monkeypatch.setattr(plugin_runs, "saved_picks", AsyncMock(return_value=given))
+    monkeypatch.setattr(
+        plugin_runs,
+        "credential_health",
+        lambda row: next(iter(plugin_runs.RUNNABLE_HEALTH)),
+    )
+    session.get.side_effect = [SimpleNamespace(launch=PluginLaunch.ADMINS), credential]
+    store = AsyncMock()
+    monkeypatch.setattr(
+        plugin_runs,
+        "read_current_secret",
+        AsyncMock(return_value=("vault/cli", "client-secret")),
+    )
+    order = await plugin_runs.external_order(
+        session, store, ADMIN, name, gateway_base_url=None
+    )
+    assert (order.model, order.effort, order.key_env) == (
+        "gpt-6-luna",
+        "xhigh",
+        None,
+    )
+    assert order.env["OPENAI_API_KEY"] == "client-secret"
+    assert "https://proxy.example/v1" in order.files[".codex/config.toml"]
+    store.get.assert_not_awaited()

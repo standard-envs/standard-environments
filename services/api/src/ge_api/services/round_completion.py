@@ -1892,13 +1892,8 @@ def _usable(
     *,
     harness: str | sa.ColumnElement[str] | None = None,
 ) -> tuple[sa.ColumnElement[bool], ...]:
-    """Filters for a live credential of the caller's with this provider and kind, or any
-    kind the CLI `harness` (a name or column) takes for its registry row's provider."""
+    """Match the original kind or another native CLI kind in the same round."""
     now = datetime.now(UTC)
-    # Review finding shown invalid (PR 1762): a source's own kind never falls outside
-    # its CLI row's kinds; registration refuses a kind its provider does not list,
-    # each CLI row lists every usable kind of its provider, and no production job
-    # ran off-row.
     takes: list[sa.ColumnElement[bool]] = [UserCredential.kind == kind]
     for row in MODEL_PROVIDERS.values():
         if harness is None or row.harness is None or row.credential_provider is None:
@@ -1910,6 +1905,7 @@ def _usable(
             sa.and_(
                 *cli,
                 UserCredential.provider == row.credential_provider,
+                kind != CredentialKind.API_PROXY,
                 UserCredential.kind.in_(row.credential_kinds),
             )
         )
@@ -1936,7 +1932,11 @@ def _agent_kinds(
     """The kinds the round's CLI takes from the source's provider; a provider its row
     does not own, or no CLI (a gateway route's key), keeps the source's kind."""
     row = provider_row_for_harness(harness) if harness is not None else None
-    if row is not None and row.credential_provider is source.provider:
+    if (
+        row is not None
+        and row.credential_provider is source.provider
+        and source.kind in row.credential_kinds
+    ):
         return row.credential_kinds
     return (source.kind,)
 
@@ -1966,9 +1966,8 @@ async def _agent_credential(
     source = await session.get(UserCredential, source_id)
     if source is None:
         raise RoundCompletionRefused("the round's agent credential route is unknown")
-    # Review finding shown invalid: a kind is not round identity (ROUND_EXCLUDED_PATHS);
-    # 22 production digests mixed sign-in and API-key trials in 30 days to 2026-11-11.
-    # A gateway route's key replays on the gateway, which takes only its own kind.
+    # Native keys and logins share round identity. Proxy results have their own
+    # provider in evaluate_configuration, and gateway routes keep their original kind.
     cli = harness if job.gateway_route is None else None
     kinds = _agent_kinds(cli, source)
     # Review finding shown invalid (PR 1762): no `unsupported` health reaches here.

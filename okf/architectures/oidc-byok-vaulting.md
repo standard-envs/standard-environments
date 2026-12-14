@@ -10,7 +10,7 @@ tags:
   - byok
   - credentials
   - token-isolation
-timestamp: "2026-12-12T16:44:03Z"
+timestamp: "2026-12-14T02:19:48Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/_vault_auth.py"
@@ -129,7 +129,9 @@ The `api_proxy` kind pairs a provider with an HTTPS base and a vault key.
 Save validates the destination and lists its models with the submitted key.
 Changing the URL or network requires entering the client key again. A manual refresh reads
 the stored secret and discards its result if a replacement or revoke wins.
-The credential row holds the URL, model IDs, listing time and optional tailnet ID.
+The credential row holds the URL, model IDs, listing time, capabilities and optional tailnet ID.
+Proxy discovery sends the pinned Codex version and saves only public model fields.
+Refresh models updates the listing. Check usage cannot read proxy quotas.
 Only the URL and tailnet ID join the owner's Zero metadata. A composite foreign key
 binds the link to an owner. Settings lists the owner's active network names and IDs.
 Both create and replace check the submitted network name (120 characters)
@@ -137,9 +139,14 @@ and auth key (4,096 characters) before whitespace cleanup, locking or vault
 writes. These limits apply only to the Tailscale form.
 Replacing an auth key preserves the link. Removal requires unlinking or revoking
 the live proxies first. The secret registry protects active network key references.
-A proxy listing retains the first 512 distinct matching IDs whose upstream name
-fits the gateway's 500 characters. The key has no native `env_for` path.
-A [gateway route](platform-gateway.md) delivers a scoped key to each run or role.
+A listing retains the first 512 matching IDs within 500 characters including
+the protocol prefix. The CLI reads its role's address and client key through
+`proxy_material`. Private addresses use the [Tailscale path](platform-gateway.md).
+The provider's OAuth tokens stay with the proxy. The private role payload
+carries the endpoint in `CredentialMaterial.proxy_url` so the runner can
+assign network access to the agent and verifier separately. In a mixed job,
+`proxy_key_env` identifies the key already in that private payload. The
+supervisor receives each CLI's own variables through its private role file.
 
 ## Selection and delivery
 

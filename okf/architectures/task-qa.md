@@ -192,7 +192,9 @@ Changing the harness or credential applies to new conversations; existing sessio
 keep their frozen credential while it remains healthy and its owner active.
 Off, clearing the configured credential, and credential revocation still stop them.
 On Everyone a session runs on its starter's own pick, so clearing the card's credential stops no session.
-A session on an API key or CLI API proxy always goes through the platform gateway like a plugin run
+A session on a CLI API proxy receives the selected endpoint and client key
+for each generation. It uses no platform gateway route.
+A session on an ordinary API key goes through the platform gateway like a plugin run
 (2026-11-07), the key being any provider's the gateway can call: where the deployment has no
 gateway or user-funded routing is off, `create_session` refuses it (409), and a generation whose
 session has no route (created before the rule) fails with "start it again". `create_session` freezes a `plugin_run_gateway_routes` row keyed on the

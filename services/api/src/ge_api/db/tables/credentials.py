@@ -140,6 +140,9 @@ class UserCredential(Base):
     tailnet_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     proxy_url: Mapped[str | None] = mapped_column(sa.Text)
     proxy_models: Mapped[list[str] | None] = mapped_column(JSONB)
+    proxy_capabilities: Mapped[dict[str, dict[str, object]] | None] = mapped_column(
+        JSONB
+    )
     proxy_listed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     #: **A reference, not a secret.** Resolved through `SecretStore`; the local
     #: adapter's form is `file:<32 hex>` and the cloud adapter's is a Secret

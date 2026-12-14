@@ -24,7 +24,7 @@ from ge_api.deps import (
     ModelCatalogs,
     reprobe_after_response,
 )
-from ge_api.services.api_proxy import gateway_provider, proxy_catalog
+from ge_api.services.api_proxy import proxy_catalog
 from ge_api.services.credentials import credential_health, list_credentials
 from ge_api.services.endpoints import endpoint_catalog
 from ge_api.services.model_catalogs import (
@@ -250,7 +250,8 @@ async def judge_model_catalogs(
             # A platform row with the caller's own key picked lists that key's models.
             if (
                 selected.kind is CredentialKind.API_PROXY
-                and gateway_provider(selected) is provider
+                and selected.provider is provider.credential_provider
+                and selected.kind in provider.cli_kinds
             ):
                 served[provider.id] = proxy_catalog(selected)
                 continue

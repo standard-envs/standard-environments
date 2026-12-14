@@ -2044,7 +2044,8 @@ version. A board of exact versions would never count that run, so it refuses the
 409, whichever lane the run would take (`_row_gap`, 2026-12-08).
 The model, reasoning, harness and options stay locked; the judge may change, and since
 2026-11-11 so may the agent's credential (`agent_credential_id`, on both routes, as on the
-public completion). A round recorded at the CLI's default replays with no level. A replay
+public completion). A saved CLI API proxy for that provider can fill a round
+on its CLI. The judge has its own credential. A round recorded at the CLI's default replays with no level. A replay
 pins the round's stored CLI version when it is a bare version (`_replay_version`); a round
 stored with captured warning text, or with no version, is refused with a reason that quotes
 the stored text's last line and names the repair (since 2026-11-13, issue 1569), on every row

@@ -283,8 +283,8 @@ async def test_a_route_moved_to_a_new_gateway_gives_up_its_old_key(
     assert given_up == (["file:before"] if moved else [])
 
 
-async def test_proxy_gateway_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The gateway registers the vault key. The runtime receives a one-model key."""
+async def test_proxy_cli_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The plugin receives the route and key, even with no gateway."""
     gateway = FakeGateway()
     credential = UserCredential(
         credential_id=uuid4(),
@@ -309,17 +309,251 @@ async def test_proxy_gateway_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: SimpleNamespace(meter=SimpleNamespace(gateway_hook_token="test-token")),
     )
     deps: Any = SimpleNamespace(
-        gateway=gateway, byok_enabled=True, store=store, catalogs=None
+        gateway=gateway,
+        byok_enabled=True,
+        store=store,
+        catalogs=None,
+        sessions=AsyncMock(),
     )
-    runtime = await plugin_runs.activate_gateway(deps, session, route, payer="owner")
-    assert gateway.registered[0].api_key.get_secret_value() == "vault-key"
-    assert gateway.registered[0].api_base.startswith("http://127.0.0.1:4000/ge-cli/")
-    assert gateway.registered[0].api_base.endswith("/v1")
-    assert gateway.prepared[0].model == "gpt-6-luna"
-    assert gateway.prepared[0].deployment_alias == route.deployment_alias
-    assert runtime.key == "sk-run-key"
-    assert runtime.base_url == "https://gateway.example"
+    session.get.side_effect = [None]
+    checked = plugin_runs._CheckedRole(
+        "reviewer",
+        SimpleNamespace(model="gpt-6-luna", picked_model=None),
+        plugin_runs.pinned_cli("codex").run,
+        credential,
+    )
+    role = await plugin_runs._activate_role(
+        deps, session, SimpleNamespace(analysis_id=uuid4()), checked
+    )
+    _, key = await plugin_runs._role_secret(deps, role, str(uuid4()))
+    assert role.base_url == "https://proxy.example/cli"
+    assert key == "vault-key"
+    assert not gateway.prepared and not gateway.registered
     session.get.side_effect = [credential]
     with pytest.raises(CredentialForbidden):
         await plugin_runs.activate_gateway(deps, session, route, payer="different-user")
     store.get.assert_awaited_once_with("file:proxy")
+
+
+@pytest.mark.parametrize(
+    ("kind", "checks", "token"),
+    [
+        (CredentialKind.API_PROXY, False, None),
+        (CredentialKind.API_PROXY, True, None),
+        (CredentialKind.API_PROXY, False, "issued"),
+        (CredentialKind.API_KEY, False, None),
+    ],
+)
+async def test_queued_proxy_launch_restores_the_original_model(
+    kind: CredentialKind, checks: bool, token: str | None
+) -> None:
+    """Release old proxy keys before converting a queued launch to a CLI binding."""
+    from ge_api.db.tables import JobGatewayRoute, JobSubmission
+    from ge_core.models.credential import CredentialRole
+
+    credential = UserCredential(
+        credential_id=uuid4(), user_id="owner", kind=kind, secret_ref="vault/ref"
+    )
+    route = JobGatewayRoute(
+        credential_id=credential.credential_id,
+        credential_secret_ref="vault/ref",
+        model="openai/gpt-6-luna",
+        deployment_alias="own-key-alias",
+        job_id=uuid4(),
+        key_alias="legacy-agent",
+        token_id=token,
+        secret_ref="file:legacy-key",
+        gateway_id="original",
+        judge_secret_ref="file:legacy-judge",
+        release_attempts=0,
+    )
+    job = JobSubmission(
+        job_id=route.job_id,
+        submitted_by="owner",
+        gateway_route=route,
+        harbor_job_config={
+            "agents": [
+                {
+                    "name": "codex",
+                    "model_name": "openai/own-key-alias",
+                    "kwargs": {"reasoning_effort": "high"},
+                }
+            ],
+            "gateway_channel": {"protocol": "openai_compatible"},
+        },
+    )
+    session = AsyncMock(spec=AsyncSession)
+    if checks:
+        job.harbor_job_config.update(agents=[{"name": "nop"}, {"name": "oracle"}])
+        job.harbor_job_config[worker_service.CHECKS_CONFIG_KEY] = {
+            "agent": "codex",
+            "model": "openai/openai/gpt-6-luna",
+            "kwargs": {},
+        }
+    session.get.return_value = credential
+    service: Any = object.__new__(JobService)
+    gateway = AsyncMock()
+    service._services = SimpleNamespace(gateway_route_lifecycle=gateway)
+    service._settings = SimpleNamespace(gateway_release_escalation_attempts=3)
+    if kind is CredentialKind.API_PROXY:
+        gateway.release.side_effect = OSError("offline")
+        assert not await worker_service._bind_queued_proxy(
+            session, job, service._release_queued_proxy
+        )
+        session.delete.assert_not_awaited()
+        assert job.gateway_route is route
+        assert not job.credentials
+        assert "gateway_channel" in job.harbor_job_config
+        gateway.release.reset_mock(side_effect=True)
+    assert await worker_service._bind_queued_proxy(
+        session, job, service._release_queued_proxy
+    )
+    if kind is CredentialKind.API_KEY:
+        gateway.release.assert_not_awaited()
+        assert job.gateway_route is route
+        session.delete.assert_not_awaited()
+        return
+    assert [call.args[0].key_alias for call in gateway.release.await_args_list] == [
+        "legacy-agent",
+        f"ge-job-{role_route_id(job.job_id, JUDGE_ROLE)}",
+    ]
+    session.delete.assert_awaited_once_with(route)
+    assert job.gateway_route is None
+    assert [(row.role, row.credential_id) for row in job.credentials] == [
+        (CredentialRole.AGENT, credential.credential_id)
+    ]
+    if checks:
+        assert (
+            job.harbor_job_config[worker_service.CHECKS_CONFIG_KEY]["model"]
+            == "openai/gpt-6-luna"
+        )
+        assert job.harbor_job_config["agents"] == [{"name": "nop"}, {"name": "oracle"}]
+        return
+    assert job.harbor_job_config == {
+        "agents": [
+            {
+                "name": "codex",
+                "model_name": "openai/gpt-6-luna",
+                "kwargs": {"reasoning_effort": "high"},
+            }
+        ]
+    }
+
+
+@pytest.mark.parametrize("model", [None, "openai/gpt-6-luna"])
+async def test_private_proxy_judge_uses_only_the_rubric_model(monkeypatch, model):
+    """A task without a named judge receives no key. A rubric selects the native CLI."""
+    from ge_api.services.api_proxy import ProxyUse
+    from ge_core.models.credential import CredentialRole
+    from ge_worker import judge_inspection
+
+    service = SimpleNamespace(_services=SimpleNamespace(storage=object()))
+    row = UserCredential(
+        kind=CredentialKind.API_PROXY,
+        provider=CredentialProvider.OPENAI,
+        proxy_models=["gpt-6-luna", "gpt-5"],
+        credential_id=uuid4(),
+    )
+    db = AsyncMock()
+    db.get.return_value = row
+    bindings = {CredentialRole.JUDGE: row.credential_id}
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        workflow_run_id="active",
+        env=[],
+        harbor_job_config={"tasks": [{"path": "bundle"}]},
+    )
+    files = (
+        {"tests/rubric.toml": f'[judge]\njudge = "{model}"\n[[criterion]]\n'.encode()}
+        if model
+        else {}
+    )
+    monkeypatch.setattr(judge_inspection, "_read", AsyncMock(return_value=files))
+    env = await JobService._resolve_judge_selectors(service, db, job, bindings)
+    if model is None:
+        assert not bindings
+        assert not env
+    else:
+        assert env["REWARDKIT_JUDGE"] == "codex"
+        assert env["REWARDKIT_MODEL"] == "gpt-6-luna"
+        assert ProxyUse.job(job, CredentialRole.JUDGE, env).models == ("gpt-6-luna",)
+
+
+@pytest.mark.parametrize(
+    ("owner", "ref"), [("other", "original"), ("owner", "rotated")]
+)
+async def test_queued_proxy_keeps_a_mismatched_route(owner: str, ref: str) -> None:
+    """Neither another owner nor a new vault version can replace the queued binding."""
+    from ge_api.db.tables import JobGatewayRoute, JobSubmission
+
+    credential = UserCredential(
+        credential_id=uuid4(),
+        user_id=owner,
+        secret_ref=ref,
+        kind=CredentialKind.API_PROXY,
+    )
+    route = JobGatewayRoute(
+        job_id=uuid4(),
+        credential_id=credential.credential_id,
+        credential_secret_ref="original",
+    )
+    job = JobSubmission(
+        job_id=route.job_id,
+        submitted_by="owner",
+        gateway_route=route,
+        harbor_job_config={"agents": [{"name": "codex"}]},
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = credential
+    release = AsyncMock()
+    await worker_service._bind_queued_proxy(session, job, release)
+    release.assert_not_awaited()
+    session.delete.assert_not_awaited()
+    assert job.gateway_route is route
+    assert not job.credentials
+    assert job.harbor_job_config == {"agents": [{"name": "codex"}]}
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "cli"),
+    [
+        (CredentialProvider.OPENAI, "gpt-5", "codex"),
+        (CredentialProvider.ANTHROPIC, "claude-haiku-5-5", "claude-code"),
+    ],
+)
+@pytest.mark.parametrize("kind", [CredentialKind.API_PROXY, CredentialKind.API_KEY])
+async def test_queued_judge_route_with_a_native_agent(provider, model, cli, kind):
+    """An old judge alone can name an own-key route even without an agent route."""
+    from ge_api.db.tables import JobEnv, JobSubmission
+    from ge_core.models.credential import CredentialRole
+
+    credential = UserCredential(
+        credential_id=uuid4(),
+        user_id="owner",
+        provider=provider,
+        kind=kind,
+        proxy_models=[model],
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = credential
+    selector = f"openai/byok/{provider.value}/{model}"
+    job = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="owner",
+        harbor_job_config={},
+        env=[
+            JobEnv(name="REWARDKIT_JUDGE", value=selector),
+            JobEnv(name="REWARDKIT_JUDGE_EFFORT", value="medium"),
+        ],
+    )
+    bindings = {CredentialRole.JUDGE: credential.credential_id}
+    service = SimpleNamespace(_services=SimpleNamespace(storage=object()))
+    await JobService._resolve_judge_selectors(service, session, job, bindings)
+    assert bindings == {CredentialRole.JUDGE: credential.credential_id}
+    env = {row.name: row.value for row in job.env}
+    if kind is CredentialKind.API_KEY:
+        assert env["REWARDKIT_JUDGE"] == selector
+    else:
+        assert env["REWARDKIT_JUDGE"] == cli
+        assert env["REWARDKIT_MODEL"] == model
+        assert "REWARDKIT_JUDGE_EFFORT" not in env

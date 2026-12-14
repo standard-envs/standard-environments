@@ -70,31 +70,7 @@
       ],
       "children": []
     },
-    {
-      "id": "settings-plugins-plugins-offered",
-      "type": "paragraph",
-      "props": {},
-      "content": [
-        {
-          "type": "text",
-          "text": "A harness is offered for a pick when you hold a sign-in of its own provider or an API key the gateway can call. The route list holds only your own sign-ins and API keys: routes on the owner's keys and self-hosted routes are not offered for a plugin. A harness that runs the plugin's own graph, such as Alert triage's langgraph, takes an API key only: its ",
-          "styles": {}
-        },
-        {
-          "type": "text",
-          "text": "Credential / route",
-          "styles": {
-            "bold": true
-          }
-        },
-        {
-          "type": "text",
-          "text": " list is your API keys and its models are that key's. With no such key saved the harness reads unavailable and says to add one in Settings \u2192 Credentials. When a key is saved but none lists its models (a key its provider refuses, for example), picking the harness says so instead of showing an empty model list. Picking another key keeps the role's model; when that key does not list it, the role says which key does not offer which model and Save stays blocked until you pick a model it lists or another key.",
-          "styles": {}
-        }
-      ],
-      "children": []
-    },
+    {"id": "settings-plugins-plugins-offered", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "A harness is offered for a pick when you hold a sign-in of its own provider, a supported API key or a CLI API proxy. The route list holds only your own sign-ins, API keys and proxies. Routes on the owner's keys and self-hosted routes are not offered for a plugin. A harness that runs the plugin's own graph, such as Alert triage's langgraph, takes an API key only: its ", "styles": {}}, {"type": "text", "text": "Credential / route", "styles": {"bold": true}}, {"type": "text", "text": " list is your API keys and its models are that key's. With no such key saved the harness reads unavailable and says to add one in Settings → Credentials. When a key is saved but none lists its models (a key its provider refuses, for example), picking the harness says so instead of showing an empty model list. Picking another key keeps the role's model; when that key does not list it, the role says which key does not offer which model and Save stays blocked until you pick a model it lists or another key.", "styles": {}}], "children": []},
     {
       "id": "settings-plugins-plugins-p-2",
       "type": "paragraph",
@@ -682,32 +658,8 @@
       ],
       "children": []
     },
-    {
-      "id": "settings-plugins-external-li-3",
-      "type": "bulletListItem",
-      "props": {},
-      "content": [
-        {
-          "type": "text",
-          "text": "The harnesses offered are Codex, Claude Code and Antigravity. Codex and Claude Code take their own provider's sign-in or any saved API key the gateway can call; Antigravity takes a sign-in only.",
-          "styles": {}
-        }
-      ],
-      "children": []
-    },
-    {
-      "id": "settings-plugins-external-li-4",
-      "type": "bulletListItem",
-      "props": {},
-      "content": [
-        {
-          "type": "text",
-          "text": "With a sign-in, the runner is sent that login, so it leaves the platform for the machine the review runs on. With an API key, the runner is sent only the gateway address for that saved key and calls it with its own SE key; the saved key stays on the platform.",
-          "styles": {}
-        }
-      ],
-      "children": []
-    },
+    {"id": "settings-plugins-external-li-3", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "Code Review and Open Code Review support Codex, Claude Code and Antigravity. Each accepts its own sign-in or a CLI API proxy. Codex and Claude Code also accept supported gateway API keys. On the reviewer card choose Harness, then the named proxy under Credential / route. Select a model from that credential and its reasoning effort if offered, for example codex, gpt-6-luna and xhigh. Choose Save. Each plugin role has its own selection.", "styles": {}}], "children": []},
+    {"id": "settings-plugins-external-li-4", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "The review runner uses the owner’s SE key to retrieve the saved configuration. With a sign-in it receives the login. With a CLI API proxy it receives the endpoint and client key for the CLI. The provider login stays on the proxy. For a private network the runner receives a key for the private connection. Neither proxy path needs a run-scoped LiteLLM key. A regular gateway API key stays on the platform and the runner calls its gateway address with the SE key.", "styles": {}}], "children": []},
     {
       "id": "settings-plugins-external-li-5",
       "type": "bulletListItem",
@@ -1343,6 +1295,8 @@
     }
   ],
   "source_refs": [
+    "okf/architectures/run-submission.md",
+    "okf/adrs/adr-0040-cli-api-proxy.md",
     "okf/architectures/run-analysis-plugin.md",
     "okf/architectures/zero-display-sync.md",
     "okf/architectures/task-qa.md",

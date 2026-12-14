@@ -991,9 +991,10 @@ Browser access uses five-minute read-only tokens and named query transformations
 
 ## Private CLI proxies (STA-852)
 
-A caller cannot select an arbitrary host via the gateway relay. The API checks
-the gateway hook token, credential ID and signature over the current proxy URL,
-linked network ID and proxy key. A composite owner foreign key prevents one
+Public CLI runners receive the saved proxy client key and its full permissions.
+Private runners receive a key derived from the client key and bound to the
+credential ID, URL, network ID and vault reference. The API verifies the key
+and uses only the active stored destination. A composite owner foreign key prevents one
 user from selecting another user's tailnet. Each userspace node only dials the
 peer matching the saved DNS name. Both legs use HTTPS in production. The
 Tailscale auth key travels to the local helper on stdin and stays out of the

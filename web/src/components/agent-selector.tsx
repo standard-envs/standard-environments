@@ -353,6 +353,21 @@ function unpricedLabel(
   return source === "byo_api_key" ? "metered by the provider" : "subscription";
 }
 
+/** Show only capabilities reported for this model. */
+function ModelCapabilities({ model }: { model: AgentCatalogModel }) {
+  const details = [
+    model.contextLength ? `${model.contextLength.toLocaleString()} context` : "",
+    [model.inputModalities.join(", "), model.outputModalities.join(", ")].filter(Boolean).join(" → "),
+    model.supportedParameters.join(", "),
+  ].filter(Boolean);
+  return details.length ? (
+    <details className="font-mono text-[10px] text-faint">
+      <summary className="cursor-pointer">Model capabilities</summary>
+      <span>{details.join(" · ")}</span>
+    </details>
+  ) : null;
+}
+
 function modelLabel(
   model: AgentCatalogModel,
   agent: AgentRosterEntry,
@@ -527,7 +542,7 @@ function routeCredentials(
   agent: AgentRosterEntry,
   credentials: readonly Credential[] | undefined,
 ): readonly Credential[] {
-  if (!credentials || !agent.credentialProvider) return [];
+  if (!credentials) return [];
   // A usable credential the roster left off its capped choices has no
   // credential-scoped catalog yet, so it is not selectable (Devin, PR 379 r5).
   const offered = new Set(
@@ -1837,7 +1852,7 @@ export function AgentSelector({
                     title={`Credential ${target.credentialId}`}
                   >
                     {chosenCredential ? `${chosenCredential.label} · ` : ""}
-                    {target.credentialSource} credential
+                    {chosenCredential?.kind === "api_proxy" ? KIND_LABEL[chosenCredential.kind] : `${target.credentialSource ?? ""} credential`}
                   </span>
                 ) : null}
               </div>
@@ -1891,21 +1906,7 @@ export function AgentSelector({
                         );
                       }}
                     />
-                    {selectedModel ? (
-                      <details className="font-mono text-[10px] text-faint">
-                        <summary className="cursor-pointer">
-                          Model capabilities
-                        </summary>
-                        <span>
-                          {(selectedModel.contextLength ?? 0).toLocaleString()}{" "}
-                          context · {selectedModel.inputModalities.join(", ")} →{" "}
-                          {selectedModel.outputModalities.join(", ")}
-                          {selectedModel.supportedParameters.length
-                            ? ` · ${selectedModel.supportedParameters.join(", ")}`
-                            : ""}
-                        </span>
-                      </details>
-                    ) : null}
+                    {selectedModel ? <ModelCapabilities model={selectedModel} /> : null}
                     <LaunchOptionControls
                       agent={agent}
                       target={target}
@@ -1990,21 +1991,7 @@ export function AgentSelector({
                         <SelfHostedOptions agent={agent} endpoints={endpoints} sourceKey={selfHostedOnly} />
                       )}
                     </select>
-                    {selectedModel ? (
-                      <details className="font-mono text-[10px] text-faint">
-                        <summary className="cursor-pointer">
-                          Model capabilities
-                        </summary>
-                        <span>
-                          {(selectedModel.contextLength ?? 0).toLocaleString()}{" "}
-                          context · {selectedModel.inputModalities.join(", ")} →{" "}
-                          {selectedModel.outputModalities.join(", ")}
-                          {selectedModel.supportedParameters.length
-                            ? ` · ${selectedModel.supportedParameters.join(", ")}`
-                            : ""}
-                        </span>
-                      </details>
-                    ) : null}
+                    {selectedModel ? <ModelCapabilities model={selectedModel} /> : null}
                     <LaunchOptionControls
                       agent={agent}
                       target={target}

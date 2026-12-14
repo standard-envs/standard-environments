@@ -153,30 +153,46 @@ listing must still match the version of the owner's Tailscale key used for
 discovery. Omitting the network on a key rotation retains the link. Explicit
 null clears it. For a public proxy
 the API checks every resolved address.
-The worker checks the destination against the frozen route and resolves it again.
-The worker signs the address, URL and key with `GE_METER__GATEWAY_HOOK_TOKEN`.
-The login entry points at the private LiteLLM listener's `/ge-cli/` route on port
-4000. Deploy the updated `ge_callbacks.py` with the matching `GE_GATEWAY_API_TOKEN`.
-This route checks the signature and forwards inference to the signed public IP over
-HTTPS with the original hostname. Overlapping public calls share an HTTPX
-pool only for the same verified signature, which binds the URL, IP and key.
-Two hostnames on one IP therefore keep separate TLS connections.
-Claude uses Messages and the other providers use
-the OpenAI-compatible endpoint. Each task or role receives its own GE key.
-For Tailscale, the worker signs the credential and network IDs in place of the IP.
-LiteLLM sends the signature and operation to `GE_GATEWAY_API_URL` at
-`/internal/gateway/tailnet`. Overlapping calls on one signed network share
-one HTTPX connection pool per gateway process. Calls wait for a free connection
-before reaching the web relay. On both paths the gateway discards cookies
-and closes the pool when the last call ends. The web relay streams only the required headers
-and body. The API checks the hook token, re-derives the signature from the active
-credential and fetches the owner's linked key. Only this process has both keys.
+A CLI API proxy has no LiteLLM registration, saved-key sync, named gateway
+address or virtual key. On 2026-12-14 production had no job or plugin
+gateway routes for proxy credentials, so removing the old forwarder needed no drain.
+The worker gives each CLI its endpoint and key through
+its existing provider settings. The CLI sends the model ID and selected effort
+to the public proxy directly. The proxy controls what the client key can do.
+Both the credentials guide and `landing/public/llms.txt` advise using a
+dedicated key for trusted runners and tasks because the runner receives it.
+
+For a linked network the CLI posts to
+`/api/cli-proxy/<credential_id>/v1/<operation>` on the public HTTPS origin
+(`GE_WORKER_TASK_QA_API_URL` or `GE_API_WEB_ORIGIN`). The web route forwards the
+request to the API without cookies. The API verifies a signed grant against
+the current proxy secret, vault reference, URL, credential ID and network ID.
+The worker signs a separate grant for each selected agent model. The private
+channel uses the harness and model together to match a grant to a trial.
+A refresh leaves the models selected for a running role unchanged. An agent or CLI judge with
+no explicit model uses the saved list. A task-default proxy judge gets only the rubric model. The task workflow, analysis or chat generation must
+still be active. External review orders expire after the workflows' 60 minutes.
+Before opening the socket the API spools each request to an anonymous temporary
+file. The control-plane image puts these files on the container's private
+`/dev/shm` so uploads cannot fill `/run/ge`. A full upload volume returns 507
+before the API contacts the peer. The API reads one top-level `model` field through a read-only mapping.
+Duplicate or mixed-case spellings are ambiguous across peers. After the
+upload it reloads the credential and key, then checks the grant, launch and
+requested model again before connecting. It replays the original bytes in
+chunks as plain JSON and streams the response. The peer receives no caller
+content encoding or charset that could change which model it reads.
+The request closes the file as soon as it sends the last chunk, or on interruption.
+The API asks for an uncompressed reply and streams raw bytes. If the peer
+returns a compressed body, the API closes the connection and returns 502.
+The API reads the current network key after checking the grant. It substitutes the stored client key for the private hop.
 `ge-tailnet` joins an ephemeral userspace node with in-memory state, selects
 the advertised peer by its full DNS name and bridges TLS bytes over a private
-Unix socket. A disconnect during the dial cancels it. Both relays preserve
+Unix socket. A disconnect during the dial cancels it. The web and API handlers preserve
 repeated query parameters and close their upstream connections even if the
 caller disconnects before receiving headers. Messages requests on the private
 relay use the stored client key in `x-api-key`. Socket reuse requires the same link, auth key, peer and port.
+Concurrent CLI streams to that socket share a single HTTPX connection pool.
+Each request keeps its own headers and cookies. The last lease closes the pool.
 The last stream releases its lease and an idle node disconnects after a minute.
 [ADR-0040](../adrs/adr-0040-cli-api-proxy.md) covers the boundary.
 
@@ -1104,6 +1120,10 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   none at submit: the `google` row serves `ModelSurface.TASK_JUDGE`, the judge a task's own
   rubric names, but the launch no longer hands it to the verifier (next bullet). Cursor, Meta and xAI with no selector
   are unverified against LiteLLM (2026-11-21, issue 2493).
+- **A task-default judge on a CLI proxy.** The same rubric inspection below drops
+  an unused judge binding before the worker reads its secret. A single listed
+  rubric model selects the matching native judge CLI, model and default effort.
+  Incompatible or mixed rubrics need an explicit judge. No gateway route is created.
 - **A task-default judge on a saved key (2026-11-21, #2527).** When the job names no
   `REWARDKIT_JUDGE` and binds a saved API key as judge, the worker reads every rubric TOML
   the task and its steps carry (`task_judge.RUBRIC_GLOBS`) and never gives the verifier the raw

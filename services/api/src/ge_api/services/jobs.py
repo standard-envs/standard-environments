@@ -85,6 +85,7 @@ from ge_api.services.api_proxy import (
 )
 from ge_api.services.api_proxy import (
     proxy_catalog,
+    proxy_provider,
     upstream_name,
 )
 from ge_api.services.continuation import (
@@ -172,6 +173,7 @@ from ge_cli_core.models.model_providers import (
     litellm_byok_provider_for_model,
     own_key_judge_row,
     own_key_model,
+    provider_for_harness,
 )
 from ge_cli_core.models.model_shapes import (
     is_self_hosted_alias,
@@ -402,13 +404,17 @@ def _agent_entries(
     agents: Sequence[str],
     models: Sequence[str] | None = None,
     targets: Sequence[ModelTarget] | None = None,
+    *,
+    direct_proxy: bool = False,
 ) -> list[dict[str, Any]]:
     """Harbor's `agents` entries: one per target, else one per agent and model."""
     if targets:
         return [
             {
                 "name": target.harness,
-                "model_name": f"openrouter/{target.provider_model_id}",
+                "model_name": target.provider_model_id
+                if direct_proxy
+                else f"openrouter/{target.provider_model_id}",
             }
             for target in targets
         ]
@@ -831,8 +837,12 @@ def _launch_estimate_usd(
     blended_usd_per_million_tokens: float,
     trial_count: int,
     judge_selector: str | None,
+    proxy_targets: Sequence[ModelTarget] = (),
 ) -> tuple[float, float, float]:
     """The base, budgeted total and judge share the spend check prices a launch at."""
+    if proxy_targets:
+        agents = [target.harness for target in proxy_targets]
+        models = None
     server_estimate = estimate_task_job_usd(
         agents=agents,
         models=[intent.plan.gateway_model] if intent is not None else models,
@@ -1340,7 +1350,7 @@ async def _litellm_byok_intent(
         raise JobSubmissionRefused(f"{name} model route is invalid")
     prefix = f"{row.harbor_model_prefix}/"
     model_id = named_model.removeprefix(prefix)
-    upstream_model = upstream_name(row, credential, model_id)
+    upstream_model = upstream_name(row, model_id)
     harnesses = _gateway_harnesses(agents, targets, agent_options)
     canonical_model = f"{prefix}{model_id}"
     try:
@@ -1470,18 +1480,14 @@ async def admit_own_key_price(
     name = provider_display_name(credential.provider)
     admitted_ref = credential.secret_ref
     ref = credential_ref(credential)
-    catalog = (
-        proxy_catalog(credential)
-        if credential.kind is CredentialKind.API_PROXY
-        else await catalogs.own_key_catalog(
-            row.id,
-            credential=ref,
-            freshness=FreshnessRequirement.ADMISSION_FRESH,
-            listed=admission.own_key_listing(row.id, ref) if admission else None,
-            read_public=partial(admission.own_key_public_catalog, session, catalogs)
-            if admission is not None
-            else None,
-        )
+    catalog = await catalogs.own_key_catalog(
+        row.id,
+        credential=ref,
+        freshness=FreshnessRequirement.ADMISSION_FRESH,
+        listed=admission.own_key_listing(row.id, ref) if admission else None,
+        read_public=partial(admission.own_key_public_catalog, session, catalogs)
+        if admission is not None
+        else None,
     )
     await session.refresh(credential)
     if (
@@ -3478,11 +3484,17 @@ async def validate_models_for_selected_credential(
         raise JobSubmissionRefused("models require one exact runnable agent credential")
     if credential.kind is CredentialKind.API_PROXY:
         catalog = proxy_catalog(credential)
-        row = credential_gateway_provider(credential)
-        assert row is not None
+        row = proxy_provider(credential)
         if set(models) - {model.harbor_model_name for model in catalog.models}:
             raise JobSubmissionRefused("models not allowed for this API proxy")
-        return {row.id: catalog}
+        return {
+            row.id: catalog,
+            **{
+                cli.id: catalog
+                for name in agents
+                if (cli := provider_for_harness(name)) is not None
+            },
+        }
     static = next(
         (
             item
@@ -4562,6 +4574,7 @@ def task_job_config(
     models: list[str] | None = None,
     targets: Sequence[ModelTarget] | None = None,
     n_attempts: int = 1,
+    direct_proxy: bool = False,
     gateway_channel: GatewayChannel | None = None,
     gateway_compaction: Mapping[str, CompactionSetting] | None = None,
     agent_kwargs: Mapping[str, Any] | None = None,
@@ -4605,7 +4618,7 @@ def task_job_config(
     `gateway_compaction`: each agent's own compaction setting by agent name, frozen
     the same way; the launch fills its blanks for that agent's entry only.
     """
-    entries = _agent_entries(agents, models, targets)
+    entries = _agent_entries(agents, models, targets, direct_proxy=direct_proxy)
     if agent_kwargs:
         # `agents[].kwargs` is Harbor's own shape; the runner keeps it beside
         # the admitted route (agent model effort, 2026-09-14).
@@ -4867,15 +4880,23 @@ async def submit_task_job(
         # 1610: only the gateway records which provider served a CLI's calls.
         platform_gateway = gateway_lifecycle
         redirected = True
+    proxy_targets: tuple[ModelTarget, ...] = ()
     if selected_key is not None and selected_key.kind is CredentialKind.API_PROXY:
-        platform_gateway = gateway_lifecycle or platform_gateway
-    byok_row = (
-        credential_gateway_provider(selected_key)
-        if selected_key is not None and selected_key.kind is CredentialKind.API_PROXY
-        else _byok_launch_row(
+        # Older cards sent the proxy as an exact gateway target.
+        platform_gateway = None
+        if normalized_targets:
+            agents = list(
+                dict.fromkeys(target.harness for target in normalized_targets)
+            )
+            models = list(
+                dict.fromkeys(target.provider_model_id for target in normalized_targets)
+            )
+            proxy_targets, normalized_targets = normalized_targets, ()
+        byok_row = None
+    else:
+        byok_row = _byok_launch_row(
             normalized_targets, key_provider, via_gateway=platform_gateway is not None
         )
-    )
     byok_selected = credential_id is not None and byok_row is not None
     if byok_selected and not cheaperinference_byok_enabled:
         assert byok_row is not None
@@ -5009,9 +5030,10 @@ async def submit_task_job(
         if normalized_targets
         else agents
     )
+    launch_targets = proxy_targets or normalized_targets
     credential_run_seconds = _declared_run_seconds(
         task_continuation,
-        _lead_waves(n_attempts, normalized_targets, effective_agents, models),
+        _lead_waves(n_attempts, launch_targets, effective_agents, models),
     )
     if not effective_agents:
         raise JobSubmissionRefused("a job needs at least one agent to run")
@@ -5021,11 +5043,12 @@ async def submit_task_job(
         raise JobSubmissionRefused(
             "exact model targets require a submitter and model gateway"
         )
-    trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
+    trial_count = n_attempts * (len(launch_targets) or len(effective_agents))
     base_estimated_usd, estimated_usd, additional_estimated_usd = _launch_estimate_usd(
         gateway_intent,
         agents=effective_agents,
         models=models,
+        proxy_targets=proxy_targets,
         caller_estimated_usd=estimated_usd,
         n_attempts=n_attempts,
         tokens_per_trial=estimated_tokens_per_trial,
@@ -5400,7 +5423,10 @@ async def submit_task_job(
         task,
         agents=launched_agents,
         models=[gateway_intent.plan.harbor_model] if gateway_intent else models,
-        targets=None if gateway_model is not None else normalized_targets,
+        targets=None
+        if gateway_model is not None
+        else proxy_targets or normalized_targets,
+        direct_proxy=bool(proxy_targets),
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
         # Frozen only for an agent the route applies compaction to; off sends nothing.
@@ -5419,7 +5445,8 @@ async def submit_task_job(
         release_digests=digests,
         continuation=plan_continuation(
             task_continuation,
-            [target.harness for target in normalized_targets] or launched_agents,
+            [target.harness for target in proxy_targets or normalized_targets]
+            or launched_agents,
         ),
         skill_overlay=skill_overlay,
         team_environment_kwargs=(

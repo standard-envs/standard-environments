@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 from weakref import WeakValueDictionary
 
+import httpx
 import sqlalchemy as sa
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -78,6 +79,7 @@ class _Connection:
     process: asyncio.subprocess.Process
     users: int = 0
     expiry: asyncio.TimerHandle | None = None
+    pool: httpx.AsyncHTTPTransport | None = None
 
 
 _connections: dict[str, _Connection] = {}
@@ -165,7 +167,9 @@ def _expire(identity: str, connection: _Connection) -> None:
 
 
 @asynccontextmanager
-async def peer_socket(tailnet_id: UUID, key: SecretStr, url: str) -> AsyncIterator[str]:
+async def _peer(
+    tailnet_id: UUID, key: SecretStr, url: str
+) -> AsyncIterator[_Connection]:
     """Share a transport only within one saved key version and HTTPS peer."""
     parsed = urlsplit(url)
     host = parsed.hostname
@@ -187,10 +191,33 @@ async def peer_socket(tailnet_id: UUID, key: SecretStr, url: str) -> AsyncIterat
             connection.expiry.cancel()
         connection.users += 1
     try:
-        yield connection.socket
+        yield connection
     finally:
         connection.users -= 1
         if not connection.users:
             connection.expiry = asyncio.get_running_loop().call_later(
                 60, _expire, identity, connection
             )
+            pool, connection.pool = connection.pool, None
+            if pool is not None:
+                await pool.aclose()
+
+
+@asynccontextmanager
+async def peer_socket(tailnet_id: UUID, key: SecretStr, url: str) -> AsyncIterator[str]:
+    """Borrow the Unix socket for a discovery request."""
+    async with _peer(tailnet_id, key, url) as connection:
+        yield connection.socket
+
+
+@asynccontextmanager
+async def peer_transport(
+    tailnet_id: UUID, key: SecretStr, url: str
+) -> AsyncIterator[httpx.AsyncHTTPTransport]:
+    """Concurrent streams share HTTPX's connection pool for this one private peer."""
+    async with _peer(tailnet_id, key, url) as connection:
+        if connection.pool is None:
+            connection.pool = httpx.AsyncHTTPTransport(
+                uds=connection.socket, trust_env=False
+            )
+        yield connection.pool

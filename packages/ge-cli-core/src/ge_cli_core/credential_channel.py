@@ -13,12 +13,18 @@ from typing import Any
 __all__ = [
     "SERVICE_CHANNEL_PATH_ENV",
     "RoleCredentialChannel",
+    "agent_model_key",
     "read_role_credential_channel",
 ]
 
 _MAX_CHANNEL_BYTES = 1024 * 1024
 #: Names the owner-only file holding a run's service channel; the path is no secret.
 SERVICE_CHANNEL_PATH_ENV = "GE_SERVICE_CHANNEL"
+
+
+def agent_model_key(name: str, model: str) -> str:
+    """Match an agent entry before and after Harbor adds the CLI protocol prefix."""
+    return f"{name}/{model.rsplit('/', 1)[-1]}"
 
 
 def _own_values(own: Any) -> bool:
@@ -47,7 +53,7 @@ class RoleCredentialChannel(Mapping[str, str]):
     #: Non-secret Harbor ``agents[].kwargs`` a delivery channel needs beside
     #: its variables (a gateway endpoint kwarg, a provider mode switch).
     kwargs: dict[str, Any] = field(default_factory=dict)
-    #: Non-secret values for single agent entries, keyed by `agents[].name`:
+    #: Client settings by harness name and private grants by harness/model:
     #: `{"env": {...}, "kwargs": {...}}`, applied after the shared values.
     per_agent: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Keys the task declares as a no-default template that the role has no value

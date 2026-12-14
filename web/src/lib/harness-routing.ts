@@ -657,6 +657,7 @@ export function nativeRouteLabel(agent?: AgentRosterEntry): string {
   if (!agent?.credentialProvider) return "Native credential";
   const provider = providerLabel(agent.credentialProvider);
   const kind =
+    agent.credentialChoices?.find((choice) => choice.credentialId === agent.satisfyingCredentialId)?.kind ??
     SOURCE_KIND[agent.satisfyingCredentialSource ?? "unknown"] ??
     agent.credentialKinds[0];
   return kind ? `${provider} ${KIND_LABEL[kind]}` : `${provider} credential`;

@@ -151,16 +151,21 @@ def _checks_scene(monkeypatch, gate: AsyncMock) -> AsyncMock:
     """Harbor checks for one pick up to its lane admission, every step but *gate*
     passing; returns the spend ceiling."""
     key = uuid4()
+    credential = UserCredential(
+        credential_id=key,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+    )
     ceiling = AsyncMock()
     for name, value in {
         "_latest": AsyncMock(return_value=None),
         "_ladder_active": AsyncMock(return_value=False),
         "checker_of": lambda _pick: ("claude-code", "sonnet", key),
-        "read_credential": AsyncMock(return_value=SimpleNamespace(credential_id=key)),
+        "read_credential": AsyncMock(return_value=credential),
         "picked_model": lambda *_: SimpleNamespace(cli_model="sonnet", name="sonnet"),
         "picks_through_gateway": lambda *_: False,
         "select_credentials_for_job": AsyncMock(
-            return_value={CredentialRole.AGENT: SimpleNamespace(credential_id=key)}
+            return_value={CredentialRole.AGENT: credential}
         ),
         "_checker_kwargs": AsyncMock(return_value={}),
         "enforce_ceiling": ceiling,

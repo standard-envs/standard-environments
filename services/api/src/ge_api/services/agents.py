@@ -33,6 +33,7 @@ from ge_api.services.agent_catalog_reads import (
     _own_key_choices,
     _platform_gateway_catalog,
 )
+from ge_api.services.api_proxy import proxy_catalog, supports_proxy
 from ge_api.services.credentials import (
     credential_health,
     list_credentials,
@@ -260,6 +261,9 @@ async def _native_catalog_for(
 ) -> AgentModelCatalogRead:
     """The catalog one credential path derives (live row over the settings list,
     unavailability shown); a `USER_LISTED` row reads its list at `harness_version`."""
+    if selected.kind is CredentialKind.API_PROXY:
+        snapshot = proxy_catalog(selected)
+        return _live_catalog(snapshot, list(snapshot.models))
     row = catalogs.provider_for_harness(definition.name)
     if (
         row is not None
@@ -367,10 +371,7 @@ def _plugin_keys(
         credential
         for credential in credentials
         if credential.kind in GATEWAY_KINDS
-        and (
-            credential.kind is CredentialKind.API_PROXY
-            or credential.provider is not native
-        )
+        and credential.provider is not native
         and credential_health(credential) in RUNNABLE_HEALTH
         and all(own_key_gateway_pair(name, credential))
     ]
@@ -559,6 +560,19 @@ async def list_agent_roster(
             if credential_health(credential) in RUNNABLE_HEALTH
         ]
         runnable_selected = preferred_credential(runnable)
+        # Other providers are available by explicit choice only.
+        if definition.error is None and (
+            plugin_gateway_channel(definition.name, proxy=True)
+            if plugin_picks
+            else supports_proxy(definition.name)
+        ):
+            runnable.extend(
+                c
+                for c in credentials
+                if c.kind is CredentialKind.API_PROXY
+                and c.provider is not provider
+                and credential_health(c) in RUNNABLE_HEALTH
+            )
         offered = _offered_credentials(runnable, runnable_selected)
         probe = "openrouter/__ge_catalog_probe__"
         openrouter_path = routes_openrouter_model(definition, probe)
@@ -890,6 +904,12 @@ async def list_agent_roster(
             and route.catalog.freshness in (None, CatalogFreshness.FRESH)
             for route in model_routes
         )
+        if state is AgentAvailability.UNAVAILABLE and any(
+            choice.kind is CredentialKind.API_PROXY for choice in credential_choices
+        ):
+            state = AgentAvailability.AVAILABLE
+            reason = None
+            credential_choice_required = True
         if plugin_keys and state is AgentAvailability.UNAVAILABLE:
             if key_routed or not include_models:
                 state = AgentAvailability.AVAILABLE

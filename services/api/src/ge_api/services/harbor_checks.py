@@ -78,6 +78,7 @@ from ge_api.services.plugin_runs import (
     refuse_keyless_own_picks,
 )
 from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION
+from ge_cli_core.models.credential import CredentialKind
 from ge_cli_core.models.job_env import with_default_judge_effort
 from ge_cli_core.models.model_providers import own_key_judge_row, provider_for_harness
 from ge_cli_core.scrubber import scrub as shape_scrub
@@ -90,6 +91,7 @@ from ge_core.harbor.launch_options import (
     spelled_scalar,
     user_facing_launch_options,
 )
+from ge_core.harbor.provider_support import proxy_launch
 from ge_core.harbor_checks import (
     CHECKS_CONFIG_KEY,
     REPORT_FILE,
@@ -579,6 +581,8 @@ async def enqueue_harbor_checks(
                 raise CredentialUnusable(f"your {agent} credential is not usable")
             bindings[CredentialRole.AGENT] = checker.credential_id
         kwargs = await _checker_kwargs(session, catalogs, agent, pick, gateway_model)
+        if credential.kind is CredentialKind.API_PROXY:
+            model, kwargs = proxy_launch(agent, model, kwargs)
     except JobSubmissionRefused as exc:
         raise HarborChecksRefused(str(exc)) from exc
     # An own-key judge's route is frozen by the worker at launch from this binding.

@@ -102,9 +102,16 @@ def build_credential_options(
             offered.kinds = list(
                 dict.fromkeys((*offered.kinds, CredentialKind.ADMIN_KEY))
             )
+    for family in PROXY_PROVIDERS:
+        if family not in by_provider:
+            by_provider[family.value] = CredentialOptionRead(
+                provider=family,
+                label=provider_display_name(family),
+                kinds=[],
+                delivery="multiple",
+            )
+        by_provider[family.value].kinds.append(CredentialKind.API_PROXY)
     for option in by_provider.values():
-        if cheaperinference_byok_enabled and option.provider in PROXY_PROVIDERS:
-            option.kinds.append(CredentialKind.API_PROXY)
         option.task_secret_env = [
             name
             for row in TASK_SECRETS.values()

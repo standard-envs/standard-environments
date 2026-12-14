@@ -11,7 +11,7 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-12-12T16:44:03Z"
+timestamp: "2026-12-14T02:19:48Z"
 status: stable
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
@@ -192,8 +192,11 @@ which reaches both the catalog route price and the gateway registration.
 
 **CLI API proxy (STA-852).** The pinned Antigravity adapter accepts
 `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_API_KEY` and the OpenAI wire protocol.
-The source contract and the retained smoke evidence are separate. A proxy
-trial needs both, as other gateway trials do.
+The adapter uses those settings for the proxy endpoint and client key. No
+LiteLLM route or gateway smoke proof is involved. Proxy routes offer reasoning
+effort when the harness accepts it and the saved model lists compatible levels.
+Harbor checks and trial rendering apply the pinned CLI transport settings
+after user option admission. Grok and Pi require their chat protocol options.
 
 **Own-key upstreams (2026-10-22):** a stored Anthropic, OpenAI or OpenRouter API key
 adds a `byo_api_key` route the same way, from its `PROVIDER_UPSTREAMS` row, to every

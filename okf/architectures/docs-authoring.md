@@ -351,6 +351,11 @@ The Admin settings guide's Dataset imports section says when a registered import
 The Task format guide's Separate verifier approval section explains when Docker and
 GCP Batch require approval and how to run a draft without privileged verifier settings.
 
+Credentials covers CLI proxy setup, refresh and direct backend calls. Plugins
+distinguishes reviewer order authentication from the CLI client key. Benchmarks,
+Custom benchmarks, Evaluations and Run setup walk through the agent, its
+reasoning level and the independent CLI judge selection.
+
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
 address, header, model and level, one `curl` per protocol and each refusal. Its examples name
 `https://gateway.standardenvs.com`, and one note before the first example says an installation with

@@ -664,17 +664,15 @@ serving only the CLI's model (`plugin_runs.freeze_gateway_route`, `activate_gate
 run is refused where there is no gateway (`gateway_required`, `routed_env`). Only a sign-in, which
 the CLI must hold itself, is still handed to the sandbox as before.
 
-A CLI API proxy credential follows the same per-role isolation. GE sends its
-client key to the gateway and to the user's HTTPS proxy. The sandbox
-sees the GE URL and the scoped key. Public discovery pins the public address. At
-activation the worker signs the URL, checked address and key together. The
-gateway verifies the signature and connects to that IP with the original
-TLS hostname. A linked Tailscale route binds the login and saved network instead.
-The API authenticates the gateway and reads the active owner-scoped link for
-each call. Only a peer advertised by that tailnet can receive the proxy request.
-Neither discovery nor inference follows redirects.
+CLI API proxies use the same role isolation. A public proxy gives the CLI its
+base URL and client key. This grants the runner all permissions on that key.
+Revoking a credential in GE cannot revoke a copy at the proxy. Rotate the
+client key there to invalidate it. Public discovery pins the address.
+A private route sends the runner a key bound to the credential version and
+network. The API verifies that key against the live link on every call and
+connects only to the advertised peer. Neither path uses LiteLLM.
 
 A plugin that declares roles (2026-11-08) spends one saved credential per role, each of which a save
-refuses unless it is the saver's own. Each role has its own gateway key and its own secret
+refuses unless it is the saver's own. Each gateway role has its own gateway key and its own secret
 (`ge-plugin-<analysis_id>-<role>` for roles after the first), and revoking any role's credential, or
 suspending its payer, stops the run as the first role's does.

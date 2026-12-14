@@ -171,7 +171,7 @@ export const PROVIDER_DESCRIPTORS: Record<
 export const KIND_LABEL: Record<CredentialKind, string> = {
   oauth_subscription: "OAuth subscription",
   api_key: "API key",
-  api_proxy: "API proxy",
+  api_proxy: "CLI API proxy",
   admin_key: "Admin key",
 };
 

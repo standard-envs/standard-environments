@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
-from typing import cast
+from typing import Any, cast
 
 from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.harbor.compaction import CompactionSetting
@@ -43,6 +43,7 @@ __all__ = [
     "compaction_lands",
     "compaction_setting_for",
     "gateway_channel_for",
+    "proxy_launch",
     "harness_is_credentialless",
     "harness_key_path_is_reachable",
     "harness_takes_compaction",
@@ -175,6 +176,17 @@ def gateway_channel_for(harness: str) -> GatewayChannel:
     if row.gateway_protocol is GatewayProtocol.UNPROVEN:
         raise ValueError(f"{harness} has no source-proven gateway route")
     return row.gateway_channel or gateway_protocol_definition(row.gateway_protocol)
+
+
+def proxy_launch(
+    harness: str, model: str, kwargs: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    """Give Harbor the CLI's transport and the exact model slug the proxy listed."""
+    channel = gateway_channel_for(harness)
+    return channel.harbor_model(model.rsplit("/", 1)[-1]), {
+        **kwargs,
+        **channel.agent_kwargs,
+    }
 
 
 def recorded_gateway_channels(harness: str) -> tuple[GatewayChannel, ...]:

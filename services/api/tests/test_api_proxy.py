@@ -13,10 +13,8 @@ from ge_api.schemas import TailnetWrite, UserCredentialCreate
 from ge_api.services import api_proxy, jobs, plugin_runs
 from ge_api.services.credential_vault_options import build_credential_options
 from ge_api.services.credentials import register_credential
-from ge_api.services.gateway_login_models import _login_registration
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.harbor.provider_support import (
-    PINNED_HARNESS_PROVIDER_SUPPORT,
     gateway_channel_for,
 )
 from ge_core.models.credential import (
@@ -28,20 +26,20 @@ from ge_core.models.credential import (
 )
 from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import gateway_env, gateway_file_texts
-from ge_core.ports.gateway_route import GatewayRoutePlan
 
 
-def test_proxy_credentials_are_offered_only_for_enabled_rex_providers():
+def test_proxy_credentials_are_independent_of_gateway():
     """The vault and launch health must agree on every offered pair."""
     options = build_credential_options(cheaperinference_byok_enabled=True)
     providers = {o.provider.value for o in options if "api_proxy" in o.kinds}
     assert providers == {"anthropic", "openai", "xai", "antigravity", "deepseek"}
     for name in providers:
         assert "api_proxy" in usable_kinds_for(CredentialProvider(name))
-    assert all(
-        "api_proxy" not in o.kinds
+    assert {
+        o.provider.value
         for o in build_credential_options(cheaperinference_byok_enabled=False)
-    )
+        if "api_proxy" in o.kinds
+    } == providers
 
 
 @pytest.mark.parametrize(
@@ -102,7 +100,7 @@ URL = "https://proxy.example.com/cli"
 
 
 @pytest.mark.parametrize(("provider", "cli", "model"), EXAMPLES)
-async def test_proxy_listing_to_scoped_route(monkeypatch, provider, cli, model):
+async def test_proxy_listing_to_cli(monkeypatch, provider, cli, model):
     """A shared upstream advertises many families. Each login gets its own subset."""
     monkeypatch.setattr(
         api_proxy.SystemResolver, "resolve", AsyncMock(return_value=["1.1.1.1"])
@@ -114,7 +112,7 @@ async def test_proxy_listing_to_scoped_route(monkeypatch, provider, cli, model):
     listed = await api_proxy.discover_proxy(provider, URL, "proxy-secret")
     request.assert_awaited_once_with(
         "GET",
-        URL + "/v1/models",
+        f"{URL}/v1/models?client_version={pinned_cli('codex').version}",
         headers={
             "Authorization": "Bearer proxy-secret",
             "Accept": "application/json",
@@ -147,49 +145,26 @@ async def test_proxy_listing_to_scoped_route(monkeypatch, provider, cli, model):
     credential.credential_id = uuid4()
     assert credential.proxy_url == URL
     assert credential.proxy_models == [model]
-    services = SimpleNamespace(
-        gateway_route_lifecycle=SimpleNamespace(
-            gateway_id="test", secret_ref=lambda rid: f"vault/route/{rid}"
-        ),
-        settings=SimpleNamespace(cheaperinference_byok_enabled=True),
-    )
+    from ge_api.services import agents, credentials
+
+    services = SimpleNamespace(gateway_route_lifecycle=None)
     plugin_runs.check_pick_credential(cli, credential)
+    assert api_proxy.gateway_provider(credential) is None
+    assert not plugin_runs.picks_through_gateway(cli, credential)
     name = listed.models[0].harbor_model_name
-    session.get.return_value = credential
-    registry = MagicMock()
-    harness = "pi" if provider is CredentialProvider.DEEPSEEK else cli
-    channel = gateway_channel_for(harness)
-    registry.platform_litellm_plan.return_value = GatewayRoutePlan(
-        name,
-        channel.harbor_model(name),
-        PINNED_HARNESS_PROVIDER_SUPPORT[harness].gateway_protocol,
-        channel,
-    )
-    intent = await jobs._litellm_byok_intent(
-        session,
-        services.gateway_route_lifecycle,
-        registry,
-        AsyncMock(),
-        job_id=uuid4(),
-        submitted_by="owner",
-        credential_id=credential.credential_id,
-        targets=[],
-        agents=[harness],
-        models=[name],
-        self_hosted={},
-        judge_selector=None,
-        judge_credential_id=None,
-    )
-    wire_provider = (
-        "anthropic" if provider is CredentialProvider.ANTHROPIC else "openai"
-    )
-    base = URL if wire_provider == "anthropic" else URL + "/v1"
-    assert intent.upstream_model == wire_provider + "/" + model
-    assert intent.credential_secret_ref == "vault/proxy"
-    assert intent.input_cost_per_token is None
-    assert intent.plan.delivery() == channel
     pick = plugin_runs.picked_model(name, None, credential)
     assert pick.cli_model == model
+    catalog = await agents._native_catalog_for(
+        credential,
+        session=session,
+        definition=SimpleNamespace(name=cli),
+        catalogs=MagicMock(),
+        served={},
+        provider_by_credential_path={},
+        catalog_by_credential_path={},
+    )
+    assert catalog.models[0].provider_model_id == model
+    assert catalog.choices == [name]
     await jobs.validate_models_for_selected_credential(
         session,
         models=[pick.name],
@@ -197,38 +172,37 @@ async def test_proxy_listing_to_scoped_route(monkeypatch, provider, cli, model):
         catalogs=[],
         agents=[cli],
     )
-    route = await plugin_runs.freeze_gateway_route(
-        session,
-        services,
-        AsyncMock(),
-        credential,
-        run_id=uuid4(),
-        cli=cli,
-        cli_model=model,
-    )
-    assert route.upstream_model == wire_provider + "/" + model
-    assert route.credential_id == credential.credential_id
-    assert route.input_cost_per_token is None and route.output_cost_per_token is None
-    assert route.secret_ref.startswith("vault/route/")
-    assert route.credential_secret_ref == "vault/proxy"
-    entry = _login_registration(route, api_base=base, api_key=SecretStr("proxy-secret"))
-    assert entry.api_base == base
-    assert entry.input_cost_per_token is None and entry.output_cost_per_token is None
-    assert "proxy-secret" not in repr(entry)
-    monkeypatch.setattr(
-        "ge_core.config.get_settings",
-        lambda: SimpleNamespace(meter=SimpleNamespace(gateway_hook_token="test-token")),
-    )
-    pinned = await api_proxy.gateway_base(
-        credential, route.catalog_endpoint, entry.api_key
-    )
-    assert pinned.startswith("http://127.0.0.1:4000/ge-cli/")
-    assert pinned.endswith("/v1") == (wire_provider == "openai")
-    assert "proxy-secret" not in pinned and "test-token" not in pinned
-    with pytest.raises(CredentialShapeRejected, match="changed"):
-        await api_proxy.gateway_base(
-            credential, "https://elsewhere.example/v1/models", entry.api_key
+    assert (
+        await plugin_runs.freeze_gateway_route(
+            session,
+            services,
+            None,
+            credential,
+            run_id=uuid4(),
+            cli=cli,
+            cli_model=model,
         )
+        is None
+    )
+    monkeypatch.setattr(
+        credentials,
+        "_runnable_secret",
+        AsyncMock(return_value=(credential, "proxy-secret", None)),
+    )
+    monkeypatch.setattr(credentials, "record_credential_use", AsyncMock())
+    material = await credentials.resolve_for_run(
+        session,
+        store,
+        credential_id=credential.credential_id,
+        user_id="owner",
+        harness=cli,
+    )
+    channel = gateway_channel_for(cli)
+    assert material.env[channel.api_key_env] == "proxy-secret"
+    assert material.env[channel.base_url_env] == (
+        URL if provider is CredentialProvider.ANTHROPIC else URL + "/v1"
+    )
+    assert "proxy-secret" not in repr(material)
     with pytest.raises(jobs.JobSubmissionRefused, match="unavailable"):
         await plugin_runs.freeze_gateway_route(
             session,
@@ -389,28 +363,36 @@ async def test_peer_connections_are_separate_for_owners_and_rotations(monkeypatc
                 assert first != separate
 
 
-async def test_private_gateway_signature_cannot_follow_a_relinked_credential():
+async def test_private_cli_key_cannot_follow_a_relinked_credential():
     """The private relay rejects an earlier route before joining the new network."""
     from fastapi import HTTPException
 
-    from ge_api.routers.internal_gateway import tailnet_request
-    from ge_core.adapters.litellm_proxy import proxy_egress_base
+    from ge_api.routers.cli_proxy import cli_tailnet
 
     cid = uuid4()
-    old = proxy_egress_base(
-        URL, f"tailnet:{cid}:{uuid4()}", SecretStr("client"), "hook"
-    )
     row = SimpleNamespace(
-        user_id="owner", proxy_url=URL, tailnet_id=uuid4(), secret_ref="proxy"
+        credential_id=cid,
+        user_id="owner",
+        proxy_url=URL,
+        tailnet_id=uuid4(),
+        secret_ref="proxy",
     )
+    old = api_proxy.proxy_key(
+        row, "client", api_proxy.ProxyUse("review", "code-review", ("gpt-5",))
+    )
+    row.tailnet_id = uuid4()
     session = AsyncMock()
     session.scalar.side_effect = [row, "key-ref"]
     services = MagicMock()
     services.settings.meter.gateway_hook_token = "hook"
     services.secrets.get = AsyncMock(side_effect=["client", "tskey-auth-synthetic"])
     with pytest.raises(HTTPException) as exc:
-        await tailnet_request(
-            MagicMock(), session, services, cid, "responses", old.split("/")[-2], "hook"
+        await cli_tailnet(
+            SimpleNamespace(headers={"authorization": "Bearer " + old}),
+            session,
+            services,
+            cid,
+            "responses",
         )
     assert exc.value.status_code == 403
 
@@ -514,3 +496,510 @@ async def test_failed_join_keeps_queued_and_new_requests_serialized(monkeypatch)
     finish.set()
     assert await asyncio.gather(second, third) == ["socket", "socket"]
     assert calls == 2
+
+
+async def test_proxy_effort_uses_the_saved_listing_for_run_and_picker():
+    """The picker and task admission see the same saved Codex levels."""
+    from ge_api.services.credential_vault_options import build_credential_display_facts
+    from ge_core.credentials.usage import unsupported_usage
+
+    credential = SimpleNamespace(
+        credential_id=uuid4(),
+        kind=CredentialKind.API_PROXY,
+        provider=CredentialProvider.OPENAI,
+        proxy_url=URL,
+        proxy_models=["gpt-6-luna", "gpt-image-2.6"],
+        proxy_listed_at=None,
+        label="work",
+    )
+    catalog = api_proxy.proxy_catalog(credential)
+    assert [m.provider_model_id for m in catalog.models] == ["gpt-6-luna"]
+    served = await jobs.validate_models_for_selected_credential(
+        AsyncMock(),
+        models=["openai/gpt-6-luna"],
+        selected={CredentialRole.AGENT: credential},
+        agents=["codex"],
+        catalogs=[],
+    )
+    assert "xhigh" in served["codex"].models[0].efforts
+    assert jobs.launch_option_kwargs(
+        api_proxy.MODEL_PROVIDERS["codex"],
+        agent="codex",
+        agent_options={"reasoning_effort": "xhigh"},
+        catalog_models=served["codex"].models,
+    ) == {"reasoning_effort": "xhigh"}
+    with pytest.raises(jobs.JobSubmissionRefused):
+        await jobs.validate_models_for_selected_credential(
+            AsyncMock(),
+            models=["openai/gpt-6-other"],
+            selected={CredentialRole.AGENT: credential},
+            agents=["codex"],
+            catalogs=[],
+        )
+    facts = build_credential_display_facts(gateway_base_url="https://gateway.test")
+    assert facts["openai:api_proxy"]["gateway_env"] is None
+    assert (
+        "Refresh models"
+        in unsupported_usage(credential.provider, credential.kind).detail
+    )
+
+
+async def test_codex_proxy_capabilities_survive_a_refresh(monkeypatch):
+    """Only the visible model's public capabilities survive the Codex response."""
+    body = json.dumps(
+        {
+            "models": [
+                {
+                    "slug": "gpt-6-luna",
+                    "visibility": "list",
+                    "display_name": "proxy-secret",
+                    "context_window": 272000,
+                    "input_modalities": ["text", "image"],
+                    "default_reasoning_level": "medium",
+                    "supported_reasoning_levels": [
+                        {"effort": level}
+                        for level in ("low", "medium", "high", "xhigh", "max")
+                    ],
+                },
+                {"slug": "gpt-6-internal", "visibility": "hide"},
+                {
+                    "slug": "gpt-6-plain",
+                    "visibility": "list",
+                    "supported_reasoning_levels": [],
+                },
+            ]
+        }
+    ).encode()
+    monkeypatch.setattr(
+        api_proxy.SystemResolver, "resolve", AsyncMock(return_value=["1.1.1.1"])
+    )
+    monkeypatch.setattr(
+        api_proxy.HttpxEndpointTransport,
+        "request",
+        AsyncMock(return_value=HttpResponse(200, body)),
+    )
+    provider = CredentialProvider.OPENAI
+    listed = await api_proxy.discover_proxy(provider, URL, "proxy-secret")
+    assert listed.endpoint == URL + "/v1/models"
+    credential = SimpleNamespace(
+        credential_id=uuid4(), provider=provider, proxy_url=URL
+    )
+    api_proxy.store_proxy_catalog(credential, listed)
+    assert credential.proxy_models == ["gpt-6-luna", "gpt-6-plain"]
+    assert "proxy-secret" not in json.dumps(credential.proxy_capabilities)
+    luna, plain = api_proxy.proxy_catalog(credential).models
+    assert luna.efforts == ("low", "medium", "high", "xhigh", "max")
+    assert luna.default_effort == "medium"
+    assert luna.context_length == 272000
+    assert luna.input_modalities == ("text", "image")
+    assert not plain.efforts
+
+
+@pytest.mark.parametrize(("provider", "cli", "model"), EXAMPLES)
+async def test_all_families_take_efforts_from_the_same_proxy_listing(
+    monkeypatch, provider, cli, model
+):
+    """One client may serve several families with different per-model levels."""
+    body = json.dumps(
+        {
+            "models": [
+                {
+                    "slug": name,
+                    "visibility": "list",
+                    "supported_reasoning_levels": [{"effort": "high"}],
+                }
+                for _, _, name in EXAMPLES
+            ]
+        }
+    ).encode()
+    monkeypatch.setattr(api_proxy, "public_address", AsyncMock(return_value="1.1.1.1"))
+    request = AsyncMock(return_value=HttpResponse(200, body))
+    monkeypatch.setattr(api_proxy.HttpxEndpointTransport, "request", request)
+    listed = await api_proxy.discover_proxy(
+        CredentialProvider(provider), URL, "proxy-secret"
+    )
+    assert [(m.provider_model_id, m.efforts) for m in listed.models] == [
+        (model, ("high",))
+    ]
+    request.assert_awaited_once()
+
+
+async def test_plain_listing_retry_is_only_for_an_unsupported_query(monkeypatch):
+    """A strict proxy can reject client_version and still list its IDs."""
+    monkeypatch.setattr(api_proxy, "public_address", AsyncMock(return_value="1.1.1.1"))
+    request = AsyncMock(
+        side_effect=[
+            HttpResponse(400, b""),
+            HttpResponse(200, b'{"data":[{"id":"deepseek-flash"}]}'),
+        ]
+    )
+    monkeypatch.setattr(api_proxy.HttpxEndpointTransport, "request", request)
+    listed = await api_proxy.discover_proxy(
+        CredentialProvider.DEEPSEEK, URL, "proxy-secret"
+    )
+    assert [call.args[1] for call in request.await_args_list] == [
+        f"{URL}/v1/models?client_version={pinned_cli('codex').version}",
+        URL + "/v1/models",
+    ]
+    assert listed.models[0].provider_model_id == "deepseek-flash"
+
+
+@pytest.mark.parametrize("paired", [False, True])
+async def test_benchmark_child_binds_both_cli_proxies_without_litellm(
+    monkeypatch, paired
+):
+    """Exercise task admission, credential selection and the separate judge channel."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.services import credentials
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    agent, judge = [
+        UserCredential(
+            credential_id=uuid4(),
+            user_id="owner",
+            proxy_url=URL,
+            proxy_models=[slug],
+            kind=CredentialKind.API_PROXY,
+            provider=CredentialProvider(provider),
+            label=provider,
+            secret_ref="vault/" + provider,
+        )
+        for provider, slug in (
+            ("openai", "gpt-6-luna"),
+            ("anthropic", "claude-haiku-5-5"),
+        )
+    ]
+    from ge_core.ports.model_gateway import ModelTarget
+
+    agent.proxy_models.append("gpt-6")
+    rows = {row.credential_id: row for row in (agent, judge)}
+    session = AsyncMock()
+    session.add = MagicMock()
+    session.get.side_effect = lambda table, key, **kw: rows.get(key)
+    session.scalar.return_value = None
+    session.scalars.return_value = []
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        archive_digest="sha256:" + "a" * 64,
+        digest="sha256:" + "b" * 64,
+        org="owner",
+    )
+    catalogs = MagicMock()
+    catalogs.provider_for_harness.side_effect = lambda name: (
+        api_proxy.MODEL_PROVIDERS.get(name)
+    )
+    lifecycle = MagicMock()
+    from ge_api.adapters.harbor_roster import _credential_kinds
+
+    monkeypatch.setattr(
+        credentials,
+        "native_agent_definitions",
+        lambda: [
+            SimpleNamespace(
+                name="codex",
+                credential_provider=agent.provider,
+                credential_kinds=_credential_kinds("codex", agent.provider),
+                discovery_fallback=False,
+                error=None,
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        jobs, "native_agent_definitions", credentials.native_agent_definitions
+    )
+    job = await jobs.submit_task_job(
+        session,
+        task,
+        may_spend_owner_keys=False,
+        meter=NoopCostMeter(MeterSettings(default_max_job_usd=10.0)),
+        model_catalogs=(),
+        keeps_default_effort=paired,
+        agents=[] if paired else ["codex"],
+        models=None if paired else ["openai/gpt-6-luna"],
+        targets=[
+            ModelTarget("codex", "openai/gpt-6-luna"),
+            ModelTarget("pi", "openai/gpt-6"),
+        ]
+        if paired
+        else None,
+        credential_id=agent.credential_id,
+        judge_credential_id=judge.credential_id,
+        env={
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "claude-haiku-5-5",
+            "CLAUDE_CODE_MODEL_EFFORT": "medium",
+        },
+        platform_gateway=None,
+        gateway_lifecycle=lifecycle,
+        cheaperinference_byok_enabled=True,
+        agent_options=None if paired else {"reasoning_effort": "xhigh"},
+        catalogs=catalogs,
+        submitted_by="owner",
+        environment="gcpbatch",
+        run_group_id=uuid4(),
+    )
+    assert job.gateway_route is None and not lifecycle.mock_calls
+    if paired:
+        assert job.harbor_job_config["agents"] == [
+            {"name": "codex", "model_name": "openai/gpt-6-luna"},
+            {"name": "pi", "model_name": "openai/gpt-6"},
+        ]
+        return
+    assert job.harbor_job_config["agents"] == [
+        {
+            "name": "codex",
+            "model_name": "openai/gpt-6-luna",
+            "kwargs": {"reasoning_effort": "xhigh"},
+        }
+    ]
+    assert {r.name: r.value for r in job.env}["REWARDKIT_JUDGE"] == "claude-code"
+    bindings = {b.role: b.credential_id for b in job.credentials}
+    assert bindings == {
+        CredentialRole.AGENT: agent.credential_id,
+        CredentialRole.JUDGE: judge.credential_id,
+    }
+    monkeypatch.setattr(credentials, "record_credential_use", AsyncMock())
+    store = AsyncMock()
+    store.get.side_effect = lambda ref: ref + "-key"
+    materials = await credentials.resolve_job_credentials(
+        session, store, bindings=bindings, user_id="owner", harness="codex"
+    )
+    assert materials[CredentialRole.AGENT].env == {
+        "OPENAI_API_KEY": "vault/openai-key",
+        "OPENAI_BASE_URL": URL + "/v1",
+    }
+    assert materials[CredentialRole.JUDGE].env == {
+        "ANTHROPIC_API_KEY": "vault/anthropic-key",
+        "ANTHROPIC_BASE_URL": URL,
+    }
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in materials[CredentialRole.JUDGE].unset
+
+
+@pytest.mark.parametrize(
+    ("agent", "model", "expected", "kwargs"),
+    [
+        (
+            "grok-build",
+            "xai/grok-4",
+            "openai/grok-4",
+            {"model_api_format": "openai_chat_completions"},
+        ),
+        (
+            "pi",
+            "deepseek/deepseek-v4-pro",
+            "openai/deepseek-v4-pro",
+            {"model_api": "openai-completions"},
+        ),
+        ("claude-code", "anthropic/claude-haiku-5-5", "claude-haiku-5-5", {}),
+        ("antigravity-cli", "antigravity/gemini-3-pro", "openai/gemini-3-pro", {}),
+    ],
+)
+def test_proxy_launch_uses_client_protocol(agent, model, expected, kwargs):
+    """Harbor's transport prefix belongs to the chosen CLI."""
+    from ge_core.harbor.provider_support import proxy_launch
+
+    assert proxy_launch(agent, model, {"effort": "high"}) == (
+        expected,
+        {**kwargs, "effort": "high"},
+    )
+
+
+def test_proxy_skips_gateway_only_clients():
+    """A LiteLLM-only adapter cannot carry a direct CLI session."""
+    assert not api_proxy.supports_proxy("nemo-agent")
+    assert not api_proxy.supports_proxy("kimi-code")
+
+
+async def test_analysis_lists_a_compatible_proxy(monkeypatch):
+    """An analysis on a different provider's CLI still uses its original client."""
+    from ge_api.services import credentials
+
+    proxy = SimpleNamespace(
+        kind=CredentialKind.API_PROXY, provider=CredentialProvider.DEEPSEEK
+    )
+    monkeypatch.setattr(
+        credentials,
+        "credential_requirements_for_agents",
+        lambda agents: [
+            (CredentialProvider.OPENAI, frozenset({CredentialKind.API_KEY}))
+        ],
+    )
+    monkeypatch.setattr(
+        credentials, "list_credentials", AsyncMock(return_value=[proxy])
+    )
+    _, choices = await credentials.candidate_credentials_for_agent(
+        AsyncMock(), user_id="owner", agent="codex"
+    )
+    assert choices == [proxy]
+
+
+@pytest.mark.parametrize(
+    ("provider", "cli", "slug", "transport", "required"),
+    [
+        ("openai", "codex", "openai/gpt-6-luna", "openai/gpt-6-luna", {}),
+        (
+            "anthropic",
+            "claude-code",
+            "anthropic/claude-haiku-5-5",
+            "claude-haiku-5-5",
+            {},
+        ),
+        (
+            "antigravity",
+            "antigravity-cli",
+            "antigravity/gemini-3-pro",
+            "openai/gemini-3-pro",
+            {},
+        ),
+        (
+            "xai",
+            "grok-build",
+            "xai/grok-4",
+            "openai/grok-4",
+            {"model_api_format": "openai_chat_completions"},
+        ),
+        (
+            "deepseek",
+            "pi",
+            "deepseek/deepseek-v4-pro",
+            "openai/deepseek-v4-pro",
+            {"model_api": "openai-completions"},
+        ),
+    ],
+)
+def test_harbor_role_hosts_and_transport(
+    tmp_path, provider, cli, slug, transport, required
+):
+    """Restricted tasks give each role access to its own endpoint."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.runner import JobSpec
+
+    def material(provider, role, harness):
+        """Resolve a separate public connection per role."""
+        key = SimpleNamespace(
+            provider=CredentialProvider(provider),
+            kind=CredentialKind.API_PROXY,
+            tailnet_id=None,
+            proxy_url="https://" + role + ".example.org/prefix",
+        )
+        return api_proxy.proxy_material(key, role + "-client-secret", harness)
+
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": cli, "model_name": slug}]},
+        credential=material(provider, "agent", cli),
+        judge_credential=material("anthropic", "judge", None),
+        extra_env={
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "claude-haiku-5-5",
+        },
+    )
+    config = runner._render_config(spec)
+    agent = config["agents"][0]
+    assert "agent.example.org" in agent["extra_allowed_hosts"]
+    assert "judge.example.org" not in agent["extra_allowed_hosts"]
+    assert "agent.example.org" not in config["environment"]["extra_allowed_hosts"]
+    assert config["verifier"]["extra_allowed_hosts"] == ["judge.example.org"]
+    assert agent["model_name"] == transport
+    assert agent.get("kwargs", {}) == required
+    assert "client-secret" not in str(config)
+    a, v = runner._credential_channels(spec, tmp_path)
+    assert (
+        "agent-client-secret" in a.env.values()
+        and "judge-client-secret" not in a.env.values()
+    )
+    assert (
+        "judge-client-secret" in v.env.values()
+        and "agent-client-secret" not in v.env.values()
+    )
+
+
+@pytest.mark.parametrize(
+    "clients",
+    [
+        ("codex", "copilot-cli"),
+        ("copilot-cli", "codex"),
+        ("nop", "codex", "copilot-cli"),
+    ],
+)
+def test_multi_harness_proxy_delivery(tmp_path, clients):
+    """A shared agent credential must arrive under each selected CLI's own names."""
+    from ge_cli_core.harbor.supervisor import _inject_channels
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.runner import JobSpec
+
+    key = SimpleNamespace(
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_PROXY,
+        tailnet_id=None,
+        proxy_url=URL,
+    )
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": cli} for cli in clients]},
+        credential=api_proxy.proxy_material(key, "client-secret", None),
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    config = runner._render_config(spec)
+    channels = runner._credential_channels(spec, tmp_path)
+    _inject_channels(config, *channels)
+    env = {a["name"]: a["env"] for a in config["agents"]}
+    assert env["copilot-cli"]["COPILOT_PROVIDER_API_KEY"] == "client-secret"
+    assert env["copilot-cli"]["COPILOT_PROVIDER_BASE_URL"] == URL + "/v1"
+    assert env["copilot-cli"]["COPILOT_PROVIDER_TYPE"] == "openai"
+    assert env["codex"]["OPENAI_API_KEY"] == "client-secret"
+    assert env["codex"]["OPENAI_BASE_URL"] == URL + "/v1"
+    assert "COPILOT_PROVIDER_API_KEY" not in env["codex"]
+    assert "OPENAI_API_KEY" not in env["copilot-cli"]
+    assert "client-secret" not in env.get("nop", {}).values()
+    assert "client-secret" not in channels[1].env.values()
+    assert "client-secret" not in repr(channels)
+
+
+def test_proxy_credentialless_entry_gets_no_agent_key(tmp_path):
+    """A verifier-only job must not give a nop agent the judge's connection."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.runner import JobSpec
+
+    key = SimpleNamespace(
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_PROXY,
+        tailnet_id=None,
+        proxy_url=URL,
+    )
+    material = api_proxy.proxy_material(key, "client-secret", None)
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": "nop"}]},
+        credential=material,
+        judge_credential=material,
+    )
+    agent, judge = LocalHarborRunner(tmp_path, harbor_bin="true")._credential_channels(
+        spec, tmp_path
+    )
+    assert "client-secret" not in agent.env.values()
+    assert judge.env["OPENAI_API_KEY"] == "client-secret"
+
+
+async def test_concurrent_private_streams_share_only_their_peer_pool(monkeypatch):
+    """One peer shares a pool until the final private stream closes."""
+    from ge_api.services import tailnets
+
+    async def join(*args):
+        """Open one socket for each network and peer."""
+        return tailnets._Connection(str(uuid4()), SimpleNamespace(returncode=None))
+
+    monkeypatch.setattr(tailnets, "_connections", {})
+    monkeypatch.setattr(tailnets, "_join", join)
+    network, key, url = uuid4(), SecretStr("test"), "https://proxy.example.ts.net"
+    async with tailnets.peer_transport(network, key, url) as first:
+        close = AsyncMock()
+        monkeypatch.setattr(first, "aclose", close)
+        async with tailnets.peer_transport(network, key, url) as second:
+            assert first is second
+        close.assert_not_awaited()
+        async with tailnets.peer_transport(uuid4(), key, url) as other:
+            assert other is not first
+    close.assert_awaited_once_with()

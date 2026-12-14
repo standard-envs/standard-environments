@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-12-12T16:44:03Z"
+timestamp: "2026-12-14T00:59:32Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -69,7 +69,9 @@ not touch.
 ## Decision
 
 [CLI API proxy credentials](adr-0040-cli-api-proxy.md) leave OAuth refresh
-with the user's proxy. GE refreshes the model list using the proxy client key.
+with the user's proxy. GE uses the proxy client key on save, replacement
+and manual refresh to store model IDs and capabilities together. These
+operations do not ask the subscription worker to refresh an OAuth token.
 
 
 1. **The platform refreshes.** `refresh_codex_auth_json` posts the stored

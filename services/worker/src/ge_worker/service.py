@@ -54,6 +54,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import ORMExecuteState, Session
+from sqlalchemy.orm.attributes import set_committed_value
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -104,6 +105,7 @@ from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.credentials import (
     CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
     REFRESHABLE,
+    SPENDLESS_AGENTS,
     CredentialForbidden,
     CredentialNotFound,
     CredentialRolesConflict,
@@ -194,6 +196,7 @@ from ge_api.services.jobs import (
     prepare_grading_retry,
     prepare_task_job,
     publish_org,
+    regrade_env,
     same_stored_estimate,
     shipped_regrade_root,
     stored_estimate_rose,
@@ -256,7 +259,12 @@ from ge_api.services.worker_wakes import WorkerWakesUnavailable, worker_wakes
 from ge_api.services.workos_invitations import WorkOSInvitations
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_cli_core.models.credential import GATEWAY_KINDS
-from ge_cli_core.models.model_providers import litellm_byok_provider, own_key_judge_row
+from ge_cli_core.models.job_env import effort_selector
+from ge_cli_core.models.model_providers import (
+    litellm_byok_provider,
+    own_key_judge_model,
+    own_key_judge_row,
+)
 from ge_cli_core.models.model_shapes import (
     SELF_HOSTED_MODEL_PREFIX,
     is_self_hosted_model,
@@ -330,12 +338,14 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
+from ge_core.harbor.provider_support import proxy_launch
 from ge_core.harbor.regrade_policy import (
     recorded_trial_complete,
 )
 from ge_core.harbor.task_env import required_host_vars
 from ge_core.harbor.team_environment import is_team_job_config
 from ge_core.harbor.trajectory_metrics import checked_cache_writes
+from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES, finish_queue_for
 from ge_core.layer_manifest import (
     MAX_LAYER_MANIFEST_BYTES,
@@ -437,7 +447,7 @@ from ge_worker.ingest import (
     ingest_job_result,
     record_job_spend_without_result,
 )
-from ge_worker.judge_inspection import task_default_judge_for
+from ge_worker.judge_inspection import proxy_judge, task_default_judge_for
 from ge_worker.local_supervisors import (
     adopt_and_mark_exited_supervisors,
     watch_local_supervisors,
@@ -662,6 +672,49 @@ def _forget_agent_token_without_judge_key(row: JobGatewayRoute | None) -> None:
     # `prepare` and `release` both revoke a key with no saved token by its alias.
     if row is not None and row.judge_secret_ref and row.judge_token_id is None:
         row.token_id = None
+
+
+async def _bind_queued_proxy(
+    session: AsyncSession,
+    job: JobSubmission,
+    release: Callable[[JobSubmission], Awaitable[bool]],
+) -> bool:
+    """Retire a queued proxy's old gateway aliases before binding the CLI directly."""
+    route = job.gateway_route
+    if route is None or route.credential_id is None:
+        return True
+    credential = await session.get(UserCredential, route.credential_id)
+    if (
+        credential is None
+        or credential.kind is not CredentialKind.API_PROXY
+        or credential.user_id != job.submitted_by
+        or credential.secret_ref != route.credential_secret_ref
+    ):
+        return True
+    # Pause clears token IDs even when a key still exists under its alias.
+    if route.released_at is None and not await release(job):
+        return False
+    config = dict(job.harbor_job_config)
+    for key in ("gateway_channel", "gateway_compaction", OWN_KEY_BUDGET_CONFIG_KEY):
+        config.pop(key, None)
+    if checker := config.get(CHECKS_CONFIG_KEY):
+        model, kwargs = proxy_launch(
+            checker["agent"], route.model, checker.get("kwargs") or {}
+        )
+        config[CHECKS_CONFIG_KEY] = {**checker, "model": model, "kwargs": kwargs}
+    else:
+        config["agents"] = [
+            {**entry, "model_name": route.model} for entry in config["agents"]
+        ]
+    job.harbor_job_config = config
+    if job.credential_for(CredentialRole.AGENT) is None:
+        job.credentials.append(
+            JobCredential(role=CredentialRole.AGENT, credential_id=route.credential_id)
+        )
+    await session.delete(route)
+    set_committed_value(job, "gateway_route", None)
+    await session.flush()
+    return True
 
 
 def _judge_selector(job: JobSubmission) -> str | None:
@@ -1366,9 +1419,7 @@ class JobService:
                     session,
                     lifecycle,
                     route=row,
-                    api_base=await gateway_base(
-                        credential, row.catalog_endpoint, api_key
-                    ),
+                    api_base=gateway_base(credential),
                     api_key=api_key,
                 )
             team_aliases: dict[str, str] = {}
@@ -1622,25 +1673,40 @@ class JobService:
             job, await lifecycle.runtime(route), current_gateway=current_gateway
         )
 
-    async def _task_default_judge_selector(
+    async def _resolve_judge_selectors(
         self,
         session: AsyncSession,
         job: JobSubmission,
         bindings: dict[CredentialRole, UUID],
-    ) -> str | None:
-        """The own-key route the tasks' rubrics give a bound saved key (a rubric naming
-        no judge drops the binding); `UnroutableTaskJudge` when none serves it."""
+    ) -> dict[str, str]:
+        """Restore a queued proxy judge or inspect the task's default judge."""
+        selector = _judge_selector(job)
+        if selector and own_key_judge_row(selector) is None:
+            return {}
         credential = await session.get(UserCredential, bindings[CredentialRole.JUDGE])
-        if credential is None or credential.kind not in GATEWAY_KINDS:
-            return None
-        selector = await task_default_judge_for(
+        if credential is None or credential.kind not in (
+            *GATEWAY_KINDS,
+            CredentialKind.API_PROXY,
+        ):
+            return {}
+        if selector:
+            if credential.kind is CredentialKind.API_PROXY:
+                env = {item.name: item.value for item in job.env}
+                direct = proxy_judge(
+                    [own_key_judge_model(selector)],
+                    credential,
+                    env.get(effort_selector(selector) or ""),
+                )
+                job.env = regrade_env(job.env, direct)
+            return {}
+        selectors = await task_default_judge_for(
             self._services.storage, job.harbor_job_config, credential
         )
-        if selector is None:
+        if not selectors:
             # No rubric names a judge: Reward Kit raises NoJudgeError, and no model is
             # known to route, so the key is not handed over.
             del bindings[CredentialRole.JUDGE]
-        return selector
+        return selectors
 
     async def _end_judge_route(self, session: AsyncSession, job_id: UUID) -> None:
         """Mark a finished job's judge route ended, so its key can be revoked."""
@@ -1708,6 +1774,13 @@ class JobService:
         judge = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
         if job.gateway_route is not None or judge is not None:
             request_gateway_cleanup(session)
+
+    async def _release_queued_proxy(self, job: JobSubmission) -> bool:
+        """Only a route manager can retire the aliases before conversion."""
+        return (
+            self._services.gateway_route_lifecycle is not None
+            and await self._release_gateway_route(job)
+        )
 
     async def _release_gateway_route(self, job: JobSubmission) -> bool:
         """Revoke the job's keys, its judge-only one too, and mark its route released;
@@ -2732,14 +2805,22 @@ class JobService:
         # long as the job waited. The vault is the only path to it: reading
         # `~/.codex/auth.json` from the runner would ignore whose job this is
         # and record provenance that is a guess (SPEC 5.3c, ticket 101).
+        if not await _bind_queued_proxy(session, job, self._release_queued_proxy):
+            await self._nack(
+                session,
+                job,
+                error="could not retire the previous proxy route",
+                failure_reason="gateway_transport",
+                failure_retryable=True,
+            )
+            return job
         bindings = {b.role: b.credential_id for b in job.credentials}
         # A judge on a saved API key reaches it through the gateway, so the key stays
         # out of the job's spec; the route below reads it to write the gateway's entry.
-        judge_selector = _judge_selector(job)
-        task_default_selector: str | None = None
-        if judge_selector is None and CredentialRole.JUDGE in bindings:
+        task_default_env: dict[str, str] = {}
+        if CredentialRole.JUDGE in bindings:
             try:
-                task_default_selector = await self._task_default_judge_selector(
+                task_default_env = await self._resolve_judge_selectors(
                     session, job, bindings
                 )
             except UnroutableTaskJudge as exc:
@@ -2757,7 +2838,7 @@ class JobService:
                 await self._discard_grading_retry_wrapper(job)
                 await self._nack_unavailable_bundle(session, job, exc)
                 return job
-            judge_selector = task_default_selector
+        judge_selector = task_default_env.get(JUDGE_SELECTOR) or _judge_selector(job)
         gateway_judge_credential = (
             bindings.pop(CredentialRole.JUDGE, None)
             if own_key_judge_row(judge_selector or "") is not None
@@ -2798,11 +2879,21 @@ class JobService:
                 # and the verifier's judge authenticates independently (R24).
                 # Resolved *here*, one step before the subprocess -- not at
                 # enqueue, where plaintext would sit in a row while queued.
+                entries = job.harbor_job_config.get("agents") or []
+                checker = job.harbor_job_config.get(CHECKS_CONFIG_KEY) or {}
+                # The runner expands a shared connection per CLI for a mixed job.
+                harness = checker.get("agent")
+                if not harness and len(entries) == 1:
+                    name = entries[0].get("name")
+                    harness = name if name not in SPENDLESS_AGENTS else None
                 credentials = await resolve_job_credentials(
                     session,
                     self._services.secrets,
                     bindings=bindings,
                     user_id=job.submitted_by,
+                    harness=harness,
+                    job=job,
+                    judge_defaults=task_default_env,
                 )
             except (
                 CredentialUnusable,
@@ -2963,10 +3054,7 @@ class JobService:
             # Non-secret selectors like `REWARDKIT_JUDGE`. Submission validates
             # exact registered pairs, and the runner repeats the check at the
             # process boundary so even a raw insert cannot smuggle a credential.
-            extra_env={row.name: row.value for row in job.env}
-            | (
-                {JUDGE_SELECTOR: task_default_selector} if task_default_selector else {}
-            ),
+            extra_env={row.name: row.value for row in job.env} | task_default_env,
             credential=credentials.get(CredentialRole.AGENT),
             judge_credential=credentials.get(CredentialRole.JUDGE),
             model_route=model_route,
