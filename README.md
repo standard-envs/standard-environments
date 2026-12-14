@@ -2,16 +2,12 @@
 
 **Evaluate and refine agentic workflows for any business outcome.**
 
-Your workflows get better on their own, and every change is proven on evaluations
-built from your own work before it ships.
+Take a workflow, create or refine a skill from it, set it up to refine itself, build
+evaluations from it, and benchmark it against other models and harnesses, or against
+any open-source benchmark.
 
-Standard Environments closes the loop between running agents and improving them.
-When a run of your workflow ends, its traces come in, an agent reads what
-happened and plans changes to the workflow's skills, plugins and code, each change
-tied to the evidence behind it. The loop stops at the plan for you to review or
-opens a pull request. Then it turns the refined skills into Harbor evaluations, so
-you can test the change across models, harnesses and reasoning levels, on cost and
-reliability as well as score, before you ship it.
+Every change is tied to the run evidence behind it and proven on evaluations built
+from your own work before it ships, on cost and reliability as well as score.
 
 Standard Environments is also a benchmark platform: a forkable catalog of open-source
 benchmarks, evaluations built from your own apps and data, runs on your own keys
@@ -20,36 +16,47 @@ every transcript. Anyone can read the public results at
 [standardenvs.com](https://standardenvs.com); running work there is invite-only
 early access for now.
 
-## The loop: trace to skill to eval
+## From workflow to benchmark
 
 Today the loop runs as the Trace to Skill plugin for your coding agent, and it is
 moving into the app.
 
-1. **Collect.** Your workflow (agent lanes, an agent team, a pipeline) saves each
-   run's agent logs to a run folder: Claude Code, Codex, Antigravity, Grok and pi
-   are supported. Saving a run sends an event, and the loop wakes on it; nothing
-   polls.
-2. **Refine.** A planner reads the run's whole session tree (the lead and every seat
-   under it) along with the run's tickets, review rounds and grades. It writes a plan
-   for the workflow's own repository where every item cites the run evidence it rests
-   on, then stops at the plan or builds it and opens a pull request. Lanes can be
-   refined one by one, or grouped so that one master plan merges repeated findings and
-   settles conflicting ones on the evidence. The loop refines its own runs too.
-3. **Learn skills.** Sessions become evidence packets, and your agent proposes a
-   skill in which every step cites real events. The skill is tested against a
-   baseline in paired trials, a person approves it, and it exports as a Claude Code
-   or Codex plugin.
+1. **Take a workflow.** Your workflow (agent lanes, an agent team, a pipeline) saves
+   each run's agent logs to a run folder. Any harness works. More than 70 are
+   supported out of the box, including Claude Code, Codex, Antigravity, Grok and pi.
+   On the Harnesses page you can browse a harness's original source when its project
+   is cataloged on GitHub, and its Harbor adapter otherwise, and fork a GitHub
+   original to push your version back to the platform. The two harnesses hosted on
+   Hugging Face link to their upstream instead.
+2. **Create or refine a skill.** Sessions become evidence packets, and your agent
+   proposes a new skill in which every step cites real events. For skills, plugins
+   and code the workflow already has, a planner reads the run's whole session tree
+   (the lead and every seat under it) along with the run's tickets, review rounds and
+   grades, and writes a plan for the workflow's own repository where every item cites
+   the run evidence it rests on. It stops at the plan or builds it and opens a pull
+   request. A new skill is tested against a baseline in paired trials, a person
+   approves it, and it exports as a Claude Code or Codex plugin.
+3. **Let it refine itself.** Saving a run sends an event, and the loop wakes on it;
+   nothing polls. Lanes can be refined one by one, or grouped so that one master plan
+   merges repeated findings and settles conflicting ones on the evidence. The loop
+   refines its own runs too.
 4. **Build evals.** A skill or plugin becomes a Harbor task. A builder agent creates
    it in a container, and it is kept only if it passes every check: `harbor lint`,
    `harbor check` against Harbor's quality rubric, doing nothing scores zero, the
    reference solution scores full marks, and `harbor analyze` finds no reward hacking.
-   You choose the shape, a single task or ordered steps, and team (multi-agent) tasks
-   come next.
-5. **Test before you ship.** Run those evaluations here across the models and
-   harnesses you are choosing between, your own harnesses included, and compare
-   precision, recall, F1, cost and tokens on the same cases as the baseline. The
-   evaluations are ordinary Harbor tasks you own, so they change as the business
-   does: new data, harder cases, different judges.
+   You choose the shape: a single-agent task, ordered steps, or a multi-agent
+   coordination task. If the eval builder is too much at first, start from the
+   `se` CLI: `se task ls` finds tasks that fit what you need, `se task fork` checks
+   out a private copy, you change the data that goes in and comes out, `se run` runs
+   it locally, and `se push` uploads it to your private tasks on the platform, ready
+   to run there.
+5. **Benchmark across models and harnesses.** Run those evaluations here across the
+   models, harnesses and reasoning levels you are choosing between, your own
+   harnesses included, and compare precision, recall, F1, cost and tokens on the same
+   cases as the baseline. The evaluations are ordinary Harbor tasks you own, so they
+   change as the business does: new data, harder cases, different judges.
+6. **Benchmark on open-source benchmarks.** Do the same on any open-source benchmark
+   in the catalog, or fork the tasks you need into a benchmark of your own.
 
 ## The platform
 
@@ -142,7 +149,7 @@ task.
 | Orchestrator | `services/orchestrator/` | Temporal workers for dataset publication and for runner images, which the signer builds on Cloud Build and signs (`infra/runner-builder/`). |
 | Gateway runtime | `services/gateway-runtime/` | Inference-only facade in front of the platform LiteLLM gateway. |
 | Zero | `services/zero/` | Self-hosted Rocicorp Zero on its own VM: a read replica of task, trial, run and leaderboard display rows that keeps open pages current. Cloud SQL stays authoritative and every write goes through the API. |
-| CLI | `cli/` | `se` (also installed as `ge`): a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`se task init/validate`, `se run`, `se grade`, `se doctor`, `se registry …`). It does not call the API. |
+| CLI | `cli/` | `se` (also installed as `ge`): a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`se task init/validate`, `se run`, `se grade`, `se doctor`, `se registry …`). Running and checking tasks (`se run`, `se grade`, `se task init/validate`, `se doctor`) does not touch the platform, though `se task validate` sends the task to a hosted model for a quality check unless you pass `--skip-quality`; `se auth`, `se task ls/pull/fork`, `se push`, `se harness pull/push`, `se skills push`, `se traces push`, `se mcp push/pull` and `se models refresh` reach the platform with your login. |
 | CLI contracts | `packages/ge-cli-core/` | The task layout, validity gate and Harbor scoring contracts the CLI shares with the platform, so a task checked on a laptop and on the server is checked by one definition. |
 | Core | `packages/ge-core/` | Shared contracts: ports, domain models, settings, and the local and cloud adapters. Application code imports protocols from `ge_core.ports`; `ge_core.adapters.factory` is the one wiring point. |
 | Criteria | `packages/ge-criteria/` | Rewardkit-compatible `@criterion` functions that score spreadsheets, documents, databases and structured output. |

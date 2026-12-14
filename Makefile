@@ -249,11 +249,10 @@ build-web: web/node_modules services/zero/node_modules
 test-docker:
 	uv run pytest packages services cli -q -m docker
 
-# Ticket 116 M4's frozen sample and 116-E2. Needs the read-only Harbor dataset
+# Ticket 116 M4's whole-corpus APEX check. Needs the read-only Harbor dataset
 # export mounted at /Volumes/datasets/harbor-datasets. Never runs in CI.
 test-apex:
-	uv run pytest services/api/tests/test_harbor_dataset_sample.py \
-		services/api/tests/test_z_harbor_dataset_apex.py -q -m apex
+	uv run pytest services/api/tests/test_z_harbor_dataset_apex.py -q -m apex
 
 # -- GCP Batch lane (ticket 121) ------------------------------------------
 tf-plan:

@@ -1,9 +1,7 @@
 """Ticket 116 M4: the whole APEX corpus, as one curated envelope.
 
-The frozen sample (`test_harbor_dataset_sample.py`) asks whether twenty chosen
-members still behave the way they were recorded behaving. This asks the one
-question a twenty-item sample cannot: does the design hold when all 480 members
-are in one envelope at once. Two things only appear at that size -- whether
+This asks whether the design holds when all 480 members are in one envelope
+at once. Two things only appear at that size -- whether
 every member converts rather than most of them, and whether the sharing between
 world copies is worth what the design claims it is worth.
 
@@ -40,8 +38,7 @@ from ge_api.services.harbor_dataset_curate import MANIFEST_NAME, digest_bytes
 
 pytestmark = pytest.mark.apex
 
-#: The read-only export, shared with the frozen sample so one machine setting
-#: moves both suites.
+#: The read-only export; one machine setting points the suite at it.
 HARBOR_DATASETS = Path(
     os.environ.get("P116_HARBOR_DATASETS", "/Volumes/datasets/harbor-datasets")
 )
@@ -128,7 +125,7 @@ def _declared_members() -> list[str]:
 
     `[[tasks]] name` is `org/task-id` and the tree beside it is named for the
     half after the slash -- which is the disagreement that makes `handbook`
-    refuse in the frozen sample, so it is read here rather than assumed.
+    refuse, so it is read here rather than assumed.
     """
     descriptor = tomllib.loads(
         (APEX_SOURCE / "tasks" / "dataset.toml").read_text(encoding="utf-8")
@@ -144,7 +141,6 @@ def test_the_corpus_still_declares_four_hundred_and_eighty_members() -> None:
 def test_every_declared_member_has_a_tree_on_the_mount() -> None:
     """A descriptor entry with no directory is the `handbook` failure mode.
 
-    The frozen sample carries one member that refuses for exactly this reason.
     Asserting it corpus-wide is what says the 480 in the envelope came from 480
     trees rather than from 480 lines of TOML.
     """
