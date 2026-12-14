@@ -1507,10 +1507,12 @@ def test_task_direct_ar_refs_and_local_docker_diff_ids(tmp_path: Path) -> None:
     assert _local_docker_layer_diff_ids(docker=str(fake_docker)) == frozenset(
         {"sha256:aaa", "sha256:bbb"}
     )
-    # Fail-open when docker pull returns non-zero.
-    assert (
-        _prepull_ar_image(toml_ref, tmp_path / "missing", docker=str(fake_docker))
-        is None
+    # Fail-open when docker pull returns non-zero (returns (False, rx_or_none)).
+    assert _prepull_ar_image(
+        toml_ref, tmp_path / "missing", docker=str(fake_docker)
+    ) == (
+        False,
+        None,
     )
 
 
@@ -1911,15 +1913,26 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     )
     from ge_core.gcp_batch.usage import PhaseUsage
 
-    # 1. Compose interpolation resolves `${X:-ar_ref}` to the effective AR digest ref.
+    # 1. Compose interpolation resolves `${X:-ar_ref}` in image & type=image volume.
     interp_ref = "us-west1-docker.pkg.dev/pub/repo/interp@sha256:" + "8" * 64
+    vol_img_ref = "europe-west1-docker.pkg.dev/pub/repo/volimg@sha256:" + "9" * 64
     interp_task = tmp_path / "interp-task"
     (interp_task / "environment").mkdir(parents=True)
     (interp_task / "task.toml").write_text("[environment]\n")
     (interp_task / "environment" / "docker-compose.yaml").write_text(
         f"services:\n  app:\n    image: ${{CUSTOM_IMG:-{interp_ref}}}\n"
+        f"    volumes:\n      - type: image\n"
+        f"        source: ${{VOL_IMG:-{vol_img_ref}}}\n"
+        f"        target: /data\n"
     )
-    assert _task_direct_ar_refs(interp_task) == {interp_ref}
+    assert _task_direct_ar_refs(interp_task) == {interp_ref, vol_img_ref}
+    # Keep a single-ref task for the prepull failure cases below.
+    single_interp_task = tmp_path / "single-interp-task"
+    (single_interp_task / "environment").mkdir(parents=True)
+    (single_interp_task / "task.toml").write_text("[environment]\n")
+    (single_interp_task / "environment" / "docker-compose.yaml").write_text(
+        f"services:\n  app:\n    image: ${{CUSTOM_IMG:-{interp_ref}}}\n"
+    )
 
     # 2. Independent builders each sum cold downloads (completed & partial) + platform.
     base_ref = "us-west1-docker.pkg.dev/p/ge-source-mirror/base@sha256:" + "a" * 64
@@ -1949,7 +1962,7 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     #    and a failing measure_registry_pull sets `registry_pull_incomplete=True`.
     harbor = _fake_harbor(tmp_path)
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
-    stored_interp = await task_cas.put_dir_layered(interp_task)
+    stored_interp = await task_cas.put_dir_layered(single_interp_task)
     manifest = manifest.model_copy(
         update={
             "task_archive_digests": [stored_interp.digest],
@@ -1986,7 +1999,7 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         stage=lambda _images: None,
         usage=_Sampled(),
         net_dev=net_dev,
-        prepull_ar_image=lambda _ref, _dev: None,
+        prepull_ar_image=lambda _ref, _dev: (False, 0),
         local_repo_digests=lambda: frozenset(),
         measure_registry_pull=spy_measure,
     )
@@ -1995,6 +2008,76 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
     )
     assert usage_none.registry_pull_incomplete is False
+
+    # Failed same-region pre-pull transferring 500 MB before returning non-zero
+    # preserves those 500 MB in pull_by_region so 0 bytes leak to Cloud NAT.
+    net_500 = tmp_path / "net_500"
+    net_500.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    net_500_after = (
+        "Inter-| R | T\\n face |b\\n ens4: 500000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    failing_docker = tmp_path / "docker_fail_500"
+    failing_docker.write_text(
+        f'#!/bin/sh\nprintf "{net_500_after}" > "{net_500}"\nexit 1\n'
+    )
+    failing_docker.chmod(0o755)
+    from ge_core.gcp_batch.runner import _prepull_ar_image
+
+    assert _prepull_ar_image(interp_ref, net_500, docker=str(failing_docker)) == (
+        False,
+        500_000_000,
+    )
+    net_500.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work_fail_500",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_500,
+        prepull_ar_image=partial(_prepull_ar_image, docker=str(failing_docker)),
+        local_repo_digests=lambda: frozenset(),
+        measure_registry_pull=spy_measure,
+    )
+    assert fallback_calls == []
+    usage_500 = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert usage_500.registry_pull_bytes_by_region == {"us-west1": 500_000_000}
+    assert usage_500.registry_pull_bytes == 500_000_000
+    assert usage_500.net_rx_bytes == 500_000_000
+    assert usage_500.registry_pull_incomplete is False
+
+    # Failed pre-pull with unreadable NIC rx marks registry_pull_incomplete=True.
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work_fail_unknown_rx",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_dev,
+        prepull_ar_image=lambda _ref, _dev: (False, None),
+        local_repo_digests=lambda: frozenset(),
+        measure_registry_pull=spy_measure,
+    )
+    usage_unknown = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert usage_unknown.registry_pull_incomplete is True
 
     # Now simulate Harbor actually pulling `interp_ref` after pre-pull failed,
     # while `measure_registry_pull` returns None -> `registry_pull_incomplete=True`.

@@ -138,3 +138,10 @@
   status: pass
   method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md lines 75-97 after round-6 security fix r4908895776."
   details: "Documented active-role/recipe scoping, fetch-header-only matching, and observed-layer-transfer requirement before DONE in TaskImageBuilder._BuildPullTracker."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T06:35:00.092068Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md lines 75-97 after round-7 fixes."
+  details: "Documented Compose image volume mounts, exact-ref/unique-digest BuildKit matching, preserved rx bytes on failed direct pre-pulls, idempotent upgrade rerun, and GCS dual-region scopes (nam4/eur4/asia1)."

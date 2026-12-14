@@ -22,15 +22,18 @@ _MEASUREMENT_BYTE_COLUMNS = (
 def upgrade() -> None:
     """Add nullable VM transfer byte columns and Stripe transfer delivery source.
 
-    Every CHECK on an existing table is added `NOT VALID` and validated in an
-    autocommit block so reads and attempt-close writes are never blocked by a
-    full-table scan under `ACCESS EXCLUSIVE`.
+    Every DDL step is idempotent so an interrupted rerun after the autocommit
+    boundary safely finishes remaining `VALIDATE CONSTRAINT` calls. Every CHECK
+    on an existing table is added `NOT VALID` and validated in an autocommit
+    block so reads and attempt-close writes are never blocked by a full-table
+    scan under `ACCESS EXCLUSIVE`.
     """
     for col in _MEASUREMENT_BYTE_COLUMNS:
         check_name = f"ck_compute_usage_measurements_{col}_non_negative"
         op.add_column(
             "compute_usage_measurements",
             sa.Column(col, sa.BigInteger(), nullable=True),
+            if_not_exists=True,
         )
         op.execute(
             "ALTER TABLE compute_usage_measurements "
@@ -52,11 +55,23 @@ def upgrade() -> None:
     op.add_column(
         "stripe_usage_deliveries",
         sa.Column("transfer_event_id", sa.Uuid(), nullable=True),
+        if_not_exists=True,
     )
-    op.create_unique_constraint(
-        op.f("uq_stripe_usage_deliveries_transfer_event_id"),
-        "stripe_usage_deliveries",
-        ["transfer_event_id"],
+    uq_name = "uq_stripe_usage_deliveries_transfer_event_id"
+    # bounded: catalog lookup for one constraint name so reruns stay idempotent.
+    op.execute(
+        f"""
+        DO $$ BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conname = '{uq_name}'
+              AND conrelid = 'stripe_usage_deliveries'::regclass
+          ) THEN
+            ALTER TABLE stripe_usage_deliveries
+              ADD CONSTRAINT {uq_name} UNIQUE (transfer_event_id);
+          END IF;
+        END $$
+        """
     )
     xor_check = "ck_stripe_usage_deliveries_exactly_one_source"
     op.execute(

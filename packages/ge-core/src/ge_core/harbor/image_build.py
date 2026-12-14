@@ -98,16 +98,25 @@ class _BuildPullTracker:
     """Scan BuildKit `--progress plain` output incrementally before tail truncation."""
 
     def __init__(self, registry_images: Mapping[str, str]) -> None:
-        self._targets: list[tuple[str, tuple[str, ...]]] = []
+        self._exact_targets: list[tuple[str, tuple[str, ...]]] = []
+        digest_refs: dict[str, set[str]] = {}
         for alias, ref in registry_images.items():
             if not ref:
                 continue
             tokens: list[str] = [ref]
-            if "@sha256:" in ref:
-                tokens.append("@" + ref.split("@", 1)[1])
             if alias:
                 tokens.append(f"[context {alias}]")
-            self._targets.append((ref, tuple(tokens)))
+            self._exact_targets.append((ref, tuple(tokens)))
+            if "@sha256:" in ref:
+                digest_token = "@" + ref.split("@", 1)[1]
+                digest_refs.setdefault(digest_token, set()).add(ref)
+        # Use digest-only matching only when that digest uniquely identifies one target.
+        self._unique_digest_targets: list[tuple[str, str]] = [
+            (next(iter(refs)), digest_token)
+            for digest_token, refs in digest_refs.items()
+            if len(refs) == 1
+        ]
+        self._targets = self._exact_targets
         self._pending = ""
         self._step_refs: dict[str, set[str]] = {}
         self._step_done: set[str] = set()
@@ -169,9 +178,15 @@ class _BuildPullTracker:
         if "[internal] load metadata" in body:
             return
         if _BUILDKIT_FETCH_HEADER_RE.match(body):
-            for ref, tokens in self._targets:
+            matched_exact = False
+            for ref, tokens in self._exact_targets:
                 if any(token in body for token in tokens):
                     self._step_refs.setdefault(step_id, set()).add(ref)
+                    matched_exact = True
+            if not matched_exact:
+                for ref, digest_token in self._unique_digest_targets:
+                    if digest_token in body:
+                        self._step_refs.setdefault(step_id, set()).add(ref)
             return
         if body.startswith("CACHED"):
             self._step_cached.add(step_id)

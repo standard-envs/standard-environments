@@ -1172,3 +1172,19 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
     # Fourth build: RUN echoes of verifier/same-role digests + zero-transfer DONE -> [].
     assert build_events[3]["pulled_refs"] == []
     assert "partial_pull_bytes" not in build_events[3]
+
+    # Mirror pair sharing one digest: west-only fetch matches ONLY west, not east.
+    shared_digest = "sha256:" + "e" * 64
+    east_mirror = f"us-east1-docker.pkg.dev/p/ge/img@{shared_digest}"
+    west_mirror = f"us-west1-docker.pkg.dev/p/ge/img@{shared_digest}"
+    tracker = image_build._BuildPullTracker(
+        {"east:1": east_mirror, "west:1": west_mirror}
+    )
+    tracker.feed(
+        (
+            f"#5 [1/2] FROM {west_mirror}\n"
+            f"#5 {layer_a} 10.0MB / 10.0MB 0.2s done\n"
+            "#5 DONE 0.3s\n"
+        ).encode()
+    )
+    assert tracker.finish() == ([west_mirror], {})

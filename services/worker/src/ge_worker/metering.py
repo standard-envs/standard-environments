@@ -464,15 +464,22 @@ async def record_start(
 
 #: GCP multi-region prefixes covering every single-region location in that continent.
 _MULTI_REGIONS = frozenset({"us", "europe", "asia"})
+#: GCS predefined dual-region locations mapped to their member single regions.
+_DUAL_REGIONS: dict[str, frozenset[str]] = {
+    "nam4": frozenset({"us-central1", "us-east1"}),
+    "eur4": frozenset({"europe-north1", "europe-west4"}),
+    "asia1": frozenset({"asia-northeast1", "asia-northeast2"}),
+}
 
 
 def _same_region_scope(attempt_region: str, home_region: str) -> bool:
-    """Whether *attempt_region* sits within *home_region* (exact or multi-region)."""
+    """Whether *attempt_region* sits within *home_region* (exact, multi, or dual)."""
     if attempt_region == home_region:
         return True
-    return home_region in _MULTI_REGIONS and attempt_region.startswith(
-        f"{home_region}-"
-    )
+    if home_region in _MULTI_REGIONS and attempt_region.startswith(f"{home_region}-"):
+        return True
+    members = _DUAL_REGIONS.get(home_region)
+    return members is not None and attempt_region in members
 
 
 async def _record_vm_transfers(

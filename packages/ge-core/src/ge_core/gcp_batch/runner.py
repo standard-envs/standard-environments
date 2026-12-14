@@ -447,12 +447,24 @@ def _task_direct_ar_refs(
             if not isinstance(services, Mapping):
                 continue
             for cfg in services.values():
-                compose_ref: object = (
-                    cfg.get("image") if isinstance(cfg, Mapping) else None
-                )
+                if not isinstance(cfg, Mapping):
+                    continue
+                raw_refs: list[str] = []
+                compose_ref: object = cfg.get("image")
                 if isinstance(compose_ref, str):
+                    raw_refs.append(compose_ref)
+                volumes = cfg.get("volumes")
+                if isinstance(volumes, list):
+                    for vol in volumes:
+                        if (
+                            isinstance(vol, Mapping)
+                            and vol.get("type") == "image"
+                            and isinstance(vol.get("source"), str)
+                        ):
+                            raw_refs.append(vol["source"])
+                for raw_ref in raw_refs:
                     resolved_ref = _resolve_compose_image_interpolation(
-                        compose_ref, env
+                        raw_ref, env
                     ).strip()
                     if (
                         "@sha256:" in resolved_ref
@@ -624,7 +636,9 @@ async def run_phase(
     net_dev: Path = Path("/proc/net/dev"),
     measure_registry_pull: Callable[..., Awaitable[dict[str, int] | None]]
     | None = None,
-    prepull_ar_image: Callable[[str, Path], int | None] | None = None,
+    prepull_ar_image: (
+        Callable[[str, Path], int | tuple[bool, int | None] | None] | None
+    ) = None,
     local_layer_diff_ids: Callable[[], Collection[str]] | None = None,
     local_repo_digests: Callable[[], Collection[str]] | None = None,
 ) -> PhaseDone:
@@ -760,14 +774,15 @@ async def run_phase(
     pull_measured = False
     measured_pull_refs: set[str] = set()
 
-    def _record_pull(remote: str, n_bytes: int) -> None:
+    def _record_pull(remote: str, n_bytes: int, *, mark_measured: bool = True) -> None:
         """Accumulate actual wire rx bytes for *remote* under its AR region."""
         nonlocal pull_measured
         region = registry_region_for(remote)
         if region is None:
             return
         pull_measured = True
-        measured_pull_refs.add(remote)
+        if mark_measured:
+            measured_pull_refs.add(remote)
         pull_by_region[region] = pull_by_region.get(region, 0) + max(n_bytes, 0)
 
     stage_fn: Callable[[dict[str, str]], None]
@@ -786,13 +801,24 @@ async def run_phase(
     # Task source dependencies are fetched only inside the isolated builder.
     await asyncio.to_thread(stage_fn, staged_images)
     failed_direct_ar_refs: set[str] = set()
+    prepull_rx_unknown = False
     if not approvals and prepull_ar_image is not None:
         for ref in sorted(direct_ar_refs - set(staged_images.values())):
             pulled = await asyncio.to_thread(prepull_ar_image, ref, net_dev)
-            if pulled is not None:
-                _record_pull(ref, pulled)
+            if isinstance(pulled, tuple):
+                succeeded, rx_bytes = pulled
+            else:
+                succeeded, rx_bytes = (pulled is not None), pulled
+            if succeeded and rx_bytes is not None:
+                _record_pull(ref, rx_bytes)
             else:
                 failed_direct_ar_refs.add(ref)
+                if rx_bytes is not None:
+                    # Preserve wire rx bytes transferred before failure so PGA
+                    # traffic is never billed as Cloud NAT.
+                    _record_pull(ref, rx_bytes, mark_measured=False)
+                else:
+                    prepull_rx_unknown = True
     pre_harbor_digests: frozenset[str] = frozenset()
     if failed_direct_ar_refs and local_repo_digests is not None:
         with suppress(Exception):
@@ -1121,7 +1147,7 @@ async def run_phase(
     ]
     if unmeasured_host_refs:
         measure_batches.append((unmeasured_host_refs, cached_diff_ids, None))
-    registry_pull_incomplete = False
+    registry_pull_incomplete = prepull_rx_unknown
     if measure_registry_pull is not None:
         if measure_batches:
             accepts_platforms = False
@@ -1318,8 +1344,8 @@ def _local_docker_layer_diff_ids(docker: str = "docker") -> frozenset[str]:
 
 def _prepull_ar_image(
     remote: str, net_dev: Path = Path("/proc/net/dev"), *, docker: str = "docker"
-) -> int | None:
-    """Best-effort pull of one direct AR ref, returning host NIC rx delta bytes."""
+) -> tuple[bool, int | None]:
+    """Best-effort pull of one direct AR ref, returning `(succeeded, rx_delta)`."""
     before = read_net_dev(net_dev)
     try:
         out = subprocess.run(
@@ -1329,11 +1355,14 @@ def _prepull_ar_image(
             timeout=1800,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    if out.returncode != 0 or before is None:
-        return None
-    after = read_net_dev(net_dev)
-    return None if after is None else net_dev_delta(before, after)[0]
+        after = read_net_dev(net_dev) if before is not None else None
+        rx = (
+            None if before is None or after is None else net_dev_delta(before, after)[0]
+        )
+        return False, rx
+    after = read_net_dev(net_dev) if before is not None else None
+    rx = None if before is None or after is None else net_dev_delta(before, after)[0]
+    return out.returncode == 0, rx
 
 
 def _local_docker_repo_digests(docker: str = "docker") -> frozenset[str]:

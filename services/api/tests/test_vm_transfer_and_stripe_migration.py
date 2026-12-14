@@ -51,10 +51,9 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
 ) -> None:
     """Upgrade adds columns, XOR check and unique key; downgrade guards live data."""
     module = _load_migration()
-    added_cols: list[tuple[str, str]] = []
+    added_cols: list[tuple[str, str, bool]] = []
     altered_cols: list[tuple[str, str, bool | None]] = []
     created_checks: list[tuple[str, str, str, bool]] = []
-    created_uniques: list[tuple[str, str, list[str]]] = []
     dropped_constraints: list[tuple[str, str]] = []
     dropped_cols: list[tuple[str, str]] = []
     executed: list[str] = []
@@ -83,7 +82,9 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
     monkeypatch.setattr(
         alembic.op,
         "add_column",
-        lambda table, col, **_kw: added_cols.append((table, col.name)),
+        lambda table, col, **kw: added_cols.append(
+            (table, col.name, bool(kw.get("if_not_exists")))
+        ),
     )
     monkeypatch.setattr(
         alembic.op,
@@ -95,13 +96,6 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
         "create_check_constraint",
         lambda name, table, expr, **kw: created_checks.append(
             (name, table, expr, bool(kw.get("postgresql_not_valid")))
-        ),
-    )
-    monkeypatch.setattr(
-        alembic.op,
-        "create_unique_constraint",
-        lambda name, table, cols, **_kw: created_uniques.append(
-            (name, table, list(cols))
         ),
     )
     monkeypatch.setattr(
@@ -118,20 +112,16 @@ def test_upgrade_and_downgrade_manage_columns_xor_and_data_guards(
 
     module.upgrade()
     assert added_cols == [
-        ("compute_usage_measurements", "cas_read_bytes"),
-        ("compute_usage_measurements", "registry_pull_bytes"),
-        ("compute_usage_measurements", "net_rx_bytes"),
-        ("compute_usage_measurements", "net_tx_bytes"),
-        ("stripe_usage_deliveries", "transfer_event_id"),
+        ("compute_usage_measurements", "cas_read_bytes", True),
+        ("compute_usage_measurements", "registry_pull_bytes", True),
+        ("compute_usage_measurements", "net_rx_bytes", True),
+        ("compute_usage_measurements", "net_tx_bytes", True),
+        ("stripe_usage_deliveries", "transfer_event_id", True),
     ]
     assert altered_cols == [("stripe_usage_deliveries", "attempt_id", True)]
-    assert created_uniques == [
-        (
-            "uq_stripe_usage_deliveries_transfer_event_id",
-            "stripe_usage_deliveries",
-            ["transfer_event_id"],
-        )
-    ]
+    upgrade_sql = "\n".join(executed)
+    assert "uq_stripe_usage_deliveries_transfer_event_id" in upgrade_sql
+    assert "pg_constraint" in upgrade_sql
     check_map = {name: (table, expr, nv) for name, table, expr, nv in created_checks}
     assert check_map["ck_stripe_usage_deliveries_exactly_one_source"] == (
         "stripe_usage_deliveries",

@@ -633,3 +633,54 @@ async def test_cas_bucket_location_override_and_launch_time_external_ip(
         external_ip=False,
     )
     assert recorded == [(TransferKind.CLOUD_NAT_PROCESSING, 500)]
+
+
+async def test_gcs_dual_region_cas_scopes_match_member_regions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dual-region CAS buckets (`nam4`, `eur4`, `asia1`) cover member single regions."""
+    recorded: list[tuple[TransferKind | str, int]] = []
+
+    async def capture(
+        _s: AsyncSession, meta: TransferMeta, n: int, **_kw: Any
+    ) -> RecordedTransfer:
+        recorded.append((meta.transfer_kind, n))
+        return RecordedTransfer(uuid4(), Decimal(1), Decimal(2), 0)
+
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture)
+
+    # Member regions inside nam4/eur4/asia1 -> 0 inter-region CAS.
+    for cas_loc, vm_region in (
+        ("nam4", "us-central1"),
+        ("nam4", "us-east1"),
+        ("eur4", "europe-west4"),
+        ("asia1", "asia-northeast1"),
+    ):
+        attempt = _attempt(region=vm_region)
+        await record_close(
+            cast(AsyncSession, _Session(attempt)),
+            attempt.attempt_key,
+            running_at=RUNNING_AT,
+            ended_at=ENDED_AT,
+            outcome=AttemptOutcome.COMPLETED,
+            usage={"cas_read_bytes": 500},
+            vm_transfer=VmTransferContext(
+                cas_region=cas_loc, registry_region=vm_region, external_ip=True
+            ),
+        )
+    assert recorded == []
+
+    # Outside nam4 (`us-west1`) -> bills inter-region CAS.
+    attempt_out = _attempt(region="us-west1")
+    await record_close(
+        cast(AsyncSession, _Session(attempt_out)),
+        attempt_out.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage={"cas_read_bytes": 500},
+        vm_transfer=VmTransferContext(
+            cas_region="nam4", registry_region="us-west1", external_ip=True
+        ),
+    )
+    assert recorded == [(TransferKind.GCS_INTER_REGION_NA, 500)]
