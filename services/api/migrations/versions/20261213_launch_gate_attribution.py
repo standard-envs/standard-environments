@@ -72,11 +72,13 @@ def upgrade() -> None:
                 nullable=True,
             ),
         )
+    # bounded: DDL only; defines functions or triggers and touches no rows.
     op.execute(attempt_organization_sql(tuple(SUBJECT_TABLES)))
 
 
 def downgrade() -> None:
     """Read only jobs and analyses again, then drop the columns."""
+    # bounded: DDL only; defines functions or triggers and touches no rows.
     op.execute(attempt_organization_sql(EARLIER_KINDS))
     for table in reversed(NEW_TABLES):
         op.drop_column(table, "organization_id")
