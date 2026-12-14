@@ -668,16 +668,15 @@ def _forget_agent_token_without_judge_key(row: JobGatewayRoute | None) -> None:
         row.token_id = None
 
 
-async def _bind_queued_proxy(session: AsyncSession, job: JobSubmission) -> None:
-    """Bind a queued proxy directly before the gateway issues a key."""
+async def _bind_queued_proxy(
+    session: AsyncSession,
+    job: JobSubmission,
+    release: Callable[[JobSubmission], Awaitable[bool]],
+) -> bool:
+    """Retire a queued proxy's old gateway aliases before binding the CLI directly."""
     route = job.gateway_route
-    if (
-        route is None
-        or route.credential_id is None
-        or route.token_id
-        or route.judge_token_id
-    ):
-        return
+    if route is None or route.credential_id is None:
+        return True
     credential = await session.get(UserCredential, route.credential_id)
     if (
         credential is None
@@ -685,7 +684,10 @@ async def _bind_queued_proxy(session: AsyncSession, job: JobSubmission) -> None:
         or credential.user_id != job.submitted_by
         or credential.secret_ref != route.credential_secret_ref
     ):
-        return
+        return True
+    # Pause clears token IDs even when a key still exists under its alias.
+    if route.released_at is None and not await release(job):
+        return False
     config = dict(job.harbor_job_config)
     for key in ("gateway_channel", "gateway_compaction", OWN_KEY_BUDGET_CONFIG_KEY):
         config.pop(key, None)
@@ -706,6 +708,7 @@ async def _bind_queued_proxy(session: AsyncSession, job: JobSubmission) -> None:
     await session.delete(route)
     set_committed_value(job, "gateway_route", None)
     await session.flush()
+    return True
 
 
 def _judge_selector(job: JobSubmission) -> str | None:
@@ -1753,6 +1756,13 @@ class JobService:
         if job.gateway_route is not None or judge is not None:
             request_gateway_cleanup(session)
 
+    async def _release_queued_proxy(self, job: JobSubmission) -> bool:
+        """Only a route manager can retire the aliases before conversion."""
+        return (
+            self._services.gateway_route_lifecycle is not None
+            and await self._release_gateway_route(job)
+        )
+
     async def _release_gateway_route(self, job: JobSubmission) -> bool:
         """Revoke the job's keys, its judge-only one too, and mark its route released;
         False while live."""
@@ -2776,7 +2786,15 @@ class JobService:
         # long as the job waited. The vault is the only path to it: reading
         # `~/.codex/auth.json` from the runner would ignore whose job this is
         # and record provenance that is a guess (SPEC 5.3c, ticket 101).
-        await _bind_queued_proxy(session, job)
+        if not await _bind_queued_proxy(session, job, self._release_queued_proxy):
+            await self._nack(
+                session,
+                job,
+                error="could not retire the previous proxy route",
+                failure_reason="gateway_transport",
+                failure_retryable=True,
+            )
+            return job
         bindings = {b.role: b.credential_id for b in job.credentials}
         # A judge on a saved API key reaches it through the gateway, so the key stays
         # out of the job's spec; the route below reads it to write the gateway's entry.

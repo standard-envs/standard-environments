@@ -160,9 +160,9 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     row.provider = provider
     services.settings.meter.gateway_hook_token = "hook"
     services.secrets.get = AsyncMock(
-        side_effect=["client", "tskey-auth-synthetic", "client"]
+        side_effect=["client", "client", "tskey-auth-synthetic"]
     )
-    session.scalar.side_effect = [row, "ref", row]
+    session.scalar.side_effect = [row, row, "ref"]
     monkeypatch.setenv("GE_WORKER_TASK_QA_API_URL", "https://app.example")
     material = proxy_material(
         row,
@@ -295,7 +295,7 @@ async def test_private_cli_key_ends_with_its_launch(cause):
     services.secrets.get = AsyncMock(return_value="client")
     body = {
         "different-model": b'{"model":"other"}',
-        "duplicate-model": b'{"model":"other","model":"gpt-5"}',
+        "duplicate-model": b'{"model":"gpt-5","model":"gpt-5"}',
     }.get(cause, b'{"model":"gpt-5"}')
     request = Request(
         {"type": "http", "headers": [(b"authorization", ("Bearer " + token).encode())]},
@@ -330,6 +330,8 @@ async def test_private_grant_lifetime_tracks_each_launch(kind, active, stopped):
     scope = ProxyUse(kind, str(uuid4()), ("openai/gpt-5",), "4")
     token = proxy_key(row, "client", scope)
     assert await cli_proxy._authorize(session, row, "client", token) == {"gpt-5"}
+    row.proxy_models = ["other"]
+    assert await cli_proxy._authorize(session, row, "client", token) == {"gpt-5"}
     launch.status = stopped
     with pytest.raises(HTTPException) as exc:
         await cli_proxy._authorize(session, row, "client", token)
@@ -351,7 +353,7 @@ def test_private_task_grants_keep_selected_models_separate():
     assert ProxyUse.job(job, CredentialRole.JUDGE).models == ("claude-haiku-5-5",)
 
 
-async def test_relay_validates_chunked_prompt_without_buffering_request():
+async def test_relay_validates_chunked_prompt_without_buffering_request(monkeypatch):
     """Model selection can follow a prompt and split over network chunks."""
     from starlette.requests import Request
 
@@ -360,6 +362,19 @@ async def test_relay_validates_chunked_prompt_without_buffering_request():
 
     row, session = _proxy(), AsyncMock()
     key = proxy_key(row, "client", ProxyUse("review", "code-review", ("gpt-5",)))
+    from contextlib import asynccontextmanager
+
+    temporary = cli_proxy.anyio.TemporaryFile
+    files = []
+
+    @asynccontextmanager
+    async def tracked(**kwargs):
+        """Observe the actual spool while the streaming response is still open."""
+        async with temporary(**kwargs) as file:
+            files.append(file)
+            yield file
+
+    monkeypatch.setattr(cli_proxy.anyio, "TemporaryFile", tracked)
     parts = [
         b'{"prompt":"a\\"model", "nested":{"model":"other"}, "mo',
         b'del":"gpt-',
@@ -379,6 +394,7 @@ async def test_relay_validates_chunked_prompt_without_buffering_request():
     ):
         assert model == "gpt-5"
         assert b"".join([chunk async for chunk in content]) == b"".join(parts)
+        assert files[0].closed
 
 
 @pytest.mark.parametrize("change", ["cancel", "retry", "revoke", "rotate", "delist"])
@@ -454,3 +470,23 @@ async def test_relay_only_reads_a_model_from_plain_json():
         async with cli_proxy._request_content(request, session, row, "client", grant):
             pytest.fail("compressed file passed as plain JSON")
     assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize(("exact", "expected"), [(True, 3.0), (False, 6.0)])
+def test_proxy_estimate_preserves_exact_pairs_and_matrices(exact, expected):
+    """Two selected pairs cost half as much as the full two-by-two matrix."""
+    from ge_core.ports.model_gateway import ModelTarget
+
+    targets = (ModelTarget("codex", "gpt-5"), ModelTarget("copilot-cli", "gpt-6-luna"))
+    assert jobs._launch_estimate_usd(
+        None,
+        agents=["codex", "copilot-cli"],
+        models=["gpt-5", "gpt-6-luna"],
+        caller_estimated_usd=None,
+        n_attempts=1,
+        tokens_per_trial=100_000,
+        blended_usd_per_million_tokens=15,
+        trial_count=2 if exact else 4,
+        judge_selector=None,
+        proxy_targets=targets if exact else (),
+    ) == (expected, expected, 0.0)

@@ -837,8 +837,12 @@ def _launch_estimate_usd(
     blended_usd_per_million_tokens: float,
     trial_count: int,
     judge_selector: str | None,
+    proxy_targets: Sequence[ModelTarget] = (),
 ) -> tuple[float, float, float]:
     """The base, budgeted total and judge share the spend check prices a launch at."""
+    if proxy_targets:
+        agents = [target.harness for target in proxy_targets]
+        models = None
     server_estimate = estimate_task_job_usd(
         agents=agents,
         models=[intent.plan.gateway_model] if intent is not None else models,
@@ -5044,6 +5048,7 @@ async def submit_task_job(
         gateway_intent,
         agents=effective_agents,
         models=models,
+        proxy_targets=proxy_targets,
         caller_estimated_usd=estimated_usd,
         n_attempts=n_attempts,
         tokens_per_trial=estimated_tokens_per_trial,

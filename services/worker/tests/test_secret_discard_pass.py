@@ -336,17 +336,18 @@ async def test_proxy_cli_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    ("kind", "checks"),
+    ("kind", "checks", "token"),
     [
-        (CredentialKind.API_PROXY, False),
-        (CredentialKind.API_PROXY, True),
-        (CredentialKind.API_KEY, False),
+        (CredentialKind.API_PROXY, False, None),
+        (CredentialKind.API_PROXY, True, None),
+        (CredentialKind.API_PROXY, False, "issued"),
+        (CredentialKind.API_KEY, False, None),
     ],
 )
 async def test_queued_proxy_launch_restores_the_original_model(
-    kind: CredentialKind, checks: bool
+    kind: CredentialKind, checks: bool, token: str | None
 ) -> None:
-    """Only an unminted proxy route becomes a native agent binding on claim."""
+    """Release old proxy keys before converting a queued launch to a CLI binding."""
     from ge_api.db.tables import JobGatewayRoute, JobSubmission
     from ge_core.models.credential import CredentialRole
 
@@ -359,6 +360,12 @@ async def test_queued_proxy_launch_restores_the_original_model(
         model="openai/gpt-6-luna",
         deployment_alias="own-key-alias",
         job_id=uuid4(),
+        key_alias="legacy-agent",
+        token_id=token,
+        secret_ref="file:legacy-key",
+        gateway_id="original",
+        judge_secret_ref="file:legacy-judge",
+        release_attempts=0,
     )
     job = JobSubmission(
         job_id=route.job_id,
@@ -384,11 +391,32 @@ async def test_queued_proxy_launch_restores_the_original_model(
             "kwargs": {},
         }
     session.get.return_value = credential
-    await worker_service._bind_queued_proxy(session, job)
+    service: Any = object.__new__(JobService)
+    gateway = AsyncMock()
+    service._services = SimpleNamespace(gateway_route_lifecycle=gateway)
+    service._settings = SimpleNamespace(gateway_release_escalation_attempts=3)
+    if kind is CredentialKind.API_PROXY:
+        gateway.release.side_effect = OSError("offline")
+        assert not await worker_service._bind_queued_proxy(
+            session, job, service._release_queued_proxy
+        )
+        session.delete.assert_not_awaited()
+        assert job.gateway_route is route
+        assert not job.credentials
+        assert "gateway_channel" in job.harbor_job_config
+        gateway.release.reset_mock(side_effect=True)
+    assert await worker_service._bind_queued_proxy(
+        session, job, service._release_queued_proxy
+    )
     if kind is CredentialKind.API_KEY:
+        gateway.release.assert_not_awaited()
         assert job.gateway_route is route
         session.delete.assert_not_awaited()
         return
+    assert [call.args[0].key_alias for call in gateway.release.await_args_list] == [
+        "legacy-agent",
+        f"ge-job-{role_route_id(job.job_id, JUDGE_ROLE)}",
+    ]
     session.delete.assert_awaited_once_with(route)
     assert job.gateway_route is None
     assert [(row.role, row.credential_id) for row in job.credentials] == [

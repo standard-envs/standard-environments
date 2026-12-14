@@ -131,6 +131,8 @@ async def _authorize(
         use = ProxyUse(**json.loads(claims["sub"]))
         if not await _active(session, use):
             raise HTTPException(403)
+        # A refresh changes choices for future launches. Explicit grants retain
+        # their selected models until expiry, revocation, rotation or launch end.
         return {name.rsplit("/", 1)[-1] for name in use.models} or set(
             row.proxy_models or ()
         )
@@ -145,6 +147,8 @@ async def _request_content(
     """Spool the CLI request privately and replay it after model validation."""
     models = await _authorize(session, row, key, token)
     await session.commit()  # Release the database connection during the upload.
+    # The model may follow the entire prompt. Keep those bytes off the heap
+    # until the complete object has been checked, then close on request delivery.
     async with anyio.TemporaryFile(mode="w+b") as body:
         async for chunk in request.stream():
             await body.write(chunk)
@@ -160,6 +164,7 @@ async def _request_content(
             """Replay the original request in bounded reads."""
             while chunk := await body.read(STREAM_CHUNK_BYTES):
                 yield chunk
+            await body.aclose()
 
         yield model, chunks()
 
@@ -201,13 +206,15 @@ async def _relay(
         model, content = await stack.enter_async_context(
             _request_content(request, session, row, key, signature)
         )
-        auth = await tailnet_key(session, services.secrets, owner, network)
         # A slow upload can outlive the launch, credential or signed review order.
         current = await session.scalar(credential)
-        if not auth or current is None:
+        if current is None:
             raise HTTPException(403)
         key = await services.secrets.get(current.secret_ref)
         if model not in await _authorize(session, current, key, signature):
+            raise HTTPException(403)
+        auth = await tailnet_key(session, services.secrets, owner, network)
+        if not auth:
             raise HTTPException(403)
         await session.commit()
     except BaseException as exc:

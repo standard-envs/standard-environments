@@ -1082,3 +1082,22 @@ def test_cli_proxy_guides_separate_agent_judge_and_backend_keys():
     assert "judge credential" in judge and "claude-code" in judge
     assert "$CLI_PROXY_URL/v1/models" in backend and "Bearer $CLI_PROXY_KEY" in backend
     assert "SE_API_KEY" not in backend
+
+
+def test_proxy_setup_explains_the_network_before_the_picker():
+    """A new user needs to save a private network before choosing it."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "settings-credentials")
+    blocks = [
+        _text(b)
+        for b in guide["blocks"]
+        if b["id"].startswith("settings-credentials-cli-proxy")
+    ]
+    saved = next(i for i, text in enumerate(blocks) if "Save Tailscale key" in text)
+    picked = next(i for i, text in enumerate(blocks) if "Under Proxy network" in text)
+    assert saved < picked
+
+
+def test_run_setup_explains_gateway_effort_once():
+    """Inline formatting must not duplicate the effort instructions."""
+    text = _text(_block("run-setup", "run-setup-harness-options-gateway"))
+    assert text.count("only when the picked model lists levels") == 1

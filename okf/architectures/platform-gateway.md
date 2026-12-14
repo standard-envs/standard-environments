@@ -163,7 +163,7 @@ For a linked network the CLI posts to
 (`GE_WORKER_TASK_QA_API_URL` or `GE_API_WEB_ORIGIN`). The web route forwards the
 request to the API without cookies. The API verifies a signed grant against
 the current proxy secret, vault reference, URL, credential ID and network ID.
-The grant names the models selected for one role. An agent with no explicit
+A refresh leaves the models selected for a running role unchanged. An agent with no explicit
 model uses the saved list. A task-default proxy judge gets only the rubric model. The task workflow, analysis or chat generation must
 still be active. External review orders expire after the workflows' 60 minutes.
 Before opening the socket the API spools each request to an anonymous temporary
@@ -172,8 +172,8 @@ upload it reloads the credential and key, then checks the grant, launch and
 requested model again before connecting. It replays the original bytes in
 chunks as plain JSON and streams the response. The peer receives no caller
 content encoding or charset that could change which model it reads.
-The request owns the file.
-It opens the saved network and substitutes the stored client key for that hop.
+The request closes the file as soon as it sends the last chunk, or on interruption.
+The API reads the current network key after checking the grant. It substitutes the stored client key for the private hop.
 `ge-tailnet` joins an ephemeral userspace node with in-memory state, selects
 the advertised peer by its full DNS name and bridges TLS bytes over a private
 Unix socket. A disconnect during the dial cancels it. The web and API handlers preserve
