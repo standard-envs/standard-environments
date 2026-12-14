@@ -120,6 +120,11 @@ path never reads a live secret as absent.
 
 ## CLI API proxy (STA-852)
 
+Revision `a17ce025b84d` adds the nullable JSONB column
+`user_credentials.proxy_capabilities` for model metadata. The current API
+can keep writing just the model IDs. The migration leaves existing listings,
+vault references and plugin routing flags unchanged.
+
 The `api_proxy` kind pairs a provider with an HTTPS base and a vault key.
 Save validates the destination and lists its models with the submitted key.
 Changing the URL or network requires entering the client key again. A manual refresh reads
