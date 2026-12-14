@@ -5,12 +5,12 @@
  "html_url": "https://github.com/davidbzyk/code_review_private/commit/1702d9b0d927280a42c9f70dece609e7b84942e5",
  "author": {
   "name": "David Bednarczyk",
-  "email": "davidbzyk@gmail.com",
+  "email": "owner@example.com",
   "date": "2026-10-11T14:41:54Z"
  },
  "committer": {
   "name": "David Bednarczyk",
-  "email": "davidbzyk@gmail.com",
+  "email": "owner@example.com",
   "date": "2026-10-11T14:41:54Z"
  },
  "tree": {

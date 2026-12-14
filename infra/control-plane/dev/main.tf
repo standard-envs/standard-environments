@@ -78,7 +78,3 @@ resource "google_monitoring_notification_channel" "alerts" {
   depends_on = [google_project_service.required]
 }
 
-moved {
-  from = google_monitoring_notification_channel.alerts["davidbzyk@gmail.com"]
-  to   = google_monitoring_notification_channel.alerts["primary"]
-}
