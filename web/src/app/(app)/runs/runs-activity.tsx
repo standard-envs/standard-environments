@@ -96,7 +96,7 @@ export function RunsActivity({
   const groups = groupRunsByBenchmark(page?.items ?? []);
 
   return (
-    <section className="surface-card m-4 mb-0 overflow-hidden sm:m-5 sm:mb-0">
+    <section onClickCapture={navigation.followTrial} className="surface-card m-4 mb-0 overflow-hidden sm:m-5 sm:mb-0">
       <div className="flex items-center gap-2.5 px-3.5 py-2">
         <span className="section-label">in progress</span>
         <span className="font-mono text-[11px] text-faint">

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run, RunPage } from "@/data/runs-client";
 import * as jobsApi from "@/data/client";
 import * as runsApi from "@/data/runs-client";
+import * as reviewsApi from "@/data/human-reviews-client";
 import * as identityStore from "@/lib/identity-store";
 
 import { formatViewerTimestamp } from "@/lib/utils";
@@ -279,6 +280,48 @@ describe("RunsLists table", () => {
     expect(trial).toHaveAttribute("href", `/trials/${TRIAL_ID}`);
     await userEvent.click(trial);
     await act(async () => held.resolve(authorizedJob(active)));
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  /** All reachable nested trial anchors dismiss an earlier table selection before unmount. */
+  it.each([
+    { name: "table task", anchor: "apex-agents/world131-ib-05", suffix: "" },
+    { name: "Activity trial", anchor: /other-harness/, suffix: "" },
+    { name: "preference section", anchor: "Awaiting review", suffix: "#human-preference" },
+    { name: "vote trial", anchor: "vote-model", suffix: "" },
+  ])("keeps a later $name link ahead of a held table workbench read", async ({ name, anchor, suffix }) => {
+    const listed = run({ humanPreference: {
+      role: "execution_integrity", reviewEnabled: true, preferred: Number(name === "vote trial"),
+      decided: Number(name === "vote trial"), leading: name === "vote trial",
+    } });
+    const active = run({
+      jobId: "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "running", submittedBy: "other-account",
+      agent: "other-harness",
+    });
+    const held = Promise.withResolvers<jobsApi.PlatformJob>();
+    const read = vi.spyOn(jobsApi, "fetchJob").mockReturnValue(held.promise);
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([listed]));
+    vi.mocked(runsApi.fetchActiveRuns).mockImplementation(async (query) => query?.submittedBy ? EMPTY : pageOf([active]));
+    const picked = { trial_id: TRIAL_ID, agent: "grok-build", agent_version: "1.0.70", model: "vote-model" };
+    vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue({
+      trial_id: TRIAL_ID, job_id: listed.jobId,
+      human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 1, leading: true },
+      decisions: [{ reviewer_id: "dev-admin", round_number: 1, label: "B", outcome: "favorite", chosen: true,
+        saved_at: "2026-11-02T22:58:51Z", chosen_runs: [picked] }],
+      leaders: [],
+    });
+    renderRuns();
+    if (name === "Activity trial") await userEvent.click(await screen.findByLabelText("Only mine"));
+    if (name === "vote trial") await userEvent.click(await screen.findByRole("button", { name: /show votes/ }));
+    const link = await screen.findByRole("link", { name: anchor });
+    expect(link).toHaveAttribute("href", `/trials/${TRIAL_ID}${suffix}`);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Execution logs" }));
+    expect(read).toHaveBeenCalledExactlyOnceWith(listed.jobId, { includeNavigationTask: true });
+    // Keep the page mounted while the previous request completes.
+    link.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await userEvent.click(link);
+    await act(async () => held.resolve(authorizedJob(listed)));
     expect(routerPush).not.toHaveBeenCalled();
   });
 
