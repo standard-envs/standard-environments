@@ -4,7 +4,7 @@
   kind: reread
   status: pass
   method: "Read the developers paragraph (lines 140-153) against developers.tf, dev.auto.tfvars and grant_developer.sql, and grepped the body for dev.auto.tfvars, erickson and row: it describes each row generically and lists no roster, so a new row needs no text change. terraform validate and terraform test (45 passed) ran; the rest of the note was not re-read."
-  details: "David's M1 gets its own developers row, david-m1 for owner@example.com (2026-11-12); no other tfvars value changed."
+  details: "David's M1 gets its own developers row, david-m1 (2026-11-12); no other tfvars value changed."
 - note: "okf/runbooks/cloud-sql-database-cutover.md"
   by: "claude/developer-david-m1"
   at: "2026-11-12T21:59:04Z"

@@ -66,7 +66,7 @@ module "ge_database" {
   depends_on = [google_project_service.required, google_service_networking_connection.app]
 }
 
-# Where every alert in this root emails; the address is in dev.auto.tfvars.
+# Where every alert in this root emails; the address is TF_VAR_alert_email.
 # Keyed by a fixed name, so a new address edits the channel instead of replacing it under its policies.
 resource "google_monitoring_notification_channel" "alerts" {
   for_each     = var.alert_email != null ? { primary = var.alert_email } : {}

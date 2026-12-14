@@ -108,9 +108,8 @@ variable "main_vm_scratch_disk_gb" {
   default = 50
 }
 
-# Where every alert in this root is emailed, set in dev.auto.tfvars: as an apply-time value
-# an apply that left it out deleted the channel, which is how alerts reached nobody.
-# Required: an empty default would let an apply missing TF_VAR_* delete what it granted.
+# Where every alert in this root is emailed: TF_VAR_alert_email, from the root .env or the
+# Deploy secret. No default, so an unset variable stops the plan; an empty one is not caught.
 variable "alert_email" {
   type = string
 }
@@ -128,10 +127,8 @@ variable "github_deploy_environment" {
 }
 
 
-# Trusted contributors running a local backend on shared data (developers.tf), as
-# short name => the `user:<email>` Google login that may act as their account.
-# A name becomes ge-dev-<name>, whose ID rules the provider checks at plan; after apply,
-# run grant_developer.sql as the migrator for each new row, which Terraform cannot do (developers.tf).
+# Contributors on shared data (developers.tf): short name => `user:<email>` login, from TF_VAR_developers.
+# Each name becomes ge-dev-<name>; after apply, run grant_developer.sql for each new row.
 variable "developers" {
   type = map(string)
 }

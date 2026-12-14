@@ -146,6 +146,7 @@ since 2026-11-30 Deploy's `terraform` job applies `infra/control-plane/dev` on e
 ```sh
 export GE_CONTROL_PLANE_APPLY_CONFIRM=create-ge-dev-pg
 mise run control-plane:tf:apply
+set -a; . ./.env; set +a   # the owner's TF_VAR_* identities, from the root .env
 mise exec -- terraform -chdir=infra/control-plane/dev plan -detailed-exitcode
 ```
 

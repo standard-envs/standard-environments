@@ -488,6 +488,7 @@ logged nothing.
    applies in place and does not reboot the VM.
 
    ```
+   set -a; . ./.env; set +a   # the owner's TF_VAR_* identities, from the root .env
    mise exec -- terraform -chdir=infra/control-plane/dev plan -lock=false
    ```
 
@@ -1528,6 +1529,6 @@ The alert can also fire with no leaked session shown. On 2026-11-12 it opened at
 
 To clear a stall by hand, terminate only the root holder, guarded on its `backend_start` or `xact_start` so a reused pid is never hit, and never drop a replication slot. A process connected to the shared database from a Mac (a local `mise run worker`) holds its sessions until it exits; stopping it closes them all. A CLI command that reads many families, jobs or trials in one transaction holds its tables for that transaction's whole length.
 
-Changing the recipient is a one-line edit to `dev.auto.tfvars` and an apply. None of this changes VM metadata, so an apply of `alerting.tf` needs no boot-script rerun.
+Changing the recipient means updating `TF_VAR_alert_email` in both the root `.env` and the Deploy secret of the same name, then an apply. None of this changes VM metadata, so an apply of `alerting.tf` needs no boot-script rerun.
 
 The `NEXT_PUBLIC_GE_ZERO_URL` repository variable supplies the optional Zero endpoint to automatic web-image builds and Deploy recovery builds. Keep it absent until pilot runtime acceptance; changing this compiled value requires a fresh image version. The Zero runbook records activation and rollback.
