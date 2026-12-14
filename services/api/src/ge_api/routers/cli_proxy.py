@@ -54,7 +54,9 @@ async def _active(session: DbSession, use: ProxyUse) -> bool:
         return True
     identifier = UUID(use.subject)
     if use.kind == "job":
-        job = await session.get(JobSubmission, identifier, options=[raiseload("*")])
+        job = await session.get(
+            JobSubmission, identifier, populate_existing=True, options=[raiseload("*")]
+        )
         return bool(
             job
             and job.status == RunStatus.RUNNING
@@ -62,14 +64,16 @@ async def _active(session: DbSession, use: ProxyUse) -> bool:
             and job.workflow_run_id == use.generation
         )
     if use.kind == "chat":
-        chat = await session.get(TaskQaSession, identifier)
+        chat = await session.get(TaskQaSession, identifier, populate_existing=True)
         return bool(
             chat
             and str(chat.generation) == use.generation
             and chat.status in ("starting", "running")
         )
     if use.kind == "analysis":
-        analysis = await session.get(Analysis, identifier, options=[raiseload("*")])
+        analysis = await session.get(
+            Analysis, identifier, populate_existing=True, options=[raiseload("*")]
+        )
         return bool(analysis and analysis.status == AnalysisStatus.QUEUED)
     return False
 
@@ -78,10 +82,10 @@ async def _active(session: DbSession, use: ProxyUse) -> bool:
 _TOKEN = re.compile(rb'"[^"\\]*+(?:\\.[^"\\]*+)*+"|[{}\[\],:]')
 
 
-def _check_model(fd: int, models: set[str]) -> None:
+def _check_model(fd: int, models: set[str]) -> str:
     """Inspect one top-level model in the original bytes, including escaped names."""
     depth = 0
-    found = False
+    found: str | None = None
     field = False
     previous = b""
     # One Unicode scalar occupies at most two JSON \u escapes plus quotes.
@@ -96,12 +100,12 @@ def _check_model(fd: int, models: set[str]) -> None:
                 value = json.loads(data[start:end]) if end - start <= longest else None
                 if previous in (b"{", b","):
                     field = value == "model"
-                    if field and found:
+                    if field and found is not None:
                         raise ValueError("duplicate model")
                 elif previous == b":" and field:
                     if value not in models:
                         raise ValueError("other model")
-                    found = True
+                    found = value
             if token in (b"{", b"["):
                 if not depth and token != b"{":
                     raise ValueError("expected object")
@@ -109,14 +113,15 @@ def _check_model(fd: int, models: set[str]) -> None:
             elif token in (b"}", b"]"):
                 depth -= 1
             previous = token
-    if not found or depth:
+    if found is None or depth:
         raise ValueError("missing model")
+    return found
 
 
 async def _authorize(
     session: DbSession, row: UserCredential, key: str, token: str
 ) -> set[str]:
-    """Verify a live launch before reading its body."""
+    """Verify the grant against the current credential and execution."""
     try:
         claims = signed_tokens.verified(
             token, proxy_signing_key(row, key), "cli-proxy", ["sub", "jti"]
@@ -134,7 +139,7 @@ async def _authorize(
 @asynccontextmanager
 async def _request_content(
     request: Request, session: DbSession, row: UserCredential, key: str, token: str
-) -> AsyncIterator[AsyncIterator[bytes]]:
+) -> AsyncIterator[tuple[str, AsyncIterator[bytes]]]:
     """Spool the CLI request privately and replay it after model validation."""
     models = await _authorize(session, row, key, token)
     await session.commit()  # Release the database connection during the upload.
@@ -143,7 +148,9 @@ async def _request_content(
             await body.write(chunk)
         await body.seek(0)
         try:
-            await anyio.to_thread.run_sync(_check_model, body.wrapped.fileno(), models)
+            model = await anyio.to_thread.run_sync(
+                _check_model, body.wrapped.fileno(), models
+            )
         except (ValueError, TypeError):
             raise HTTPException(403) from None
 
@@ -152,7 +159,7 @@ async def _request_content(
             while chunk := await body.read(STREAM_CHUNK_BYTES):
                 yield chunk
 
-        yield chunks()
+        yield model, chunks()
 
 
 async def _relay(
@@ -173,26 +180,34 @@ async def _relay(
         "completions",
     }:
         raise HTTPException(404)
-    row = await session.scalar(
-        sa.select(UserCredential).where(
+    credential = (
+        sa.select(UserCredential)
+        .execution_options(populate_existing=True)
+        .where(
             UserCredential.credential_id == credential_id,
             UserCredential.kind == CredentialKind.API_PROXY,
             UserCredential.revoked_at.is_(None),
         )
     )
+    row = await session.scalar(credential)
     if not row or not row.tailnet_id or not row.proxy_url:
         raise HTTPException(403)
     url, network, owner = row.proxy_url, row.tailnet_id, row.user_id
     stack = AsyncExitStack()
     try:
         key = await services.secrets.get(row.secret_ref)
-        content = await stack.enter_async_context(
+        model, content = await stack.enter_async_context(
             _request_content(request, session, row, key, signature)
         )
         auth = await tailnet_key(session, services.secrets, owner, network)
-        await session.commit()
-        if not auth:
+        # A slow upload can outlive the launch, credential or signed review order.
+        current = await session.scalar(credential)
+        if not auth or current is None:
             raise HTTPException(403)
+        key = await services.secrets.get(current.secret_ref)
+        if model not in await _authorize(session, current, key, signature):
+            raise HTTPException(403)
+        await session.commit()
     except BaseException as exc:
         await stack.aclose()
         if isinstance(exc, (CredentialShapeRejected, SecretNotFound)):

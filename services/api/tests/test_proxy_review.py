@@ -146,8 +146,8 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     row, services, session = _proxy(), MagicMock(), AsyncMock()
     row.provider = CredentialProvider.ANTHROPIC
     services.settings.meter.gateway_hook_token = "hook"
-    services.secrets.get = AsyncMock(side_effect=["client", "ts"])
-    session.scalar.side_effect = [row, "ref"]
+    services.secrets.get = AsyncMock(side_effect=["client", "ts", "client"])
+    session.scalar.side_effect = [row, "ref", row]
     monkeypatch.setenv("GE_WORKER_TASK_QA_API_URL", "https://app.example")
     material = proxy_material(
         row,
@@ -348,7 +348,62 @@ async def test_relay_validates_chunked_prompt_without_buffering_request():
     )
     request = Request({"type": "http", "headers": []}, receive)
     request.body = AsyncMock(side_effect=AssertionError("whole request buffered"))
-    async with cli_proxy._request_content(
-        request, session, row, "client", key
-    ) as content:
+    async with cli_proxy._request_content(request, session, row, "client", key) as (
+        model,
+        content,
+    ):
+        assert model == "gpt-5"
         assert b"".join([chunk async for chunk in content]) == b"".join(parts)
+
+
+@pytest.mark.parametrize("change", ["cancel", "retry", "revoke", "rotate", "delist"])
+async def test_private_relay_honors_changes_during_upload(monkeypatch, change):
+    """The last chunk arrives after the original grant stopped covering the request."""
+    from starlette.requests import Request
+
+    from ge_api.routers import cli_proxy
+    from ge_api.services.api_proxy import ProxyUse, proxy_key
+
+    row, services, session = _proxy(), MagicMock(), AsyncMock()
+    job = SimpleNamespace(
+        workflow_run_id="first", status="running", cancel_requested_at=None
+    )
+    session.scalar.return_value = row
+    session.get.return_value = job
+    services.secrets.get = AsyncMock(return_value="client")
+    monkeypatch.setattr(
+        cli_proxy, "tailnet_key", AsyncMock(return_value=SimpleNamespace(secret="ts"))
+    )
+    peer = MagicMock(side_effect=AssertionError("forwarded after grant changed"))
+    monkeypatch.setattr(cli_proxy, "peer_transport", peer)
+    models = () if change == "delist" else ("gpt-5",)
+    token = proxy_key(row, "client", ProxyUse("job", str(uuid4()), models, "first"))
+
+    async def receive():
+        """Simulate a committed update between admission and the final chunk."""
+        if change == "cancel":
+            job.cancel_requested_at = object()
+        elif change == "retry":
+            job.workflow_run_id = "next"
+        elif change == "revoke":
+            session.scalar.return_value = None
+        elif change == "rotate":
+            services.secrets.get.return_value = "replacement"
+        else:
+            row.proxy_models = ["other"]
+        return {"type": "http.request", "body": b'{"model":"gpt-5"}'}
+
+    request = Request(
+        {
+            "type": "http",
+            "headers": [(b"x-api-key", token.encode())],
+            "query_string": b"",
+        },
+        receive,
+    )
+    with pytest.raises(HTTPException) as exc:
+        await cli_proxy.cli_tailnet(
+            request, session, services, row.credential_id, "responses"
+        )
+    assert exc.value.status_code == 403
+    peer.assert_not_called()
