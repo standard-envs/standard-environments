@@ -1,9 +1,18 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { fetchJob } from "@/data/client";
+import { queryKeys } from "@/data/hooks";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+import { appears, outsideAct } from "@/test/events";
+
 import { TrialGradingRetryControl } from "./trial-grading-retry-control";
+
+const { push } = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
 const TRIAL_DETAIL = {
@@ -32,18 +41,22 @@ const LANES = {
 };
 
 afterEach(() => {
+  push.mockReset();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-function mount() {
+/** Mount the replacement control with its own query cache. */
+function mount({ normalStatus = false, live = false } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  const Provider = live ? LiveQueryProvider : QueryClientProvider;
   render(
-    <QueryClientProvider client={queryClient}>
+    <Provider client={queryClient}>
       <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
-    </QueryClientProvider>,
+      {normalStatus && <OrdinaryJobStatus />}
+    </Provider>,
   );
   return queryClient;
 }
@@ -86,7 +99,7 @@ it("keeps the retry action beside a finished replacement", async () => {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) =>
       String(input).includes("/jobs/") ? Response.json({
-        job_id: REPLACEMENT, task_id: TRIAL_DETAIL.task_id,
+        job_id: REPLACEMENT, task_id: TRIAL_DETAIL.task_id, navigation_task_id: TRIAL_DETAIL.task_id,
         submitted_at: "2026-08-27T10:00:00Z", kind: "grading-retry", status: "failed",
       }) : Response.json({
         ...TRIAL_DETAIL,
@@ -100,7 +113,7 @@ it("keeps the retry action beside a finished replacement", async () => {
   mount();
 
   expect(
-    await screen.findByRole("link", { name: "grading retry failed" }),
+    await appears(/** Wait for the protected terminal action. */ () => screen.queryByRole("button", { name: "grading retry failed" })),
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Retry grading" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Change judge" })).toBeEnabled();
@@ -109,6 +122,153 @@ it("keeps the retry action beside a finished replacement", async () => {
 const V4 = "c61c94ce-d236-4d78-a6a0-5c9d6ecb474c";
 const V5 = "ffe034ed-b1d7-4cd4-a7bf-f974df7e4be5";
 const V6 = "0e9d1c2b-3a4f-4b5c-8d6e-7f8091a2b3c4";
+
+/** A retained trial names the grading job independently of the original task. */
+function gradingHistory() {
+  return { ...TRIAL_DETAIL, grading_retryable: false, grading_retry_job_id: REPLACEMENT, grading_retry_job_status: "failed" };
+}
+
+/** Return a replacement row with the exact task version used by the grader. */
+function gradingJob(navigation?: string | null) {
+  return {
+    job_id: REPLACEMENT,
+    task_id: V5,
+    ...(navigation !== undefined ? { navigation_task_id: navigation } : {}),
+    submitted_at: "2026-08-27T10:00:00Z",
+    kind: "grading-retry",
+    status: "failed",
+  };
+}
+
+it.each([null, undefined, V4])("keeps replacement history without a protected action for %s", async (navigation) => {
+  vi.stubGlobal("fetch", vi.fn(/** Answer the retained detail and the unauthorized replacement. */ async (url) =>
+    Response.json(String(url).includes("/jobs/") ? gradingJob(navigation) : gradingHistory()),
+  ));
+  const client = mount();
+  const settled = Promise.withResolvers<void>();
+  const stop = client.getQueryCache().subscribe(/** Watch the job query finish even when its plain label stays identical. */ (event) => {
+    if (event.query.queryKey[0] === "job" && event.query.queryKey[1] === REPLACEMENT && event.query.state.status === "success") {
+      settled.resolve();
+    }
+  });
+  try {
+    await outsideAct(settled.promise);
+  } finally {
+    stop();
+  }
+  expect(screen.getByText(`grading retry failed · ${REPLACEMENT}`).closest("a, button")).toBeNull();
+  expect(screen.queryByRole("button", { name: "grading retry failed" })).toBeNull();
+  expect(client.getQueryState(queryKeys.job(REPLACEMENT, "dev-contributor"))).toBeUndefined();
+});
+
+it("rechecks the exact replacement on activation even after a quiet withdrawal", async () => {
+  const fresh = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(/** Serve one granted navigation read, followed by a held recheck. */ async (url) => {
+    if (!String(url).includes("/jobs/")) return Response.json(gradingHistory());
+    reads.push(String(url));
+    if (reads.length === 1) return Response.json(gradingJob(V5));
+    started.resolve();
+    return fresh.promise;
+  }));
+  const client = mount();
+  const button = await appears(/** Find the protected replacement action only after it settles. */ () =>
+    screen.queryByRole("button", { name: "grading retry failed" }) ?? screen.queryByRole("link", { name: "grading retry failed" }));
+  expect(button.tagName).toBe("BUTTON");
+  expect(reads).toHaveLength(1);
+  expect(reads[0]).toMatch(/\/jobs\/.+\?include_navigation_task=true$/);
+  expect(client.getQueryState(queryKeys.job(REPLACEMENT, "dev-contributor"))).toBeUndefined();
+  await act(async () => { fireEvent.click(button); await started.promise; });
+  expect(push).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "grading retry failed" })).toBeNull();
+  fresh.resolve(Response.json(gradingJob(null)));
+  const notice = await appears(/** Wait for the recheck to refuse. */ () => screen.queryByRole("alert"));
+  expect(notice).toHaveTextContent("This task is unavailable.");
+  expect(push).not.toHaveBeenCalled();
+  expect(reads).toHaveLength(2);
+});
+
+/** A normal status consumer on the same job uses its original cache key. */
+function OrdinaryJobStatus() {
+  const key = queryKeys.job(REPLACEMENT, "dev-contributor");
+  const status = useQuery({ queryKey: key, queryFn: () => fetchJob(REPLACEMENT) });
+  useLiveSubjects([status.data?.status === "running" && liveSubject.job(REPLACEMENT)], key);
+  return <div>{status.data && `ordinary status: ${status.data.status}`}</div>;
+}
+
+it("co-mounts with ordinary status, retires on invalidation, and opens only the newest authorized job", async () => {
+  const refresh = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  const navigated = Promise.withResolvers<string>();
+  push.mockImplementationOnce(navigated.resolve);
+  let ordinaryReads = 0;
+  let navigationReads = 0;
+  vi.stubGlobal("fetch", vi.fn(/** Distinguish opt-in navigation from generic job status. */ async (url) => {
+    if (!String(url).includes("/jobs/")) return Response.json(gradingHistory());
+    if (!String(url).includes("?include_navigation_task=true")) {
+      ordinaryReads += 1;
+      return Response.json({ ...gradingJob(), status: "running" });
+    }
+    navigationReads += 1;
+    if (navigationReads === 2) {
+      started.resolve();
+      return refresh.promise;
+    }
+    return Response.json(gradingJob(V5));
+  }));
+  const client = mount({ normalStatus: true });
+  await appears(/** Wait for the ordinary consumer. */ () => screen.queryByText("ordinary status: running"));
+  await appears(/** Wait for the protected button. */ () => screen.queryByRole("button", { name: "grading retry failed" }));
+  expect([ordinaryReads, navigationReads]).toEqual([1, 1]);
+
+  const invalidated = client.invalidateQueries({ queryKey: queryKeys.job(REPLACEMENT, "dev-contributor") });
+  await outsideAct(started.promise);
+  await appears(/** A currently invalidated target remains a status label. */ () =>
+    screen.queryByText(`grading retry failed · ${REPLACEMENT}`));
+  expect(screen.queryByRole("button", { name: "grading retry failed" })).toBeNull();
+  refresh.resolve(Response.json(gradingJob(V5)));
+  await outsideAct(invalidated);
+
+  const open = await appears(/** The fresh positive result restores the button. */ () =>
+    screen.queryByRole("button", { name: "grading retry failed" }));
+  await act(async () => {
+    fireEvent.click(open);
+    await navigated.promise;
+  });
+  expect(push).toHaveBeenCalledExactlyOnceWith(`/tasks/${V5}?job=${REPLACEMENT}`);
+  expect([ordinaryReads, navigationReads]).toEqual([2, 3]);
+});
+
+it.each([false, true])("reads each mounted job response once on a terminal event (ordinary status: %s)", async (normalStatus) => {
+  installFakeEventSource();
+  const reads = { ordinary: 0, optedIn: 0, trial: 0 };
+  let status = "running";
+  vi.stubGlobal("fetch", vi.fn(/** Serve both job shapes and the trial updated by the terminal event. */ async (url) => {
+    if (!String(url).includes("/jobs/")) {
+      reads.trial += 1;
+      return Response.json({ ...gradingHistory(), grading_retry_job_status: status });
+    }
+    const optedIn = String(url).endsWith("?include_navigation_task=true");
+    reads[optedIn ? "optedIn" : "ordinary"] += 1;
+    return Response.json({ ...gradingJob(optedIn ? V5 : undefined), status });
+  }));
+  const client = mount({ normalStatus, live: true });
+  await appears(/** Both active observers have rendered before delivery. */ () =>
+    (!normalStatus || screen.queryByText("ordinary status: running")) && screen.queryByRole("button", { name: "retrying grading" }));
+  const subject = `job:${REPLACEMENT}`;
+  expect(streamSubjects()).toEqual([subject]);
+  expect(reads).toEqual({ ordinary: Number(normalStatus), optedIn: 1, trial: 1 });
+
+  const invalidations = vi.spyOn(client, "invalidateQueries");
+  status = "succeeded";
+  await act(async () => { emitChange([subject]); });
+  await appears(/** The terminal job has refreshed the trial and both observers. */ () =>
+    (!normalStatus || screen.queryByText("ordinary status: succeeded")) && screen.queryByRole("button", { name: "grading retry succeeded" }));
+  await act(async () => { await Promise.all(invalidations.mock.results.map(({ value }) => value)); });
+  expect(reads).toEqual({ ordinary: 2 * Number(normalStatus), optedIn: 2, trial: 2 });
+  expect(streamSubjects()).toEqual([]);
+});
 
 /** A regradable trial's detail with these `grading_task_versions` rows. */
 function retryState(versions: object[]) {

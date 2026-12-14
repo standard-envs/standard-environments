@@ -9074,7 +9074,14 @@ class JobService:
                 logger.exception("refinement %s collection failed", refinement_id)
 
     async def reconcile_remote_lanes(self) -> None:
-        """Sweep each remote lane, then catch run ends whose event never came."""
+        """Recover missed Stripe usage wakes and remote run ends."""
+        if self._settings.stripe_usage_enabled:
+            from ge_worker.stripe_usage import wake_due_stripe_usage
+
+            try:
+                await wake_due_stripe_usage(self._sessionmaker)
+            except Exception:  # noqa: BLE001 -- a failed Stripe wake leaves other repairs on
+                logger.exception("Stripe usage wake reconcile failed")
         if self._settings.reconcile_interval_seconds <= 0:
             return
         from ge_worker.runner_build_events import publish_build_reconcile

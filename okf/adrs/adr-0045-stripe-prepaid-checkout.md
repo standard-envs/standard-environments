@@ -48,7 +48,9 @@ ADR-0043's ledger trigger applies every movement at commit.
 
 ## Consequences
 
-The customer ID and payment tables stay outside Zero. Stripe retries failed
-deliveries. An authorized client can also confirm a session after Stripe returns.
-The Settings top-up control and its one-shot confirmation ship together in PR 3b.
+The customer ID and payment tables stay outside Zero, while `organization_billing`
+(`organization_id`, `plan`, `balance_cents`) replicates live for organization owners via
+`charges.balance` (`STA-951`). Stripe retries failed deliveries. An authorized client can also
+confirm a session after Stripe returns. The Settings → Charges Balance & Add credit control and
+its ref-guarded one-shot return confirmation shipped in PR 3b (`STA-951`).
 The migration can be downgraded while the Stripe tables and customer IDs are empty.

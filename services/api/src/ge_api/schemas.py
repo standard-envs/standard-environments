@@ -2442,6 +2442,8 @@ class JobSubmissionRead(BaseModel):
     submitted_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    #: Job detail only when requested. Null means the viewer has no task target.
+    navigation_task_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
 
 
 class VisibilityUpdate(BaseModel):

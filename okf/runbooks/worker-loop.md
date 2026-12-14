@@ -459,6 +459,11 @@ gRPC C core's info lines, such as fork_posix on each subprocess, stay out of the
 lease's own connection goes through `ge_api.db.cloud_sql.connect_one`, so with
 `GE_API_CLOUD_SQL_INSTANCE` set it opens Cloud SQL in-process like the engine.
 
+With the [Stripe meter key and name](main-vm.md#2-fill-the-secrets) configured,
+the control worker starts one Stripe usage drain under that lease. It reads
+pending deliveries at startup and after a queue wake, reports permanent failures
+by ledger entry ID, and stops taking rows when the worker shuts down.
+
 **Check the vault before starting a worker on a restored database.** When a control worker starts
 anywhere but `GE_ENVIRONMENT_NAME=local`, it deletes every secret in its vault that its own database
 does not name (STA-576, 2026-12-07). A restored database does not name the secrets saved after its

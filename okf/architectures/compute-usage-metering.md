@@ -567,6 +567,15 @@ each entry moves its organization's `organization_billing.balance_cents` at comm
 [Stripe Checkout](organizations.md#stripe-checkout-sta-937) funds that same balance, and
 successful refunds and dispute withdrawals lower it. A failed or canceled refund restores its posted debit.
 
+With [Stripe usage enrollment](../adrs/adr-0047-stripe-usage-meter-delivery.md),
+the close also writes a meter delivery in the ledger transaction. The launch
+must meet both `charges_from` and `stripe_usage_from`, including on a recovery
+close or backfill. `stripe_usage_from` defaults to NULL, accepts a future time
+for billable organizations, and excludes attempts launched before that time.
+The control worker sends the ledger's whole cents to the configured Stripe
+meter. It records delivery and failures in the private outbox. Settings →
+Charges continues to read the local usage books and wallet.
+
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
 unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them. Both leave out launches before
 `CHARGES_FROM` and attempts with no user.
@@ -592,7 +601,7 @@ The organization reads are for its current owners. REST answers 404 to someone n
 to a plain member and for a personal or the internal organization. Zero sends those viewers no
 rows, and takes an owner's rows away when they are removed.
 
-Settings → Charges defaults to the viewer’s own charges and newest month with runs. Current owners of shared organizations can select their organization; that scope shows totals by person as well as kind of work. Each month lists the total, run and running counts, then runs newest first, optionally filtered by person or feature, 50 per page: `PAGE_SIZE` in `routers/charges.py` and the browser's `CHARGE_PAGE_SIZE` are held equal by `test_the_browser_uses_the_api_charge_runs_page_size`, so Zero and REST pages list the same runs. The page sums cents from the charge-only reads. A running run can have a nonzero charge, and a charged run can be zero. Both Settings billing pages use `computeFeatureLabel` for feature labels, retaining unrecognized ids and using raw ids for filters. All lanes represented in the charge tables use the same display; launches before the cutoff are absent. Zero answers first, with REST fallback when it cannot. Losing ownership removes the scope once the organizations list settles without it; while that read is pending or failed the page shows the viewer's own charges and keeps the choice for when the list returns.
+Settings → Charges defaults to the viewer’s own charges and newest month with runs, and displays a Balance card (`balance-card.tsx`, `STA-951`) at the top for the viewer's owned `personal` organization under My charges or the selected owned `shared` organization under Scope (live via Zero `charges.balance` with REST fallback and Stripe Checkout top-up + one-shot return confirm). Current owners of shared organizations can select their organization; that scope shows totals by person as well as kind of work. Each month lists the total, run and running counts, then runs newest first, optionally filtered by person or feature, 50 per page: `PAGE_SIZE` in `routers/charges.py` and the browser's `CHARGE_PAGE_SIZE` are held equal by `test_the_browser_uses_the_api_charge_runs_page_size`, so Zero and REST pages list the same runs. The page sums cents from the charge-only reads. A running run can have a nonzero charge, and a charged run can be zero. Both Settings billing pages use `computeFeatureLabel` for feature labels, retaining unrecognized ids and using raw ids for filters. All lanes represented in the charge tables use the same display; launches before the cutoff are absent. Zero answers first, with REST fallback when it cannot. Losing ownership removes the scope once the organizations list settles without it; while that read is pending or failed the page shows the viewer's own charges and keeps the choice for when the list returns.
 
 The enabled worker sums those same charge totals by organization during the view
 rebuild. When the total exceeds `GE_WORKER_SPEND_ALERT_USD` (default $100), it

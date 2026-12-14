@@ -691,6 +691,14 @@
       ]
     },
     {
+      "table": "organization_billing",
+      "columns": [
+        "balance_cents",
+        "organization_id",
+        "plan"
+      ]
+    },
+    {
       "table": "organization_invitations",
       "columns": [
         "created_at",

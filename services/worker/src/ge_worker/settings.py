@@ -14,7 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -173,6 +173,9 @@ class WorkerSettings(BaseSettings):
     #: The project whose pull subscriptions this deployment reads for plugin triggers
     #: (`<manifest subscription>-<deployment>`); unset, no trigger is consumed.
     plugin_trigger_project: str | None = None
+    #: Stripe Customers and Billing Meter Events write access for the control worker.
+    stripe_meter_secret_key: SecretStr = SecretStr("")
+    stripe_meter_event_name: str = ""
     #: One runner-build recovery hint per existing estate reconcile, never per build.
     build_events_recovery_topic: str | None = Field(
         default=None,
@@ -194,6 +197,11 @@ class WorkerSettings(BaseSettings):
     def _empty_is_unset(cls, value: object) -> object:
         """An empty value (compose with no VM metadata) means no subscription."""
         return value or None
+
+    @property
+    def stripe_usage_enabled(self) -> bool:
+        """Enable delivery and its reconcile wake only with a key and meter name."""
+        return bool(self.stripe_meter_secret_key and self.stripe_meter_event_name)
 
     @property
     def gateway_calls_retention_days(self) -> int | None:

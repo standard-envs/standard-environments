@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -39,6 +40,10 @@ class _Rows:
         """Return the items as a list."""
         return list(self._items)
 
+    def one_or_none(self) -> Any:
+        """Return the result of the fake primary-key lookup."""
+        return next(iter(self._items), None)
+
 
 @dataclass
 class _Books:
@@ -48,6 +53,10 @@ class _Books:
     charges_from: dict[str, datetime | None] = field(default_factory=dict)
     closed: set[UUID] = field(default_factory=set)
     ledger: list[dict[str, Any]] = field(default_factory=list)
+    stripe_usage_from: datetime | None = None
+    deliveries: list[dict[str, Any]] = field(default_factory=list)
+    wakes: list[tuple[str, str]] = field(default_factory=list)
+    entry_id: UUID = field(default_factory=uuid4)
 
     async def scalar(self, stmt: Any) -> Any:
         """Serve the attempt, the close's `RETURNING` and an organization's boundary."""
@@ -65,6 +74,9 @@ class _Books:
             assert "WHERE organizations.organization_id = " in sql, sql
             ids = [str(value) for value in bound.values() if isinstance(value, UUID)]
             return self.charges_from.get(ids[0]) if ids else None
+        if sql.startswith("INSERT INTO ledger_entries"):
+            self.ledger.append(bound)
+            return self.entry_id
         raise AssertionError(sql)
 
     async def scalars(self, stmt: Any, params: Any = None, **_: Any) -> _Rows:
@@ -72,10 +84,22 @@ class _Books:
         return _Rows([uuid4() for _ in params] if isinstance(params, list) else [])
 
     async def execute(self, stmt: Any, params: Any = None, **_: Any) -> Any:
-        """Keep each `ledger_entries` row inserted."""
+        """Serve the boundary lookup and record the transaction's inserts and wakes."""
         compiled = stmt.compile(dialect=PG)
-        assert str(compiled).startswith("INSERT INTO ledger_entries"), str(compiled)
-        self.ledger.append(dict(compiled.params))
+        sql, bound = str(compiled), dict(compiled.params)
+        if "FROM organizations" in sql:
+            boundary = await self.scalar(stmt)
+            if self.attempt.organization_id in self.charges_from:
+                return _Rows([(boundary, self.stripe_usage_from)])
+            return _Rows([])
+        if sql.startswith("INSERT INTO ledger_entries"):
+            self.ledger.append(bound)
+        elif sql.startswith("INSERT INTO stripe_usage_deliveries"):
+            self.deliveries.append(bound)
+        elif sql.startswith("SELECT pg_notify"):
+            self.wakes.append(tuple(bound.values()))
+        else:
+            raise AssertionError(sql)
 
 
 def _attempt(**overrides: Any) -> ComputeUsageAttempt:
@@ -160,6 +184,67 @@ async def test_closing_the_same_attempt_again_posts_nothing_more() -> None:
     await _close(books)
 
     assert len(books.ledger) == 1
+
+
+async def test_a_close_enqueues_one_stripe_delivery_at_the_launch_boundary() -> None:
+    """The winning close links its Stripe event to the same ledger charge."""
+    attempt = _attempt()
+    books = _Books(attempt, {ORGANIZATION: LAUNCH_AT}, stripe_usage_from=LAUNCH_AT)
+    with patch("ge_worker.metering.datetime", wraps=datetime) as clock:
+        clock.now.return_value = ENDED_AT + timedelta(seconds=1)
+        await _close(books)
+        await _close(books)
+
+    assert len(books.ledger) == 1
+    assert books.deliveries == [
+        {
+            "entry_id": books.entry_id,
+            "attempt_id": attempt.attempt_id,
+            "organization_id": UUID(ORGANIZATION),
+            "amount_usd_cents": 67,
+            "identifier": f"ge:attempt:{attempt.attempt_id}",
+            "event_occurred_at": ENDED_AT,
+        }
+    ]
+    assert books.wakes == [("ge_worker_queues", "queue:stripe-usage")]
+
+
+@pytest.mark.parametrize("stripe_usage_from", [None, LAUNCH_AT + timedelta(seconds=1)])
+async def test_a_close_before_stripe_enrollment_only_posts_the_ledger(
+    stripe_usage_from: datetime | None,
+) -> None:
+    """Local charging alone cannot send usage from before Stripe enrollment."""
+    books = _Books(
+        _attempt(), {ORGANIZATION: LAUNCH_AT}, stripe_usage_from=stripe_usage_from
+    )
+    await _close(books)
+
+    assert len(books.ledger) == 1
+    assert not books.deliveries
+    assert not books.wakes
+
+
+async def test_stripe_enrollment_alone_cannot_create_a_charge_or_delivery() -> None:
+    """Stripe enrollment adds delivery only to a charge the ledger would post."""
+    books = _Books(_attempt(), {ORGANIZATION: None}, stripe_usage_from=LAUNCH_AT)
+    await _close(books)
+
+    assert not books.ledger
+    assert not books.deliveries
+    assert not books.wakes
+
+
+async def test_a_provider_close_in_the_future_enqueues_with_the_current_timestamp() -> (
+    None
+):
+    """Clock drift from a future provider end cannot produce a future meter event."""
+    now = ENDED_AT - timedelta(seconds=1)
+    books = _Books(_attempt(), {ORGANIZATION: LAUNCH_AT}, stripe_usage_from=LAUNCH_AT)
+    with patch("ge_worker.metering.datetime", wraps=datetime) as clock:
+        clock.now.return_value = now
+        await _close(books)
+
+    assert books.deliveries[0]["event_occurred_at"] == now
 
 
 @pytest.mark.parametrize(

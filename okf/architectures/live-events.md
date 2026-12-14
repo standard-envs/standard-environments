@@ -961,7 +961,15 @@ before the ceiling went). The single `remote-lane-reconcile` row runs `wake_gate
 (default every 5 minutes) as an isolated step, sending `queue:gateway-sync-reconcile` while any
 ask waits, and that ends it; a consumer with nothing failing wakes on either notice. There is no
 other timer. The listing, display and compute-usage consumers still end a failure wait on any
-notice, as they did before, which is why only this consumer needs that reconcile wake step.
+notice, as they did before, which is why the gateway sync wake ends its backoff.
+
+The control worker's [Stripe usage consumer](../adrs/adr-0047-stripe-usage-meter-delivery.md)
+subscribes to `queue:stripe-usage` before its startup read. A metering close
+with an enrolled charge inserts a pending delivery and sends the notice in
+the same commit. The consumer reads the pending index on wake or reconnect.
+With an empty queue it waits for an event. With future retries it also waits
+for the first stored retry time. The existing `remote-lane-reconcile` step
+probes the pending index for due deliveries and resends a notice if needed.
 
 ## Browser: one EventSource, many queries
 
@@ -1061,6 +1069,13 @@ Activation re-reads just group detail, the current lineage page or trial detail
 after any in-flight read settles. Only a fresh target for the same viewer and scope
 can open the workbench. The destination also checks access on its own read,
 including when opened directly in a new tab.
+
+The grading replacement status on the trial and workbench follows job events
+using the ordinary job subscription prefix. One event re-reads each mounted
+response shape once when ordinary and opt-in job details share the page.
+The action requires a settled target for the current trial, viewer and
+replacement. Activation re-reads only the opt-in detail.
+
 
 `web/eslint.config.mjs` refuses a `refetchInterval` that is not `false`, any `setInterval`, a
 sleep inside a loop, and a refetch inside a loop, outside tests. Three lines carry a reasoned
