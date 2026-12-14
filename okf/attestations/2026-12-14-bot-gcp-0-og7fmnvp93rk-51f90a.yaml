@@ -33,3 +33,10 @@
   status: pass
   method: "Re-read the catalog-sync paragraphs of section 1 after upstream ADR-0007 was stamped; the ADR's text did not change, so nothing this runbook depends on moved."
   details: "Upstream ADR-0007 re-stamped for the catalog-sync timeout change."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/bot/gcp-0.og7fmnvp93rk"
+  at: "2026-12-14T18:54:19.159895Z"
+  kind: reread
+  status: pass
+  method: "Read the suite-lock and gate temp-folder passages (lane locks under ~/.cache/ge-gate, the ge-gate-tmp contracts folder, suite_lock.py slot holders) against scripts/suite_lock.py's _CACHE (the account's passwd home) and the four test_repo_tooling.py expectations now built from that home; the note's ~/.cache paths are unchanged. Did not reread other sections."
+  details: "Four suite-lock tests now expect the account's home, as suite_lock.py uses; no note text changes."
