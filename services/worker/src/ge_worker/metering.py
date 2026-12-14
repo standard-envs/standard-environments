@@ -557,9 +557,10 @@ def _same_region_scope(attempt_region: str, home_region: str) -> bool:
     """Whether *attempt_region* sits within AR *home_region* (exact or multi-region)."""
     if attempt_region == home_region:
         return True
-    return home_region in _AR_MULTI_REGIONS and attempt_region.startswith(
-        f"{home_region}-"
-    )
+    if home_region not in _AR_MULTI_REGIONS:
+        return False
+    home_zone = _region_continent(home_region)
+    return home_zone is not None and _region_continent(attempt_region) == home_zone
 
 
 def _region_continent(

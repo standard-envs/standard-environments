@@ -938,6 +938,13 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
     assert "eu" in GCS_MULTI_REGIONS
     assert _same_region_scope("europe-west4", "europe") is True
     assert _same_region_scope("europe-west4", "eu") is False
+    # AR multi-region `us` covers all North American regions (including Canada/Mexico),
+    # while cross-continent pulls stay billed.
+    assert _same_region_scope("northamerica-northeast1", "us") is True
+    assert _same_region_scope("northamerica-northeast2", "us") is True
+    assert _same_region_scope("northamerica-south1", "us") is True
+    assert _same_region_scope("europe-west1", "us") is False
+    assert _same_region_scope("australia-southeast1", "asia") is False
     assert (
         _ar_transfer_kind("europe-west1", "europe-west4")
         is TransferKind.AR_INTER_REGION_EU

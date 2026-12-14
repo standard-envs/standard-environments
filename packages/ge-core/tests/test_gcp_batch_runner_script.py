@@ -1788,14 +1788,16 @@ async def test_partial_source_pull_charges_only_reported_bytes_not_unrelated_rx(
             "partial_pull_bytes": {dep_partial: 1_000_000},
         }
     )
-    log_dst = job_dir / "image-build-environment.jsonl"
+    log_dst = (
+        job_dir / "jobs" / str(manifest.job_id) / "t1" / "image-build-environment.jsonl"
+    )
     result_dst = job_dir / "jobs" / str(manifest.job_id) / "result.json"
     net_after = (
         "Inter-| R | T\\n face |b\\n ens4: 500000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
     )
     harbor.write_text(
         "#!/bin/sh\n"
-        f'mkdir -p "{job_dir}/jobs/{manifest.job_id}"\n'
+        f'mkdir -p "{job_dir}/jobs/{manifest.job_id}/t1"\n'
         f"printf '%s\\n' '{partial_line}' > \"{log_dst}\"\n"
         f'printf "{net_after}" > "{net_dev}"\n'
         f'printf \'{{"id":"{manifest.job_id}"}}\' > "{result_dst}"\n'
@@ -1845,12 +1847,18 @@ async def test_partial_source_pull_charges_only_reported_bytes_not_unrelated_rx(
     )
     work2 = tmp_path / "work2"
     job_dir2 = work2 / "runner" / str(manifest.job_id)
-    log_dst2 = job_dir2 / "image-build-environment.jsonl"
+    log_dst2 = (
+        job_dir2
+        / "jobs"
+        / str(manifest.job_id)
+        / "t1"
+        / "image-build-environment.jsonl"
+    )
     result_dst2 = job_dir2 / "jobs" / str(manifest.job_id) / "result.json"
     harbor2 = tmp_path / "fake-harbor-complete"
     harbor2.write_text(
         "#!/bin/sh\n"
-        f'mkdir -p "{job_dir2}/jobs/{manifest.job_id}"\n'
+        f'mkdir -p "{job_dir2}/jobs/{manifest.job_id}/t1"\n'
         f"printf '%s\\n' '{completed_line}' > \"{log_dst2}\"\n"
         f'printf "{net_after}" > "{net_dev}"\n'
         f'printf \'{{"id":"{manifest.job_id}"}}\' > "{result_dst2}"\n'
@@ -3842,3 +3850,156 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         "        target: /dbg\n"
     )
     assert _task_direct_ar_refs(policy_task) == {active_ref}
+
+    # 24. Non-AR blob suppliers (e.g. Docker Hub / ghcr.io) in `_source_build_pull_plan`
+    # stay in `blobs_by_target` so `RegistryImageResolver` attributes a 100 MB layer
+    # shared with an AR pull to the non-AR supplier (billing only the 10 MB unique AR
+    # layer, not 110 MB) and excludes non-AR completed blobs from AR partial pulls.
+    import httpx
+
+    from ge_core.gcp_batch.registry import RegistryImageResolver
+    from ge_core.gcp_batch.runner import _source_build_pull_plan
+
+    non_ar_ref = "ghcr.io/org/base@sha256:" + "1" * 64
+    ar_shared_ref = "us-west1-docker.pkg.dev/p/ge/app@sha256:" + "2" * 64
+    shared_100 = "sha256:" + "3" * 64
+    unique_10 = "sha256:" + "4" * 64
+    non_ar_dir = tmp_path / "non-ar-supplier-builder"
+    non_ar_dir.mkdir()
+    (non_ar_dir / "image-build-environment.jsonl").write_text(
+        json.dumps(
+            {
+                "command": ["buildx", "build"],
+                "platform": "linux/amd64",
+                "pulled_targets": [
+                    [non_ar_ref, "linux/amd64"],
+                    [ar_shared_ref, "linux/amd64"],
+                ],
+                "pulled_ref_blobs": {
+                    non_ar_ref: {"linux/amd64": [shared_100]},
+                    ar_shared_ref: {"linux/amd64": [unique_10]},
+                },
+                "partial_pull_blobs_by_platform": {
+                    ar_shared_ref: {"linux/arm64": {shared_100: 100_000_000}},
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    plans_non_ar = _source_build_pull_plan(non_ar_dir, {non_ar_ref, ar_shared_ref})
+    assert len(plans_non_ar) == 1
+    ordered_na, blobs_na, partial_na, partial_blobs_na = plans_non_ar[0]
+    assert ordered_na == [(ar_shared_ref, "linux/amd64")]
+    assert blobs_na == {
+        (non_ar_ref, "linux/amd64"): {shared_100},
+        (ar_shared_ref, "linux/amd64"): {unique_10},
+    }
+    # Non-AR completed blob also excluded from AR partial pull reconciliation.
+    assert partial_na == {}
+    assert partial_blobs_na == {}
+
+    def non_ar_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(f"/manifests/{ar_shared_ref.split('@', 1)[1]}"):
+            return httpx.Response(
+                200,
+                json={
+                    "layers": [
+                        {"digest": shared_100, "size": 100_000_000},
+                        {"digest": unique_10, "size": 10_000_000},
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    async def _tok() -> str:
+        return "tok"
+
+    non_ar_resolver = RegistryImageResolver(
+        token=_tok,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(non_ar_handler)),
+    )
+    assert await non_ar_resolver.compressed_layer_bytes_by_region(
+        targets=ordered_na,
+        transferred_blobs=blobs_na,
+    ) == {"us-west1": 10_000_000}
+
+    # 25. Security: `_lock_ar_refs` and `_source_build_pull_plan` read ONLY
+    # host-owned regular files directly under `<job_dir>/jobs/<job_id>/<trial>/`,
+    # ignoring forged nested files inside agent-writable subdirectories (`agent/`,
+    # `verifier/`), symlinks escaping the root, and files owned by another uid.
+    import os
+
+    from ge_core.gcp_batch.runner import _lock_ar_refs, _read_host_owned_evidence_text
+
+    sec_job_id = uuid4()
+    sec_job_dir = tmp_path / "sec-evidence-job"
+    sec_trial_dir = sec_job_dir / "jobs" / str(sec_job_id) / "t1"
+    (sec_trial_dir / "agent").mkdir(parents=True)
+    forged_ref = "asia-east1-docker.pkg.dev/p/ge/forged@sha256:" + "f" * 64
+    real_ref = "us-west1-docker.pkg.dev/p/ge/real@sha256:" + "e" * 64
+    (sec_trial_dir / "agent" / "lock.json").write_text(
+        json.dumps({"environment": {"image": forged_ref}}), encoding="utf-8"
+    )
+    (sec_trial_dir / "agent" / "image-build-environment.jsonl").write_text(
+        json.dumps({"pulled_targets": [[forged_ref, "linux/amd64"]]}) + "\n",
+        encoding="utf-8",
+    )
+    outside_lock = tmp_path / "outside-lock.json"
+    outside_lock.write_text(
+        json.dumps({"environment": {"image": forged_ref}}), encoding="utf-8"
+    )
+    sec_trial_symlink = sec_job_dir / "jobs" / str(sec_job_id) / "t2"
+    sec_trial_symlink.mkdir(parents=True)
+    (sec_trial_symlink / "lock.json").symlink_to(outside_lock)
+    outside_trial = tmp_path / "outside-trial"
+    outside_trial.mkdir()
+    (outside_trial / "lock.json").write_text(
+        json.dumps({"environment": {"image": forged_ref}}), encoding="utf-8"
+    )
+    (sec_job_dir / "jobs" / str(sec_job_id) / "t3-link").symlink_to(outside_trial)
+    assert _lock_ar_refs(sec_job_dir, job_id=sec_job_id) == set()
+    assert (
+        _source_build_pull_plan(sec_job_dir, {forged_ref, real_ref}, job_id=sec_job_id)
+        == []
+    )
+
+    # Genuine host-owned trial-root files ARE read; mismatched st_uid is refused.
+    real_lock = sec_trial_dir / "lock.json"
+    real_lock.write_text(
+        json.dumps({"environment": {"image": real_ref}}), encoding="utf-8"
+    )
+    real_build = sec_trial_dir / "image-build-environment.jsonl"
+    real_build.write_text(
+        json.dumps({"pulled_targets": [[real_ref, "linux/amd64"]]}) + "\n",
+        encoding="utf-8",
+    )
+    assert _lock_ar_refs(sec_job_dir, job_id=sec_job_id) == {real_ref}
+    sec_plans = _source_build_pull_plan(
+        sec_job_dir, {forged_ref, real_ref}, job_id=sec_job_id
+    )
+    assert len(sec_plans) == 1 and sec_plans[0][0] == [(real_ref, "linux/amd64")]
+
+    real_fstat = os.fstat
+
+    def _foreign_uid_fstat(fd: int):
+        st = real_fstat(fd)
+        return os.stat_result(
+            (
+                st.st_mode,
+                st.st_ino,
+                st.st_dev,
+                st.st_nlink,
+                st.st_uid + 1,
+                st.st_gid,
+                st.st_size,
+                st.st_atime,
+                st.st_mtime,
+                st.st_ctime,
+            )
+        )
+
+    monkeypatch.setattr(os, "fstat", _foreign_uid_fstat)
+    assert _read_host_owned_evidence_text(real_lock, root=sec_job_dir) is None
+    assert _lock_ar_refs(sec_job_dir, job_id=sec_job_id) == set()
+    monkeypatch.setattr(os, "fstat", real_fstat)

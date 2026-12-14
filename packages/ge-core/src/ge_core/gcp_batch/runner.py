@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tomllib
@@ -34,6 +35,11 @@ from uuid import UUID
 from pydantic import TypeAdapter, ValidationError
 
 from ge_cli_core.harbor.pin import running_harbor_commit
+from ge_cli_core.harbor.safe_read import (
+    MAX_INGEST_JSON_BYTES,
+    _open_local_confined_fd,
+    resolve_chosen_root,
+)
 from ge_cli_core.scrubber import Scrubber, scrub_materials
 from ge_core.adapters.local_runner import (
     LocalHarborRunner,
@@ -627,8 +633,103 @@ def _norm_platform(platform: str | None) -> str:
     return f"{os_name}/{arch}/{variant}" if variant else f"{os_name}/{arch}"
 
 
+def _read_host_owned_evidence_text(path: Path, *, root: Path) -> str | None:
+    """Read *path* under *root* iff it is a host-owned regular file with no links."""
+    try:
+        resolved_root = resolve_chosen_root(root)
+        fd = _open_local_confined_fd(path, root=resolved_root)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or st.st_uid != os.geteuid()
+            or st.st_size > MAX_INGEST_JSON_BYTES
+        ):
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_INGEST_JSON_BYTES:
+                return None
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def _is_host_owned_dir(path: Path) -> bool:
+    """Whether *path* is a real (non-symlink) directory owned by this uid."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid()
+
+
+def _host_owned_trial_files(
+    job_dir: Path, filename_glob: str, *, job_id: UUID | None = None
+) -> tuple[Path, list[Path]]:
+    """Return `(root, paths)` for host-owned Harbor trial-root evidence files only
+    (`<job_dir>/jobs/<job_id>/<trial>/<filename_glob>`), never recursing into
+    container-mounted or agent-writable subdirectories like `agent/` or `logs/`."""
+    resolved_job = resolve_chosen_root(job_dir)
+    if job_id is not None:
+        output_dir = resolved_job / LOCAL_JOBS_SUBDIR / str(job_id)
+        if not _is_host_owned_dir(output_dir):
+            return resolved_job, []
+        found: list[Path] = []
+        with suppress(OSError):
+            for trial_dir in sorted(output_dir.iterdir()):
+                if not _is_host_owned_dir(trial_dir):
+                    continue
+                for candidate in sorted(trial_dir.glob(filename_glob)):
+                    if candidate.parent == trial_dir and not candidate.is_symlink():
+                        found.append(candidate)
+        return resolved_job, found
+    jobs_root = resolved_job / LOCAL_JOBS_SUBDIR
+    if _is_host_owned_dir(jobs_root):
+        found = []
+        with suppress(OSError):
+            for run_dir in sorted(jobs_root.iterdir()):
+                if not _is_host_owned_dir(run_dir):
+                    continue
+                for trial_dir in sorted(run_dir.iterdir()):
+                    if not _is_host_owned_dir(trial_dir):
+                        continue
+                    for candidate in sorted(trial_dir.glob(filename_glob)):
+                        if candidate.parent == trial_dir and not candidate.is_symlink():
+                            found.append(candidate)
+        return resolved_job, found
+    # Standalone unit-test trial root(s): direct children or 1-level trial subdirs only.
+    if not _is_host_owned_dir(resolved_job):
+        return resolved_job, []
+    found = []
+    with suppress(OSError):
+        for candidate in sorted(resolved_job.glob(filename_glob)):
+            if candidate.parent == resolved_job and not candidate.is_symlink():
+                found.append(candidate)
+        for trial_dir in sorted(resolved_job.iterdir()):
+            if not _is_host_owned_dir(trial_dir):
+                continue
+            for candidate in sorted(trial_dir.glob(filename_glob)):
+                if candidate.parent == trial_dir and not candidate.is_symlink():
+                    found.append(candidate)
+    return resolved_job, found
+
+
 def _source_build_pull_plan(
-    job_dir: Path, approved_refs: Collection[str]
+    job_dir: Path,
+    approved_refs: Collection[str],
+    *,
+    job_id: UUID | None = None,
 ) -> list[
     tuple[
         list[tuple[str, str]],
@@ -638,11 +739,11 @@ def _source_build_pull_plan(
     ]
 ]:
     """Per-builder `(ordered_completed, blobs_by_target, partial_by_target,
-    partial_blobs_by_target)` from `image-build-*.jsonl`. Preserves transfer order
-    and reconciles partial blobs against completed blobs within each builder."""
-    candidates = {
-        ref for ref in approved_refs if ref and registry_region_for(ref) is not None
-    }
+    partial_blobs_by_target)` from host-owned `image-build-*.jsonl` files.
+    Preserves transfer order and reconciles partial blobs against completed blobs
+    within each builder."""
+    all_approved = {ref for ref in approved_refs if ref}
+    candidates = {ref for ref in all_approved if registry_region_for(ref) is not None}
     if not candidates:
         return []
     builders: list[
@@ -653,7 +754,13 @@ def _source_build_pull_plan(
             dict[tuple[str, str], dict[str, int]],
         ]
     ] = []
-    for log_path in sorted(job_dir.rglob("image-build-*.jsonl")):
+    evidence_root, log_paths = _host_owned_trial_files(
+        job_dir, "image-build-*.jsonl", job_id=job_id
+    )
+    for log_path in log_paths:
+        text = _read_host_owned_evidence_text(log_path, root=evidence_root)
+        if text is None:
+            continue
         completed_ordered: list[tuple[str, str]] = []
         completed_seen: set[tuple[str, str]] = set()
         blobs_by_target: dict[tuple[str, str], set[str]] = {}
@@ -673,148 +780,145 @@ def _source_build_pull_plan(
                 seen.add(key)
                 ordered.append((ref, plat.strip() or "linux/amd64"))
 
-        with suppress(OSError, UnicodeDecodeError):
-            for raw_line in log_path.read_text(encoding="utf-8").splitlines():
-                with suppress(json.JSONDecodeError):
-                    event = json.loads(raw_line)
-                    if not isinstance(event, dict):
-                        continue
-                    raw_platform = event.get("platform")
-                    default_platform = (
-                        raw_platform.strip()
-                        if isinstance(raw_platform, str) and raw_platform.strip()
-                        else "linux/amd64"
-                    )
-                    pulled_targets = event.get("pulled_targets")
-                    if isinstance(pulled_targets, list):
-                        for pair in pulled_targets:
-                            if (
-                                isinstance(pair, list)
-                                and len(pair) == 2
-                                and isinstance(pair[0], str)
-                                and pair[0] in candidates
-                                and isinstance(pair[1], str)
-                                and pair[1].strip()
+        for raw_line in text.splitlines():
+            with suppress(json.JSONDecodeError):
+                event = json.loads(raw_line)
+                if not isinstance(event, dict):
+                    continue
+                raw_platform = event.get("platform")
+                default_platform = (
+                    raw_platform.strip()
+                    if isinstance(raw_platform, str) and raw_platform.strip()
+                    else "linux/amd64"
+                )
+                pulled_targets = event.get("pulled_targets")
+                if isinstance(pulled_targets, list):
+                    for pair in pulled_targets:
+                        if (
+                            isinstance(pair, list)
+                            and len(pair) == 2
+                            and isinstance(pair[0], str)
+                            and pair[0] in candidates
+                            and isinstance(pair[1], str)
+                            and pair[1].strip()
+                        ):
+                            _add_completed(pair[0], pair[1].strip())
+                else:
+                    ref_platforms = event.get("pulled_ref_platforms")
+                    pulled = event.get("pulled_refs")
+                    if isinstance(pulled, list):
+                        for ref in pulled:
+                            if isinstance(ref, str) and ref in candidates:
+                                raw_ref_plat = (
+                                    ref_platforms.get(ref)
+                                    if isinstance(ref_platforms, Mapping)
+                                    else None
+                                )
+                                if isinstance(raw_ref_plat, list):
+                                    ref_plats = [
+                                        p.strip()
+                                        for p in raw_ref_plat
+                                        if isinstance(p, str) and p.strip()
+                                    ]
+                                elif (
+                                    isinstance(raw_ref_plat, str)
+                                    and raw_ref_plat.strip()
+                                ):
+                                    ref_plats = [raw_ref_plat.strip()]
+                                else:
+                                    ref_plats = []
+                                for ref_platform in ref_plats or [default_platform]:
+                                    _add_completed(ref, ref_platform)
+                pulled_blobs = event.get("pulled_ref_blobs")
+                if isinstance(pulled_blobs, Mapping):
+                    for ref, plat_blobs in pulled_blobs.items():
+                        if not (
+                            isinstance(ref, str)
+                            and ref in all_approved
+                            and isinstance(plat_blobs, Mapping)
+                        ):
+                            continue
+                        for plat, digests in plat_blobs.items():
+                            if not (
+                                isinstance(plat, str)
+                                and plat.strip()
+                                and isinstance(digests, list)
                             ):
-                                _add_completed(pair[0], pair[1].strip())
-                    else:
-                        ref_platforms = event.get("pulled_ref_platforms")
-                        pulled = event.get("pulled_refs")
-                        if isinstance(pulled, list):
-                            for ref in pulled:
-                                if isinstance(ref, str) and ref in candidates:
-                                    raw_ref_plat = (
-                                        ref_platforms.get(ref)
-                                        if isinstance(ref_platforms, Mapping)
-                                        else None
+                                continue
+                            valid = {
+                                d
+                                for d in digests
+                                if isinstance(d, str) and d.startswith("sha256:")
+                            }
+                            if valid:
+                                blobs_by_target.setdefault(
+                                    (ref, _norm_platform(plat)), set()
+                                ).update(valid)
+                partial_blobs_map = event.get("partial_pull_blobs_by_platform")
+                if isinstance(partial_blobs_map, Mapping):
+                    for ref, plat_blob_map in partial_blobs_map.items():
+                        if not (
+                            isinstance(ref, str)
+                            and ref in candidates
+                            and isinstance(plat_blob_map, Mapping)
+                        ):
+                            continue
+                        for plat, blob_sizes in plat_blob_map.items():
+                            if not (
+                                isinstance(plat, str)
+                                and plat.strip()
+                                and isinstance(blob_sizes, Mapping)
+                            ):
+                                continue
+                            key = (ref, _norm_platform(plat))
+                            dst = partial_blobs_by_target.setdefault(key, {})
+                            for bdigest, n_bytes in blob_sizes.items():
+                                if (
+                                    isinstance(bdigest, str)
+                                    and bdigest.startswith("sha256:")
+                                    and isinstance(n_bytes, int)
+                                    and not isinstance(n_bytes, bool)
+                                    and n_bytes > 0
+                                ):
+                                    dst[bdigest] = max(dst.get(bdigest, 0), n_bytes)
+                else:
+                    partial_by_plat_map = event.get("partial_pull_bytes_by_platform")
+                    if isinstance(partial_by_plat_map, Mapping):
+                        for ref, plat_bytes in partial_by_plat_map.items():
+                            if not (
+                                isinstance(ref, str)
+                                and ref in candidates
+                                and isinstance(plat_bytes, Mapping)
+                            ):
+                                continue
+                            for plat, n_bytes in plat_bytes.items():
+                                if (
+                                    isinstance(plat, str)
+                                    and plat.strip()
+                                    and isinstance(n_bytes, int)
+                                    and not isinstance(n_bytes, bool)
+                                    and n_bytes > 0
+                                ):
+                                    key = (ref, _norm_platform(plat))
+                                    partial_by_target[key] = max(
+                                        partial_by_target.get(key, 0), n_bytes
                                     )
-                                    if isinstance(raw_ref_plat, list):
-                                        ref_plats = [
-                                            p.strip()
-                                            for p in raw_ref_plat
-                                            if isinstance(p, str) and p.strip()
-                                        ]
-                                    elif (
-                                        isinstance(raw_ref_plat, str)
-                                        and raw_ref_plat.strip()
-                                    ):
-                                        ref_plats = [raw_ref_plat.strip()]
-                                    else:
-                                        ref_plats = []
-                                    for ref_platform in ref_plats or [default_platform]:
-                                        _add_completed(ref, ref_platform)
-                    pulled_blobs = event.get("pulled_ref_blobs")
-                    if isinstance(pulled_blobs, Mapping):
-                        for ref, plat_blobs in pulled_blobs.items():
-                            if not (
-                                isinstance(ref, str)
-                                and ref in candidates
-                                and isinstance(plat_blobs, Mapping)
-                            ):
-                                continue
-                            for plat, digests in plat_blobs.items():
-                                if not (
-                                    isinstance(plat, str)
-                                    and plat.strip()
-                                    and isinstance(digests, list)
-                                ):
-                                    continue
-                                valid = {
-                                    d
-                                    for d in digests
-                                    if isinstance(d, str) and d.startswith("sha256:")
-                                }
-                                if valid:
-                                    blobs_by_target.setdefault(
-                                        (ref, _norm_platform(plat)), set()
-                                    ).update(valid)
-                    partial_blobs_map = event.get("partial_pull_blobs_by_platform")
-                    if isinstance(partial_blobs_map, Mapping):
-                        for ref, plat_blob_map in partial_blobs_map.items():
-                            if not (
-                                isinstance(ref, str)
-                                and ref in candidates
-                                and isinstance(plat_blob_map, Mapping)
-                            ):
-                                continue
-                            for plat, blob_sizes in plat_blob_map.items():
-                                if not (
-                                    isinstance(plat, str)
-                                    and plat.strip()
-                                    and isinstance(blob_sizes, Mapping)
-                                ):
-                                    continue
-                                key = (ref, _norm_platform(plat))
-                                dst = partial_blobs_by_target.setdefault(key, {})
-                                for bdigest, n_bytes in blob_sizes.items():
-                                    if (
-                                        isinstance(bdigest, str)
-                                        and bdigest.startswith("sha256:")
-                                        and isinstance(n_bytes, int)
-                                        and not isinstance(n_bytes, bool)
-                                        and n_bytes > 0
-                                    ):
-                                        dst[bdigest] = max(dst.get(bdigest, 0), n_bytes)
                     else:
-                        partial_by_plat_map = event.get(
-                            "partial_pull_bytes_by_platform"
-                        )
-                        if isinstance(partial_by_plat_map, Mapping):
-                            for ref, plat_bytes in partial_by_plat_map.items():
-                                if not (
+                        partial_map = event.get("partial_pull_bytes")
+                        if isinstance(partial_map, Mapping):
+                            norm_default = _norm_platform(default_platform)
+                            for ref, n_bytes in partial_map.items():
+                                if (
                                     isinstance(ref, str)
                                     and ref in candidates
-                                    and isinstance(plat_bytes, Mapping)
+                                    and isinstance(n_bytes, int)
+                                    and not isinstance(n_bytes, bool)
+                                    and n_bytes > 0
                                 ):
-                                    continue
-                                for plat, n_bytes in plat_bytes.items():
-                                    if (
-                                        isinstance(plat, str)
-                                        and plat.strip()
-                                        and isinstance(n_bytes, int)
-                                        and not isinstance(n_bytes, bool)
-                                        and n_bytes > 0
-                                    ):
-                                        key = (ref, _norm_platform(plat))
-                                        partial_by_target[key] = max(
-                                            partial_by_target.get(key, 0), n_bytes
-                                        )
-                        else:
-                            partial_map = event.get("partial_pull_bytes")
-                            if isinstance(partial_map, Mapping):
-                                norm_default = _norm_platform(default_platform)
-                                for ref, n_bytes in partial_map.items():
-                                    if (
-                                        isinstance(ref, str)
-                                        and ref in candidates
-                                        and isinstance(n_bytes, int)
-                                        and not isinstance(n_bytes, bool)
-                                        and n_bytes > 0
-                                    ):
-                                        key = (ref, norm_default)
-                                        partial_by_target[key] = max(
-                                            partial_by_target.get(key, 0), n_bytes
-                                        )
+                                    key = (ref, norm_default)
+                                    partial_by_target[key] = max(
+                                        partial_by_target.get(key, 0), n_bytes
+                                    )
         completed_blob_set = {
             d for digests in blobs_by_target.values() for d in digests
         }
@@ -899,12 +1003,18 @@ def _cap_bytes_by_region(by_region: Mapping[str, int], limit: int) -> dict[str, 
     return capped
 
 
-def _lock_ar_refs(job_dir: Path) -> set[str]:
-    """Artifact Registry image refs recorded in Harbor `lock.json` files."""
+def _lock_ar_refs(job_dir: Path, *, job_id: UUID | None = None) -> set[str]:
+    """Artifact Registry image refs recorded in host-owned Harbor `lock.json` files."""
     found: set[str] = set()
-    for lock_path in job_dir.rglob("lock.json"):
-        with suppress(OSError, json.JSONDecodeError):
-            lock = json.loads(lock_path.read_text())
+    evidence_root, lock_paths = _host_owned_trial_files(
+        job_dir, "lock.json", job_id=job_id
+    )
+    for lock_path in lock_paths:
+        text = _read_host_owned_evidence_text(lock_path, root=evidence_root)
+        if text is None:
+            continue
+        with suppress(json.JSONDecodeError):
+            lock = json.loads(text)
             env = lock.get("environment") if isinstance(lock, dict) else None
             if not isinstance(env, dict):
                 continue
@@ -915,16 +1025,24 @@ def _lock_ar_refs(job_dir: Path) -> set[str]:
     return found
 
 
-def image_digests(job_dir: Path, staged: Iterable[str] = ()) -> dict[str, str]:
-    """`docker image inspect` ids for the staged images and any a lock names."""
+def image_digests(
+    job_dir: Path, staged: Iterable[str] = (), *, job_id: UUID | None = None
+) -> dict[str, str]:
+    """`docker image inspect` ids for the staged images and host-owned locks."""
     references = {
         ref: staged[ref] if isinstance(staged, Mapping) and "@" in ref else ref
         for ref in staged
     }
-    for lock_path in job_dir.rglob("lock.json"):
+    evidence_root, lock_paths = _host_owned_trial_files(
+        job_dir, "lock.json", job_id=job_id
+    )
+    for lock_path in lock_paths:
+        text = _read_host_owned_evidence_text(lock_path, root=evidence_root)
+        if text is None:
+            continue
         try:
-            lock = json.loads(lock_path.read_text())
-        except (OSError, json.JSONDecodeError):
+            lock = json.loads(text)
+        except json.JSONDecodeError:
             continue
         env = lock.get("environment") if isinstance(lock, dict) else None
         if isinstance(env, dict):
@@ -1479,13 +1597,17 @@ async def run_phase(
         (job_dir / "source-image-approvals.json").write_text(
             json.dumps(approvals), encoding="utf-8"
         )
-    digests = collect_image_digests(job_dir, staged_images)
+    digests = (
+        image_digests(job_dir, staged_images, job_id=job_id)
+        if collect_image_digests is image_digests
+        else collect_image_digests(job_dir, staged_images)
+    )
     disk_used["finished"], disk_total = _disk_gib(work)
     # In the shipped tree, not done.json: a worker's `PhaseDone` refuses unknown keys.
     (job_dir / "disk.json").write_text(
         json.dumps({"used_gib": disk_used, "total_gib": disk_total}), encoding="utf-8"
     )
-    lock_ar_refs = await asyncio.to_thread(_lock_ar_refs, job_dir)
+    lock_ar_refs = await asyncio.to_thread(_lock_ar_refs, job_dir, job_id=job_id)
     # Each entry is one independent disposable BuildKit builder:
     # `(ordered_targets, blobs_by_target, partial_by_target, partial_blobs_by_target)`.
     # Passing all targets of one builder in one resolver call deduplicates shared
@@ -1508,7 +1630,7 @@ async def run_phase(
             if isinstance(ref, str)
         }
         builder_plans = await asyncio.to_thread(
-            _source_build_pull_plan, job_dir, source_dep_refs
+            _source_build_pull_plan, job_dir, source_dep_refs, job_id=job_id
         )
         for (
             completed_ordered,
@@ -1520,14 +1642,13 @@ async def run_phase(
             # from host Docker, so never suppress builder pulls using host
             # `measured_pull_targets` or `staged_images`.
             builder_targets: list[tuple[str, str]] = []
-            builder_blobs: dict[tuple[str, str], set[str]] = {}
+            builder_blobs: dict[tuple[str, str], set[str]] = {
+                key: set(digests) for key, digests in blobs_by_target.items() if digests
+            }
             for ref, platform in completed_ordered:
-                norm_plat = _norm_platform(platform)
                 if registry_region_for(ref) is None:
                     continue
                 builder_targets.append((ref, platform))
-                if observed := blobs_by_target.get((ref, norm_plat)):
-                    builder_blobs[(ref, norm_plat)] = set(observed)
             filtered_partial: dict[tuple[str, str], int] = {}
             filtered_partial_blobs: dict[tuple[str, str], dict[str, int]] = {}
             for (ref, norm_plat), n_bytes in partial_by_target.items():
