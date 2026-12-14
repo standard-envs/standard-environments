@@ -4192,9 +4192,14 @@ shared projection, even when a reader's own grants could open more. A reader who
 every contributing trial (`group_trial_data_readable_to`) gets the row withheld from REST
 either way: read from its stored row, or recalculated because that row was missing or of an
 older shape. `group_trial_evidence_readable_to` is the same check without its purge filter,
-built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`). It decides who
-reads a report published over the group, which a private input hides and a purge alone does
-not; the group branch of `shared_analysis` uses it (2026-11-28). The Runs list reads
+built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`, keeping the
+same submitter override, trial-less job arm, and 3-valued `IS NOT TRUE` semantics while
+probing each contributing trial via correlated `EXISTS (... OFFSET 0)` in `_hidden_trials_probe`
+so `OFFSET 0` keeps the subquery boundary; `group_trial_data_readable_to` and
+`_hidden_shared_group_ids` retain the join arm). The group branch of `shared_analysis` pairs it
+with `shared_group` (alongside the named-job branch and outer analysis read gates) to gate
+reports published over a group, where an unreadable input fails the group branch for
+non-submitters while a purge alone does not (2026-11-28, probe 2026-12-14). The Runs list reads
 this one shared Zero row, including for the submitting owner. The owner sees full values
 on the group page and its expansion; direct REST detail reads for other readers apply trial
 visibility per reader; for a benchmark-share reader that check runs in the statement that looks

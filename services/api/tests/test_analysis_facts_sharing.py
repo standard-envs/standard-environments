@@ -1,12 +1,16 @@
 """Sharing lookups only inspect reports whose read gate can use their result."""
 
+import re
+import warnings
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql.compiler import COLLECT_CARTESIAN_PRODUCTS, WARN_LINTING, Linting
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
@@ -17,13 +21,22 @@ from ge_api.db.tables import (
     CompletedRound,
     JobSubmission,
     RunGroup,
+    Trial,
 )
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.benchmark_access import shared_group, shared_job
 from ge_api.services.run_group_visibility import (
+    _contributing_trials,
+    _hidden_group_arms,
+    _hidden_shared_group_ids,
+    _trialless_jobs,
+    group_trial_data_readable_to,
     group_trial_evidence_readable_to,
     shared_analysis,
+    trial_data_visible_to_group_list,
 )
+from ge_api.services.run_visibility import job_visible_to
+from ge_api.services.visibility import trial_readable_to, trial_visible_to
 from ge_core.ports.identity import Principal, Role
 
 
@@ -43,7 +56,7 @@ def _analysis(target_kind: str) -> Analysis:
     )
 
 
-def _sql(statement: sa.Select) -> str:
+def _sql(statement: sa.ClauseElement) -> str:
     """Compile the complete predicate and candidate values for comparison."""
     return str(
         statement.compile(
@@ -282,3 +295,203 @@ def test_default_sharing_keeps_both_canonical_grant_arms():
     assert _sql(
         sa.select(Analysis.analysis_id).where(shared_analysis(principal))
     ) == _sql(sa.select(Analysis.analysis_id).where(expected))
+
+
+_PROBE_RE = re.compile(
+    r"SELECT (?P<alias>[a-zA-Z_][a-zA-Z0-9_]*)\.group_id "
+    r"FROM \(.*?\) AS (?P=alias) "
+    r"WHERE EXISTS \(SELECT 1 FROM (?P<inner_from>.+?) "
+    r"WHERE (?P<inner_where>.+?) LIMIT ALL OFFSET 0\)",
+)
+
+
+def _compile_linted(statement: sa.ClauseElement) -> tuple[str, list[str]]:
+    """Compile *statement* for Postgres with literal binds and cartesian linting."""
+    dialect = postgresql.dialect()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        compiled = dialect.statement_compiler(
+            dialect,
+            statement,
+            linting=Linting(COLLECT_CARTESIAN_PRODUCTS | WARN_LINTING),
+            compile_kwargs={"literal_binds": True},
+        )
+        sql = " ".join(str(compiled).split())
+        if compiled.from_linter is not None:
+            compiled.from_linter.warn()
+    return sql, [f"{item.category.__name__}: {item.message}" for item in caught]
+
+
+def _extract_evidence_probe(sql: str) -> tuple[str, str, str]:
+    """Return `(contrib_alias, inner_from, inner_where)` for a valid trial probe."""
+    flat = " ".join(sql.split())
+    match = _PROBE_RE.search(flat)
+    assert match is not None, "missing correlated EXISTS (... LIMIT ALL OFFSET 0) probe"
+    alias = match.group("alias")
+    inner_from = match.group("inner_from").strip()
+    inner_where = match.group("inner_where").strip()
+    assert inner_from == "trials", f"probe FROM must be trials only, got {inner_from!r}"
+    assert f"trials.trial_id = {alias}.trial_id" in inner_where
+    assert inner_where.endswith("IS NOT true")
+    return alias, inner_from, inner_where
+
+
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+@pytest.mark.parametrize("entry", ["evidence", "shared_group_only", "shared_mixed"])
+def test_group_trial_evidence_probes_contributing_trials_without_warnings(
+    role: Role, entry: str
+) -> None:
+    """Shared report evidence probes each contributing trial with `OFFSET 0` and
+    zero FromLinter warnings for both contributors and non-submitter admins."""
+    principal = Principal(user_id="viewer", role=role)
+    if entry == "evidence":
+        statement = sa.select(RunGroup.group_id).where(
+            group_trial_evidence_readable_to(principal)
+        )
+    elif entry == "shared_group_only":
+        statement = sa.select(Analysis.analysis_id).where(
+            shared_analysis(principal, include_named_jobs=False)
+        )
+    else:
+        statement = sa.select(Analysis.analysis_id).where(
+            shared_analysis(principal, include_named_jobs=True)
+        )
+
+    bound_sql, lint_warnings = _compile_linted(statement)
+
+    assert lint_warnings == []
+    alias, _inner_from, inner_where = _extract_evidence_probe(bound_sql)
+    assert f"AS {alias} JOIN LATERAL" not in bound_sql
+    assert "run_groups.submitted_by = 'viewer'" in bound_sql
+    assert "FROM job_submissions" in bound_sql
+    assert "trials.owner_only IS false" in inner_where
+    assert "job_submissions.harbor_job_config" in inner_where
+
+
+def test_evidence_probe_check_rejects_broken_correlation_wrong_key_and_no_offset() -> (
+    None
+):
+    """Reintroducing a FROM table, using the wrong key, or dropping OFFSET 0 fails."""
+    principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    contributing = _contributing_trials(group=RunGroup).subquery()
+
+    reintroduced_from = sa.select(contributing.c.group_id).where(
+        sa.select(1)
+        .select_from(Trial)
+        .where(
+            Trial.trial_id == contributing.c.trial_id,
+            trial_readable_to(principal).is_not(True),
+        )
+        .correlate()
+        .offset(0)
+        .exists()
+    )
+    wrong_key = sa.select(contributing.c.group_id).where(
+        sa.select(1)
+        .select_from(Trial)
+        .where(
+            Trial.job_id == contributing.c.trial_id,
+            trial_readable_to(principal).is_not(True),
+        )
+        .correlate(contributing)
+        .offset(0)
+        .exists()
+    )
+    no_offset = sa.select(contributing.c.group_id).where(
+        sa.select(1)
+        .select_from(Trial)
+        .where(
+            Trial.trial_id == contributing.c.trial_id,
+            trial_readable_to(principal).is_not(True),
+        )
+        .correlate(contributing)
+        .exists()
+    )
+
+    for broken in (reintroduced_from, wrong_key, no_offset):
+        with pytest.raises(AssertionError):
+            _extract_evidence_probe(_sql(broken))
+
+
+def test_group_trial_evidence_preserves_aliased_group_correlation_and_3vl() -> None:
+    """An aliased RunGroup correlates cleanly with zero warnings and keeps 3VL."""
+    principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    outer = sa.orm.aliased(RunGroup, name="rg_outer")
+    statement = sa.select(outer.group_id).where(
+        group_trial_evidence_readable_to(principal, group=outer)
+    )
+
+    bound_sql, lint_warnings = _compile_linted(statement)
+
+    assert lint_warnings == []
+    _extract_evidence_probe(bound_sql)
+    assert "rg_outer.submitted_by = 'viewer' OR NOT (EXISTS (" in bound_sql
+    assert "run_group_attempt_executions.group_id = rg_outer.group_id" in bound_sql
+
+
+def test_group_trial_evidence_adds_no_purge_filter_beyond_contributing_regrades() -> (
+    None
+):
+    """Report evidence keeps only the contributing-regrade purge clause, unlike
+    group trial-data reads which also filter purged source trials and jobs."""
+    principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    contributing_sql = _sql(_contributing_trials(group=RunGroup))
+    evidence_sql = _sql(
+        sa.select(RunGroup.group_id).where(group_trial_evidence_readable_to(principal))
+    )
+    data_sql = _sql(
+        sa.select(RunGroup.group_id).where(group_trial_data_readable_to(principal))
+    )
+
+    assert evidence_sql.count("purged_at") == contributing_sql.count("purged_at")
+    assert data_sql.count("purged_at") > evidence_sql.count("purged_at")
+
+
+async def test_untargeted_group_visibility_consumers_keep_join_arm_without_offset() -> (
+    None
+):
+    """Trial-data reads and shared-row batch checks remain on the unprobed join arm."""
+    contrib = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    admin = Principal(user_id="operator", role=Role.ADMIN)
+    group = RunGroup(
+        group_id=uuid4(),
+        owner_only=False,
+        submitted_by="other",
+        custom_benchmark_id=uuid4(),
+    )
+
+    for principal in (contrib, admin):
+        data_sql = " ".join(
+            _sql(
+                sa.select(RunGroup.group_id).where(
+                    group_trial_data_readable_to(principal)
+                )
+            ).split()
+        )
+        assert _PROBE_RE.search(data_sql) is None
+        assert "JOIN trials ON trials.trial_id =" in data_sql
+
+    arms_trials, arms_jobs = _hidden_group_arms(
+        _contributing_trials(group=RunGroup).subquery(),
+        _trialless_jobs(group=RunGroup),
+        trial_visible_to(contrib),
+        job_visible_to(contrib),
+    )
+    arms_sql = " ".join(_sql(sa.union(arms_trials, arms_jobs)).split())
+    assert _PROBE_RE.search(arms_sql) is None
+    assert "JOIN trials ON trials.trial_id =" in arms_sql
+
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=False),
+        scalars=AsyncMock(return_value=[]),
+    )
+    asked = cast(Any, session)
+    assert await trial_data_visible_to_group_list(asked, group, principal=contrib)
+    assert await _hidden_shared_group_ids(asked, (group,)) == set()
+    for captured in (
+        session.scalar.await_args.args[0],
+        session.scalars.await_args.args[0],
+    ):
+        captured_sql = " ".join(_sql(captured).split())
+        assert _PROBE_RE.search(captured_sql) is None
+        assert "JOIN trials ON trials.trial_id =" in captured_sql
