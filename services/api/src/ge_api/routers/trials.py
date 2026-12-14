@@ -72,6 +72,7 @@ from ge_api.schemas import (
     TrialHumanReviewRead,
     TrialRead,
     TrialRewardRead,
+    TrialRewardsRead,
     UserCredentialRead,
 )
 from ge_api.services import transcript_projection
@@ -81,6 +82,7 @@ from ge_api.services.credentials import (
     credential_health,
     unusable_reason,
 )
+from ge_api.services.grading_declaration import read_declared_grading_type
 from ge_api.services.human_review_results import trial_preferences, trial_review
 from ge_api.services.job_logs import run_scrubber
 from ge_api.services.jobs import (
@@ -1278,12 +1280,16 @@ async def get_trial_analysis_report(
 
 @router.get(
     "/{trial_id}/rewards",
-    response_model=list[TrialRewardRead],
+    response_model=list[TrialRewardRead] | TrialRewardsRead,
     summary="Per-dimension rewards for a trial",
 )
 async def get_trial_rewards(
-    principal: CurrentUser, session: DbSession, trial_id: UUID
-) -> list[TrialRewardRead]:
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    trial_id: UUID,
+    include_declared_grading_type: bool = False,
+) -> list[TrialRewardRead] | TrialRewardsRead:
     """`VerifierResult.rewards`, one row per dimension.
 
     `dimension` is rewardkit's reward name -- the subdirectory under `tests/`,
@@ -1291,13 +1297,23 @@ async def get_trial_rewards(
     per-criterion detail is in `reward-details.json` and joins to GT grades
     through the criterion id (SPEC 3.3).
     """
-    await _get_visible_trial(session, principal, trial_id)
+    trial = await _get_visible_trial(session, principal, trial_id)
     rewards = await session.scalars(
         sa.select(TrialReward)
         .where(TrialReward.trial_id == trial_id)
         .order_by(TrialReward.dimension)
     )
-    return [TrialRewardRead.model_validate(row) for row in rewards]
+    rows = [TrialRewardRead.model_validate(row) for row in rewards]
+    if not include_declared_grading_type:
+        return rows
+    declared = (
+        None
+        if trial.task_id is None
+        else await read_declared_grading_type(
+            session, storage, principal, trial.task_id
+        )
+    )
+    return TrialRewardsRead(rewards=rows, declared_grading_type=declared)
 
 
 @router.get(

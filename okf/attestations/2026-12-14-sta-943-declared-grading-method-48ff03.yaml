@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-943-declared-grading-method"
+  at: "2026-12-14T01:35:28.177407Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py changed: the diff adds TrialRewardsRead (rewards rows plus a nullable declared_grading_type) for GET /trials/{id}/rewards?include_declared_grading_type=true. Searched this note for rewards, TrialRewardRead, trials/{trial_id}/rewards, grading_type, declared grading and the grading-retry status paragraph; no passage describes the rewards response or the verifier label, so nothing here changes. The rest of the note was not read."
+  details: "No text change: the rewards route's opt-in wrapper is described in run-outcome-classification.md and prepared-display-reads.md."

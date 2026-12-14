@@ -20,6 +20,7 @@ import {
   type TrialStreamEvent,
 } from "./trial-stream";
 import { API_BASE, apiUrl } from "./test-support";
+import { trialDetail } from "./trial.test-support";
 
 const encoder = new TextEncoder();
 
@@ -585,7 +586,13 @@ describe("trial traces", () => {
 
   function routed(routes: Record<string, unknown>) {
     return vi.fn((url: string) => {
-      const path = withoutPreviewFlag(url);
+      const asked = withoutPreviewFlag(url);
+      const plain = asked.replace(/\?include_declared_grading_type=true$/, "");
+      // An opted-in read of rows mapped only plainly answers as the API does, wrapped.
+      if (!(asked in routes) && Array.isArray(routes[plain])) {
+        return Promise.resolve(Response.json({ rewards: routes[plain], declared_grading_type: null }));
+      }
+      const path = asked in routes ? asked : plain;
       if (!(path in routes)) {
         return Promise.resolve(new Response("null", { status: 404 }));
       }
@@ -1265,18 +1272,144 @@ describe("trial traces", () => {
     expect(verifier?.exceptionType).toBeNull();
   });
 
-  it.each([true, false])("preserves a scalar score when task metadata is readable: %s", async (readable) => {
-    const taskId = "6d357f35-ef22-4386-b8e6-5b221efad960";
-    vi.stubGlobal("fetch", routed({
-      [`/trials/${TRIAL}/rewards`]: [{ dimension: "reward", value: 0.12, status: "scored" }],
-      [`/trials/${TRIAL}`]: { task_id: taskId, exception_type: null },
-      ...(readable ? { [`/tasks/${taskId}/file?path=task.toml`]: {
-        path: "task.toml", content: '[metadata]\ngrading_type = "hybrid"', digest: "a".repeat(64), size_bytes: 34, mode: "0644",
-      } } : {}),
-    }));
-    const verifier = await fetchTrialVerifier(TRIAL);
-    expect(verifier?.reward).toEqual({ reward: 0.12 });
-    expect(verifier?.gradingType).toBe(readable ? "hybrid" : null);
+  describe("declared grading method", () => {
+    const TASK = "6d357f35-ef22-4386-b8e6-5b221efad960";
+    const REGRADE = "8d8e2862-2872-41e0-b4aa-b90ed7a027e9";
+    const FLAG = "?include_declared_grading_type=true";
+    const ROWS = [{ dimension: "reward", value: 0.12, status: "scored" }];
+
+    /** Authorized detail as `fetchApiTrial` passes it through, with its regrade pointer. */
+    function pointing(pointer: string | null, taskId: string | null = TASK) {
+      return { ...trialDetail(TRIAL, { task_id: taskId }), grading_retry_trial_id: pointer };
+    }
+
+    /** Every path the verifier asked for, in order. */
+    function asked(fetch: ReturnType<typeof routed>): string[] {
+      return fetch.mock.calls.map(([url]) => withoutPreviewFlag(url));
+    }
+
+    it("reads the declaration with the trial's rewards and never asks for a task file", async () => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards`]: ROWS,
+        [`/trials/${TRIAL}/rewards${FLAG}`]: { rewards: ROWS, declared_grading_type: "hybrid" },
+        [`/trials/${TRIAL}`]: { task_id: TASK, exception_type: null },
+      });
+      vi.stubGlobal("fetch", fetch);
+      const verifier = await fetchTrialVerifier(TRIAL);
+      expect(verifier?.reward).toEqual({ reward: 0.12 });
+      expect(verifier?.gradingType).toBe("hybrid");
+      expect(asked(fetch)).toContain(`/trials/${TRIAL}/rewards${FLAG}`);
+      expect(asked(fetch).filter((path) => path.startsWith("/tasks/"))).toEqual([]);
+    });
+
+    it("takes an old server's plain reward array as no declaration, without another read", async () => {
+      const fetch = routed({
+        // An old server ignores the query it does not know and answers its array.
+        [`/trials/${TRIAL}/rewards${FLAG}`]: ROWS,
+        [`/trials/${TRIAL}`]: { task_id: TASK, exception_type: null },
+      });
+      vi.stubGlobal("fetch", fetch);
+      const verifier = await fetchTrialVerifier(TRIAL);
+      expect(verifier?.reward).toEqual({ reward: 0.12 });
+      expect(verifier?.gradingType).toBeNull();
+      expect(asked(fetch).filter((path) => path.includes("/rewards"))).toEqual([`/trials/${TRIAL}/rewards${FLAG}`]);
+    });
+
+    it("keeps valid rewards when the declaration is not a string", async () => {
+      vi.stubGlobal("fetch", routed({
+        [`/trials/${TRIAL}/rewards${FLAG}`]: { rewards: ROWS, declared_grading_type: 42 },
+        [`/trials/${TRIAL}`]: { task_id: TASK, exception_type: null },
+      }));
+      const verifier = await fetchTrialVerifier(TRIAL);
+      expect(verifier?.reward).toEqual({ reward: 0.12 });
+      expect(verifier?.gradingType).toBeNull();
+    });
+
+    it("keeps the declaration when the grading report cannot be read", async () => {
+      vi.stubGlobal("fetch", routed({
+        [`/trials/${TRIAL}/rewards${FLAG}`]: { rewards: ROWS, declared_grading_type: "llm_judge" },
+        [`/trials/${TRIAL}`]: { task_id: TASK, exception_type: null },
+        [`/trials/${TRIAL}/grading-details`]: new Response("unavailable", { status: 503 }),
+      }));
+      const verifier = await fetchTrialVerifier(TRIAL);
+      expect(verifier?.detailsError).toBeTruthy();
+      expect(verifier?.gradingType).toBe("llm_judge");
+    });
+
+    it("reads only the replacement's declaration when the detail in hand names it", async () => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards`]: ROWS,
+        [`/trials/${REGRADE}/rewards${FLAG}`]: { rewards: [{ dimension: "reward", value: 1, status: "scored" }], declared_grading_type: "automated" },
+        [`/trials/${REGRADE}`]: { task_id: TASK, exception_type: null, grading_retry_trial_id: null },
+      });
+      vi.stubGlobal("fetch", fetch);
+      const detail = pointing(REGRADE);
+      const verifier = await fetchTrialVerifier(TRIAL, true, detail);
+      expect(verifier?.trialId).toBe(REGRADE);
+      expect(verifier?.gradingType).toBe("automated");
+      expect(asked(fetch).filter((path) => path.includes("/rewards"))).toEqual([
+        `/trials/${TRIAL}/rewards`, `/trials/${REGRADE}/rewards${FLAG}`,
+      ]);
+    });
+
+    it.each([
+      ["readable", { rewards: ROWS, declared_grading_type: "hybrid" }, "hybrid"],
+      ["refused", new Response("boom", { status: 500 }), null],
+    ] as const)("reads the original's declaration once more when its replacement fails (%s)", async (_, second, expected) => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards`]: ROWS,
+        [`/trials/${TRIAL}/rewards${FLAG}`]: second,
+        [`/trials/${REGRADE}/rewards${FLAG}`]: new Response("boom", { status: 500 }),
+      });
+      vi.stubGlobal("fetch", fetch);
+      const detail = pointing(REGRADE);
+      const verifier = await fetchTrialVerifier(TRIAL, true, detail);
+      expect(verifier?.trialId).toBe(TRIAL);
+      expect(verifier?.reward).toEqual({ reward: 0.12 });
+      expect(verifier?.gradingType).toBe(expected);
+      expect(asked(fetch).filter((path) => path.startsWith(`/trials/${TRIAL}/rewards`))).toEqual([
+        `/trials/${TRIAL}/rewards`, `/trials/${TRIAL}/rewards${FLAG}`,
+      ]);
+    });
+
+    it("asks no second time for a failed replacement's original without a task", async () => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards`]: ROWS,
+        [`/trials/${REGRADE}/rewards${FLAG}`]: new Response("boom", { status: 500 }),
+      });
+      vi.stubGlobal("fetch", fetch);
+      const verifier = await fetchTrialVerifier(TRIAL, true, pointing(REGRADE, null));
+      expect(verifier?.gradingType).toBeNull();
+      expect(asked(fetch).filter((path) => path.startsWith(`/trials/${TRIAL}/rewards`))).toEqual([`/trials/${TRIAL}/rewards`]);
+    });
+
+    it("never repeats an opt-in made before the fetched detail named a failed replacement", async () => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards${FLAG}`]: { rewards: ROWS, declared_grading_type: "hybrid" },
+        [`/trials/${TRIAL}`]: { task_id: TASK, exception_type: null, grading_retry_trial_id: REGRADE },
+        [`/trials/${REGRADE}/rewards${FLAG}`]: new Response("boom", { status: 500 }),
+      });
+      vi.stubGlobal("fetch", fetch);
+      const verifier = await fetchTrialVerifier(TRIAL);
+      expect(verifier?.gradingType).toBe("hybrid");
+      expect(asked(fetch).filter((path) => path.startsWith(`/trials/${TRIAL}/rewards`))).toEqual([`/trials/${TRIAL}/rewards${FLAG}`]);
+    });
+
+    it.each([
+      ["absent", null],
+      ["self", TRIAL],
+      ["malformed", "not-a-trial"],
+    ])("opts in at once when the detail in hand names no other replacement (%s)", async (_, pointer) => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards${FLAG}`]: { rewards: ROWS, declared_grading_type: "hybrid" },
+      });
+      vi.stubGlobal("fetch", fetch);
+      const detail = pointing(pointer);
+      const verifier = await fetchTrialVerifier(TRIAL, true, detail);
+      expect(verifier?.trialId).toBe(TRIAL);
+      expect(verifier?.gradingType).toBe("hybrid");
+      expect(asked(fetch).filter((path) => path.includes("/rewards"))).toEqual([`/trials/${TRIAL}/rewards${FLAG}`]);
+    });
   });
 
   it("shows a succeeded regrade's grading for the trial it regraded", async () => {
