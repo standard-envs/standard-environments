@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run, RunPage } from "@/data/runs-client";
 import * as jobsApi from "@/data/client";
 import * as runsApi from "@/data/runs-client";
+import { runKeys } from "@/data/runs-hooks";
 import * as reviewsApi from "@/data/human-reviews-client";
 import * as identityStore from "@/lib/identity-store";
 
@@ -91,7 +92,7 @@ function renderRuns(devUserId = VIEWER) {
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(<RunsLists devUserId={devUserId} scope={{ grouped: false }} title="individual runs" />, { wrapper: Wrapper });
+  return { ...render(<RunsLists devUserId={devUserId} scope={{ grouped: false }} title="individual runs" />, { wrapper: Wrapper }), client };
 }
 
 
@@ -223,9 +224,9 @@ describe("RunsLists in-progress aggregation", () => {
     expect(
       screen.queryByRole("link", { name: /codex/ }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Execution logs" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /codex/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Execution logs" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Execution logs" })).not.toBeInTheDocument();
   });
 
   it("says nothing is running rather than leaving the section blank", async () => {
@@ -365,6 +366,33 @@ describe("RunsLists table", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Execution logs" }));
     expect(read).toHaveBeenCalledTimes(2);
     expect(routerPush).toHaveBeenCalledExactlyOnceWith(`/tasks/${TASK_ID}?job=${displayed.jobId}`);
+  });
+
+  /** A late positive must not navigate after the visible candidate or window moves. */
+  it.each(["candidate", "page"] as const)("discards a delayed positive result after the %s changes", async (change) => {
+    const displayed = run();
+    const held = Promise.withResolvers<jobsApi.PlatformJob>();
+    const read = vi.spyOn(jobsApi, "fetchJob").mockReturnValue(held.promise);
+    const later = change === "candidate" ? run({ trialIds: ["a0d4de91-2345-4e97-a4da-c1a6be46d7c5"] }) : run({
+      jobId: "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", trialIds: ["a0d4de91-2345-4e97-a4da-c1a6be46d7c5"],
+    });
+    vi.mocked(runsApi.fetchRuns).mockImplementation(async (query) => ({
+      ...pageOf([query?.offset === 50 ? later : displayed]), total: 100, offset: query?.offset ?? 0,
+    }));
+    const { client } = renderRuns();
+    await userEvent.click(await screen.findByRole("button", { name: "Execution logs" }));
+    expect(read).toHaveBeenCalledExactlyOnceWith(displayed.jobId, { includeNavigationTask: true });
+    if (change === "page") {
+      await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    } else {
+      await act(async () => client.setQueriesData<RunPage>({ queryKey: runKeys.list(VIEWER, {}).slice(0, 3) },
+        (current) => current && { ...current, items: [later] }));
+      expect(screen.getByText("1–1")).toBeInTheDocument();
+    }
+    await waitFor(() => expect(screen.getByRole("link", { name: "apex-agents/world131-ib-05" }))
+      .toHaveAttribute("href", "/trials/a0d4de91-2345-4e97-a4da-c1a6be46d7c5"));
+    await act(async () => held.resolve(authorizedJob(displayed)));
+    expect(routerPush).not.toHaveBeenCalled();
   });
 
   /** A positive read for the wrong job or task is never a same-job target. */

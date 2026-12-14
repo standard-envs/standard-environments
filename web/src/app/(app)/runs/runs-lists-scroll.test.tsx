@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import * as jobsApi from "@/data/client";
 import * as reviewsApi from "@/data/human-reviews-client";
 import { usePersonNames } from "@/data/person-names-hooks";
 import type { Run, RunPage } from "@/data/runs-client";
@@ -14,7 +15,8 @@ import { RunsActivity } from "./runs-activity";
 import { RunsTable } from "./runs-table";
 import { VoidTrialLinks } from "./trial-outcomes";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+const routerPush = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: routerPush }) }));
 vi.mock("@/components/run-delete", () => ({ RunDeleteMenu: () => null }));
 vi.mock("@/data/person-names-hooks", () => ({ usePersonNames: vi.fn(() => ({ data: undefined })) }));
 const replica = vi.hoisted(() => ({ mounted: false }));
@@ -56,6 +58,7 @@ function nameDevContributor() {
 }
 
 beforeEach(() => {
+  routerPush.mockClear();
   vi.mocked(usePersonNames).mockReturnValue({ data: undefined } as ReturnType<typeof usePersonNames>);
   vi.mocked(hooks.useRuns).mockReturnValue({ data: page([]), error: null } as ReturnType<typeof hooks.useRuns>);
   vi.mocked(hooks.useActiveRuns).mockReturnValue({ data: page([]), error: null } as ReturnType<typeof hooks.useActiveRuns>);
@@ -312,7 +315,7 @@ it("opens a reviewed run's votes in a row under it without opening the run", asy
 });
 
 /** Each nested activity collection measures its own direct rows, retaining all later entries. */
-it("bounds benchmark cards, their tasks, and each task's active runs independently", () => {
+it("bounds benchmark cards, their tasks, and each task's active runs independently", async () => {
   const items = [
     ...Array.from({ length: 5 }, (_, index) => run(index + 1, { taskName: "task-1", status: "running" })),
     ...Array.from({ length: 4 }, (_, index) => run(index + 6, { taskName: `task-${index + 2}`, status: "running" })),
@@ -334,7 +337,18 @@ it("bounds benchmark cards, their tasks, and each task's active runs independent
   expect(within(benchmarks).getByRole("heading", { name: "example/bench-5" })).toBeInTheDocument();
   expect(within(tasks).getByText("example/task-5")).toBeInTheDocument();
   expect(within(runs).getAllByRole("listitem")).toHaveLength(5);
-  expect(within(runs).getAllByRole("button", { name: /codex/ })).toHaveLength(5);
+  const entries = within(runs).getAllByRole("button", { name: /codex/ });
+  expect(entries).toHaveLength(5);
+  const fifth = items[4]!;
+  const read = vi.spyOn(jobsApi, "fetchJob").mockResolvedValue({
+    id: fifth.jobId, taskId: fifth.taskId!, navigationTaskId: fifth.taskId, status: "running",
+    kind: "harbor_run", environment: "docker", submittedAt: fifth.submittedAt,
+    cancelRequestedAt: null, estimatedUsd: null, trialIds: fifth.trialIds, liveTrialIds: [],
+  });
+  fireEvent.click(entries[4]!);
+  await waitFor(() => expect(routerPush).toHaveBeenCalledExactlyOnceWith(`/tasks/${fifth.taskId}?job=${fifth.jobId}`));
+  expect(read).toHaveBeenCalledExactlyOnceWith(fifth.jobId, { includeNavigationTask: true });
+  read.mockRestore();
 });
 
 /** Child-job and lineage diagnostics share the same four-trial viewport and trial destinations. */

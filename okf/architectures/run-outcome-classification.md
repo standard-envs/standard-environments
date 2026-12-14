@@ -220,12 +220,13 @@ shows only the viewer's own runs. Clearing the box widens both to every run
 the replica and REST lanes alike (`sameSubmitter`, `heldForSubmitter`), so a list
 shows loading until the new read returns (REST shows at once a page its query cache still holds for that setting, then refetches
 it once it is over 30 seconds old, `staleTime` in `providers.tsx`), never the other setting's rows; a change of
-search, sort, status or page still holds the page. STA-955 makes individual Runs and In progress
+search, sort, status or page still holds the page. Since STA-700 the site-wide Runs page is removed. STA-955 makes individual Runs and In progress
 workbench controls check access on selection in both REST and Zero, on every execution lane.
 A job control reads opted-in job detail once and uses that job's exact authorized task.
 Its own task and Execution logs controls require the displayed task to match, and Execution logs stays submitter-only.
 Agent retry checks the predecessor job for the submitter or an admin. Other readers check only the displayed task
-and see the predecessor id as text. A replacement checks its own job and task.
+and see the predecessor id as text. A replacement checks its own job and task. Rows without a known task
+show the predecessor or replacement job id as text.
 An unavailable candidate is reported in place. Hover starts no workspace read.
 A newer selection, including a trial link, supersedes a pending check. A viewer, generation, scope or displayed
 window change discards its response. Trial links and their evidence retain their own authorization.
