@@ -78,7 +78,7 @@ if [[ ! -d "${source}" ]]; then
   git clone --bare --quiet "${RELEASE}" "${source}"
 fi
 git -C "${source}" fetch --quiet "${RELEASE}" "${revision}"
-git -C "${source}" remote set-url origin git@ge-runner-ge:davidbzyk/general-environments.git
+git -C "${source}" remote set-url origin git@ge-runner-ge:standard-envs/standard-environments.git
 git -C "${source}" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
 RELEASE="${releases}/${revision}"
 if [[ ! -d "${RELEASE}" ]]; then

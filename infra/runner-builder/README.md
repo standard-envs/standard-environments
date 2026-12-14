@@ -90,7 +90,7 @@ second create. Duplicate hints cannot authorize or identify a build.
    identities. This changes only their IAM bindings; it runs no Terraform apply.
 3. Copy this provisioner to `ge-dev-temporal` and run `sudo bash provision.sh prepare`.
    Register `/etc/ge/runner-builder/ge-read-only.pub` and `harbor-read-only.pub` as
-   read-only deploy keys on `davidbzyk/general-environments` and
+   read-only deploy keys on `standard-envs/standard-environments` and
    `standard-envs/harbor-patches`, respectively. Private Git keys stay on the VM.
 4. Mint a dedicated client with `infra/temporal/tls.sh client runner-builder DIR`
    against the existing Temporal CA. Install its three files under
