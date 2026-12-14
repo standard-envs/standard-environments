@@ -26,9 +26,9 @@ Today the loop runs as the Trace to Skill plugin for your coding agent, and it i
 moving into the app.
 
 1. **Collect.** Your workflow (agent lanes, an agent team, a pipeline) saves each
-   run's agent logs to a run folder: Claude Code, Codex, Antigravity, Grok and pi
-   are supported. Saving a run sends an event, and the loop wakes on it; nothing
-   polls.
+   run's agent logs to a run folder. Any harness works, and 72 are supported out of
+   the box, including Claude Code, Codex, Antigravity, Grok and pi. Saving a run sends
+   an event, and the loop wakes on it; nothing polls.
 2. **Refine.** A planner reads the run's whole session tree (the lead and every seat
    under it) along with the run's tickets, review rounds and grades. It writes a plan
    for the workflow's own repository where every item cites the run evidence it rests
