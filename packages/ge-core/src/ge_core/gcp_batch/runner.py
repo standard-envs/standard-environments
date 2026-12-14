@@ -464,7 +464,7 @@ def _task_direct_ar_targets(
                         .strip()
                         .lower()
                     )
-                    if resolved_plat:
+                    if resolved_plat and _SAFE_PLATFORM_RE.fullmatch(resolved_plat):
                         service_platform = resolved_plat
                 raw_refs: list[str] = []
                 compose_ref: object = cfg.get("image")
@@ -510,15 +510,40 @@ def _task_direct_ar_refs(
     }
 
 
+_SAFE_PLATFORM_RE = re.compile(r"^[a-z0-9._-]+/[a-z0-9._-]+(?:/[a-z0-9._-]+)?$")
+_SENSITIVE_ENV_TOKENS = (
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "CREDENTIAL",
+    "KEY",
+    "AUTH",
+)
+
+
 def _compose_interpolation_env(
     manifest: PhaseManifest,
     secret: SecretPayload | None,
+    *,
+    base_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Build the in-memory Compose interpolation variable set from *manifest*
-    and *secret*. Secret variable names receive a non-empty sentinel (`"1"`)
-    rather than raw secret values so `${SECRET:+<digest>}` resolves while no
-    secret value can ever enter a `docker pull` command or log."""
-    env: dict[str, str] = dict(manifest.extra_env)
+    """Build the in-memory Compose interpolation variable set matching Harbor's
+    runtime environment (`os.environ` + Harbor defaults + `manifest.extra_env` +
+    *secret*). Sensitive env names receive a non-empty sentinel (`"1"`) rather
+    than raw secret values so `${VAR:+...}` resolves while no secret value can
+    ever enter a `docker pull` command or log."""
+    source_env = os.environ if base_env is None else base_env
+    env: dict[str, str] = {}
+    for key, value in source_env.items():
+        if key in {SECRET_ENV_NAME, SECRET_VERSION_ENV_NAME}:
+            continue
+        upper = key.upper()
+        if any(tok in upper for tok in _SENSITIVE_ENV_TOKENS):
+            env[key] = "1" if value else ""
+        else:
+            env[key] = value
+    env.setdefault("GE_HARBOR_EGRESS_KERNEL_SUPPORT", "assumed")
+    env.update(manifest.extra_env)
     if secret is None:
         return env
     for key, value in secret.task_secrets.items():

@@ -559,16 +559,23 @@ def _same_region_scope(attempt_region: str, home_region: str) -> bool:
     )
 
 
-def _region_continent(region: str) -> str | None:
-    """Map a GCP region or multi-region to its continental AR pricing zone."""
+def _region_continent(
+    region: str,
+    data_locations: Container[str] = (),
+) -> str | None:
+    """Map a GCP region, multi-region, or dual-region to its continental zone."""
     loc = region.strip().lower()
-    if loc == "us" or loc.startswith("us-"):
+    if loc == "us" or loc.startswith("us-") or loc == "nam4":
         return "us"
     if loc.startswith("northamerica-"):
         return "na"
-    if loc == "europe" or loc.startswith("europe-"):
+    if (
+        loc == "europe"
+        or loc.startswith("europe-")
+        or loc in {"eur4", "eur5", "eur7", "eur8"}
+    ):
         return "eu"
-    if loc == "asia" or loc.startswith("asia-"):
+    if loc == "asia" or loc.startswith("asia-") or loc == "asia1":
         return "asia"
     if loc.startswith("southamerica-"):
         return "sa"
@@ -578,7 +585,32 @@ def _region_continent(region: str) -> str | None:
         return "me"
     if loc.startswith("africa-"):
         return "af"
+    if isinstance(data_locations, Iterable):
+        member_zones = {
+            z
+            for member in data_locations
+            if isinstance(member, str) and (z := _region_continent(member)) is not None
+        }
+        if len(member_zones) == 1:
+            return next(iter(member_zones))
     return None
+
+
+def _gcs_transfer_kind(
+    cas_region: str,
+    dst_region: str,
+    cas_data_locations: Container[str] = (),
+) -> TransferKind:
+    """Classify a non-exempt GCS CAS pull by source/destination pricing class."""
+    src = _region_continent(cas_region, cas_data_locations)
+    dst = _region_continent(dst_region)
+    if src in {"us", "na"} and dst in {"us", "na"}:
+        return TransferKind.GCS_INTER_REGION_NA
+    if src == "eu" and dst == "eu":
+        return TransferKind.GCS_INTER_REGION_EU
+    if src == "asia" and dst == "asia":
+        return TransferKind.GCS_INTER_REGION_ASIA
+    return TransferKind.GCS_INTER_CONTINENTAL
 
 
 def _ar_transfer_kind(src_region: str, dst_region: str) -> TransferKind:
@@ -626,12 +658,23 @@ async def _record_vm_transfers(
         elif not _same_gcs_location(
             attempt.region, ctx.cas_region, ctx.cas_data_locations
         ):
+            gcs_kind = _gcs_transfer_kind(
+                ctx.cas_region, attempt.region, ctx.cas_data_locations
+            )
+            if gcs_kind is TransferKind.GCS_INTER_REGION_NA:
+                gcs_event_region = attempt.region
+                gcs_event_key = f"vm:{attempt.attempt_id}:{gcs_kind.value}"
+            else:
+                gcs_event_region = ctx.cas_region
+                gcs_event_key = (
+                    f"vm:{attempt.attempt_id}:{gcs_kind.value}:{ctx.cas_region}"
+                )
             legs.append(
                 (
-                    TransferKind.GCS_INTER_REGION_NA,
+                    gcs_kind,
                     "egress",
-                    attempt.region,
-                    f"vm:{attempt.attempt_id}:{TransferKind.GCS_INTER_REGION_NA.value}",
+                    gcs_event_region,
+                    gcs_event_key,
                     used.cas_read_bytes,
                 )
             )

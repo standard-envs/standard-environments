@@ -299,3 +299,17 @@
   status: pass
   method: "Re-read both notes in full after Round 17 edits (adr-0048 L1-96, compute-usage-metering L1-703) and verified against all 4 Round-17 fixes."
   details: "Updated ADR-0048 and compute-usage-metering for Round 17: class-49 per-phase host cache reconciliation for failed pre-pulls, BuildKit automatic platform ARGs (BUILDPLATFORM/TARGETPLATFORM), executed-only docker-compose.yaml pre-pulling, and distinct AR source-location pricing classes."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "antigravity/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T12:56:47.495996Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes in full after Round 18 edits (adr-0048 L1-96, compute-usage-metering L1-703) and verified against both Round-18 fixes."
+  details: "Updated ADR-0048 and compute-usage-metering for Round 18: GCS CAS source/destination pricing classes (gcs_inter_region_na/eu/asia + gcs_inter_continental) and Harbor runtime os.environ inheritance with sensitive-var sentinelization in _compose_interpolation_env."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "antigravity/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T12:56:47.495996Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes in full after Round 18 edits (adr-0048 L1-96, compute-usage-metering L1-703) and verified against both Round-18 fixes."
+  details: "Updated ADR-0048 and compute-usage-metering for Round 18: GCS CAS source/destination pricing classes (gcs_inter_region_na/eu/asia + gcs_inter_continental) and Harbor runtime os.environ inheritance with sensitive-var sentinelization in _compose_interpolation_env."

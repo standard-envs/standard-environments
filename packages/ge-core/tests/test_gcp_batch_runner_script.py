@@ -1894,6 +1894,7 @@ async def test_partial_source_pull_charges_only_reported_bytes_not_unrelated_rx(
 
 async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cover per-builder summing, platform forwarding, Compose interpolation,
     failed direct pre-pull gating, and `registry_pull_incomplete` flagging."""
@@ -3229,3 +3230,88 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     # 500 MB failed pre-pull + 10 MB reuse_only + (1 GB - 500 MB) completion = 1,010 MB.
     assert usage_fp.registry_pull_bytes_by_region == {"us-west1": 1_010_000_000}
     assert usage_fp.registry_pull_bytes == 1_010_000_000
+
+    # 18. Security: `_compose_interpolation_env` inherits Batch/OS runtime env
+    # (such as `GE_RUNNER_IMAGE`), sanitizing sensitive OS env vars to `"1"` and
+    # stripping `SECRET_ENV_NAME`/`SECRET_VERSION_ENV_NAME`, so Compose
+    # `platform: ${GE_RUNNER_IMAGE:+linux/arm64}` pre-pulls and meters arm64.
+    from ge_core.gcp_batch.manifest import SECRET_ENV_NAME
+    from ge_core.gcp_batch.runner import _compose_interpolation_env
+
+    arm_cond_ref = "us-west1-docker.pkg.dev/p/ge/arm-cond@sha256:" + "c" * 64
+    monkeypatch.setenv("GE_RUNNER_IMAGE", "us-east1-docker.pkg.dev/p/ge/runner:1")
+    monkeypatch.setenv("HOST_API_TOKEN", "super-secret-host-token")
+    monkeypatch.setenv(SECRET_ENV_NAME, "projects/p/secrets/s/versions/1")
+    interp_env = _compose_interpolation_env(manifest_fp, None)
+    assert interp_env["GE_RUNNER_IMAGE"] == "us-east1-docker.pkg.dev/p/ge/runner:1"
+    assert interp_env["HOST_API_TOKEN"] == "1"
+    assert SECRET_ENV_NAME not in interp_env
+
+    arm_task = tmp_path / "arm-env-cond-task"
+    (arm_task / "environment").mkdir(parents=True)
+    (arm_task / "task.toml").write_text('version = "1.0"\n')
+    (arm_task / "environment" / "docker-compose.yaml").write_text(
+        "services:\n"
+        "  worker:\n"
+        f"    image: {arm_cond_ref}\n"
+        "    platform: ${GE_RUNNER_IMAGE:+linux/arm64}\n"
+        "    pull_policy: always\n"
+    )
+    stored_arm = await task_cas.put_dir_layered(arm_task)
+    manifest_arm = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_arm.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_arm.digest}"}],
+            },
+            "images": {},
+        }
+    )
+    await named.write(
+        manifest_object(manifest_arm.job_id, BatchPhase.AGENT),
+        manifest_arm.model_dump_json().encode(),
+    )
+    work_arm = tmp_path / "work_arm_cond"
+    job_dir_arm = work_arm / "runner" / str(manifest_arm.job_id)
+    res_arm = job_dir_arm / "jobs" / str(manifest_arm.job_id) / "result.json"
+    net_arm = tmp_path / "net_arm"
+    net_arm.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    harbor_arm = tmp_path / "harbor_arm"
+    harbor_arm.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_arm}/jobs/{manifest_arm.job_id}"\n'
+        f'printf \'{{"id":"{manifest_arm.job_id}"}}\' > "{res_arm}"\n'
+        "exit 0\n"
+    )
+    harbor_arm.chmod(0o755)
+    prepulled_arm: list[tuple[str, str | None]] = []
+
+    def prepull_arm(
+        ref: str, _dev: Path, *, platform: str | None = None
+    ) -> tuple[bool, int]:
+        prepulled_arm.append((ref, platform))
+        return True, 250_000_000 if platform == "linux/arm64" else 10_000_000
+
+    await run_phase(
+        job_id=manifest_arm.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_arm,
+        secret=None,
+        harbor_bin=str(harbor_arm),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_arm,
+        prepull_ar_image=prepull_arm,
+    )
+    assert prepulled_arm == [(arm_cond_ref, "linux/arm64")]
+    usage_arm = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest_arm.job_id, BatchPhase.AGENT))
+    )
+    assert usage_arm.registry_pull_bytes_by_region == {"us-west1": 250_000_000}
+    assert usage_arm.registry_pull_bytes == 250_000_000

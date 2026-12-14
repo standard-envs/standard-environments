@@ -82,6 +82,9 @@ class TransferKind(StrEnum):
     API_EGRESS = "api_egress"
     GCS_INTERNET_EGRESS = "gcs_internet_egress"
     GCS_INTER_REGION_NA = "gcs_inter_region_na"
+    GCS_INTER_REGION_EU = "gcs_inter_region_eu"
+    GCS_INTER_REGION_ASIA = "gcs_inter_region_asia"
+    GCS_INTER_CONTINENTAL = "gcs_inter_continental"
     AR_INTER_REGION_US = "ar_inter_region_us"
     AR_INTER_REGION_NA = "ar_inter_region_na"
     AR_INTER_REGION_EU = "ar_inter_region_eu"
@@ -126,6 +129,30 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
             "Cloud Storage North America Inter-region",
         ),
         region=GLOBAL_REGION,
+        category="vm_inter_region",
+    ),
+    TransferKind.GCS_INTER_REGION_EU: TransferSku(
+        sku_prefixes=(
+            "Inter-region Data Transfer Out from Europe to Europe",
+            "Cloud Storage Europe Inter-region",
+        ),
+        region=None,
+        category="vm_inter_region",
+    ),
+    TransferKind.GCS_INTER_REGION_ASIA: TransferSku(
+        sku_prefixes=(
+            "Inter-region Data Transfer Out from Asia to Asia",
+            "Cloud Storage Asia Inter-region",
+        ),
+        region=None,
+        category="vm_inter_region",
+    ),
+    TransferKind.GCS_INTER_CONTINENTAL: TransferSku(
+        sku_prefixes=(
+            "Inter-continental Data Transfer Out",
+            "Cloud Storage Inter-continental Data Transfer Out",
+        ),
+        region=None,
         category="vm_inter_region",
     ),
     TransferKind.AR_INTER_REGION_NA: TransferSku(

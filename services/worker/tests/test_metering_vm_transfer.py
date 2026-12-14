@@ -835,7 +835,66 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
                 cas_region=cas_loc, registry_region=vm_region
             ),
         )
-    assert recorded == [(TransferKind.GCS_INTER_REGION_NA, 500)] * 5
+    assert recorded == [
+        (TransferKind.GCS_INTER_REGION_NA, 500),
+        (TransferKind.GCS_INTER_REGION_EU, 500),
+        (TransferKind.GCS_INTER_REGION_EU, 500),
+        (TransferKind.GCS_INTER_REGION_EU, 500),
+        (TransferKind.GCS_INTER_REGION_EU, 500),
+    ]
+
+    # Source/destination CAS pricing classes: NA->NA, EU->EU, Asia->Asia, and
+    # cross-continent (asia-east1 -> us-east1) preserve distinct kinds & regions.
+    cas_detailed: list[tuple[TransferKind | str, str | None, str | None, int]] = []
+
+    async def capture_cas_detailed(
+        _s: AsyncSession, meta: TransferMeta, n: int, **_kw: Any
+    ) -> RecordedTransfer:
+        cas_detailed.append((meta.transfer_kind, meta.region, meta.event_key, n))
+        return RecordedTransfer(uuid4(), Decimal(1), Decimal(2), 0)
+
+    monkeypatch.setattr(
+        "ge_worker.metering.record_transfer_event", capture_cas_detailed
+    )
+    for cas_src, vm_dst, want_kind, want_region in (
+        ("us-west1", "us-east1", TransferKind.GCS_INTER_REGION_NA, "us-east1"),
+        (
+            "europe-west1",
+            "europe-west4",
+            TransferKind.GCS_INTER_REGION_EU,
+            "europe-west1",
+        ),
+        (
+            "asia-east1",
+            "asia-northeast1",
+            TransferKind.GCS_INTER_REGION_ASIA,
+            "asia-east1",
+        ),
+        (
+            "asia-east1",
+            "us-east1",
+            TransferKind.GCS_INTER_CONTINENTAL,
+            "asia-east1",
+        ),
+    ):
+        cas_detailed.clear()
+        att = _attempt(region=vm_dst)
+        await record_close(
+            cast(AsyncSession, _Session(att)),
+            att.attempt_key,
+            running_at=RUNNING_AT,
+            ended_at=ENDED_AT,
+            outcome=AttemptOutcome.COMPLETED,
+            usage={"cas_read_bytes": 500},
+            vm_transfer=VmTransferContext(cas_region=cas_src, registry_region=vm_dst),
+        )
+        want_key = (
+            f"vm:{att.attempt_id}:{want_kind.value}"
+            if want_kind is TransferKind.GCS_INTER_REGION_NA
+            else f"vm:{att.attempt_id}:{want_kind.value}:{cas_src}"
+        )
+        assert cas_detailed == [(want_kind, want_region, want_key, 500)]
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture)
 
     # Configurable US dual-region (`location="us"` + `data_locations`): member
     # regions (`us-central1` + `us-east4`) are exempt; nonmembers and plain `us`

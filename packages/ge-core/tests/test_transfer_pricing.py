@@ -164,6 +164,46 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
         TransferKind.AR_INTER_CONTINENTAL, "europe-west1", ar_rows, DEC
     ) == Decimal("80000")
 
+    # Distinct GCS CAS source-location pricing classes resolve independently.
+    gcs_rows = [
+        _row(
+            "Inter-region Data Transfer Out from Northern America to Northern America",
+            "gibibyte",
+            "0.02",
+            region=GLOBAL_REGION,
+        ),
+        _row(
+            "Inter-region Data Transfer Out from Europe to Europe",
+            "gibibyte",
+            "0.02",
+            region="europe-west1",
+        ),
+        _row(
+            "Inter-region Data Transfer Out from Asia to Asia",
+            "gibibyte",
+            "0.05",
+            region="asia-east1",
+        ),
+        _row(
+            "Inter-continental Data Transfer Out",
+            "gibibyte",
+            "0.08",
+            region="asia-east1",
+        ),
+    ]
+    assert transfer_rate_micros(
+        TransferKind.GCS_INTER_REGION_NA, "us-east1", gcs_rows, DEC
+    ) == Decimal("20000")
+    assert transfer_rate_micros(
+        TransferKind.GCS_INTER_REGION_EU, "europe-west1", gcs_rows, DEC
+    ) == Decimal("20000")
+    assert transfer_rate_micros(
+        TransferKind.GCS_INTER_REGION_ASIA, "asia-east1", gcs_rows, DEC
+    ) == Decimal("50000")
+    assert transfer_rate_micros(
+        TransferKind.GCS_INTER_CONTINENTAL, "asia-east1", gcs_rows, DEC
+    ) == Decimal("80000")
+
 
 @pytest.mark.parametrize(
     ("service", "sku", "resource_name", "expected"),
