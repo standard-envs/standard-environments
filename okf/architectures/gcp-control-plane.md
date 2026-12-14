@@ -273,7 +273,8 @@ management with `prevent_destroy = true`, preserving its live settings (`US-EAST
 enabled, 7-day soft delete, no lifecycle rules, and labels `data_class=cas`,
 `environment=poc`, `system=general-environments`). It adds a single CORS rule allowing
 `PUT` from `https://${var.public_web_host}` only (derived from `var.public_web_host`, no
-wildcard), response headers `Content-Type` and `x-goog-content-length-range`, and
+wildcard; the default names `app.standardenvs.com` since the 2026-12-11 host move),
+response headers `Content-Type` and `x-goog-content-length-range`, and
 `max_age_seconds = 3600`, so browser trace uploads can `PUT` directly to signed GCS URLs.
 
 ## Billing export dataset (2026-10-04)

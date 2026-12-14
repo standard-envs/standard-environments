@@ -12,7 +12,7 @@ inputs:
     required: true
   api-url:
     description: The platform API the card is read from.
-    default: https://dev.standardenvs.com/api/ge
+    default: https://app.standardenvs.com/api/ge
   github-token:
     description: Token that may write pull request reviews and comments.
     required: true

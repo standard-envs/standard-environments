@@ -50,7 +50,7 @@ jobs:
         id: card
         env:
           SE_API_KEY: ${{ secrets.SE_API_KEY }}
-          CR_API_URL: https://dev.standardenvs.com/api/ge
+          CR_API_URL: https://app.standardenvs.com/api/ge
           CR_PR: ${{ github.event.pull_request.number }}
         # The steps are packages/plugins/open-code-review/read-card.sh, which that folder's
         # action.yml runs too for the other repositories on these runners.

@@ -1207,7 +1207,9 @@ An SE key's call is the fifth caller (2026-11-11). It is served by a keyless
 (`ge-sk-openai` is OpenAI and CheaperInference), so the entry cannot hold the points.
 The hook (`ge_callbacks.py`) reads the rule from `ge_cache_rules.json` beside it into
 `CACHE_RULES`, one row per provider API origin, and finds a call's row by the
-`api_base` its saved key's credential holds. A row names the marker globs, the
+`api_base` its saved key's credential holds; the base the hook asks the platform for a
+saved key at is `api_base_url` in `infra/litellm/gcp/poc.auto.tfvars`, which names
+`https://app.standardenvs.com/api` since the 2026-12-11 host move. A row names the marker globs, the
 per-family points, the default points and `price_rows`, the prefix of the gateway's
 own rows when the upstream marks on a write price (`openrouter/`).
 `cache_points` reads the row for the call's model, and the hook sets

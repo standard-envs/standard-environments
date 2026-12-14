@@ -14,7 +14,7 @@ CLIENT = {"client_id": "Iv1.abc", "client_secret": "s3cret"}
 def test_github_returns_to_this_sign_ins_own_callback() -> None:
     """The OAuth App registers exactly this redirect; Gmail's `/sign-in/callback` stays."""
     assert github.github_callback_url() == (
-        "https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in/github/callback"
+        "https://app.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in/github/callback"
     )
 
 

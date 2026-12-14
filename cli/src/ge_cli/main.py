@@ -599,9 +599,12 @@ def _gate_quality(task_dir: Path, model: str) -> Finding:
 @app.command("auth")
 def auth(
     url: str = typer.Option(
-        ...,
+        _push.DEFAULT_API_URL,
         "--url",
-        help="Platform API base, e.g. https://<site>/api/ge (the site's API bridge).",
+        help=(
+            "Platform API base, e.g. https://<site>/api/ge (the site's API bridge); "
+            "defaults to the hosted app's bridge."
+        ),
     ),
     key_stdin: bool = typer.Option(
         False, "--key-stdin", help="Read the API key from stdin instead of a prompt."
@@ -613,7 +616,10 @@ def auth(
         if key_stdin
         else typer.prompt("API key", hide_input=True).strip()
     )
-    login = _push.Login(url=url.rstrip("/"), key=key)
+    given = url.rstrip("/")
+    login = _push.moved_to_the_hosted_site(_push.Login(url=given, key=key))
+    if login.url != given:
+        typer.echo(f"note: {given} moved to {login.url}", err=True)
     try:
         _push.check_url(login.url)
         with _push.client() as http:
@@ -622,7 +628,7 @@ def auth(
     except (_push.PushRefused, httpx.HTTPError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
-    typer.echo(f"Signed in as {user}; saved to {path}")
+    typer.echo(f"Signed in as {user} at {login.url}; saved to {path}")
 
 
 @app.command("push")

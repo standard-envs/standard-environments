@@ -16,7 +16,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import httpx
 
@@ -50,6 +50,10 @@ from ge_cli_core.task_layout import (
 CONFIG_NAME = "auth.json"
 #: The web bridge path; a URL ending in it maps back to the site for task links.
 BRIDGE_PATH = "/api/ge"
+#: The hosted app's bridge, which `se auth` writes when `--url` is not given.
+DEFAULT_API_URL = "https://app.standardenvs.com/api/ge"
+#: The hosted app's old site; a login saved there moves to the default's site.
+LEGACY_SITE = "https://dev.standardenvs.com"
 _TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
 #: Bytes of a file read, hashed or sent at a time.
 UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
@@ -156,9 +160,19 @@ def load_login() -> Login:
     path = login_path()
     try:
         raw = json.loads(path.read_text())
-        return Login(url=raw["url"], key=raw["key"])
+        return moved_to_the_hosted_site(Login(url=raw["url"], key=raw["key"]))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise PushRefused(f"no login at {path}; run `{COMMAND} auth` first") from exc
+
+
+def moved_to_the_hosted_site(login: Login) -> Login:
+    """A login saved on the site the app left, moved to where it answers now."""
+    parts = urlsplit(login.url)
+    if (parts.hostname or "").lower() != (urlsplit(LEGACY_SITE).hostname or ""):
+        return login
+    site = urlsplit(DEFAULT_API_URL.removesuffix(BRIDGE_PATH))
+    moved = site._replace(path=parts.path, query=parts.query, fragment=parts.fragment)
+    return Login(url=urlunsplit(moved), key=login.key)
 
 
 def whoami(login: Login, client: httpx.Client) -> str:

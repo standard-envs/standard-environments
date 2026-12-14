@@ -11,19 +11,26 @@ Ask the repository owner, David, for the access your work needs:
 | Access | Needed for | What to request |
 | --- | --- | --- |
 | GitHub repository and private `harbor-patches` fork | Installing and changing GE | Read access to both repositories, and contribution access to GE |
-| WorkOS invitation | Using the hosted app and signing in locally | An invitation to the existing GE staging application; GE roles/capabilities are assigned separately |
+| WorkOS invitation | Signing in to a local development stack | An invitation to the existing GE staging application; the hosted app needs none once the 2026-12-11 cutover puts it on WorkOS Production (open sign-up). GE roles/capabilities are assigned separately |
 | GCP developer access | Running a local backend against shared data | An approved authentication method for Cloud SQL, GCS and the KMS vault, plus the configuration names below |
 | GCP Batch or gateway access | Running trials on those lanes | The owner-approved lane configuration and any separate grants; basic browsing does not require them |
 | Tailnet and Beast SSH access | Building images or working with Beast's dataset catalog | Tailnet invitation, approved SSH account and installation of your public key |
 
-Start by accepting the WorkOS invitation and signing in at
-[dev.standardenvs.com](https://dev.standardenvs.com/auth/sign-in).
-After first sign-in, ask the owner to grant your GE account the Dev role through
-Settings → People if your work needs developer permissions. First login otherwise
-creates a contributor account. WorkOS authentication does not assign GE roles.
+Create an account at
+[app.standardenvs.com](https://app.standardenvs.com/auth/sign-in), which runs the
+hosted app on the WorkOS Production application once the 2026-12-11 cutover
+lands. A local stack signs in to the invite-only Staging application instead
+(section 4); new or unmapped users have a separate GE account there. Before the
+cutover, the owner maps reviewed Production subjects to existing hosted accounts
+with `uv run python services/api/scripts/migrate_workos_identities.py reviewed-mapping.json --apply` as described in
+[Explicit owner mapping](okf/runbooks/workos-identity-lifecycle.md#explicit-owner-mapping),
+keeping their Staging and Production identities on the same GE account. After
+first sign-in, ask the owner to grant your hosted GE account the Dev role through Settings → People if your
+work needs developer permissions. First login otherwise creates a contributor
+account. WorkOS authentication does not assign GE roles.
 
 The public `standardenvs.com` site is separate from the app. A WorkOS
-invitation does not grant GitHub, GCP or SSH access.
+account does not grant GitHub, GCP or SSH access.
 
 WorkOS authenticates browser users. GCP credentials authorize the backend process
 and can reach shared data and secrets across users. The shared setup is for
@@ -171,10 +178,14 @@ salt when writing to the shared database.
 
 ## 4. Configure local WorkOS sign-in
 
-Use the same WorkOS staging client as the hosted app, so signing in as yourself
-resolves to the same GE account in the shared database. WorkOS staging permits
-HTTP localhost callbacks. Production has different redirect requirements and
-separate users; see [WorkOS environments](https://workos.com/docs/authkit/environments).
+Local stacks use the WorkOS staging application, which the hosted app no longer
+uses: the hosted app runs WorkOS Production (section 1). WorkOS issues a user per
+environment and GE keys identity on that user (`identities` in the shared
+database); new or unmapped users have separate local and hosted GE accounts,
+while a reviewed cutover mapping keeps an existing user's identities together.
+Saved credentials belong to one account. WorkOS staging permits HTTP localhost
+callbacks; Production has different redirect requirements; see
+[WorkOS environments](https://workos.com/docs/authkit/environments).
 
 The existing staging application has these local URLs registered as of
 2026-10-01, with its hosted URLs retained as defaults:
@@ -183,8 +194,9 @@ The existing staging application has these local URLs registered as of
 - Separate validation stack: `http://localhost:3028/auth/callback` and `/auth/signed-out`
 
 For another port, ask the owner to register the exact callback and sign-out URLs.
-Keep the application's initiate-login URL at the hosted `/auth/start` so invitations
-continue through the hosted app.
+Keep the staging application's initiate-login URL on the stack that accepts its
+invitations: the hosted `/auth/start` now serves the Production application, so
+the switch belongs to the 2026-12-11 cutover.
 
 Local contributor login uses WorkOS's public-client PKCE flow. You need the
 staging client ID, which is public configuration, and a private cookie password;

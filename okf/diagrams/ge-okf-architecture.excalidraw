@@ -1248,13 +1248,13 @@
       "backgroundColor": "transparent",
       "roughness": 0,
       "opacity": 100,
-      "text": "CLOUDFLARE EDGE\ntunnel ge-main: dev.standardenvs.com → web,\nzero-dev.standardenvs.com/sync/* → Zero\nthe VM itself opens no port",
+      "text": "CLOUDFLARE EDGE\ntunnel ge-main: app.standardenvs.com → web,\nzero-dev.standardenvs.com/sync/* → Zero\nthe VM itself opens no port",
       "fontSize": 13,
       "fontFamily": 3,
       "textAlign": "center",
       "verticalAlign": "middle",
       "containerId": "w_cf",
-      "originalText": "CLOUDFLARE EDGE\ntunnel ge-main: dev.standardenvs.com → web,\nzero-dev.standardenvs.com/sync/* → Zero\nthe VM itself opens no port",
+      "originalText": "CLOUDFLARE EDGE\ntunnel ge-main: app.standardenvs.com → web,\nzero-dev.standardenvs.com/sync/* → Zero\nthe VM itself opens no port",
       "lineHeight": 1.25
     },
     {
