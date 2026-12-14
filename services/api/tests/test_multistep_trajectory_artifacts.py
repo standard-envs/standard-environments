@@ -2,11 +2,13 @@
 
 import json
 from pathlib import Path, PurePosixPath
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
 from ge_api.routers import trials
+from ge_api.services import transfer_metering
 from ge_api.services.run_outputs import StoredTree
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
@@ -18,6 +20,23 @@ from ge_api.services.trial_artifacts import (
 from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+
+
+@pytest.fixture
+def metered_download(monkeypatch):
+    """Provide the caller's attribution and capture the response's meter write."""
+    record = AsyncMock()
+    monkeypatch.setattr(transfer_metering, "_record_best_effort", record)
+    return (
+        transfer_metering.TransferMeta(
+            user_id="owner",
+            organization_id="f834127f-bfff-4def-a8ca-6da66931c3b9",
+            feature="artifact_download",
+            subject_kind="trial",
+            subject_id="f6160d41-ea41-43b5-bc3b-76075c83057b",
+        ),
+        record,
+    )
 
 
 def _trial(root):
@@ -640,12 +659,11 @@ def test_trajectory_download_slot_lasts_until_close(tmp_path, monkeypatch):
 @pytest.mark.parametrize("block_at", ["http.response.start", "http.response.body"])
 @pytest.mark.parametrize("asgi_version", ["2.3", "2.4"])
 async def test_trajectory_download_deadline_closes_blocked_response(
-    tmp_path, monkeypatch, block_at, asgi_version
+    tmp_path, monkeypatch, block_at, asgi_version, metered_download
 ):
     """The HTTP deadline cancels stalled sends and releases either body state."""
     import asyncio
     import threading
-    from unittest.mock import AsyncMock
 
     from ge_api.services import trial_artifacts
 
@@ -660,7 +678,8 @@ async def test_trajectory_download_deadline_closes_blocked_response(
     monkeypatch.setattr(ResolvedTrialArtifacts, "aclose", closed)
     download = open_artifact_download(resolved, "agent/trajectory.json")
     assert download is not None
-    response = trials._attachment(download, resolved)
+    transfer, record = metered_download
+    response = trials._AttachmentResponse(download, resolved, transfer)
 
     async def receive():
         """Keep the client connected until the response's own deadline fires."""
@@ -679,6 +698,7 @@ async def test_trajectory_download_deadline_closes_blocked_response(
             timeout=0.5,
         )
         closed.assert_awaited_once()
+        record.assert_not_awaited()
         assert slots.acquire(blocking=False)
         slots.release()
     finally:
@@ -686,12 +706,11 @@ async def test_trajectory_download_deadline_closes_blocked_response(
 
 
 async def test_direct_trajectory_download_is_never_cut_by_the_deadline(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, metered_download
 ):
     """A slow client still receives a direct step trace whole: only the combined
     download, which holds a process slot, has a response deadline."""
     import asyncio
-    from unittest.mock import AsyncMock
 
     from ge_api.services import trial_artifacts
 
@@ -705,7 +724,8 @@ async def test_direct_trajectory_download_is_never_cut_by_the_deadline(
     resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
     download = open_artifact_download(resolved, "steps/first/agent/trajectory.json")
     assert download is not None
-    response = trials._attachment(download, resolved)
+    transfer, record = metered_download
+    response = trials._AttachmentResponse(download, resolved, transfer)
     body: list[bytes] = []
 
     async def receive():
@@ -722,17 +742,18 @@ async def test_direct_trajectory_download_is_never_cut_by_the_deadline(
         response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send),
         timeout=5,
     )
-    assert json.loads(b"".join(body)) == document
+    data = b"".join(body)
+    assert json.loads(data) == document
+    record.assert_awaited_once_with(transfer, len(data), None)
 
 
 @pytest.mark.parametrize("asgi_version", ["2.3", "2.4"])
 async def test_direct_download_closes_its_file_when_the_client_leaves(
-    tmp_path, monkeypatch, asgi_version
+    tmp_path, monkeypatch, asgi_version, metered_download
 ):
     """A client gone mid-body closes the open trace file at once, not at GC."""
     import asyncio
     from contextlib import suppress
-    from unittest.mock import AsyncMock
 
     from ge_api.services import trial_artifacts
 
@@ -753,7 +774,8 @@ async def test_direct_download_closes_its_file_when_the_client_leaves(
     resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
     download = open_artifact_download(resolved, "steps/first/agent/trajectory.json")
     assert download is not None
-    response = trials._attachment(download, resolved)
+    transfer, _ = metered_download
+    response = trials._AttachmentResponse(download, resolved, transfer)
     gone = asyncio.Event()
 
     async def receive():
