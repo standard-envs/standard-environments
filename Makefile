@@ -2,7 +2,7 @@
 #
 # `check` runs Python, Vitest and the production web build. Pre-push selects focused
 # PR surfaces; it runs no repository-wide suite and refuses GE_PRE_PUSH_FULL set to anything but 0.
-.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-trace-studio-local test-criteria test-okf test-okf-live test-web coverage coverage-py coverage-web coverage-zero coverage-map build-web test-docker test-apex lint lint-py type-py lint-web fmt services/zero/node_modules
+.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-trace-studio-local test-criteria test-okf test-okf-live test-web coverage coverage-py coverage-web coverage-zero coverage-map build-web test-docker lint lint-py type-py lint-web fmt services/zero/node_modules
 
 check: lint test build-web
 
@@ -169,10 +169,10 @@ lint: lint-py type-py lint-web
 #
 # A run holds its slot until it finishes. Other worktrees use the other slots.
 test-py:
-	uv run python scripts/lanes/bounded_suite.py gate --suite-lock packages services cli -- -m "not docker and not apex and not gcs and not live"
+	uv run python scripts/lanes/bounded_suite.py gate --suite-lock packages services cli -- -m "not docker and not gcs and not live"
 
 test-api:
-	uv run python scripts/lanes/bounded_suite.py gate --suite-lock services/api/tests -- -m "not docker and not apex and not gcs"
+	uv run python scripts/lanes/bounded_suite.py gate --suite-lock services/api/tests -- -m "not docker and not gcs"
 
 test-worker:
 	uv run python scripts/lanes/bounded_suite.py gate --suite-lock services/worker/tests -- -m "not docker"
@@ -227,7 +227,7 @@ coverage: coverage-py coverage-web coverage-zero
 coverage-py:
 	rm -rf $(COVERAGE_DIR)/py
 	mkdir -p $(COVERAGE_DIR)/py
-	-start=$$(date +%s); COVERAGE_PROCESS_START="$$(uv run python scripts/coverage_map.py rc --out $(COVERAGE_DIR))" uv run python scripts/lanes/bounded_suite.py gate --suite-lock packages services cli -- -m "not docker and not apex and not gcs and not live" --durations=0 --durations-min=0 2>&1 | tee $(COVERAGE_DIR)/py/run.log; echo $$(( $$(date +%s) - start )) > $(COVERAGE_DIR)/py/wall_seconds
+	-start=$$(date +%s); COVERAGE_PROCESS_START="$$(uv run python scripts/coverage_map.py rc --out $(COVERAGE_DIR))" uv run python scripts/lanes/bounded_suite.py gate --suite-lock packages services cli -- -m "not docker and not gcs and not live" --durations=0 --durations-min=0 2>&1 | tee $(COVERAGE_DIR)/py/run.log; echo $$(( $$(date +%s) - start )) > $(COVERAGE_DIR)/py/wall_seconds
 
 coverage-web: web/node_modules services/zero/node_modules
 	rm -rf $(COVERAGE_DIR)/web
@@ -248,11 +248,6 @@ build-web: web/node_modules services/zero/node_modules
 # Anything needing a real multi-gigabyte image. Never runs in CI.
 test-docker:
 	uv run pytest packages services cli -q -m docker
-
-# Ticket 116 M4's whole-corpus APEX check. Needs the read-only Harbor dataset
-# export mounted at /Volumes/datasets/harbor-datasets. Never runs in CI.
-test-apex:
-	uv run pytest services/api/tests/test_z_harbor_dataset_apex.py -q -m apex
 
 # -- GCP Batch lane (ticket 121) ------------------------------------------
 tf-plan:
