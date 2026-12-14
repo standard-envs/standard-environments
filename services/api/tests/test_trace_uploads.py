@@ -59,6 +59,8 @@ DEV_USER = Principal(user_id="dev-user", role=Role.DEV)
 FOLDER_ID = UUID(int=10)
 GROUP_ID = UUID(int=20)
 SESSION_ID = UUID(int=30)
+ORG_ID = UUID(int=40)
+EVENT_ID = UUID(int=50)
 NOW = datetime(2026, 12, 4, 15, 0, tzinfo=UTC)
 _MIGRATION_PATH = (
     Path(__file__).resolve().parents[1]
@@ -629,7 +631,7 @@ async def test_trace_upload_transfer_stages_end_to_end() -> None:
         folder_id=FOLDER_ID, owner_id=LAB_USER.user_id, name="Lab runs", created_at=NOW
     )
     fin_db = AsyncMock(spec=AsyncSession)
-    fin_db.scalar.side_effect = [session_row, folder, session_row]
+    fin_db.scalar.side_effect = [session_row, folder, session_row, ORG_ID, EVENT_ID]
     fin_db.scalars.return_value = file_rows
     result = await finalize(
         fin_db, cast(ObjectStorage, storage), LAB_USER, SESSION_ID, key_prefix="ge-sk-"
@@ -639,6 +641,17 @@ async def test_trace_upload_transfer_stages_end_to_end() -> None:
     assert result.group.source == TraceSource.CLAUDE_CODE
     assert result.group.lane_count == 2
     assert result.group.byte_count == len(lead) + len(lane)
+    transfer = (
+        fin_db.scalar.await_args.args[0].compile(dialect=postgresql.dialect()).params
+    )
+    assert (transfer["feature"], transfer["subject_kind"]) == (
+        "trace_push",
+        "upload_session",
+    )
+    assert transfer["subject_id"] == str(SESSION_ID)
+    assert transfer["organization_id"] == str(ORG_ID)
+    assert transfer["bytes"] == len(lead) + len(lane)
+    assert transfer["charge_micros"] == 0
     assert result.group.upload_manifest_digest is not None
     entries = decode_layer_manifest(
         storage.published[result.group.upload_manifest_digest]
@@ -685,7 +698,14 @@ async def test_owned_folder_id_open_and_finalize_succeeds() -> None:
     file_rows = [r for r in added_rows if isinstance(r, UploadSessionFile)]
     storage.staged[upload_sessions.staged_name(SESSION_ID, 0)] = lead
     fin_db = AsyncMock(spec=AsyncSession)
-    fin_db.scalar.side_effect = [session_row, FOLDER_ID, folder, session_row]
+    fin_db.scalar.side_effect = [
+        session_row,
+        FOLDER_ID,
+        folder,
+        session_row,
+        ORG_ID,
+        EVENT_ID,
+    ]
     fin_db.scalars.return_value = file_rows
     result = await finalize(
         fin_db, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
@@ -786,7 +806,7 @@ async def test_trace_layout_validation_runs_off_event_loop() -> None:
             folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Offloop", created_at=NOW
         )
         fin_db = AsyncMock(spec=AsyncSession)
-        fin_db.scalar.side_effect = [session_row, folder, session_row]
+        fin_db.scalar.side_effect = [session_row, folder, session_row, ORG_ID, EVENT_ID]
         fin_db.scalars.return_value = file_rows
         await finalize(
             fin_db, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
