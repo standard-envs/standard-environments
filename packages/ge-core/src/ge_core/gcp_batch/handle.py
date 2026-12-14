@@ -94,8 +94,6 @@ class PhaseRecord(BaseModel):
     region: str | None = None
     candidate_index: int | None = None
     attempt: int = 0
-    #: Launch-time network mode (public address vs Cloud NAT); None on legacy handles.
-    external_ip: bool | None = None
     #: `held` | `consumed` | `released` (R8); None when no reservation was made.
     reservation_state: str | None = None
     capacity_wait_started_at: datetime | None = None

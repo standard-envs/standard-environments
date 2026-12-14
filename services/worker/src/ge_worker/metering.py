@@ -91,11 +91,10 @@ REPLACED_REASON = SystemErrorKind.CAPACITY_UNAVAILABLE.value
 
 @dataclass(frozen=True, slots=True)
 class VmTransferContext:
-    """Home regions and network mode for classifying Batch VM transfer bytes."""
+    """Home regions for classifying Batch VM inter-region transfer bytes."""
 
     cas_region: str = DEFAULT_TRANSFER_REGION
     registry_region: str = DEFAULT_TRANSFER_REGION
-    external_ip: bool = True
 
 
 def vm_transfer_context_from_settings(
@@ -115,7 +114,6 @@ def vm_transfer_context_from_settings(
     return VmTransferContext(
         cas_region=resolved_cas,
         registry_region=registry_region,
-        external_ip=settings.external_ip,
     )
 
 
@@ -504,8 +502,6 @@ async def _record_vm_transfers(
     used: PhaseUsage,
     ended_at: datetime,
     ctx: VmTransferContext,
-    *,
-    external_ip: bool | None = None,
 ) -> None:
     """Emit idempotent `vm_transfer` events atomically with the attempt close.
 
@@ -541,9 +537,6 @@ async def _record_vm_transfers(
             legs.append(
                 (TransferKind.AR_INTER_REGION_US, "egress", used.registry_pull_bytes)
             )
-    use_external_ip = ctx.external_ip if external_ip is None else external_ip
-    if not use_external_ip and used.nat_bytes is not None and used.nat_bytes > 0:
-        legs.append((TransferKind.CLOUD_NAT_PROCESSING, "nat", used.nat_bytes))
     for kind, direction, n_bytes in legs:
         await record_transfer_event(
             session,
@@ -578,7 +571,6 @@ async def record_close(
     usage: Mapping[str, Any] | None = None,
     closed_months: Container[str] | None = None,
     vm_transfer: VmTransferContext | None = None,
-    external_ip: bool | None = None,
 ) -> bool:
     """Close *attempt_key* once and write its estimate and any ledger charge from its
     launch rate; False when the attempt was never recorded."""
@@ -631,7 +623,6 @@ async def record_close(
                 used,
                 ended_at,
                 vm_transfer or VmTransferContext(),
-                external_ip=external_ip,
             )
     if used is not None:
         await _record_measurement(session, attempt, used)
@@ -884,7 +875,6 @@ class JobUsageMeter:
                 machine_type=ending.machine_type,
                 usage=ending.usage,
                 vm_transfer=self._vm_transfer,
-                external_ip=ending.external_ip,
             )
             await session.commit()
 
@@ -1012,11 +1002,6 @@ async def _close_job_attempts(
             usage=record.get("usage") if record else None,
             closed_months=closed_months,
             vm_transfer=vm_transfer,
-            external_ip=(
-                record["external_ip"]
-                if record and isinstance(record.get("external_ip"), bool)
-                else None
-            ),
         )
 
 

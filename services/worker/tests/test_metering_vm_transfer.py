@@ -135,34 +135,30 @@ def _attempt(**overrides: Any) -> ComputeUsageAttempt:
     return ComputeUsageAttempt(**data)
 
 
-def test_vm_transfer_context_from_settings_parses_regions_and_external_ip() -> None:
-    """Derive CAS/registry regions and NAT flag from `GcpBatchSettings`."""
+def test_vm_transfer_context_from_settings_parses_regions() -> None:
+    """Derive CAS and registry home regions from `GcpBatchSettings`."""
     settings = GcpBatchSettings(
         region="us-east1",
         registry_host="us-west1-docker.pkg.dev",
-        external_ip=False,
     )
     assert vm_transfer_context_from_settings(settings) == VmTransferContext(
         cas_region="us-east1",
         registry_region="us-west1",
-        external_ip=False,
     )
     fallback = GcpBatchSettings(
         region="us-east4",
         runner_image="us-central1-docker.pkg.dev/p/ge/runner:main",
-        external_ip=True,
     )
     assert vm_transfer_context_from_settings(fallback) == VmTransferContext(
         cas_region="us-east4",
         registry_region="us-central1",
-        external_ip=True,
     )
 
 
-async def test_record_close_persists_bytes_and_emits_inter_region_and_nat_events(
+async def test_record_close_persists_bytes_and_emits_inter_region_events(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Winning user close records all 4 byte cols and 3 idempotent transfer legs."""
+    """Winning user close records all 4 byte cols and 2 inter-region transfer legs."""
     attempt = _attempt(region="us-central1")
     session = _Session(attempt)
     recorded: list[tuple[TransferMeta, int, datetime | None]] = []
@@ -183,13 +179,10 @@ async def test_record_close_persists_bytes_and_emits_inter_region_and_nat_events
         "samples": 2,
         "cas_read_bytes": 50_000,
         "registry_pull_bytes": 120_000,
-        "nat_bytes": 100_000,
         "net_rx_bytes": 240_000,
         "net_tx_bytes": 30_000,
     }
-    ctx = VmTransferContext(
-        cas_region="us-east1", registry_region="us-east1", external_ip=False
-    )
+    ctx = VmTransferContext(cas_region="us-east1", registry_region="us-east1")
 
     assert await record_close(
         cast(AsyncSession, session),
@@ -216,18 +209,15 @@ async def test_record_close_persists_bytes_and_emits_inter_region_and_nat_events
     assert session.measurements[0]["net_rx_bytes"] == 240_000
     assert session.measurements[0]["net_tx_bytes"] == 30_000
 
-    assert len(recorded) == 3
+    assert len(recorded) == 2
     by_kind = {meta.transfer_kind: (meta, n, when) for meta, n, when in recorded}
     assert set(by_kind) == {
         TransferKind.GCS_INTER_REGION_NA,
         TransferKind.AR_INTER_REGION_US,
-        TransferKind.CLOUD_NAT_PROCESSING,
     }
-    # CLOUD_NAT_PROCESSING bills directly from `nat_bytes`, not `/proc/net/dev`.
     for kind, expected_dir, expected_bytes in (
         (TransferKind.GCS_INTER_REGION_NA, "egress", 50_000),
         (TransferKind.AR_INTER_REGION_US, "egress", 120_000),
-        (TransferKind.CLOUD_NAT_PROCESSING, "nat", 100_000),
     ):
         meta, n_bytes, when = by_kind[kind]
         assert meta.feature == "vm_transfer"
@@ -244,29 +234,25 @@ async def test_record_close_persists_bytes_and_emits_inter_region_and_nat_events
 
 
 @pytest.mark.parametrize(
-    ("region", "outcome", "external_ip", "usage"),
+    ("region", "outcome", "usage"),
     [
         pytest.param(
             "us-east1",
             AttemptOutcome.COMPLETED,
-            True,
             {
                 "cas_read_bytes": 100,
                 "registry_pull_bytes": 200,
-                "nat_bytes": 300,
                 "net_rx_bytes": 300,
                 "net_tx_bytes": 400,
             },
-            id="same-region-and-external-ip",
+            id="same-region",
         ),
         pytest.param(
             "us-central1",
             AttemptOutcome.PREEMPTED,
-            False,
             {
                 "cas_read_bytes": 100,
                 "registry_pull_bytes": 200,
-                "nat_bytes": 300,
                 "net_rx_bytes": 300,
                 "net_tx_bytes": 400,
             },
@@ -275,18 +261,15 @@ async def test_record_close_persists_bytes_and_emits_inter_region_and_nat_events
         pytest.param(
             None,
             AttemptOutcome.COMPLETED,
-            True,
             {"cas_read_bytes": 100, "registry_pull_bytes": 200},
             id="unknown-region",
         ),
         pytest.param(
             "us-central1",
             AttemptOutcome.COMPLETED,
-            False,
             {
                 "cas_read_bytes": 0,
                 "registry_pull_bytes": 0,
-                "nat_bytes": 0,
                 "net_rx_bytes": 1_000_000,
                 "net_tx_bytes": 500_000,
             },
@@ -298,10 +281,9 @@ async def test_record_close_skips_vm_transfer_when_inapplicable(
     monkeypatch: pytest.MonkeyPatch,
     region: str | None,
     outcome: AttemptOutcome,
-    external_ip: bool,
     usage: dict[str, int],
 ) -> None:
-    """Same-region, external-IP, platform-paid, unknown-region, or 0-byte skip."""
+    """Same-region, platform-paid, unknown-region, or 0-byte skip."""
     attempt = _attempt(region=region)
     session = _Session(attempt)
     spy = AsyncMock()
@@ -317,18 +299,16 @@ async def test_record_close_skips_vm_transfer_when_inapplicable(
         vm_transfer=VmTransferContext(
             cas_region="us-east1",
             registry_region="us-east1",
-            external_ip=external_ip,
         ),
     )
     spy.assert_not_awaited()
 
 
-async def test_multi_region_home_and_pga_only_nat_do_not_overcharge(
+async def test_multi_region_home_scopes_distinguish_gcs_and_ar(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """GCS multi-region `us` -> `us-central1` bills inter-region CAS (per GCP
-    pricing); AR multi-region `us` -> `us-central1` stays 0; PGA-only NIC rx
-    yields 0 NAT bytes."""
+    pricing); AR multi-region `us` -> `us-central1` stays 0."""
     attempt = _attempt(region="us-central1")
     session = _Session(attempt)
     recorded: list[tuple[TransferKind | str, int]] = []
@@ -353,9 +333,7 @@ async def test_multi_region_home_and_pga_only_nat_do_not_overcharge(
             "net_rx_bytes": 800_000,
             "net_tx_bytes": 0,
         },
-        vm_transfer=VmTransferContext(
-            cas_region="us", registry_region="us", external_ip=False
-        ),
+        vm_transfer=VmTransferContext(cas_region="us", registry_region="us"),
     )
     assert recorded == [(TransferKind.GCS_INTER_REGION_NA, 500_000)]
 
@@ -402,7 +380,6 @@ async def test_vm_transfer_failure_rolls_back_close_savepoint_and_retries_durabl
     usage = {
         "cas_read_bytes": 100_000,
         "registry_pull_bytes": 200_000,
-        "nat_bytes": 50_000,
     }
 
     async def report() -> dict[str, Any]:
@@ -415,14 +392,11 @@ async def test_vm_transfer_failure_rolls_back_close_savepoint_and_retries_durabl
                     "running_at": RUNNING_AT.isoformat(),
                     "ended_at": ENDED_AT.isoformat(),
                     "usage": usage,
-                    "external_ip": False,
                 }
             }
         }
 
-    ctx = VmTransferContext(
-        cas_region="us-east1", registry_region="us-east1", external_ip=False
-    )
+    ctx = VmTransferContext(cas_region="us-east1", registry_region="us-east1")
 
     # First pass fails on 2nd transfer leg: job stays healthy, savepoint rolls back,
     # attempt remains unclosed, and usage_close_pending stays True for sweep retry.
@@ -440,7 +414,7 @@ async def test_vm_transfer_failure_rolls_back_close_savepoint_and_retries_durabl
     assert attempt.attempt_id not in session.closed
     assert job.usage_close_pending is True
 
-    # Sweep retry succeeds atomically, writing compute close + all 3 transfer legs.
+    # Sweep retry succeeds atomically, writing compute close + both transfer legs.
     committed_legs.clear()
     await close_job_attempts(
         cast(AsyncSession, session),
@@ -458,23 +432,19 @@ async def test_vm_transfer_failure_rolls_back_close_savepoint_and_retries_durabl
     assert committed_legs == [
         (TransferKind.GCS_INTER_REGION_NA, 100_000),
         (TransferKind.AR_INTER_REGION_US, 200_000),
-        (TransferKind.CLOUD_NAT_PROCESSING, 50_000),
     ]
 
 
-async def test_raw_nic_counters_never_bill_cloud_nat_without_direct_nat_bytes(
+async def test_raw_nic_counters_persist_as_telemetry_without_emitting_nat_events(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Raw `/proc/net/dev` bytes (including workload Google API downloads or PGA TX
-    ACKs) are telemetry only; `CLOUD_NAT_PROCESSING` bills solely from `nat_bytes`."""
+    """Raw `/proc/net/dev` bytes are persisted as telemetry only and never billed."""
     gib = 1024**3
     attempt = _attempt(region="us-east1")
     session = _Session(attempt)
     spy = AsyncMock()
     monkeypatch.setattr("ge_worker.metering.record_transfer_event", spy)
 
-    # Workload downloads 1 GiB from storage.googleapis.com and sends 50 MiB PGA TX ACKs
-    # with zero CAS/AR counters and no direct `nat_bytes` -> 0 NAT events.
     await record_close(
         cast(AsyncSession, session),
         attempt.attempt_key,
@@ -488,45 +458,15 @@ async def test_raw_nic_counters_never_bill_cloud_nat_without_direct_nat_bytes(
             "net_tx_bytes": 50_000_000,
         },
         vm_transfer=VmTransferContext(
-            cas_region="us-east1", registry_region="us-east1", external_ip=False
+            cas_region="us-east1", registry_region="us-east1"
         ),
     )
     spy.assert_not_awaited()
     assert session.measurements[0]["net_rx_bytes"] == gib
     assert session.measurements[0]["net_tx_bytes"] == 50_000_000
 
-    # Direct `nat_bytes` bills exact Cloud NAT processing when no external IP.
-    attempt2 = _attempt(region="us-east1")
-    session2 = _Session(attempt2)
-    recorded: list[tuple[TransferKind | str, int]] = []
 
-    async def capture(
-        _s: AsyncSession, meta: TransferMeta, n: int, **_kw: Any
-    ) -> RecordedTransfer:
-        """Capture transfer kind and byte count."""
-        recorded.append((meta.transfer_kind, n))
-        return RecordedTransfer(uuid4(), Decimal(1), Decimal(2), 0)
-
-    monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture)
-    await record_close(
-        cast(AsyncSession, session2),
-        attempt2.attempt_key,
-        running_at=RUNNING_AT,
-        ended_at=ENDED_AT,
-        outcome=AttemptOutcome.COMPLETED,
-        usage={
-            "nat_bytes": 500_000,
-            "net_rx_bytes": gib,
-            "net_tx_bytes": gib,
-        },
-        vm_transfer=VmTransferContext(
-            cas_region="us-east1", registry_region="us-east1", external_ip=False
-        ),
-    )
-    assert recorded == [(TransferKind.CLOUD_NAT_PROCESSING, 500_000)]
-
-
-async def test_per_region_ar_classification_and_all_region_pga_nat_subtraction(
+async def test_per_region_ar_classification(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Per-image AR regions classify independently of runner registry_region."""
@@ -556,10 +496,9 @@ async def test_per_region_ar_classification_and_all_region_pga_nat_subtraction(
             "net_tx_bytes": 0,
         },
         vm_transfer=VmTransferContext(
-            cas_region="us-east1", registry_region="us-east1", external_ip=False
+            cas_region="us-east1", registry_region="us-east1"
         ),
     )
-    # Only us-west1 (500) is inter-region AR; all 600 AR rx bytes are excluded from NAT.
     assert recorded == [(TransferKind.AR_INTER_REGION_US, 500)]
 
     # Case 2: VM in us-west1, runner in us-east1, image in us-west1 -> 0 inter-region.
@@ -576,13 +515,12 @@ async def test_per_region_ar_classification_and_all_region_pga_nat_subtraction(
             "registry_pull_bytes_by_region": {"us-west1": 500},
         },
         vm_transfer=VmTransferContext(
-            cas_region="us-east1", registry_region="us-east1", external_ip=True
+            cas_region="us-east1", registry_region="us-east1"
         ),
     )
     assert recorded == []
 
-    # Case 3: VM in us-central1, multi-region `us` (500) + `europe-west1` (200) -> 200;
-    # direct `nat_bytes` (60) bills 60 NAT bytes.
+    # Case 3: VM in us-central1, multi-region `us` (500) + `europe-west1` (200) -> 200.
     recorded.clear()
     attempt_central = _attempt(region="us-central1")
     await record_close(
@@ -594,33 +532,26 @@ async def test_per_region_ar_classification_and_all_region_pga_nat_subtraction(
         usage={
             "registry_pull_bytes": 700,
             "registry_pull_bytes_by_region": {"us": 500, "europe-west1": 200},
-            "nat_bytes": 60,
             "net_rx_bytes": 750,
             "net_tx_bytes": 10,
         },
         vm_transfer=VmTransferContext(
-            cas_region="us-east1", registry_region="us-east1", external_ip=False
+            cas_region="us-east1", registry_region="us-east1"
         ),
     )
-    assert recorded == [
-        (TransferKind.AR_INTER_REGION_US, 200),
-        (TransferKind.CLOUD_NAT_PROCESSING, 60),
-    ]
+    assert recorded == [(TransferKind.AR_INTER_REGION_US, 200)]
 
 
-async def test_cas_bucket_location_override_and_launch_time_external_ip(
+async def test_cas_bucket_location_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """CAS location overrides Batch region; launch-time external_ip wins on close."""
+    """CAS bucket location overrides Batch region for inter-region CAS."""
     settings = GcpBatchSettings(
         region="us-west1",
         registry_host="us-west1-docker.pkg.dev",
-        external_ip=False,
     )
     ctx = vm_transfer_context_from_settings(settings, cas_region="US-EAST1")
-    assert ctx == VmTransferContext(
-        cas_region="us-east1", registry_region="us-west1", external_ip=False
-    )
+    assert ctx == VmTransferContext(cas_region="us-east1", registry_region="us-west1")
 
     recorded: list[tuple[TransferKind | str, int]] = []
 
@@ -633,7 +564,6 @@ async def test_cas_bucket_location_override_and_launch_time_external_ip(
     monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture)
 
     # VM in us-west1 (same as Batch home, different from CAS us-east1) -> bills CAS!
-    # Live ctx.external_ip=False, but launch-time external_ip=True -> skips NAT!
     attempt_west = _attempt(region="us-west1")
     await record_close(
         cast(AsyncSession, _Session(attempt_west)),
@@ -645,21 +575,15 @@ async def test_cas_bucket_location_override_and_launch_time_external_ip(
             "cas_read_bytes": 500,
             "registry_pull_bytes": 0,
             "registry_pull_bytes_by_region": {},
-            "nat_bytes": 500,
             "net_rx_bytes": 1500,
             "net_tx_bytes": 200,
         },
         vm_transfer=ctx,
-        external_ip=True,
     )
     assert recorded == [(TransferKind.GCS_INTER_REGION_NA, 500)]
 
-    # VM in us-east1 (same as CAS us-east1) -> 0 CAS; live ctx.external_ip=True,
-    # but launch-time external_ip=False -> bills NAT from `nat_bytes`!
+    # VM in us-east1 (same as CAS us-east1) -> 0 CAS.
     recorded.clear()
-    ctx_live_ext = VmTransferContext(
-        cas_region="us-east1", registry_region="us-west1", external_ip=True
-    )
     attempt_east = _attempt(region="us-east1")
     await record_close(
         cast(AsyncSession, _Session(attempt_east)),
@@ -671,14 +595,12 @@ async def test_cas_bucket_location_override_and_launch_time_external_ip(
             "cas_read_bytes": 500,
             "registry_pull_bytes": 0,
             "registry_pull_bytes_by_region": {},
-            "nat_bytes": 500,
             "net_rx_bytes": 900,
             "net_tx_bytes": 100,
         },
-        vm_transfer=ctx_live_ext,
-        external_ip=False,
+        vm_transfer=ctx,
     )
-    assert recorded == [(TransferKind.CLOUD_NAT_PROCESSING, 500)]
+    assert recorded == []
 
 
 async def test_gcs_dual_region_cas_scopes_match_member_regions(
@@ -720,7 +642,7 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
             outcome=AttemptOutcome.COMPLETED,
             usage={"cas_read_bytes": 500},
             vm_transfer=VmTransferContext(
-                cas_region=cas_loc, registry_region=vm_region, external_ip=True
+                cas_region=cas_loc, registry_region=vm_region
             ),
         )
     assert recorded == []
@@ -742,7 +664,7 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
             outcome=AttemptOutcome.COMPLETED,
             usage={"cas_read_bytes": 500},
             vm_transfer=VmTransferContext(
-                cas_region=cas_loc, registry_region=vm_region, external_ip=True
+                cas_region=cas_loc, registry_region=vm_region
             ),
         )
     assert recorded == [(TransferKind.GCS_INTER_REGION_NA, 500)] * 5

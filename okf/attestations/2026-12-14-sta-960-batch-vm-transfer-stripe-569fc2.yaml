@@ -180,3 +180,31 @@
   status: pass
   method: "re-read ADR-0048 L1-96 and compute-usage-metering.md L150-175 after Round-10 redesign & fixes"
   details: "direct PhaseUsage.nat_bytes, drop cas_write_bytes/registry_pull_incomplete/bytes_written, 6 GCS dual-regions, atomic record_close retry, exact arm64/v8 match, per-(ref,platform) partial pulls"
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T08:46:26.846623Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0048 L75-96 and compute-usage-metering.md L155-170 after Round-11 fixes"
+  details: "stage-matched BuildKit pull platforms; dropped unpopulated PhaseUsage.nat_bytes and CLOUD_NAT_PROCESSING branch per orchestrator decision"
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T08:46:26.846623Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0048 L75-96 and compute-usage-metering.md L155-170 after Round-11 fixes"
+  details: "stage-matched BuildKit pull platforms; dropped unpopulated PhaseUsage.nat_bytes and CLOUD_NAT_PROCESSING branch per orchestrator decision"
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T08:48:32.340507Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0048 L80-96 and compute-usage-metering.md L160-166 after STA-961 reference update"
+  details: "referenced STA-961 follow-up for Cloud NAT separation"
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T08:48:32.340507Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0048 L80-96 and compute-usage-metering.md L160-166 after STA-961 reference update"
+  details: "referenced STA-961 follow-up for Cloud NAT separation"

@@ -13,7 +13,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from ge_cli_core.harbor.safe_read import read_confined_text, resolve_chosen_root
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, collection_lost
@@ -64,8 +64,6 @@ class PhaseUsage(BaseModel):
     cas_read_bytes: int | None = None
     registry_pull_bytes: int | None = None
     registry_pull_bytes_by_region: dict[str, int] | None = None
-    #: Direct Cloud NAT bytes processed on no-external-IP VMs (None when unmeasured).
-    nat_bytes: int | None = Field(default=None, ge=0)
     #: Raw host VM NIC byte deltas from `/proc/net/dev` (excluding lo and Docker vifs).
     net_rx_bytes: int | None = None
     net_tx_bytes: int | None = None

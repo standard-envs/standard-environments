@@ -1462,7 +1462,6 @@ async def test_run_phase_records_cas_registry_and_net_transfer_bytes_in_usage(
         "us-west1": 80_000,
     }
     assert usage.registry_pull_bytes == 90_000
-    assert usage.nat_bytes is None
     assert (usage.net_rx_bytes, usage.net_tx_bytes) == (90_000, 7200)
 
 
@@ -2008,7 +2007,7 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     usage_none = PhaseUsage.model_validate_json(
         await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
     )
-    assert usage_none.nat_bytes is None
+    assert usage_none.registry_pull_bytes == 0
 
     # Failed same-region pre-pull transferring 500 MB before returning non-zero
     # preserves those 500 MB in pull_by_region so 0 bytes leak to Cloud NAT.
@@ -2056,7 +2055,6 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     assert usage_500.registry_pull_bytes_by_region == {"us-west1": 500_000_000}
     assert usage_500.registry_pull_bytes == 500_000_000
     assert usage_500.net_rx_bytes == 500_000_000
-    assert usage_500.nat_bytes is None
 
     # 500 MB failed pre-pull + Harbor completes 1 GB image + 500 MB internet rx ->
     # fallback subtracts recorded 500 MB so total AR = 1 GB (leaving 500 MB NAT).
@@ -2152,7 +2150,7 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     usage_inc = PhaseUsage.model_validate_json(
         await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
     )
-    assert usage_inc.nat_bytes is None
+    assert usage_inc.registry_pull_bytes is None
 
     # 4. End-to-end 2-builder run sums both arm64 pulls (2x) + both 1 MB partials.
     sidecar = "us-east1-docker.pkg.dev/p/ge/sidecar@sha256:" + "1" * 64

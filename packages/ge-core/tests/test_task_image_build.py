@@ -1265,3 +1265,93 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
         arm_ref: {"linux/arm64": 500_000_000}
     }
     assert partial_plat_tracker.finish() == ([arm_ref], {arm_ref: 500_000_000})
+
+    # Multi-stage Dockerfile with two `FROM --platform=...` on one ref where only
+    # `[active 1/1]` executes must attribute ONLY `active`'s platform, never the
+    # unused stage's platform.
+    multi_stage_df = tmp_path / "unused-stage.Dockerfile"
+    multi_stage_df.write_text(
+        f"FROM --platform=linux/arm64 {arm_ref} AS unused_arm\n"
+        f"FROM --platform=linux/amd64 {arm_ref} AS active\n"
+    )
+    stage_map = image_build._dockerfile_stage_platforms(
+        multi_stage_df, {"dual:1": arm_ref}
+    )
+    assert stage_map[("unused_arm", arm_ref)] == "linux/arm64"
+    assert stage_map[("active", arm_ref)] == "linux/amd64"
+    active_only = image_build._BuildPullTracker(
+        {"dual:1": arm_ref},
+        default_platform="linux/amd64",
+        ref_platforms=image_build._dockerfile_ref_platforms(
+            multi_stage_df, {"dual:1": arm_ref}
+        ),
+        stage_platforms=stage_map,
+    )
+    active_only.feed(
+        (
+            f"#5 [active 1/1] FROM {arm_ref}\n"
+            f"#5 {layer_a} 10.0MB / 10.0MB 0.1s done\n"
+            "#5 DONE 0.2s\n"
+        ).encode()
+    )
+    assert active_only.finish_platforms() == {arm_ref: ["linux/amd64"]}
+
+    # Conversely, completing only `[unused_arm 1/1]` attributes ONLY `linux/arm64`.
+    arm_only = image_build._BuildPullTracker(
+        {"dual:1": arm_ref},
+        default_platform="linux/amd64",
+        ref_platforms=image_build._dockerfile_ref_platforms(
+            multi_stage_df, {"dual:1": arm_ref}
+        ),
+        stage_platforms=stage_map,
+    )
+    arm_only.feed(
+        (
+            f"#5 [unused_arm 1/1] FROM {arm_ref}\n"
+            f"#5 {layer_a} 10.0MB / 10.0MB 0.1s done\n"
+            "#5 DONE 0.2s\n"
+        ).encode()
+    )
+    assert arm_only.finish_platforms() == {arm_ref: ["linux/arm64"]}
+
+    # Also when the active stage omits `--platform=` while an unused stage sets
+    # `linux/arm64`, `[active 1/1]` inherits default_platform (`linux/amd64`).
+    implicit_df = tmp_path / "implicit-active.Dockerfile"
+    implicit_df.write_text(
+        f"FROM --platform=linux/arm64 {arm_ref} AS unused_arm\n"
+        f"FROM {arm_ref} AS active\n"
+    )
+    implicit_tracker = image_build._BuildPullTracker(
+        {"dual:1": arm_ref},
+        default_platform="linux/amd64",
+        ref_platforms=image_build._dockerfile_ref_platforms(
+            implicit_df, {"dual:1": arm_ref}
+        ),
+        stage_platforms=image_build._dockerfile_stage_platforms(
+            implicit_df, {"dual:1": arm_ref}
+        ),
+    )
+    implicit_tracker.feed(
+        (
+            f"#5 [active 1/1] FROM {arm_ref}\n"
+            f"#5 {layer_a} 10.0MB / 10.0MB 0.1s done\n"
+            "#5 DONE 0.2s\n"
+        ).encode()
+    )
+    assert implicit_tracker.finish_platforms() == {arm_ref: ["linux/amd64"]}
+
+    # Even without stage_platforms, multiple declared ref_platforms never expand
+    # one platformless step into all declared platforms.
+    no_stage_tracker = image_build._BuildPullTracker(
+        {"dual:1": arm_ref},
+        default_platform="linux/amd64",
+        ref_platforms={arm_ref: ["linux/amd64", "linux/arm64"]},
+    )
+    no_stage_tracker.feed(
+        (
+            f"#5 [active 1/1] FROM {arm_ref}\n"
+            f"#5 {layer_a} 10.0MB / 10.0MB 0.1s done\n"
+            "#5 DONE 0.2s\n"
+        ).encode()
+    )
+    assert no_stage_tracker.finish_platforms() == {arm_ref: ["linux/amd64"]}

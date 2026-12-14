@@ -70,7 +70,12 @@ _BUILDKIT_HEADER_PLATFORM_RE = re.compile(
     r"^\[(linux/(?:amd64|arm64|x86_64|aarch64|386|arm)(?:/[a-z0-9]+)?)(?:\s|\])",
     re.I,
 )
-_DOCKERFILE_FROM_PLATFORM_RE = re.compile(r"^\s*FROM\s+--platform=(\S+)\s+(\S+)", re.I)
+_BUILDKIT_HEADER_BRACKET_RE = re.compile(r"^\[([^\]]+)\]\s+FROM\s+")
+_BUILDKIT_STEP_FRAC_RE = re.compile(r"^\d+/\d+$")
+_DOCKERFILE_FROM_RE = re.compile(
+    r"^\s*FROM(?:\s+--platform=(\S+))?\s+(\S+)(?:\s+AS\s+(\S+))?",
+    re.I,
+)
 _BUILDKIT_BLOB_PROGRESS_RE = re.compile(
     r"^(sha256:[0-9a-f]{64})\s+([0-9]+(?:\.[0-9]+)?)\s*"
     r"(B|kB|KB|KiB|MB|MiB|GB|GiB|TB|TiB)\s*/"
@@ -99,27 +104,53 @@ def _build_platform_from_args(args: tuple[str, ...]) -> str:
     return "linux/amd64"
 
 
-def _dockerfile_ref_platforms(
+def _dockerfile_stage_platforms(
     dockerfile: Path, registry_images: Mapping[str, str]
-) -> dict[str, list[str]]:
-    """Extract all per-ref `FROM --platform=<p>` overrides declared in *dockerfile*."""
+) -> dict[tuple[str, str], str | None]:
+    """Map `(stage_key, ref) -> platform_or_None` for every `FROM` in *dockerfile*.
+
+    `None` means the stage omitted `--platform` and inherits the build's default
+    platform (never another stage's `--platform` override).
+    """
     from ge_core.harbor.image_sources import dockerfile_instructions
 
-    found: dict[str, set[str]] = {}
+    found: dict[tuple[str, str], str | None] = {}
+    stage_idx = 0
     with contextlib.suppress(OSError, UnicodeDecodeError, ImageSourceError):
         text = dockerfile.read_text(encoding="utf-8")
         for line in dockerfile_instructions(text):
-            match = _DOCKERFILE_FROM_PLATFORM_RE.match(line)
+            match = _DOCKERFILE_FROM_RE.match(line)
             if not match:
                 continue
-            platform, dep = match.group(1).strip().lower(), match.group(2).strip()
-            if not platform or "$" in platform:
-                continue
+            raw_platform = match.group(1)
+            dep = match.group(2).strip()
+            stage_name = match.group(3)
+            platform: str | None = None
+            if raw_platform is not None:
+                candidate = raw_platform.strip().lower()
+                if candidate and "$" not in candidate:
+                    platform = candidate
             ref = registry_images.get(dep) or (
                 dep if dep in registry_images.values() else None
             )
             if ref:
-                found.setdefault(ref, set()).add(platform)
+                found[(f"stage-{stage_idx}", ref)] = platform
+                if stage_name and stage_name.strip():
+                    found[(stage_name.strip().lower(), ref)] = platform
+            stage_idx += 1
+    return found
+
+
+def _dockerfile_ref_platforms(
+    dockerfile: Path, registry_images: Mapping[str, str]
+) -> dict[str, list[str]]:
+    """Extract all per-ref `FROM --platform=<p>` overrides declared in *dockerfile*."""
+    found: dict[str, set[str]] = {}
+    for (_stage, ref), platform in _dockerfile_stage_platforms(
+        dockerfile, registry_images
+    ).items():
+        if platform:
+            found.setdefault(ref, set()).add(platform)
     return {ref: sorted(plats) for ref, plats in found.items()}
 
 
@@ -132,6 +163,7 @@ class _BuildPullTracker:
         *,
         default_platform: str = "linux/amd64",
         ref_platforms: Mapping[str, Sequence[str] | str] | None = None,
+        stage_platforms: Mapping[tuple[str, str], str | None] | None = None,
     ) -> None:
         self._default_platform = default_platform
         self._declared_platforms: dict[str, list[str]] = {}
@@ -143,6 +175,13 @@ class _BuildPullTracker:
                 plats = sorted({p.strip().lower() for p in value if p.strip()})
                 if plats:
                     self._declared_platforms[ref] = plats
+        self._stage_platforms: dict[tuple[str, str], str | None] = {
+            (stage.strip().lower(), ref): (
+                plat.strip().lower() if isinstance(plat, str) and plat.strip() else None
+            )
+            for (stage, ref), plat in (stage_platforms or {}).items()
+            if stage.strip() and ref
+        }
         self._exact_targets: list[tuple[str, tuple[str, ...]]] = []
         digest_refs: dict[str, set[str]] = {}
         for alias, ref in registry_images.items():
@@ -165,6 +204,7 @@ class _BuildPullTracker:
         self._pending = ""
         self._step_refs: dict[str, set[str]] = {}
         self._step_platform: dict[str, str] = {}
+        self._step_stage: dict[str, str] = {}
         self._step_done: set[str] = set()
         self._step_transferred: set[str] = set()
         self._step_cached: set[str] = set()
@@ -189,13 +229,27 @@ class _BuildPullTracker:
             self._scan_line(self._pending)
             self._pending = ""
 
-    def _step_platforms(self, step_id: str, ref: str) -> list[str]:
-        """Return all normalized platforms associated with *step_id* and *ref*."""
+    def _step_platform_for(self, step_id: str, ref: str) -> str:
+        """Return the single normalized platform pulled by *step_id* for *ref*."""
         if step_plat := self._step_platform.get(step_id):
-            return [step_plat]
-        if declared := self._declared_platforms.get(ref):
-            return list(declared)
-        return [self._default_platform]
+            return step_plat
+        if (stage := self._step_stage.get(step_id)) is not None:
+            key = (stage, ref)
+            if key in self._stage_platforms:
+                return self._stage_platforms[key] or self._default_platform
+        elif self._stage_platforms:
+            stage_vals = {
+                plat or self._default_platform
+                for (_stage, stage_ref), plat in self._stage_platforms.items()
+                if stage_ref == ref
+            }
+            if len(stage_vals) == 1:
+                return next(iter(stage_vals))
+            return self._default_platform
+        declared = self._declared_platforms.get(ref)
+        if declared and len(declared) == 1 and not self._stage_platforms:
+            return declared[0]
+        return self._default_platform
 
     def _completed_targets(self) -> set[tuple[str, str]]:
         """Return every `(ref, platform)` pair completed with observed transfer."""
@@ -204,8 +258,7 @@ class _BuildPullTracker:
             if step_id not in self._step_transferred:
                 continue
             for ref in self._step_refs.get(step_id, ()):
-                for plat in self._step_platforms(step_id, ref):
-                    targets.add((ref, plat))
+                targets.add((ref, self._step_platform_for(step_id, ref)))
         return targets
 
     def finish_partial_by_platform(self) -> dict[str, dict[str, int]]:
@@ -221,14 +274,7 @@ class _BuildPullTracker:
             if not refs:
                 continue
             ref = refs[0]
-            step_plat = self._step_platform.get(step_id)
-            if not step_plat:
-                declared = self._declared_platforms.get(ref)
-                step_plat = (
-                    declared[0]
-                    if declared and len(declared) == 1
-                    else self._default_platform
-                )
+            step_plat = self._step_platform_for(step_id, ref)
             if any((r, step_plat) in completed_targets for r in refs):
                 continue
             target_blobs = partial_by_target_blob.setdefault((ref, step_plat), {})
@@ -276,6 +322,12 @@ class _BuildPullTracker:
             plat_match = _BUILDKIT_HEADER_PLATFORM_RE.match(body)
             if plat_match:
                 self._step_platform[step_id] = plat_match.group(1).lower()
+            elif bracket_match := _BUILDKIT_HEADER_BRACKET_RE.match(body):
+                tokens = bracket_match.group(1).split()
+                if len(tokens) == 1 and _BUILDKIT_STEP_FRAC_RE.match(tokens[0]):
+                    self._step_stage[step_id] = "stage-0"
+                elif len(tokens) >= 2 and _BUILDKIT_STEP_FRAC_RE.match(tokens[-1]):
+                    self._step_stage[step_id] = tokens[0].lower()
             matched_exact = False
             for ref, tokens in self._exact_targets:
                 if any(token in body for token in tokens):
@@ -390,6 +442,9 @@ class TaskImageBuilder:
             self._client_setup_pending = False
             self._active_build_images: dict[str, str] | None = None
             self._active_build_ref_platforms: dict[str, list[str]] | None = None
+            self._active_build_stage_platforms: (
+                dict[tuple[str, str], str | None] | None
+            ) = None
             # Task builds share the platform hosts; `mode = "none"` stays registry-only.
             self.network = BuildNetwork(
                 self.name,
@@ -501,6 +556,7 @@ class TaskImageBuilder:
                 pull_targets,
                 default_platform=build_platform,
                 ref_platforms=getattr(self, "_active_build_ref_platforms", None),
+                stage_platforms=getattr(self, "_active_build_stage_platforms", None),
             )
             if is_build
             else None
@@ -813,6 +869,9 @@ class TaskImageBuilder:
             for alias, ref in self.registry_images.items()
             if alias in recipe_deps or ref in recipe_deps
         }
+        self._active_build_stage_platforms = _dockerfile_stage_platforms(
+            dockerfile, self._active_build_images
+        )
         self._active_build_ref_platforms = _dockerfile_ref_platforms(
             dockerfile, self._active_build_images
         )
@@ -829,6 +888,7 @@ class TaskImageBuilder:
         finally:
             self._active_build_images = None
             self._active_build_ref_platforms = None
+            self._active_build_stage_platforms = None
         self.layouts[recipe.key] = layout
         image_id = (
             await self.command("image", "inspect", "--format", "{{.Id}}", tag)
