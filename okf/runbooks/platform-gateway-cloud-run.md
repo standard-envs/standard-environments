@@ -222,10 +222,11 @@ starting, which takes about 60 seconds; the attempt of 2026-11-23 06:18:58Z exit
 unreachable gateway while one started, and its retry passed (the exact call is not logged). Like any code change, it reaches the job when `catalog_sync_image` moves.
 
 The CheaperInference job's task timeout is 1800 seconds, as the OpenRouter job's is. It was
-300 seconds until 2026-12-14, when passes reached it; at setup they took 32 to 40 seconds. The
-alert triage's log search found that day's four passes ending 12 to 13 seconds later each run,
-and the 18:22Z pass's container exited 0 one second before Cloud Run stopped the task at 300
-seconds. Why passes grew is not known. The `executions list` command above shows each pass's
+300 seconds until 2026-12-14, when a pass reached it; at setup passes took 32 to 40 seconds. The
+alert triage's log search found each of that day's four passes running 12 to 13 seconds longer
+than the one before. The 18:22Z pass's container exited 0, and one second later Cloud Run logged
+an ERROR line saying the task had reached its 300-second timeout; the execution still counted as
+succeeded. Why passes grew is not known. The `executions list` command above shows each pass's
 duration, so watch it for further growth. Deploy's `gateway` job leaves the catalog-sync jobs
 outside its target, so a timeout change goes live only by a hand `apply` of this root (section 1);
 until then that job's whole-root check reports it as `Terraform drift`.

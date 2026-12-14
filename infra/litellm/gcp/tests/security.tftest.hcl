@@ -131,7 +131,7 @@ run "catalog_sync_is_scheduled_and_least_privilege" {
 
   assert {
     condition     = google_cloud_run_v2_job.catalog_sync.template[0].template[0].timeout == "1800s"
-    error_message = "The catalog sync task must allow 1800 seconds, since passes reached 300 seconds on 2026-12-14."
+    error_message = "The catalog sync task must allow 1800 seconds, since a pass reached 300 seconds on 2026-12-14."
   }
 
   assert {
