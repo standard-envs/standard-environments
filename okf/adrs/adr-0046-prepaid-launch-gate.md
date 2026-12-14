@@ -1,13 +1,14 @@
 ---
 type: adr
 title: "ADR-0046: One prepaid gate refuses new customer-paid work when an organization's balance is spent"
-description: "Every billable entry point reads its payer's organization once, at admission, and refuses new work for an enrolled prepaid organization with no credit left; accepted work, chained rungs and platform-paid retries go on, and Task QA sessions and trace groups keep the organization they were admitted under."
+description: "Every billable entry point reads its payer's organization once, at admission, and refuses new work for an enrolled prepaid organization whose balance less its running work is spent; accepted work, chained rungs and platform-paid retries go on, and Task QA sessions and trace groups keep the organization they were admitted under."
 resource: "services/api/src/ge_api/services/launch_gate.py"
 tags: [adr, organizations, billing, launch-gate]
 timestamp: "2026-12-13"
 status: stable
 sources:
   - "services/api/src/ge_api/services/launch_gate.py"
+  - "services/api/src/ge_api/services/compute_charges.py"
   - "services/api/migrations/versions/20261213_launch_gate_attribution.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
   - "services/api/src/ge_api/services/run_group_retries.py"
@@ -15,6 +16,7 @@ sources:
   - "services/api/src/ge_api/services/trace_upload_finalize.py"
 related:
   - "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  - "okf/adrs/adr-0044-live-in-flight-charges.md"
   - "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
   - "okf/architectures/organizations.md"
@@ -22,6 +24,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-950"
   - "https://linear.app/standard-environments/issue/STA-741"
+  - "https://linear.app/standard-environments/issue/STA-66"
 ---
 
 # ADR-0046: One prepaid gate refuses new customer-paid work when an organization's balance is spent
@@ -32,7 +35,9 @@ Accepted for [STA-950](https://linear.app/standard-environments/issue/STA-950), 
 of the charging specs. [STA-741](https://linear.app/standard-environments/issue/STA-741)
 decision 3 (2026-12-12) asked that new customer-paid work be refused at admission once a
 prepaid organization's credit is gone, and that work already accepted go on. The team's
-orchestrator approved the plan below on 2026-12-13, as recorded on STA-950.
+orchestrator approved the plan below on 2026-12-13, as recorded on STA-950. The principal's
+2026-12-13 comment on [STA-66](https://linear.app/standard-environments/issue/STA-66) asked
+that use be charged as resources are being used, so the gate counts running work too.
 
 ## Context
 
@@ -41,17 +46,21 @@ Since [ADR-0043](adr-0043-organization-balance-and-grants.md) each organization 
 the balance may fall below zero. Fifteen entry points start billable work, each already
 checking the spend ceiling (`enforce_ceiling`) at its own admission. Task QA sessions and
 trace conversions stored no organization, so their compute attempts were filed under the
-owner's organization as of the close, not as of the launch.
+owner's organization as of the close, not as of the launch. Since
+[ADR-0044](adr-0044-live-in-flight-charges.md), `compute_usage_active` holds every open
+attempt and `in_flight_charges` prices its running time; the balance moves only at close.
 
 ## Decision
 
-1. **One rule, one read.** `require_prepaid_launch_balance` (`services/launch_gate.py`)
-   reads the organization's `charges_from`, plan and balance in one statement, keyed by the
-   organization a caller names or else `launch_organization(user_id)`. It refuses with
-   `SpendRefused` when the organization is enrolled (`charges_from` at or before now), its
-   plan is `prepaid` and its balance is at or below 0 cents. An organization with no billing
-   row, a later enrollment or no organization at all is allowed. It returns the organization
-   it read.
+1. **One rule.** `require_prepaid_launch_balance` (`services/launch_gate.py`) reads the
+   organization's `charges_from`, plan and balance in one statement, keyed by the
+   organization a caller names or else `launch_organization(user_id)`. When the organization
+   is enrolled (`charges_from` at or before now) and its plan is `prepaid`, it also reads
+   that organization's running work (`in_flight_charges`), counting only attempts launched
+   at or after `charges_from`, since the ledger debits no earlier one. It refuses with
+   `SpendRefused` when the balance less that running charge is at or below 0 cents. An
+   organization with no billing row, another plan, a later enrollment or no organization at
+   all is allowed after the first read alone. It returns the organization it read.
 2. **Where it runs.** Beside each existing `enforce_ceiling`, after any idempotent replay:
    jobs, run groups, comparisons, campaign launches and joins, agent and grading retries,
    operator run-group retries, additional gradings, the first validity-gate rung, Harbor
@@ -82,13 +91,21 @@ owner's organization as of the close, not as of the launch.
   rows are filed as before.
 - **Locking the balance row.** The read takes no lock: a launch admitted beside a close
   that spends the last cent runs, and the balance goes below zero, as accepted work may.
+- **Holding each launch's estimated cost at admission.** A review (Codex Security, PR #3968)
+  asked to reserve a fan-out's estimate and settle it at close. Running work is already
+  subtracted as it accrues; holding the cost of work not yet run would refuse work STA-741
+  decision 3 accepts, and the repo's Code rule 14 adds no refusal the principal did not ask
+  for. A group admitted with credit left runs every child and may take the balance below zero.
 - **Gating in the worker at dequeue.** The person who asked would hear minutes later.
 
 ## Consequences
 
 - Deploying this refuses nothing: no organization is enrolled (ADR-0043).
-- Once one is, its members' new work stops at 0 cents until an owner adds credit, while
-  running work finishes and may take the balance below zero.
+- Once one is, its members' new work stops when the balance less its running work reaches
+  0 cents, until an owner adds credit, while running work finishes and may take the balance
+  below zero.
+- An enrolled prepaid organization's launch makes a second read, of `compute_usage_active`
+  by its `organization_id` index; any other organization's launch makes only the first.
 - The two `ADD COLUMN ... REFERENCES` statements hold each table's lock while the new key
   is checked; production row counts were not measured.
 - `JobService.submit` in the worker has no production caller and is not gated.

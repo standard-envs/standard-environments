@@ -96,3 +96,31 @@
   status: pass
   method: "Read the added sentences against plugin_runs.launch_plugin_run (gate after _active_launch, BALANCE_EXHAUSTED), routers/analyses._REFUSAL_STATUS, routers/task_qa.launch_refinement, harbor_checks.enqueue_harbor_checks and routers/harbor_checks' 402; test_plugin_run_async_decisions, test_launch_gate and test_harbor_checks_api cover each. Scope is the edited sentences."
   details: "Plugin launches refuse a spent prepaid organization as balance_exhausted (402 on Analyze and refinements); a Harbor checks press reads the gate for the pick's owner (402)."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T01:16:57.319805Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for running work (organizations.md Prepaid launch gate section, the metering note's STA-950 ledger sentence and its in-flight paragraph, ADR-0046 Status, Context, decision 1, Options not taken and Consequences, ADR-0043 decision 1) against services/launch_gate.py (enrolled_prepaid, prepaid_refusal, require_prepaid_launch_balance), services/compute_charges.py in_flight_charges and compute_in_flight, ge_core metering running_charge_cents, and worker metering.py's ledger rule (no charge when started_at < charges_from); test_launch_gate and test_compute_charges cover it. Scope is the edited passages."
+  details: "The gate now subtracts an enrolled prepaid organization's running work (in_flight_charges with launched_from=charges_from) from its balance before refusing at 0 cents or less; other organizations make no second read. ADR-0046 records the declined hold of estimated cost at admission."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T01:16:57.319805Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for running work (organizations.md Prepaid launch gate section, the metering note's STA-950 ledger sentence and its in-flight paragraph, ADR-0046 Status, Context, decision 1, Options not taken and Consequences, ADR-0043 decision 1) against services/launch_gate.py (enrolled_prepaid, prepaid_refusal, require_prepaid_launch_balance), services/compute_charges.py in_flight_charges and compute_in_flight, ge_core metering running_charge_cents, and worker metering.py's ledger rule (no charge when started_at < charges_from); test_launch_gate and test_compute_charges cover it. Scope is the edited passages."
+  details: "The gate now subtracts an enrolled prepaid organization's running work (in_flight_charges with launched_from=charges_from) from its balance before refusing at 0 cents or less; other organizations make no second read. ADR-0046 records the declined hold of estimated cost at admission."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T01:16:57.319805Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for running work (organizations.md Prepaid launch gate section, the metering note's STA-950 ledger sentence and its in-flight paragraph, ADR-0046 Status, Context, decision 1, Options not taken and Consequences, ADR-0043 decision 1) against services/launch_gate.py (enrolled_prepaid, prepaid_refusal, require_prepaid_launch_balance), services/compute_charges.py in_flight_charges and compute_in_flight, ge_core metering running_charge_cents, and worker metering.py's ledger rule (no charge when started_at < charges_from); test_launch_gate and test_compute_charges cover it. Scope is the edited passages."
+  details: "The gate now subtracts an enrolled prepaid organization's running work (in_flight_charges with launched_from=charges_from) from its balance before refusing at 0 cents or less; other organizations make no second read. ADR-0046 records the declined hold of estimated cost at admission."
+- note: "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  by: "claude/sta-950-prepaid-launch-gate"
+  at: "2026-12-14T01:16:57.319805Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for running work (organizations.md Prepaid launch gate section, the metering note's STA-950 ledger sentence and its in-flight paragraph, ADR-0046 Status, Context, decision 1, Options not taken and Consequences, ADR-0043 decision 1) against services/launch_gate.py (enrolled_prepaid, prepaid_refusal, require_prepaid_launch_balance), services/compute_charges.py in_flight_charges and compute_in_flight, ge_core metering running_charge_cents, and worker metering.py's ledger rule (no charge when started_at < charges_from); test_launch_gate and test_compute_charges cover it. Scope is the edited passages."
+  details: "The gate now subtracts an enrolled prepaid organization's running work (in_flight_charges with launched_from=charges_from) from its balance before refusing at 0 cents or less; other organizations make no second read. ADR-0046 records the declined hold of estimated cost at admission."

@@ -63,11 +63,11 @@ def _branches(sql: str) -> set[tuple[str, str, str]]:
     return set(re.findall(pattern, " ".join(sql.split())))
 
 
-def test_it_chains_on_the_billing_head() -> None:
-    """This revision follows the organization-billing one."""
+def test_it_chains_on_the_stripe_checkout_revision() -> None:
+    """This revision follows the Stripe Checkout one."""
     assert (MIGRATION.revision, MIGRATION.down_revision) == (
         "200c049c7344",
-        "4ae6095e95ee",
+        "b76e0c43ea59",
     )
 
 

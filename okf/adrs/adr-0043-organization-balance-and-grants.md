@@ -48,7 +48,8 @@ organizations, none enrolled, and no ledger entries (STA-917's read-only count).
    the debits on `organization:<id>`. A trigger on `organizations` adds the row with the
    organization; the migration added one for each existing organization, summed from the
    ledger. The balance may fall below zero: work already running goes on, and since
-   [ADR-0046](adr-0046-prepaid-launch-gate.md) new work stops at 0 cents.
+   [ADR-0046](adr-0046-prepaid-launch-gate.md) new work stops once the balance less running
+   work reaches 0 cents.
 2. **Only the ledger moves a balance.** A deferred constraint trigger on `ledger_entries`
    applies each entry at commit, to the credited and the debited organization. An entry that
    names an organization with no row fails its commit. Two triggers on `organization_billing`

@@ -423,10 +423,15 @@ organization. It refuses new work with `SpendRefused` when all three hold:
 
 - `charges_from` is set and not after now (the organization is enrolled);
 - its plan is `prepaid`;
-- `balance_cents` is 0 or less.
+- `balance_cents` less the organization's running work is 0 or less.
+
+Running work is `in_flight_charges(organization_id=..., launched_from=charges_from)` from
+[compute usage metering](compute-usage-metering.md): the charge so far of its open attempts
+in `compute_usage_active` launched at or after `charges_from`, since the ledger debits no
+earlier one. Only an enrolled prepaid organization makes that second read.
 
 Anything else is allowed: no organization, no billing row, a later `charges_from`, any other
-plan, or 1 cent left. The refusal says the organization has no prepaid credit left and that an
+plan, or 1 cent left after running work. The refusal says the organization has no prepaid credit left and that an
 owner must add some; it names no amount, because a plain member may not read the balance.
 
 | Entry point | Where the gate runs | Answer |
