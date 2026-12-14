@@ -33,10 +33,17 @@
   status: unknown
   method: "Dependency-only: Searched the body for pyproject and restless; its ASGI mentions are local timing experiments, not the Restless wrapper. Not re-read in full."
   details: "Cleanup: services/api/pyproject.toml drops restless-sdk; the docs seeding this note describes needs no such dependency."
-- note: "okf/architectures/gcp-control-plane.md"
+- note: "okf/architectures/platform-gateway.md"
   by: "claude/cleanup-before-live"
-  at: "2026-12-14T18:45:17.713403Z"
+  at: "2026-12-14T18:55:49.053532Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Searched the body for main.py, restless, middleware and lifespan; it names main.py only for routers and exception handlers. Not re-read in full."
-  details: "Cleanup: main.py no longer wraps the FastAPI app in the Restless capture boundary; the app is now served unwrapped."
+  method: "Dependency-only: searched both notes for impersonator, token_creators, auto.tfvars, alert_email and developers; neither names them. Not re-read in full."
+  details: "The owner's identity variables (batch_worker_token_creators, control_plane_impersonator_members) left the committed tfvars for required TF_VAR_* settings from the root .env and Deploy's secrets."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/cleanup-before-live"
+  at: "2026-12-14T18:55:49.053532Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for impersonator, token_creators, auto.tfvars, alert_email and developers; neither names them. Not re-read in full."
+  details: "The owner's identity variables (batch_worker_token_creators, control_plane_impersonator_members) left the committed tfvars for required TF_VAR_* settings from the root .env and Deploy's secrets."

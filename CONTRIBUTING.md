@@ -107,8 +107,8 @@ The owner provisions a dedicated developer identity with only the permissions
 needed for the approved shared setup. Never request impersonation of the hosted
 `ge-dev-runtime`, migrator or deployment accounts: the hosted runtime can also
 read control-plane, tunnel, runner-trust and Temporal secrets. It is not a database-only
-identity. The owner provisions a contributor with one row in `developers` in
-`infra/control-plane/dev/dev.auto.tfvars`, which creates `ge-dev-<name>` and its grants
+identity. The owner provisions a contributor with one entry in `TF_VAR_developers`
+(the owner's root `.env` and Deploy's secret of that name), which creates `ge-dev-<name>` and its grants
 (`developers.tf`), then gives its database user application DML by running
 `infra/control-plane/scripts/grant_developer.sql` as the migrator, with `developer_user` set to
 that contributor's database user. Never add a contributor to

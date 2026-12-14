@@ -30,6 +30,3 @@ regions = {
   us-west3    = { subnet_cidr = "10.121.112.0/20" }
   us-west4    = { subnet_cidr = "10.121.128.0/20" }
 }
-
-# Who may act as the Batch worker besides the main VM: the operator's laptop worker.
-batch_worker_token_creators = ["user:davidbzyk@gmail.com"]

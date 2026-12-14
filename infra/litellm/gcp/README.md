@@ -34,6 +34,7 @@ and budget inside LiteLLM.
 ```bash
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"
 export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
+# TF_VAR_control_plane_impersonator_members is required: set it from the root .env (.env.local.example).
 GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"; export GOOGLE_OAUTH_ACCESS_TOKEN  # never print it
 cd infra/litellm/gcp
 terraform init -backend-config=bucket=<project>-tfstate

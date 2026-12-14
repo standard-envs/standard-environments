@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -97,6 +98,28 @@ def test_deploy_lists_the_roots_each_job_takes() -> None:
 
     assert roots.deployed(ROOT, "gateway") == ["infra/litellm/gcp"]
     assert roots.deployed(ROOT, "terraform") == roots.deployed(ROOT)
+
+
+def test_each_identity_deploy_passes_is_a_required_variable() -> None:
+    """Every TF_VAR_* a deploy job sets names a variable of its roots with no default,
+    so a missing secret fails the plan instead of deleting what the value granted."""
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    for job in ("terraform", "gateway"):
+        names = [
+            k.removeprefix("TF_VAR_")
+            for k in jobs[job]["env"]
+            if k.startswith("TF_VAR_")
+        ]
+        assert names, job
+        tf = "".join(
+            p.read_text()
+            for r in _roots().deployed(ROOT, job)
+            for p in (ROOT / r).glob("*.tf")
+        )
+        for name in names:
+            block = re.search(rf'^variable "{name}" {{\n(.*?)^}}', tf, re.S | re.M)
+            assert block, f"{job} passes TF_VAR_{name}, which no root of it declares"
+            assert not re.search(r"^\s*default\s*=", block.group(1), re.M), name
 
 
 def test_the_gate_tests_each_root_with_a_tests_folder(tmp_path: Path) -> None:
