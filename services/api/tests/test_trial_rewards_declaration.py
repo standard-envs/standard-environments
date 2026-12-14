@@ -125,6 +125,22 @@ async def _get(
         return await client.get(f"/trials/{uuid4()}/rewards{query}")
 
 
+def test_the_contract_documents_the_opt_in_and_both_shapes() -> None:
+    """The published operation explains the flag and lists the shape it selects."""
+    app = FastAPI()
+    app.include_router(trials.router)
+    operation = app.openapi()["paths"]["/trials/{trial_id}/rewards"]["get"]
+    (flag,) = [
+        p
+        for p in operation["parameters"]
+        if p["name"] == "include_declared_grading_type"
+    ]
+    assert "declared grading method" in flag["description"]
+    assert "plain array" in flag["description"]
+    body = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    assert {"$ref": "#/components/schemas/TrialRewardsRead"} in body["anyOf"]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("query", ["", "?include_declared_grading_type=false"])
 async def test_default_rewards_stay_the_plain_array_with_no_task_read(

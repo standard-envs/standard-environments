@@ -1288,7 +1288,13 @@ async def get_trial_rewards(
     session: DbSession,
     storage: Storage,
     trial_id: UUID,
-    include_declared_grading_type: bool = False,
+    include_declared_grading_type: Annotated[
+        bool,
+        Query(
+            description="Wrap the rows with the declared grading method of a task "
+            "the viewer may read; without it the response is the plain array."
+        ),
+    ] = False,
 ) -> list[TrialRewardRead] | TrialRewardsRead:
     """`VerifierResult.rewards`, one row per dimension.
 

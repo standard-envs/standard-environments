@@ -65842,11 +65842,13 @@
             }
           },
           {
+            "description": "Wrap the rows with the declared grading method of a task the viewer may read; without it the response is the plain array.",
             "in": "query",
             "name": "include_declared_grading_type",
             "required": false,
             "schema": {
               "default": false,
+              "description": "Wrap the rows with the declared grading method of a task the viewer may read; without it the response is the plain array.",
               "title": "Include Declared Grading Type",
               "type": "boolean"
             }

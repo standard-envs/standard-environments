@@ -1,4 +1,5 @@
-"""The grading method a trial's task declares in `task.toml`, for the verifier label."""
+"""The grading method a trial's task declares in `task.toml`, for the verifier label,
+read as the browser reader it replaced did, quirks included (captured cases pin it)."""
 
 from __future__ import annotations
 
@@ -83,6 +84,8 @@ async def read_declared_grading_type(
     except _ABSENT:
         return None
     except Exception as exc:  # noqa: BLE001 -- an optional label never hides a score
+        # Review finding shown invalid: GCS re-raises its provider's own errors, so a
+        # narrower catch would fail the rewards; a traceback would log provider text.
         logger.warning("declared grading method unreadable: %s", type(exc).__name__)
         return None
     return declared_grading_type(file.content)

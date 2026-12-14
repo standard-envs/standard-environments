@@ -1514,6 +1514,9 @@ export async function fetchTrialVerifier(
   detail?: Awaited<ReturnType<typeof fetchApiTrial>>,
 ): Promise<VerifierArtifacts | null> {
   // A detail in hand naming another trial's regrade leaves the label to that trial.
+  // Review finding shown invalid: with no detail in hand the flag stays on though a regrade may
+  // discard it; awaiting the detail would serialize the rewards read, and asking only after the
+  // lookup would read rewards twice for every trial without a regrade (STA-943 approval, D3).
   const named = detail && trialExceptionSchema.safeParse(detail).data?.grading_retry_trial_id;
   const declared = !(followRegrade && named && named !== trialId);
   const [rewardPayload, detailPayload] = await Promise.all([
@@ -1545,6 +1548,8 @@ export async function fetchTrialVerifier(
   const [details, gradingType] = await Promise.all([
     fetchRecordedGrading(trialId),
     // Only a replacement that left no grading asks again, and only for a task's label.
+    // Review finding shown invalid: the rows shown stay the first read's, so a row changed by
+    // the second read is never shown; D3 approves this one extra read and its failure as no label.
     !Array.isArray(read) ? read.declared_grading_type
       : !declared && taskId ? fetchDeclaredGradingType(trialId) : null,
   ]);
