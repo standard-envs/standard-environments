@@ -124,6 +124,8 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
     ),
     TransferKind.GCS_INTER_REGION_NA: TransferSku(
         sku_prefixes=(
+            "Network Data Transfer GCP Inter Region within Northern America",
+            "Network Data Transfer GCP Multi-region within Northern America",
             "Inter-region Data Transfer Out from Northern America to Northern America",
             "Cloud Storage North America Inter-region",
         ),
@@ -132,33 +134,40 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
     ),
     TransferKind.GCS_INTER_REGION_EU: TransferSku(
         sku_prefixes=(
+            "Network Data Transfer GCP Inter Region within Europe",
+            "Network Data Transfer GCP Multi-region within Europe",
             "Inter-region Data Transfer Out from Europe to Europe",
-            "Cloud Storage Europe Inter-region",
         ),
-        region=None,
+        region=GLOBAL_REGION,
         category="vm_inter_region",
     ),
     TransferKind.GCS_INTER_REGION_ASIA: TransferSku(
         sku_prefixes=(
+            "Network Data Transfer GCP Inter Region within Asia",
+            "Network Data Transfer GCP Multi-region within Asia",
             "Inter-region Data Transfer Out from Asia to Asia",
-            "Cloud Storage Asia Inter-region",
         ),
-        region=None,
+        region=GLOBAL_REGION,
         category="vm_inter_region",
     ),
     TransferKind.GCS_INTER_CONTINENTAL: TransferSku(
         sku_prefixes=(
+            "GCP Storage Data Transfer between Northern America and Asia",
+            "GCP Storage Data Transfer between Europe and Asia",
+            "GCP Storage Data Transfer between Northern America and Europe",
+            "GCP Storage Data Transfer between ",
+            "Network Data Transfer GCP Inter Region within Latin America",
+            "Network Data Transfer GCP Inter Region within Oceania",
             "Inter-continental Data Transfer Out",
-            "Cloud Storage Inter-continental Data Transfer Out",
         ),
-        region=None,
+        region=GLOBAL_REGION,
         category="vm_inter_region",
     ),
     TransferKind.AR_INTER_REGION_EU: TransferSku(
         sku_prefixes=(
             "Artifact Registry Network Inter Region Egress Europe to Europe",
         ),
-        region=None,
+        region=GLOBAL_REGION,
         category="vm_inter_region",
     ),
     TransferKind.AR_INTER_REGION_ASIA: TransferSku(
@@ -166,14 +175,14 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
             "Artifact Registry Network Inter Region Egress AsiaPacfic to AsiaPacfic",
             "Artifact Registry Network Inter Region Egress AsiaPacific to AsiaPacific",
         ),
-        region=None,
+        region=GLOBAL_REGION,
         category="vm_inter_region",
     ),
     TransferKind.AR_INTER_CONTINENTAL: TransferSku(
         sku_prefixes=(
             "Artifact Registry Network Inter Region Egress Intercontinental",
         ),
-        region=None,
+        region=GLOBAL_REGION,
         category="vm_inter_region",
     ),
     TransferKind.AR_INTER_REGION_US: TransferSku(

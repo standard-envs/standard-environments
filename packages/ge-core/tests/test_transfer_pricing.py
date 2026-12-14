@@ -146,12 +146,14 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
     )
     ar_rows = [
         _row(ar_na_sku, "gibibyte", "0.01", region=GLOBAL_REGION),
-        _row(ar_eu_sku, "gibibyte", "0.02", region="europe-west1"),
-        _row(ar_asia_sku, "gibibyte", "0.05", region="asia-east1"),
-        _row(ar_ic_sku, "gibibyte", "0.08", region="europe-west1"),
+        _row(ar_eu_sku, "gibibyte", "0.02", region=GLOBAL_REGION),
+        _row(ar_asia_sku, "gibibyte", "0.05", region=GLOBAL_REGION),
+        _row(ar_ic_sku, "gibibyte", "0.08", region=GLOBAL_REGION),
     ]
     for row in ar_rows:
         assert prices_sku(row.sku)
+        assert price_region_for(row.sku, "europe-west1") == GLOBAL_REGION
+        assert is_transfer_bill_line("Artifact Registry", row.sku)
     assert transfer_kind_of(ar_na_sku) is TransferKind.AR_INTER_REGION_US
     assert transfer_kind_of(ar_eu_sku) is TransferKind.AR_INTER_REGION_EU
     assert transfer_kind_of(ar_asia_sku) is TransferKind.AR_INTER_REGION_ASIA
@@ -169,42 +171,113 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
         TransferKind.AR_INTER_CONTINENTAL, "europe-west1", ar_rows, DEC
     ) == Decimal("80000")
 
-    # Distinct GCS CAS source-location pricing classes resolve independently.
+    # Documented Google Cloud Storage Billing Catalog SKU descriptions
+    # (https://cloud.google.com/storage/pricing-announce): inter-region,
+    # multi-region within continent, and cross-continent transfer SKUs.
+    documented_gcs_skus: list[tuple[str, TransferKind]] = [
+        (
+            "Network Data Transfer GCP Inter Region within Northern America",
+            TransferKind.GCS_INTER_REGION_NA,
+        ),  # 8878-37D4-D2AC
+        (
+            "Network Data Transfer GCP Multi-region within Northern America",
+            TransferKind.GCS_INTER_REGION_NA,
+        ),  # 3C8A-99C5-F47B
+        (
+            "Network Data Transfer GCP Inter Region within Europe",
+            TransferKind.GCS_INTER_REGION_EU,
+        ),  # 68F8-91DC-CFA9
+        (
+            "Network Data Transfer GCP Multi-region within Europe",
+            TransferKind.GCS_INTER_REGION_EU,
+        ),  # D46A-868A-BBF7
+        (
+            "Network Data Transfer GCP Inter Region within Asia",
+            TransferKind.GCS_INTER_REGION_ASIA,
+        ),  # A115-9CB2-F553
+        (
+            "Network Data Transfer GCP Multi-region within Asia",
+            TransferKind.GCS_INTER_REGION_ASIA,
+        ),  # 990F-BF38-8D3C
+        (
+            "GCP Storage Data Transfer between Northern America and Europe",
+            TransferKind.GCS_INTER_CONTINENTAL,
+        ),  # C7FF-4F9E-C0DB
+        (
+            "GCP Storage Data Transfer between Northern America and Asia",
+            TransferKind.GCS_INTER_CONTINENTAL,
+        ),  # 6B37-399C-BF69
+        (
+            "GCP Storage Data Transfer between Europe and Asia",
+            TransferKind.GCS_INTER_CONTINENTAL,
+        ),  # EF0A-B3BA-32CA
+        (
+            "GCP Storage Data Transfer between Northern America and Oceania",
+            TransferKind.GCS_INTER_CONTINENTAL,
+        ),  # 27F0-D54C-619A
+        (
+            "GCP Storage Data Transfer between Northern America and Latin America",
+            TransferKind.GCS_INTER_CONTINENTAL,
+        ),  # BB86-91E8-5450
+        (
+            "Network Data Transfer GCP Inter Region within Latin America",
+            TransferKind.GCS_INTER_CONTINENTAL,
+        ),  # F3A4-ED7C-EF4B
+        (
+            "Network Data Transfer GCP Inter Region within Oceania",
+            TransferKind.GCS_INTER_CONTINENTAL,
+        ),  # 3DCF-1741-642F
+    ]
+    for sku, want_kind in documented_gcs_skus:
+        assert prices_sku(sku), sku
+        assert transfer_kind_of(sku) is want_kind, sku
+        assert price_region_for(sku, "europe-west4") == GLOBAL_REGION, sku
+        assert is_transfer_bill_line("Cloud Storage", sku), sku
+
     gcs_rows = [
         _row(
-            "Inter-region Data Transfer Out from Northern America to Northern America",
+            "Network Data Transfer GCP Inter Region within Northern America",
             "gibibyte",
             "0.02",
             region=GLOBAL_REGION,
         ),
         _row(
-            "Inter-region Data Transfer Out from Europe to Europe",
+            "Network Data Transfer GCP Inter Region within Europe",
             "gibibyte",
             "0.02",
-            region="europe-west1",
+            region=GLOBAL_REGION,
         ),
         _row(
-            "Inter-region Data Transfer Out from Asia to Asia",
-            "gibibyte",
-            "0.05",
-            region="asia-east1",
-        ),
-        _row(
-            "Inter-continental Data Transfer Out",
+            "Network Data Transfer GCP Inter Region within Asia",
             "gibibyte",
             "0.08",
-            region="asia-east1",
+            region=GLOBAL_REGION,
+        ),
+        _row(
+            "GCP Storage Data Transfer between Northern America and Asia",
+            "gibibyte",
+            "0.08",
+            region=GLOBAL_REGION,
+        ),
+        _row(
+            "GCP Storage Data Transfer between Northern America and Europe",
+            "gibibyte",
+            "0.05",
+            region=GLOBAL_REGION,
         ),
     ]
     assert transfer_rate_micros(
         TransferKind.GCS_INTER_REGION_NA, "us-east1", gcs_rows, DEC
     ) == Decimal("20000")
     assert transfer_rate_micros(
-        TransferKind.GCS_INTER_REGION_EU, "europe-west1", gcs_rows, DEC
+        TransferKind.GCS_INTER_REGION_EU, "eu", gcs_rows, DEC
+    ) == Decimal("20000")
+    assert transfer_rate_micros(
+        TransferKind.GCS_INTER_REGION_EU, "europe-west4", gcs_rows, DEC
     ) == Decimal("20000")
     assert transfer_rate_micros(
         TransferKind.GCS_INTER_REGION_ASIA, "asia-east1", gcs_rows, DEC
-    ) == Decimal("50000")
+    ) == Decimal("80000")
     assert transfer_rate_micros(
         TransferKind.GCS_INTER_CONTINENTAL, "asia-east1", gcs_rows, DEC
     ) == Decimal("80000")

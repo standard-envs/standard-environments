@@ -3250,21 +3250,55 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     assert usage_fp.registry_pull_bytes_by_region == {"us-west1": 1_010_000_000}
     assert usage_fp.registry_pull_bytes == 1_010_000_000
 
-    # 18. Security: `_compose_interpolation_env` inherits Batch/OS runtime env
-    # (such as `GE_RUNNER_IMAGE`), sanitizing sensitive OS env vars to `"1"` and
-    # stripping `SECRET_ENV_NAME`/`SECRET_VERSION_ENV_NAME`, so Compose
-    # `platform: ${GE_RUNNER_IMAGE:+linux/arm64}` pre-pulls and meters arm64.
-    from ge_core.gcp_batch.manifest import SECRET_ENV_NAME
+    # 18. Security: `_compose_interpolation_env` derives its variables from
+    # `LocalHarborRunner.compose_interpolation_env` (Harbor's Docker-client
+    # allowlist + reviewed selectors + container limits + `environment`-section
+    # task secrets + `SERVICE_CHANNEL_NAMES` judge slice), NEVER ambient
+    # `os.environ` such as `GE_RUNNER_IMAGE` or agent-only credentials. So a
+    # contributed task with `platform: ${GE_RUNNER_IMAGE:+linux/arm64}` must
+    # NOT pre-pull or bill an unused arm64 variant.
+    from ge_core.gcp_batch.manifest import SECRET_ENV_NAME, SecretPayload
     from ge_core.gcp_batch.runner import _compose_interpolation_env
+    from ge_core.models.credential import CredentialMaterial
 
     arm_cond_ref = "us-west1-docker.pkg.dev/p/ge/arm-cond@sha256:" + "c" * 64
     monkeypatch.setenv("GE_RUNNER_IMAGE", "us-east1-docker.pkg.dev/p/ge/runner:1")
     monkeypatch.setenv("HOST_API_TOKEN", "super-secret-host-token")
     monkeypatch.setenv(SECRET_ENV_NAME, "projects/p/secrets/s/versions/1")
-    interp_env = _compose_interpolation_env(manifest_fp, None)
-    assert interp_env["GE_RUNNER_IMAGE"] == "us-east1-docker.pkg.dev/p/ge/runner:1"
-    assert interp_env["HOST_API_TOKEN"] == "1"
+    interp_env = _compose_interpolation_env(
+        manifest_fp.model_copy(
+            update={"extra_env": {"REWARDKIT_JUDGE": "gpt-5.4-mini"}}
+        ),
+        SecretPayload(
+            litellm_key="sk-litellm-secret",
+            credential=CredentialMaterial(env={"ANTHROPIC_API_KEY": "sk-agent-only"}),
+            judge_credential=CredentialMaterial(
+                env={"OPENAI_API_KEY": "sk-judge-secret", "UNLISTED_JUDGE": "nope"}
+            ),
+            task_secrets={"UNDECLARED_SECRET": "must-not-leak"},
+        ),
+        container_cpus=4,
+        container_memory_mib=8192,
+        base_env={
+            "PATH": "/usr/bin",
+            "DOCKER_HOST": "unix:///var/run/docker.sock",
+            "GE_RUNNER_IMAGE": "us-east1-docker.pkg.dev/p/ge/runner:1",
+            "HOST_API_TOKEN": "super-secret-host-token",
+            SECRET_ENV_NAME: "projects/p/secrets/s/versions/1",
+        },
+    )
+    assert "GE_RUNNER_IMAGE" not in interp_env
+    assert "HOST_API_TOKEN" not in interp_env
     assert SECRET_ENV_NAME not in interp_env
+    assert "ANTHROPIC_API_KEY" not in interp_env
+    assert "UNDECLARED_SECRET" not in interp_env
+    assert "UNLISTED_JUDGE" not in interp_env
+    assert interp_env["DOCKER_HOST"] == "unix:///var/run/docker.sock"
+    assert interp_env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] == "assumed"
+    assert interp_env["GE_BATCH_CONTAINER_CPUS"] == "4"
+    assert interp_env["GE_BATCH_CONTAINER_MEMORY_MB"] == "8192"
+    assert interp_env["REWARDKIT_JUDGE"] == "gpt-5.4-mini"
+    assert interp_env["OPENAI_API_KEY"] == "1"
 
     arm_task = tmp_path / "arm-env-cond-task"
     (arm_task / "environment").mkdir(parents=True)
@@ -3328,12 +3362,12 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         net_dev=net_arm,
         prepull_ar_image=prepull_arm,
     )
-    assert prepulled_arm == [(arm_cond_ref, "linux/arm64")]
+    assert prepulled_arm == [(arm_cond_ref, None)]
     usage_arm = PhaseUsage.model_validate_json(
         await named.read(usage_object(manifest_arm.job_id, BatchPhase.AGENT))
     )
-    assert usage_arm.registry_pull_bytes_by_region == {"us-west1": 250_000_000}
-    assert usage_arm.registry_pull_bytes == 250_000_000
+    assert usage_arm.registry_pull_bytes_by_region == {"us-west1": 10_000_000}
+    assert usage_arm.registry_pull_bytes == 10_000_000
 
     # 19. Frozen image aliases (`manifest.images`: upstream -> mirror) rewrite
     # direct AR targets before pre-pull selection so upstream is never pulled

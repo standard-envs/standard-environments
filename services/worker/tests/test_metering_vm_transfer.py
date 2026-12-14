@@ -865,6 +865,18 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
             "europe-west1",
         ),
         (
+            "eu",
+            "europe-west4",
+            TransferKind.GCS_INTER_REGION_EU,
+            "eu",
+        ),
+        (
+            "eu",
+            "us-east1",
+            TransferKind.GCS_INTER_CONTINENTAL,
+            "eu",
+        ),
+        (
             "asia-east1",
             "asia-northeast1",
             TransferKind.GCS_INTER_REGION_ASIA,
@@ -895,6 +907,23 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
         )
         assert cas_detailed == [(want_kind, want_region, want_key, 500)]
     monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture)
+
+    # GCS multi-region `EU` preserves unknown-placement withholding when
+    # `placement_known=False`, while AR keeps `europe` (not `eu`).
+    from ge_worker.metering import (
+        GCS_MULTI_REGIONS,
+        _ar_transfer_kind,
+        _same_region_scope,
+    )
+
+    assert "eu" in GCS_MULTI_REGIONS
+    assert _same_region_scope("europe-west4", "europe") is True
+    assert _same_region_scope("europe-west4", "eu") is False
+    assert (
+        _ar_transfer_kind("europe-west1", "europe-west4")
+        is TransferKind.AR_INTER_REGION_EU
+    )
+    assert _ar_transfer_kind("eu", "europe-west4") is TransferKind.AR_INTER_CONTINENTAL
 
     # Configurable US dual-region (`location="us"` + `data_locations`): member
     # regions (`us-central1` + `us-east4`) are exempt; nonmembers and plain `us`
@@ -972,6 +1001,8 @@ async def test_gcs_dual_region_cas_scopes_match_member_regions(
 
     unknown_us = _ctx_for(StorageSettings(region="US"), placement_known=False)
     assert unknown_us.cas_placement_known is False
+    unknown_eu = _ctx_for(StorageSettings(region="EU"), placement_known=False)
+    assert unknown_eu.cas_placement_known is False
     recorded.clear()
     attempt_unknown = _attempt(region="us-east4")
     await record_close(

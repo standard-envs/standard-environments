@@ -334,3 +334,10 @@
   status: pass
   method: "Re-read adr-0048-per-user-transfer-metering.md in full (L1-96) after Round 22 edits and verified against both Round-22 fixes."
   details: "Updated ADR-0048 for Round 22: volumes_only host pre-pull on on-demand source-build tasks and platform-aware (repo@digest, platform) local_repo_digests diff."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "antigravity/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T15:25:02.467324Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md in full (L1-97) after Round-23 redesign edits against packages/ge-core/src/ge_core/metering/pricing.py, packages/ge-core/src/ge_core/adapters/local_runner.py, packages/ge-core/src/ge_core/gcp_batch/runner.py, and services/worker/src/ge_worker/metering.py; targeted pytest (292 passed), ruff, mypy, and polling_policy passed."
+  details: "Round-23 redesign: verified Google Cloud Storage Billing SKU descriptions in TRANSFER_SKU (global-normalized), GCS 'eu' multi-region code in metering.py, and LocalHarborRunner.compose_interpolation_env single source of truth for Harbor child-env + service-channel Compose interpolation."

@@ -463,10 +463,32 @@ def _task_direct_ar_targets(
                 sorted(task_root.glob(f"steps/*/tests/{EXECUTED_COMPOSE_FILE}"))
             )
     seen_paths: set[Path] = set()
+    base_env = env or {}
+    env_compose_path = task_root / "environment" / EXECUTED_COMPOSE_FILE
+    task_env: dict[str, str] | None = None
+    if raw is not None:
+        env_table = raw.get("environment")
+        declared_env = env_table.get("env") if isinstance(env_table, Mapping) else None
+        if isinstance(declared_env, Mapping) and declared_env:
+            task_env = dict(base_env)
+            for k, v in declared_env.items():
+                if not isinstance(k, str) or not k or not isinstance(v, str):
+                    continue
+                resolved_val = _resolve_compose_image_interpolation(v, base_env)
+                upper = k.upper()
+                if any(tok in upper for tok in _SENSITIVE_ENV_TOKENS):
+                    task_env[k] = "1" if resolved_val else ""
+                else:
+                    task_env[k] = resolved_val
     for compose_path in compose_paths:
         if compose_path in seen_paths or not compose_path.is_file():
             continue
         seen_paths.add(compose_path)
+        path_env = (
+            task_env
+            if task_env is not None and compose_path == env_compose_path
+            else base_env
+        )
         with suppress(OSError, UnicodeDecodeError):
             doc = parse_compose(compose_path.read_text(encoding="utf-8"))
             services = doc.get("services")
@@ -481,7 +503,7 @@ def _task_direct_ar_targets(
                 service_platform: str | None = None
                 if isinstance(raw_platform, str):
                     resolved_plat = (
-                        _resolve_compose_image_interpolation(raw_platform, env)
+                        _resolve_compose_image_interpolation(raw_platform, path_env)
                         .strip()
                         .lower()
                     )
@@ -489,7 +511,7 @@ def _task_direct_ar_targets(
                         service_platform = resolved_plat
                 raw_policy = cfg.get("pull_policy")
                 pull_policy = (
-                    _resolve_compose_image_interpolation(raw_policy, env)
+                    _resolve_compose_image_interpolation(raw_policy, path_env)
                     .strip()
                     .lower()
                     if isinstance(raw_policy, str)
@@ -515,7 +537,7 @@ def _task_direct_ar_targets(
                             raw_refs.append((vol["source"], None))
                 for raw_ref, target_plat in raw_refs:
                     resolved_ref = _resolve_compose_image_interpolation(
-                        raw_ref, env
+                        raw_ref, path_env
                     ).strip()
                     if (
                         "@sha256:" in resolved_ref
@@ -559,55 +581,26 @@ def _compose_interpolation_env(
     manifest: PhaseManifest,
     secret: SecretPayload | None,
     *,
+    spec: JobSpec | None = None,
+    container_cpus: int | None = None,
+    container_memory_mib: int | None = None,
     base_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Build the in-memory Compose interpolation variable set matching Harbor's
-    runtime environment (`os.environ` + Harbor defaults + `manifest.extra_env` +
-    *secret*). Sensitive env names receive a non-empty sentinel (`"1"`) rather
-    than raw secret values so `${VAR:+...}` resolves while no secret value can
-    ever enter a `docker pull` command or log."""
-    source_env = os.environ if base_env is None else base_env
-    env: dict[str, str] = {}
-    for key, value in source_env.items():
-        if key in {SECRET_ENV_NAME, SECRET_VERSION_ENV_NAME}:
-            continue
-        upper = key.upper()
-        if any(tok in upper for tok in _SENSITIVE_ENV_TOKENS):
-            env[key] = "1" if value else ""
-        else:
-            env[key] = value
-    env.setdefault("GE_HARBOR_EGRESS_KERNEL_SUPPORT", "assumed")
-    env.update(manifest.extra_env)
-    if secret is None:
-        return env
-    for key, value in secret.task_secrets.items():
-        if isinstance(key, str) and key and isinstance(value, str):
-            env[key] = "1" if value else ""
-    if secret.litellm_key:
-        env.setdefault("OPENAI_API_KEY", "1")
-        env.setdefault("LITELLM_KEY", "1")
-    if secret.gateway_runtime is not None or secret.judge_gateway_runtime is not None:
-        from ge_core.gateway_protocols import (
-            GatewayProtocol,
-            gateway_protocol_definition,
-        )
-
-        for gw in (secret.gateway_runtime, secret.judge_gateway_runtime):
-            if gw is None:
-                continue
-            gw_env = gateway_protocol_definition(
-                GatewayProtocol.OPENAI_COMPATIBLE
-            ).runtime_env(key=gw.key, base_url=gw.base_url)
-            for k, v in gw_env.items():
-                env[k] = "1" if v else ""
-    for cred in (secret.credential, secret.judge_credential):
-        if cred is None:
-            continue
-        for unset_key in cred.unset:
-            env.pop(unset_key, None)
-        for k, v in cred.env.items():
-            env[k] = "1" if v else ""
-    return env
+    """Build the sanitized Compose interpolation variable set from
+    `LocalHarborRunner.compose_interpolation_env` (the single source of truth
+    for Harbor's child-env allowlist + service channel — never ambient
+    `os.environ` such as `GE_RUNNER_IMAGE` and never raw secret values)."""
+    resolved_spec = (
+        spec
+        if spec is not None
+        else _build_spec(manifest, manifest.harbor_job_config, secret)
+    )
+    return LocalHarborRunner(
+        Path("/"),
+        assume_egress_kernel_support=True,
+        container_cpus=container_cpus,
+        container_memory_mib=container_memory_mib,
+    ).compose_interpolation_env(resolved_spec, base_env=base_env)
 
 
 def _norm_platform(platform: str | None) -> str:
@@ -1025,22 +1018,13 @@ async def run_phase(
     verifier_disabled = isinstance(verifier_cfg, Mapping) and bool(
         verifier_cfg.get("disable")
     )
-    compose_env = _compose_interpolation_env(manifest, secret)
+    materialized_tasks: list[tuple[Path, bool]] = []
     for digest in manifest.task_archive_digests:
         before = getattr(task_cas, "bytes_read", None)
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
         _add_cas_delta(task_cas, before)
         sources = await asyncio.to_thread(inspect_image_sources, task_root)
-        direct_ar_targets.update(
-            await asyncio.to_thread(
-                _task_direct_ar_targets,
-                task_root,
-                phase=phase,
-                verifier_disabled=verifier_disabled,
-                env=compose_env,
-                volumes_only=(sources is not None),
-            )
-        )
+        materialized_tasks.append((task_root, sources is not None))
         if sources is not None:
             if manifest.source_build_protocol != 3:
                 raise PhaseSetupError("source task requires source-build protocol 3")
@@ -1099,6 +1083,24 @@ async def run_phase(
         manifest, bundle_root=bundle_root, source_root=source_root
     )
     spec = _build_spec(manifest, config, secret)
+    compose_env = _compose_interpolation_env(
+        manifest,
+        secret,
+        spec=spec,
+        container_cpus=limits.cpus if limits else None,
+        container_memory_mib=limits.memory_mib if limits else None,
+    )
+    for task_root, is_source_task in materialized_tasks:
+        direct_ar_targets.update(
+            await asyncio.to_thread(
+                _task_direct_ar_targets,
+                task_root,
+                phase=phase,
+                verifier_disabled=verifier_disabled,
+                env=compose_env,
+                volumes_only=is_source_task,
+            )
+        )
     digest_aliases = {
         local: remote
         for local, remote in staged_images.items()

@@ -515,9 +515,11 @@ async def record_start(
     return bool(await record_missing_starts(session, {attempt_key: running_at}))
 
 
-#: GCP multi-region prefixes covering every single-region location in that continent.
-GCS_MULTI_REGIONS = frozenset({"us", "europe", "asia"})
-_MULTI_REGIONS = GCS_MULTI_REGIONS
+#: GCS multi-region location codes (`eu` is Cloud Storage's documented European
+#: multi-region code; `europe` is accepted for legacy config compatibility).
+GCS_MULTI_REGIONS = frozenset({"us", "eu", "europe", "asia"})
+#: Artifact Registry multi-region codes (AR uses `europe`, not `eu`).
+_AR_MULTI_REGIONS = frozenset({"us", "europe", "asia"})
 #: GCS predefined dual-region locations mapped to their member single regions.
 _DUAL_REGIONS: dict[str, frozenset[str]] = {
     "nam4": frozenset({"us-central1", "us-east1"}),
@@ -537,7 +539,7 @@ def _same_gcs_location(
     """Whether *attempt_region* is same-location as GCS *cas_region*.
 
     Per GCP Cloud Storage network pricing, a single region is NOT same-location
-    as a multi-region (`us`, `europe`, `asia`); exact single-region matches,
+    as a multi-region (`us`, `eu`, `asia`); exact single-region matches,
     configurable dual-region members (*cas_data_locations*), and predefined
     dual-region members (`nam4`, `eur4`, `eur5`, `eur7`, `eur8`, `asia1`) are
     exempt.
@@ -554,7 +556,7 @@ def _same_region_scope(attempt_region: str, home_region: str) -> bool:
     """Whether *attempt_region* sits within AR *home_region* (exact or multi-region)."""
     if attempt_region == home_region:
         return True
-    return home_region in _MULTI_REGIONS and attempt_region.startswith(
+    return home_region in _AR_MULTI_REGIONS and attempt_region.startswith(
         f"{home_region}-"
     )
 
@@ -562,6 +564,8 @@ def _same_region_scope(attempt_region: str, home_region: str) -> bool:
 def _region_continent(
     region: str,
     data_locations: Container[str] = (),
+    *,
+    gcs: bool = False,
 ) -> str | None:
     """Map a GCP region, multi-region, or dual-region to its continental zone."""
     loc = region.strip().lower()
@@ -570,7 +574,8 @@ def _region_continent(
     if loc.startswith("northamerica-"):
         return "na"
     if (
-        loc == "europe"
+        (gcs and loc == "eu")
+        or loc == "europe"
         or loc.startswith("europe-")
         or loc in {"eur4", "eur5", "eur7", "eur8"}
     ):
@@ -589,7 +594,8 @@ def _region_continent(
         member_zones = {
             z
             for member in data_locations
-            if isinstance(member, str) and (z := _region_continent(member)) is not None
+            if isinstance(member, str)
+            and (z := _region_continent(member, gcs=gcs)) is not None
         }
         if len(member_zones) == 1:
             return next(iter(member_zones))
@@ -602,8 +608,8 @@ def _gcs_transfer_kind(
     cas_data_locations: Container[str] = (),
 ) -> TransferKind:
     """Classify a non-exempt GCS CAS pull by source/destination pricing class."""
-    src = _region_continent(cas_region, cas_data_locations)
-    dst = _region_continent(dst_region)
+    src = _region_continent(cas_region, cas_data_locations, gcs=True)
+    dst = _region_continent(dst_region, gcs=True)
     if src in {"us", "na"} and dst in {"us", "na"}:
         return TransferKind.GCS_INTER_REGION_NA
     if src == "eu" and dst == "eu":
