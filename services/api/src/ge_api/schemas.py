@@ -3289,6 +3289,14 @@ class TrialRewardRead(ORMModel):
         return self
 
 
+class TrialRewardsRead(BaseModel):
+    """A trial's rewards with the grading method its task declares, when requested."""
+
+    rewards: list[TrialRewardRead]
+    #: Null when the viewer cannot read the task or it declares no simple method.
+    declared_grading_type: str | None = None
+
+
 class TrialCriterionResultRead(ORMModel):
     """RewardKit's scrubbed evidence for one criterion, transcribed verbatim."""
 

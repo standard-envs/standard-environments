@@ -51,6 +51,10 @@ A grading replacement's workbench target comes from the replacement job's
 opted-in detail, which checks that job's task even when it grades a version other
 than the trial's original. The protected action re-reads that detail on selection.
 
+The verifier's declared grading method comes with its rewards read on
+`include_declared_grading_type` (STA-943), which reads `task.toml` only for a task
+the viewer may read; the browser no longer requests `GET /tasks/{id}/file` for it.
+
 
 The schema guard permits the prepared task `document` and trial `metadata` JSON
 columns; SQL queries relational identity and revision fields rather than JSON fields.

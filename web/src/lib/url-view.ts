@@ -27,11 +27,11 @@ export function viewHref(pathname: string, search: string, view: BenchmarkView):
   return query ? `${pathname}?${query}` : pathname;
 }
 
-/** *fromProps* at first, then whichever of the page's props or its URL changed last. */
+/** Mount from the current URL because history can restore older props, then follow changes to either input. */
 // Review finding shown invalid (2026-11-11): Next commits each replaceState sync before a person's next
 // click, and the props change only on a real navigation, which moves the URL to the same view.
 function useFollowed<T>(fromProps: T, fromUrl: T) {
-  const [value, setValue] = useState(fromProps);
+  const [value, setValue] = useState(fromUrl);
   const [seen, setSeen] = useState({ fromProps, fromUrl });
   if (seen.fromProps !== fromProps || seen.fromUrl !== fromUrl) {
     setSeen({ fromProps, fromUrl });
@@ -55,7 +55,7 @@ export function useUrlView(initialView: BenchmarkView, views: readonly Benchmark
   return [view, selectView] as const;
 }
 
-/** A query parameter the server rendered, following later in-page writes of it. */
+/** A current query parameter, following later changes from the page or the URL. */
 export function useUrlParam(name: string, initial: string | undefined): string | undefined {
   return useFollowed(initial, useSearchParams().get(name) ?? undefined)[0];
 }

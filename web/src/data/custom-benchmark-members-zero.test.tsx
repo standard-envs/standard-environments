@@ -21,10 +21,12 @@ const zeroMocks = vi.hoisted(/** Create hoisted Zero read mocks for member fallb
   personNames: vi.fn(),
 }));
 
-vi.mock("next/navigation", /** Mock Next.js router hooks for Tasks detail rendering. */ () => ({
+const navigation = vi.hoisted(/** Hold each test's benchmark query. */ () => ({ search: "view=tasks" }));
+
+vi.mock("next/navigation", /** Mock Next.js router hooks for benchmark detail rendering. */ () => ({
   useRouter: /** Return stubbed router methods. */ () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
   usePathname: /** Return the custom benchmark detail path. */ () => "/benchmarks/custom/11111111-1111-4111-8111-111111111111",
-  useSearchParams: /** Default to the Tasks tab. */ () => new URLSearchParams("view=tasks"),
+  useSearchParams: /** Read the test's benchmark query. */ () => new URLSearchParams(navigation.search),
 }));
 
 vi.mock("@/lib/identity", /** Mock contributor identity for member tests. */ () => ({
@@ -203,6 +205,7 @@ function renderWithQuery(
 }
 
 beforeEach(/** Reset mocks before each custom member fallback test. */ () => {
+  navigation.search = "view=tasks";
   vi.restoreAllMocks();
   zeroMocks.memberList.mockReset();
   zeroMocks.benchmark.mockReturnValue(undefined);
@@ -633,6 +636,7 @@ it("keeps a whole REST member list on screen while a reconnect's first page arri
 });
 
 it("starts no Task QA chat from a kept member list until a fresh whole list confirms it", /** Task QA waits whenever the table's selection waits. */ async () => {
+  navigation.search = "view=qa";
   qaMocks.access = { known: true, shown: true, needsPick: false, closed: false, failed: false };
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(/** Hold the disconnect's REST read open. */ () => new Promise(() => {}));
   const whole = [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task"), zeroMember(2, TASK_C, "gamma", "Gamma Task")];
@@ -654,6 +658,7 @@ it("starts no Task QA chat from a kept member list until a fresh whole list conf
 });
 
 it("shows Task QA the member read's error while a kept list waits for it", /** A failing REST read never leaves a new chat loading forever. */ async () => {
+  navigation.search = "view=qa";
   qaMocks.access = { known: true, shown: true, needsPick: false, closed: false, failed: false };
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockRejectedValue(
     new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503),

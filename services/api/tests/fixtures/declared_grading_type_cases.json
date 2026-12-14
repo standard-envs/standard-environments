@@ -1,0 +1,362 @@
+[
+  {
+    "name": "existing-automated",
+    "input": "[metadata]\ngrading_type = \"automated\" # upstream",
+    "observed": "automated",
+    "capture": "80dba4439"
+  },
+  {
+    "name": "existing-llm_judge",
+    "input": "[metadata]\ngrading_type = \"llm_judge\" # upstream",
+    "observed": "llm_judge",
+    "capture": "80dba4439"
+  },
+  {
+    "name": "existing-hybrid",
+    "input": "[metadata]\ngrading_type = \"hybrid\" # upstream",
+    "observed": "hybrid",
+    "capture": "80dba4439"
+  },
+  {
+    "name": "unfamiliar-valid",
+    "input": "[metadata]\ngrading_type = \"custom_42\"",
+    "observed": "custom_42",
+    "capture": "80dba4439"
+  },
+  {
+    "name": "single-quoted",
+    "input": "[metadata]\ngrading_type = 'hybrid'",
+    "observed": "hybrid",
+    "capture": "80dba4439"
+  },
+  {
+    "name": "comment-before-after",
+    "input": "# before\n[metadata] # heading\ngrading_type = \"automated\" # end",
+    "observed": "automated",
+    "capture": "80dba4439"
+  },
+  {
+    "name": "double-quoted-hash",
+    "input": "[metadata]\ngrading_type = \"auto#mated\" # end",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "single-quoted-hash",
+    "input": "[metadata]\ngrading_type = 'auto#mated' # end",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "upper-value",
+    "input": "[metadata]\ngrading_type = \"Automated\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "upper-key",
+    "input": "[metadata]\nGRADING_TYPE = \"automated\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "upper-table",
+    "input": "[Metadata]\ngrading_type = \"automated\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "existing-number",
+    "input": "[metadata]\ngrading_type = 42",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "escaped-unicode",
+    "input": "[metadata]\ngrading_type = \"auto\\u006dated\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "escaped-quote",
+    "input": "[metadata]\ngrading_type = \"auto\\\"mated\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "literal-backslash",
+    "input": "[metadata]\ngrading_type = 'auto\\nmated'",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "empty-value",
+    "input": "[metadata]\ngrading_type = \"\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "empty-document",
+    "input": "",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "no-key",
+    "input": "[metadata]\nname = \"example\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "duplicate-same",
+    "input": "[metadata]\ngrading_type = \"hybrid\"\ngrading_type = \"hybrid\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "duplicate-different",
+    "input": "[metadata]\ngrading_type = \"automated\"\ngrading_type = \"hybrid\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "duplicate-invalid-first",
+    "input": "[metadata]\ngrading_type = 42\ngrading_type = \"hybrid\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "duplicate-invalid-second",
+    "input": "[metadata]\ngrading_type = \"hybrid\"\ngrading_type = 42",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "repeated-table-duplicate",
+    "input": "[metadata]\ngrading_type = \"automated\"\n[metadata]\ngrading_type = \"hybrid\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "repeated-table-single",
+    "input": "[metadata]\nname = \"x\"\n[metadata]\ngrading_type = \"hybrid\"",
+    "observed": "hybrid",
+    "capture": "80dba4439"
+  },
+  {
+    "name": "nested-metadata-heading",
+    "input": "[metadata.grading]\ngrading_type = \"hybrid\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "existing-other-after-metadata",
+    "input": "[metadata]\n[other]\ngrading_type = \"automated\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "quoted-metadata-heading",
+    "input": "[\"metadata\"]\ngrading_type = \"hybrid\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "existing-quoted-other-heading",
+    "input": "[metadata]\n[\"other\"]\ngrading_type = \"automated\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "array-table-heading",
+    "input": "[[metadata]]\ngrading_type = \"hybrid\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "spaced-table-heading",
+    "input": "[ metadata ]\ngrading_type = \"hybrid\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "comment-triple-double",
+    "input": "# \"\"\" in a comment\n[metadata]\ngrading_type = \"hybrid\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "comment-triple-single",
+    "input": "# ''' in a comment\n[metadata]\ngrading_type = 'hybrid'",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "existing-multiline",
+    "input": "description = \"\"\"\n[metadata]\ngrading_type = \"automated\"\n\"\"\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "crlf",
+    "input": "[metadata]\r\ngrading_type = \"hybrid\"\r\n",
+    "observed": "hybrid",
+    "capture": "80dba4439"
+  },
+  {
+    "name": "bom-at-start",
+    "input": "\ufeff[metadata]\ngrading_type = \"hybrid\"",
+    "observed": "hybrid",
+    "capture": "80dba4439"
+  },
+  {
+    "name": "nbsp-around-key-value",
+    "input": "[metadata]\n\u00a0grading_type\u00a0=\u00a0\"hybrid\"\u00a0",
+    "observed": "hybrid",
+    "capture": "80dba4439"
+  },
+  {
+    "name": "nbsp-in-heading",
+    "input": "[\u00a0metadata\u00a0]\ngrading_type = \"hybrid\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "misplaced-root",
+    "input": "grading_type = \"hybrid\"\n[metadata]\nname = \"x\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "existing-verifier",
+    "input": "[verifier]\ngrading_type = \"automated\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "quoted-key",
+    "input": "[metadata]\n\"grading_type\" = \"hybrid\"",
+    "observed": null,
+    "capture": "80dba4439"
+  },
+  {
+    "name": "file-separator-around-value",
+    "input": "[metadata]\ngrading_type = \u001c\"hybrid\"\u001c",
+    "observed": null,
+    "capture": "0708c2910"
+  },
+  {
+    "name": "next-line-around-value",
+    "input": "[metadata]\ngrading_type = \u0085\"hybrid\"\u0085",
+    "observed": null,
+    "capture": "0708c2910"
+  },
+  {
+    "name": "line-separator-around-value",
+    "input": "[metadata]\ngrading_type = \u2028\"hybrid\"\u2028",
+    "observed": "hybrid",
+    "capture": "0708c2910"
+  },
+  {
+    "name": "mongolian-vowel-separator-around-value",
+    "input": "[metadata]\ngrading_type = \u180e\"hybrid\"",
+    "observed": null,
+    "capture": "0708c2910"
+  },
+  {
+    "name": "zero-width-space-around-value",
+    "input": "[metadata]\ngrading_type = \u200b\"hybrid\"",
+    "observed": null,
+    "capture": "0708c2910"
+  },
+  {
+    "name": "ideographic-space-around-key",
+    "input": "[metadata]\n\u3000grading_type\u3000= \"hybrid\"",
+    "observed": "hybrid",
+    "capture": "0708c2910"
+  },
+  {
+    "name": "bom-around-key",
+    "input": "[metadata]\n\ufeffgrading_type\ufeff= \"hybrid\"",
+    "observed": "hybrid",
+    "capture": "0708c2910"
+  },
+  {
+    "name": "vertical-tab-around-key",
+    "input": "[metadata]\n\u000bgrading_type\u000b= \"hybrid\"",
+    "observed": "hybrid",
+    "capture": "0708c2910"
+  },
+  {
+    "name": "tab-inside-heading",
+    "input": "[\tmetadata]\ngrading_type = \"hybrid\"",
+    "observed": null,
+    "capture": "0708c2910"
+  },
+  {
+    "name": "no-spaces",
+    "input": "[metadata]\ngrading_type=\"hybrid\"",
+    "observed": "hybrid",
+    "capture": "0708c2910"
+  },
+  {
+    "name": "trailing-text-after-string",
+    "input": "[metadata]\ngrading_type = \"hybrid\"extra",
+    "observed": null,
+    "capture": "0708c2910"
+  },
+  {
+    "name": "dashed-key",
+    "input": "[metadata]\ngrading-type = \"hybrid\"",
+    "observed": null,
+    "capture": "0708c2910"
+  },
+  {
+    "name": "non-ascii-value",
+    "input": "[metadata]\ngrading_type = \"h\u00ffbrid\"",
+    "observed": null,
+    "capture": "0708c2910"
+  },
+  {
+    "name": "quoted-word-in-comment",
+    "input": "[metadata]\ngrading_type = \"hybrid\" # \"quoted\" note",
+    "observed": "hybrid",
+    "capture": "0708c2910"
+  },
+  {
+    "name": "double-quote-inside-literal",
+    "input": "[metadata]\ngrading_type = 'hy\"brid'",
+    "observed": null,
+    "capture": "0708c2910"
+  },
+  {
+    "name": "apostrophe-in-comment",
+    "input": "[metadata]\ngrading_type = 'hybrid' # it's",
+    "observed": "hybrid",
+    "capture": "0708c2910"
+  },
+  {
+    "name": "unclosed-quote-in-comment",
+    "input": "[metadata]\ngrading_type = \"hybrid\" # it\"s",
+    "observed": "hybrid",
+    "capture": "0708c2910"
+  },
+  {
+    "name": "digit-first-value",
+    "input": "[metadata]\ngrading_type = \"9hybrid\"",
+    "observed": null,
+    "capture": "0708c2910"
+  },
+  {
+    "name": "underscore-first-value",
+    "input": "[metadata]\ngrading_type = \"_hybrid\"",
+    "observed": null,
+    "capture": "0708c2910"
+  },
+  {
+    "name": "equals-in-value",
+    "input": "[metadata]\ngrading_type = \"a=b\"",
+    "observed": null,
+    "capture": "0708c2910"
+  }
+]

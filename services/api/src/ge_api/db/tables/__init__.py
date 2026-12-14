@@ -137,6 +137,8 @@ from ge_api.db.tables.compute_usage import (
     ComputeUsageStart,
     ComputeUsageViewAsk,
     ComputeUsageViewState,
+    TransferLedgerWatermark,
+    TransferUsageEvent,
 )
 from ge_api.db.tables.configuration_efforts import ConfigurationObservedEfforts
 from ge_api.db.tables.content_scans import ContentScan
@@ -535,6 +537,8 @@ __all__ = [
     "ComputeUsageStart",
     "ComputeUsageViewAsk",
     "ComputeUsageViewState",
+    "TransferLedgerWatermark",
+    "TransferUsageEvent",
     "CostAttribution",
     "JobServingProvider",
     "Dataset",

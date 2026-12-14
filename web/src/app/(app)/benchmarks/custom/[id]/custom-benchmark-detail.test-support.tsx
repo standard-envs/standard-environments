@@ -41,8 +41,12 @@ export function member(index: number): CustomBenchmarkMember {
   return { ordinal: index - 1, runCount: 0, gradedTrialCount: 0, task };
 }
 
-/** Renders the detail page on a view, returning its query client. */
-export function renderDetail(view: "tasks" | "runs" | "analyze" | "scores" | "prompts" | "qa" | "leaderboard" = "tasks") {
+/** Renders the detail with a URL and an optional differing server view. */
+export function renderDetail(view: "tasks" | "runs" | "analyze" | "scores" | "prompts" | "qa" | "leaderboard" = "tasks", initialView = view) {
+  const url = new URL(window.location.href);
+  if (view === "tasks" && url.searchParams.get("view") !== "tasks") url.searchParams.delete("view");
+  else url.searchParams.set("view", view);
+  window.history.replaceState(null, "", url);
   installFakeEventSource();
   // Task orgs that are people are named by one names read; no account unless the test says so.
   if (!vi.isMockFunction(personNamesApi.fetchPersonNames)) {
@@ -57,7 +61,7 @@ export function renderDetail(view: "tasks" | "runs" | "analyze" | "scores" | "pr
   );
   return {
     client,
-    ...render(<CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView={view} />, {
+    ...render(<CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView={initialView} />, {
       wrapper: Wrapper,
     }),
   };

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import * as api from "./client";
 import { trialDetailQuery } from "./trial-detail-query";
-import { trialDetail } from "./trial.test-support";
+import { rewardsRead, trialDetail } from "./trial.test-support";
 import { trialVerifierQuery } from "./trial-verifier-query";
 
 const TRIAL = "e8612c27-2afa-4905-b858-acbc02e06331";
@@ -14,9 +14,9 @@ it("shares an in-flight authorized detail while reading the verifier's current r
   let resolveDetail!: (detail: ReturnType<typeof trialDetail>) => void;
   const detail = new Promise<ReturnType<typeof trialDetail>>((resolve) => { resolveDetail = resolve; });
   const fetchDetail = vi.spyOn(api, "fetchApiTrial").mockReturnValue(detail);
-  const fetch = vi.fn(async (url: RequestInfo | URL) => String(url).endsWith("/rewards")
-    ? Response.json([{ dimension: "reward", value: 0.75, status: "scored" }])
-    : Response.json({ details: null, errors: [], evidence_invalid: false }));
+  const fetch = vi.fn(async (url: RequestInfo | URL) =>
+    rewardsRead(String(url), [{ dimension: "reward", value: 0.75, status: "scored" }])
+    ?? Response.json({ details: null, errors: [], evidence_invalid: false }));
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const shared = client.fetchQuery(trialDetailQuery(TRIAL, "owner"));
@@ -36,8 +36,8 @@ it("shares an in-flight authorized detail while reading the verifier's current r
 it("scopes verifier and detail reads to the current viewer", async () => {
   vi.spyOn(api, "fetchApiTrial").mockImplementation(async (_trial, viewer) =>
     trialDetail(TRIAL, { exception_type: viewer === "owner" ? "VerifierError" : null }));
-  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => String(url).endsWith("/rewards")
-    ? Response.json([]) : Response.json({ details: null, errors: [] })));
+  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) =>
+    rewardsRead(String(url), []) ?? Response.json({ details: null, errors: [] })));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const owner = await client.fetchQuery(trialVerifierQuery(client, TRIAL, "owner"));
   const viewer = await client.fetchQuery(trialVerifierQuery(client, TRIAL, "viewer"));
@@ -55,9 +55,10 @@ it("follows a successful regrade while sharing the original authorized detail", 
   const fetch = vi.fn(async (url: RequestInfo | URL) => {
     const path = String(url);
     if (path.endsWith(`/trials/${TRIAL}`)) return Response.json({ ...wire, grading_retry_trial_id: regrade });
-    if (path.endsWith("/rewards")) return Response.json([
+    const rewards = rewardsRead(path, [
       { dimension: "reward", value: path.includes(regrade) ? 0.9 : 0.25, status: "scored" },
     ]);
+    if (rewards) return rewards;
     if (path.endsWith(`/trials/${regrade}`)) return Response.json({
       job_id: job, exception_type: null, grading_retry_trial_id: TRIAL,
     });

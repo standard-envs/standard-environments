@@ -110,15 +110,14 @@ def test_learned_prices_absorb_the_exports_rounding() -> None:
 
 
 def test_only_skus_an_estimate_prices_are_learned() -> None:
-    """Network egress is not a part of any attempt's shape; cores and Spot RAM are."""
+    """Priced compute and transfer SKUs are learned; storage snapshots are not."""
     from ge_core.metering.pricing import prices_sku
 
     assert prices_sku("N2 Instance Core running in Americas")
     assert prices_sku("Spot Preemptible N2 Custom Instance Ram running in Virginia")
     assert prices_sku("Jobs CPU in us-east1")
-    assert not prices_sku(
-        "Network Internet Data Transfer Out from Americas to Americas"
-    )
+    assert prices_sku("Network Internet Data Transfer Out from Americas to Americas")
+    assert not prices_sku("Storage PD Snapshot")
 
 
 def test_a_rounding_flip_is_the_same_price() -> None:

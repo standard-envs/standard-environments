@@ -347,6 +347,8 @@ their defaults remain 50 and 100 respectively, and changing size returns to the 
 On both dataset and custom benchmarks, hidden task histories pause the batch read and its live re-reads,
 older-page refresh and continuation loading. Returning to Tasks resumes reads while
 retaining selection, launch settings, expanded rows and any unsaved custom task order.
+When browser history remounts either benchmark page, its first tab follows the restored URL.
+The first commit starts the reads for that view.
 
 Task run history on both benchmark pages fits four measured rows before scrolling.
 Matching task versions and recorded configurations aggregate into one row. Details show

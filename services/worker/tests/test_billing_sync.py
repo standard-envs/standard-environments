@@ -116,3 +116,56 @@ async def test_import_window_classes_review_runner_external_ip_as_platform() -> 
         by_job["ge-1d3c-agent"]["cost_class_row"],
         by_job["ge-1d3c-agent"]["cost_class_version"],
     ) == (CostClass.RUN_COMPUTE, "batch-vm", "2026-12-12.1")
+
+
+async def test_import_window_learns_transfer_sku_prices_as_bill_export_fallback() -> (
+    None
+):
+    """Transfer SKUs on `compute_bill_lines` populate `compute_prices` fallback rows."""
+    session = _FakeSession()
+    lines = [
+        ExportLine(
+            usage_date=date(2026, 12, 13),
+            invoice_month="2026-12",
+            service="Artifact Registry",
+            sku="Artifact Registry Inter-Region Data Transfer Out",
+            sku_id="AR-XFER-1",
+            region="us-central1",
+            resource_name=None,
+            batch_job_id=None,
+            ge_job_id=None,
+            ge_phase=None,
+            usage_unit="gibibyte",
+            usage_amount=Decimal("10"),
+            cost_micros=100_000,
+            credits_micros=0,
+            exported_at=datetime(2026, 12, 13, 20, 0, tzinfo=UTC),
+        ),
+        ExportLine(
+            usage_date=date(2026, 12, 13),
+            invoice_month="2026-12",
+            service="Compute Engine",
+            sku="Network Internet Data Transfer Out from Americas to Americas",
+            sku_id="CE-EGRESS-1",
+            region="us-east1",
+            resource_name="ge-dev-main",
+            batch_job_id=None,
+            ge_job_id=None,
+            ge_phase=None,
+            usage_unit="gibibyte",
+            usage_amount=Decimal("5"),
+            cost_micros=600_000,
+            credits_micros=0,
+            exported_at=datetime(2026, 12, 13, 20, 0, tzinfo=UTC),
+        ),
+    ]
+
+    await import_window(session, lines)  # type: ignore[arg-type]
+
+    by_sku = {row.sku: row for row in session.added}
+    ar = by_sku["Artifact Registry Inter-Region Data Transfer Out"]
+    assert ar.region == "global"
+    assert ar.unit_price == Decimal("0.01000")
+    ce = by_sku["Network Internet Data Transfer Out from Americas to Americas"]
+    assert ce.region == "us-east1"
+    assert ce.unit_price == Decimal("0.1200")

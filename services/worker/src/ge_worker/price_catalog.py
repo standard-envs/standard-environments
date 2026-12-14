@@ -77,7 +77,14 @@ async def import_catalog_prices(
     for item in items:
         if item.unit_price < 0 or not prices_sku(item.sku):
             continue
-        deduped[(item.sku, item.region, item.unit)] = item
+        key = (item.sku, item.region, item.unit)
+        prior = deduped.get(key)
+        # Prefer higher price, breaking ties by smaller sku_id for order independence.
+        if prior is None or (
+            item.unit_price > prior.unit_price
+            or (item.unit_price == prior.unit_price and item.sku_id < prior.sku_id)
+        ):
+            deduped[key] = item
     rows: list[dict[str, Any]] = []
     for (sku, region, unit), item in sorted(deduped.items()):
         held = latest.get((sku, region, unit))

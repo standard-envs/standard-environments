@@ -114,8 +114,8 @@ vi.mock("@/components/benchmark-analyze", () => ({
 }));
 vi.mock("../../../runs/benchmark-runs", () => ({
   /** The runs view, reduced to the source it was handed. */
-  BenchmarkRuns: (props: { source: BenchmarkSource }) => (
-    <p>runs for {props.source.kind} {props.source.id}</p>
+  BenchmarkRuns: (props: { source: BenchmarkSource; initialGroupId?: string }) => (
+    <p data-group-id={props.initialGroupId}>runs for {props.source.kind} {props.source.id}</p>
   ),
 }));
 
@@ -150,6 +150,7 @@ beforeEach(/** Reset Zero stubs and default API mocks before each detail test. *
 });
 
 afterEach(() => {
+  window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -1360,6 +1361,16 @@ it("reads no members when it opens on the Runs view", async () => {
   expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
 });
 
+it("mounts restored Runs and its group without a Tasks read", /** Model the retained Tasks prop from a real history return. */ () => {
+  serve([member(1)]);
+  window.history.replaceState(null, "", "/?view=runs&group=restored-group");
+
+  renderDetail("runs", "tasks");
+
+  expect(screen.getByText(`runs for custom ${BENCHMARK_ID}`)).toHaveAttribute("data-group-id", "restored-group");
+  expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
+});
+
 it("starts the Runs view before the benchmark detail answers", async () => {
   serve([member(1)]);
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockReturnValue(new Promise(() => undefined));
@@ -1579,7 +1590,7 @@ it("follows a same-page link to the Runs view and a group", async () => {
     <CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="runs" initialGroupId="g1" />,
   );
 
-  expect(await screen.findByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
+  expect(await screen.findByText(`runs for custom ${BENCHMARK_ID}`)).toHaveAttribute("data-group-id", "g1");
 });
 
 // Code review, PR 577: a tab's own URL update reached the page as new search
@@ -2894,6 +2905,7 @@ it("refreshes the Model summary and page on focus for a published non-owner", /*
   const client = new QueryClient({
     defaultOptions: { queries: { refetchOnWindowFocus: false, retry: false, gcTime: 0 } },
   });
+  window.history.replaceState(null, "", "/?view=leaderboard");
   render(<LiveQueryProvider client={client}>
     <CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="leaderboard" />
   </LiveQueryProvider>);

@@ -35854,6 +35854,34 @@
         "title": "TrialRewardRead",
         "type": "object"
       },
+      "TrialRewardsRead": {
+        "description": "A trial's rewards with the grading method its task declares, when requested.",
+        "properties": {
+          "declared_grading_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Grading Type"
+          },
+          "rewards": {
+            "items": {
+              "$ref": "#/components/schemas/TrialRewardRead"
+            },
+            "title": "Rewards",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rewards"
+        ],
+        "title": "TrialRewardsRead",
+        "type": "object"
+      },
       "TrialScoreRead": {
         "properties": {
           "score": {
@@ -65812,6 +65840,18 @@
               "title": "Trial Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Wrap the rows with the declared grading method of a task the viewer may read; without it the response is the plain array.",
+            "in": "query",
+            "name": "include_declared_grading_type",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Wrap the rows with the declared grading method of a task the viewer may read; without it the response is the plain array.",
+              "title": "Include Declared Grading Type",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -65819,11 +65859,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/TrialRewardRead"
-                  },
-                  "title": "Response Gettrialrewards",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/TrialRewardRead"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TrialRewardsRead"
+                    }
+                  ],
+                  "title": "Response Gettrialrewards"
                 }
               }
             },
