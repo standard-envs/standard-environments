@@ -132,6 +132,37 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
         transfer_rate_micros(TransferKind.AR_INTER_REGION_US, "us-central1", rows, DEC)
         is None
     )
+    # Distinct AR source-location pricing classes resolve independently without
+    # prefix shadowing ($0.01/GiB US inter-region vs $0.08/GiB cross-continent).
+    ar_rows = [
+        _row(
+            "Artifact Registry Inter-Region Data Transfer Out US",
+            "gibibyte",
+            "0.01",
+            region=GLOBAL_REGION,
+        ),
+        _row(
+            "Artifact Registry Inter-Region Data Transfer Out Europe",
+            "gibibyte",
+            "0.02",
+            region="europe-west1",
+        ),
+        _row(
+            "Artifact Registry Inter-Continental Data Transfer Out",
+            "gibibyte",
+            "0.08",
+            region="europe-west1",
+        ),
+    ]
+    assert transfer_rate_micros(
+        TransferKind.AR_INTER_REGION_US, "us-east1", ar_rows, DEC
+    ) == Decimal("10000")
+    assert transfer_rate_micros(
+        TransferKind.AR_INTER_REGION_EU, "europe-west1", ar_rows, DEC
+    ) == Decimal("20000")
+    assert transfer_rate_micros(
+        TransferKind.AR_INTER_CONTINENTAL, "europe-west1", ar_rows, DEC
+    ) == Decimal("80000")
 
 
 @pytest.mark.parametrize(

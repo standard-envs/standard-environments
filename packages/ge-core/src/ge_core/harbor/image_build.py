@@ -136,21 +136,29 @@ def _dockerfile_stage_platforms(
     registry_images: Mapping[str, str],
     *,
     build_args: Mapping[str, str] | None = None,
+    build_platform: str | None = None,
+    target_platform: str | None = None,
 ) -> dict[tuple[str, str], str | None]:
     """Map `(stage_key, ref) -> platform_or_None` for every `FROM` in *dockerfile*.
 
-    Reuses `image_sources.dockerfile_stage_platforms` for full global `ARG` and
-    recipe *build_args* resolution. Explicit `AS <name>` aliases always take
-    precedence over generated `stage-<idx>` keys regardless of stage order.
+    Reuses `image_sources.dockerfile_stage_platforms` for full global `ARG`,
+    BuildKit automatic platform ARG, and recipe *build_args* resolution. Explicit
+    `AS <name>` aliases always take precedence over generated `stage-<idx>` keys
+    regardless of stage order.
     """
     from ge_core.harbor.image_sources import dockerfile_stage_platforms
 
+    resolved_build = build_platform or host_platform()
+    resolved_target = target_platform or resolved_build
     generated: dict[tuple[str, str], str | None] = {}
     explicit: dict[tuple[str, str], str | None] = {}
     with contextlib.suppress(OSError, UnicodeDecodeError, ImageSourceError):
         text = dockerfile.read_text(encoding="utf-8")
         for stage_idx, stage_alias, dep, platform in dockerfile_stage_platforms(
-            text, build_args
+            text,
+            build_args,
+            build_platform=resolved_build,
+            target_platform=resolved_target,
         ):
             ref = registry_images.get(dep) or (
                 dep if dep in registry_images.values() else None
@@ -167,11 +175,17 @@ def _dockerfile_ref_platforms(
     registry_images: Mapping[str, str],
     *,
     build_args: Mapping[str, str] | None = None,
+    build_platform: str | None = None,
+    target_platform: str | None = None,
 ) -> dict[str, list[str]]:
     """Extract all per-ref `FROM --platform=<p>` overrides declared in *dockerfile*."""
     found: dict[str, set[str]] = {}
     for (_stage, ref), platform in _dockerfile_stage_platforms(
-        dockerfile, registry_images, build_args=build_args
+        dockerfile,
+        registry_images,
+        build_args=build_args,
+        build_platform=build_platform,
+        target_platform=target_platform,
     ).items():
         if platform:
             found.setdefault(ref, set()).add(platform)
@@ -977,11 +991,21 @@ class TaskImageBuilder:
             for alias, ref in self.registry_images.items()
             if alias in recipe_deps or ref in recipe_deps
         }
+        builder_host_platform = host_platform()
+        target_build_platform = self.platforms[recipe.key]
         self._active_build_stage_platforms = _dockerfile_stage_platforms(
-            dockerfile, self._active_build_images, build_args=recipe.args
+            dockerfile,
+            self._active_build_images,
+            build_args=recipe.args,
+            build_platform=builder_host_platform,
+            target_platform=target_build_platform,
         )
         self._active_build_ref_platforms = _dockerfile_ref_platforms(
-            dockerfile, self._active_build_images, build_args=recipe.args
+            dockerfile,
+            self._active_build_images,
+            build_args=recipe.args,
+            build_platform=builder_host_platform,
+            target_platform=target_build_platform,
         )
         try:
             await self.command(*args, timeout=timeout)

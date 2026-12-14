@@ -1485,7 +1485,7 @@ def test_task_direct_ar_refs_and_local_docker_diff_ids(tmp_path: Path) -> None:
     )
     step_dir = tmp_path / "steps" / "grade" / "tests"
     step_dir.mkdir(parents=True)
-    (step_dir / "docker-compose.yml").write_text(
+    (step_dir / "docker-compose.yaml").write_text(
         f"services:\n  verifier:\n    image: {step_yml_ref}\n"
     )
     assert _task_direct_ar_refs(tmp_path) == {toml_ref, compose_ref, step_yml_ref}
@@ -1651,7 +1651,7 @@ async def test_agent_phase_with_verifier_disabled_does_not_prepull_verifier_ar_i
     (task_src / "tests" / "docker-compose.yaml").write_text(
         f"services:\n  judge:\n    image: {tests_compose_ref}\n"
     )
-    (task_src / "steps" / "grade" / "tests" / "docker-compose.yml").write_text(
+    (task_src / "steps" / "grade" / "tests" / "docker-compose.yaml").write_text(
         f"services:\n  stepjudge:\n    image: {step_yml_ref}\n"
     )
 
@@ -3103,3 +3103,129 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     )
     assert usage_reuse.registry_pull_bytes_by_region == {"us-west1": 510_000_000}
     assert usage_reuse.registry_pull_bytes == 510_000_000
+
+    # 16. Security: Harbor executes ONLY `docker-compose.yaml`; unused sibling
+    # `docker-compose.yml` files in `environment/` or `steps/*/tests/` must never
+    # be collected or pre-pulled.
+    exec_yaml_ref = "us-west1-docker.pkg.dev/p/ge/exec-yaml@sha256:" + "6" * 64
+    decoy_yml_ref = "europe-west1-docker.pkg.dev/p/ge/decoy-yml@sha256:" + "7" * 64
+    step_yaml_ref = "us-west1-docker.pkg.dev/p/ge/step-yaml@sha256:" + "8" * 64
+    step_decoy_ref = "asia-east1-docker.pkg.dev/p/ge/step-decoy@sha256:" + "9" * 64
+    sibling_task = tmp_path / "sibling-compose-task"
+    (sibling_task / "environment").mkdir(parents=True)
+    (sibling_task / "steps" / "grade" / "tests").mkdir(parents=True)
+    (sibling_task / "task.toml").write_text(
+        'version = "1.0"\n[[steps]]\nname = "grade"\n'
+    )
+    (sibling_task / "environment" / "docker-compose.yaml").write_text(
+        f"services:\n  app:\n    image: {exec_yaml_ref}\n"
+    )
+    (sibling_task / "environment" / "docker-compose.yml").write_text(
+        f"services:\n  decoy:\n    image: {decoy_yml_ref}\n"
+    )
+    (sibling_task / "steps" / "grade" / "tests" / "docker-compose.yaml").write_text(
+        f"services:\n  judge:\n    image: {step_yaml_ref}\n"
+    )
+    (sibling_task / "steps" / "grade" / "tests" / "docker-compose.yml").write_text(
+        f"services:\n  decoy_judge:\n    image: {step_decoy_ref}\n"
+    )
+    assert _task_direct_ar_refs(sibling_task) == {exec_yaml_ref, step_yaml_ref}
+
+    # 17. Class-49 redesign: when a failed direct pre-pull transfers 500 MB and
+    # leaves that completed layer cached in `pre_harbor_diff_ids`, Harbor finishing
+    # the remaining 500 MB layer MUST NOT subtract the 500 MB twice (records 1 GB
+    # total, not 500 MB), while a separate Harbor-only image reusing that cached
+    # layer counts only its new 10 MB layer (total 1,010 MB).
+    failed_ref = "us-west1-docker.pkg.dev/p/ge/failed-direct@sha256:" + "a" * 64
+    reuse_only_ref = "us-west1-docker.pkg.dev/p/ge/reuse-only@sha256:" + "b" * 64
+    l_cached_500 = "sha256:failed-prepull-500mb"
+    l_rest_500 = "sha256:harbor-finish-500mb"
+    l_extra_10 = "sha256:reuse-only-10mb"
+    fp_task = tmp_path / "failed-prepull-cached-task"
+    (fp_task / "environment").mkdir(parents=True)
+    (fp_task / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{failed_ref}"\n'
+    )
+    stored_fp = await task_cas.put_dir_layered(fp_task)
+    manifest_fp = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_fp.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_fp.digest}"}],
+            },
+            "images": {},
+        }
+    )
+    await named.write(
+        manifest_object(manifest_fp.job_id, BatchPhase.AGENT),
+        manifest_fp.model_dump_json().encode(),
+    )
+    work_fp = tmp_path / "work_failed_prepull_cached"
+    job_dir_fp = work_fp / "runner" / str(manifest_fp.job_id)
+    res_fp = job_dir_fp / "jobs" / str(manifest_fp.job_id) / "result.json"
+    net_fp = tmp_path / "net_fp"
+    net_fp.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    net_fp_1200 = (
+        "Inter-| R | T\\n face |b\\n ens4: 1200000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    harbor_fp = tmp_path / "harbor_fp"
+    harbor_fp.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_fp}/jobs/{manifest_fp.job_id}"\n'
+        f'printf "{net_fp_1200}" > "{net_fp}"\n'
+        f'printf \'{{"id":"{manifest_fp.job_id}"}}\' > "{res_fp}"\n'
+        "exit 0\n"
+    )
+    harbor_fp.chmod(0o755)
+    # Snap 1 (pre-staging): cold `{}`; Snap 2 (after failed pre-pull): `{l_cached_500}`.
+    fp_layer_snaps = [frozenset(), frozenset({l_cached_500})]
+    fp_digest_snaps = [frozenset(), frozenset({failed_ref, reuse_only_ref})]
+    fp_resolver_calls: list[tuple[list[tuple[str, str]], frozenset[str]]] = []
+
+    async def measure_fp(_refs, cached, *, targets=None, **_kw) -> dict[str, int]:
+        tlist = list(targets or [])
+        fp_resolver_calls.append((tlist, frozenset(cached)))
+        total = 0
+        for ref, _plat in tlist:
+            if ref == failed_ref:
+                if l_cached_500 not in cached:
+                    total += 500_000_000
+                if l_rest_500 not in cached:
+                    total += 500_000_000
+            elif ref == reuse_only_ref:
+                if l_cached_500 not in cached:
+                    total += 500_000_000
+                if l_extra_10 not in cached:
+                    total += 10_000_000
+        return {"us-west1": total}
+
+    await run_phase(
+        job_id=manifest_fp.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_fp,
+        secret=None,
+        harbor_bin=str(harbor_fp),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_fp,
+        prepull_ar_image=lambda _ref, _dev: (False, 500_000_000),
+        local_layer_diff_ids=lambda: fp_layer_snaps.pop(0),
+        local_repo_digests=lambda: fp_digest_snaps.pop(0),
+        measure_registry_pull=measure_fp,
+    )
+    assert fp_resolver_calls == [
+        ([(reuse_only_ref, "linux/amd64")], frozenset({l_cached_500})),
+        ([(failed_ref, "linux/amd64")], frozenset()),
+    ]
+    usage_fp = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest_fp.job_id, BatchPhase.AGENT))
+    )
+    # 500 MB failed pre-pull + 10 MB reuse_only + (1 GB - 500 MB) completion = 1,010 MB.
+    assert usage_fp.registry_pull_bytes_by_region == {"us-west1": 1_010_000_000}
+    assert usage_fp.registry_pull_bytes == 1_010_000_000

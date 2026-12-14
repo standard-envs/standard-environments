@@ -559,6 +559,43 @@ def _same_region_scope(attempt_region: str, home_region: str) -> bool:
     )
 
 
+def _region_continent(region: str) -> str | None:
+    """Map a GCP region or multi-region to its continental AR pricing zone."""
+    loc = region.strip().lower()
+    if loc == "us" or loc.startswith("us-"):
+        return "us"
+    if loc.startswith("northamerica-"):
+        return "na"
+    if loc == "europe" or loc.startswith("europe-"):
+        return "eu"
+    if loc == "asia" or loc.startswith("asia-"):
+        return "asia"
+    if loc.startswith("southamerica-"):
+        return "sa"
+    if loc.startswith("australia-"):
+        return "au"
+    if loc.startswith("me-"):
+        return "me"
+    if loc.startswith("africa-"):
+        return "af"
+    return None
+
+
+def _ar_transfer_kind(src_region: str, dst_region: str) -> TransferKind:
+    """Classify an inter-region AR pull by source/destination pricing class."""
+    src = _region_continent(src_region)
+    dst = _region_continent(dst_region)
+    if src == "us" and dst == "us":
+        return TransferKind.AR_INTER_REGION_US
+    if src in {"us", "na"} and dst in {"us", "na"}:
+        return TransferKind.AR_INTER_REGION_NA
+    if src == "eu" and dst == "eu":
+        return TransferKind.AR_INTER_REGION_EU
+    if src == "asia" and dst == "asia":
+        return TransferKind.AR_INTER_REGION_ASIA
+    return TransferKind.AR_INTER_CONTINENTAL
+
+
 async def _record_vm_transfers(
     session: AsyncSession,
     attempt: ComputeUsageAttempt,
@@ -573,7 +610,7 @@ async def _record_vm_transfers(
     `usage_close_pending=True` for `close_terminal_attempts` to retry) and
     `JobUsageMeter.ended` rolls back and defers to the terminal sweep on fault.
     """
-    legs: list[tuple[TransferKind, str, int]] = []
+    legs: list[tuple[TransferKind, str, str, str, int]] = []
     if (
         attempt.region is not None
         and used.cas_read_bytes is not None
@@ -590,28 +627,72 @@ async def _record_vm_transfers(
             attempt.region, ctx.cas_region, ctx.cas_data_locations
         ):
             legs.append(
-                (TransferKind.GCS_INTER_REGION_NA, "egress", used.cas_read_bytes)
+                (
+                    TransferKind.GCS_INTER_REGION_NA,
+                    "egress",
+                    attempt.region,
+                    f"vm:{attempt.attempt_id}:{TransferKind.GCS_INTER_REGION_NA.value}",
+                    used.cas_read_bytes,
+                )
             )
     if attempt.region is not None:
         if used.registry_pull_bytes_by_region is not None:
-            ar_inter_region_bytes = sum(
-                n
-                for src_region, n in used.registry_pull_bytes_by_region.items()
-                if n > 0 and not _same_region_scope(attempt.region, src_region)
-            )
-            if ar_inter_region_bytes > 0:
+            ar_us_bytes = 0
+            ar_by_route: dict[tuple[TransferKind, str], int] = {}
+            for raw_src, n in used.registry_pull_bytes_by_region.items():
+                src_region = raw_src.strip().lower()
+                if (
+                    n <= 0
+                    or not src_region
+                    or _same_region_scope(attempt.region, src_region)
+                ):
+                    continue
+                ar_kind = _ar_transfer_kind(src_region, attempt.region)
+                if ar_kind is TransferKind.AR_INTER_REGION_US:
+                    ar_us_bytes += n
+                else:
+                    route_key = (ar_kind, src_region)
+                    ar_by_route[route_key] = ar_by_route.get(route_key, 0) + n
+            if ar_us_bytes > 0:
                 legs.append(
-                    (TransferKind.AR_INTER_REGION_US, "egress", ar_inter_region_bytes)
+                    (
+                        TransferKind.AR_INTER_REGION_US,
+                        "egress",
+                        attempt.region,
+                        f"vm:{attempt.attempt_id}:{TransferKind.AR_INTER_REGION_US.value}",
+                        ar_us_bytes,
+                    )
+                )
+            for (ar_kind, src_region), route_bytes in sorted(
+                ar_by_route.items(), key=lambda item: (item[0][0].value, item[0][1])
+            ):
+                legs.append(
+                    (
+                        ar_kind,
+                        "egress",
+                        src_region,
+                        f"vm:{attempt.attempt_id}:{ar_kind.value}:{src_region}",
+                        route_bytes,
+                    )
                 )
         elif (
             not _same_region_scope(attempt.region, ctx.registry_region)
             and used.registry_pull_bytes is not None
             and used.registry_pull_bytes > 0
         ):
+            ar_kind = _ar_transfer_kind(ctx.registry_region, attempt.region)
+            if ar_kind is TransferKind.AR_INTER_REGION_US:
+                event_region = attempt.region
+                event_key = f"vm:{attempt.attempt_id}:{ar_kind.value}"
+            else:
+                event_region = ctx.registry_region
+                event_key = (
+                    f"vm:{attempt.attempt_id}:{ar_kind.value}:{ctx.registry_region}"
+                )
             legs.append(
-                (TransferKind.AR_INTER_REGION_US, "egress", used.registry_pull_bytes)
+                (ar_kind, "egress", event_region, event_key, used.registry_pull_bytes)
             )
-    for kind, direction, n_bytes in legs:
+    for kind, direction, event_region, event_key, n_bytes in legs:
         await record_transfer_event(
             session,
             TransferMeta(
@@ -622,9 +703,9 @@ async def _record_vm_transfers(
                 subject_id=str(attempt.attempt_id),
                 transfer_kind=kind,
                 direction=direction,
-                region=attempt.region,
+                region=event_region,
                 payer=Payer.USER,
-                event_key=f"vm:{attempt.attempt_id}:{kind.value}",
+                event_key=event_key,
             ),
             n_bytes,
             occurred_at=ended_at,

@@ -393,16 +393,56 @@ def _resolve_from_template(
     return "".join(pieces)
 
 
+def _split_platform_parts(platform: str) -> tuple[str, str, str]:
+    """Split `os/arch[/variant]` into BuildKit automatic platform ARG parts."""
+    parts = [p.strip().lower() for p in platform.split("/") if p.strip()]
+    os_name = parts[0] if len(parts) >= 1 else "linux"
+    arch = parts[1] if len(parts) >= 2 else "amd64"
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(arch, arch)
+    variant = parts[2] if len(parts) >= 3 else ""
+    return os_name, arch, variant
+
+
+def _automatic_platform_args(
+    build_platform: str | None,
+    target_platform: str | None,
+) -> dict[str, str]:
+    """BuildKit automatic global-scope platform ARGs (`BUILD*` / `TARGET*`)."""
+    if not build_platform and not target_platform:
+        return {}
+    resolved_build = (
+        (build_platform or target_platform or "linux/amd64").strip().lower()
+    )
+    resolved_target = (target_platform or resolved_build).strip().lower()
+    b_os, b_arch, b_var = _split_platform_parts(resolved_build)
+    t_os, t_arch, t_var = _split_platform_parts(resolved_target)
+    return {
+        "BUILDPLATFORM": resolved_build,
+        "BUILDOS": b_os,
+        "BUILDARCH": b_arch,
+        "BUILDVARIANT": b_var,
+        "TARGETPLATFORM": resolved_target,
+        "TARGETOS": t_os,
+        "TARGETARCH": t_arch,
+        "TARGETVARIANT": t_var,
+    }
+
+
 def dockerfile_stage_platforms(
-    text: str, args: Mapping[str, str] | None = None
+    text: str,
+    args: Mapping[str, str] | None = None,
+    *,
+    build_platform: str | None = None,
+    target_platform: str | None = None,
 ) -> list[tuple[int, str | None, str, str | None]]:
     """Return `(stage_idx, stage_alias, resolved_dep, resolved_platform)` per `FROM`."""
     with image_work_budget():
         budget = _budget()
-        arg_map = dict(args or {})
+        auto_args = _automatic_platform_args(build_platform, target_platform)
+        arg_map = {**auto_args, **dict(args or {})}
         variables = dict(arg_map)
-        declared_args: set[str] = set()
-        declared_at: dict[str, int] = {}
+        declared_args: set[str] = set(auto_args)
+        declared_at: dict[str, int] = {key: idx for idx, key in enumerate(auto_args)}
         stage_idx = 0
         results: list[tuple[int, str | None, str, str | None]] = []
         for line in _dockerfile_instructions(text):

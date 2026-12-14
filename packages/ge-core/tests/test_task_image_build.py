@@ -1509,3 +1509,42 @@ async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
         arm_ref: {"linux/amd64": 100_000_000}
     }
     assert xplat_partial.finish() == ([], {arm_ref: 100_000_000})
+
+    # BuildKit automatic platform ARGs ($BUILDPLATFORM, $TARGETPLATFORM,
+    # $BUILDOS/$BUILDARCH): on an amd64 builder targeting linux/arm64,
+    # `FROM --platform=$BUILDPLATFORM <ref> AS native` records linux/amd64
+    # (NOT the arm64 target default).
+    auto_plat_df = tmp_path / "auto-platform.Dockerfile"
+    auto_plat_df.write_text(
+        f"FROM --platform=$BUILDPLATFORM {amd_ref} AS native\n"
+        f"FROM --platform=$BUILDOS/$BUILDARCH {west_mirror} AS splitbuild\n"
+        f"FROM --platform=$TARGETPLATFORM {arm_ref} AS target\n"
+    )
+    auto_stages = image_build._dockerfile_stage_platforms(
+        auto_plat_df,
+        {"amd:1": amd_ref, "west:1": west_mirror, "arm:1": arm_ref},
+        build_platform="linux/amd64",
+        target_platform="linux/arm64",
+    )
+    assert auto_stages[("native", amd_ref)] == "linux/amd64"
+    assert auto_stages[("splitbuild", west_mirror)] == "linux/amd64"
+    assert auto_stages[("target", arm_ref)] == "linux/arm64"
+    auto_tracker = image_build._BuildPullTracker(
+        {"amd:1": amd_ref, "arm:1": arm_ref},
+        default_platform="linux/arm64",
+        stage_platforms=auto_stages,
+    )
+    auto_tracker.feed(
+        (
+            f"#5 [native 1/1] FROM {amd_ref}\n"
+            f"#5 {layer_a} 50.0MB / 50.0MB 0.3s done\n"
+            "#5 DONE 0.4s\n"
+            f"#6 [target 1/1] FROM {arm_ref}\n"
+            f"#6 {layer_b} 60.0MB / 60.0MB 0.3s done\n"
+            "#6 DONE 0.4s\n"
+        ).encode()
+    )
+    assert auto_tracker.finish_platforms() == {
+        amd_ref: ["linux/amd64"],
+        arm_ref: ["linux/arm64"],
+    }

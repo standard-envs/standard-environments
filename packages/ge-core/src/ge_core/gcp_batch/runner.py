@@ -37,8 +37,6 @@ from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_cli_core.scrubber import Scrubber, scrub_materials
 from ge_core.adapters.local_runner import LocalHarborRunner, _runner_state_event
 from ge_core.bundle import (
-    COMPOSE_FILES,
-    STEP_COMPOSE_FILES,
     bundle_path,
     materialise_bundle,
     skill_reference_parts,
@@ -395,7 +393,11 @@ def _task_direct_ar_targets(
     env: Mapping[str, str] | None = None,
 ) -> set[tuple[str, str | None]]:
     """Direct digest-pinned `(ar_ref, compose_platform)` pairs active for *phase*."""
-    from ge_core.harbor.image_sources import parse_compose, prebuilt_role_images
+    from ge_core.harbor.image_sources import (
+        EXECUTED_COMPOSE_FILE,
+        parse_compose,
+        prebuilt_role_images,
+    )
 
     found: set[tuple[str, str | None]] = set()
     task_toml = task_root / "task.toml"
@@ -420,22 +422,27 @@ def _task_direct_ar_targets(
                 continue
             if "@sha256:" in ref and registry_region_for(ref) is not None:
                 found.add((ref, None))
+    # Harbor executes only `docker-compose.yaml` (`EXECUTED_COMPOSE_FILE`) per
+    # directory (`DockerEnvironment._environment_docker_compose_path`); never
+    # scan or pre-pull unused `docker-compose.yml` sibling files.
     compose_paths: list[Path] = []
-    for name in COMPOSE_FILES:
-        if name.startswith("environment/") and not include_environment:
-            continue
-        if not name.startswith("environment/") and not include_verifier:
-            continue
-        compose_paths.append(task_root / name)
+    if include_environment:
+        compose_paths.append(task_root / "environment" / EXECUTED_COMPOSE_FILE)
     if include_verifier:
+        compose_paths.append(task_root / "tests" / EXECUTED_COMPOSE_FILE)
         steps = (
             step_compose_files(task_toml_bytes) if task_toml_bytes is not None else ()
         )
         if steps:
-            compose_paths.extend(task_root / name for name in steps)
+            compose_paths.extend(
+                task_root / name
+                for name in steps
+                if Path(name).name == EXECUTED_COMPOSE_FILE
+            )
         else:
-            for pattern in STEP_COMPOSE_FILES:
-                compose_paths.extend(sorted(task_root.glob(pattern)))
+            compose_paths.extend(
+                sorted(task_root.glob(f"steps/*/tests/{EXECUTED_COMPOSE_FILE}"))
+            )
     seen_paths: set[Path] = set()
     for compose_path in compose_paths:
         if compose_path in seen_paths or not compose_path.is_file():
@@ -1067,8 +1074,19 @@ async def run_phase(
         stage_fn = stage
     # Task source dependencies are fetched only inside the isolated builder.
     await asyncio.to_thread(stage_fn, staged_images)
+    current_host_diff_ids = pre_staging_diff_ids
+    if (
+        (staged_images or measured_pull_targets)
+        and measure_registry_pull is not None
+        and local_layer_diff_ids is not None
+    ):
+        with suppress(Exception):
+            current_host_diff_ids = frozenset(
+                await asyncio.to_thread(local_layer_diff_ids)
+            )
     failed_direct_ar_targets: set[tuple[str, str | None]] = set()
     failed_prepull_rx_by_target: dict[tuple[str, str], int] = {}
+    failed_prepull_added_diff_ids: set[str] = set()
     if not approvals and prepull_ar_image is not None:
         prepull_accepts_platform = False
         with suppress(TypeError, ValueError):
@@ -1109,20 +1127,22 @@ async def run_phase(
                         failed_prepull_rx_by_target.get(key, 0) + recorded_rx
                     )
                     _record_pull(ref, recorded_rx, platform=plat, mark_measured=False)
+            if measure_registry_pull is not None and local_layer_diff_ids is not None:
+                with suppress(Exception):
+                    after_pull_diff_ids = frozenset(
+                        await asyncio.to_thread(local_layer_diff_ids)
+                    )
+                    if not (succeeded and rx_bytes is not None):
+                        failed_prepull_added_diff_ids.update(
+                            after_pull_diff_ids - current_host_diff_ids
+                        )
+                    current_host_diff_ids = after_pull_diff_ids
     pre_harbor_digests: frozenset[str] = frozenset()
     if not approvals and local_repo_digests is not None:
         with suppress(Exception):
             pre_harbor_digests = frozenset(await asyncio.to_thread(local_repo_digests))
-    pre_harbor_diff_ids = pre_staging_diff_ids
-    if (
-        (staged_images or measured_pull_targets or failed_direct_ar_targets)
-        and measure_registry_pull is not None
-        and local_layer_diff_ids is not None
-    ):
-        with suppress(Exception):
-            pre_harbor_diff_ids = frozenset(
-                await asyncio.to_thread(local_layer_diff_ids)
-            )
+    pre_harbor_diff_ids = current_host_diff_ids
+    pre_failed_baseline_diff_ids = pre_harbor_diff_ids - failed_prepull_added_diff_ids
     disk_used = {"staged": _disk_gib(work)[0]}
 
     token_channel = (
@@ -1578,34 +1598,64 @@ async def run_phase(
             }
             unmeasured_staged_targets = unmeasured_host_targets & staged_ar_targets
             unmeasured_harbor_targets = unmeasured_host_targets - staged_ar_targets
-            host_fallback_groups: list[tuple[set[tuple[str, str]], frozenset[str]]] = []
+            unmeasured_failed_targets = {
+                target
+                for target in unmeasured_harbor_targets
+                if failed_prepull_rx_by_target.get(target, 0) > 0
+            }
+            unmeasured_clean_harbor_targets = (
+                unmeasured_harbor_targets - unmeasured_failed_targets
+            )
+            # Reconcile each host fallback group against the exact cache baseline
+            # before its unmeasured pull: failed-prepull completions use the
+            # baseline minus layers cached by failed pre-pulls so `prior_rx`
+            # subtracts those bytes once (never twice), while other Harbor targets
+            # exclude all pre-Harbor cached layers with zero `prior_rx` subtraction.
+            host_fallback_groups: list[
+                tuple[set[tuple[str, str]], frozenset[str], bool]
+            ] = []
             if (
                 unmeasured_staged_targets
-                and unmeasured_harbor_targets
-                and pre_staging_diff_ids != pre_harbor_diff_ids
+                and unmeasured_clean_harbor_targets
+                and pre_staging_diff_ids == pre_harbor_diff_ids
             ):
                 host_fallback_groups.append(
-                    (unmeasured_staged_targets, pre_staging_diff_ids)
-                )
-                host_fallback_groups.append(
-                    (unmeasured_harbor_targets, pre_harbor_diff_ids)
+                    (
+                        unmeasured_staged_targets | unmeasured_clean_harbor_targets,
+                        pre_harbor_diff_ids,
+                        False,
+                    )
                 )
             else:
-                host_diff_ids = (
-                    pre_staging_diff_ids
-                    if unmeasured_staged_targets and not unmeasured_harbor_targets
-                    else pre_harbor_diff_ids
+                if unmeasured_staged_targets:
+                    host_fallback_groups.append(
+                        (unmeasured_staged_targets, pre_staging_diff_ids, False)
+                    )
+                if unmeasured_clean_harbor_targets:
+                    host_fallback_groups.append(
+                        (unmeasured_clean_harbor_targets, pre_harbor_diff_ids, False)
+                    )
+            if unmeasured_failed_targets:
+                host_fallback_groups.append(
+                    (
+                        unmeasured_failed_targets,
+                        pre_failed_baseline_diff_ids,
+                        True,
+                    )
                 )
-                host_fallback_groups.append((unmeasured_host_targets, host_diff_ids))
-            for group_targets, group_cached in host_fallback_groups:
+            for group_targets, group_cached, apply_prior_rx in host_fallback_groups:
                 host_targets = sorted(group_targets)
                 prior_host_rx_by_region: dict[str, int] = {}
-                for ref, plat in host_targets:
-                    prev_rx = failed_prepull_rx_by_target.get((ref, plat), 0)
-                    if prev_rx > 0 and (reg := registry_region_for(ref)) is not None:
-                        prior_host_rx_by_region[reg] = (
-                            prior_host_rx_by_region.get(reg, 0) + prev_rx
-                        )
+                if apply_prior_rx:
+                    for ref, plat in host_targets:
+                        prev_rx = failed_prepull_rx_by_target.get((ref, plat), 0)
+                        if (
+                            prev_rx > 0
+                            and (reg := registry_region_for(ref)) is not None
+                        ):
+                            prior_host_rx_by_region[reg] = (
+                                prior_host_rx_by_region.get(reg, 0) + prev_rx
+                            )
                 if accepts_targets:
                     measure_batches.append(
                         (
@@ -1624,13 +1674,18 @@ async def run_phase(
                         host_by_plat.setdefault(plat, set()).add(ref)
                     for plat, refs_for_plat in sorted(host_by_plat.items()):
                         plat_prior_rx: dict[str, int] = {}
-                        for ref in refs_for_plat:
-                            prev_rx = failed_prepull_rx_by_target.get((ref, plat), 0)
-                            if (
-                                prev_rx > 0
-                                and (reg := registry_region_for(ref)) is not None
-                            ):
-                                plat_prior_rx[reg] = plat_prior_rx.get(reg, 0) + prev_rx
+                        if apply_prior_rx:
+                            for ref in refs_for_plat:
+                                prev_rx = failed_prepull_rx_by_target.get(
+                                    (ref, plat), 0
+                                )
+                                if (
+                                    prev_rx > 0
+                                    and (reg := registry_region_for(ref)) is not None
+                                ):
+                                    plat_prior_rx[reg] = (
+                                        plat_prior_rx.get(reg, 0) + prev_rx
+                                    )
                         measure_batches.append(
                             (
                                 refs_for_plat,

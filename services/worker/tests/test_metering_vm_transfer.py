@@ -616,7 +616,8 @@ async def test_per_region_ar_classification(
     )
     assert recorded == []
 
-    # Case 3: VM in us-central1, multi-region `us` (500) + `europe-west1` (200) -> 200.
+    # Case 3: VM in us-central1, multi-region `us` (500) + `europe-west1` (200) ->
+    # `us` is exempt; `europe-west1` emits `AR_INTER_CONTINENTAL` (200).
     recorded.clear()
     attempt_central = _attempt(region="us-central1")
     await record_close(
@@ -635,7 +636,78 @@ async def test_per_region_ar_classification(
             cas_region="us-east1", registry_region="us-east1"
         ),
     )
-    assert recorded == [(TransferKind.AR_INTER_REGION_US, 200)]
+    assert recorded == [(TransferKind.AR_INTER_CONTINENTAL, 200)]
+
+    # Case 4: Mixed US (`us-west1`) + European (`europe-west1`) pulls to a `us-east1`
+    # VM preserve distinct pricing classes, source regions, and event keys.
+    detailed: list[tuple[TransferKind | str, str | None, str | None, int]] = []
+
+    async def capture_detailed(
+        _s: AsyncSession, meta: TransferMeta, n: int, **_kw: Any
+    ) -> RecordedTransfer:
+        detailed.append((meta.transfer_kind, meta.region, meta.event_key, n))
+        return RecordedTransfer(uuid4(), Decimal(1), Decimal(2), 0)
+
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", capture_detailed)
+    gib = 1024**3
+    attempt_mixed = _attempt(region="us-east1")
+    await record_close(
+        cast(AsyncSession, _Session(attempt_mixed)),
+        attempt_mixed.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage={
+            "registry_pull_bytes": 2 * gib,
+            "registry_pull_bytes_by_region": {
+                "us-west1": gib,
+                "europe-west1": gib,
+            },
+        },
+        vm_transfer=VmTransferContext(
+            cas_region="us-east1", registry_region="us-east1"
+        ),
+    )
+    assert detailed == [
+        (
+            TransferKind.AR_INTER_REGION_US,
+            "us-east1",
+            f"vm:{attempt_mixed.attempt_id}:ar_inter_region_us",
+            gib,
+        ),
+        (
+            TransferKind.AR_INTER_CONTINENTAL,
+            "europe-west1",
+            f"vm:{attempt_mixed.attempt_id}:ar_inter_continental:europe-west1",
+            gib,
+        ),
+    ]
+
+    # Case 5: Same-continent non-US inter-region routes map to EU / ASIA / NA kinds.
+    detailed.clear()
+    attempt_eu = _attempt(region="europe-west4")
+    await record_close(
+        cast(AsyncSession, _Session(attempt_eu)),
+        attempt_eu.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage={
+            "registry_pull_bytes": 300,
+            "registry_pull_bytes_by_region": {"europe-west1": 300},
+        },
+        vm_transfer=VmTransferContext(
+            cas_region="europe-west4", registry_region="europe-west4"
+        ),
+    )
+    assert detailed == [
+        (
+            TransferKind.AR_INTER_REGION_EU,
+            "europe-west1",
+            f"vm:{attempt_eu.attempt_id}:ar_inter_region_eu:europe-west1",
+            300,
+        )
+    ]
 
 
 async def test_cas_bucket_location_override(

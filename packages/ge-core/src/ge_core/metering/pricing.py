@@ -83,6 +83,10 @@ class TransferKind(StrEnum):
     GCS_INTERNET_EGRESS = "gcs_internet_egress"
     GCS_INTER_REGION_NA = "gcs_inter_region_na"
     AR_INTER_REGION_US = "ar_inter_region_us"
+    AR_INTER_REGION_NA = "ar_inter_region_na"
+    AR_INTER_REGION_EU = "ar_inter_region_eu"
+    AR_INTER_REGION_ASIA = "ar_inter_region_asia"
+    AR_INTER_CONTINENTAL = "ar_inter_continental"
     CLOUD_NAT_PROCESSING = "cloud_nat_processing"
     INGRESS = "ingress"
 
@@ -122,6 +126,38 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
             "Cloud Storage North America Inter-region",
         ),
         region=GLOBAL_REGION,
+        category="vm_inter_region",
+    ),
+    TransferKind.AR_INTER_REGION_NA: TransferSku(
+        sku_prefixes=(
+            "Artifact Registry Inter-Region Data Transfer Out North America",
+            "Artifact Registry North America Inter-Region",
+        ),
+        region=None,
+        category="vm_inter_region",
+    ),
+    TransferKind.AR_INTER_REGION_EU: TransferSku(
+        sku_prefixes=(
+            "Artifact Registry Inter-Region Data Transfer Out Europe",
+            "Artifact Registry Europe Inter-Region",
+        ),
+        region=None,
+        category="vm_inter_region",
+    ),
+    TransferKind.AR_INTER_REGION_ASIA: TransferSku(
+        sku_prefixes=(
+            "Artifact Registry Inter-Region Data Transfer Out Asia",
+            "Artifact Registry Asia Inter-Region",
+        ),
+        region=None,
+        category="vm_inter_region",
+    ),
+    TransferKind.AR_INTER_CONTINENTAL: TransferSku(
+        sku_prefixes=(
+            "Artifact Registry Inter-Continental Data Transfer Out",
+            "Artifact Registry Cross-Region Data Transfer Out",
+        ),
+        region=None,
         category="vm_inter_region",
     ),
     TransferKind.AR_INTER_REGION_US: TransferSku(
@@ -495,7 +531,7 @@ def transfer_rate_micros(
     if kind is TransferKind.INGRESS:
         return Decimal(0)
     spec = TRANSFER_SKU[kind]
-    rows = list(prices)
+    rows = [row for row in prices if transfer_kind_of(row.sku) is kind]
     lookup_regions: tuple[str | None, ...] = (
         (spec.region,)
         if spec.region is not None
