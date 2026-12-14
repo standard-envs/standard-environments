@@ -18,7 +18,7 @@ from ge_api.db.tables import Analysis, JobSubmission, TaskQaSession, UserCredent
 from ge_api.deps import CoreServices, DbSession
 from ge_api.services import signed_tokens
 from ge_api.services.api_proxy import ProxyUse, proxy_signing_key
-from ge_api.services.tailnets import peer_socket, tailnet_key
+from ge_api.services.tailnets import peer_transport, tailnet_key
 from ge_core.models.credential import CredentialKind, CredentialShapeRejected
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound
@@ -161,14 +161,11 @@ async def _relay(
         headers["authorization"] = "Bearer " + key
     stack = AsyncExitStack()
     try:
-        socket = await stack.enter_async_context(peer_socket(network, auth.secret, url))
-        client = await stack.enter_async_context(
-            httpx.AsyncClient(
-                transport=httpx.AsyncHTTPTransport(uds=socket, trust_env=False),
-                timeout=600,
-                trust_env=False,
-            )
+        pool = await stack.enter_async_context(
+            peer_transport(network, auth.secret, url)
         )
+        # Each request has its own cookie jar. The peer lease owns and closes the pool.
+        client = httpx.AsyncClient(transport=pool, timeout=600, trust_env=False)
         reply = await stack.enter_async_context(
             client.stream(
                 "POST",

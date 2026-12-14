@@ -981,3 +981,25 @@ def test_proxy_credentialless_entry_gets_no_agent_key(tmp_path):
     )
     assert "client-secret" not in agent.env.values()
     assert judge.env["OPENAI_API_KEY"] == "client-secret"
+
+
+async def test_concurrent_private_streams_share_only_their_peer_pool(monkeypatch):
+    """One peer shares a pool until the final private stream closes."""
+    from ge_api.services import tailnets
+
+    async def join(*args):
+        """Open one socket for each network and peer."""
+        return tailnets._Connection(str(uuid4()), SimpleNamespace(returncode=None))
+
+    monkeypatch.setattr(tailnets, "_connections", {})
+    monkeypatch.setattr(tailnets, "_join", join)
+    network, key, url = uuid4(), SecretStr("test"), "https://proxy.example.ts.net"
+    async with tailnets.peer_transport(network, key, url) as first:
+        close = AsyncMock()
+        monkeypatch.setattr(first, "aclose", close)
+        async with tailnets.peer_transport(network, key, url) as second:
+            assert first is second
+        close.assert_not_awaited()
+        async with tailnets.peer_transport(uuid4(), key, url) as other:
+            assert other is not first
+    close.assert_awaited_once_with()

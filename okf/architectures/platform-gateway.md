@@ -174,6 +174,8 @@ Unix socket. A disconnect during the dial cancels it. The web and API handlers p
 repeated query parameters and close their upstream connections even if the
 caller disconnects before receiving headers. Messages requests on the private
 relay use the stored client key in `x-api-key`. Socket reuse requires the same link, auth key, peer and port.
+Concurrent CLI streams to that socket share a single HTTPX connection pool.
+Each request keeps its own headers and cookies. The last lease closes the pool.
 The last stream releases its lease and an idle node disconnects after a minute.
 [ADR-0040](../adrs/adr-0040-cli-api-proxy.md) covers the boundary.
 

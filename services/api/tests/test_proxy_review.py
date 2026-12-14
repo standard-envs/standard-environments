@@ -167,7 +167,7 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     async def peer(*args):
         """Track whether the socket lease was returned."""
         try:
-            yield "socket"
+            yield httpx.MockTransport(upstream)
         finally:
             sent.append("closed")
 
@@ -176,10 +176,7 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
         sent.append(request)
         return httpx.Response(200, content=b"ok")
 
-    monkeypatch.setattr(relay, "peer_socket", peer)
-    monkeypatch.setattr(
-        httpx, "AsyncHTTPTransport", lambda **kw: httpx.MockTransport(upstream)
-    )
+    monkeypatch.setattr(relay, "peer_transport", peer)
     scope = {
         "type": "http",
         "asgi": {"spec_version": "2.4"},
