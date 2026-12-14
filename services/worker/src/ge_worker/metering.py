@@ -456,6 +456,19 @@ async def record_start(
     return bool(await record_missing_starts(session, {attempt_key: running_at}))
 
 
+#: GCP multi-region prefixes covering every single-region location in that continent.
+_MULTI_REGIONS = frozenset({"us", "europe", "asia"})
+
+
+def _same_region_scope(attempt_region: str, home_region: str) -> bool:
+    """Whether *attempt_region* sits within *home_region* (exact or multi-region)."""
+    if attempt_region == home_region:
+        return True
+    return home_region in _MULTI_REGIONS and attempt_region.startswith(
+        f"{home_region}-"
+    )
+
+
 async def _record_vm_transfers(
     session: AsyncSession,
     attempt: ComputeUsageAttempt,
@@ -463,18 +476,18 @@ async def _record_vm_transfers(
     ended_at: datetime,
     ctx: VmTransferContext,
 ) -> None:
-    """Emit idempotent `vm_transfer` events for inter-region pulls and Cloud NAT."""
+    """Emit idempotent `vm_transfer` events in a savepoint so faults keep the close."""
     legs: list[tuple[TransferKind, str, int]] = []
     if (
         attempt.region is not None
-        and attempt.region != ctx.cas_region
+        and not _same_region_scope(attempt.region, ctx.cas_region)
         and used.cas_read_bytes is not None
         and used.cas_read_bytes > 0
     ):
         legs.append((TransferKind.GCS_INTER_REGION_NA, "egress", used.cas_read_bytes))
     if (
         attempt.region is not None
-        and attempt.region != ctx.registry_region
+        and not _same_region_scope(attempt.region, ctx.registry_region)
         and used.registry_pull_bytes is not None
         and used.registry_pull_bytes > 0
     ):
@@ -484,26 +497,39 @@ async def _record_vm_transfers(
     if not ctx.external_ip and (
         used.net_rx_bytes is not None or used.net_tx_bytes is not None
     ):
-        nat_bytes = (used.net_rx_bytes or 0) + (used.net_tx_bytes or 0)
+        # Subtract Private Google Access downloads (CAS/AR) that bypass Cloud NAT.
+        pga_rx = (used.cas_read_bytes or 0) + (used.registry_pull_bytes or 0)
+        nat_rx = max((used.net_rx_bytes or 0) - pga_rx, 0)
+        nat_bytes = nat_rx + (used.net_tx_bytes or 0)
         if nat_bytes > 0:
             legs.append((TransferKind.CLOUD_NAT_PROCESSING, "nat", nat_bytes))
-    for kind, direction, n_bytes in legs:
-        await record_transfer_event(
-            session,
-            TransferMeta(
-                user_id=attempt.user_id,
-                organization_id=attempt.organization_id,
-                feature="vm_transfer",
-                subject_kind="attempt",
-                subject_id=str(attempt.attempt_id),
-                transfer_kind=kind,
-                direction=direction,
-                region=attempt.region,
-                payer=Payer.USER,
-                event_key=f"vm:{attempt.attempt_id}:{kind.value}",
-            ),
-            n_bytes,
-            occurred_at=ended_at,
+    if not legs:
+        return
+    try:
+        async with session.begin_nested():
+            for kind, direction, n_bytes in legs:
+                await record_transfer_event(
+                    session,
+                    TransferMeta(
+                        user_id=attempt.user_id,
+                        organization_id=attempt.organization_id,
+                        feature="vm_transfer",
+                        subject_kind="attempt",
+                        subject_id=str(attempt.attempt_id),
+                        transfer_kind=kind,
+                        direction=direction,
+                        region=attempt.region,
+                        payer=Payer.USER,
+                        event_key=f"vm:{attempt.attempt_id}:{kind.value}",
+                    ),
+                    n_bytes,
+                    occurred_at=ended_at,
+                )
+    except Exception:  # noqa: BLE001 -- transfer metering never rolls back compute close
+        logger.warning(
+            "vm transfer metering failed for attempt %s",
+            attempt.attempt_id,
+            exc_info=True,
         )
 
 

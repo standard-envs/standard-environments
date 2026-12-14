@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -59,6 +61,13 @@ class _Session:
     attempt: ComputeUsageAttempt
     closed: set[UUID] = field(default_factory=set)
     measurements: list[dict[str, Any]] = field(default_factory=list)
+    savepoints: int = 0
+
+    @asynccontextmanager
+    async def begin_nested(self) -> AsyncIterator[None]:
+        """Track nested savepoint calls for transfer isolation tests."""
+        self.savepoints += 1
+        yield
 
     async def get(self, _model: Any, _pk: Any) -> Any:
         """Return no job row for measurement identity lookup."""
@@ -165,7 +174,7 @@ async def test_record_close_persists_bytes_and_emits_inter_region_and_nat_events
         "samples": 2,
         "cas_read_bytes": 50_000,
         "registry_pull_bytes": 120_000,
-        "net_rx_bytes": 70_000,
+        "net_rx_bytes": 240_000,
         "net_tx_bytes": 30_000,
     }
     ctx = VmTransferContext(
@@ -194,8 +203,9 @@ async def test_record_close_persists_bytes_and_emits_inter_region_and_nat_events
 
     assert session.measurements[0]["cas_read_bytes"] == 50_000
     assert session.measurements[0]["registry_pull_bytes"] == 120_000
-    assert session.measurements[0]["net_rx_bytes"] == 70_000
+    assert session.measurements[0]["net_rx_bytes"] == 240_000
     assert session.measurements[0]["net_tx_bytes"] == 30_000
+    assert session.savepoints == 1
 
     assert len(recorded) == 3
     by_kind = {meta.transfer_kind: (meta, n, when) for meta, n, when in recorded}
@@ -204,6 +214,7 @@ async def test_record_close_persists_bytes_and_emits_inter_region_and_nat_events
         TransferKind.AR_INTER_REGION_US,
         TransferKind.CLOUD_NAT_PROCESSING,
     }
+    # NAT subtracts PGA rx (50k CAS + 120k AR = 170k) from 240k rx -> 70k + 30k tx.
     for kind, expected_dir, expected_bytes in (
         (TransferKind.GCS_INTER_REGION_NA, "egress", 50_000),
         (TransferKind.AR_INTER_REGION_US, "egress", 120_000),
@@ -298,3 +309,61 @@ async def test_record_close_skips_vm_transfer_when_inapplicable(
         ),
     )
     spy.assert_not_awaited()
+
+
+async def test_multi_region_home_and_pga_only_nat_do_not_overcharge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Multi-region `us` covers `us-central1`; PGA-only NIC rx yields 0 NAT bytes."""
+    attempt = _attempt(region="us-central1")
+    session = _Session(attempt)
+    spy = AsyncMock()
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", spy)
+
+    await record_close(
+        cast(AsyncSession, session),
+        attempt.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage={
+            "cas_read_bytes": 500_000,
+            "registry_pull_bytes": 300_000,
+            "net_rx_bytes": 800_000,
+            "net_tx_bytes": 0,
+        },
+        vm_transfer=VmTransferContext(
+            cas_region="us", registry_region="us", external_ip=False
+        ),
+    )
+    spy.assert_not_awaited()
+    assert session.savepoints == 0
+
+
+async def test_vm_transfer_error_is_isolated_in_savepoint_and_keeps_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A transfer metering failure logs and rolls back only its nested savepoint."""
+    attempt = _attempt(region="us-central1")
+    session = _Session(attempt)
+
+    async def broken_record(*_args: Any, **_kwargs: Any) -> Any:
+        """Simulate a DB error inside `record_transfer_event`."""
+        raise RuntimeError("watermark failure")
+
+    monkeypatch.setattr("ge_worker.metering.record_transfer_event", broken_record)
+    closed = await record_close(
+        cast(AsyncSession, session),
+        attempt.attempt_key,
+        running_at=RUNNING_AT,
+        ended_at=ENDED_AT,
+        outcome=AttemptOutcome.COMPLETED,
+        usage={"cas_read_bytes": 100_000},
+        vm_transfer=VmTransferContext(
+            cas_region="us-east1", registry_region="us-east1", external_ip=True
+        ),
+    )
+    assert closed is True
+    assert session.savepoints == 1
+    assert attempt.attempt_id in session.closed
+    assert len(session.measurements) == 1
