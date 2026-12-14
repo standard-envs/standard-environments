@@ -275,6 +275,9 @@ function readyForkFacts(facts: Query<'benchmarkMemberForkFacts', Schema, Row<Sch
 /** Picks a shared organization that *userId* owns now. */
 const ownedBy = (userId: string) => /** Never a personal or the internal one. */ (organization: Query<'billingOrganizations', Schema>) => organization
   .where('kind', 'shared').whereExists('members', /** Their own row. */ member => member.where('userId', userId).where('role', 'owner'));
+/** Picks a personal or shared organization that *userId* owns now; never the internal one (ADR-0043). */
+const billingOwnedBy = (userId: string) => /** Allow only billable organization kinds with a current owner row. */ (organization: Query<'billingOrganizations', Schema>) => organization
+  .where('kind', 'IN', ['personal', 'shared']).whereExists('members', /** Their own owner row. */ member => member.where('userId', userId).where('role', 'owner'));
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
   'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
@@ -297,7 +300,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'computeUsage.index': viewerArgs, 'computeUsage.month': usageMonthArgs, 'computeUsage.markups': viewerArgs,
   'computeUsage.pendingMonths': usageMonthArgs, 'computeUsage.pendingViews': usageMonthArgs,
   'computeUsage.attempts': usageAttemptsArgs,
-  'charges.mine': viewerArgs, 'charges.organization': billingOrganizationArgs, 'charges.runs': chargeRunsArgs,
+  'charges.mine': viewerArgs, 'charges.organization': billingOrganizationArgs, 'charges.runs': chargeRunsArgs, 'charges.balance': billingOrganizationArgs,
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
   'customBenchmarks.members': customMemberArgs, 'customBenchmarks.memberCount': customMemberArgs,
   'customBenchmarks.memberDocuments': customMemberDocumentsArgs,
@@ -987,6 +990,10 @@ export const queries = defineQueries({
       .where('organizationId', args.organizationId)
       .whereExists('organization', ownedBy(ctx.userId))
       .orderBy('month', 'desc').orderBy('userId', 'asc').orderBy('feature', 'asc')),
+    balance: defineQuery(billingOrganizationArgs, /** A personal or shared organization's plan and balance, for its current owners. */ ({args, ctx}) => zql.organizationBilling
+      .where('organizationId', args.organizationId)
+      .whereExists('organization', billingOwnedBy(ctx.userId))
+      .one()),
     runs: defineQuery(chargeRunsArgs, /** A month's runs, newest first, within the requested page window. */ ({args, ctx}) => {
       let rows = zql.computeCharges.where('month', args.month);
       rows = args.organizationId === undefined

@@ -763,6 +763,26 @@ export function useZeroChargeRuns(args: ChargeRunsArgs | undefined, enabled: boo
   });
 }
 
+/** One personal or shared organization's plan and ledger-kept balance, for its owners. */
+export type ZeroOrganizationBalance = { organizationId: string; plan: string; balanceCents: number };
+/** One personal or shared organization's live balance; non-UUIDs and disconnects fall back to REST. */
+export function useZeroOrganizationBalance(
+  organizationId: string | undefined,
+  enabled: boolean,
+): ZeroOrganizationBalance | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const valid = organizationId && UUID_PATTERN.test(organizationId) ? organizationId.toLowerCase() : undefined;
+  const materialize = useCallback(
+    /** Open the owner-scoped organization balance view in Zero. */
+    (zero: Zero<Schema>) => zero.materialize(queries.charges.balance({ organizationId: valid as string }), { ttl: 60 }) as DisplayView,
+    [valid],
+  );
+  return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "charges.balance", true) as
+    | ZeroOrganizationBalance
+    | { zeroReadRevokedAt: number }
+    | typeof ZERO_PENDING
+    | undefined;
+}
+
 /** One eval set a connected repository keeps as a benchmark. */
 export type ZeroRepoBenchmark = { benchmarkId: string; sourceId: string; manifestPath: string | null; importId: string | null };
 /** One repository the viewer connected, with its eval-set links. */
