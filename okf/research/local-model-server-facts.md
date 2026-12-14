@@ -13,7 +13,7 @@ tags:
   - llama-cpp
   - unsloth
   - self-hosted
-timestamp: "2026-10-07T12:42:31Z"
+timestamp: "2026-12-14T00:59:32Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
