@@ -769,13 +769,16 @@ async def test_every_role_gets_an_own_pick_row_even_when_unset() -> None:
 
 @pytest.mark.parametrize("name", ["code-review", "open-code-review"])
 async def test_external_proxy_pick_and_order(monkeypatch, name) -> None:
-    """Both review cards keep the effort and give the runner its SE key route."""
+    """Both review cards keep the effort and give the runner its direct CLI route."""
     credential = SimpleNamespace(
         kind=CredentialKind.API_PROXY,
         provider=CredentialProvider.OPENAI,
         user_id=ADMIN.user_id,
         label="work",
         proxy_models=["gpt-6-luna"],
+        proxy_url="https://proxy.example",
+        tailnet_id=None,
+        secret_ref="vault/cli",
     )
     found = _plugin(
         external=True,
@@ -803,15 +806,19 @@ async def test_external_proxy_pick_and_order(monkeypatch, name) -> None:
     )
     session.get.side_effect = [SimpleNamespace(launch=PluginLaunch.ADMINS), credential]
     store = AsyncMock()
+    monkeypatch.setattr(
+        plugin_runs,
+        "read_current_secret",
+        AsyncMock(return_value=("vault/cli", "client-secret")),
+    )
     order = await plugin_runs.external_order(
-        session, store, ADMIN, name, gateway_base_url="https://gateway.test"
+        session, store, ADMIN, name, gateway_base_url=None
     )
     assert (order.model, order.effort, order.key_env) == (
         "gpt-6-luna",
         "xhigh",
-        "OPENAI_API_KEY",
+        None,
     )
-    assert (
-        "https://gateway.test/k/work/gpt-6-luna/v1" in order.files[".codex/config.toml"]
-    )
+    assert order.env["OPENAI_API_KEY"] == "client-secret"
+    assert "https://proxy.example/v1" in order.files[".codex/config.toml"]
     store.get.assert_not_awaited()

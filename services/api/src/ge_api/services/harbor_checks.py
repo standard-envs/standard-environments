@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.analyze_judging import judge_label
+from ge_api.services.api_proxy import proxy_launch
 from ge_api.services.credentials import (
     CredentialUnusable,
     assert_usable_for_run,
@@ -77,6 +78,7 @@ from ge_api.services.plugin_runs import (
     refuse_keyless_own_picks,
 )
 from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION
+from ge_cli_core.models.credential import CredentialKind
 from ge_cli_core.models.job_env import with_default_judge_effort
 from ge_cli_core.models.model_providers import own_key_judge_row, provider_for_harness
 from ge_cli_core.scrubber import scrub as shape_scrub
@@ -395,7 +397,6 @@ async def _checker_kwargs(
     agent: str,
     pick: PluginPick,
     gateway_model: str | None,
-    credential: UserCredential | None = None,
 ) -> dict[str, Any]:
     """The pick's options as Harbor agent kwargs, admitted as a run's are: on a gateway
     route against the routed model's catalog rows (`gateway_option_models`)."""
@@ -412,7 +413,7 @@ async def _checker_kwargs(
         )
     provider, _, _ = gateway_model.partition("/")
     served = await gateway_option_models(
-        catalogs, agent, gateway_model, session=session, credential=credential
+        catalogs, agent, gateway_model, session=session
     )
     return launch_option_kwargs(
         None,
@@ -578,9 +579,9 @@ async def enqueue_harbor_checks(
             if checker is None:
                 raise CredentialUnusable(f"your {agent} credential is not usable")
             bindings[CredentialRole.AGENT] = checker.credential_id
-        kwargs = await _checker_kwargs(
-            session, catalogs, agent, pick, gateway_model, credential
-        )
+        kwargs = await _checker_kwargs(session, catalogs, agent, pick, gateway_model)
+        if credential.kind is CredentialKind.API_PROXY:
+            model, kwargs = proxy_launch(agent, model, kwargs)
     except JobSubmissionRefused as exc:
         raise HarborChecksRefused(str(exc)) from exc
     # An own-key judge's route is frozen by the worker at launch from this binding.

@@ -768,7 +768,9 @@ replay keeps takes nothing else; `_usable`), then the newest job naming no crede
 to add, on every lane. Since 2026-11-11 the agent runs on any of the caller's live
 credentials of the source's provider in a kind the CLI's registry row takes
 (`_agent_credential`; an own-key gateway key keeps its own kind), the source's kind first, so a
-sign-in completes an API-key round and the reverse, and the refusal names both kinds.
+sign-in can complete an API-key round and the reverse. For a matching CLI,
+the chooser includes a saved CLI API proxy. That choice uses the proxy URL
+and client key directly.
 `agent_credential_id` picks one of them; another user's or another provider's is refused with
 409. A round that ran on no credential takes none, so a pick is refused with 409 naming what it
 ran on: "the owner's keys", or "a self-hosted model" (read as the owner's keys until

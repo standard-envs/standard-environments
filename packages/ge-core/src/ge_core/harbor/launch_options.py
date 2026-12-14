@@ -11,11 +11,7 @@ from dataclasses import dataclass, replace
 from functools import cache
 from typing import Any, Literal, Union, cast, get_args, get_origin
 
-from ge_cli_core.models.model_providers import (
-    MODEL_PROVIDERS,
-    PROXY_PROVIDERS,
-    ModelProvider,
-)
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
     load_custom_agent_class,
@@ -48,9 +44,7 @@ CATALOG_CONTEXT_WINDOWS = "context_windows"
 #: The launch option that names a run's reasoning level.
 EFFORT_OPTION = "reasoning_effort"
 #: Gateway providers accepting each harness-declared launch option.
-GATEWAY_OPTION_PROVIDERS = {
-    EFFORT_OPTION: ("openrouter", *(p.value for p in PROXY_PROVIDERS))
-}
+GATEWAY_OPTION_PROVIDERS = {EFFORT_OPTION: ("openrouter",)}
 #: Free strings an agent hands to the model untouched (mini-swe-agent, swe-agent):
 #: with no provider row binding them, their values are the model's catalog field.
 PASSTHROUGH_CATALOG_BINDINGS = {EFFORT_OPTION: CATALOG_EFFORTS}

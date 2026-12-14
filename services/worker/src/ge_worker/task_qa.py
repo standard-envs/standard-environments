@@ -22,6 +22,7 @@ from temporalio.exceptions import ApplicationError
 from ge_api.db.background import retry_beside, run_beside
 from ge_api.db.tables import PluginRunGatewayRoute, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_api.services.api_proxy import proxy_address, proxy_key
 from ge_api.services.credentials import (
     REFRESHABLE,
     claim_credential_use,
@@ -198,7 +199,7 @@ class TaskQaActivities:
             # holds it, as the generation secret is written only after this commit.
             runtime = (
                 await activate_gateway(deps, db, route, payer=credential.user_id)
-                if route is not None
+                if route is not None and kind is not CredentialKind.API_PROXY
                 else None
             )
             row.token_hash = hashlib.sha256(token.encode()).hexdigest()
@@ -223,7 +224,11 @@ class TaskQaActivities:
                 cas_bucket=deps.cas_bucket,
                 cas_project=deps.cas_project,
                 secret_version="pending",
-                gateway_base_url=runtime.base_url if runtime is not None else None,
+                gateway_base_url=proxy_address(credential)
+                if kind is CredentialKind.API_PROXY
+                else runtime.base_url
+                if runtime is not None
+                else None,
             )
         async with deps.sessions() as db, db.begin():
             # The ref the claim saw: an edit it waited for may have replaced the blob.
@@ -237,7 +242,12 @@ class TaskQaActivities:
             secret_ref, stored = await claimed_secret(
                 deps.sessions, deps.store, credential_id, secret_ref
             )
-            secret = agent_secret(cli.run, provider, kind, stored)
+            if kind is CredentialKind.API_PROXY:
+                if secret_ref != credential.secret_ref:
+                    raise ValueError("The proxy was replaced during launch")
+                secret = proxy_key(credential, stored)
+            else:
+                secret = agent_secret(cli.run, provider, kind, stored)
         version = await deps.secrets.ensure_secret(
             f"ge-task-qa-{session_id}-{generation}",
             json.dumps(

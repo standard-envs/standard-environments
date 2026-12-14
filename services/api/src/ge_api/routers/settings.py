@@ -13,7 +13,7 @@ check is `user_id` equality with no `is_admin` branch, and `CredentialForbidden`
 is a 403 rather than a 404 -- an admin who reaches for someone else's
 credential gets told no, not told it does not exist.
 
-**No route returns a stored secret**: plaintext resolves only via `resolve_for_run`;
+Vault reads omit secrets. An authenticated review order carries its CLI login.
 `POST /settings/api-keys` shows a new CLI key once and stores only its hash.
 """
 
@@ -123,12 +123,8 @@ from ge_api.services.credential_usage import (
     usage_http_client,
 )
 from ge_api.services.credential_vault_options import (
-    SE_KEY_PLACEHOLDER as SE_KEY_PLACEHOLDER,
-)
-from ge_api.services.credential_vault_options import (
     build_credential_options,
     credential_gateway_base_url,
-    credential_gateway_env,
 )
 from ge_api.services.credentials import (
     CredentialConflict,
@@ -187,7 +183,6 @@ from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.tailnets import check_tailnet, tailnet_key
 from ge_api.services.task_qa import artifact_download, conversational_plugin
 from ge_api.services.user_cli_models import listing_groups, request_sign_in_listings
-from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.models.model_providers import (
     gateway_only_credential_providers,
 )
@@ -209,6 +204,7 @@ from ge_core.models.credential import (
     provider_display_name,
     subscription_max_concurrency_default,
 )
+from ge_core.models.saved_key_routes import saved_key_route
 
 # Shared with the worker and plugin_results (Codex, PR 883, shown invalid): the API
 # already imports plugin_exec's names and limits; Harbor loads only inside functions.
@@ -399,15 +395,26 @@ def _usability(credential: UserCredential) -> tuple[CredentialHealth, str | None
     return health, unusable_reason(credential, health)
 
 
+#: Stands for the SE key in a saved key's lines; its text is never kept.
+SE_KEY_PLACEHOLDER = "<your SE key>"
+
+
 def _gateway_env(
     credential: UserCredential, base_url: str | None
 ) -> dict[str, str] | None:
     """This saved key's gateway variables, for an API key a run could use (live and
     unexpired) that the gateway can serve."""
-    if credential_health(credential) not in RUNNABLE_HEALTH:
+    if (
+        base_url is None
+        or credential_health(credential) not in RUNNABLE_HEALTH
+        or credential.kind is not CredentialKind.API_KEY
+    ):
         return None
-    return credential_gateway_env(
-        credential.provider, credential.kind, credential.label, base_url
+    route = saved_key_route(credential.credential_id, credential.provider)
+    if route is None:
+        return None
+    return route.client_env(
+        base_url=base_url, name=credential.label, key=SE_KEY_PLACEHOLDER
     )
 
 
@@ -498,7 +505,7 @@ def _refuse_disabled_byok(
     """409 for new custody of a gateway-only key while user-funded routing is off."""
     if (
         provider in gateway_only_credential_providers()
-        or kind is CredentialKind.API_PROXY
+        and kind is not CredentialKind.API_PROXY
     ) and not services.settings.cheaperinference_byok_enabled:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -2065,7 +2072,9 @@ async def post_plugin_order(
         harness=order.harness,
         model=order.model,
         effort=order.effort,
-        credential="api_key" if order.credential in GATEWAY_KINDS else "sign_in",
+        credential="api_key"
+        if order.credential in (CredentialKind.API_KEY, CredentialKind.API_PROXY)
+        else "sign_in",
         env=dict(order.env),
         files=dict(order.files),
         key_env=order.key_env,

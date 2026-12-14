@@ -1910,7 +1910,7 @@ def _usable(
             sa.and_(
                 *cli,
                 UserCredential.provider == row.credential_provider,
-                UserCredential.kind.in_(row.credential_kinds),
+                UserCredential.kind.in_(row.cli_kinds),
             )
         )
     return (
@@ -1937,7 +1937,7 @@ def _agent_kinds(
     does not own, or no CLI (a gateway route's key), keeps the source's kind."""
     row = provider_row_for_harness(harness) if harness is not None else None
     if row is not None and row.credential_provider is source.provider:
-        return row.credential_kinds
+        return row.cli_kinds
     return (source.kind,)
 
 

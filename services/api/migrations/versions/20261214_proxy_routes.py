@@ -1,4 +1,4 @@
-"""Store CLI model capabilities and sync proxy changes through the saved-key queue."""
+"""Store CLI model capabilities alongside the saved IDs."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -16,27 +16,16 @@ def upgrade() -> None:
         "user_credentials",
         sa.Column("proxy_capabilities", postgresql.JSONB()),
     )
-    fields = (
-        "secret_ref",
-        "fingerprint",
-        "label",
-        "revoked_at",
-        "proxy_listed_at",
-        "proxy_url",
-        "tailnet_id",
-    )
-    old = ", ".join(f"OLD.{field}" for field in fields)
-    new = ", ".join(f"NEW.{field}" for field in fields)
-    # bounded: create one trigger without scanning or rewriting existing rows.
-    op.execute(f"""
-        CREATE TRIGGER gateway_sync_proxy_key AFTER UPDATE OF {", ".join(fields)}
-        ON user_credentials FOR EACH ROW
-        WHEN (NEW.kind = 'api_proxy' AND ({old}) IS DISTINCT FROM ({new}))
-        EXECUTE FUNCTION gateway_sync_saved_key()
-    """)
+
+    # bounded: only plugin preferences referencing existing proxy credentials.
+    for table in ("plugin_settings", "plugin_role_settings", "user_plugin_picks"):
+        op.execute(
+            f"""UPDATE {table} SET via_gateway = false
+                WHERE via_gateway AND credential_id IN
+                (SELECT credential_id FROM user_credentials WHERE kind = 'api_proxy')"""
+        )
 
 
 def downgrade() -> None:
-    """Restore ID-only listings and API-key-only sync."""
-    op.execute("DROP TRIGGER gateway_sync_proxy_key ON user_credentials")
+    """Restore ID-only listings."""
     op.drop_column("user_credentials", "proxy_capabilities")

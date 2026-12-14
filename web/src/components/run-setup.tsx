@@ -1118,7 +1118,7 @@ export function JudgeControls({
                 disabled={!credential.usable}
                 title={credential.usable ? undefined : credential.unusableReason}
               >
-                {credential.label} ({credential.provider})
+                {credential.label} ({credential.provider}{credential.kind === "api_proxy" ? " · CLI proxy" : ""})
                 {credential.usable
                   ? ""
                   : ` — ${credential.unusableReason ?? credential.health}`}
@@ -1129,7 +1129,7 @@ export function JudgeControls({
       ) : null}
       {judgeBackend && soleUsableCredentialIsSelected ? (
         <span className="font-mono text-[10px] text-faint">
-          judge credential: {soleJudgeCredential.label} ({soleJudgeCredential.provider})
+          judge credential: {soleJudgeCredential.label} ({soleJudgeCredential.provider}{soleJudgeCredential.kind === "api_proxy" ? " · CLI proxy" : ""})
         </span>
       ) : null}
       {judgeBackend && judgeCredentialsLoading ? (

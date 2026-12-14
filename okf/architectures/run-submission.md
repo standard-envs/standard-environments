@@ -536,6 +536,10 @@ the gateway intent from that retained route before any provider catalog request.
 The normal locked comparison still checks fanout, environment, credentials,
 budget, and gateway identity before returning the active job. A new job checks the selected login's model list. An API proxy uses its
 own saved listing to check both the model and any selected reasoning effort.
+The benchmark launcher submits a native credential with its selected agent.
+Grading binds a separate credential matching the CLI judge. Each role reads
+its own proxy endpoint and key without a LiteLLM route. Switching from a
+Studio server drops the alias and local options before the next selection.
 Missing or stale model rates never block a BYOK launch.
 A proxy can report a vendor's model name without proving its identity. Ingestion
 and configuration backfill therefore group these scores under `api-proxy`

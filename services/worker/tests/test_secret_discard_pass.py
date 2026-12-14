@@ -283,8 +283,8 @@ async def test_a_route_moved_to_a_new_gateway_gives_up_its_old_key(
     assert given_up == (["file:before"] if moved else [])
 
 
-async def test_proxy_gateway_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The gateway registers the vault key. The runtime receives a one-model key."""
+async def test_proxy_cli_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The plugin receives the route and key, even with no gateway."""
     gateway = FakeGateway()
     credential = UserCredential(
         credential_id=uuid4(),
@@ -309,16 +309,26 @@ async def test_proxy_gateway_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: SimpleNamespace(meter=SimpleNamespace(gateway_hook_token="test-token")),
     )
     deps: Any = SimpleNamespace(
-        gateway=gateway, byok_enabled=True, store=store, catalogs=None
+        gateway=gateway,
+        byok_enabled=True,
+        store=store,
+        catalogs=None,
+        sessions=AsyncMock(),
     )
-    runtime = await plugin_runs.activate_gateway(deps, session, route, payer="owner")
-    assert gateway.registered[0].api_key.get_secret_value() == "vault-key"
-    assert gateway.registered[0].api_base.startswith("http://127.0.0.1:4000/ge-cli/")
-    assert gateway.registered[0].api_base.endswith("/v1")
-    assert gateway.prepared[0].model == "gpt-6-luna"
-    assert gateway.prepared[0].deployment_alias == route.deployment_alias
-    assert runtime.key == "sk-run-key"
-    assert runtime.base_url == "https://gateway.example"
+    session.get.side_effect = [None]
+    checked = plugin_runs._CheckedRole(
+        "reviewer",
+        SimpleNamespace(model="gpt-6-luna", picked_model=None),
+        plugin_runs.pinned_cli("codex").run,
+        credential,
+    )
+    role = await plugin_runs._activate_role(
+        deps, session, SimpleNamespace(analysis_id=uuid4()), checked
+    )
+    _, key = await plugin_runs._role_secret(deps, role)
+    assert role.base_url == "https://proxy.example/cli"
+    assert key == "vault-key"
+    assert not gateway.prepared and not gateway.registered
     session.get.side_effect = [credential]
     with pytest.raises(CredentialForbidden):
         await plugin_runs.activate_gateway(deps, session, route, payer="different-user")

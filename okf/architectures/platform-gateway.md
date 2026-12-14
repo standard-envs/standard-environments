@@ -153,32 +153,20 @@ listing must still match the version of the owner's Tailscale key used for
 discovery. Omitting the network on a key rotation retains the link. Explicit
 null clears it. For a public proxy
 the API checks every resolved address.
-The worker checks the destination against the frozen route and resolves it again.
-The worker signs the address, URL and key with `GE_METER__GATEWAY_HOOK_TOKEN`.
-The login entry points at the private LiteLLM listener's `/ge-cli/` route on port
-4000. Deploy the updated `ge_callbacks.py` with the matching `GE_GATEWAY_API_TOKEN`.
-This route checks the signature and forwards inference to the signed public IP over
-HTTPS with the original hostname. Overlapping public calls share an HTTPX
-pool only for the same verified signature, which binds the URL, IP and key.
-Two hostnames on one IP therefore keep separate TLS connections.
-Claude uses Messages and the other providers use
-the OpenAI-compatible endpoint. Each task or internal role receives its own GE key.
-External review orders and the owner's SE key use the same signed destination
-through `/k/<name>`. On first use the API supplies the gateway with the proxy
-key and listed model IDs. The callback checks the model against that list.
-Changing the key, destination, label or listing, or revoking the credential,
-queues the existing saved-key sync through `gateway_sync_proxy_key`.
-For Tailscale, the worker signs the credential and network IDs in place of the IP.
-LiteLLM sends the signature and operation to `GE_GATEWAY_API_URL` at
-`/internal/gateway/tailnet`. Overlapping calls on one signed network share
-one HTTPX connection pool per gateway process. Calls wait for a free connection
-before reaching the web relay. On both paths the gateway discards cookies
-and closes the pool when the last call ends. The web relay streams only the required headers
-and body. The API checks the hook token, re-derives the signature from the active
-credential and fetches the owner's linked key. Only this process has both keys.
+A CLI API proxy has no LiteLLM registration, saved-key sync, named gateway
+address or virtual key. The worker gives each CLI its endpoint and key through
+its existing provider settings. The CLI sends the model ID and selected effort
+to the public proxy directly. The proxy controls what the client key can do.
+
+For a linked network the CLI posts to
+`/api/cli-proxy/<credential_id>/v1/<operation>` on the public HTTPS origin
+(`GE_WORKER_TASK_QA_API_URL` or `GE_API_WEB_ORIGIN`). The web route forwards the
+request to the API without cookies. The API verifies a client key derived from
+the current proxy secret, vault reference, URL, credential ID and network ID.
+It opens the saved network and substitutes the stored client key for that hop.
 `ge-tailnet` joins an ephemeral userspace node with in-memory state, selects
 the advertised peer by its full DNS name and bridges TLS bytes over a private
-Unix socket. A disconnect during the dial cancels it. Both relays preserve
+Unix socket. A disconnect during the dial cancels it. The web and API handlers preserve
 repeated query parameters and close their upstream connections even if the
 caller disconnects before receiving headers. Messages requests on the private
 relay use the stored client key in `x-api-key`. Socket reuse requires the same link, auth key, peer and port.

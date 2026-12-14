@@ -91,6 +91,16 @@ describe("targetForCredential onto a key whose list lacks the pick (T14b)", () =
       credentialChoices: [choice("key-a", ["gpt-6.1-sol", "gpt-5.4"]), choice("key-b", ["gpt-5.4"])],
     };
   };
+  it("clears a restored Studio alias on a CLI proxy even without a gateway flag", () => {
+    const proxy = { ...keyB, kind: "api_proxy" as const };
+    const next = targetForCredential(codex(true), {
+      harness: "codex", providerModelId: "sh-128abc01-muse-gguf", compaction: false,
+    }, proxy);
+    expect(next.providerModelId).toBe("gpt-5.4");
+    expect(next).not.toHaveProperty("gateway");
+    expect(next).not.toHaveProperty("compaction");
+  });
+
   const keyB: Credential = {
     id: "key-b",
     provider: "openai",
@@ -153,6 +163,16 @@ describe("targetForByokRoute (T14b)", () => {
   it("gives a native pick the key does not offer the route's default, across id namespaces", () => {
     const native = { harness: "codex", providerModelId: "gpt-6.1-sol", credentialId: "key-a" };
     expect(targetForByokRoute(codex, native, route).providerModelId).toBe("cheaperinference/acme");
+  });
+
+  it("drops Studio model state when moving onto a credential", () => {
+    const alias = "sh-128abc01-muse-gguf";
+    const fromStudio = { ...codex, selfHostedModels: { ...route.catalog, choices: [alias] } };
+    const next = targetForByokRoute(fromStudio, {
+      harness: "codex", providerModelId: alias, gateway: "litellm", compaction: false,
+    }, route);
+    expect(next.providerModelId).toBe("cheaperinference/acme");
+    expect(next).not.toHaveProperty("compaction");
   });
 
   it("keeps a gateway pick the key lacks, for Run to name", () => {

@@ -3787,30 +3787,29 @@ describe("AgentSelector launch options (layer 3)", () => {
       provider: "openai", kind: "api_proxy", credentialSource: "byo_api_key",
     });
     const listed: AgentCatalogModel = {
-      ...astra, providerModelId: id, harborModelName: id, provider: "openai",
+      ...astra, providerModelId: "gpt-6-luna", harborModelName: id, provider: "openai",
       efforts: ["low", "medium", "high", "xhigh", "max"], contextLength: 272000,
       inputModalities: ["text", "image"], outputModalities: ["text"],
       supportedParameters: ["reasoning_effort"], price: null,
     };
     const routed: AgentRosterEntry = {
-      ...codex,
-      launchOptions: codex.launchOptions!.map((option) => option.name === "reasoning_effort"
-        ? { ...option, gatewayProviders: ["openrouter", "openai"] } : option),
-      modelRoutes: [{
-        provider: "openai", credentialId: proxy.id, credentialLabel: proxy.label, gateway: "litellm",
-        catalog: { state: "gateway_proven", freshness: "fresh", choices: [id], models: [listed] },
+      ...codex, credentialProvider: "openai", credentialKinds: ["api_key", "api_proxy"],
+      credentialChoices: [{
+        provider: "openai", credentialId: proxy.id, label: proxy.label, kind: "api_proxy", source: "byo_api_key", preferred: false,
+        modelCatalog: { state: "credential_derived", freshness: "fresh", choices: [id], models: [listed] },
       }],
     };
     render(<AgentSelector {...selectorRoster([routed])} credentials={[proxy]}
-      targets={[{ harness: "codex", providerModelId: id, gateway: "litellm",
+      targets={[{ harness: "codex", providerModelId: listed.providerModelId,
         credentialId: proxy.id, credentialSource: "byo_api_key" }]} onTargetsChange={onTargetsChange} />);
-    expect(screen.getByText("work · API proxy")).toBeInTheDocument();
+    expect(screen.getByText("work · CLI API proxy")).toBeInTheDocument();
     expect(screen.getByText("272,000 context · text, image → text · reasoning_effort")).toBeInTheDocument();
     expect(within(effort()!).queryByRole("option", { name: "ultra" })).toBeNull();
     await user.selectOptions(effort()!, "xhigh");
     expect(onTargetsChange).toHaveBeenLastCalledWith([expect.objectContaining({
-      credentialId: proxy.id, gateway: "litellm", options: { reasoning_effort: "xhigh" },
+      credentialId: proxy.id, options: { reasoning_effort: "xhigh" },
     })]);
+    expect(onTargetsChange.mock.lastCall![0][0]).not.toHaveProperty("gateway");
   });
 
   /** The selected supported effort reaches the gateway target callback. */

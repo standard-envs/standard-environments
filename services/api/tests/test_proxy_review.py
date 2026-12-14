@@ -99,10 +99,20 @@ async def test_rotate_secret_retains_network_unless_explicitly_cleared(
     assert replace.await_args.kwargs["tailnet_id"] == expected
 
 
-def test_proxy_judge_uses_only_its_own_gateway_selector():
-    """A listed proxy judge may use a scoped key, never a direct credential."""
+@pytest.mark.parametrize(
+    ("provider", "judge"),
+    [("openai", "codex"), ("anthropic", "claude-code"), ("antigravity", "agy")],
+)
+def test_proxy_judge_uses_cli_without_gateway(provider, judge):
+    """A proxy belongs beside logins for the selected CLI judge."""
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS, serves_judge
+
     row = _proxy()
-    assert jobs._judge_credential_refusal("openai/byok/openai/gpt-5", row) is None
+    row.provider = CredentialProvider(provider)
+    assert serves_judge(row.provider, row.kind)
+    assert row.kind in MODEL_PROVIDERS[judge].judge_kinds(own_key=False)
+    assert jobs._judge_credential_refusal(judge, row) is None
+    assert jobs._judge_credential_refusal("openai/byok/openai/gpt-5", row)
     assert jobs._judge_credential_refusal("openai/byok/anthropic/claude-5", row)
 
 
@@ -128,23 +138,24 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     from contextlib import asynccontextmanager
 
     import httpx
-    from pydantic import SecretStr
     from starlette.requests import Request
 
-    from ge_api.routers import internal_gateway as relay
-    from ge_core.adapters.litellm_proxy import proxy_egress_base
+    from ge_api.routers import cli_proxy as relay
+    from ge_api.services.api_proxy import proxy_material
 
     row, services, session = _proxy(), MagicMock(), AsyncMock()
     row.provider = CredentialProvider.ANTHROPIC
     services.settings.meter.gateway_hook_token = "hook"
     services.secrets.get = AsyncMock(side_effect=["client", "ts"])
     session.scalar.side_effect = [row, "ref"]
-    signed = proxy_egress_base(
-        row.proxy_url,
-        f"tailnet:{row.credential_id}:{row.tailnet_id}",
-        SecretStr("client"),
-        "hook",
+    monkeypatch.setenv("GE_WORKER_TASK_QA_API_URL", "https://app.example")
+    material = proxy_material(row, "client", "claude-code")
+    assert (
+        material.env["ANTHROPIC_BASE_URL"]
+        == f"https://app.example/api/cli-proxy/{row.credential_id}"
     )
+    token = material.env["ANTHROPIC_API_KEY"]
+    assert token != "client" and "ts" not in token
     sent = []
 
     @asynccontextmanager
@@ -167,18 +178,16 @@ async def test_private_relay_preserves_messages_and_disconnect_cleanup(
     scope = {
         "type": "http",
         "asgi": {"spec_version": "2.4"},
-        "headers": [],
+        "headers": [(b"x-api-key", token.encode())],
         "query_string": b"tag=a&tag=b",
     }
     receive = AsyncMock(return_value={"type": "http.request", "body": b"{}"})
-    response = await relay.tailnet_request(
+    response = await relay.cli_tailnet(
         Request(scope, receive),
         session,
         services,
         row.credential_id,
         "messages",
-        signed.split("/")[-2],
-        "hook",
     )
     if disconnect:
         with pytest.raises(RuntimeError, match="gone"):

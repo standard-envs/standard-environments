@@ -42,7 +42,12 @@ from ge_api.plugin_inputs import (
 from ge_api.plugin_result_files import read_plugin_result
 from ge_api.services.analysis_findings import keep_findings
 from ge_api.services.analysis_usage import retain_final_usage
-from ge_api.services.api_proxy import gateway_base, gateway_provider
+from ge_api.services.api_proxy import (
+    gateway_base,
+    gateway_provider,
+    proxy_address,
+    proxy_key,
+)
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
@@ -966,7 +971,7 @@ async def activate_gateway(
         session,
         lifecycle,
         route=route,
-        api_base=await gateway_base(credential, route.catalog_endpoint, api_key),
+        api_base=gateway_base(credential),
         api_key=api_key,
     )
     activated = await lifecycle.prepare(
@@ -1277,6 +1282,7 @@ class _RoleLaunch:
     credential_id: UUID
     secret_ref: str
     runtime: GatewayRuntime | None
+    proxy: UserCredential | None = None
 
     @property
     def model(self) -> str:
@@ -1291,6 +1297,8 @@ class _RoleLaunch:
     @property
     def base_url(self) -> str | None:
         """The gateway address the role's key is for; None for a sign-in."""
+        if self.proxy is not None:
+            return proxy_address(self.proxy)
         return self.runtime.base_url if self.runtime is not None else None
 
 
@@ -1425,7 +1433,7 @@ async def _activate_role(
     # jobs' `_gateway_runtime` does, stops a twin.
     runtime = (
         await activate_gateway(deps, session, route, payer=credential.user_id)
-        if route is not None
+        if route is not None and credential.kind is not CredentialKind.API_PROXY
         else None
     )
     return _RoleLaunch(
@@ -1437,6 +1445,7 @@ async def _activate_role(
         credential.credential_id,
         credential.secret_ref,
         runtime,
+        credential if credential.kind is CredentialKind.API_PROXY else None,
     )
 
 
@@ -1451,6 +1460,10 @@ async def _role_secret(
     ref, stored = await claimed_secret(
         deps.sessions, deps.store, item.credential_id, item.secret_ref
     )
+    if item.proxy is not None:
+        if ref != item.proxy.secret_ref:
+            raise PluginRunUnavailable("The proxy was replaced during launch")
+        return item, proxy_key(item.proxy, stored)
     secret = agent_secret(item.run, item.provider, item.kind, stored)
     return replace(item, secret_ref=ref), secret
 

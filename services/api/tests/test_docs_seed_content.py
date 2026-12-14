@@ -1069,3 +1069,16 @@ def test_trial_guide_names_the_empty_preview_option_and_what_it_leaves_alone():
     assert "steps/<name>/agent/trajectory.json" in text
     assert "empty 204 instead of a 404" in text
     assert "a purged run, a trial it may not read or a server error" in text
+
+
+def test_cli_proxy_guides_separate_agent_judge_and_backend_keys():
+    """A benchmark launch and a backend call use the same saved proxy endpoint."""
+    agent = _text(_block("benchmarks", "benchmarks-cli-proxy-agent"))
+    judge = _text(_block("run-setup", "run-setup-cli-proxy-judge"))
+    backend = _text(
+        _block("settings-credentials", "settings-credentials-cli-proxy-curl")
+    )
+    assert "Credential / route" in agent and "reasoning effort" in agent
+    assert "judge credential" in judge and "claude-code" in judge
+    assert "$CLI_PROXY_URL/v1/models" in backend and "Bearer $CLI_PROXY_KEY" in backend
+    assert "SE_API_KEY" not in backend

@@ -260,10 +260,10 @@ and is a stored list with no `fresh_until` (a live read's list has one and would
 nothing rebuilds). Both need
 `cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
 natively is left to its credential path. With the flag those are the row's only own-key routes:
-a trial's gateway proof adds none. A CLI API proxy gets its own `byo_api_key`
-route with the saved model list even beside the same provider's native credential.
-Grok and Antigravity accept the proxy route while retaining their sign-in path.
-The selector labels a proxy credential and shows only known capabilities.
+a trial's gateway proof adds none. A CLI API proxy appears as a native credential
+choice with its saved model list. It can coexist with the provider's other
+sign-ins. A compatible CLI can use another provider's proxy by explicit choice.
+The selector labels the credential and shows only known capabilities.
 A Codex listing includes visible models only. ID-only listings omit image,
 audio and realtime endpoints identified by the proxy catalog filter.
 The flag also drops the
@@ -682,7 +682,7 @@ default, the roster no longer hides the native path. Each item carries:
   aider, computer-1) is an `enum` with `catalog_field: "efforts"` and empty `choices`:
   the picked model's tiers are its only values. cline-cli and antigravity-sdk keep theirs
   hidden (each maps effort into its own levels). `gateway_providers` lists providers
-  accepting the option on a gateway route. OpenRouter and API proxy routes intersect
+  accepting the option on a gateway route. OpenRouter routes and native CLI proxies intersect
   reasoning choices with catalog efforts, and an option with empty `choices` takes the efforts whole.
   An empty list keeps the option native-only. Denied names (`test_cmd`, `permission_mode`, cost limits, ...)
   never appear; a harness Harbor never pinned lists none. The web maps the

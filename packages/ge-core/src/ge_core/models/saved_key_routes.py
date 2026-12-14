@@ -25,7 +25,6 @@ __all__ = [
     "SE_KEY_PREFIX",
     "URL_REASONING_LEVELS",
     "SavedKeyRoute",
-    "saved_key_client_env",
     "saved_key_credential_name",
     "saved_key_name",
     "saved_key_providers",
@@ -106,7 +105,6 @@ class SavedKeyRoute:
     api_base: str
     #: The protocol this provider's own SDK speaks, from its upstream row.
     client_protocol: GatewayProtocol = GatewayProtocol.OPENAI_COMPATIBLE
-    models: tuple[str, ...] | None = None
 
     @property
     def entry(self) -> str:
@@ -116,21 +114,12 @@ class SavedKeyRoute:
     def client_env(self, *, base_url: str, name: str, key: str) -> dict[str, str]:
         """The variables a caller sets to reach this saved key, named *name*, at
         *base_url*: its provider SDK's base URL and key variables."""
-        return saved_key_client_env(
-            self.client_protocol, base_url=base_url, name=name, key=key
-        )
-
-
-def saved_key_client_env(
-    protocol: GatewayProtocol, *, base_url: str, name: str, key: str
-) -> dict[str, str]:
-    """Name the SE key and address in the CLI's own environment variables."""
-    channel = gateway_protocol_definition(protocol)
-    env = channel.runtime_env(key=key, base_url=f"{base_url}/k/{name}")
-    personal = PERSONAL_KEY_ENV.get(protocol)
-    if personal is not None:
-        env[personal] = env.pop(channel.api_key_env)
-    return env
+        channel = gateway_protocol_definition(self.client_protocol)
+        env = channel.runtime_env(key=key, base_url=f"{base_url}/k/{name}")
+        personal = PERSONAL_KEY_ENV.get(self.client_protocol)
+        if personal is not None:
+            env[personal] = env.pop(channel.api_key_env)
+        return env
 
 
 def saved_key_route(

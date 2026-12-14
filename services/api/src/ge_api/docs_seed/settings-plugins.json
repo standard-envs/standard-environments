@@ -689,7 +689,7 @@
       "content": [
         {
           "type": "text",
-          "text": "The harnesses offered are Codex, Claude Code and Antigravity. Codex and Claude Code take their own provider's sign-in or any saved API key the gateway can call; Antigravity takes its own sign-in. All three can use a saved API proxy. Choose its route, pick a listed model and select a reasoning effort when offered.",
+          "text": "Code Review and Open Code Review support Codex, Claude Code and Antigravity. Each accepts its own sign-in or a CLI API proxy. Codex and Claude Code also accept supported gateway API keys. On the reviewer card choose Harness, then the named proxy under Credential / route. Select a model from that credential and its reasoning effort if offered, for example codex, gpt-6-luna and xhigh. Choose Save. Each plugin role has its own selection.",
           "styles": {}
         }
       ],
@@ -702,7 +702,7 @@
       "content": [
         {
           "type": "text",
-          "text": "With a sign-in, the runner is sent that login, so it leaves the platform for the machine the review runs on. With an API key or API proxy, the runner is sent only the gateway address for that saved key and calls it with its own SE key; the saved key stays on the platform.",
+          "text": "The review runner uses the owner’s SE key to retrieve the saved configuration. With a sign-in it receives the login. With a CLI API proxy it receives the endpoint and client key for the CLI. The provider login stays on the proxy. For a private network the runner receives a key for the private connection. Neither proxy path needs a run-scoped LiteLLM key. A regular gateway API key stays on the platform and the runner calls its gateway address with the SE key.",
           "styles": {}
         }
       ],
@@ -1343,6 +1343,8 @@
     }
   ],
   "source_refs": [
+    "okf/architectures/run-submission.md",
+    "okf/adrs/adr-0040-cli-api-proxy.md",
     "okf/architectures/run-analysis-plugin.md",
     "okf/architectures/zero-display-sync.md",
     "okf/architectures/task-qa.md",

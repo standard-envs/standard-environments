@@ -64,7 +64,11 @@ from ge_api.db.tables import (
 from ge_api.db.tables.credentials import UserTailnet
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import live_chats, mark_access_looks, runs_spending
-from ge_api.services.api_proxy import store_proxy_catalog
+from ge_api.services.api_proxy import (
+    proxy_material,
+    store_proxy_catalog,
+    supports_proxy,
+)
 from ge_api.services.gateway_cleanup import (
     discard_secret,
     request_gateway_cleanup,
@@ -82,7 +86,6 @@ from ge_api.services.user_cli_models import (
     request_sign_in_listings,
 )
 from ge_cli_core.models.model_providers import (
-    PROXY_PROVIDERS,
     gateway_only_credential_providers,
     litellm_byok_provider,
     own_key_gateway_providers,
@@ -1025,6 +1028,8 @@ async def preflight_probe(
                 credential = await read_credential(
                     session, credential_id=credential_id, user_id=user_id
                 )
+                if credential.kind is CredentialKind.API_PROXY:
+                    continue
                 # Review (a refreshed sign-in skips its probe) does not hold: no kind in
                 # `REFRESHABLE` has a probe.
                 secret = await store.get(credential.secret_ref)
@@ -1457,6 +1462,8 @@ async def select_credentials_for_job(
             for agent, requirement in zip(
                 credential_requiring_agents, requirements, strict=True
             ):
+                if explicit.kind is CredentialKind.API_PROXY and supports_proxy(agent):
+                    continue
                 if requirement is None:
                     raise CredentialUnusable(
                         f"credential mapping unavailable for agent {agent}"
@@ -1566,7 +1573,10 @@ async def candidate_credentials_for_agent(
         session, user_id=user_id, include_revoked=include_revoked
     )
     return requirement, [
-        c for c in all_candidates if c.provider is provider and c.kind in kinds
+        c
+        for c in all_candidates
+        if (c.provider is provider and c.kind in kinds)
+        or (c.kind is CredentialKind.API_PROXY and supports_proxy(agent))
     ]
 
 
@@ -1586,6 +1596,7 @@ async def resolve_job_credentials(
     *,
     bindings: Mapping[CredentialRole, UUID],
     user_id: str,
+    harness: str | None = None,
     now: datetime | None = None,
 ) -> dict[CredentialRole, CredentialMaterial]:
     """Resolve each credential without collapsing its security role.
@@ -1600,7 +1611,12 @@ async def resolve_job_credentials(
     resolved_by_role: dict[CredentialRole, CredentialMaterial] = {}
     for role, credential_id in bindings.items():
         resolved_by_role[role] = await resolve_for_run(
-            session, store, credential_id=credential_id, user_id=user_id, now=now
+            session,
+            store,
+            credential_id=credential_id,
+            user_id=user_id,
+            now=now,
+            harness=harness if role is CredentialRole.AGENT else None,
         )
     return resolved_by_role
 
@@ -2583,6 +2599,7 @@ async def resolve_for_run(
     credential_id: UUID,
     user_id: str,
     now: datetime | None = None,
+    harness: str | None = None,
 ) -> CredentialMaterial:
     """A credential, turned into the environment a run needs.
 
@@ -2603,7 +2620,11 @@ async def resolve_for_run(
         session, store, credential_id=credential_id, user_id=user_id, now=now
     )
     try:
-        material = env_for(credential.provider, credential.kind, secret)
+        material = (
+            proxy_material(credential, secret, harness)
+            if credential.kind is CredentialKind.API_PROXY
+            else env_for(credential.provider, credential.kind, secret)
+        )
     except CredentialNotMaterialisable as exc:
         raise CredentialUnusable(str(exc)) from exc
     except ValueError:
@@ -2637,16 +2658,8 @@ async def resolve_gateway_api_key(
     moment = now or datetime.now(UTC)
     health = credential_health(credential, now=moment)
     if (
-        not (
-            (
-                credential.kind is CredentialKind.API_KEY
-                and credential.provider in own_key_gateway_providers()
-            )
-            or (
-                credential.kind is CredentialKind.API_PROXY
-                and credential.provider in PROXY_PROVIDERS
-            )
-        )
+        credential.kind is not CredentialKind.API_KEY
+        or credential.provider not in own_key_gateway_providers()
         or health not in RUNNABLE_HEALTH
     ):
         raise CredentialUnusable("gateway credential is not runnable")

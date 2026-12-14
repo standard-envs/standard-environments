@@ -190,8 +190,7 @@ covers:
 
 ## Trial analysis credentials
 
-Analysis readiness includes the caller's API proxy credentials when matching a
-user-funded gateway route. It prefers the original usable credential. The
+Analysis readiness treats a CLI proxy as a native credential. It prefers the original usable credential. The
 selected login still has to list the model when the analysis launches.
 
 ## Result presentation

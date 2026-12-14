@@ -28,20 +28,12 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.db.tables.identity import ApiKey
-from ge_api.services.api_proxy import (
-    gateway_base,
-    proxy_catalog,
-    proxy_channel,
-    proxy_protocol,
-)
 from ge_api.services.credentials import credential_health
 from ge_api.services.identity import can_sign_in
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, wait_for_change, worker_wakes
-from ge_cli_core.models.model_providers import PROXY_PROVIDERS
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.models.saved_key_routes import (
-    SavedKeyRoute,
     saved_key_credential_name,
     saved_key_providers,
     saved_key_route,
@@ -248,19 +240,10 @@ async def grant_se_key(
     return reaches
 
 
-_SavedKeyState = tuple[str, str, bool, str, datetime | None]
-
-
-def _saved_key_state(credential: UserCredential) -> _SavedKeyState:
+def _saved_key_state(credential: UserCredential) -> tuple[str, str, bool]:
     """What the gateway should hold for a saved key: its name, its value's
     fingerprint, and whether it is revoked."""
-    return (
-        credential.label,
-        credential.fingerprint,
-        credential.revoked_at is not None,
-        credential.secret_ref,
-        credential.proxy_listed_at,
-    )
+    return credential.label, credential.fingerprint, credential.revoked_at is not None
 
 
 async def _apply(
@@ -273,7 +256,7 @@ async def _apply(
 ) -> None:
     """Write this saved key's current state to LiteLLM and record it on *held*; a
     name is recorded before a key lands under it, so a later settle can blank it."""
-    name, fingerprint, revoked, secret_ref, _ = _saved_key_state(credential)
+    name, fingerprint, revoked = _saved_key_state(credential)
     owner = credential.user_id
     old = held.synced_name
     # Another settle may record a newer name before this one's last write lands, so
@@ -281,13 +264,8 @@ async def _apply(
     stale = {each for each in (old, wrote) if each is not None and each != name}
     registered_at = held.registered_at
     now = datetime.now(UTC)
-    proxy = credential.kind is CredentialKind.API_PROXY
-    route = (
-        None
-        if proxy
-        else saved_key_route(credential.credential_id, credential.provider)
-    )
-    if revoked or (route is None and not proxy):
+    route = saved_key_route(credential.credential_id, credential.provider)
+    if revoked or route is None:
         # A key saved since under this name is held again on its next call. Skipping the
         # blank because another live key has the name would keep this revoked value
         # serving it: the hook asks the API only about a blank or missing credential.
@@ -295,26 +273,17 @@ async def _apply(
             await lifecycle.retire_saved_key(saved_key_credential_name(owner, each))
         held.retired_at = now
         return
+    secret_ref = credential.secret_ref
     # A key saved since under an old name is held again on its next call.
     for each in sorted(stale):
         await lifecycle.retire_saved_key(saved_key_credential_name(owner, each))
     if old != name:
         held.synced_name = name
         await session.commit()
+    secret = await store.get(secret_ref)
     credential_name = saved_key_credential_name(owner, name)
     try:
-        secret = SecretStr(await store.get(secret_ref))
-        if proxy:
-            catalog = proxy_catalog(credential)
-            route = SavedKeyRoute(
-                credential.credential_id,
-                proxy_channel(credential.provider).harbor_provider,
-                await gateway_base(credential, catalog.endpoint, secret),
-                proxy_protocol(credential.provider),
-                tuple(model.provider_model_id for model in catalog.models),
-            )
-        assert route is not None
-        await lifecycle.hold_saved_key(credential_name, route, secret)
+        await lifecycle.hold_saved_key(credential_name, route, SecretStr(secret))
     except Exception:
         # A write that lost its reply may land after a newer edit's settle, with nothing
         # left to blank it, so a failed write leaves its name blank for the next call to
@@ -339,7 +308,7 @@ async def settle_saved_key(
 ) -> bool:
     """Bring LiteLLM to this saved key's state with no lock: write it, re-read, and
     write again while it moved; False when it kept moving, left to its newer asks."""
-    applied: _SavedKeyState | None = None
+    applied: tuple[str, str, bool] | None = None
     for _ in range(SETTLE_ROUNDS):
         credential = await session.get(
             UserCredential, credential_id, populate_existing=True
@@ -383,16 +352,8 @@ async def _live_saved_key(
         .where(
             UserCredential.user_id == user_id,
             UserCredential.label == name,
-            sa.or_(
-                sa.and_(
-                    UserCredential.kind == CredentialKind.API_KEY,
-                    UserCredential.provider.in_(saved_key_providers()),
-                ),
-                sa.and_(
-                    UserCredential.kind == CredentialKind.API_PROXY,
-                    UserCredential.provider.in_(PROXY_PROVIDERS.keys()),
-                ),
-            ),
+            UserCredential.kind == CredentialKind.API_KEY,
+            UserCredential.provider.in_(saved_key_providers()),
             UserCredential.revoked_at.is_(None),
             can_sign_in(),
         )

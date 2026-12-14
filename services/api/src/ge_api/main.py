@@ -100,6 +100,9 @@ from ge_api.routers import (
     workos_webhook,
 )
 from ge_api.routers import (
+    cli_proxy as cli_proxy_router,
+)
+from ge_api.routers import (
     endpoints as endpoints_router,
 )
 from ge_api.routers import (
@@ -847,6 +850,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(studio_control_router.router)
     app.include_router(relay_plugin_router.router)
     app.include_router(internal_gateway_router.router)
+    app.include_router(cli_proxy_router.router)
     app.include_router(workos_webhook.router)
     app.include_router(stripe_billing.router)
     app.include_router(review_runners.router)

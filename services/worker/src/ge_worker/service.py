@@ -336,6 +336,7 @@ from ge_core.harbor.regrade_policy import (
 from ge_core.harbor.task_env import required_host_vars
 from ge_core.harbor.team_environment import is_team_job_config
 from ge_core.harbor.trajectory_metrics import checked_cache_writes
+from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES, finish_queue_for
 from ge_core.layer_manifest import (
     MAX_LAYER_MANIFEST_BYTES,
@@ -1366,9 +1367,7 @@ class JobService:
                     session,
                     lifecycle,
                     route=row,
-                    api_base=await gateway_base(
-                        credential, row.catalog_endpoint, api_key
-                    ),
+                    api_base=gateway_base(credential),
                     api_key=api_key,
                 )
             team_aliases: dict[str, str] = {}
@@ -2798,11 +2797,17 @@ class JobService:
                 # and the verifier's judge authenticates independently (R24).
                 # Resolved *here*, one step before the subprocess -- not at
                 # enqueue, where plaintext would sit in a row while queued.
+                entries = job.harbor_job_config.get("agents") or []
+                checker = job.harbor_job_config.get(CHECKS_CONFIG_KEY) or {}
+                harness = checker.get("agent") or (
+                    entries[0].get("name") if entries else None
+                )
                 credentials = await resolve_job_credentials(
                     session,
                     self._services.secrets,
                     bindings=bindings,
                     user_id=job.submitted_by,
+                    harness=harness,
                 )
             except (
                 CredentialUnusable,

@@ -542,7 +542,7 @@ function routeCredentials(
   agent: AgentRosterEntry,
   credentials: readonly Credential[] | undefined,
 ): readonly Credential[] {
-  if (!credentials || !agent.credentialProvider) return [];
+  if (!credentials) return [];
   // A usable credential the roster left off its capped choices has no
   // credential-scoped catalog yet, so it is not selectable (Devin, PR 379 r5).
   const offered = new Set(
@@ -1357,7 +1357,7 @@ export function AgentSelector({
               credentialRouteRefusal(credential, targets, targetRows),
             ]),
           );
-          const chosenCredential = (target.gateway ? credentials : routeChoices)?.find(
+          const chosenCredential = routeChoices.find(
             (credential) => credential.id === target.credentialId,
           );
           // A deleted or unusable current credential must stay repairable even
@@ -1798,7 +1798,6 @@ export function AgentSelector({
                             disabled={Boolean(refusal)}
                           >
                             {byokRouteLabel(route)}
-                            {credentials?.some((row) => row.id === route.credentialId && row.kind === "api_proxy") ? " · API proxy" : ""}
                             {twin ? ` · ${route.credentialId?.slice(0, 8)}` : ""}
                             {refusal ? ` (${catalogUnavailableReasonLabel(refusal, route.provider) ?? refusal})` : ""}
                           </option>
@@ -1853,7 +1852,7 @@ export function AgentSelector({
                     title={`Credential ${target.credentialId}`}
                   >
                     {chosenCredential ? `${chosenCredential.label} · ` : ""}
-                    {chosenCredential?.kind === "api_proxy" ? "API proxy" : `${target.credentialSource ?? ""} credential`}
+                    {chosenCredential?.kind === "api_proxy" ? KIND_LABEL[chosenCredential.kind] : `${target.credentialSource ?? ""} credential`}
                   </span>
                 ) : null}
               </div>

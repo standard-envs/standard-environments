@@ -163,7 +163,9 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   Credential provider and kind enums, credential environment name sets, and wire
   protocol values live in shared leaves. The platform re-exports those same objects
   at their existing credential and gateway route paths. The API schema carries the
-  shared enum descriptions. The shared credential kinds include `api_proxy` (STA-852). The boundary test imports
+  shared enum descriptions. The shared credential kinds include `api_proxy`
+  (STA-852). The CLI registry includes it in `cli_kinds`. Only `api_key`
+  belongs to `GATEWAY_KINDS`. The boundary test imports
   the registry without Harbor or the platform. This slice declares the
   pinned Pydantic dependency for the remaining shared models.
 - **Live gateway tracing.** `se trace` is a base group, registered in `main.py` on every

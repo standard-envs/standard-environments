@@ -85,6 +85,8 @@ from ge_api.services.api_proxy import (
 )
 from ge_api.services.api_proxy import (
     proxy_catalog,
+    proxy_launch,
+    proxy_provider,
     upstream_name,
 )
 from ge_api.services.continuation import (
@@ -162,7 +164,6 @@ from ge_cli_core.models.job_env import (
     with_default_judge_effort,
 )
 from ge_cli_core.models.model_providers import (
-    PROXY_PROVIDERS,
     CatalogSource,
     ModelProvider,
     ModelSurface,
@@ -172,6 +173,7 @@ from ge_cli_core.models.model_providers import (
     litellm_byok_provider_for_model,
     own_key_judge_row,
     own_key_model,
+    provider_for_harness,
 )
 from ge_cli_core.models.model_shapes import (
     is_self_hosted_alias,
@@ -1340,7 +1342,7 @@ async def _litellm_byok_intent(
         raise JobSubmissionRefused(f"{name} model route is invalid")
     prefix = f"{row.harbor_model_prefix}/"
     model_id = named_model.removeprefix(prefix)
-    upstream_model = upstream_name(row, credential, model_id)
+    upstream_model = upstream_name(row, model_id)
     harnesses = _gateway_harnesses(agents, targets, agent_options)
     canonical_model = f"{prefix}{model_id}"
     try:
@@ -1470,18 +1472,14 @@ async def admit_own_key_price(
     name = provider_display_name(credential.provider)
     admitted_ref = credential.secret_ref
     ref = credential_ref(credential)
-    catalog = (
-        proxy_catalog(credential)
-        if credential.kind is CredentialKind.API_PROXY
-        else await catalogs.own_key_catalog(
-            row.id,
-            credential=ref,
-            freshness=FreshnessRequirement.ADMISSION_FRESH,
-            listed=admission.own_key_listing(row.id, ref) if admission else None,
-            read_public=partial(admission.own_key_public_catalog, session, catalogs)
-            if admission is not None
-            else None,
-        )
+    catalog = await catalogs.own_key_catalog(
+        row.id,
+        credential=ref,
+        freshness=FreshnessRequirement.ADMISSION_FRESH,
+        listed=admission.own_key_listing(row.id, ref) if admission else None,
+        read_public=partial(admission.own_key_public_catalog, session, catalogs)
+        if admission is not None
+        else None,
     )
     await session.refresh(credential)
     if (
@@ -3463,11 +3461,17 @@ async def validate_models_for_selected_credential(
         raise JobSubmissionRefused("models require one exact runnable agent credential")
     if credential.kind is CredentialKind.API_PROXY:
         catalog = proxy_catalog(credential)
-        row = credential_gateway_provider(credential)
-        assert row is not None
+        row = proxy_provider(credential)
         if set(models) - {model.harbor_model_name for model in catalog.models}:
             raise JobSubmissionRefused("models not allowed for this API proxy")
-        return {row.id: catalog}
+        return {
+            row.id: catalog,
+            **{
+                cli.id: catalog
+                for name in agents
+                if (cli := provider_for_harness(name)) is not None
+            },
+        }
     static = next(
         (
             item
@@ -3930,18 +3934,10 @@ async def gateway_option_models(
     session: AsyncSession,
     model_effort: str | None = None,
     admission: ModelAdmission | None = None,
-    credential: UserCredential | None = None,
 ) -> tuple[CatalogModel, ...]:
     """The routed model's fresh catalog rows a gateway route admits launch options
     against; refused unless *agent* takes options on that route's provider."""
     gateway_provider, _, _ = gateway_model.partition("/")
-    proxy = (
-        credential
-        if credential is not None and credential.kind is CredentialKind.API_PROXY
-        else None
-    )
-    if proxy is None and gateway_provider in PROXY_PROVIDERS:
-        raise JobSubmissionRefused("this gateway route does not accept launch options")
     try:
         gateway_options = user_facing_launch_options(agent)
     except LaunchOptionRefused as exc:
@@ -3958,12 +3954,8 @@ async def gateway_option_models(
         or model_effort is not None
     ):
         raise JobSubmissionRefused("this gateway route does not accept launch options")
-    gateway_catalog = (
-        proxy_catalog(proxy)
-        if proxy is not None
-        else await (admission or ModelAdmission()).catalog(
-            session, catalogs, gateway_provider
-        )
+    gateway_catalog = await (admission or ModelAdmission()).catalog(
+        session, catalogs, gateway_provider
     )
     if gateway_catalog.freshness is not CatalogFreshness.FRESH:
         raise JobSubmissionRefused(
@@ -4186,8 +4178,6 @@ async def _refuse_a_gateway_tier_without_effort(
     if catalogs is None:
         return
     provider, _, _ = gateway_model.partition("/")
-    if provider in PROXY_PROVIDERS:
-        return
     catalog: ModelCatalog | None = None
     for agent in agents:
         option = _effort_option(agent, provider)
@@ -4865,14 +4855,21 @@ async def submit_task_job(
         platform_gateway = gateway_lifecycle
         redirected = True
     if selected_key is not None and selected_key.kind is CredentialKind.API_PROXY:
-        platform_gateway = gateway_lifecycle or platform_gateway
-    byok_row = (
-        credential_gateway_provider(selected_key)
-        if selected_key is not None and selected_key.kind is CredentialKind.API_PROXY
-        else _byok_launch_row(
+        # Older cards sent the proxy as an exact gateway target.
+        platform_gateway = None
+        if normalized_targets:
+            agents = list(
+                dict.fromkeys(target.harness for target in normalized_targets)
+            )
+            models = list(
+                dict.fromkeys(target.provider_model_id for target in normalized_targets)
+            )
+            normalized_targets = ()
+        byok_row = None
+    else:
+        byok_row = _byok_launch_row(
             normalized_targets, key_provider, via_gateway=platform_gateway is not None
         )
-    )
     byok_selected = credential_id is not None and byok_row is not None
     if byok_selected and not cheaperinference_byok_enabled:
         assert byok_row is not None
@@ -5174,7 +5171,6 @@ async def submit_task_job(
                 session=session,
                 model_effort=model_effort,
                 admission=admission,
-                credential=selected_key,
             )
         agent_kwargs = launch_option_kwargs(
             option_row,
@@ -5424,6 +5420,13 @@ async def submit_task_job(
             team.as_env_kwargs() if team is not None and is_team_launch else None
         ),
     )
+    agent_key = selected.get(CredentialRole.AGENT)
+    if agent_key is not None and agent_key.kind is CredentialKind.API_PROXY:
+        for entry in config["agents"]:
+            if entry.get("model_name"):
+                entry["model_name"], entry["kwargs"] = proxy_launch(
+                    entry["name"], entry["model_name"], entry.get("kwargs") or {}
+                )
     # Review finding declined: Harbor's JobConfig ignores extra fields; the worker
     # reads this submit-time duration before passing the config to either runner.
     config[CREDENTIAL_RUN_SECONDS_CONFIG_KEY] = credential_run_seconds

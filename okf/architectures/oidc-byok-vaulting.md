@@ -134,9 +134,10 @@ and auth key (4,096 characters) before whitespace cleanup, locking or vault
 writes. These limits apply only to the Tailscale form.
 Replacing an auth key preserves the link. Removal requires unlinking or revoking
 the live proxies first. The secret registry protects active network key references.
-A proxy listing retains the first 512 distinct matching IDs whose upstream name
-fits the gateway's 500 characters. The key has no native `env_for` path.
-A [gateway route](platform-gateway.md) delivers a scoped key to each run or role.
+A listing retains the first 512 matching IDs within 500 characters including
+the protocol prefix. The CLI reads its role's address and client key through
+`proxy_material`. Private addresses use the [Tailscale path](platform-gateway.md).
+The provider's OAuth tokens stay with the proxy.
 
 ## Selection and delivery
 

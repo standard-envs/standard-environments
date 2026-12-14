@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, TypedDict
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -11,13 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import CredentialVaultOptions
 from ge_api.schemas import CredentialOptionRead
-from ge_api.services.api_proxy import proxy_protocol
 from ge_api.services.user_cli_models import listing_groups
 from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     PROXY_PROVIDERS,
     DeliveryMode,
-    litellm_byok_provider,
 )
 from ge_core.adapters.factory import Services
 from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS
@@ -29,7 +28,7 @@ from ge_core.models.credential import (
     provider_display_name,
     subscription_max_concurrency_default,
 )
-from ge_core.models.saved_key_routes import saved_key_client_env
+from ge_core.models.saved_key_routes import saved_key_route
 from ge_core.models.task_secrets import TASK_SECRET_DELIVERY, TASK_SECRETS
 
 SE_KEY_PLACEHOLDER = "<your SE key>"
@@ -103,9 +102,16 @@ def build_credential_options(
             offered.kinds = list(
                 dict.fromkeys((*offered.kinds, CredentialKind.ADMIN_KEY))
             )
+    for family in PROXY_PROVIDERS:
+        if family not in by_provider:
+            by_provider[family.value] = CredentialOptionRead(
+                provider=family,
+                label=provider_display_name(family),
+                kinds=[],
+                delivery="multiple",
+            )
+        by_provider[family.value].kinds.append(CredentialKind.API_PROXY)
     for option in by_provider.values():
-        if cheaperinference_byok_enabled and option.provider in PROXY_PROVIDERS:
-            option.kinds.append(CredentialKind.API_PROXY)
         option.task_secret_env = [
             name
             for row in TASK_SECRETS.values()
@@ -141,28 +147,6 @@ def credential_gateway_base_url(services: Services) -> str | None:
     return base_url
 
 
-def credential_gateway_env(
-    provider: CredentialProvider, kind: CredentialKind, name: str, base_url: str | None
-) -> dict[str, str] | None:
-    """The public SE key setup for Settings and its Zero projection."""
-    if base_url is None:
-        return None
-    if kind is CredentialKind.API_PROXY and provider in PROXY_PROVIDERS:
-        protocol = proxy_protocol(provider)
-    elif (
-        kind is CredentialKind.API_KEY
-        and (row := litellm_byok_provider(provider))
-        and row.upstream
-        and row.harbor_model_prefix
-    ):
-        protocol = row.upstream.client_protocol
-    else:
-        return None
-    return saved_key_client_env(
-        protocol, base_url=base_url.rstrip("/"), name=name, key=SE_KEY_PLACEHOLDER
-    )
-
-
 def build_credential_display_facts(
     *, gateway_base_url: str | None
 ) -> dict[str, CredentialDisplayFact]:
@@ -170,8 +154,19 @@ def build_credential_display_facts(
     facts: dict[str, CredentialDisplayFact] = {}
     for provider in CredentialProvider:
         for kind in CredentialKind:
-            gateway_env = credential_gateway_env(
-                provider, kind, _CREDENTIAL_NAME_TEMPLATE, gateway_base_url
+            route = (
+                saved_key_route(UUID(int=0), provider)
+                if gateway_base_url is not None and kind is CredentialKind.API_KEY
+                else None
+            )
+            gateway_env = (
+                route.client_env(
+                    base_url=gateway_base_url,
+                    name=_CREDENTIAL_NAME_TEMPLATE,
+                    key=SE_KEY_PLACEHOLDER,
+                )
+                if route is not None and gateway_base_url is not None
+                else None
             )
             facts[f"{provider.value}:{kind.value}"] = {
                 "credential_source": credential_source_for(kind).value,

@@ -1,6 +1,8 @@
-"""CLI proxy discovery and credential-scoped gateway destinations."""
+"""Discover a CLI proxy and deliver its URL and key to the selected harness."""
 
+import hmac
 import json
+import os
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -12,7 +14,11 @@ from pydantic import SecretStr
 
 from ge_api.db.tables import UserCredential
 from ge_api.services.tailnets import peer_socket
-from ge_cli_core.models.credential import CredentialKind, CredentialProvider
+from ge_cli_core.models.credential import (
+    PROVIDER_ENV_SURFACE,
+    CredentialKind,
+    CredentialProvider,
+)
 from ge_cli_core.models.model_providers import (
     CODEX_EFFORT_ORDER,
     MODEL_PROVIDERS,
@@ -21,9 +27,8 @@ from ge_cli_core.models.model_providers import (
     litellm_byok_provider,
 )
 from ge_cli_core.models.provider_upstreams import provider_upstream
-from ge_core import config
 from ge_core.adapters.direct_openrouter_gateway import SystemResolver
-from ge_core.adapters.litellm_proxy import BYOK_MODEL_NAME_LENGTH, proxy_egress_base
+from ge_core.adapters.litellm_proxy import BYOK_MODEL_NAME_LENGTH
 from ge_core.adapters.self_hosted_probe import (
     MAX_ENDPOINT_MODELS,
     HttpResponse,
@@ -33,7 +38,12 @@ from ge_core.adapters.self_hosted_probe import (
     _Failure as EndpointFailure,
 )
 from ge_core.cli_listing import codex_reasoning, model_from_json, model_to_json
-from ge_core.models.credential import CredentialShapeRejected
+from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.models.credential import (
+    CredentialMaterial,
+    CredentialShapeRejected,
+    credential_source_for,
+)
 from ge_core.models.self_hosted import address_is_public
 from ge_core.pinned_clis import pinned_cli
 from ge_core.ports.gateway_route import (
@@ -45,10 +55,17 @@ from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCat
 
 
 def gateway_provider(credential: UserCredential) -> ModelProvider | None:
-    """Resolve a proxy independently of direct vendor key support."""
-    if credential.kind is CredentialKind.API_PROXY:
-        return MODEL_PROVIDERS[PROXY_PROVIDERS[credential.provider][0]]
-    return litellm_byok_provider(credential.provider)
+    """Only a vendor API key has a gateway upstream."""
+    return (
+        litellm_byok_provider(credential.provider)
+        if credential.kind is CredentialKind.API_KEY
+        else None
+    )
+
+
+def proxy_provider(credential: UserCredential) -> ModelProvider:
+    """Look up the catalog family even when no vendor key is supported."""
+    return MODEL_PROVIDERS[PROXY_PROVIDERS[credential.provider][0]]
 
 
 def proxy_protocol(provider: CredentialProvider) -> GatewayProtocol:
@@ -58,20 +75,18 @@ def proxy_protocol(provider: CredentialProvider) -> GatewayProtocol:
 
 
 def proxy_channel(provider: CredentialProvider) -> GatewayChannel:
-    """Use the same protocol for a named SE key and a scoped run key."""
+    """Default client variables for a proxy family."""
     return gateway_protocol_definition(proxy_protocol(provider))
 
 
-def upstream_name(row: ModelProvider, credential: UserCredential, model: str) -> str:
+def upstream_name(row: ModelProvider, model: str) -> str:
     """Name the selected model on the upstream protocol."""
-    if credential.kind is CredentialKind.API_PROXY:
-        return f"{proxy_channel(credential.provider).harbor_provider}/{model}"
     assert row.upstream is not None
     return f"{row.upstream.litellm_provider}/{model}"
 
 
 async def public_address(url: str) -> str:
-    """Use only publicly routable answers, including on worker activation."""
+    """Use only publicly routable answers for discovery."""
     try:
         addresses = await SystemResolver().resolve(urlsplit(url).hostname or "")
     except (OSError, UnicodeError):
@@ -143,7 +158,7 @@ def make_catalog(
     *,
     capabilities: dict[str, CatalogModel] | None = None,
 ) -> ModelCatalog:
-    """Keep the selected provider's canonical identity across CLI and gateway."""
+    """Keep the selected provider’s canonical identity across CLI roles."""
     row = MODEL_PROVIDERS[PROXY_PROVIDERS[provider][0]]
     models = tuple(
         (capabilities or {}).get(name)
@@ -275,7 +290,7 @@ async def discover_proxy(
         ) from None
     families = PROXY_PROVIDERS[provider][1]
     # 2026-12-12: 26,886 IDs fit the response budget. Reuse the endpoint
-    # catalog budget and only keep names the gateway can register.
+    # catalog budget for the stored credential snapshot.
     prefix = proxy_channel(provider).harbor_provider
     matched: set[str] = set()
     for item in data:
@@ -304,26 +319,89 @@ async def discover_proxy(
     )
 
 
-async def gateway_base(
-    credential: UserCredential, endpoint: str | None, key: SecretStr
-) -> str:
-    """Use the admitted destination only while it matches the vault row."""
-    if credential.kind is CredentialKind.API_PROXY:
-        if not credential.proxy_url or endpoint != credential.proxy_url + "/v1/models":
-            raise CredentialShapeRejected("The API proxy destination changed")
-        token = config.get_settings().meter.gateway_hook_token
-        if not token:
-            raise CredentialShapeRejected(
-                "The gateway proxy signing token is unavailable"
-            )
-        address = (
-            f"tailnet:{credential.credential_id}:{credential.tailnet_id}"
-            if credential.tailnet_id
-            else await public_address(credential.proxy_url)
+def supports_proxy(harness: str) -> bool:
+    """Only offer clients with verified key and URL delivery."""
+    try:
+        channel = gateway_channel_for(harness)
+    except ValueError:
+        return False
+    return (
+        channel.harbor_provider in {"openai", "anthropic"}
+        and channel.agent_kwargs.get("llm_type") != "litellm"
+    )
+
+
+def proxy_launch(
+    harness: str, model: str, kwargs: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    """Give Harbor the CLI's transport and the exact model slug the proxy listed."""
+    channel = gateway_channel_for(harness)
+    return channel.harbor_model(model.rsplit("/", 1)[-1]), {
+        **kwargs,
+        **channel.agent_kwargs,
+    }
+
+
+def proxy_address(credential: UserCredential) -> str:
+    """A public CLI connects directly. Only private sockets need the API's tailnet."""
+    if not credential.proxy_url:
+        raise CredentialShapeRejected("Missing CLI proxy URL")
+    if not credential.tailnet_id:
+        return credential.proxy_url
+    origin = os.environ.get("GE_WORKER_TASK_QA_API_URL") or os.environ.get(
+        "GE_API_WEB_ORIGIN", ""
+    )
+    if not origin or not origin.startswith("https://"):
+        raise CredentialShapeRejected(
+            "Missing HTTPS API origin for the private CLI proxy"
         )
-        base = proxy_egress_base(credential.proxy_url, address, key, token)
-        return proxy_channel(credential.provider).endpoint(base)
-    row = litellm_byok_provider(credential.provider)
+    return f"{origin.rstrip('/')}/api/cli-proxy/{credential.credential_id}"
+
+
+def proxy_key(credential: UserCredential, key: str) -> str:
+    """Bind private network access to this credential version."""
+    if not credential.tailnet_id:
+        return key
+    context = json.dumps(
+        [
+            str(credential.credential_id),
+            str(credential.tailnet_id),
+            credential.proxy_url,
+            credential.secret_ref,
+        ]
+    )
+    return hmac.digest(key.encode(), context.encode(), "sha256").hex()
+
+
+def proxy_material(
+    credential: UserCredential, key: str, harness: str | None
+) -> CredentialMaterial:
+    """Use the selected CLI's own key and base URL variables in its role alone."""
+    if harness is None:
+        harness = next(
+            (
+                row.harness
+                for row in MODEL_PROVIDERS.values()
+                if row.harness and row.credential_provider == credential.provider
+            ),
+            None,
+        )
+    channel = (
+        gateway_channel_for(harness) if harness else proxy_channel(credential.provider)
+    )
+    values = channel.runtime_env(
+        key=proxy_key(credential, key), base_url=proxy_address(credential)
+    )
+    return CredentialMaterial(
+        env=values,
+        unset=PROVIDER_ENV_SURFACE.difference(values),
+        source=credential_source_for(credential.kind),
+    )
+
+
+def gateway_base(credential: UserCredential) -> str:
+    """Only vendor API keys have a LiteLLM upstream."""
+    row = gateway_provider(credential)
     if row is None or row.upstream is None:
         raise CredentialShapeRejected("No API key upstream for this provider")
     return row.upstream.api_base

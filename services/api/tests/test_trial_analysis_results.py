@@ -226,7 +226,7 @@ async def _resolve(
     job: JobSubmission | None = None,
 ) -> UUID | None:
     """Resolve the credential for *agent* on a *goose* trial retained under *job*."""
-    return await trial_analysis._resolve_analysis_credential(
+    chosen = await trial_analysis._resolve_analysis_credential(
         cast(AsyncSession, _db()),
         agent=agent,
         trial=_trial(),
@@ -235,6 +235,7 @@ async def _resolve(
         submitted_by=USER,
         source_agent=source_agent,
     )
+    return chosen.credential_id if chosen is not None else None
 
 
 async def test_an_analysis_by_nop_needs_no_credential(monkeypatch) -> None:

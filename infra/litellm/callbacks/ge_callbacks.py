@@ -1,24 +1,17 @@
 """LiteLLM callbacks GE runs inside its gateway."""
 
-import base64
 import copy
 import hashlib
-import hmac
-import ipaddress
 import json
 import logging
 import os
 import re
-import sys
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 import httpx
 import litellm
-from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi import HTTPException
 from litellm.exceptions import AuthenticationError
 
 # The gateway and its tests share the pinned LiteLLM cache-control helpers.
@@ -313,8 +306,6 @@ async def _serve_from_saved_key(
     model = headers.get("x-ge-model") or str(data.get("model") or "")
     if not model:
         raise HTTPException(400, "name a model in the request or the address")
-    if "ge_models" in info and model not in info["ge_models"].split():
-        raise HTTPException(403, "model not listed by this proxy credential")
     request = data.get("proxy_server_request")
     if isinstance(request, dict):
         # LiteLLM logs the body as this hook leaves it (body snapshot refresh).
@@ -340,170 +331,5 @@ async def _serve_from_saved_key(
         # One field: LiteLLM's model map writes each provider's own (probe 2026-11-10).
         data["reasoning_effort"] = level
 
-
-def _egress_client() -> httpx.AsyncClient:
-    """Connect directly to the signed address and never follow a redirect."""
-    return httpx.AsyncClient(
-        trust_env=False, follow_redirects=False, timeout=httpx.Timeout(600, connect=10)
-    )
-
-
-# 2026-12-12: 101 stalled calls opened 101 sockets on both relay paths.
-# Overlapping calls now share HTTPX's existing 100-connection pool.
-_proxy_clients: dict[str, tuple[httpx.AsyncClient, int]] = {}
-
-
-@asynccontextmanager
-async def _proxy_client(pool: str) -> AsyncIterator[httpx.AsyncClient]:
-    """Lease a shared client for one signed public route or private network."""
-    client, users = _proxy_clients.get(pool) or (_egress_client(), 0)
-    _proxy_clients[pool] = client, users + 1
-    try:
-        yield client
-    finally:
-        _, users = _proxy_clients[pool]
-        if users == 1:
-            del _proxy_clients[pool]
-            await client.aclose()
-        else:
-            _proxy_clients[pool] = client, users - 1
-
-
-def _proxy_target(signature: str, target: str, key: str) -> tuple[httpx.URL, str]:
-    """Only the worker can authorize an HTTPS origin, address and key together."""
-    token = os.environ.get("GE_GATEWAY_API_TOKEN")
-    signed = f"ge-cli/{target}/{key}".encode()
-    if (
-        not token
-        or not key
-        or not hmac.compare_digest(
-            hmac.digest(token.encode(), signed, "sha256").hex().encode(),
-            signature.encode(),
-        )
-    ):
-        raise HTTPException(403)
-    url, address = json.loads(base64.urlsafe_b64decode(target + "==="))
-    if address.startswith("tailnet:"):
-        return httpx.URL(url), address
-    origin, ip = httpx.URL(url), ipaddress.ip_address(address)
-    if origin.scheme != "https" or not ip.is_global or ip.is_multicast:
-        raise HTTPException(403)
-    return origin, str(ip)
-
-
-async def _proxy_egress(
-    request: Request, signature: str, target: str, path: str
-) -> Response:
-    """Stream provider requests to the pinned IP with the original Host and TLS name."""
-    if path not in {
-        "messages",
-        "messages/count_tokens",
-        "chat/completions",
-        "responses",
-        "responses/compact",
-        "completions",
-    }:
-        raise HTTPException(404)
-    auth = request.headers.get("authorization", "")
-    key = request.headers.get("x-api-key") or auth.removeprefix("Bearer ")
-    origin, ip = _proxy_target(signature, target, key)
-    headers = {
-        k: v
-        for k, v in request.headers.items()
-        if k
-        in {
-            "accept",
-            "content-type",
-            "content-encoding",
-            "anthropic-version",
-            "anthropic-beta",
-            "openai-beta",
-        }
-    }
-    extensions = {}
-    if ip.startswith("tailnet:"):
-        _, credential, network = ip.split(":")
-        pool = f"tailnet:{network}"
-        api = os.environ.get("GE_GATEWAY_API_URL", "").rstrip("/")
-        if not api:
-            raise HTTPException(503)
-        url = httpx.URL(api + "/internal/gateway/tailnet")
-        headers.update(
-            {
-                "x-ge-gateway-token": os.environ["GE_GATEWAY_API_TOKEN"],
-                "x-ge-credential": credential,
-                "x-ge-signature": signature,
-                "x-ge-operation": path,
-            }
-        )
-    else:
-        # HTTPX pools by IP here. The verified signature also binds the TLS
-        # hostname and key, so unrelated callers cannot reuse this connection.
-        pool = signature
-        headers["host"] = origin.netloc.decode()
-        if "x-api-key" in request.headers:
-            headers["x-api-key"] = key
-        else:
-            headers["authorization"] = f"Bearer {key}"
-        url = origin.copy_with(host=ip, path=f"{origin.path.rstrip('/')}/v1/{path}")
-        extensions["sni_hostname"] = origin.raw_host.decode()
-    stack = AsyncExitStack()
-    try:
-        client = await stack.enter_async_context(_proxy_client(pool))
-        outbound = client.build_request(
-            "POST",
-            url,
-            headers=headers,
-            params=str(request.query_params),
-            content=request.stream(),
-            extensions=extensions,
-        )
-        outbound.headers.pop("cookie", None)
-        reply = await client.send(outbound, stream=True)
-        stack.push_async_callback(reply.aclose)
-        client.cookies.clear()
-        if reply.is_redirect:
-            raise HTTPException(502)
-    except BaseException as exc:
-        await stack.aclose()
-        if isinstance(exc, httpx.HTTPError):
-            raise HTTPException(502) from None
-        raise
-
-    class RelayResponse(StreamingResponse):
-        """Hold the upstream lease through ASGI headers, body and disconnects."""
-
-        async def __call__(self, scope, receive, send) -> None:
-            """Release all resources even if response.start fails."""
-            async with stack:
-                await super().__call__(scope, receive, send)
-
-    return RelayResponse(
-        reply.aiter_bytes(),
-        status_code=reply.status_code,
-        headers={
-            k: v
-            for k, v in reply.headers.items()
-            if k in {"content-type", "retry-after", "x-request-id"}
-        },
-    )
-
-
-def install_proxy_egress(app: FastAPI) -> None:
-    """Install the worker-signed route on LiteLLM's private listener."""
-    app.add_api_route(
-        "/ge-cli/{signature}/{target}/v1/{path:path}",
-        _proxy_egress,
-        methods=["POST"],
-        include_in_schema=False,
-    )
-
-
-# LiteLLM imports its configured callbacks during proxy startup. Offline tools
-# load this file without the proxy server or its optional dependencies.
-if (
-    server_app := getattr(sys.modules.get("litellm.proxy.proxy_server"), "app", None)
-) is not None:
-    install_proxy_egress(server_app)
 
 proxy_handler_instance = ServingProviderStamp()
