@@ -1634,6 +1634,8 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   `?view=` (`components/view-tab.tsx`). Each page's views are listed once, in `lib/benchmark-views.ts`,
   which the server route and the client both read. A plain click switches in place and only rewrites the URL,
   with no router navigation, since Next reloads the page when the server answers from another build.
+  On a history return, the mounted page takes its tab, run group and Task QA issue from the current URL.
+  An absent or unsupported view opens Tasks.
   A middle, modified or right click opens the view in a new browser tab. Each tab carries `data-docs-view`, which
   the docs reader clicks to open the view that shows a section it reveals (`okf/architectures/docs-rendering.md`). When a Zero reconnect or a
   withdrawn stored row moves Leaderboard's or Analyze's access boundary, the page shows "Checking
