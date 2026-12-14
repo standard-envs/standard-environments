@@ -1,7 +1,7 @@
 ---
 type: runbook
-title: "Runbook: Cloud SQL Migrations on Release and on the Four-Hourly Tick"
-description: "Migrate the GE database for a published release whose commit's migrations, schema revision or Zero publication changed since the last applied run (or while no migration run has succeeded yet, or the newest one did not), for the four-hourly tick, or on an owner dispatch that makes the same decision; Deploy follows."
+title: "Runbook: Cloud SQL Migrations on Release and on the Hourly Tick"
+description: "Migrate the GE database for a published release whose commit's migrations, schema revision or Zero publication changed since the last applied run (or while no migration run has succeeded yet, or the newest one did not), for the hourly tick, or on an owner dispatch that makes the same decision; Deploy follows."
 resource: ".github/workflows/migrate-database.yml"
 tags:
   - runbook
@@ -52,11 +52,11 @@ implements: []
 supersedes: []
 ---
 
-# Runbook: Cloud SQL Migrations on Release and on the Four-Hourly Tick
+# Runbook: Cloud SQL Migrations on Release and on the Hourly Tick
 
 ## Release sequence
 
-A merge only builds its images. `Migrate database` starts every four hours on a schedule,
+A merge only builds its images. `Migrate database` starts every hour on a schedule,
 from a dispatch, or after `Release` for a published release's tag commit, and `Deploy`
 follows it (ADR-0028; a tick's or a release's run is skipped while `DEPLOY_PAUSED` is
 `true`, a dispatch runs through it so Deploy stays paused, and nothing retries it after the
