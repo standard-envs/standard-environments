@@ -22,7 +22,6 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/quota_fit.py"
   - resource: "okf/architectures/gcp-control-plane.md"
   - resource: "okf/architectures/temporal-orchestration.md"
-  - resource: "okf/research/sandbox-pricing-2026-10.md"
 covers:
   - "services/worker/src/ge_worker/settings.py"
 ---
@@ -203,7 +202,7 @@ connection while it waits. Cloud SQL latency will differ from these local runs.
 - **Compute:** billed run compute was $296.51 for 4,521 jobs from 2026-08-31 to 2026-10-29, about
   7 cents a job. The last 14 days came to $161.90 before credits for 741 VM-hours, or $0.22 a
   VM-hour. That sits above the $0.1942 list price in
-  [sandbox pricing](../research/sandbox-pricing-2026-10.md) because most VMs run in Virginia, which
+  Google's published n2 price because most VMs run in Virginia, which
   bills $0.2187. The costliest day was $29.14, and the costliest run group $18.40 for 240 jobs.
 - **What concurrency changes:** how fast work finishes, not what it costs. VMs exist only during
   a run, so 2,800 jobs cost about $220 at 1,000 VMs in one hour or at 25 VMs in 40 hours.

@@ -684,6 +684,8 @@ jobs:
       # whole root afterwards fails the job on anything else (2026-12-01).
       SERVICES: google_cloud_run_v2_service.gateway google_cloud_run_v2_service.runtime_proxy
       TF_IN_AUTOMATION: "true"
+      # The owner's IAM identities live in secrets, not tfvars; the Mac's root .env holds the same TF_VAR_*.
+      TF_VAR_control_plane_impersonator_members: ${{ secrets.TF_VAR_CONTROL_PLANE_IMPERSONATOR_MEMBERS }}
     steps:
       # The helpers come from this revision, as the apply job's do; a delayed run for an
       # older commit would otherwise run that commit's.
@@ -691,6 +693,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      # Plan output prints IAM members inside resource IDs, and GitHub masks only a whole
+      # secret, so mask each address the TF_VAR_* secrets carry.
+      - name: Mask the addresses inside the Terraform secrets
+        run: |
+          printenv | sed -n 's/^TF_VAR_[a-z_]*=//p' \
+            | grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+' | sort -u | sed 's/^/::add-mask::/' || true
 
       # A merge older than the last apply changes nothing, so merges may arrive out of order.
       - name: Decide whether infra/litellm/ changed since the gateway's last apply
@@ -846,6 +855,11 @@ jobs:
       MAIN_VM_INSTANCE: ${{ vars.MAIN_VM_INSTANCE }}
       MAIN_VM_ZONE: ${{ vars.MAIN_VM_ZONE }}
       TF_IN_AUTOMATION: "true"
+      # The owner's IAM identities live in secrets, not tfvars; the Mac's root .env holds the same TF_VAR_*.
+      TF_VAR_operator_impersonator_member: ${{ secrets.TF_VAR_OPERATOR_IMPERSONATOR_MEMBER }}
+      TF_VAR_alert_email: ${{ secrets.TF_VAR_ALERT_EMAIL }}
+      TF_VAR_developers: ${{ secrets.TF_VAR_DEVELOPERS }}
+      TF_VAR_batch_worker_token_creators: ${{ secrets.TF_VAR_BATCH_WORKER_TOKEN_CREATORS }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -858,6 +872,13 @@ jobs:
       - name: Skip a merge from before Deploy applied Terraform roots
         run: |
           [ -f infra/terraform-roots.toml ] || echo "SUPERSEDED=true" >> "$GITHUB_ENV"
+
+      # Plan output prints IAM members inside resource IDs, and GitHub masks only a whole
+      # secret, so mask each address the TF_VAR_* secrets carry.
+      - name: Mask the addresses inside the Terraform secrets
+        run: |
+          printenv | sed -n 's/^TF_VAR_[a-z_]*=//p' \
+            | grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+' | sort -u | sed 's/^/::add-mask::/' || true
 
       - name: Refuse a Terraform root the registry does not name
         if: env.SUPERSEDED != 'true'

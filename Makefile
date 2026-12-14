@@ -2,7 +2,7 @@
 #
 # `check` runs Python, Vitest and the production web build. Pre-push selects focused
 # PR surfaces; it runs no repository-wide suite and refuses GE_PRE_PUSH_FULL set to anything but 0.
-.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-trace-studio-local test-criteria test-adapter-apex test-okf test-okf-live test-web coverage coverage-py coverage-web coverage-zero coverage-map build-web test-docker test-apex lint lint-py type-py lint-web fmt services/zero/node_modules
+.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-trace-studio-local test-criteria test-okf test-okf-live test-web coverage coverage-py coverage-web coverage-zero coverage-map build-web test-docker test-apex lint lint-py type-py lint-web fmt services/zero/node_modules
 
 check: lint test build-web
 
@@ -190,9 +190,6 @@ test-trace-studio-local:
 test-criteria:
 	uv run python scripts/lanes/bounded_suite.py gate packages/ge-criteria -- -m "not docker"
 
-test-adapter-apex:
-	uv run python scripts/lanes/bounded_suite.py gate packages/ge-adapter-apex -- -m "not docker and not apex"
-
 test-okf:
 	uv run python scripts/lanes/bounded_suite.py gate packages/ge-okf -- -m "not live"
 
@@ -288,7 +285,7 @@ lint-py:
 	uv run ruff format --check .
 
 type-py:
-	uv run mypy packages/ge-cli-core/src packages/ge-core/src packages/ge-criteria/src packages/ge-adapter-apex/src packages/ge-cloud-run-identity/src packages/ge-okf/src services/api/src services/gateway-runtime/src services/orchestrator/src services/worker/src cli/src
+	uv run mypy packages/ge-cli-core/src packages/ge-core/src packages/ge-criteria/src packages/ge-cloud-run-identity/src packages/ge-okf/src services/api/src services/gateway-runtime/src services/orchestrator/src services/worker/src cli/src
 
 lint-web: web/node_modules services/zero/node_modules
 	cd web && $(WEB_NODE_RUN) type-check

@@ -228,8 +228,8 @@ extensions such as `pg_trgm` remain in the restore, including the indexes that u
 A dump holds no publications and none of Zero's state, so restoring one into production takes
 three more steps:
 
-1. Stop Zero, and ask each contributor with a `developers` row in
-   `infra/control-plane/dev/dev.auto.tfvars` to stop their local backend, before the restore. The
+1. Stop Zero, and ask each contributor with a `developers` entry
+   (`TF_VAR_developers`) to stop their local backend, before the restore. The
    restore's fence revokes only `PUBLIC` and the runtime login, so those logins can reconnect during it.
    The restore also drops their schema and table grants, so afterwards run `grant_developer.sql` as the
    migrator once per contributor, with `developer_user` set to that contributor's database user.

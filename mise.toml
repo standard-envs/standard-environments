@@ -206,6 +206,8 @@ terraform test
 [tasks."control-plane:tf:plan"]
 description = "Plan the dedicated GE dev Cloud SQL instance without applying"
 dir = "infra/control-plane/dev"
+# The owner's IAM identities come from the root .env as TF_VAR_* (.env.local.example).
+env = { _.file = { path = ".env", redact = true } }
 run = "terraform plan -out=ge-dev.tfplan"
 
 [tasks."control-plane:tf:apply"]

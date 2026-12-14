@@ -168,7 +168,7 @@ resolved before impersonation, so no database identity can read the remote state
 the in-process connector; the operator's proxy tasks expose
 only a mode-700 per-user Unix socket, not a host-wide loopback TCP listener. New contributors follow
 [Contributing](../../CONTRIBUTING.md) for WorkOS and approved access to the shared database, GCS and KMS vault.
-Each row of `developers` in `dev.auto.tfvars` gets its own `ge-dev-<name>` account from `developers.tf`, which only that
+Each entry of `developers` (`TF_VAR_developers`, from the owner's root `.env` and Deploy's secret) gets its own `ge-dev-<name>` account from `developers.tf`, which only that
 contributor's Google login may impersonate. The account holds Cloud SQL IAM login and the runtime's CAS and vault access, and
 `grant_developer.sql`, run as the migrator with that account as `developer_user`, gives its database user application DML.
 

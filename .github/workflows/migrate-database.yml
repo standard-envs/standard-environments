@@ -239,8 +239,8 @@ jobs:
           eval "$(ssh-agent -s)"
           printf '%s\n' "$HARBOR_PATCHES_DEPLOY_KEY" | ssh-add - >/dev/null 2>&1
           git config --global \
-            url."ssh://git@github.com/davidbzyk/harbor-patches".insteadOf \
-            "https://github.com/davidbzyk/harbor-patches"
+            url."ssh://git@github.com/standard-envs/harbor-patches".insteadOf \
+            "https://github.com/standard-envs/harbor-patches"
           {
             echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"
             echo "SSH_AGENT_PID=$SSH_AGENT_PID"

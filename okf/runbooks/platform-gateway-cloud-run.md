@@ -316,7 +316,8 @@ unset GE_METER__LITELLM_RUNTIME_BASE_URLS
 ```
 
 The process should run as the `management_client_service_account` output.
-Members explicitly listed in `control_plane_impersonator_members` may create a
+Members explicitly listed in `control_plane_impersonator_members` (a required
+`TF_VAR_*` from the owner's root `.env` and Deploy's secret) may create a
 local ADC file with
 `gcloud auth application-default login --impersonate-service-account=<management-client-sa>`.
 Name that file in `GE_METER__LITELLM_IDENTITY_CREDENTIALS_FILE`; the API, worker

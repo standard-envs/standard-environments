@@ -488,6 +488,7 @@ logged nothing.
    applies in place and does not reboot the VM.
 
    ```
+   set -a; . ./.env; set +a   # the owner's TF_VAR_* identities, from the root .env
    mise exec -- terraform -chdir=infra/control-plane/dev plan -lock=false
    ```
 
@@ -1449,7 +1450,7 @@ the way the snippet above does (extend its `grep -vE` and `printf` lists with th
 
 ## Alerts (2026-10-18)
 
-Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, whose address is `alert_email` in `dev.auto.tfvars`. It is committed there because an apply that omitted it deleted the channel. The channel is keyed `primary`, so a new address updates it in place; keyed by address, the change failed because GCP refuses to delete a channel its policies still name. The alerts read the `gcplogs` lines of `api`, `worker`, `score-worker` and `finish-worker`, where `ge_core.process_logging` puts the level third (`2026-10-18 23:27:19,768 ERROR [logger] …`). A failed WorkOS identity sync logs `identity sync pass failed` from `worker` (startup sync and `remote-lane-reconcile`'s WorkOS steps), and a failed webhook catch-up logs from `api`.
+Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, whose address is `alert_email`, set as `TF_VAR_alert_email` in the owner's root `.env` and in Deploy's secret of that name, so no tfvars file carries it. An apply that omitted it once deleted the channel, so the variable has no default: a plan without it fails instead. The channel is keyed `primary`, so a new address updates it in place; keyed by address, the change failed because GCP refuses to delete a channel its policies still name. The alerts read the `gcplogs` lines of `api`, `worker`, `score-worker` and `finish-worker`, where `ge_core.process_logging` puts the level third (`2026-10-18 23:27:19,768 ERROR [logger] …`). A failed WorkOS identity sync logs `identity sync pass failed` from `worker` (startup sync and `remote-lane-reconcile`'s WorkOS steps), and a failed webhook catch-up logs from `api`.
 
 - **GE critical log line**: a CRITICAL line, at most one email per 5 minutes. Expect `worker refused to poll`, `worker crashed` or `worker stalled`. A stall is followed by every thread's stack in the same container's lines; the worker then exits 70 and compose restarts it. A `worker crashed: unexpected connection_lost()` line right after a release is the listener's close path, which now logs WARNING for that channel instead.
 - **GE error log lines**: ERROR lines in a 5-minute window, one incident per service and logger, closed after 30 quiet minutes. Read the lines with `jsonPayload.message=~"^[^ ]+ [^ ]+ ERROR "` on that service.
@@ -1528,6 +1529,6 @@ The alert can also fire with no leaked session shown. On 2026-11-12 it opened at
 
 To clear a stall by hand, terminate only the root holder, guarded on its `backend_start` or `xact_start` so a reused pid is never hit, and never drop a replication slot. A process connected to the shared database from a Mac (a local `mise run worker`) holds its sessions until it exits; stopping it closes them all. A CLI command that reads many families, jobs or trials in one transaction holds its tables for that transaction's whole length.
 
-Changing the recipient is a one-line edit to `dev.auto.tfvars` and an apply. None of this changes VM metadata, so an apply of `alerting.tf` needs no boot-script rerun.
+Changing the recipient means updating `TF_VAR_alert_email` in both the root `.env` and the Deploy secret of the same name, then an apply. None of this changes VM metadata, so an apply of `alerting.tf` needs no boot-script rerun.
 
 The `NEXT_PUBLIC_GE_ZERO_URL` repository variable supplies the optional Zero endpoint to automatic web-image builds and Deploy recovery builds. Keep it absent until pilot runtime acceptance; changing this compiled value requires a fresh image version. The Zero runbook records activation and rollback.

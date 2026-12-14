@@ -1,55 +1,100 @@
-# general-environments
+# Standard Environments
 
-An open market for verifiable agent tasks. People author tasks or import benchmark
-corpora, run agent harnesses against them on local Docker or isolated cloud VMs,
-grade the results with deterministic criteria, and compare runs across harnesses,
-models and credentials.
+**Evaluate and refine agentic workflows for any business outcome.**
 
-**Harbor is the first-class citizen.** Harbor owns execution, grading (rewardkit),
-adapters, metrics, pass@k and container providers. This repository owns the
-marketplace, the calibration loop, the dataset and app catalog, credentials and
-routing, and the authoring UX. The test for that boundary is to delete our domain
-tables: a plain Harbor installation should remain. Harbor is pinned to a commit of
-the private [`harbor-patches`](https://github.com/davidbzyk/harbor-patches) fork,
-so installing needs access to it.
+Your workflows get better on their own, and every change is proven on evaluations
+built from your own work before it ships.
 
-Status: a development platform with invite-only WorkOS sign-in at
-[`dev.standardenvs.com`](https://dev.standardenvs.com/auth/sign-in).
-The public `standardenvs.com` site is separate. New developers use their
-own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
+Standard Environments closes the loop between running agents and improving them.
+When a run of your workflow ends, its traces come in, an agent reads what
+happened and plans changes to the workflow's skills, plugins and code, each change
+tied to the evidence behind it. The loop stops at the plan for you to review or
+opens a pull request. Then it turns the refined skills into Harbor evaluations, so
+you can test the change across models, harnesses and reasoning levels, on cost and
+reliability as well as score, before you ship it.
 
-## What it does
+Standard Environments is also a benchmark platform: a forkable catalog of open-source
+benchmarks, evaluations built from your own apps and data, runs on your own keys
+and subscriptions, and analysis that puts the cost next to the score and keeps
+every transcript. Anyone can read the public results at
+[standardenvs.com](https://standardenvs.com); running work there is invite-only
+early access for now.
 
-- **Tasks and datasets.** Author Harbor tasks in the web workbench (live `task.toml`
-  projection, validation, app composition), or convert and import whole benchmark
-  corpora (APEX-Agents is the first) through a content-addressed pipeline.
-- **Runs.** Submit a task or a benchmark selection against one or more harnesses,
-  models and judges, with repetitions. Run groups freeze their selection, survive
-  worker restarts and keep retry lineage. Results stream live and are classified at
-  ingest (scored, no answer, failed attempt, void).
-- **Grading.** Rewardkit-compatible criteria in `ge-criteria` score spreadsheets,
-  documents, databases and structured output in a network-isolated verifier.
-- **Credentials and routing.** Users keep their own keys and OAuth subscriptions in
-  a vault and can edit them in place. Model traffic goes either direct or through a
-  budgeted LiteLLM platform gateway, one virtual key per job. Self-hosted model
-  servers (LM Studio, Ollama, vLLM, llama.cpp, a LiteLLM proxy) join through a
-  platform-owned relay.
-- **Diagnostics.** Calibration views, failure modes, fork comparison, a hint
-  ladder, and leaderboards over comparable evaluation configurations.
-- **Analysis and review.** Analyze boards compare run groups over the tasks they
-  share (reward, pass@k, cost and tokens). Human reviews, including N-way reviews a
-  repository declares, can be read across a task's versions, and campaigns let
-  several people finish one public benchmark together.
-- **In-app plugins.** A folder with a `plugin.toml` under
-  [`packages/plugins/`](packages/plugins/README.md) is a plugin the app ships. Run
-  analysis and skill-refinement run once per request in the `ge-plugin-run` Cloud Run
-  job, where the agent's CLI works in a sandbox that holds only the run's home
-  folder (`ge_core.plugin_exec`). Task QA and the benchmark builder hold chats on
-  Cloud Run leases.
-  `packages/plugins/code-review/` is the pull-request review action this repository
-  runs on itself.
+## The loop: trace to skill to eval
 
-## Architecture
+Today the loop runs as the Trace to Skill plugin for your coding agent, and it is
+moving into the app.
+
+1. **Collect.** Your workflow (agent lanes, an agent team, a pipeline) saves each
+   run's agent logs to a run folder: Claude Code, Codex, Antigravity, Grok and pi
+   are supported. Saving a run sends an event, and the loop wakes on it; nothing
+   polls.
+2. **Refine.** A planner reads the run's whole session tree (the lead and every seat
+   under it) along with the run's tickets, review rounds and grades. It writes a plan
+   for the workflow's own repository where every item cites the run evidence it rests
+   on, then stops at the plan or builds it and opens a pull request. Lanes can be
+   refined one by one, or grouped so that one master plan merges repeated findings and
+   settles conflicting ones on the evidence. The loop refines its own runs too.
+3. **Learn skills.** Sessions become evidence packets, and your agent proposes a
+   skill in which every step cites real events. The skill is tested against a
+   baseline in paired trials, a person approves it, and it exports as a Claude Code
+   or Codex plugin.
+4. **Build evals.** A skill or plugin becomes a Harbor task. A builder agent creates
+   it in a container, and it is kept only if it passes every check: `harbor lint`,
+   `harbor check` against Harbor's quality rubric, doing nothing scores zero, the
+   reference solution scores full marks, and `harbor analyze` finds no reward hacking.
+   You choose the shape, a single task or ordered steps, and team (multi-agent) tasks
+   come next.
+5. **Test before you ship.** Run those evaluations here across the models and
+   harnesses you are choosing between, your own harnesses included, and compare
+   precision, recall, F1, cost and tokens on the same cases as the baseline. The
+   evaluations are ordinary Harbor tasks you own, so they change as the business
+   does: new data, harder cases, different judges.
+
+## The platform
+
+- **Fork open benchmarks.** Read how each task and grader is built, fork the tasks
+  you need into a benchmark of your own, or let the benchmark builder propose them
+  for what you want to measure.
+- **Build your own evaluations.** Recreate a workflow with your apps, data, MCP tools
+  and API replicas recorded from real traffic (HAR files).
+- **Run on your own credentials.** Bring API keys, subscription logins or a local
+  model server. On the cloud lane each trial gets two VMs: one for the agent, and a
+  separate, network-isolated one that grades only the files the task declares.
+- **Read results and traces.** Analyze boards compare run groups on the tasks they
+  share, with reward, pass@k, cost, tokens and consistency, and an analysis agent
+  reads the trajectories to find whether a miss came from the model, the
+  instructions, the tools, the environment or the grader.
+- **Split the cost with campaigns.** A campaign spreads one public benchmark across
+  contributors, each running their share on their own keys.
+
+A headline score rarely says which task was run, with which harness and tools, what
+the agent did, or whether it holds on a second run. Two runs of one setup often
+differ by more than two setups do. So every result here keeps its configuration
+and trajectory, runs are repeated, and a task is checked before its results count.
+
+## Where it is going
+
+These are plans, not features yet:
+
+- **The loop in the app.** Point the plugin at Standard Environments and the hosted
+  service receives the traces and runs refinement and evaluations, with no local
+  server to keep up.
+- **An agent control plane.** Launch agent teams in sandboxes, refine them, build
+  their evaluations, and stress-test them concurrently across harnesses and models,
+  all from one place.
+- **Your own models.** Reviewed outputs and corrected examples from repeated runs
+  become training data for a team's own models, kept apart from the evaluation
+  holdout, with the same benchmark rerun to show whether the trained model helps.
+- **Knowledge bases.** Domain maps and documentation built from a team's documents
+  and codebases.
+
+## How it is built
+
+**Built on Harbor.** [Harbor](https://harborframework.com/docs) runs and grades
+every task. Standard Environments adds the catalog, the refinement loop, evaluation
+building, analysis and the web app on top, and every task here is a standard Harbor
+task.
 
 ```
             browser ─────────────── /sync/* ─────────┐          se CLI
@@ -98,12 +143,12 @@ own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
 | Gateway runtime | `services/gateway-runtime/` | Inference-only facade in front of the platform LiteLLM gateway. |
 | Zero | `services/zero/` | Self-hosted Rocicorp Zero on its own VM: a read replica of task, trial, run and leaderboard display rows that keeps open pages current. Cloud SQL stays authoritative and every write goes through the API. |
 | CLI | `cli/` | `se` (also installed as `ge`): a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`se task init/validate`, `se run`, `se grade`, `se doctor`, `se registry …`). It does not call the API. |
+| CLI contracts | `packages/ge-cli-core/` | The task layout, validity gate and Harbor scoring contracts the CLI shares with the platform, so a task checked on a laptop and on the server is checked by one definition. |
 | Core | `packages/ge-core/` | Shared contracts: ports, domain models, settings, and the local and cloud adapters. Application code imports protocols from `ge_core.ports`; `ge_core.adapters.factory` is the one wiring point. |
-| Criteria | `packages/ge-criteria/` | Rewardkit-compatible `@criterion` functions. |
-| APEX adapter | `packages/ge-adapter-apex/` | Harbor adapter for the Mercor APEX-Agents benchmark. |
+| Criteria | `packages/ge-criteria/` | Rewardkit-compatible `@criterion` functions that score spreadsheets, documents, databases and structured output. |
 | OKF tooling | `packages/ge-okf/` | Validation, graph extraction and freshness checks for the knowledge base in `okf/`. |
 | Cloud Run identity | `packages/ge-cloud-run-identity/` | Audience-bound Cloud Run identity tokens. |
-| Plugins | `packages/plugins/` | In-app plugins, one folder each with its `plugin.toml`: benchmark builder, run analysis, Task QA and skill-refinement. `code-review/` beside them is the pull-request review action and its evals. |
+| Plugins | `packages/plugins/` | In-app plugins, one folder each with its `plugin.toml`: benchmark builder, run analysis, Task QA, skill refinement and alert triage. `code-review/` and `open-code-review/` are the pull-request reviews this repository runs on itself. |
 
 ### Execution lanes
 
@@ -132,185 +177,31 @@ services/
   zero/              Zero display sync service
 packages/
   ge-core/           ports, models, settings, adapters
+  ge-cli-core/       contracts the CLI shares with the platform
   ge-criteria/       grading criteria
-  ge-adapter-apex/   APEX-Agents adapter
   ge-okf/            knowledge-base tooling
   ge-cloud-run-identity/
   plugins/           in-app plugins
 cli/                 the `se` CLI
 images/              container images: verifier, batch-runner, egress-sidecar,
-                     gateway-runtime, control-plane, web, plugin-run, minimal
+                     gateway-runtime, litellm-proxy, control-plane, web,
+                     plugin-run, review-runner, minimal
 catalog/mcp/         reviewed MCP server catalog
 infra/               Terraform and ops: control-plane (Cloud SQL), main-vm,
                      gcpbatch, temporal, litellm, relay, zero, runner-builder,
-                     db-dumps, beast, systemd units
+                     db-dumps, cloud-sql-backups, beast, systemd units
 okf/                 the documentation: architectures, ADRs, runbooks, schemas,
                      datasets, research, diagrams, and the generated graph
 scripts/             repo tooling, including the pre-push classifier and
                      the review-receipt checker
 ```
 
-## Getting started
+## Documentation
 
-### Prerequisites
-
-- [uv](https://docs.astral.sh/uv/) (Python 3.13.12 is pinned in `.python-version`)
-- Node 24.22.1 (`.nvmrc`) and pnpm
-- [mise](https://mise.jdx.dev/) for the dev tasks and the pinned Temporal CLI,
-  Terraform and Cloud SQL Auth Proxy (`mise install`); the API, worker and
-  orchestrator open Cloud SQL themselves, while operator migrations and the hosted
-  Temporal server (`infra/temporal/temporal-server.service`) still use the proxy
-- Docker, for the local lane
-- Terraform 1.16.4 from `mise.toml` (not Homebrew), which `make contracts` uses to test the LiteLLM module
-- A local PostgreSQL on `localhost:5432` for test databases and the isolated
-  development database
-- `gcloud` with access to the GE GCP project, for the development database
-- Read access to `harbor-patches`
-
-### Install
-
-```bash
-uv sync --all-packages
-(cd web && pnpm install --frozen-lockfile)
-make install-hooks            # points core.hooksPath at this checkout's .githooks and sets an SSH keepalive if a remote has none
-```
-
-### Configure
-
-Settings come from `.env` at the repository root (pydantic-settings, prefix `GE_`,
-`__` for nesting), and an exported variable takes precedence. There is no default
-database: `GE_API_DATABASE_URL` must be set. Copy one of the three blocks in
-[`.env.local.example`](.env.local.example) into the root `.env`:
-
-- **Developer mode** (new contributors): your own WorkOS sign-in against the
-  shared Cloud SQL database, GCS bucket and KMS vault, through a developer identity
-  the owner provisions. [Contributing](CONTRIBUTING.md#3-configure-the-backend)
-  covers the access to request, GCP authentication, `mise run dev:workos` and the
-  startup checks.
-- **Isolated mode** (experiments, and branches that add a migration): `mise run dev:db`
-  creates and migrates your own `ge_test_dev_<user>` database on the local
-  PostgreSQL, seeds the dev identities, one benchmark task and a fake gateway model
-  list (when the two `GE_METER__LITELLM_*` settings are set), and prints its
-  `GE_API_DATABASE_URL`. Use it with local storage, file
-  secrets and the loopback Temporal server. This is the "own database" local
-  development that [ADR-0011](okf/adrs/adr-0011-main-vm-hosting.md) allows; it never
-  holds the shared application data, which stays on Cloud SQL, and its name is one
-  of the `ge_test*` databases the local PostgreSQL is reserved for.
-- **Shared mode** (the owner): the Cloud SQL instance `ge-dev-pg`, the GCS bucket
-  and the KMS vault, under a deployment name of your own. The API, worker and
-  orchestrator open Cloud SQL themselves (`services/api/src/ge_api/db/cloud_sql.py`)
-  when `GE_API_CLOUD_SQL_INSTANCE` and `GE_API_CLOUD_SQL_IMPERSONATE` are set, using
-  your `gcloud auth application-default login`. There is no proxy, socket file or
-  `/tmp` path.
-
-```bash
-mise run dev:db                   # isolated mode: prints GE_API_DATABASE_URL
-mise run migrate:status           # which migrations the database has applied
-```
-
-The local PostgreSQL on port 5432 holds only `ge_test*` databases: test databases
-and each developer's `ge_test_dev_<user>`, never the shared application data.
-
-### Run the stack
-
-Each task logs to `logs/<service>-<date>.log` as well as the terminal.
-
-| Command | Starts |
-| --- | --- |
-| `mise run dev` | API on `127.0.0.1:8001` with reload |
-| `mise run web` | Web on `localhost:3000`, pointed at the API; it installs the locked packages before each start, and restarts itself when the checkout's `HEAD` moves |
-| `mise run worker` | Job worker, needed to execute runs; it needs `mise run temporal` |
-| `mise run temporal` | Temporal dev server on `:7233`, UI on `:8233` |
-| `mise run orchestrator` | Temporal workers for dataset workflows |
-| `mise run litellm` | Local LiteLLM gateway on `:4000` |
-
-In the shared and isolated modes the API trusts an `X-Dev-User` header, so any caller who can reach it can
-act as any user, including the built-in `dev-admin`. This mode requires an explicit
-`GE_ENVIRONMENT_NAME=local`. Keep that line in the block you copy to `.env`. The
-local mise launchers supply it when unset. Keep the API bound to loopback as
-`mise run dev` does. To run a second stack from a git worktree beside the main one, use the
-[isolated worktree runbook](okf/runbooks/isolated-worktree-dev-stack.md).
-
-## Testing
-
-Tests need no database: STA-107 removed the test-database fixtures.
-
-| Command | Runs |
-| --- | --- |
-| `make check` | Lint, types, all Python suites, Vitest and the production web build |
-| `make test-api`, `test-worker`, `test-orchestrator`, `test-cli`, `test-criteria`, `test-adapter-apex`, `test-okf` | One Python surface |
-| `make test-web` | Vitest |
-| `make lint` | ruff, mypy, `tsc` and eslint |
-| `make contracts` | Dependency policy, OKF validate, impact and freshness, lockfiles, OpenAPI drift, the single Alembic head, and the LiteLLM Terraform tests |
-| `make test-docker`, `test-apex`, `test-okf-live` | Opt-in suites that need Docker, datasets or live services |
-
-### The pre-push gate
-
-GitHub Actions runs no tests right now. The local pre-push hook in `.githooks/` is
-the test record, and every push goes through it. The hook runs as the `pre-push`
-mise task on uv's Python, so a push needs mise and uv installed:
-
-- It diffs the push against its merge base with `origin/main` and runs the static
-  checks and test suites that the touched paths own. Tooling, workflow, script and
-  image files also run every suite whose tests read them. The hook refuses code that
-  no test surface owns until one is registered (`scripts/run_touched_tests.py`).
-- A branch's first push also needs a code-review receipt unless it changes only
-  Markdown. A Claude Code session runs one headless `/review high` on Sonnet 5.5
-  with the Agent tool removed, and a Codex session runs
-  `uv run python scripts/review_receipt.py codex --model gpt-6-luna --effort xhigh
-  --instructions "..."` (the full command, instructions included, is in `CLAUDE.md`
-  Git rule 6; the script refuses empty instructions). Its findings are fixed before the push (see
-  `CLAUDE.md`, Git rules 6 to 8).
-- Repository-wide suites are off: the hook refuses `GE_PRE_PUSH_FULL` set to
-  anything but `0`.
-
-CI (`.github/workflows/ci.yml`) keeps the full planner and test matrix, which runs
-only when dispatched by hand. A push to `main` runs one marker job. When the owner
-account made that push, Build images follows it on beast and stops. Production ships
-every four hours from the scheduled `Migrate database` run, and at once when the owner
-publishes a GitHub release of a built `main` commit (ADR-0028): Release, then Migrate
-database, then Deploy. Build images' and Migrate's `pending` jobs check `github.actor_id`,
-so another actor's push or release starts nothing, and a tick, whose actor is the account
-that last changed its cron line, runs only when that account is the owner.
-
-## Database migrations
-
-Keep exactly one Alembic head. The code expects the single head of
-`services/api/migrations` (`alembic_head()` in `ge_api/db/schema_revision.py` reads
-it from the scripts), and the worker refuses to start when the database is on a
-different revision. A new migration also writes its revision to
-`services/api/migrations/HEAD`; the failing test names the value, and two migration PRs
-off one head conflict there.
-
-When the owner account publishes a release whose commit carries a migration, or the
-four-hourly tick names a `main` tip whose commit carries one, `migrate-database.yml`
-upgrades the development database on its own, unless the `DEPLOY_PAUSED` variable is
-`true`; a merge alone migrates nothing. Its `pending` job checks `github.actor_id` for
-every event, a tick's being the account that last changed its cron line, so a release
-published by anyone else waits for the
-owner to dispatch the workflow or run it by hand. Its `database-migration-dev`
-environment has a branch policy and no required reviewers, so no approval step
-holds the run. To migrate by hand, run
-`mise run migrate` through the migrator proxy, then `mise run migrate:status`
-([runbook](okf/runbooks/approved-database-migrations.md)).
-
-## Knowledge base (OKF)
-
-`okf/` is the documentation, and the only place for it: architectures, ADRs, runbooks,
-schemas, dataset specs, research and diagrams in the OKF v0.2 format. Plans and working
-notes are not committed here. `okf/coverage-policy.json` maps source files
-to the notes that cover them. A change that touches covered code updates those notes
-in the same PR, and `make contracts` enforces this with `ge-okf impact` and
-`ge-okf freshness`. The graph exports (`okf/graph.json`, `graph.jsonl`, `graph.graphml`,
-`GRAPH_REPORT.md`) are git-ignored and never committed; the shared git hooks rebuild
-them after every pull, merge, checkout, commit and rebase, and
-`uv run ge-okf graph okf/ -o okf/ --format all` rebuilds them by hand. `--format html`
-writes an interactive page that opens from disk. That file, `graph.html`, is ignored in
-`okf/` and is not part of `all`. A dated copy is committed at
-[`okf/diagrams/graph.html`](okf/diagrams/graph.html) and refreshed by hand with
-`uv run ge-okf graph okf/ -o okf/diagrams --format html`.
-
-Good starting points:
+`okf/` holds all of the documentation, in the OKF v0.2 format: architectures,
+ADRs, runbooks, schemas, dataset specs, research and diagrams. An interactive map
+of it is committed at [`okf/diagrams/graph.html`](okf/diagrams/graph.html) and
+opens from disk. Good starting points:
 
 | Topic | Note |
 | --- | --- |
@@ -326,9 +217,16 @@ Good starting points:
 | Storage | [content-addressed-storage](okf/architectures/content-addressed-storage.md) |
 | Web consoles | [ui-lab-consoles](okf/architectures/ui-lab-consoles.md) |
 | Threat model | [security-threat-model](okf/architectures/security-threat-model.md) |
+| Releases and deploys | [main-vm runbook](okf/runbooks/main-vm.md), [ADR-0028](okf/adrs/adr-0028-deploys-ship-on-a-release.md) |
 
-## Contributing
+## Developing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers access requests, environment variables,
-WorkOS login, personal model credentials, optional Beast access and setup checks.
-The coding and review rules are in [CLAUDE.md](CLAUDE.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) covers installing the tools, the backend modes
+(including an isolated local database), running the stack, tests, the pre-push
+gate, migrations and the documentation rules. The coding and review rules are in
+[CLAUDE.md](CLAUDE.md). Installing needs read access to the Harbor fork until it
+is public.
+
+## License
+
+[Apache License 2.0](LICENSE).

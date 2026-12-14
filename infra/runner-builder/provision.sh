@@ -46,7 +46,8 @@ Host ge-runner-harbor
   IdentityFile ${config}/harbor-read-only
 EOF
 cat >"${config}/gitconfig" <<'EOF'
-[url "git@ge-runner-harbor:davidbzyk/harbor-patches"]
+[url "git@ge-runner-harbor:standard-envs/harbor-patches"]
+    insteadOf = https://github.com/standard-envs/harbor-patches
     insteadOf = https://github.com/davidbzyk/harbor-patches
 EOF
 chmod 0640 "${config}/sshconfig" "${config}/gitconfig" "${config}/known_hosts"
@@ -77,7 +78,7 @@ if [[ ! -d "${source}" ]]; then
   git clone --bare --quiet "${RELEASE}" "${source}"
 fi
 git -C "${source}" fetch --quiet "${RELEASE}" "${revision}"
-git -C "${source}" remote set-url origin git@ge-runner-ge:davidbzyk/general-environments.git
+git -C "${source}" remote set-url origin git@ge-runner-ge:standard-envs/standard-environments.git
 git -C "${source}" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
 RELEASE="${releases}/${revision}"
 if [[ ! -d "${RELEASE}" ]]; then

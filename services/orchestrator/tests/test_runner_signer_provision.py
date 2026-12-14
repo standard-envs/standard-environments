@@ -10,8 +10,9 @@ import pytest
 from ge_core.git_cmd import GIT_NO_AUTO_MAINTENANCE
 
 
+@pytest.mark.parametrize("owner", ["standard-envs", "davidbzyk"])
 @pytest.mark.parametrize("suffix", ["", ".git"])
-def test_frozen_harbor_urls_use_the_vm_read_only_identity(tmp_path, suffix):
+def test_frozen_harbor_urls_use_the_vm_read_only_identity(tmp_path, suffix, owner):
     """uv.lock and controller bundles spell the same fork with different suffixes."""
     script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
     content = script.read_text().split("cat >\"${config}/gitconfig\" <<'EOF'\n", 1)[1]
@@ -22,7 +23,7 @@ def test_frozen_harbor_urls_use_the_vm_read_only_identity(tmp_path, suffix):
             "git",
             "ls-remote",
             "--get-url",
-            "https://github.com/davidbzyk/harbor-patches" + suffix,
+            f"https://github.com/{owner}/harbor-patches" + suffix,
         ],
         env={
             **os.environ,
@@ -36,7 +37,7 @@ def test_frozen_harbor_urls_use_the_vm_read_only_identity(tmp_path, suffix):
     )
     assert (
         result.stdout.strip()
-        == "git@ge-runner-harbor:davidbzyk/harbor-patches" + suffix
+        == "git@ge-runner-harbor:standard-envs/harbor-patches" + suffix
     )
 
 

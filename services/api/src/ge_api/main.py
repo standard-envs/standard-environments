@@ -21,14 +21,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-import restless
 from fastapi import FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.responses import Response
-from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
 from ge_api.db.background import run_beside, stop_beside
@@ -215,58 +213,6 @@ def _receive_live_change(connection: Any, pid: int, channel: str, payload: str) 
         wakes=live_wakes,
         workers=worker_wakes,
     )
-
-
-def _build_restless_client(settings: ApiSettings | None = None) -> restless.Restless:
-    restless_key = (settings or get_api_settings()).restless_key
-    return restless.Restless(
-        restless_key.get_secret_value() if restless_key is not None else None
-    )
-
-
-restless_client = _build_restless_client()
-
-
-def _restless_request_context_factory(
-    client: restless.Restless,
-) -> Callable[[restless.RequestInfo], dict[str, object]]:
-    def request_context(request: restless.RequestInfo) -> dict[str, object]:
-        authorization = request.header("authorization")
-        return {
-            "api_key": client.mask(authorization),
-        }
-
-    return request_context
-
-
-restless_client.setup(_restless_request_context_factory(restless_client))
-
-
-_RESTLESS_CAPTURE_ALLOWLIST = frozenset(
-    {
-        ("GET", "/health"),
-        ("GET", "/health/ready"),
-    }
-)
-
-
-class _RestlessCaptureBoundary:
-    """Capture only explicitly reviewed low-sensitivity HTTP routes."""
-
-    def __init__(self, application: ASGIApp, monitored_application: ASGIApp) -> None:
-        self.application = application
-        self.monitored_application = monitored_application
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        capture_key = (scope.get("method", ""), scope.get("path", ""))
-        application = self.application
-        if (
-            scope["type"] == "http"
-            and capture_key in _RESTLESS_CAPTURE_ALLOWLIST
-            and not scope.get("query_string")
-        ):
-            application = self.monitored_application
-        await application(scope, receive, send)
 
 
 @asynccontextmanager
@@ -880,4 +826,4 @@ def _publish_streamed_body_schemas(app: FastAPI) -> None:
 
 
 fastapi_app = create_app()
-app = _RestlessCaptureBoundary(fastapi_app, restless_client.asgi(fastapi_app))
+app = fastapi_app

@@ -41,11 +41,9 @@ related:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
   - "okf/runbooks/benchmark-onboarding.md"
   - "okf/datasets/harbor-task-shape.md"
-  - "okf/research/sandbox-providers-and-byok.md"
   - "okf/schemas/okf-frontmatter-v02.md"
   - "okf/strategy/vision-plan.md"
   - "okf/strategy/workflow-to-model-package.md"
-  - "okf/research/sandbox-pricing-2026-10.md"
 depends_on: []
 implements: []
 supersedes: []
@@ -196,11 +194,9 @@ Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:
 - [Dataset Taxonomy and Publication Pipeline](datasets/dataset-taxonomy-publication.md)
 - [Custom Benchmarks and One-Step Forks](datasets/custom-benchmarks.md)
 - [Supported Benchmark Suites and Corpus Inventory](datasets/benchmark-suites.md)
-- [APEX Benchmark Adapter and Conversion Specification](datasets/apex-adapter.md)
 
 ### 5. [Research](research/)
 Empirical findings, provider evaluations, probe matrices, and audit records:
-- [Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies](research/sandbox-providers-and-byok.md)
 - [Research: Task Artifacts to Composed Images Gap Matrix](research/ticket-133-task-artifact-gap-matrix.md)
 - [Research: Run and Trial Metadata Inventory and Capture Design](research/ticket-143-metadata-capture.md)
 - [Research: Local Model Endpoints and Hugging Face Probes](research/ticket-144-local-endpoint-hf-probes.md)
@@ -211,7 +207,6 @@ Empirical findings, provider evaluations, probe matrices, and audit records:
 - [Harbor gateway route matrix (Ticket 152)](research/harbor-gateway-route-matrix.md)
 - [LiteLLM 1.97.0 Runtime Route Inventory](research/litellm-runtime-route-inventory.md)
 - [Reviewed Harbor wheel acceptance at 104d81c8](research/wheel-104d81c8-evidence/README.md)
-- [Research: Sandbox and Cloud Compute Prices (October 2026)](research/sandbox-pricing-2026-10.md)
 - [Prepared comparison read mechanism experiment (2026-10-20)](research/zero-comparison-2026-10-20.md)
 - [RandomBench hardening (November 2026)](research/randombench-hardening-2026-11/README.md)
 

@@ -86,8 +86,8 @@ dependencies = [
     # lowest grade. Harbor's verdict for a refusal is never above 0 (`ungraded_verdict`, #99), so
     # no stop event, the `informational` one included, can raise a score or reach another trial.
     # Pinned at harbor-patches#135 (patched/v0.28.0): muse-code starts on a task with skills and installs on an allowlist task.
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf#subdirectory=packages/rewardkit",
+    "harbor[dspy] @ git+https://github.com/standard-envs/harbor-patches@1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf",
+    "harbor-rewardkit @ git+https://github.com/standard-envs/harbor-patches@1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pathspec==1.1.1",

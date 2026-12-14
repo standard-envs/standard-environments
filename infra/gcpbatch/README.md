@@ -9,7 +9,7 @@ machine type, spot, and disk size are runtime settings (below).
 
 ```
 cd infra/gcpbatch/bootstrap && terraform init && terraform apply -var project_id=<project>
-cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform apply
+cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform apply  # needs TF_VAR_batch_worker_token_creators (.env.local.example)
 terraform output            # names -> GE_GCPBATCH__* (see below)
 ```
 

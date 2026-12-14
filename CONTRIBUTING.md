@@ -6,7 +6,7 @@ and review rules are in [CLAUDE.md](CLAUDE.md).
 
 ## 1. Request access
 
-Ask the repository owner, David, for the access your work needs:
+Ask the repository owner for the access your work needs:
 
 | Access | Needed for | What to request |
 | --- | --- | --- |
@@ -57,7 +57,34 @@ Run commands below from the checkout root. A worktree needs its own uncommitted
 
 ## 3. Configure the backend
 
-Copy only the **Developer mode** block from [.env.local.example](.env.local.example)
+Pick one of the three blocks in [.env.local.example](.env.local.example):
+
+- **Isolated mode** (anyone, experiments, and branches that add a migration):
+  `mise run dev:db` creates and migrates your own `ge_test_dev_<user>` database on
+  the local PostgreSQL, seeds the dev identities, one benchmark task and a fake
+  gateway model list (when the two `GE_METER__LITELLM_*` settings are set), and
+  prints its `GE_API_DATABASE_URL`. Use it with local storage, file secrets and the
+  loopback Temporal server. It never holds the shared application data, which
+  stays on Cloud SQL ([ADR-0011](okf/adrs/adr-0011-main-vm-hosting.md)).
+- **Developer mode** (invited contributors): your own WorkOS sign-in against the
+  shared Cloud SQL database, GCS bucket and KMS vault, through a developer identity
+  the owner provisions. The rest of this section sets it up.
+- **Shared mode** (the owner): the Cloud SQL instance, the GCS bucket and the KMS
+  vault under a deployment name of your own, opened in-process
+  (`services/api/src/ge_api/db/cloud_sql.py`) with your
+  `gcloud auth application-default login`; there is no proxy or socket file.
+
+Settings come from the root `.env` (pydantic-settings, prefix `GE_`, `__` for
+nesting), and an exported variable takes precedence. There is no default
+database: `GE_API_DATABASE_URL` must be set. The local PostgreSQL on port 5432
+holds only `ge_test*` databases, never the shared application data.
+
+```bash
+mise run dev:db                   # isolated mode: prints GE_API_DATABASE_URL
+mise run migrate:status           # which migrations the database has applied
+```
+
+For Developer mode, copy only the **Developer mode** block from [.env.local.example](.env.local.example)
 into the root `.env`, replace the placeholders with owner-supplied values, and
 restrict its permissions:
 
@@ -107,8 +134,8 @@ The owner provisions a dedicated developer identity with only the permissions
 needed for the approved shared setup. Never request impersonation of the hosted
 `ge-dev-runtime`, migrator or deployment accounts: the hosted runtime can also
 read control-plane, tunnel, runner-trust and Temporal secrets. It is not a database-only
-identity. The owner provisions a contributor with one row in `developers` in
-`infra/control-plane/dev/dev.auto.tfvars`, which creates `ge-dev-<name>` and its grants
+identity. The owner provisions a contributor with one entry in `TF_VAR_developers`
+(the owner's root `.env` and Deploy's secret of that name), which creates `ge-dev-<name>` and its grants
 (`developers.tf`), then gives its database user application DML by running
 `infra/control-plane/scripts/grant_developer.sql` as the migrator, with `developer_user` set to
 that contributor's database user. Never add a contributor to
@@ -247,6 +274,13 @@ Run each service in its own terminal:
 | `mise run temporal` | Before submitting workflows; Temporal on `:7233`, UI on `:8233` |
 | `mise run worker` | To execute jobs submitted by this deployment |
 | `mise run orchestrator` | Only when developing dataset/image workflows; coordinate its dataset queue and build host with the owner |
+| `mise run litellm` | Only for gateway work; a local LiteLLM gateway on `:4000` |
+
+Each task logs to `logs/<service>-<date>.log` as well as the terminal. In the
+shared and isolated modes the API trusts an `X-Dev-User` header, so any caller who
+can reach it can act as any user, including the built-in `dev-admin`. That mode
+requires `GE_ENVIRONMENT_NAME=local`, which the local launchers supply when unset;
+keep the API bound to loopback as `mise run dev` does.
 
 Check `curl --fail http://127.0.0.1:8001/health/ready`: `database` and
 `object_storage` must both be `ok`. Then open `http://localhost:3000`, complete
@@ -308,8 +342,8 @@ Do not apply a branch migration to Cloud SQL to make your worker start.
 Automated tests need no database: STA-107 removed the test-database fixtures,
 so `make test-api` runs as it is. The Zero suite still builds a temporary migrated
 copy on the local Postgres and drops it, so the local `ge` role needs login and
-database-creation rights; ask for the test Postgres setup if those are missing. Other test commands are listed in
-[README.md](README.md#testing). The pre-push gate also checks infrastructure:
+database-creation rights; ask for the test Postgres setup if those are missing. Other test commands are listed under
+[Tests and the pre-push gate](#7-tests-and-the-pre-push-gate). The pre-push gate also checks infrastructure:
 use the Terraform version `mise install` pins in `mise.toml`, not Homebrew's. On macOS,
 the TLS test fixtures need OpenSSL 3 on `PATH`; the system LibreSSL can produce
 certificates Python rejects with `CA_MD_TOO_WEAK`. With Homebrew OpenSSL installed:
@@ -352,18 +386,68 @@ After joining the Tailnet, verify with `ssh beast 'hostname; id -un'`. Tailnet
 membership and SSH authorization are separate requirements. Use your assigned
 checkout/worktree; do not edit the running release checkout or restart its services.
 
-The current owner setup uses `/home/dave/Projects/general-environments` for
-interactive development and `/home/dave/ge-release` for the dataset worker.
-The release `.env` resolves to the development checkout's file; systemd overrides
-it with `/home/dave/.config/ge/orchestrator.env` for hosted identity and Temporal.
-The catalog is `/mnt/HDD14TB/datasets/harbor-datasets`. These are owner paths,
-not defaults for a newly provisioned account.
+The owner keeps separate checkouts on Beast for interactive development and
+for the dataset worker's release, and the dataset catalog on its own disk; ask for
+the paths your account should use rather than copying the owner's.
 
 The owner supplies `GE_API_IMAGE_BUILD_HOST` and `GE_API_DATASET_CATALOG_ROOT`
 when remote builds are needed. Dataset UUIDs come from the target database;
 credential UUIDs belong to the signed-in user; platform worker secret references
 belong to the configured vault. A UUID or path copied from another setup is not
 proof that the referenced object exists or is yours.
+
+## 7. Tests and the pre-push gate
+
+Tests need no database: STA-107 removed the test-database fixtures.
+
+| Command | Runs |
+| --- | --- |
+| `make check` | Lint, types, all Python suites, Vitest and the production web build |
+| `make test-api`, `test-worker`, `test-orchestrator`, `test-cli`, `test-criteria`, `test-okf` | One Python surface |
+| `make test-web` | Vitest |
+| `make lint` | ruff, mypy, `tsc` and eslint |
+| `make contracts` | Dependency policy, OKF validate, impact and freshness, lockfiles, OpenAPI drift, the single Alembic head, and the LiteLLM Terraform tests |
+| `make test-docker`, `test-apex`, `test-okf-live` | Opt-in suites that need Docker, datasets or live services |
+
+GitHub Actions runs no tests. The local pre-push hook in `.githooks/` is the test
+record, and every push goes through it as the `pre-push` mise task on uv's Python:
+
+- It diffs the push against its merge base with `origin/main` and runs the static
+  checks and test suites that the touched paths own. Tooling, workflow, script and
+  image files also run every suite whose tests read them. The hook refuses code that
+  no test surface owns until one is registered (`scripts/run_touched_tests.py`).
+- A branch's first push also needs a code-review receipt unless it changes only
+  Markdown; `CLAUDE.md` Git rules 6 to 8 give the exact review commands and how
+  findings are handled.
+- Repository-wide suites are off: the hook refuses `GE_PRE_PUSH_FULL` set to
+  anything but `0`.
+
+A merge to `main` builds images; production ships from a scheduled release or a
+published GitHub release ([ADR-0028](okf/adrs/adr-0028-deploys-ship-on-a-release.md),
+"Tracing a release" in the [main-vm runbook](okf/runbooks/main-vm.md)).
+
+## 8. Database migrations
+
+Keep exactly one Alembic head. The code expects the single head of
+`services/api/migrations` (`alembic_head()` in `ge_api/db/schema_revision.py` reads
+it from the scripts), and the worker refuses to start when the database is on a
+different revision. A new migration also writes its revision to
+`services/api/migrations/HEAD`; the failing test names the value, and two migration
+PRs off one head conflict there. Develop a migration against your isolated
+database; a release applies it to Cloud SQL, never a contributor
+([runbook](okf/runbooks/approved-database-migrations.md)).
+
+## 9. Documentation (OKF)
+
+`okf/` is the only place for documentation; plans and working notes are not
+committed here. `okf/coverage-policy.json` maps source files to the notes that
+cover them, and a change that touches covered code updates those notes in the same
+PR, which `make contracts` checks with `ge-okf impact` and `ge-okf freshness`. The
+graph exports (`okf/graph.json`, `graph.jsonl`, `graph.graphml`, `GRAPH_REPORT.md`)
+are git-ignored. The shared git hooks rebuild them after every pull, merge,
+checkout, commit and rebase, and `uv run ge-okf graph okf/ -o okf/ --format all`
+rebuilds them by hand. The committed copy at `okf/diagrams/graph.html` is
+refreshed with `uv run ge-okf graph okf/ -o okf/diagrams --format html`.
 
 ## Infrastructure and backups
 
