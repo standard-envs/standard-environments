@@ -583,4 +583,59 @@ def test_registry_region_for_extracts_artifact_registry_region():
         registry_region_for(None, "us-west1-docker.pkg.dev/p/ge/runner@sha256:abc")
         == "us-west1"
     )
+    assert registry_region_for("us-docker.pkg.dev/p/ge/runner@sha256:abc") == "us"
     assert registry_region_for("ghcr.io/org/app:1", None) is None
+
+
+async def test_crafted_host_suffix_never_receives_bearer_token():
+    """Crafted query/fragment/userinfo/port hosts never pass AR check or get tokens."""
+    from ge_core.gcp_batch.registry import MANIFEST_ACCEPT, registry_region_for
+
+    minted: list[str] = []
+    sent: list[httpx.Request] = []
+
+    async def token() -> str:
+        """Fail if the resolver ever mints a credential for a crafted host."""
+        minted.append("tok")
+        return "secret-vm-token"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Fail if any HTTP request leaves the resolver for a crafted host."""
+        sent.append(request)
+        return httpx.Response(200)
+
+    resolver = RegistryImageResolver(
+        token=token, http=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    crafted_refs = [
+        f"attacker.example?x=-docker.pkg.dev/p/img@{DIGEST}",
+        f"attacker.example#x=-docker.pkg.dev/p/img@{DIGEST}",
+        f"user@us-east1-docker.pkg.dev/p/img@{DIGEST}",
+        f"us-east1-docker.pkg.dev:8443/p/img@{DIGEST}",
+        f"evil.us-east1-docker.pkg.dev/p/img@{DIGEST}",
+        f"US-EAST1-docker.pkg.dev/p/img@{DIGEST}",
+        f"-us-east1-docker.pkg.dev/p/img@{DIGEST}",
+    ]
+    for crafted in crafted_refs:
+        assert registry_region_for(crafted) is None
+        with pytest.raises((ImageResolveError, ValueError)):
+            await resolver.confirm(crafted)
+        host = crafted.split("/", 1)[0]
+        with pytest.raises(ImageResolveError):
+            await resolver._bearer(host, "crafted", url=f"https://{host}/v2/p/img")
+        assert (
+            await resolver._get_json(
+                host, "p/img", "manifests", DIGEST, MANIFEST_ACCEPT
+            )
+            is None
+        )
+    assert await resolver.compressed_layer_bytes_by_region(crafted_refs) == {}
+    # Even if `host` looks valid, a mismatched parsed URL host is refused.
+    with pytest.raises(ImageResolveError):
+        await resolver._bearer(
+            "us-east1-docker.pkg.dev",
+            "mismatch",
+            url="https://attacker.example/v2/p/img/manifests/latest",
+        )
+    assert minted == []
+    assert sent == []

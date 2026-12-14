@@ -68,3 +68,17 @@
   status: pass
   method: "Re-read Decision section lines 75-86 of ADR-0048 after round-3 edits against runner.py (_task_direct_ar_refs using COMPOSE_FILES/STEP_COMPOSE_FILES/step_compose_files, _source_build_fetched_ar_refs parsing image-build-*.jsonl BuildKit pull evidence, and _cap_bytes_by_region)."
   details: "Updated ADR-0048 Decision 6 for shared STEP_COMPOSE_FILES (.yaml/.yml) discovery and BuildKit pull-evidence gating + NIC rx capping on source-build fallback."
+- note: "okf/architectures/source-build-network.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T04:56:28.616146Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/source-build-network.md lines 1-286 in full against packages/ge-core/src/ge_core/harbor/image_build.py."
+  details: "TaskImageBuilder only adds structured pulled_refs and partial_pull_bytes recording to image-build-*.jsonl for ADR-0048 transfer metering; network policy, proxy, nft rules, and auth boundaries are unchanged."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-960-batch-vm-transfer-stripe"
+  at: "2026-12-14T04:56:30.909673Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0048-per-user-transfer-metering.md lines 1-97 in full after updating Decision 8 and sources."
+  details: "Documented strict AR host/URL validation, active-role direct AR pre-pull filtering, and structured TaskImageBuilder pulled_refs/partial_pull_bytes."

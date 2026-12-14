@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -49,6 +50,9 @@ CONFIG_ACCEPT = ", ".join(
 #: Artifact Registry's Docker hosts (`<region>-docker.pkg.dev`), the only ones that
 #: may receive the worker's token.
 ARTIFACT_REGISTRY_SUFFIX = "-docker.pkg.dev"
+_ARTIFACT_REGISTRY_HOST_RE = re.compile(
+    r"^(?P<region>[a-z0-9]+(?:-[a-z0-9]+)*)-docker\.pkg\.dev$"
+)
 
 
 class ImageResolveError(RuntimeError):
@@ -83,16 +87,24 @@ class ImageResolver(Protocol):
         ...
 
 
+def _artifact_registry_region(host: str) -> str | None:
+    """Return `<region>` only when *host* is strictly `<region>-docker.pkg.dev`."""
+    match = _ARTIFACT_REGISTRY_HOST_RE.fullmatch(host)
+    return match.group("region") if match is not None else None
+
+
 def registry_region_for(*references: str | None) -> str | None:
     """Extract the GCP region from the first `<region>-docker.pkg.dev` host/ref."""
     for reference in references:
         if not reference:
             continue
-        host = reference.strip().split("/", 1)[0]
-        if host.endswith(ARTIFACT_REGISTRY_SUFFIX):
-            region = host[: -len(ARTIFACT_REGISTRY_SUFFIX)]
-            if region:
-                return region
+        stripped = reference.strip()
+        if not stripped or any(ch.isspace() for ch in stripped):
+            continue
+        host = stripped.split("/", 1)[0]
+        region = _artifact_registry_region(host)
+        if region is not None:
+            return region
     return None
 
 
@@ -160,17 +172,32 @@ class RegistryImageResolver:
             return reference
         return await self.digest_for(reference)
 
-    async def _bearer(self, host: str, what: str) -> str:
+    async def _bearer(self, host: str, what: str, *, url: str | None = None) -> str:
         """The registry token, or ImageResolveError: a refresh failure is a
         registry fault (unreadable), never an exception out of submit or status."""
-        if not host.endswith(ARTIFACT_REGISTRY_SUFFIX):
-            # The token is the worker's cloud-platform credential: Google's hosts only.
-            # Hosts come from operator env (`GE_GCPBATCH__*_IMAGE`), not users; a URL-
-            # crafted host needs write access to the worker's env, which already holds
-            # this credential, so the suffix check is not a boundary against that.
+        if _artifact_registry_region(host) is None:
+            # The token is the worker's/VM's cloud-platform credential: strictly
+            # `<region>-docker.pkg.dev` hosts only (no ?, #, @, :, / or extra labels).
             raise ImageResolveError(
                 f"{what}: {host} is not Artifact Registry, so no credential is sent"
             )
+        if url is not None:
+            try:
+                parsed = httpx.URL(url)
+            except httpx.InvalidURL as exc:
+                raise ImageResolveError(
+                    f"{what}: invalid registry URL, so no credential is sent"
+                ) from exc
+            if (
+                parsed.scheme != "https"
+                or parsed.port is not None
+                or parsed.host != host
+                or _artifact_registry_region(parsed.host or "") is None
+            ):
+                raise ImageResolveError(
+                    f"{what}: parsed host {parsed.host!r} is not Artifact Registry, "
+                    "so no credential is sent"
+                )
         try:
             return await self._token()
         except TOKEN_FAILURES as exc:
@@ -180,7 +207,7 @@ class RegistryImageResolver:
 
     async def _head(self, host: str, path: str, tag: str) -> str:
         url = f"https://{host}/v2/{path}/manifests/{tag}"
-        token = await self._bearer(host, f"{host}/{path}:{tag}")
+        token = await self._bearer(host, f"{host}/{path}:{tag}", url=url)
         headers = {"Accept": MANIFEST_ACCEPT, "Authorization": f"Bearer {token}"}
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
@@ -401,7 +428,7 @@ class RegistryImageResolver:
         http = self._http or httpx.AsyncClient(timeout=20.0)
         body = bytearray()
         try:
-            token = await self._bearer(host, f"{host}/{path}@{ref}")
+            token = await self._bearer(host, f"{host}/{path}@{ref}", url=url)
             headers = {"Accept": accept, "Authorization": f"Bearer {token}"}
             # Artifact Registry serves blobs via a 302 to a same-host download path.
             async with http.stream(

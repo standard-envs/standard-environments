@@ -1022,3 +1022,112 @@ async def test_overlay_gives_a_build_and_image_service_the_built_image_and_never
     assert app["image"] == "built/app:1"
     assert app["pull_policy"] == "never"
     assert "build" not in app
+
+
+@pytest.mark.asyncio
+async def test_buildx_command_records_pulled_refs_before_1mib_tail_trim(
+    tmp_path, monkeypatch
+):
+    """Streaming scan retains FROM + COPY --from pulled_refs past >1 MiB stdout;
+    an aborted build with only metadata check records `pulled_refs == []`."""
+    import asyncio
+
+    from ge_core.harbor import image_build
+
+    base_ref = "us-west1-docker.pkg.dev/p/ge-source-mirror/ubuntu@sha256:" + "a" * 64
+    copy_ref = "europe-west1-docker.pkg.dev/p/ge-source-mirror/tools@sha256:" + "b" * 64
+    unpulled_ref = "us-west1-docker.pkg.dev/p/ge-source-mirror/skip@sha256:" + "c" * 64
+    layer_a = "sha256:" + "1" * 64
+    layer_b = "sha256:" + "2" * 64
+
+    root = source_task(tmp_path / "task")
+    evidence = tmp_path / "image-build-environment.jsonl"
+    builder = TaskImageBuilder(inspect_image_sources(root), "environment", evidence)
+    builder.registry_images = {
+        "ubuntu:22.04": base_ref,
+        "tools:1": copy_ref,
+        "skip:1": unpulled_ref,
+    }
+
+    class _FakeStdout:
+        def __init__(self, chunks: list[bytes]) -> None:
+            self._chunks = list(chunks)
+
+        async def read(self, _n: int) -> bytes:
+            return self._chunks.pop(0) if self._chunks else b""
+
+    class _FakeProc:
+        def __init__(self, chunks: list[bytes], returncode: int = 0) -> None:
+            self.pid = 999_999
+            self.stdout = _FakeStdout(chunks)
+            self.returncode = returncode
+
+        async def wait(self) -> int:
+            return self.returncode
+
+    async def fake_build_env(_root, _hosts):
+        return {}
+
+    monkeypatch.setattr(image_build, "build_client_environment", fake_build_env)
+    monkeypatch.setattr(image_build, "refresh_channel_registry_auth", lambda *a: None)
+
+    async def fake_gcp_auth(*_a):
+        return None
+
+    monkeypatch.setattr(image_build, "refresh_gcp_registry_auth", fake_gcp_auth)
+
+    # 1. Pulls FROM + COPY --from context tools:1, then emits >1.2 MiB output.
+    header = (
+        f"#4 [internal] load metadata for {unpulled_ref}\n"
+        f"#5 [1/3] FROM {base_ref}\n"
+        f"#5 {layer_a} 50.0MB / 50.0MB 0.3s done\n"
+        "#5 DONE 0.5s\n"
+        f"#6 [context tools:1] docker-image://{copy_ref}\n"
+        f"#6 extracting {layer_b} 0.2s done\n"
+        "#6 DONE 0.4s\n"
+    ).encode()
+    noisy_tail = (b"#7 0.1 " + b"x" * 1000 + b"\n") * 1300
+    partial_out = (
+        f"#5 [1/3] FROM {base_ref}\n#5 {layer_a} 1.00MB / 1.00GB 0.2s\n"
+    ).encode()
+    procs = [
+        # Split header right across chunk boundary to prove line buffering works.
+        _FakeProc([header[:40], header[40:], noisy_tail], returncode=0),
+        # 2. Aborted build after metadata load only (no layer pull).
+        _FakeProc(
+            [f"#4 [internal] load metadata for {unpulled_ref}\n".encode()],
+            returncode=1,
+        ),
+        # 3. Cancelled mid-pull after 1 MB of a 1 GB layer (no DONE).
+        _FakeProc([partial_out], returncode=1),
+    ]
+
+    async def fake_exec(*_args, **_kwargs):
+        return procs.pop(0)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    try:
+        await builder.command("buildx", "build", "--builder", builder.name, ".")
+        with pytest.raises(TaskImageBuildError):
+            await builder.command("buildx", "build", "--builder", builder.name, ".")
+        with pytest.raises(TaskImageBuildError):
+            await builder.command("buildx", "build", "--builder", builder.name, ".")
+    finally:
+        await builder.close()
+
+    events = [json.loads(line) for line in evidence.read_text().splitlines()]
+    build_events = [
+        e for e in events if e.get("command", [])[:2] == ["buildx", "build"]
+    ]
+    assert len(build_events) == 3
+    # First build evicted pull lines from `output` (>1 MiB), yet kept pulled_refs.
+    assert base_ref not in build_events[0]["output"]
+    assert copy_ref not in build_events[0]["output"]
+    assert build_events[0]["pulled_refs"] == sorted([base_ref, copy_ref])
+    assert "partial_pull_bytes" not in build_events[0]
+    # Second build aborted before pulling any layers -> empty pulled_refs.
+    assert build_events[1]["pulled_refs"] == []
+    assert "partial_pull_bytes" not in build_events[1]
+    # Third build cancelled after 1 MB partial progress -> partial_pull_bytes only.
+    assert build_events[2]["pulled_refs"] == []
+    assert build_events[2]["partial_pull_bytes"] == {base_ref: 1_000_000}

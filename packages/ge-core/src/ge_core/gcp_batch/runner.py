@@ -16,7 +16,6 @@ import copy
 import json
 import logging
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -263,29 +262,103 @@ def stage_images(
         logger.info("staged image %s <- %s", local, remote)
 
 
-def _task_direct_ar_refs(task_root: Path) -> set[str]:
-    """Direct digest-pinned AR image refs in *task_root*'s task.toml and Compose."""
+def _active_direct_ar_roles(
+    raw: Mapping[str, Any] | None,
+    *,
+    phase: BatchPhase | None,
+    verifier_disabled: bool,
+) -> tuple[bool, bool]:
+    """Return `(include_environment, include_verifier)` for *phase* and *raw*."""
+    include_verifier = not verifier_disabled
+    if phase is not BatchPhase.GRADER:
+        return True, include_verifier
+    if not include_verifier:
+        return False, False
+    if raw is None:
+        return True, True
+    from ge_cli_core.harbor.task_instruction import declared_step_names, is_step_name
+    from ge_cli_core.task_layout import step_verifier_separate
+
+    verifier = raw.get("verifier")
+    verifier_map = verifier if isinstance(verifier, Mapping) else {}
+    declared = raw.get("steps")
+    if isinstance(declared, list) and declared:
+        step_by_name = {
+            step.get("name"): step
+            for step in declared
+            if isinstance(step, Mapping) and isinstance(step.get("name"), str)
+        }
+        names = [name for name in declared_step_names(raw) if is_step_name(name)]
+        if not names:
+            return True, True
+        any_shared = any(
+            not step_verifier_separate(
+                verifier_map,
+                (
+                    step_verifier
+                    if isinstance(
+                        (step_verifier := step_by_name.get(name, {}).get("verifier")),
+                        Mapping,
+                    )
+                    else {}
+                ),
+            )
+            for name in names
+        )
+        return any_shared, True
+    separate = step_verifier_separate(verifier_map, {})
+    has_own_verifier_env = isinstance(verifier_map.get("environment"), Mapping)
+    return (not separate or not has_own_verifier_env), True
+
+
+def _task_direct_ar_refs(
+    task_root: Path,
+    *,
+    phase: BatchPhase | None = None,
+    verifier_disabled: bool = False,
+) -> set[str]:
+    """Direct digest-pinned AR image refs active for *phase* in *task_root*."""
     from ge_core.harbor.image_sources import parse_compose, prebuilt_role_images
 
     found: set[str] = set()
     task_toml = task_root / "task.toml"
     task_toml_bytes: bytes | None = None
+    raw: dict[str, Any] | None = None
     if task_toml.is_file():
         with suppress(OSError):
             task_toml_bytes = task_toml.read_bytes()
     if task_toml_bytes is not None:
         with suppress(tomllib.TOMLDecodeError, UnicodeDecodeError):
-            raw = tomllib.loads(task_toml_bytes.decode("utf-8"))
-            for ref in prebuilt_role_images(raw).values():
-                if "@sha256:" in ref and registry_region_for(ref) is not None:
-                    found.add(ref)
-    steps = step_compose_files(task_toml_bytes) if task_toml_bytes is not None else ()
-    compose_paths = [task_root / name for name in COMPOSE_FILES]
-    if steps:
-        compose_paths.extend(task_root / name for name in steps)
-    else:
-        for pattern in STEP_COMPOSE_FILES:
-            compose_paths.extend(sorted(task_root.glob(pattern)))
+            parsed = tomllib.loads(task_toml_bytes.decode("utf-8"))
+            if isinstance(parsed, dict):
+                raw = parsed
+    include_environment, include_verifier = _active_direct_ar_roles(
+        raw, phase=phase, verifier_disabled=verifier_disabled
+    )
+    if raw is not None:
+        for role, ref in prebuilt_role_images(raw).items():
+            if role == "environment" and not include_environment:
+                continue
+            if role != "environment" and not include_verifier:
+                continue
+            if "@sha256:" in ref and registry_region_for(ref) is not None:
+                found.add(ref)
+    compose_paths: list[Path] = []
+    for name in COMPOSE_FILES:
+        if name.startswith("environment/") and not include_environment:
+            continue
+        if not name.startswith("environment/") and not include_verifier:
+            continue
+        compose_paths.append(task_root / name)
+    if include_verifier:
+        steps = (
+            step_compose_files(task_toml_bytes) if task_toml_bytes is not None else ()
+        )
+        if steps:
+            compose_paths.extend(task_root / name for name in steps)
+        else:
+            for pattern in STEP_COMPOSE_FILES:
+                compose_paths.extend(sorted(task_root.glob(pattern)))
     seen_paths: set[Path] = set()
     for compose_path in compose_paths:
         if compose_path in seen_paths or not compose_path.is_file():
@@ -309,22 +382,17 @@ def _task_direct_ar_refs(task_root: Path) -> set[str]:
     return found
 
 
-_BUILDKIT_STEP_RE = re.compile(r"^#(\d+)\s+(.*)$")
-_BUILDKIT_TRANSFER_RE = re.compile(
-    r"^(?:sha256:[0-9a-f]{64}\b|extracting\s+sha256:[0-9a-f]{64}\b|DONE\b)"
-)
-
-
-def _source_build_fetched_ar_refs(
+def _source_build_pull_evidence(
     job_dir: Path, approved_refs: Collection[str]
-) -> set[str]:
-    """Approved AR refs with actual BuildKit pull evidence in `image-build-*.jsonl`."""
-    candidates = [
+) -> tuple[set[str], dict[str, int]]:
+    """Return `(completed_refs, partial_bytes_by_ref)` from `image-build-*.jsonl`."""
+    candidates = {
         ref for ref in approved_refs if ref and registry_region_for(ref) is not None
-    ]
+    }
     if not candidates:
-        return set()
-    fetched: set[str] = set()
+        return set(), {}
+    completed: set[str] = set()
+    partial_by_ref: dict[str, int] = {}
     for log_path in job_dir.rglob("image-build-*.jsonl"):
         with suppress(OSError, UnicodeDecodeError):
             for raw_line in log_path.read_text(encoding="utf-8").splitlines():
@@ -332,34 +400,34 @@ def _source_build_fetched_ar_refs(
                     event = json.loads(raw_line)
                     if not isinstance(event, dict):
                         continue
-                    cmd = event.get("command")
-                    output = event.get("output")
-                    if (
-                        not isinstance(cmd, list)
-                        or cmd[:2] != ["buildx", "build"]
-                        or not isinstance(output, str)
-                    ):
-                        continue
-                    step_refs: dict[str, set[str]] = {}
-                    step_fetched: set[str] = set()
-                    step_cached: set[str] = set()
-                    for line in output.splitlines():
-                        match = _BUILDKIT_STEP_RE.match(line.strip())
-                        if not match:
-                            continue
-                        step_id, body = match.group(1), match.group(2)
-                        if "FROM " in body and "[internal] load metadata" not in body:
-                            for ref in candidates:
-                                if ref in body:
-                                    step_refs.setdefault(step_id, set()).add(ref)
-                        if step_id in step_refs:
-                            if body == "CACHED" or body.endswith(" CACHED"):
-                                step_cached.add(step_id)
-                            elif _BUILDKIT_TRANSFER_RE.match(body):
-                                step_fetched.add(step_id)
-                    for step_id in step_fetched - step_cached:
-                        fetched.update(step_refs[step_id])
-    return fetched
+                    pulled = event.get("pulled_refs")
+                    if isinstance(pulled, list):
+                        for ref in pulled:
+                            if isinstance(ref, str) and ref in candidates:
+                                completed.add(ref)
+                    partial_map = event.get("partial_pull_bytes")
+                    if isinstance(partial_map, Mapping):
+                        for ref, n_bytes in partial_map.items():
+                            if (
+                                isinstance(ref, str)
+                                and ref in candidates
+                                and isinstance(n_bytes, int)
+                                and not isinstance(n_bytes, bool)
+                                and n_bytes > 0
+                            ):
+                                partial_by_ref[ref] = max(
+                                    partial_by_ref.get(ref, 0), n_bytes
+                                )
+    for ref in completed:
+        partial_by_ref.pop(ref, None)
+    return completed, partial_by_ref
+
+
+def _source_build_fetched_ar_refs(
+    job_dir: Path, approved_refs: Collection[str]
+) -> set[str]:
+    """Approved AR refs recorded in `pulled_refs` of `image-build-*.jsonl`."""
+    return _source_build_pull_evidence(job_dir, approved_refs)[0]
 
 
 def _cap_bytes_by_region(by_region: Mapping[str, int], limit: int) -> dict[str, int]:
@@ -503,11 +571,22 @@ async def run_phase(
             cas_tracked = True
             cas_read_bytes += max(after - before, 0)
 
+    verifier_cfg = manifest.harbor_job_config.get("verifier")
+    verifier_disabled = isinstance(verifier_cfg, Mapping) and bool(
+        verifier_cfg.get("disable")
+    )
     for digest in manifest.task_archive_digests:
         before = getattr(task_cas, "bytes_read", None)
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
         _add_cas_delta(task_cas, before)
-        direct_ar_refs.update(await asyncio.to_thread(_task_direct_ar_refs, task_root))
+        direct_ar_refs.update(
+            await asyncio.to_thread(
+                _task_direct_ar_refs,
+                task_root,
+                phase=phase,
+                verifier_disabled=verifier_disabled,
+            )
+        )
         sources = await asyncio.to_thread(inspect_image_sources, task_root)
         if sources is not None:
             if manifest.source_build_protocol != 3:
@@ -855,20 +934,35 @@ async def run_phase(
         json.dumps({"used_gib": disk_used, "total_gib": disk_total}), encoding="utf-8"
     )
     lock_ar_refs = await asyncio.to_thread(_lock_ar_refs, job_dir)
+    partial_source_by_region: dict[str, int] = {}
+    fetched_source_refs: set[str] = set()
     if approvals:
         source_dep_refs = set(manifest.images.values()) - set(staged_images.values())
-        fetched_source_refs = await asyncio.to_thread(
-            _source_build_fetched_ar_refs, job_dir, source_dep_refs
+        fetched_source_refs, partial_source_by_ref = await asyncio.to_thread(
+            _source_build_pull_evidence, job_dir, source_dep_refs
         )
-        candidate_ar_refs = (
-            set(staged_images.values()) | fetched_source_refs | lock_ar_refs
-        )
+        for ref, n_bytes in partial_source_by_ref.items():
+            if ref in measured_pull_refs or ref in lock_ar_refs:
+                continue
+            region = registry_region_for(ref)
+            if region is not None and n_bytes > 0:
+                partial_source_by_region[region] = (
+                    partial_source_by_region.get(region, 0) + n_bytes
+                )
+        host_ar_candidates = set(staged_images.values()) | lock_ar_refs
     else:
-        candidate_ar_refs = set(staged_images.values()) | direct_ar_refs | lock_ar_refs
-    all_ar_refs = {
-        ref for ref in candidate_ar_refs if registry_region_for(ref) is not None
+        host_ar_candidates = set(staged_images.values()) | direct_ar_refs | lock_ar_refs
+    all_source_ar_refs = {
+        ref for ref in fetched_source_refs if registry_region_for(ref) is not None
     }
-    unmeasured_ar_refs = all_ar_refs - measured_pull_refs
+    all_host_ar_refs = {
+        ref for ref in host_ar_candidates if registry_region_for(ref) is not None
+    }
+    all_ar_refs = all_source_ar_refs | all_host_ar_refs
+    unmeasured_source_refs = all_source_ar_refs - measured_pull_refs
+    unmeasured_host_refs = (
+        all_host_ar_refs - measured_pull_refs - unmeasured_source_refs
+    )
     tree_write_before = getattr(tree_cas, "bytes_written", None)
     stored = await put_run_tree(tree_cas, job_dir)
     tree_write_after = getattr(tree_cas, "bytes_written", None)
@@ -877,28 +971,42 @@ async def run_phase(
     net_tx_delta: int | None = None
     if net_start is not None and net_end is not None:
         net_rx_delta, net_tx_delta = net_dev_delta(net_start, net_end)
+
+    def _add_capped_region_bytes(extra_map: Mapping[str, int]) -> None:
+        """Add *extra_map* to `pull_by_region`, capped by remaining host NIC rx."""
+        nonlocal pull_measured
+        capped = extra_map
+        if net_rx_delta is not None:
+            wire_ar_rx = sum(pull_by_region.values())
+            remaining_rx = max(
+                net_rx_delta - (cas_read_bytes if cas_tracked else 0) - wire_ar_rx,
+                0,
+            )
+            capped = _cap_bytes_by_region(capped, remaining_rx)
+        pull_measured = True
+        for region, n_bytes in capped.items():
+            pull_by_region[region] = pull_by_region.get(region, 0) + max(n_bytes, 0)
+
+    if partial_source_by_region:
+        _add_capped_region_bytes(partial_source_by_region)
     if measure_registry_pull is not None:
-        if unmeasured_ar_refs:
-            try:
-                extra = await measure_registry_pull(unmeasured_ar_refs, cached_diff_ids)
-            except Exception:  # noqa: BLE001 -- metering must never fail a phase
-                logger.warning("registry pull byte measurement failed", exc_info=True)
-                extra = None
-            if extra is not None:
-                if net_rx_delta is not None:
-                    wire_ar_rx = sum(pull_by_region.values())
-                    remaining_rx = max(
-                        net_rx_delta
-                        - (cas_read_bytes if cas_tracked else 0)
-                        - wire_ar_rx,
-                        0,
+        # Disposable BuildKit starts with an empty cache separate from host Docker.
+        measure_batches: list[tuple[set[str], frozenset[str]]] = []
+        if unmeasured_source_refs:
+            measure_batches.append((unmeasured_source_refs, frozenset()))
+        if unmeasured_host_refs:
+            measure_batches.append((unmeasured_host_refs, cached_diff_ids))
+        if measure_batches:
+            for refs_batch, batch_cached in measure_batches:
+                try:
+                    extra = await measure_registry_pull(refs_batch, batch_cached)
+                except Exception:  # noqa: BLE001 -- metering must never fail a phase
+                    logger.warning(
+                        "registry pull byte measurement failed", exc_info=True
                     )
-                    extra = _cap_bytes_by_region(extra, remaining_rx)
-                pull_measured = True
-                for region, n_bytes in extra.items():
-                    pull_by_region[region] = pull_by_region.get(region, 0) + max(
-                        n_bytes, 0
-                    )
+                    extra = None
+                if extra is not None:
+                    _add_capped_region_bytes(extra)
         elif not all_ar_refs or approvals:
             pull_measured = True
     if measured is not None:

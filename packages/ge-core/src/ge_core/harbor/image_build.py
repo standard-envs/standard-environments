@@ -7,12 +7,13 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import tempfile
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from uuid import uuid4
 
@@ -60,6 +61,121 @@ BUILDKIT_IMAGE = (
 )
 #: Prefix of the build arguments carrying tool settings, never a recipe's own name.
 TOOL_PROXY_ARG = "GE_BUILD_PROXY_"
+_BUILDKIT_STEP_RE = re.compile(r"^#(\d+)\s+(.*)$")
+_BUILDKIT_BLOB_PROGRESS_RE = re.compile(
+    r"^(sha256:[0-9a-f]{64})\s+([0-9]+(?:\.[0-9]+)?)\s*"
+    r"(B|kB|KB|KiB|MB|MiB|GB|GiB|TB|TiB)\s*/"
+)
+_SIZE_UNIT_BYTES: dict[str, int] = {
+    "B": 1,
+    "kB": 1_000,
+    "KB": 1_000,
+    "KiB": 1024,
+    "MB": 1_000_000,
+    "MiB": 1024**2,
+    "GB": 1_000_000_000,
+    "GiB": 1024**3,
+    "TB": 1_000_000_000_000,
+    "TiB": 1024**4,
+}
+
+
+class _BuildPullTracker:
+    """Scan BuildKit `--progress plain` output incrementally before tail truncation."""
+
+    def __init__(self, registry_images: Mapping[str, str]) -> None:
+        self._targets: list[tuple[str, tuple[str, ...]]] = []
+        for alias, ref in registry_images.items():
+            if not ref:
+                continue
+            tokens: list[str] = [ref]
+            if "@sha256:" in ref:
+                tokens.append("@" + ref.split("@", 1)[1])
+            if alias:
+                tokens.append(f"[context {alias}]")
+            self._targets.append((ref, tuple(tokens)))
+        self._pending = ""
+        self._step_refs: dict[str, set[str]] = {}
+        self._step_done: set[str] = set()
+        self._step_transferred: set[str] = set()
+        self._step_cached: set[str] = set()
+        self._step_blob_bytes: dict[str, dict[str, int]] = {}
+
+    def feed(self, chunk: bytes) -> None:
+        """Scan *chunk* line by line so 1 MiB tail eviction never drops pull lines."""
+        if not self._targets or not chunk:
+            return
+        text = self._pending + chunk.decode(errors="replace")
+        lines = text.splitlines(keepends=True)
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            self._pending = lines.pop()
+        else:
+            self._pending = ""
+        for line in lines:
+            self._scan_line(line)
+
+    def finish(self) -> tuple[list[str], dict[str, int]]:
+        """Flush trailing line and return `(completed_refs, partial_bytes_by_ref)`."""
+        if self._pending:
+            self._scan_line(self._pending)
+            self._pending = ""
+        completed = {
+            ref
+            for step_id in self._step_done
+            if step_id not in self._step_cached or step_id in self._step_transferred
+            for ref in self._step_refs.get(step_id, ())
+        }
+        partial_by_ref_blob: dict[str, dict[str, int]] = {}
+        seen_partial_blobs: set[str] = set()
+        for step_id, blobs in self._step_blob_bytes.items():
+            if step_id in self._step_done:
+                continue
+            refs = sorted(self._step_refs.get(step_id, ()))
+            if not refs or any(ref in completed for ref in refs):
+                continue
+            ref = refs[0]
+            ref_blobs = partial_by_ref_blob.setdefault(ref, {})
+            for blob_digest, n_bytes in blobs.items():
+                if blob_digest in seen_partial_blobs and blob_digest not in ref_blobs:
+                    continue
+                seen_partial_blobs.add(blob_digest)
+                ref_blobs[blob_digest] = max(ref_blobs.get(blob_digest, 0), n_bytes)
+        partial_bytes = {
+            ref: total
+            for ref in sorted(partial_by_ref_blob)
+            if (total := sum(partial_by_ref_blob[ref].values())) > 0
+        }
+        return sorted(completed), partial_bytes
+
+    def _scan_line(self, raw_line: str) -> None:
+        match = _BUILDKIT_STEP_RE.match(raw_line.strip())
+        if not match:
+            return
+        step_id, body = match.group(1), match.group(2)
+        if "[internal] load metadata" in body:
+            return
+        for ref, tokens in self._targets:
+            if any(token in body for token in tokens):
+                self._step_refs.setdefault(step_id, set()).add(ref)
+        if body.startswith("CACHED"):
+            self._step_cached.add(step_id)
+            return
+        if body.startswith("DONE"):
+            self._step_done.add(step_id)
+            return
+        if body.startswith("extracting sha256:"):
+            self._step_transferred.add(step_id)
+            return
+        progress = _BUILDKIT_BLOB_PROGRESS_RE.match(body)
+        if progress:
+            self._step_transferred.add(step_id)
+            blob_digest = progress.group(1)
+            n_bytes = int(
+                round(float(progress.group(2)) * _SIZE_UNIT_BYTES[progress.group(3)])
+            )
+            if n_bytes > 0:
+                blobs = self._step_blob_bytes.setdefault(step_id, {})
+                blobs[blob_digest] = max(blobs.get(blob_digest, 0), n_bytes)
 
 
 class TaskImageBuildError(RuntimeError):
@@ -220,10 +336,18 @@ class TaskImageBuilder:
             start_new_session=True,
         )
         output = bytearray()
+        is_build = args[:2] == ("buildx", "build")
+        pull_tracker = (
+            _BuildPullTracker(getattr(self, "registry_images", {}))
+            if is_build
+            else None
+        )
 
         async def drain() -> None:
             assert process.stdout is not None
             while chunk := await process.stdout.read(65536):
+                if pull_tracker is not None:
+                    pull_tracker.feed(chunk)
                 output.extend(chunk)
                 if len(output) > 1024 * 1024:
                     del output[: len(output) - 1024 * 1024]
@@ -237,7 +361,17 @@ class TaskImageBuilder:
             await process.wait()
             raise
         finally:
-            self.record(command=args[:3], output=output.decode(errors="replace"))
+            extra: dict[str, object] = {}
+            if pull_tracker is not None:
+                pulled_refs, partial_pull_bytes = pull_tracker.finish()
+                extra["pulled_refs"] = pulled_refs
+                if partial_pull_bytes:
+                    extra["partial_pull_bytes"] = partial_pull_bytes
+            self.record(
+                command=args[:3],
+                output=output.decode(errors="replace"),
+                **extra,
+            )
         if process.returncode:
             raise TaskImageBuildError(
                 f"{self.role}: docker {args[0]} failed (exit {process.returncode}); "
@@ -514,12 +648,27 @@ class TaskImageBuilder:
         image_id = (
             await self.command("image", "inspect", "--format", "{{.Id}}", tag)
         ).strip()
+        recipe_refs = sorted(
+            {
+                ref
+                for dep in (
+                    *recipe.dependencies,
+                    *((recipe.frontend,) if recipe.frontend else ()),
+                )
+                if dep not in self.sources.aliases
+                and (
+                    ref := self.registry_images.get(dep)
+                    or (dep if dep in self.registry_images.values() else None)
+                )
+            }
+        )
         self.record(
             recipe=recipe.key,
             status="built",
             image=tag,
             image_id=image_id,
             duration_seconds=time.monotonic() - started,
+            pulled_refs=recipe_refs,
         )
 
     async def close(self) -> None:

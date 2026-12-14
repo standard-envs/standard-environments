@@ -1537,18 +1537,13 @@ async def test_source_build_cancelled_before_pull_bills_zero_for_unpulled_dep(
 
     logs = tmp_path / "build-logs"
     logs.mkdir()
-    layer_sha = "sha256:" + "9" * 64
     (logs / "image-build-environment.jsonl").write_text(
         json.dumps(
             {
                 "role": "environment",
                 "command": ["buildx", "build", "--builder"],
-                "output": (
-                    f"#4 [internal] load metadata for {dep_unpulled}\n"
-                    f"#5 [1/2] FROM {dep_fetched}\n"
-                    f"#5 {layer_sha} 10.0MB / 10.0MB 0.3s done\n"
-                    "#5 DONE 0.5s\n"
-                ),
+                "output": "truncated tail without pull lines",
+                "pulled_refs": [dep_fetched],
             }
         )
         + "\n"
@@ -1625,3 +1620,276 @@ async def test_source_build_cancelled_before_pull_bills_zero_for_unpulled_dep(
     assert fallback_calls == []
     assert usage.registry_pull_bytes_by_region == {"us-east1": 0}
     assert usage.registry_pull_bytes == 0
+
+
+async def test_agent_phase_with_verifier_disabled_does_not_prepull_verifier_ar_images(
+    tmp_path: Path,
+) -> None:
+    """Split AGENT phase (`verifier.disable=True`) pre-pulls only agent AR images."""
+    from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.runner import _task_direct_ar_refs
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    env_ref = "us-east1-docker.pkg.dev/pub/repo/env@sha256:" + "1" * 64
+    env_compose_ref = "us-east1-docker.pkg.dev/pub/repo/db@sha256:" + "2" * 64
+    verifier_ref = "us-west1-docker.pkg.dev/pub/repo/verifier@sha256:" + "3" * 64
+    tests_compose_ref = "us-west1-docker.pkg.dev/pub/repo/tcompose@sha256:" + "4" * 64
+    step_yml_ref = "europe-west1-docker.pkg.dev/pub/repo/step@sha256:" + "5" * 64
+
+    task_src = tmp_path / "split-task"
+    (task_src / "environment").mkdir(parents=True)
+    (task_src / "tests").mkdir(parents=True)
+    (task_src / "steps" / "grade" / "tests").mkdir(parents=True)
+    (task_src / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{env_ref}"\n\n'
+        "[verifier]\n"
+        'environment_mode = "separate"\n\n'
+        "[verifier.environment]\n"
+        f'docker_image = "{verifier_ref}"\n\n'
+        '[[steps]]\nname = "grade"\n'
+    )
+    (task_src / "environment" / "docker-compose.yaml").write_text(
+        f"services:\n  db:\n    image: {env_compose_ref}\n"
+    )
+    (task_src / "tests" / "docker-compose.yaml").write_text(
+        f"services:\n  judge:\n    image: {tests_compose_ref}\n"
+    )
+    (task_src / "steps" / "grade" / "tests" / "docker-compose.yml").write_text(
+        f"services:\n  stepjudge:\n    image: {step_yml_ref}\n"
+    )
+
+    assert _task_direct_ar_refs(
+        task_src, phase=BatchPhase.AGENT, verifier_disabled=True
+    ) == {env_ref, env_compose_ref}
+    assert _task_direct_ar_refs(
+        task_src, phase=BatchPhase.GRADER, verifier_disabled=False
+    ) == {verifier_ref, tests_compose_ref, step_yml_ref}
+    assert _task_direct_ar_refs(
+        task_src, phase=BatchPhase.AGENT, verifier_disabled=False
+    ) == {env_ref, env_compose_ref, verifier_ref, tests_compose_ref, step_yml_ref}
+
+    # Shared-verifier grader still needs the environment image.
+    shared_task = tmp_path / "shared-task"
+    shared_task.mkdir()
+    (shared_task / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{env_ref}"\n'
+    )
+    assert _task_direct_ar_refs(
+        shared_task, phase=BatchPhase.GRADER, verifier_disabled=False
+    ) == {env_ref}
+
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    stored = await task_cas.put_dir_layered(task_src)
+    manifest = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored.digest}"}],
+                "verifier": {"disable": True},
+            },
+            "images": {},
+        }
+    )
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    net_dev = tmp_path / "net_dev"
+    net_dev.write_text(
+        "Inter-| R | T\n face |b\n ens4: 1000 1 0 0 0 0 0 0 1000 1 0 0 0 0 0 0\n"
+    )
+    prepulled: list[str] = []
+    fallback_calls: list[set[str]] = []
+
+    def fake_prepull(ref: str, _dev: Path) -> int:
+        """Record which direct AR refs are pre-pulled on the agent VM."""
+        prepulled.append(ref)
+        return 1000
+
+    async def fallback_measure(refs, _cached) -> dict[str, int]:
+        """Record any unmeasured refs reaching fallback."""
+        fallback_calls.append(set(refs))
+        return {}
+
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_dev,
+        prepull_ar_image=fake_prepull,
+        measure_registry_pull=fallback_measure,
+    )
+    assert set(prepulled) == {env_ref, env_compose_ref}
+    assert fallback_calls == []
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert usage.registry_pull_bytes_by_region == {"us-east1": 2000}
+    assert usage.registry_pull_bytes == 2000
+
+
+async def test_partial_source_pull_charges_only_reported_bytes_not_unrelated_rx(
+    tmp_path: Path,
+) -> None:
+    """1 MB partial AR pull + 499 MB internet rx bills 1 MB AR (leaving 499 MB NAT)."""
+    from functools import partial
+
+    from ge_core.gcp_batch.egress import sidecar_local_name
+    from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.runner import stage_images
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    sidecar = "us-east1-docker.pkg.dev/p/ge/sidecar@sha256:" + "1" * 64
+    dep_partial = "us-west1-docker.pkg.dev/p/ge-source-mirror/large@sha256:" + "7" * 64
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    src_task = tmp_path / "partial-task"
+    (src_task / "environment").mkdir(parents=True)
+    (src_task / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy = "on_demand"\n\n'
+        '[metadata.ge.build_network]\nmode = "none"\n\n'
+        f'[metadata.ge.source_images]\n"large:1" = "{dep_partial}"\n'
+    )
+    (src_task / "environment" / "Dockerfile").write_text("FROM large:1\nRUN echo ok\n")
+    stored_src = await task_cas.put_dir_layered(src_task)
+    manifest = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_src.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_src.digest}"}],
+            },
+            "images": {sidecar_local_name(): sidecar, "large:1": dep_partial},
+        }
+    )
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    net_dev = tmp_path / "net_dev"
+    net_dev.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    # Fake Harbor writes partial_pull_bytes=1 MB and bumps ens4 rx by 500 MB total.
+    work = tmp_path / "work"
+    job_dir = work / "runner" / str(manifest.job_id)
+    harbor = tmp_path / "fake-harbor-partial"
+    partial_line = json.dumps(
+        {
+            "role": "environment",
+            "command": ["buildx", "build", "--builder"],
+            "output": "cancelled",
+            "pulled_refs": [],
+            "partial_pull_bytes": {dep_partial: 1_000_000},
+        }
+    )
+    log_dst = job_dir / "image-build-environment.jsonl"
+    result_dst = job_dir / "jobs" / str(manifest.job_id) / "result.json"
+    net_after = (
+        "Inter-| R | T\\n face |b\\n ens4: 500000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    harbor.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir}/jobs/{manifest.job_id}"\n'
+        f"printf '%s\\n' '{partial_line}' > \"{log_dst}\"\n"
+        f'printf "{net_after}" > "{net_dev}"\n'
+        f'printf \'{{"id":"{manifest.job_id}"}}\' > "{result_dst}"\n'
+        "exit 0\n"
+    )
+    harbor.chmod(0o755)
+    fake_docker = tmp_path / "docker"
+    fake_docker.write_text("#!/bin/sh\nexit 0\n")
+    fake_docker.chmod(0o755)
+    fallback_calls: list[set[str]] = []
+
+    async def fallback_measure(refs, _cached) -> dict[str, int]:
+        """Must not be called for a partial pull's full 1 GB manifest."""
+        fallback_calls.append(set(refs))
+        return {"us-west1": 1_000_000_000}
+
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work,
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(fake_docker)),
+        usage=_Sampled(),
+        net_dev=net_dev,
+        measure_registry_pull=fallback_measure,
+    )
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert fallback_calls == []
+    assert usage.registry_pull_bytes_by_region == {"us-east1": 0, "us-west1": 1_000_000}
+    assert usage.registry_pull_bytes == 1_000_000
+    assert usage.net_rx_bytes == 500_000_000
+
+    # Completed source-build pull passes empty cached_diff_ids (ephemeral BuildKit).
+    completed_line = json.dumps(
+        {
+            "role": "environment",
+            "command": ["buildx", "build", "--builder"],
+            "output": "truncated",
+            "pulled_refs": [dep_partial],
+        }
+    )
+    work2 = tmp_path / "work2"
+    job_dir2 = work2 / "runner" / str(manifest.job_id)
+    log_dst2 = job_dir2 / "image-build-environment.jsonl"
+    result_dst2 = job_dir2 / "jobs" / str(manifest.job_id) / "result.json"
+    harbor2 = tmp_path / "fake-harbor-complete"
+    harbor2.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir2}/jobs/{manifest.job_id}"\n'
+        f"printf '%s\\n' '{completed_line}' > \"{log_dst2}\"\n"
+        f'printf "{net_after}" > "{net_dev}"\n'
+        f'printf \'{{"id":"{manifest.job_id}"}}\' > "{result_dst2}"\n'
+        "exit 0\n"
+    )
+    harbor2.chmod(0o755)
+    net_dev.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    seen_cached: list[tuple[set[str], frozenset[str]]] = []
+
+    async def capture_measure(refs, cached) -> dict[str, int]:
+        """Record `(refs, cached_diff_ids)` passed to the fallback resolver."""
+        seen_cached.append((set(refs), frozenset(cached)))
+        return {"us-west1": 250_000_000}
+
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work2,
+        secret=None,
+        harbor_bin=str(harbor2),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(fake_docker)),
+        usage=_Sampled(),
+        net_dev=net_dev,
+        local_layer_diff_ids=lambda: frozenset({"sha256:host-cached"}),
+        measure_registry_pull=capture_measure,
+    )
+    assert seen_cached == [({dep_partial}, frozenset())]
+    usage2 = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert usage2.registry_pull_bytes_by_region == {
+        "us-east1": 0,
+        "us-west1": 250_000_000,
+    }
