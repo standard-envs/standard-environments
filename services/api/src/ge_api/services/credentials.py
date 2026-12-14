@@ -64,6 +64,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.credentials import UserTailnet
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import live_chats, mark_access_looks, runs_spending
+from ge_api.services.api_proxy import store_proxy_catalog
 from ge_api.services.gateway_cleanup import (
     discard_secret,
     request_gateway_cleanup,
@@ -1693,8 +1694,7 @@ async def _store_or_request_listings(
         if listed is None:
             raise CredentialShapeRejected("Missing API proxy model listing")
         credential.proxy_url = listed.endpoint.removesuffix("/v1/models")
-        credential.proxy_models = [model.provider_model_id for model in listed.models]
-        credential.proxy_listed_at = listed.observed_at
+        store_proxy_catalog(credential, listed)
         return
     if listed is None:
         await request_sign_in_listings(

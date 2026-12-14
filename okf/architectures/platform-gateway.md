@@ -162,7 +162,12 @@ HTTPS with the original hostname. Overlapping public calls share an HTTPX
 pool only for the same verified signature, which binds the URL, IP and key.
 Two hostnames on one IP therefore keep separate TLS connections.
 Claude uses Messages and the other providers use
-the OpenAI-compatible endpoint. Each task or role receives its own GE key.
+the OpenAI-compatible endpoint. Each task or internal role receives its own GE key.
+External review orders and the owner's SE key use the same signed destination
+through `/k/<name>`. On first use the API supplies the gateway with the proxy
+key and listed model IDs. The callback checks the model against that list.
+Changing the key, destination, label or listing, or revoking the credential,
+queues the existing saved-key sync through `gateway_sync_proxy_key`.
 For Tailscale, the worker signs the credential and network IDs in place of the IP.
 LiteLLM sends the signature and operation to `GE_GATEWAY_API_URL` at
 `/internal/gateway/tailnet`. Overlapping calls on one signed network share

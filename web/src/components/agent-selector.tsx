@@ -353,6 +353,21 @@ function unpricedLabel(
   return source === "byo_api_key" ? "metered by the provider" : "subscription";
 }
 
+/** Show only capabilities reported for this model. */
+function ModelCapabilities({ model }: { model: AgentCatalogModel }) {
+  const details = [
+    model.contextLength ? `${model.contextLength.toLocaleString()} context` : "",
+    [model.inputModalities.join(", "), model.outputModalities.join(", ")].filter(Boolean).join(" → "),
+    model.supportedParameters.join(", "),
+  ].filter(Boolean);
+  return details.length ? (
+    <details className="font-mono text-[10px] text-faint">
+      <summary className="cursor-pointer">Model capabilities</summary>
+      <span>{details.join(" · ")}</span>
+    </details>
+  ) : null;
+}
+
 function modelLabel(
   model: AgentCatalogModel,
   agent: AgentRosterEntry,
@@ -1342,7 +1357,7 @@ export function AgentSelector({
               credentialRouteRefusal(credential, targets, targetRows),
             ]),
           );
-          const chosenCredential = routeChoices.find(
+          const chosenCredential = (target.gateway ? credentials : routeChoices)?.find(
             (credential) => credential.id === target.credentialId,
           );
           // A deleted or unusable current credential must stay repairable even
@@ -1783,6 +1798,7 @@ export function AgentSelector({
                             disabled={Boolean(refusal)}
                           >
                             {byokRouteLabel(route)}
+                            {credentials?.some((row) => row.id === route.credentialId && row.kind === "api_proxy") ? " · API proxy" : ""}
                             {twin ? ` · ${route.credentialId?.slice(0, 8)}` : ""}
                             {refusal ? ` (${catalogUnavailableReasonLabel(refusal, route.provider) ?? refusal})` : ""}
                           </option>
@@ -1837,7 +1853,7 @@ export function AgentSelector({
                     title={`Credential ${target.credentialId}`}
                   >
                     {chosenCredential ? `${chosenCredential.label} · ` : ""}
-                    {target.credentialSource} credential
+                    {chosenCredential?.kind === "api_proxy" ? "API proxy" : `${target.credentialSource ?? ""} credential`}
                   </span>
                 ) : null}
               </div>
@@ -1891,21 +1907,7 @@ export function AgentSelector({
                         );
                       }}
                     />
-                    {selectedModel ? (
-                      <details className="font-mono text-[10px] text-faint">
-                        <summary className="cursor-pointer">
-                          Model capabilities
-                        </summary>
-                        <span>
-                          {(selectedModel.contextLength ?? 0).toLocaleString()}{" "}
-                          context · {selectedModel.inputModalities.join(", ")} →{" "}
-                          {selectedModel.outputModalities.join(", ")}
-                          {selectedModel.supportedParameters.length
-                            ? ` · ${selectedModel.supportedParameters.join(", ")}`
-                            : ""}
-                        </span>
-                      </details>
-                    ) : null}
+                    {selectedModel ? <ModelCapabilities model={selectedModel} /> : null}
                     <LaunchOptionControls
                       agent={agent}
                       target={target}
@@ -1990,21 +1992,7 @@ export function AgentSelector({
                         <SelfHostedOptions agent={agent} endpoints={endpoints} sourceKey={selfHostedOnly} />
                       )}
                     </select>
-                    {selectedModel ? (
-                      <details className="font-mono text-[10px] text-faint">
-                        <summary className="cursor-pointer">
-                          Model capabilities
-                        </summary>
-                        <span>
-                          {(selectedModel.contextLength ?? 0).toLocaleString()}{" "}
-                          context · {selectedModel.inputModalities.join(", ")} →{" "}
-                          {selectedModel.outputModalities.join(", ")}
-                          {selectedModel.supportedParameters.length
-                            ? ` · ${selectedModel.supportedParameters.join(", ")}`
-                            : ""}
-                        </span>
-                      </details>
-                    ) : null}
+                    {selectedModel ? <ModelCapabilities model={selectedModel} /> : null}
                     <LaunchOptionControls
                       agent={agent}
                       target={target}

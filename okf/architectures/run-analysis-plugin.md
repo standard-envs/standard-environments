@@ -120,8 +120,9 @@ A one-shot plugin may declare `[[roles]]` in `plugin.toml`: a name and the harne
 **CLI API proxies (STA-852).** Each role using an API proxy gets a distinct key
 scoped to the selected model. Grok and Antigravity use their Harbor gateway
 channels for proxy credentials. Changing a proxy key rechecks the model against
-the replacement login. External orders cannot mint scoped keys and refuse proxy
-picks. The model price is optional.
+the replacement login. External orders use the runner’s SE key and the
+selected model’s named gateway address. Both reviewer cards retain the
+chosen effort. The model price is optional.
 
 **What a picker offers** (2026-11-12). Each picker on that page, the Harbor checks pick included, reads the roster of `GET /agents?plugin_picks=true`: its stored copy through Zero, or that GET ([agent roster](../schemas/agent-roster.md)). With the flag, a harness whose pinned CLI reads an API key from a gateway channel is available when the caller holds a healthy API key the gateway can call, and its row carries one `byo_api_key` route per such key with that key's models. The rule is `plugin_runs.own_key_gateway_pair`, the same function a save and a launch are admitted by (`_gateway_pair`), so the card and the server cannot disagree. Without a key the row stays unavailable and its reason says to add one. A key the harness takes natively stays on its own credential path, and a trial launch reads the roster without the flag, where `langgraph` has no route (`okf/research/harbor-gateway-route-matrix.md`). In the web, a row with an own-key route lists that route's models (`hasOwnKeyRoute` in `agent-selector.tsx`). A picker offers no owner's-key or self-hosted route: the flag drops them from the row, and the page passes the selector `ownRoutesOnly`, so none is derived from the harness's gateway proof either.
 

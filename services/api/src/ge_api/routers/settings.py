@@ -114,7 +114,7 @@ from ge_api.services.api_keys import (
     list_own_keys_with_gateway_access,
     revoke_own_key,
 )
-from ge_api.services.api_proxy import discover_proxy
+from ge_api.services.api_proxy import discover_proxy, store_proxy_catalog
 from ge_api.services.credential_usage import (
     CredentialUsageReport,
     check_credential_usage,
@@ -123,8 +123,12 @@ from ge_api.services.credential_usage import (
     usage_http_client,
 )
 from ge_api.services.credential_vault_options import (
+    SE_KEY_PLACEHOLDER as SE_KEY_PLACEHOLDER,
+)
+from ge_api.services.credential_vault_options import (
     build_credential_options,
     credential_gateway_base_url,
+    credential_gateway_env,
 )
 from ge_api.services.credentials import (
     CredentialConflict,
@@ -183,6 +187,7 @@ from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.tailnets import check_tailnet, tailnet_key
 from ge_api.services.task_qa import artifact_download, conversational_plugin
 from ge_api.services.user_cli_models import listing_groups, request_sign_in_listings
+from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.models.model_providers import (
     gateway_only_credential_providers,
 )
@@ -204,7 +209,6 @@ from ge_core.models.credential import (
     provider_display_name,
     subscription_max_concurrency_default,
 )
-from ge_core.models.saved_key_routes import saved_key_route
 
 # Shared with the worker and plugin_results (Codex, PR 883, shown invalid): the API
 # already imports plugin_exec's names and limits; Harbor loads only inside functions.
@@ -395,26 +399,15 @@ def _usability(credential: UserCredential) -> tuple[CredentialHealth, str | None
     return health, unusable_reason(credential, health)
 
 
-#: Stands for the SE key in a saved key's lines; its text is never kept.
-SE_KEY_PLACEHOLDER = "<your SE key>"
-
-
 def _gateway_env(
     credential: UserCredential, base_url: str | None
 ) -> dict[str, str] | None:
     """This saved key's gateway variables, for an API key a run could use (live and
     unexpired) that the gateway can serve."""
-    if (
-        base_url is None
-        or credential_health(credential) not in RUNNABLE_HEALTH
-        or credential.kind is not CredentialKind.API_KEY
-    ):
+    if credential_health(credential) not in RUNNABLE_HEALTH:
         return None
-    route = saved_key_route(credential.credential_id, credential.provider)
-    if route is None:
-        return None
-    return route.client_env(
-        base_url=base_url, name=credential.label, key=SE_KEY_PLACEHOLDER
+    return credential_gateway_env(
+        credential.provider, credential.kind, credential.label, base_url
     )
 
 
@@ -848,10 +841,7 @@ async def refresh_credential_models(
                 await check_tailnet(
                     session, principal.user_id, tailnet_id, auth_key.ref
                 )
-            credential.proxy_models = [
-                model.provider_model_id for model in listing.models
-            ]
-            credential.proxy_listed_at = listing.observed_at
+            store_proxy_catalog(credential, listing)
             await session.flush()
             return CredentialModelsRefreshRead(requested=[])
     # Review (2026-11-19), shown invalid: refreshes queue on the row lock, held for one
@@ -2075,9 +2065,7 @@ async def post_plugin_order(
         harness=order.harness,
         model=order.model,
         effort=order.effort,
-        credential="api_key"
-        if order.credential is CredentialKind.API_KEY
-        else "sign_in",
+        credential="api_key" if order.credential in GATEWAY_KINDS else "sign_in",
         env=dict(order.env),
         files=dict(order.files),
         key_env=order.key_env,

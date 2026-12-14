@@ -54,8 +54,15 @@ private address. The existing gateway hook token authenticates this route.
 A proxy can assert a vendor model ID without proving which model actually
 answered. Evaluation configurations separate proxy agent and judge results
 from vendor rounds under the `api-proxy` provider, including on regrade.
-External plugin orders cannot issue that key. The existing trial requirement
-for a verified harness transport still applies.
+External reviewers already authenticate with the owner's SE key. Their orders
+use the named route `/k/<credential>/<model>` with that key. The gateway
+checks the requested model against the credential's listing. Neither type of
+runner receives the proxy secret. A trial still needs a verified harness transport.
+
+Proxy discovery asks for the pinned Codex version. GE saves the visible
+models' supported effort levels, default, context and modalities. The picker
+and task admission use that same snapshot. Older ID-only listings use the
+matching CLI's vocabulary until the owner refreshes them.
 
 Model prices describe usage. The compute ledger is independent of those
 estimates. BYOK runs can proceed with expired or absent model rates. Keep

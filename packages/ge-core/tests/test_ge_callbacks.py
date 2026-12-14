@@ -1012,3 +1012,16 @@ async def test_relays_share_only_their_signed_pool(monkeypatch, isolation):
     assert len(clients) == 3
     await again(scope, AsyncMock(), AsyncMock())
     assert clients[-1].is_closed
+
+
+async def test_proxy_call_uses_only_the_named_logins_models(monkeypatch):
+    """A proxy can serve several providers behind a single key."""
+    name = saved_key_credential_name(OWNER, "work")
+    gateway = _Gateway({name: (HELD[0], {**HELD[1], "ge_models": "claude-opus-5-5"})})
+    headers = {"x-ge-saved-key": "work"}
+    assert (await _hook(monkeypatch, gateway, _call(headers)))[
+        "model"
+    ] == "ge-sk-anthropic/claude-opus-5-5"
+    with pytest.raises(HTTPException) as refused:
+        await _hook(monkeypatch, gateway, _call(headers, model="gpt-6-luna"))
+    assert refused.value.status_code == 403

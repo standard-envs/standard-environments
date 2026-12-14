@@ -263,6 +263,9 @@ natively is left to its credential path. With the flag those are the row's only 
 a trial's gateway proof adds none. A CLI API proxy gets its own `byo_api_key`
 route with the saved model list even beside the same provider's native credential.
 Grok and Antigravity accept the proxy route while retaining their sign-in path.
+The selector labels a proxy credential and shows only known capabilities.
+A Codex listing includes visible models only. ID-only listings omit image,
+audio and realtime endpoints identified by the proxy catalog filter.
 The flag also drops the
 platform-funded route and catalog and the self-hosted catalog, whatever the caller's funding: a
 plugin pick with no credential of the caller's own is never saved (`routeRefusal` on the page,
@@ -679,8 +682,8 @@ default, the roster no longer hides the native path. Each item carries:
   aider, computer-1) is an `enum` with `catalog_field: "efforts"` and empty `choices`:
   the picked model's tiers are its only values. cline-cli and antigravity-sdk keep theirs
   hidden (each maps effort into its own levels). `gateway_providers` lists providers
-  accepting the option on a gateway route: OpenRouter reasoning effort is intersected
-  with catalog efforts, and an option with empty `choices` takes the efforts whole.
+  accepting the option on a gateway route. OpenRouter and API proxy routes intersect
+  reasoning choices with catalog efforts, and an option with empty `choices` takes the efforts whole.
   An empty list keeps the option native-only. Denied names (`test_cmd`, `permission_mode`, cost limits, ...)
   never appear; a harness Harbor never pinned lists none. The web maps the
   list to `AgentRosterEntry.launchOptions` and renders one control per row.

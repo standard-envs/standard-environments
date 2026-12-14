@@ -3778,6 +3778,41 @@ describe("AgentSelector launch options (layer 3)", () => {
   const maxTurns = () =>
     screen.queryByRole("spinbutton", { name: "codex max turns" });
 
+  it("labels the proxy and sends its listed Codex effort with the review pick", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    const id = "openai/gpt-6-luna";
+    const { credential } = nativeRouteFixtures();
+    const proxy = credential(OTHER_CREDENTIAL_ID, "work", {
+      provider: "openai", kind: "api_proxy", credentialSource: "byo_api_key",
+    });
+    const listed: AgentCatalogModel = {
+      ...astra, providerModelId: id, harborModelName: id, provider: "openai",
+      efforts: ["low", "medium", "high", "xhigh", "max"], contextLength: 272000,
+      inputModalities: ["text", "image"], outputModalities: ["text"],
+      supportedParameters: ["reasoning_effort"], price: null,
+    };
+    const routed: AgentRosterEntry = {
+      ...codex,
+      launchOptions: codex.launchOptions!.map((option) => option.name === "reasoning_effort"
+        ? { ...option, gatewayProviders: ["openrouter", "openai"] } : option),
+      modelRoutes: [{
+        provider: "openai", credentialId: proxy.id, credentialLabel: proxy.label, gateway: "litellm",
+        catalog: { state: "gateway_proven", freshness: "fresh", choices: [id], models: [listed] },
+      }],
+    };
+    render(<AgentSelector {...selectorRoster([routed])} credentials={[proxy]}
+      targets={[{ harness: "codex", providerModelId: id, gateway: "litellm",
+        credentialId: proxy.id, credentialSource: "byo_api_key" }]} onTargetsChange={onTargetsChange} />);
+    expect(screen.getByText("work · API proxy")).toBeInTheDocument();
+    expect(screen.getByText("272,000 context · text, image → text · reasoning_effort")).toBeInTheDocument();
+    expect(within(effort()!).queryByRole("option", { name: "ultra" })).toBeNull();
+    await user.selectOptions(effort()!, "xhigh");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([expect.objectContaining({
+      credentialId: proxy.id, gateway: "litellm", options: { reasoning_effort: "xhigh" },
+    })]);
+  });
+
   /** The selected supported effort reaches the gateway target callback. */
   it("offers supported OpenRouter effort and submits the selection", async () => {
     const user = userEvent.setup();

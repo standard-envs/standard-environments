@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T00:44:55.440410Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0033 against the new CLI API proxy paragraph in landing/public/llms.txt. It names access methods for user credentials and keeps the existing public format."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T00:44:56.521153Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the run-submission change with the Task QA proxy and model selection paragraphs. The change documents reasoning selection on tasks and leaves session keys unchanged. Did not reread unrelated session behavior."

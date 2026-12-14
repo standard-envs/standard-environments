@@ -241,7 +241,14 @@ def test_a_free_string_effort_takes_the_picked_models_tiers(harness: str) -> Non
     assert effort.kind == "enum"
     assert effort.catalog_field == "efforts"
     assert effort.choices == ()
-    assert effort.gateway_providers == ("openrouter",)
+    assert set(effort.gateway_providers) == {
+        "openrouter",
+        "openai",
+        "anthropic",
+        "antigravity",
+        "xai",
+        "deepseek",
+    }
 
 
 @pytest.mark.parametrize("harness", ["cline-cli", "antigravity-sdk"])

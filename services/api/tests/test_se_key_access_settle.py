@@ -948,3 +948,31 @@ async def test_without_a_listener_the_loop_runs_no_pass(
 
     assert (delays, passes) == ([None], [0])
     drain.assert_not_awaited()
+
+
+async def test_proxy_saved_key_holds_the_signed_route_and_listed_models(monkeypatch):
+    """The named SE key path never substitutes the direct vendor URL."""
+    from ge_api.services import api_proxy
+
+    events: Events = []
+    credential = _credential(
+        kind=CredentialKind.API_PROXY,
+        provider=CredentialProvider.OPENAI,
+        proxy_url="https://proxy.example",
+        proxy_models=["gpt-6-luna"],
+    )
+    monkeypatch.setattr(api_proxy, "public_address", AsyncMock(return_value="1.1.1.1"))
+    settings = MagicMock()
+    settings.meter.gateway_hook_token = "test-token"
+    monkeypatch.setattr(api_proxy.config, "get_settings", lambda: settings)
+    lifecycle = AsyncMock(gateway_id=GATEWAY)
+    await se_key_access._apply(
+        _session(events), lifecycle, _store(), credential, _held(credential), None
+    )
+    name, route, key = lifecycle.hold_saved_key.await_args.args
+    assert name == saved_key_credential_name(USER, "anthro")
+    assert route.entry == "ge-sk-openai"
+    assert "/ge-cli/" in route.api_base and route.api_base.endswith("/v1")
+    assert "s3cret" not in route.api_base
+    assert key.get_secret_value() == "s3cret"
+    assert route.models == ("gpt-6-luna",)

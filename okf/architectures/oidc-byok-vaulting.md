@@ -124,7 +124,9 @@ The `api_proxy` kind pairs a provider with an HTTPS base and a vault key.
 Save validates the destination and lists its models with the submitted key.
 Changing the URL or network requires entering the client key again. A manual refresh reads
 the stored secret and discards its result if a replacement or revoke wins.
-The credential row holds the URL, model IDs, listing time and optional tailnet ID.
+The credential row holds the URL, model IDs, listing time, capabilities and optional tailnet ID.
+Proxy discovery sends the pinned Codex version and saves only public model fields.
+Refresh models updates the listing. Check usage cannot read proxy quotas.
 Only the URL and tailnet ID join the owner's Zero metadata. A composite foreign key
 binds the link to an owner. Settings lists the owner's active network names and IDs.
 Both create and replace check the submitted network name (120 characters)

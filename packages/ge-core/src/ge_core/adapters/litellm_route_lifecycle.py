@@ -147,7 +147,14 @@ class LiteLlmRouteLifecycle:
         await self._proxy.set_named_credential(
             name,
             {"api_key": api_key.get_secret_value(), "api_base": route.api_base},
-            info={"ge_entry": route.entry},
+            info={
+                "ge_entry": route.entry,
+                **(
+                    {"ge_models": " ".join(route.models)}
+                    if route.models is not None
+                    else {}
+                ),
+            },
         )
 
     async def retire_saved_key(self, name: str) -> None:

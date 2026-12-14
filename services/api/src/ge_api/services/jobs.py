@@ -162,6 +162,7 @@ from ge_cli_core.models.job_env import (
     with_default_judge_effort,
 )
 from ge_cli_core.models.model_providers import (
+    PROXY_PROVIDERS,
     CatalogSource,
     ModelProvider,
     ModelSurface,
@@ -3929,10 +3930,18 @@ async def gateway_option_models(
     session: AsyncSession,
     model_effort: str | None = None,
     admission: ModelAdmission | None = None,
+    credential: UserCredential | None = None,
 ) -> tuple[CatalogModel, ...]:
     """The routed model's fresh catalog rows a gateway route admits launch options
     against; refused unless *agent* takes options on that route's provider."""
     gateway_provider, _, _ = gateway_model.partition("/")
+    proxy = (
+        credential
+        if credential is not None and credential.kind is CredentialKind.API_PROXY
+        else None
+    )
+    if proxy is None and gateway_provider in PROXY_PROVIDERS:
+        raise JobSubmissionRefused("this gateway route does not accept launch options")
     try:
         gateway_options = user_facing_launch_options(agent)
     except LaunchOptionRefused as exc:
@@ -3949,8 +3958,12 @@ async def gateway_option_models(
         or model_effort is not None
     ):
         raise JobSubmissionRefused("this gateway route does not accept launch options")
-    gateway_catalog = await (admission or ModelAdmission()).catalog(
-        session, catalogs, gateway_provider
+    gateway_catalog = (
+        proxy_catalog(proxy)
+        if proxy is not None
+        else await (admission or ModelAdmission()).catalog(
+            session, catalogs, gateway_provider
+        )
     )
     if gateway_catalog.freshness is not CatalogFreshness.FRESH:
         raise JobSubmissionRefused(
@@ -4173,6 +4186,8 @@ async def _refuse_a_gateway_tier_without_effort(
     if catalogs is None:
         return
     provider, _, _ = gateway_model.partition("/")
+    if provider in PROXY_PROVIDERS:
+        return
     catalog: ModelCatalog | None = None
     for agent in agents:
         option = _effort_option(agent, provider)
@@ -5159,6 +5174,7 @@ async def submit_task_job(
                 session=session,
                 model_effort=model_effort,
                 admission=admission,
+                credential=selected_key,
             )
         agent_kwargs = launch_option_kwargs(
             option_row,

@@ -223,6 +223,14 @@ vision, and reasoning; the UI renders nothing for those rather than "no".
   what lets Codex (Responses API) and Claude Code (Messages API) reach an
   OpenAI-only upstream.
 
+## CLIProxyAPI
+
+On 2026-12-13, the same key returned IDs from `GET /v1/models` and a Codex
+listing from `GET /v1/models?client_version=0.159.2` on v8.1.14. The latter
+included visibility, context, input types and reasoning levels across providers.
+The shared HTTPS transport preserves the query when dialing a verified IP.
+The self-hosted probe continues to use the plain endpoint.
+
 ## Generic OpenAI-compatible
 
 The last row of the probe table: `GET /v1/models` with the OpenAI list shape.

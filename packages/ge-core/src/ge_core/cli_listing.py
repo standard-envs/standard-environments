@@ -55,6 +55,7 @@ __all__ = [
     "ListingRow",
     "baked_binary",
     "baked_version",
+    "codex_reasoning",
     "list_models_api",
     "list_with_cli",
     "listing_provider_id",
@@ -395,6 +396,25 @@ def model_from_json(stored: Mapping[str, Any]) -> CatalogModel:
 # -- parsers ----------------------------------------------------------------
 
 
+def codex_reasoning(
+    item: Mapping[str, Any], allowed: frozenset[str]
+) -> tuple[tuple[str, ...], str | None]:
+    """Read the effort levels and default from one Codex catalog entry."""
+    raw_levels = item.get("supported_reasoning_levels")
+    levels = [
+        level
+        for level in (raw_levels if isinstance(raw_levels, list) else ())
+        if isinstance(level, dict)
+    ]
+    efforts = tuple(
+        str(level["effort"])
+        for level in levels
+        if isinstance(level.get("effort"), str) and level["effort"] in allowed
+    )
+    default = item.get("default_reasoning_level")
+    return efforts, str(default) if default in efforts else None
+
+
 def parse_codex_models_json(
     stdout: bytes, provider: ModelProvider
 ) -> tuple[CatalogModel, ...]:
@@ -410,26 +430,14 @@ def parse_codex_models_json(
         slug = item.get("slug")
         if not isinstance(slug, str) or not provider.admits_model(slug):
             continue
-        raw_levels = item.get("supported_reasoning_levels")
-        levels = [
-            level
-            for level in (raw_levels if isinstance(raw_levels, list) else ())
-            if isinstance(level, dict)
-        ]
-        efforts = tuple(
-            str(level["effort"])
-            for level in levels
-            if isinstance(level.get("effort"), str)
-            and level["effort"] in provider.effort_values
-        )
-        default = item.get("default_reasoning_level")
+        efforts, default = codex_reasoning(item, provider.effort_values)
         models.append(
             CatalogModel(
                 provider_model_id=slug,
                 harbor_model_name=provider.harbor_model_name(slug),
                 display_name=str(item.get("display_name") or slug),
                 efforts=efforts,
-                default_effort=str(default) if default in efforts else None,
+                default_effort=default,
             )
         )
     return tuple(models)

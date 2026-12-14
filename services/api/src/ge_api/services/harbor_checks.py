@@ -395,6 +395,7 @@ async def _checker_kwargs(
     agent: str,
     pick: PluginPick,
     gateway_model: str | None,
+    credential: UserCredential | None = None,
 ) -> dict[str, Any]:
     """The pick's options as Harbor agent kwargs, admitted as a run's are: on a gateway
     route against the routed model's catalog rows (`gateway_option_models`)."""
@@ -411,7 +412,7 @@ async def _checker_kwargs(
         )
     provider, _, _ = gateway_model.partition("/")
     served = await gateway_option_models(
-        catalogs, agent, gateway_model, session=session
+        catalogs, agent, gateway_model, session=session, credential=credential
     )
     return launch_option_kwargs(
         None,
@@ -577,7 +578,9 @@ async def enqueue_harbor_checks(
             if checker is None:
                 raise CredentialUnusable(f"your {agent} credential is not usable")
             bindings[CredentialRole.AGENT] = checker.credential_id
-        kwargs = await _checker_kwargs(session, catalogs, agent, pick, gateway_model)
+        kwargs = await _checker_kwargs(
+            session, catalogs, agent, pick, gateway_model, credential
+        )
     except JobSubmissionRefused as exc:
         raise HarborChecksRefused(str(exc)) from exc
     # An own-key judge's route is frozen by the worker at launch from this binding.

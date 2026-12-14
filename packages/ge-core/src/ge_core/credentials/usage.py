@@ -180,6 +180,11 @@ UNSUPPORTED_USAGE: Mapping[tuple[CredentialProvider, CredentialKind], str] = (
 
 def unsupported_usage(provider: CredentialProvider, kind: CredentialKind) -> UsageRead:
     """The no-read sentence for a pair, or a generic one when none was written."""
+    if kind is CredentialKind.API_PROXY:
+        return _unsupported(
+            "Check usage cannot read proxy quotas. "
+            "Use Refresh models to check the connection."
+        )
     detail = UNSUPPORTED_USAGE.get(
         (provider, kind),
         f"No usage read for {provider.value} {kind.value}.",

@@ -168,6 +168,9 @@ class ModelRegistration(BaseModel):
         }
 
 
+_PROXY_EGRESS = "http://127.0.0.1:4000/ge-cli/"
+
+
 def proxy_egress_base(url: str, address: str, key: SecretStr, token: str) -> str:
     """Bind LiteLLM's local forwarder to this login, HTTPS origin and checked IP."""
     target = (
@@ -177,7 +180,7 @@ def proxy_egress_base(url: str, address: str, key: SecretStr, token: str) -> str
     )
     signed = f"ge-cli/{target}/{key.get_secret_value()}".encode()
     signature = hmac.digest(token.encode(), signed, "sha256").hex()
-    return f"http://127.0.0.1:4000/ge-cli/{signature}/{target}"
+    return f"{_PROXY_EGRESS}{signature}/{target}"
 
 
 BYOK_MODEL_NAME_LENGTH = 500
@@ -217,6 +220,10 @@ class ByokModelRegistration(BaseModel):
             "api_key": self.api_key.get_secret_value(),
             "drop_params": True,
         }
+        if self.api_base.startswith(_PROXY_EGRESS) and self.upstream_model.startswith(
+            "openai/"
+        ):
+            params["allowed_openai_params"] = ["reasoning_effort"]
         if self.input_cost_per_token is not None:
             params["input_cost_per_token"] = self.input_cost_per_token
         if self.output_cost_per_token is not None:

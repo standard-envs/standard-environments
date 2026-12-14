@@ -313,6 +313,8 @@ async def _serve_from_saved_key(
     model = headers.get("x-ge-model") or str(data.get("model") or "")
     if not model:
         raise HTTPException(400, "name a model in the request or the address")
+    if "ge_models" in info and model not in info["ge_models"].split():
+        raise HTTPException(403, "model not listed by this proxy credential")
     request = data.get("proxy_server_request")
     if isinstance(request, dict):
         # LiteLLM logs the body as this hook leaves it (body snapshot refresh).

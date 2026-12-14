@@ -308,7 +308,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
   built-in list whenever its fetch of the account's list fails, so that cause does
   not prove the sign-in is dead (2026-11-17). A codex API key lists the CLI's
   bundled catalog, since
-  only a subscription fetches a live one.
+  only a subscription fetches a live one from the vendor. A CLI API proxy
+  supplies its own listing on save or refresh (ADR-0040). Its Codex-format
+  entries share the CLI parser for reasoning tiers and defaults.
 - agy has a release row since Harbor `b881e89d` (PR #609), whose installer reads
   the picked version and checks its recorded digests.
 - A build that cannot resolve a CLI's newest release with a linux build (a registry

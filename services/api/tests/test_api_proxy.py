@@ -114,7 +114,7 @@ async def test_proxy_listing_to_scoped_route(monkeypatch, provider, cli, model):
     listed = await api_proxy.discover_proxy(provider, URL, "proxy-secret")
     request.assert_awaited_once_with(
         "GET",
-        URL + "/v1/models",
+        f"{URL}/v1/models?client_version={pinned_cli('codex').version}",
         headers={
             "Authorization": "Bearer proxy-secret",
             "Accept": "application/json",
@@ -224,6 +224,18 @@ async def test_proxy_listing_to_scoped_route(monkeypatch, provider, cli, model):
     )
     assert pinned.startswith("http://127.0.0.1:4000/ge-cli/")
     assert pinned.endswith("/v1") == (wire_provider == "openai")
+    if wire_provider == "openai":
+        from ge_core.adapters.litellm_proxy import ByokModelRegistration
+
+        params = ByokModelRegistration(
+            alias=entry.alias,
+            upstream_model=entry.upstream_model,
+            api_base=pinned,
+            api_key=entry.api_key,
+            input_cost_per_token=None,
+            output_cost_per_token=None,
+        ).payload()["litellm_params"]
+        assert "reasoning_effort" in params["allowed_openai_params"]
     assert "proxy-secret" not in pinned and "test-token" not in pinned
     with pytest.raises(CredentialShapeRejected, match="changed"):
         await api_proxy.gateway_base(
@@ -514,3 +526,188 @@ async def test_failed_join_keeps_queued_and_new_requests_serialized(monkeypatch)
     finish.set()
     assert await asyncio.gather(second, third) == ["socket", "socket"]
     assert calls == 2
+
+
+async def test_proxy_effort_uses_the_saved_listing_for_run_and_picker():
+    """The picker and task admission see the same saved Codex levels."""
+    from ge_api.services.agents import _own_key_route
+    from ge_api.services.credential_vault_options import build_credential_display_facts
+    from ge_core.credentials.usage import unsupported_usage
+
+    credential = SimpleNamespace(
+        credential_id=uuid4(),
+        kind=CredentialKind.API_PROXY,
+        provider=CredentialProvider.OPENAI,
+        proxy_url=URL,
+        proxy_models=["gpt-6-luna", "gpt-image-2.6"],
+        proxy_listed_at=None,
+        label="work",
+    )
+    catalog = api_proxy.proxy_catalog(credential)
+    assert [m.provider_model_id for m in catalog.models] == ["gpt-6-luna"]
+    route = _own_key_route(credential, catalog, models=True)
+    assert "xhigh" in route.catalog.models[0].efforts
+    assert route.catalog.models[0].provider == "openai"
+    assert "reasoning_effort" in route.catalog.models[0].supported_parameters
+    served = await jobs.gateway_option_models(
+        AsyncMock(),
+        "codex",
+        "openai/gpt-6-luna",
+        session=AsyncMock(),
+        credential=credential,
+    )
+    assert jobs.launch_option_kwargs(
+        None,
+        agent="codex",
+        agent_options={"reasoning_effort": "xhigh"},
+        catalog_models=served,
+        gateway_provider="openai",
+    ) == {"reasoning_effort": "xhigh"}
+    with pytest.raises(jobs.JobSubmissionRefused):
+        await jobs.gateway_option_models(
+            AsyncMock(),
+            "codex",
+            "openai/gpt-6-other",
+            session=AsyncMock(),
+            credential=credential,
+        )
+    facts = build_credential_display_facts(gateway_base_url="https://gateway.test")
+    assert (
+        facts["openai:api_proxy"]["gateway_env"]["OPENAI_BASE_URL"]
+        == "https://gateway.test/k/{credential_name}/v1"
+    )
+    assert (
+        "Refresh models"
+        in unsupported_usage(credential.provider, credential.kind).detail
+    )
+
+
+async def test_codex_proxy_capabilities_survive_a_refresh(monkeypatch):
+    """Only the visible model's public capabilities survive the Codex response."""
+    body = json.dumps(
+        {
+            "models": [
+                {
+                    "slug": "gpt-6-luna",
+                    "visibility": "list",
+                    "display_name": "proxy-secret",
+                    "context_window": 272000,
+                    "input_modalities": ["text", "image"],
+                    "default_reasoning_level": "medium",
+                    "supported_reasoning_levels": [
+                        {"effort": level}
+                        for level in ("low", "medium", "high", "xhigh", "max")
+                    ],
+                },
+                {"slug": "gpt-6-internal", "visibility": "hide"},
+                {
+                    "slug": "gpt-6-plain",
+                    "visibility": "list",
+                    "supported_reasoning_levels": [],
+                },
+            ]
+        }
+    ).encode()
+    monkeypatch.setattr(
+        api_proxy.SystemResolver, "resolve", AsyncMock(return_value=["1.1.1.1"])
+    )
+    monkeypatch.setattr(
+        api_proxy.HttpxEndpointTransport,
+        "request",
+        AsyncMock(return_value=HttpResponse(200, body)),
+    )
+    provider = CredentialProvider.OPENAI
+    listed = await api_proxy.discover_proxy(provider, URL, "proxy-secret")
+    assert listed.endpoint == URL + "/v1/models"
+    credential = SimpleNamespace(
+        credential_id=uuid4(), provider=provider, proxy_url=URL
+    )
+    api_proxy.store_proxy_catalog(credential, listed)
+    assert credential.proxy_models == ["gpt-6-luna", "gpt-6-plain"]
+    assert "proxy-secret" not in json.dumps(credential.proxy_capabilities)
+    luna, plain = api_proxy.proxy_catalog(credential).models
+    assert luna.efforts == ("low", "medium", "high", "xhigh", "max")
+    assert luna.default_effort == "medium"
+    assert luna.context_length == 272000
+    assert luna.input_modalities == ("text", "image")
+    assert not plain.efforts
+
+
+def test_proxy_changes_wake_named_routes(monkeypatch):
+    """Refresh and key edits use the existing gateway sync queue."""
+    import runpy
+
+    from alembic import op
+
+    from ge_api.testing import API_ROOT
+
+    migration = runpy.run_path(
+        str(API_ROOT / "migrations/versions/20261214_proxy_routes.py")
+    )
+    sql = []
+    monkeypatch.setattr(op, "execute", sql.append)
+    monkeypatch.setattr(op, "add_column", MagicMock())
+    migration["upgrade"]()
+    statements = " ".join(sql)
+    assert "NEW.kind = 'api_proxy'" in statements
+    assert "EXECUTE FUNCTION gateway_sync_saved_key()" in statements
+    for field in (
+        "secret_ref",
+        "fingerprint",
+        "label",
+        "revoked_at",
+        "proxy_listed_at",
+        "proxy_url",
+        "tailnet_id",
+    ):
+        assert f"OLD.{field}" in statements
+        assert f"NEW.{field}" in statements
+
+
+@pytest.mark.parametrize(("provider", "cli", "model"), EXAMPLES)
+async def test_all_families_take_efforts_from_the_same_proxy_listing(
+    monkeypatch, provider, cli, model
+):
+    """One client may serve several families with different per-model levels."""
+    body = json.dumps(
+        {
+            "models": [
+                {
+                    "slug": name,
+                    "visibility": "list",
+                    "supported_reasoning_levels": [{"effort": "high"}],
+                }
+                for _, _, name in EXAMPLES
+            ]
+        }
+    ).encode()
+    monkeypatch.setattr(api_proxy, "public_address", AsyncMock(return_value="1.1.1.1"))
+    request = AsyncMock(return_value=HttpResponse(200, body))
+    monkeypatch.setattr(api_proxy.HttpxEndpointTransport, "request", request)
+    listed = await api_proxy.discover_proxy(
+        CredentialProvider(provider), URL, "proxy-secret"
+    )
+    assert [(m.provider_model_id, m.efforts) for m in listed.models] == [
+        (model, ("high",))
+    ]
+    request.assert_awaited_once()
+
+
+async def test_plain_listing_retry_is_only_for_an_unsupported_query(monkeypatch):
+    """A strict proxy can reject client_version and still list its IDs."""
+    monkeypatch.setattr(api_proxy, "public_address", AsyncMock(return_value="1.1.1.1"))
+    request = AsyncMock(
+        side_effect=[
+            HttpResponse(400, b""),
+            HttpResponse(200, b'{"data":[{"id":"deepseek-flash"}]}'),
+        ]
+    )
+    monkeypatch.setattr(api_proxy.HttpxEndpointTransport, "request", request)
+    listed = await api_proxy.discover_proxy(
+        CredentialProvider.DEEPSEEK, URL, "proxy-secret"
+    )
+    assert [call.args[1] for call in request.await_args_list] == [
+        f"{URL}/v1/models?client_version={pinned_cli('codex').version}",
+        URL + "/v1/models",
+    ]
+    assert listed.models[0].provider_model_id == "deepseek-flash"

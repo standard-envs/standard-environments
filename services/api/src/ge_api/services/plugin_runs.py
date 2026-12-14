@@ -673,14 +673,6 @@ def picked_model(
     return PickedModel(named, cli_model, cli_model)
 
 
-def _check_external_credential(credential: UserCredential) -> None:
-    """External runners cannot receive a run-scoped proxy key."""
-    if credential.kind is CredentialKind.API_PROXY:
-        raise PluginRunRefused(
-            "External orders require a run-scoped gateway key", code="route_not_offered"
-        )
-
-
 async def _checked_picks(
     session: AsyncSession,
     principal: Principal,
@@ -704,8 +696,6 @@ async def _checked_picks(
             credential = await read_credential(
                 session, credential_id=saved.credential_id, user_id=principal.user_id
             )
-            if found.manifest.external:
-                _check_external_credential(credential)
         _check_route(
             saved.agent,
             credential,
@@ -874,7 +864,6 @@ async def external_order(
             "their SE key",
             code="not_yours",
         )
-    _check_external_credential(credential)
     # A sign-in past its expiry is rotated before its health is read, as a job's
     # preflight does (`preflight_refresh`); a revoked one is refused by the refresh.
     if (credential.provider, credential.kind) in REFRESHABLE:
@@ -899,9 +888,15 @@ async def external_order(
         raise PluginRunRefused(_OWN_UNUSABLE, code="credential_unusable")
     effort = _effort(pick.agent_options)
     model = picked_model(pick.model, pick.picked_model, credential).cli_model
-    if credential.kind is CredentialKind.API_KEY:
+    if credential.kind in GATEWAY_KINDS:
         if gateway_base_url is None:
             raise PluginRunRefused(_NO_GATEWAY, code="gateway_required")
+        if credential.kind is CredentialKind.API_PROXY and model not in (
+            credential.proxy_models or ()
+        ):
+            raise PluginRunRefused(
+                "The proxy no longer lists this model", code="credential_unusable"
+            )
         # The address pins the picked model, as a run's own gateway key serves only it.
         address = f"{gateway_base_url.rstrip('/')}/k/{credential.label}/{model}"
         return ExternalOrder(
