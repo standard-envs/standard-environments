@@ -758,13 +758,13 @@ def test_full_python_suite_excludes_machine_local_markers() -> None:
     repo = Path(__file__).parents[2]
     command = subprocess.check_output(["make", "-n", "test-py"], cwd=repo, text=True)
 
-    assert '-m "not docker and not apex and not gcs and not live"' in command
+    assert '-m "not docker and not gcs and not live"' in command
 
 
 @pytest.mark.parametrize(
     ("target", "suite"),
     (
-        ("test-api", 'services/api/tests -- -m "not docker and not apex and not gcs"'),
+        ("test-api", 'services/api/tests -- -m "not docker and not gcs"'),
         ("test-worker", 'services/worker/tests -- -m "not docker"'),
         ("test-orchestrator", 'services/orchestrator/tests -- -m "not docker"'),
     ),
@@ -813,7 +813,7 @@ def test_the_full_suite_runs_on_the_bounded_runner_under_the_lock() -> None:
 
 
 #: Targets that select one live marker and never run in CI or the gate.
-LIVE_TARGETS = frozenset({"test-okf-live", "test-docker", "test-apex"})
+LIVE_TARGETS = frozenset({"test-okf-live", "test-docker"})
 
 
 def test_no_ordinary_test_target_calls_bare_pytest() -> None:

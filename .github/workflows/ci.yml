@@ -124,8 +124,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p test-results
-          echo "::notice::docker, apex, gcs and live suites are explicit opt-in gates"
-          MARKS="not docker and not apex and not gcs and not live"
+          echo "::notice::docker, gcs and live suites are explicit opt-in gates"
+          MARKS="not docker and not gcs and not live"
           if [ -n "${{ matrix.shard }}" ]; then
             uv run pytest -c pyproject.toml --collect-only -q ${{ matrix.paths }} \
               -m "$MARKS" > test-results/collected.txt
