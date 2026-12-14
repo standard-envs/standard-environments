@@ -14,7 +14,7 @@
     "test:coverage": "node --experimental-strip-types --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-include='proof/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=\"$ZERO_COVERAGE_LCOV\" tests/*.test.ts"
   },
   "dependencies": {
-    "@google-cloud/cloud-sql-connector": "1.13.0",
+    "@google-cloud/cloud-sql-connector": "1.13.1",
     "@rocicorp/zero": "1.12.0",
     "postgres": "3.4.7",
     "zod": "4.6.7"
