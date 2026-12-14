@@ -25,8 +25,9 @@ moving into the app.
    each run's agent logs to a run folder. Any harness works. More than 70 are
    supported out of the box, including Claude Code, Codex, Antigravity, Grok and pi.
    On the Harnesses page you can browse a harness's original source when its project
-   is cataloged, and its Harbor adapter otherwise; where the original is cataloged,
-   you can fork it and push your version back to the platform.
+   is cataloged on GitHub, and its Harbor adapter otherwise, and fork a GitHub
+   original to push your version back to the platform. The two harnesses hosted on
+   Hugging Face link to their upstream instead.
 2. **Create or refine a skill.** Sessions become evidence packets, and your agent
    proposes a new skill in which every step cites real events. For skills, plugins
    and code the workflow already has, a planner reads the run's whole session tree
@@ -148,7 +149,7 @@ task.
 | Orchestrator | `services/orchestrator/` | Temporal workers for dataset publication and for runner images, which the signer builds on Cloud Build and signs (`infra/runner-builder/`). |
 | Gateway runtime | `services/gateway-runtime/` | Inference-only facade in front of the platform LiteLLM gateway. |
 | Zero | `services/zero/` | Self-hosted Rocicorp Zero on its own VM: a read replica of task, trial, run and leaderboard display rows that keeps open pages current. Cloud SQL stays authoritative and every write goes through the API. |
-| CLI | `cli/` | `se` (also installed as `ge`): a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`se task init/validate`, `se run`, `se grade`, `se doctor`, `se registry …`). Running and checking tasks (`se run`, `se grade`, `se task init/validate`, `se doctor`) stays local; `se auth`, `se task ls/pull/fork`, `se push`, `se harness pull/push`, `se skills push`, `se traces push`, `se mcp push/pull` and `se models refresh` reach the platform with your login. |
+| CLI | `cli/` | `se` (also installed as `ge`): a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`se task init/validate`, `se run`, `se grade`, `se doctor`, `se registry …`). Running and checking tasks (`se run`, `se grade`, `se task init/validate`, `se doctor`) does not touch the platform, though `se task validate` sends the task to a hosted model for a quality check unless you pass `--skip-quality`; `se auth`, `se task ls/pull/fork`, `se push`, `se harness pull/push`, `se skills push`, `se traces push`, `se mcp push/pull` and `se models refresh` reach the platform with your login. |
 | CLI contracts | `packages/ge-cli-core/` | The task layout, validity gate and Harbor scoring contracts the CLI shares with the platform, so a task checked on a laptop and on the server is checked by one definition. |
 | Core | `packages/ge-core/` | Shared contracts: ports, domain models, settings, and the local and cloud adapters. Application code imports protocols from `ge_core.ports`; `ge_core.adapters.factory` is the one wiring point. |
 | Criteria | `packages/ge-criteria/` | Rewardkit-compatible `@criterion` functions that score spreadsheets, documents, databases and structured output. |
