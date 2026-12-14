@@ -91,7 +91,7 @@ second create. Duplicate hints cannot authorize or identify a build.
 3. Copy this provisioner to `ge-dev-temporal` and run `sudo bash provision.sh prepare`.
    Register `/etc/ge/runner-builder/ge-read-only.pub` and `harbor-read-only.pub` as
    read-only deploy keys on `davidbzyk/general-environments` and
-   `davidbzyk/harbor-patches`, respectively. Private Git keys stay on the VM.
+   `standard-envs/harbor-patches`, respectively. Private Git keys stay on the VM.
 4. Mint a dedicated client with `infra/temporal/tls.sh client runner-builder DIR`
    against the existing Temporal CA. Install its three files under
    `/etc/ge/runner-builder/tls`, directory mode 0750 and files mode 0640,

@@ -46,8 +46,8 @@ Host ge-runner-harbor
   IdentityFile ${config}/harbor-read-only
 EOF
 cat >"${config}/gitconfig" <<'EOF'
-[url "git@ge-runner-harbor:davidbzyk/harbor-patches"]
-    insteadOf = https://github.com/davidbzyk/harbor-patches
+[url "git@ge-runner-harbor:standard-envs/harbor-patches"]
+    insteadOf = https://github.com/standard-envs/harbor-patches
 EOF
 chmod 0640 "${config}/sshconfig" "${config}/gitconfig" "${config}/known_hosts"
 chown root:ge-runner-builder "${config}/sshconfig" "${config}/gitconfig" "${config}/known_hosts"

@@ -219,7 +219,7 @@ def test_hub_runtime_tar_lives_only_in_gcpbatch_target() -> None:
     assert "/opt/ge/hub-runtime.tar" not in catalogsync
 
 
-_FORK_URL = "https://github.com/davidbzyk/harbor-patches"
+_FORK_URL = "https://github.com/standard-envs/harbor-patches"
 _FORK_COMMIT = "104d81c8e098c5604a10f609503c6536d19f7516"
 #: The filenames `uv build` produces at the pinned fork commit.
 _BUILT = {

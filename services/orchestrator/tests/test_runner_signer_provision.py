@@ -22,7 +22,7 @@ def test_frozen_harbor_urls_use_the_vm_read_only_identity(tmp_path, suffix):
             "git",
             "ls-remote",
             "--get-url",
-            "https://github.com/davidbzyk/harbor-patches" + suffix,
+            "https://github.com/standard-envs/harbor-patches" + suffix,
         ],
         env={
             **os.environ,
@@ -36,7 +36,7 @@ def test_frozen_harbor_urls_use_the_vm_read_only_identity(tmp_path, suffix):
     )
     assert (
         result.stdout.strip()
-        == "git@ge-runner-harbor:davidbzyk/harbor-patches" + suffix
+        == "git@ge-runner-harbor:standard-envs/harbor-patches" + suffix
     )
 
 
