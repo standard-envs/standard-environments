@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 
@@ -174,6 +175,8 @@ def test_the_copied_hook_tooling_imports_on_a_bare_interpreter(tmp_path: Path) -
 
 
 #: The cache `suite_lock` uses: the account's home, which `HOME` does not move.
+# Review note (PR 3990): a module-level lookup loses nothing, since this file already
+# imports `scripts.run_touched_tests`, whose `suite_lock` import does the same lookup.
 ACCOUNT_CACHE = Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".cache"
 
 
@@ -313,7 +316,9 @@ def test_the_gate_points_everything_it_starts_at_its_own_temp_folder(
     """The classifier's runs (suites, contracts, the pushed-tree checkout) take the one
     folder `suite_lock.gate_temp_dir` names, whatever `TMPDIR` the caller had."""
     scripts = Path(__file__).parents[2] / "scripts"
-    expected = ACCOUNT_CACHE / "ge-gate-tmp" / tmp_path.name
+    work = tmp_path / f"gate-{uuid.uuid4().hex}"
+    work.mkdir()
+    expected = ACCOUNT_CACHE / "ge-gate-tmp" / work.name
     program = (
         "import os, stat, run_touched_tests as gate;"
         "os.umask(0o022);"
@@ -323,7 +328,7 @@ def test_the_gate_points_everything_it_starts_at_its_own_temp_folder(
     try:
         shown = subprocess.run(
             [sys.executable, "-c", program],
-            cwd=tmp_path,
+            cwd=work,
             env={**os.environ, "PYTHONPATH": str(scripts), "TMPDIR": "/nowhere"},
             capture_output=True,
             text=True,
