@@ -34,6 +34,7 @@ covers:
   - "packages/ge-core/tests/test_metering_pricing.py"
   - "packages/ge-core/tests/test_metering_registries.py"
   - "packages/ge-core/tests/test_price_catalog.py"
+  - "packages/ge-core/tests/test_transfer_pricing.py"
   - "services/api/migrations/versions/20261018_compute_usage_books.py"
   - "services/api/migrations/versions/20261114_compute_usage_stored_reads.py"
   - "services/api/migrations/versions/20261201_compute_usage_launch_rates.py"
@@ -48,6 +49,7 @@ covers:
   - "services/api/migrations/versions/20261213_usage_close_pending_stats.py"
   - "services/api/migrations/versions/20261213_compute_usage_attempt_sort_indexes.py"
   - "services/api/migrations/versions/20261213_compute_usage_active.py"
+  - "services/api/migrations/versions/20261214_transfer_metering.py"
   - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/db/tables/__init__.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
@@ -57,12 +59,15 @@ covers:
   - "services/api/src/ge_api/services/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage_projection.py"
   - "services/api/src/ge_api/services/compute_usage_stored.py"
+  - "services/api/src/ge_api/services/transfer_metering.py"
   - "services/api/tests/test_compute_charges.py"
   - "services/api/tests/test_compute_usage_active_migration.py"
   - "services/api/tests/test_compute_usage_api.py"
   - "services/api/tests/test_compute_usage_projection.py"
   - "services/api/tests/test_compute_usage_stored.py"
   - "services/api/tests/test_compute_usage_view_rebuild.py"
+  - "services/api/tests/test_transfer_metering.py"
+  - "services/api/tests/test_transfer_metering_migration.py"
   - "services/worker/src/ge_worker/billing_job.py"
   - "services/worker/src/ge_worker/billing_sync.py"
   - "services/worker/src/ge_worker/lost_launches.py"
@@ -85,6 +90,7 @@ covers:
   - "web/src/app/(app)/settings/compute-usage.tsx"
   - "web/src/app/(app)/settings/compute-usage.test.tsx"
   - "web/src/lib/compute-feature-label.ts"
+  - "web/src/lib/compute-feature-label.test.ts"
   - "web/src/data/charges-client.ts"
   - "web/src/data/charges-hooks.ts"
   - "web/src/data/charges-hooks.test.tsx"
@@ -114,7 +120,7 @@ month rollups only distinguish `platform:compute` from non-platform accounts.
 
 ## The books
 
-Nine append-only tables (`services/api/src/ge_api/db/tables/compute_usage.py`), each
+Ten append-only tables (`services/api/src/ge_api/db/tables/compute_usage.py`), each
 refusing `UPDATE` and `DELETE` through `compute_usage_append_only()`, with soft
 references only, so a deleted job, analysis or user keeps its usage (R20):
 
@@ -148,6 +154,7 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 - `compute_bill_lines`: the export summed per import key, in micro-dollars, so a
   month's lines sum to the invoice exactly.
 - `compute_prices` (tagged by `source`: `bill_export` or `catalog`), `compute_markups` (2.0 from 2026-08-01, 1.25 from 2026-12-08) and `compute_month_closes`.
+- `transfer_usage_events` (since 2026-12-14, STA-957, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), recording per-user/org transfer events (`task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, `vm_transfer`, `task_push`, `trace_push`) with exact `bytes` and `Numeric` micro-dollar cost/charge (`cost_micros_per_gib`, `charge_micros_per_gib`, `cost_micros`, `charge_micros`) plus optional unique `event_key` for idempotency. An `AFTER INSERT` statement trigger appends affected Pacific `YYYY-MM` months into `compute_usage_view_asks`. Its mutable companion `transfer_ledger_watermarks(organization_id, unposted_micros, updated_at)` accumulates sub-cent micro-dollars per enrolled organization and settles whole-cent `transfer_charge` ledger debits (`organization:<id>` -> `platform:transfer`) atomically in `record_transfer_event` (`services/api/src/ge_api/services/transfer_metering.py`). `MeteredStreamingResponse` and `MeteredResponse` wrap ASGI `send` to count exact transmitted body bytes on non-`HEAD` 2xx responses and record once in a shielded `finally:` session.
 
 An estimate (`pricing.py`) prices each billable part of an attempt's shape (cores,
 RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` row in
@@ -311,8 +318,8 @@ model's rates (GE Analyze's export and Compare runs), anything else is `agent`;
 The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs daily at
 00:30 UTC from Cloud Scheduler with its own CPU and connections: it syncs public list prices
 from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`, `ge_worker.price_catalog`,
-Compute Engine `6F81-5844-456A` and Cloud Run `152E-C115-5142`, using ADC with no API key and
-expanding multi-region SKUs per region), imports the bill, then
+Compute Engine `6F81-5844-456A`, Cloud Run `152E-C115-5142`, and Cloud Storage `95FF-2EF5-5EA1`, using ADC with no API key and
+expanding multi-region SKUs per region — normalizing global addresses and global transfer SKUs via `price_region_for`), imports the bill, then
 prices the books. A failed Catalog API read is logged and does not stop the bill import or
 allocation. The worker's folded `usage_close` step still runs on the worker because
 only the worker reads a lane's phase report (attempts closed there wait up to a day for the
@@ -475,7 +482,7 @@ only month the run asks for. The month close still reads the books live under th
 
 The same consumer also prepares `compute_usage_month_views`, one owner-keyed document per
 month with its lines, raw totals, user-paid totals, users, per-user ranked `user_features`
-(since version 2), `organizations` (since version 3), each sum's `charged_cents` (since `VIEWS_VERSION = 4`), accuracy, days and close, plus `compute_usage_attempt_views`
+(since version 2), `organizations` (since version 3), each sum's `charged_cents` (since version 4), an owner-only `transfer` reconciliation summary comparing estimated transfer cost, user-charged transfer cents, and billed egress/NAT lines outside `RUN_COMPUTE` (since `VIEWS_VERSION = 5`, STA-957, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), accuracy, days and close, plus `compute_usage_attempt_views`
 (migration `e8c4b1f92a61`, 2026-12-03, STA-225), one owner-keyed row per attempt (`attempt_id`
 PK) carrying `organization_id` (migration `c41f7d90b2e6`: the attempt's, or `platform`; null on a
 row not yet rewritten) and its REST sort columns (`month`, `user_id`, `feature`, `started_at_key`,
@@ -577,8 +584,8 @@ meter. It records delivery and failures in the private outbox. Settings →
 Charges continues to read the local usage books and wallet.
 
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
-unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them. Both leave out launches before
-`CHARGES_FROM` and attempts with no user.
+unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them (`VIEWS_VERSION = 5` in STA-957 adds transfer charges and the owner-only `transfer` reconciliation summary). Both leave out launches before
+`CHARGES_FROM` and attempts with no user. `sync_charges` also unions user-paid non-ingress `transfer_usage_events` grouped per `(month, organization_id, user_id, feature)` into `compute_charge_totals` and one `subject_kind='transfer_month'`, `subject_id=month` row in `compute_charges` (rounded half-up from exact summed `charge_micros`, exposing zero cost/markup/rate columns), and `months()` / `ask_for_stale_rows()` union `transfer_usage_events` bill months. `computeFeatureLabel` maps `task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, and `vm_transfer` to their display names.
 
 | Table | One row per | Holds |
 | --- | --- | --- |

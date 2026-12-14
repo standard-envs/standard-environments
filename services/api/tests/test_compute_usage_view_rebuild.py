@@ -24,6 +24,7 @@ from ge_api.services.compute_usage import (
     MonthLines,
     OrganizationFacts,
     PartCents,
+    TransferEventFacts,
     _view,
 )
 from ge_core.metering.payer import AttemptOutcome, Payer
@@ -117,6 +118,8 @@ async def test_global_view_ask_rebuilds_index_and_keeps_new_asks(monkeypatch) ->
     lines = AsyncMock(side_effect=lambda _session, month: (MonthLines(month), {}))
     monkeypatch.setattr(stored, "stored_month_lines", lines)
     monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "transfer_events_for_month", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "transfer_billed_cents", AsyncMock(return_value=0))
     monkeypatch.setattr(stored, "month_close", AsyncMock(return_value=None))
 
     assert await stored.store_views(session) == (True, [])
@@ -167,6 +170,8 @@ async def test_targeted_view_ask_does_not_rebuild_other_months(monkeypatch) -> N
     lines = AsyncMock(return_value=(MonthLines("2026-10"), {}))
     monkeypatch.setattr(stored, "stored_month_lines", lines)
     monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "transfer_events_for_month", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "transfer_billed_cents", AsyncMock(return_value=0))
     monkeypatch.setattr(stored, "month_close", AsyncMock(return_value=None))
 
     assert await stored.store_views(session) == (True, [])
@@ -196,6 +201,8 @@ async def test_pending_month_is_not_rebuilt_or_cleared_by_global_ask(
     lines = AsyncMock(return_value=(MonthLines("2026-11"), {}))
     monkeypatch.setattr(stored, "stored_month_lines", lines)
     monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "transfer_events_for_month", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "transfer_billed_cents", AsyncMock(return_value=0))
     monkeypatch.setattr(stored, "month_close", AsyncMock(return_value=None))
 
     assert await stored.store_views(session) == (False, [])
@@ -224,6 +231,8 @@ def _targeted_pass(monkeypatch, session, rows) -> None:
     lines = AsyncMock(return_value=(MonthLines("2026-10"), {}))
     monkeypatch.setattr(stored, "stored_month_lines", lines)
     monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "transfer_events_for_month", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "transfer_billed_cents", AsyncMock(return_value=0))
     monkeypatch.setattr(stored, "month_close", AsyncMock(return_value=None))
 
 
@@ -350,6 +359,8 @@ async def test_store_views_upserts_only_changed_attempt_rows_and_prunes_removed(
     monkeypatch.setattr(
         stored, "attempt_views", AsyncMock(return_value=[kept_view, dirty_view])
     )
+    monkeypatch.setattr(stored, "transfer_events_for_month", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "transfer_billed_cents", AsyncMock(return_value=0))
     monkeypatch.setattr(
         stored,
         "_existing_attempt_fingerprints",
@@ -687,6 +698,7 @@ async def test_a_rebuilt_month_brings_its_charges(monkeypatch) -> None:
         session,
         "2026-10",
         views,
+        transfer_events=[],
         spend_alert_threshold_cents=10_000,
         excluded_organizations={internal},
     )
@@ -733,3 +745,63 @@ async def test_spend_warning_follows_only_a_successful_commit(
 
     assert failed is commit_fails
     assert caplog.messages.count(line) == (0 if commit_fails else 1)
+
+
+async def test_store_views_passes_transfer_events_and_writes_v5_document(
+    monkeypatch,
+) -> None:
+    """`store_views` rebuilds `VIEWS_VERSION=5` transfer summary and passes transfer
+    events and their organizations to `sync_charges`."""
+    from decimal import Decimal
+
+    org = "00000000-0000-4000-8000-0000000000cc"
+    at = datetime(2026, 12, 14, 18, tzinfo=UTC)
+    transfer = TransferEventFacts(
+        organization_id=org,
+        user_id="alice",
+        feature="task_pull",
+        direction="egress",
+        transfer_kind="api_egress",
+        bytes=1024**3,
+        cost_micros=Decimal("120000"),
+        charge_micros=Decimal("150000"),
+        payer=Payer.USER,
+        occurred_at=at,
+    )
+    session = AsyncMock()
+    session.scalars.side_effect = [[], []]
+    _targeted_pass(
+        monkeypatch, session, AsyncMock(return_value=[("2026-10", False, None)])
+    )
+    monkeypatch.setattr(
+        stored, "transfer_events_for_month", AsyncMock(return_value=[transfer])
+    )
+    monkeypatch.setattr(stored, "transfer_billed_cents", AsyncMock(return_value=12))
+    org_facts = AsyncMock(return_value={org: OrganizationFacts(kind="internal")})
+    monkeypatch.setattr(stored, "organization_facts", org_facts)
+    sync = AsyncMock(return_value=[])
+    monkeypatch.setattr(stored, "sync_charges", sync)
+
+    assert await stored.store_views(session, spend_alert_threshold_cents=5000) == (
+        True,
+        [],
+    )
+    assert stored.VIEWS_VERSION == 5
+    org_facts.assert_awaited_once_with(session, [], extra_organization_ids={org})
+    sync.assert_awaited_once_with(
+        session,
+        "2026-10",
+        [],
+        transfer_events=[transfer],
+        spend_alert_threshold_cents=5000,
+        excluded_organizations={org},
+    )
+    [write] = [
+        call.args[0].compile(dialect=postgresql.dialect()).params
+        for call in session.execute.await_args_list
+        if getattr(getattr(call.args[0], "table", None), "name", None)
+        == "compute_usage_month_views"
+    ]
+    assert write["version"] == 5
+    assert write["document"]["transfer"]["charged_cents"] == 15
+    assert write["document"]["transfer"]["billed_cents"] == 12

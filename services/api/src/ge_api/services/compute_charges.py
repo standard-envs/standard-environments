@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from operator import itemgetter
 from typing import Any
 from uuid import UUID
@@ -23,9 +24,15 @@ from ge_api.db.tables import (
 from ge_api.services.compute_usage import (
     PLATFORM_ORGANIZATION,
     AttemptView,
+    TransferEventFacts,
     organization_of,
 )
-from ge_core.metering.charges import launch_is_charged, running_charge_cents
+from ge_core.metering.charges import (
+    launch_is_charged,
+    running_charge_cents,
+    transfer_charge_cents,
+)
+from ge_core.metering.payer import Payer
 from ge_core.metering.usage import BILL_DAY, month_of
 
 Row = dict[str, Any]
@@ -65,9 +72,11 @@ def _state(attempts: Sequence[AttemptView]) -> str:
 
 
 def charge_rows(
-    month: str, views: Sequence[AttemptView]
+    month: str,
+    views: Sequence[AttemptView],
+    transfer_events: Sequence[TransferEventFacts] = (),
 ) -> tuple[list[Row], list[Row]]:
-    """*month*'s total rows and run rows, from the attempts an account launched."""
+    """*month*'s total rows and run rows from account compute attempts and transfers."""
     by_run: dict[tuple[str, ...], list[AttemptView]] = {}
     for view in views:
         attempt = view.attempt
@@ -103,6 +112,53 @@ def charge_rows(
         total["charge_cents"] += cents
         total["runs"] += 1
         total["running"] += state == "running"
+
+    by_transfer: dict[tuple[str, str, str], list[TransferEventFacts]] = {}
+    # Review note (ADR-0020/ADR-0039): display shows all user-paid charges since
+    # CHARGES_FROM (matching compute); ledger enrollment lives in transfer_metering.
+    for event in transfer_events:
+        if (
+            event.user_id
+            and event.payer is Payer.USER
+            and event.direction != "ingress"
+            and event.charge_micros is not None
+            and launch_is_charged(event.occurred_at)
+        ):
+            org_id = event.organization_id or PLATFORM_ORGANIZATION
+            by_transfer.setdefault((org_id, event.user_id, event.feature), []).append(
+                event
+            )
+    for (organization_id, user_id, feature), events in by_transfer.items():
+        group = {
+            "month": month,
+            "organization_id": organization_id,
+            "user_id": user_id,
+            "feature": feature,
+        }
+        # Review note (ADR-0048): monthly display rounds per (org, user, feature) while
+        # the org-wide ledger watermark pools remainders so members see only own spend.
+        cents = transfer_charge_cents(
+            sum(
+                (e.charge_micros for e in events if e.charge_micros is not None),
+                Decimal(0),
+            )
+        )
+        runs.append(
+            {
+                **group,
+                "subject_kind": "transfer_month",
+                "subject_id": month,
+                "launched_at": max(e.occurred_at for e in events),
+                "charge_cents": cents,
+                "state": "charged",
+            }
+        )
+        total = totals.setdefault(
+            (organization_id, user_id, feature),
+            {**group, "charge_cents": 0, "runs": 0, "running": 0},
+        )
+        total["charge_cents"] += cents
+        total["runs"] += 1
     return list(totals.values()), runs
 
 
@@ -189,11 +245,12 @@ async def sync_charges(
     month: str,
     views: Sequence[AttemptView],
     *,
+    transfer_events: Sequence[TransferEventFacts] = (),
     spend_alert_threshold_cents: int | None = None,
     excluded_organizations: Collection[str] = (),
 ) -> list[SpendAlert]:
     """Bring *month*'s charge rows up to date and return newly claimed spend alerts."""
-    totals, runs = charge_rows(month, views)
+    totals, runs = charge_rows(month, views, transfer_events)
     await _sync(session, ComputeChargeTotal, month, totals)
     await _sync(session, ComputeCharge, month, runs)
     if spend_alert_threshold_cents is None:

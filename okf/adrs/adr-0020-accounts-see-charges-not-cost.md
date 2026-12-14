@@ -18,6 +18,7 @@ sources:
   - "services/zero/src/queries.ts"
 related:
   - "okf/adrs/adr-0044-live-in-flight-charges.md"
+  - "okf/adrs/adr-0048-per-user-transfer-metering.md"
   - "okf/architectures/compute-usage-metering.md"
   - "okf/architectures/organizations.md"
   - "okf/architectures/zero-display-sync.md"
@@ -59,6 +60,11 @@ would still send it to the browser.
    evaluates the same fixed launch rate against elapsed running seconds on demand and sends
    only whole integer cents (`GET /charges/in-flight` and `in_flight_cents` on the REST charge
    endpoints), never replicating `compute_usage_active`, rates, cost, markup, or `running_at`.
+   For per-user transfer charges ([ADR-0048](adr-0048-per-user-transfer-metering.md)), each
+   transfer fixes its GCP list-price rate × markup when recorded in exact micro-dollars, and
+   `sync_charges` projects one monthly whole-cent row (`subject_kind='transfer_month'`) per
+   `(month, organization_id, user_id, feature)` into `compute_charges` and `compute_charge_totals`
+   with zero cost, markup, rate, or byte columns exposed.
 4. **Each run's charge is shown**, with its retries added together.
 
 ## Alternatives considered
