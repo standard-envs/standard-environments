@@ -246,8 +246,8 @@ it("reads a personal org in the Runs table and the activity list as the person",
 
   render(<><RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} /><RunsActivity devUserId="viewer" scope={{ grouped: false }} /></>);
 
-  const link = screen.getByRole("link", { name: "Dev Contributor/q3-ledger-reconcile-1-fork" });
-  expect(link).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
+  const task = screen.getByRole("button", { name: "Dev Contributor/q3-ledger-reconcile-1-fork" });
+  expect(task).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
   expect(usePersonNames).toHaveBeenCalledWith(["dev-contributor"]);
   const people = screen.getAllByText("Dev Contributor");
   expect(people).toHaveLength(2);
@@ -334,7 +334,7 @@ it("bounds benchmark cards, their tasks, and each task's active runs independent
   expect(within(benchmarks).getByRole("heading", { name: "example/bench-5" })).toBeInTheDocument();
   expect(within(tasks).getByText("example/task-5")).toBeInTheDocument();
   expect(within(runs).getAllByRole("listitem")).toHaveLength(5);
-  expect(within(runs).getAllByRole("link").some((link) => link.getAttribute("href") === `/tasks/${items[4]!.taskId}?job=${items[4]!.jobId}`)).toBe(true);
+  expect(within(runs).getAllByRole("button", { name: /codex/ })).toHaveLength(5);
 });
 
 /** Child-job and lineage diagnostics share the same four-trial viewport and trial destinations. */

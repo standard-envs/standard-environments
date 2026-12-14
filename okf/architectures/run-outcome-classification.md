@@ -183,6 +183,7 @@ covers:
   - "web/src/app/(app)/runs/runs-table.tsx"
   - "web/src/app/(app)/runs/stage-tone.ts"
   - "web/src/app/(app)/runs/run-link.ts"
+  - "web/src/app/(app)/runs/run-navigation.tsx"
   - "web/src/app/(app)/tasks/[[]id]/workbench.tsx"
 ---
 
@@ -219,13 +220,15 @@ shows only the viewer's own runs. Clearing the box widens both to every run
 the replica and REST lanes alike (`sameSubmitter`, `heldForSubmitter`), so a list
 shows loading until the new read returns (REST shows at once a page its query cache still holds for that setting, then refetches
 it once it is over 30 seconds old, `staleTime` in `providers.tsx`), never the other setting's rows; a change of
-search, sort, status or page still holds the page. Since STA-700 the site-wide Runs
-page is removed; retry, replacement and regrade links open the job at
-`/tasks/<task>?job=<job>` when its task is known and show the job id otherwise.
-The agent retry chip links the exact source job for its submitter and admins: retries
-clone the source's submitter, task and private-evidence config. Other readers open the
-task without `?job` and see the full source id as text because public run-list visibility
-does not prove job-detail access (`_readable_job`); the row carries no sharing grant.
+search, sort, status or page still holds the page. STA-955 makes individual Runs and In progress
+workbench controls check access on selection in both REST and Zero, on every execution lane.
+A job control reads opted-in job detail once and uses that job's exact authorized task.
+Its own task and Execution logs controls require the displayed task to match, and Execution logs stays submitter-only.
+Agent retry checks the predecessor job for the submitter or an admin. Other readers check only the displayed task
+and see the predecessor id as text. A replacement checks its own job and task.
+An unavailable candidate is reported in place. Hover starts no workspace read.
+A newer selection, including a trial link, supersedes a pending check. A viewer, generation, scope or displayed
+window change discards its response. Trial links and their evidence retain their own authorization.
 The grading retry control reads the replacement job by id even when terminal to
 link its actual task version; its live subscription stays active-only. A
 benchmark's run groups table is not filtered by it, and

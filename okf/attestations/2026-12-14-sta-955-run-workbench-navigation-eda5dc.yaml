@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-955"
+  at: "2026-12-14T04:12:23.504879Z"
+  kind: reread
+  status: pass
+  method: "Read changed passages against RunsTable, RunsActivity, run-navigation, the exact job and task readers, and the Runs guide. Unrelated sections were not reread."
+  details: "Protected individual Runs and In progress controls recheck exact current targets at activation, and newer intent retains trial navigation."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-955"
+  at: "2026-12-14T04:12:23.504879Z"
+  kind: reread
+  status: pass
+  method: "Read changed passages against RunsTable, RunsActivity, run-navigation, the exact job and task readers, and the Runs guide. Unrelated sections were not reread."
+  details: "Protected individual Runs and In progress controls recheck exact current targets at activation, and newer intent retains trial navigation."
