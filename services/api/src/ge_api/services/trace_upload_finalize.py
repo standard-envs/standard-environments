@@ -337,6 +337,7 @@ async def finalize_trace_group(
         row.session_id,
         sum(file.size for file in files if file.needed),
         upload_id=row.session_id,
+        organization_id=organization_id,
     )
     await notify_trace_folder(session, folder.folder_id)
     await session.commit()

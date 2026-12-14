@@ -42,6 +42,13 @@ class LocalTransfer(Enum):
     TRACE_PUSH = ("trace_push", "upload_session")
 
 
+class _Unset:
+    """Mark an upload whose caller has yet to look up its organization."""
+
+
+_UNSET = _Unset()
+
+
 async def paid_download(
     session: AsyncSession,
     user_id: str,
@@ -49,6 +56,8 @@ async def paid_download(
     subject_id: str | UUID,
 ) -> TransferMeta:
     """Check the caller's credit and keep that same payer for the response."""
+    # Review note: ADR-0046 and STA-741 decision 3 use point-read admission.
+    # Admitted downloads can finish after the balance falls below zero.
     try:
         organization_id = await require_prepaid_launch_balance(session, user_id=user_id)
     except SpendRefused as exc:
@@ -84,6 +93,7 @@ async def record_upload(
     n_bytes: int,
     *,
     upload_id: UUID | None = None,
+    organization_id: UUID | None | _Unset = _UNSET,
 ) -> None:
     """Record accepted ingress at zero cost in the upload transaction."""
     if not n_bytes:
@@ -92,9 +102,10 @@ async def record_upload(
     await session.flush()
     try:
         async with session.begin_nested():
-            organization_id = await session.scalar(
-                sa.select(sa.func.launch_organization(user_id))
-            )
+            if isinstance(organization_id, _Unset):
+                organization_id = await session.scalar(
+                    sa.select(sa.func.launch_organization(user_id))
+                )
             await record_transfer_event(
                 session,
                 TransferMeta(

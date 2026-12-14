@@ -72,7 +72,8 @@ Two constraints govern the design:
 
 Local routes select a feature and subject from `LocalTransfer`, using the transfer
 table's existing classifications. Harness and skill uploads use `task_push`.
-Trace ingress is keyed to its upload session. Saved conversation attachments use
+Trace ingress is keyed to its upload session and uses the organization admitted for
+conversion. Saved conversation attachments use
 the conversation ID as their `attempt` subject, and analysis reports use the trial ID.
 
 ## Consequences

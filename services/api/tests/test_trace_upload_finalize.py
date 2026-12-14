@@ -747,6 +747,7 @@ async def test_finalize_bills_the_conversion_to_the_organization_the_gate_read(
             SESSION_ID,
             len(body),
             upload_id=SESSION_ID,
+            organization_id=organization,
         )
     gate.assert_awaited_once_with(session, user_id=OWNER.user_id)
 

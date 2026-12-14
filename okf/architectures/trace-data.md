@@ -131,8 +131,8 @@ Since STA-950 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)), once the fo
 found to be the caller's and before any staged file is read, a new group's finalize reads the
 prepaid launch gate for the caller, who owns the folder and pays for the conversion. An
 enrolled prepaid organization with no credit left gets 402, and the upload stays open. The
-inserted group stores the organization the gate read (`trace_groups.organization_id`), and
-the conversion's compute attempt is filed there
+inserted group and its ingress event use the organization the gate read. The conversion's
+compute attempt uses the group's stored `trace_groups.organization_id`
 ([organizations](organizations.md#prepaid-launch-gate-sta-950)). A repeat finalize and the
 conversion of a group already finalized are not gated.
 
