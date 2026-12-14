@@ -171,7 +171,7 @@ markers = [
     # `make test-py`, for the same reason `docker` is: a suite that skipped
     # itself at runtime when the
     # mount was absent would report green on a machine that checked nothing,
-    # and the frozen sample exists precisely to notice a corpus that changed.
+    # and the suite exists precisely to notice a corpus that changed.
     # `make test-apex` runs it where the mount is.
     "apex: reads the mounted Harbor dataset export; excluded from CI",
     # No test carries it since STA-445 removed the real-bucket acceptance
