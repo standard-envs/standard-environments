@@ -2886,3 +2886,103 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     )
     assert usage_diff.registry_pull_bytes_by_region == {"us-west1": 64_000_000}
     assert usage_diff.registry_pull_bytes == 64_000_000
+
+    # 13. Source build approving the exact same AR digest as the host-staged
+    # sidecar still measures each independent BuildKit builder's pull separately
+    # from host Docker's staging pull.
+    sidecar_west = "us-west1-docker.pkg.dev/p/ge/sidecar@sha256:" + "3" * 64
+    sc_task = tmp_path / "sidecar-equal-dep-task"
+    (sc_task / "environment").mkdir(parents=True)
+    (sc_task / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy = "on_demand"\n\n'
+        '[metadata.ge.build_network]\nmode = "none"\n\n'
+        f'[metadata.ge.source_images]\n"base:1" = "{sidecar_west}"\n'
+    )
+    (sc_task / "environment" / "Dockerfile").write_text("FROM base:1\n")
+    stored_sc = await task_cas.put_dir_layered(sc_task)
+    manifest_sc = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_sc.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_sc.digest}"}],
+            },
+            "images": {
+                sidecar_local_name(): sidecar_west,
+                "base:1": sidecar_west,
+            },
+        }
+    )
+    await named.write(
+        manifest_object(manifest_sc.job_id, BatchPhase.AGENT),
+        manifest_sc.model_dump_json().encode(),
+    )
+    sc_ev = json.dumps(
+        {
+            "role": "environment",
+            "command": ["buildx", "build", "--builder"],
+            "platform": "linux/amd64",
+            "pulled_refs": [sidecar_west],
+            "pulled_targets": [[sidecar_west, "linux/amd64"]],
+        }
+    )
+    work_sc = tmp_path / "work_sidecar_equal"
+    job_dir_sc = work_sc / "runner" / str(manifest_sc.job_id)
+    res_sc = job_dir_sc / "jobs" / str(manifest_sc.job_id) / "result.json"
+    net_sc = tmp_path / "net_sc"
+    net_sc.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    net_sc_50 = (
+        "Inter-| R | T\\n face |b\\n ens4: 50000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    net_sc_200 = (
+        "Inter-| R | T\\n face |b\\n ens4: 200000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    docker_sc = tmp_path / "docker_sc"
+    docker_sc.write_text(f'#!/bin/sh\nprintf "{net_sc_50}" > "{net_sc}"\nexit 0\n')
+    docker_sc.chmod(0o755)
+    harbor_sc = tmp_path / "fake-harbor-sc"
+    harbor_sc.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_sc}/jobs/{manifest_sc.job_id}/t1" '
+        f'"{job_dir_sc}/jobs/{manifest_sc.job_id}/t2"\n'
+        f"printf '%s\\n' '{sc_ev}' > "
+        f'"{job_dir_sc}/jobs/{manifest_sc.job_id}/t1/image-build-environment.jsonl"\n'
+        f"printf '%s\\n' '{sc_ev}' > "
+        f'"{job_dir_sc}/jobs/{manifest_sc.job_id}/t2/image-build-environment.jsonl"\n'
+        f'printf "{net_sc_200}" > "{net_sc}"\n'
+        f'printf \'{{"id":"{manifest_sc.job_id}"}}\' > "{res_sc}"\n'
+        "exit 0\n"
+    )
+    harbor_sc.chmod(0o755)
+    sc_calls: list[list[tuple[str, str]]] = []
+
+    async def measure_sc(_refs, _cached, *, targets=None, **_kw) -> dict[str, int]:
+        sc_calls.append(list(targets or []))
+        return {"us-west1": 50_000_000}
+
+    await run_phase(
+        job_id=manifest_sc.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_sc,
+        secret=None,
+        harbor_bin=str(harbor_sc),
+        poll_seconds=0.05,
+        stage=partial(stage_images, docker=str(docker_sc)),
+        usage=_Sampled(),
+        net_dev=net_sc,
+        measure_registry_pull=measure_sc,
+    )
+    # Host staged 50 MB + 2 independent BuildKit builders pulled 50 MB each -> 150 MB!
+    assert sc_calls == [
+        [(sidecar_west, "linux/amd64")],
+        [(sidecar_west, "linux/amd64")],
+    ]
+    usage_sc = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest_sc.job_id, BatchPhase.AGENT))
+    )
+    assert usage_sc.registry_pull_bytes_by_region == {"us-west1": 150_000_000}
+    assert usage_sc.registry_pull_bytes == 150_000_000

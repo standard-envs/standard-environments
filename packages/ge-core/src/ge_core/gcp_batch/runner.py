@@ -1362,7 +1362,13 @@ async def run_phase(
         ]
     ] = []
     if approvals:
-        source_dep_refs = set(manifest.images.values()) - set(staged_images.values())
+        source_dep_refs = {
+            ref
+            for entry in approvals
+            if isinstance((imgs := entry.get("images")), Mapping)
+            for ref in imgs.values()
+            if isinstance(ref, str)
+        }
         builder_plans = await asyncio.to_thread(
             _source_build_pull_plan, job_dir, source_dep_refs
         )
@@ -1372,13 +1378,14 @@ async def run_phase(
             partial_by_target,
             partial_blobs_by_target,
         ) in builder_plans:
+            # Each docker-container BuildKit builder has a content store separate
+            # from host Docker, so never suppress builder pulls using host
+            # `measured_pull_targets` or `staged_images`.
             builder_targets: list[tuple[str, str]] = []
             builder_blobs: dict[tuple[str, str], set[str]] = {}
             for ref, platform in completed_ordered:
                 norm_plat = _norm_platform(platform)
-                if (ref, norm_plat) in measured_pull_targets or registry_region_for(
-                    ref
-                ) is None:
+                if registry_region_for(ref) is None:
                     continue
                 builder_targets.append((ref, platform))
                 if observed := blobs_by_target.get((ref, norm_plat)):
@@ -1386,10 +1393,6 @@ async def run_phase(
             filtered_partial: dict[tuple[str, str], int] = {}
             filtered_partial_blobs: dict[tuple[str, str], dict[str, int]] = {}
             for (ref, norm_plat), n_bytes in partial_by_target.items():
-                if (ref, norm_plat) in measured_pull_targets or (
-                    ref in lock_ar_refs and norm_plat == _norm_platform(None)
-                ):
-                    continue
                 if registry_region_for(ref) is not None and n_bytes > 0:
                     filtered_partial[(ref, norm_plat)] = n_bytes
                     if pblobs := partial_blobs_by_target.get((ref, norm_plat)):
@@ -1443,9 +1446,7 @@ async def run_phase(
         if registry_region_for(ref) is not None
     }
     all_ar_targets = all_source_ar_targets | all_host_ar_targets
-    unmeasured_host_targets = (
-        all_host_ar_targets - measured_pull_targets - all_source_ar_targets
-    )
+    unmeasured_host_targets = all_host_ar_targets - measured_pull_targets
     stored = await put_run_tree(tree_cas, job_dir)
     net_end = read_net_dev(net_dev) if net_start is not None else None
     net_rx_delta: int | None = None
