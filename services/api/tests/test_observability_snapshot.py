@@ -336,38 +336,45 @@ def test_shared_job_exists_uses_exists_and_keeps_parents_unconstrained() -> None
 
 def test_trial_readable_builds_evidence_clause_once_per_call() -> None:
     """trial_readable_to and trial_visible_to_candidates build trial_evidence_allowed
-    once per call while preserving purge, admin, and shared-grant SQL shapes."""
+    once per call, anchor candidate_job_ids strictly to the recursive seed, and keep
+    unscoped, admin, and purge SQL shapes intact."""
     from ge_api.services import visibility
 
     viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
     admin = Principal(user_id="admin", role=Role.ADMIN)
     cands = (uuid4(),)
 
-    cases: list[tuple[Any, list[str], list[str]]] = [
+    # (call, must_have, must_not_have, expect_candidate_seed)
+    cases: list[tuple[Any, list[str], list[str], bool | None]] = [
         (
             lambda: visibility.trial_readable_to(viewer),
             ["trials.job_id IN (SELECT", "organization_members"],
             ["purged_at IS NOT NULL"],
+            False,
         ),
         (
             lambda: visibility.trial_readable_to(viewer, candidate_job_ids=cands),
             ["trials.job_id IN (SELECT", "organization_members"],
             ["purged_at IS NOT NULL"],
+            True,
         ),
         (
             lambda: visibility.trial_readable_to(admin),
             [],
             ["run_groups", "purged_at IS NOT NULL"],
+            None,
         ),
         (
             lambda: visibility.trial_readable_to(None),
             ["tasks.visibility"],
             ["run_groups"],
+            None,
         ),
         (
             lambda: visibility.trial_readable_to(None, benchmark_id=uuid4()),
             ["trials.job_id IN (SELECT", "custom_benchmarks"],
             ["organization_members"],
+            False,
         ),
         (
             lambda: visibility.trial_visible_to_candidates(viewer, cands),
@@ -377,14 +384,16 @@ def test_trial_readable_builds_evidence_clause_once_per_call() -> None:
                 "organization_members",
             ],
             [],
+            True,
         ),
         (
             lambda: visibility.trial_visible_to_candidates(admin, cands),
             [],
             ["run_groups", "purged_at IS NOT NULL"],
+            None,
         ),
     ]
-    for call, must_have, must_not_have in cases:
+    for call, must_have, must_not_have, expect_cand in cases:
         with patch.object(
             visibility,
             "trial_evidence_allowed",
@@ -392,14 +401,30 @@ def test_trial_readable_builds_evidence_clause_once_per_call() -> None:
         ) as spy:
             clause = call()
             assert spy.call_count == 1
-        sql = " ".join(
-            str(
-                sa.select(Trial.trial_id)
-                .where(clause)
-                .compile(dialect=postgresql.dialect())
-            ).split()
+        compiled = (
+            sa.select(Trial.trial_id)
+            .where(clause)
+            .compile(
+                dialect=postgresql.dialect(),
+                compile_kwargs={"render_postcompile": True},
+            )
         )
+        sql = " ".join(str(compiled).split())
         for needle in must_have:
             assert needle in sql
         for forbidden in must_not_have:
             assert forbidden not in sql
+        if expect_cand is True:
+            cand_keys = [k for k, v in compiled.params.items() if v == cands[0]]
+            assert len(cand_keys) == 1
+            placeholder = f"%({cand_keys[0]})s"
+            before_step, after_step = sql.split("shared_source_trial", 1)
+            assert re.search(
+                rf"job_submissions_\d+\.job_id IN \({re.escape(placeholder)}::UUID\)",
+                before_step,
+            )
+            assert placeholder not in after_step
+        elif expect_cand is False:
+            assert cands[0] not in compiled.params.values()
+            before_step, _ = sql.split("shared_source_trial", 1)
+            assert not re.search(r"job_submissions_\d+\.job_id IN \(", before_step)
