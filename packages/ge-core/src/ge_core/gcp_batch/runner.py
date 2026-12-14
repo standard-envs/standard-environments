@@ -478,10 +478,10 @@ def _task_direct_ar_targets(
                     )
                     if resolved_plat and _SAFE_PLATFORM_RE.fullmatch(resolved_plat):
                         service_platform = resolved_plat
-                raw_refs: list[str] = []
+                raw_refs: list[tuple[str, str | None]] = []
                 compose_ref: object = cfg.get("image")
-                if isinstance(compose_ref, str):
-                    raw_refs.append(compose_ref)
+                if isinstance(compose_ref, str) and "build" not in cfg:
+                    raw_refs.append((compose_ref, service_platform))
                 volumes = cfg.get("volumes")
                 if isinstance(volumes, list):
                     for vol in volumes:
@@ -490,8 +490,8 @@ def _task_direct_ar_targets(
                             and vol.get("type") == "image"
                             and isinstance(vol.get("source"), str)
                         ):
-                            raw_refs.append(vol["source"])
-                for raw_ref in raw_refs:
+                            raw_refs.append((vol["source"], None))
+                for raw_ref, target_plat in raw_refs:
                     resolved_ref = _resolve_compose_image_interpolation(
                         raw_ref, env
                     ).strip()
@@ -499,7 +499,7 @@ def _task_direct_ar_targets(
                         "@sha256:" in resolved_ref
                         and registry_region_for(resolved_ref) is not None
                     ):
-                        found.add((resolved_ref, service_platform))
+                        found.add((resolved_ref, target_plat))
     return found
 
 
@@ -1129,7 +1129,7 @@ async def run_phase(
     failed_direct_ar_targets: set[tuple[str, str | None]] = set()
     failed_prepull_rx_by_target: dict[tuple[str, str], int] = {}
     failed_prepull_added_diff_ids: set[str] = set()
-    if not approvals and prepull_ar_image is not None:
+    if prepull_ar_image is not None:
         prepull_accepts_platform = False
         with suppress(TypeError, ValueError):
             psig = inspect.signature(prepull_ar_image)
@@ -1180,7 +1180,7 @@ async def run_phase(
                         )
                     current_host_diff_ids = after_pull_diff_ids
     pre_harbor_digests: frozenset[str] = frozenset()
-    if not approvals and local_repo_digests is not None:
+    if local_repo_digests is not None:
         with suppress(Exception):
             pre_harbor_digests = frozenset(await asyncio.to_thread(local_repo_digests))
     pre_harbor_diff_ids = current_host_diff_ids
@@ -1486,35 +1486,30 @@ async def run_phase(
                         filtered_partial_blobs,
                     )
                 )
-        host_ar_target_candidates: set[tuple[str, str]] = {
-            (ref, _norm_platform(None))
-            for ref in (set(staged_images.values()) | lock_ar_refs)
+    newly_pulled_direct: set[tuple[str, str]] = set()
+    if local_repo_digests is not None:
+        with suppress(Exception):
+            post_digests = frozenset(await asyncio.to_thread(local_repo_digests))
+            added_digests = post_digests - pre_harbor_digests
+            failed_by_ref: dict[str, set[str]] = {}
+            for ref, plat in failed_direct_ar_targets:
+                failed_by_ref.setdefault(ref, set()).add(_norm_platform(plat))
+            for ref in added_digests:
+                if ref == runner_image or registry_region_for(ref) is None:
+                    continue
+                if ref in failed_by_ref:
+                    for norm_plat in failed_by_ref[ref]:
+                        newly_pulled_direct.add((ref, norm_plat))
+                elif (ref, _norm_platform(None)) not in measured_pull_targets:
+                    newly_pulled_direct.add((ref, _norm_platform(None)))
+    elif prepull_ar_image is None:
+        newly_pulled_direct = {
+            (ref, _norm_platform(plat)) for ref, plat in resolved_direct_ar_targets
         }
-    else:
-        newly_pulled_direct: set[tuple[str, str]] = set()
-        if local_repo_digests is not None:
-            with suppress(Exception):
-                post_digests = frozenset(await asyncio.to_thread(local_repo_digests))
-                added_digests = post_digests - pre_harbor_digests
-                failed_by_ref: dict[str, set[str]] = {}
-                for ref, plat in failed_direct_ar_targets:
-                    failed_by_ref.setdefault(ref, set()).add(_norm_platform(plat))
-                for ref in added_digests:
-                    if ref == runner_image or registry_region_for(ref) is None:
-                        continue
-                    if ref in failed_by_ref:
-                        for norm_plat in failed_by_ref[ref]:
-                            newly_pulled_direct.add((ref, norm_plat))
-                    elif (ref, _norm_platform(None)) not in measured_pull_targets:
-                        newly_pulled_direct.add((ref, _norm_platform(None)))
-        elif prepull_ar_image is None:
-            newly_pulled_direct = {
-                (ref, _norm_platform(plat)) for ref, plat in resolved_direct_ar_targets
-            }
-        host_ar_target_candidates = {
-            (ref, _norm_platform(None))
-            for ref in (set(staged_images.values()) | lock_ar_refs)
-        } | newly_pulled_direct
+    host_ar_target_candidates: set[tuple[str, str]] = {
+        (ref, _norm_platform(None))
+        for ref in (set(staged_images.values()) | lock_ar_refs)
+    } | newly_pulled_direct
     all_source_ar_targets = {
         (ref, _norm_platform(platform))
         for builder_targets, _blobs, _part, _pblobs in source_builders
@@ -1558,6 +1553,7 @@ async def run_phase(
         accepts_platforms = False
         accepts_targets = False
         accepts_transferred_blobs = False
+        accepts_exclude_blobs = False
         accepts_seen_blobs_out = False
         with suppress(TypeError, ValueError):
             sig = inspect.signature(measure_registry_pull)
@@ -1569,6 +1565,7 @@ async def run_phase(
             accepts_transferred_blobs = (
                 "transferred_blobs" in sig.parameters or has_varkw
             )
+            accepts_exclude_blobs = "exclude_blobs" in sig.parameters or has_varkw
             accepts_seen_blobs_out = "seen_blobs_out" in sig.parameters or has_varkw
         measure_batches: list[
             tuple[
@@ -1577,6 +1574,7 @@ async def run_phase(
                 Mapping[str, str] | None,
                 list[tuple[str, str]] | None,
                 Mapping[str, set[str]] | Mapping[tuple[str, str], set[str]] | None,
+                set[str] | None,
                 set[str] | None,
                 dict[str, int],
             ]
@@ -1596,6 +1594,7 @@ async def run_phase(
                         None,
                         builder_targets,
                         builder_blobs or None,
+                        None,
                         seen_out,
                         {},
                     )
@@ -1628,6 +1627,7 @@ async def run_phase(
                             wave_plats,
                             None,
                             wave_blobs or None,
+                            None,
                             seen_out,
                             {},
                         )
@@ -1649,15 +1649,17 @@ async def run_phase(
                 unmeasured_harbor_targets - unmeasured_failed_targets
             )
             # Reconcile each host fallback group against the exact cache baseline
-            # before its unmeasured pull: failed-prepull completions use the
-            # baseline minus layers cached by failed pre-pulls so `prior_rx`
-            # subtracts those bytes once (never twice), while other Harbor targets
-            # exclude all pre-Harbor cached layers with zero `prior_rx` subtraction.
+            # before its unmeasured pull, ordered staged -> failed -> clean Harbor
+            # while sharing `host_seen_blobs` across all groups so layers shared
+            # between a completed failed pre-pull and another Harbor image are
+            # deduplicated once across the host Docker daemon.
+            host_seen_blobs: set[str] = set()
             host_fallback_groups: list[
                 tuple[set[tuple[str, str]], frozenset[str], bool]
             ] = []
             if (
-                unmeasured_staged_targets
+                not unmeasured_failed_targets
+                and unmeasured_staged_targets
                 and unmeasured_clean_harbor_targets
                 and pre_staging_diff_ids == pre_harbor_diff_ids
             ):
@@ -1673,18 +1675,18 @@ async def run_phase(
                     host_fallback_groups.append(
                         (unmeasured_staged_targets, pre_staging_diff_ids, False)
                     )
+                if unmeasured_failed_targets:
+                    host_fallback_groups.append(
+                        (
+                            unmeasured_failed_targets,
+                            pre_failed_baseline_diff_ids,
+                            True,
+                        )
+                    )
                 if unmeasured_clean_harbor_targets:
                     host_fallback_groups.append(
                         (unmeasured_clean_harbor_targets, pre_harbor_diff_ids, False)
                     )
-            if unmeasured_failed_targets:
-                host_fallback_groups.append(
-                    (
-                        unmeasured_failed_targets,
-                        pre_failed_baseline_diff_ids,
-                        True,
-                    )
-                )
             for group_targets, group_cached, apply_prior_rx in host_fallback_groups:
                 host_targets = sorted(group_targets)
                 prior_host_rx_by_region: dict[str, int] = {}
@@ -1706,7 +1708,8 @@ async def run_phase(
                             None,
                             host_targets,
                             None,
-                            None,
+                            host_seen_blobs,
+                            host_seen_blobs,
                             prior_host_rx_by_region,
                         )
                     )
@@ -1735,7 +1738,8 @@ async def run_phase(
                                 {ref: plat for ref in refs_for_plat},
                                 None,
                                 None,
-                                None,
+                                host_seen_blobs,
+                                host_seen_blobs,
                                 plat_prior_rx,
                             )
                         )
@@ -1746,6 +1750,7 @@ async def run_phase(
                 batch_platforms,
                 batch_targets,
                 batch_blobs,
+                batch_exclude,
                 batch_seen_out,
                 prior_rx,
             ) in measure_batches:
@@ -1761,6 +1766,8 @@ async def run_phase(
                         kwargs["platforms"] = batch_platforms
                     if accepts_transferred_blobs and batch_blobs:
                         kwargs["transferred_blobs"] = batch_blobs
+                    if accepts_exclude_blobs and batch_exclude:
+                        kwargs["exclude_blobs"] = frozenset(batch_exclude)
                     if accepts_seen_blobs_out and batch_seen_out is not None:
                         kwargs["seen_blobs_out"] = batch_seen_out
                     extra = await measure_registry_pull(
@@ -2025,6 +2032,7 @@ async def _measure_registry_pull_bytes_by_region(
     transferred_blobs: Mapping[str, Collection[str]]
     | Mapping[tuple[str, str], Collection[str]]
     | None = None,
+    exclude_blobs: Collection[str] = (),
     seen_blobs_out: set[str] | None = None,
 ) -> dict[str, int] | None:
     """Measure deduplicated uncached compressed AR bytes by region for *references*."""
@@ -2054,6 +2062,7 @@ async def _measure_registry_pull_bytes_by_region(
             platforms=platforms,
             targets=ar_targets,
             transferred_blobs=transferred_blobs,
+            exclude_blobs=exclude_blobs,
             seen_blobs_out=seen_blobs_out,
         )
     except (ImageResolveError, ValueError):

@@ -86,7 +86,6 @@ class TransferKind(StrEnum):
     GCS_INTER_REGION_ASIA = "gcs_inter_region_asia"
     GCS_INTER_CONTINENTAL = "gcs_inter_continental"
     AR_INTER_REGION_US = "ar_inter_region_us"
-    AR_INTER_REGION_NA = "ar_inter_region_na"
     AR_INTER_REGION_EU = "ar_inter_region_eu"
     AR_INTER_REGION_ASIA = "ar_inter_region_asia"
     AR_INTER_CONTINENTAL = "ar_inter_continental"
@@ -155,40 +154,32 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
         region=None,
         category="vm_inter_region",
     ),
-    TransferKind.AR_INTER_REGION_NA: TransferSku(
-        sku_prefixes=(
-            "Artifact Registry Inter-Region Data Transfer Out North America",
-            "Artifact Registry North America Inter-Region",
-        ),
-        region=None,
-        category="vm_inter_region",
-    ),
     TransferKind.AR_INTER_REGION_EU: TransferSku(
         sku_prefixes=(
-            "Artifact Registry Inter-Region Data Transfer Out Europe",
-            "Artifact Registry Europe Inter-Region",
+            "Artifact Registry Network Inter Region Egress Europe to Europe",
         ),
         region=None,
         category="vm_inter_region",
     ),
     TransferKind.AR_INTER_REGION_ASIA: TransferSku(
         sku_prefixes=(
-            "Artifact Registry Inter-Region Data Transfer Out Asia",
-            "Artifact Registry Asia Inter-Region",
+            "Artifact Registry Network Inter Region Egress AsiaPacfic to AsiaPacfic",
+            "Artifact Registry Network Inter Region Egress AsiaPacific to AsiaPacific",
         ),
         region=None,
         category="vm_inter_region",
     ),
     TransferKind.AR_INTER_CONTINENTAL: TransferSku(
         sku_prefixes=(
-            "Artifact Registry Inter-Continental Data Transfer Out",
-            "Artifact Registry Cross-Region Data Transfer Out",
+            "Artifact Registry Network Inter Region Egress Intercontinental",
         ),
         region=None,
         category="vm_inter_region",
     ),
     TransferKind.AR_INTER_REGION_US: TransferSku(
         sku_prefixes=(
+            "Artifact Registry Network Inter Region Egress "
+            "North America to North America",
             "Artifact Registry Inter-Region Data Transfer Out",
             "Artifact Registry Data Transfer Out",
         ),

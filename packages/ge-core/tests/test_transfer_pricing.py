@@ -132,34 +132,39 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
         transfer_rate_micros(TransferKind.AR_INTER_REGION_US, "us-central1", rows, DEC)
         is None
     )
-    # Distinct AR source-location pricing classes resolve independently without
-    # prefix shadowing ($0.01/GiB US inter-region vs $0.08/GiB cross-continent).
+    # Distinct AR source-location pricing classes match Google's actual live
+    # Cloud Billing SKU descriptions without prefix shadowing.
+    ar_na_sku = (
+        "Artifact Registry Network Inter Region Egress North America to North America"
+    )
+    ar_eu_sku = "Artifact Registry Network Inter Region Egress Europe to Europe"
+    ar_asia_sku = (
+        "Artifact Registry Network Inter Region Egress AsiaPacfic to AsiaPacfic"
+    )
+    ar_ic_sku = (
+        "Artifact Registry Network Inter Region Egress Intercontinental (Excl Oceania)"
+    )
     ar_rows = [
-        _row(
-            "Artifact Registry Inter-Region Data Transfer Out US",
-            "gibibyte",
-            "0.01",
-            region=GLOBAL_REGION,
-        ),
-        _row(
-            "Artifact Registry Inter-Region Data Transfer Out Europe",
-            "gibibyte",
-            "0.02",
-            region="europe-west1",
-        ),
-        _row(
-            "Artifact Registry Inter-Continental Data Transfer Out",
-            "gibibyte",
-            "0.08",
-            region="europe-west1",
-        ),
+        _row(ar_na_sku, "gibibyte", "0.01", region=GLOBAL_REGION),
+        _row(ar_eu_sku, "gibibyte", "0.02", region="europe-west1"),
+        _row(ar_asia_sku, "gibibyte", "0.05", region="asia-east1"),
+        _row(ar_ic_sku, "gibibyte", "0.08", region="europe-west1"),
     ]
+    for row in ar_rows:
+        assert prices_sku(row.sku)
+    assert transfer_kind_of(ar_na_sku) is TransferKind.AR_INTER_REGION_US
+    assert transfer_kind_of(ar_eu_sku) is TransferKind.AR_INTER_REGION_EU
+    assert transfer_kind_of(ar_asia_sku) is TransferKind.AR_INTER_REGION_ASIA
+    assert transfer_kind_of(ar_ic_sku) is TransferKind.AR_INTER_CONTINENTAL
     assert transfer_rate_micros(
         TransferKind.AR_INTER_REGION_US, "us-east1", ar_rows, DEC
     ) == Decimal("10000")
     assert transfer_rate_micros(
         TransferKind.AR_INTER_REGION_EU, "europe-west1", ar_rows, DEC
     ) == Decimal("20000")
+    assert transfer_rate_micros(
+        TransferKind.AR_INTER_REGION_ASIA, "asia-east1", ar_rows, DEC
+    ) == Decimal("50000")
     assert transfer_rate_micros(
         TransferKind.AR_INTER_CONTINENTAL, "europe-west1", ar_rows, DEC
     ) == Decimal("80000")

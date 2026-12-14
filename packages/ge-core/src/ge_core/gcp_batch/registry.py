@@ -278,6 +278,7 @@ class RegistryImageResolver:
         transferred_blobs: Mapping[str, Collection[str]]
         | Mapping[tuple[str, str], Collection[str]]
         | None = None,
+        exclude_blobs: Collection[str] = (),
         seen_blobs_out: set[str] | None = None,
     ) -> dict[str, int] | None:
         """Sum deduplicated uncached compressed AR bytes by region and platform.
@@ -345,7 +346,7 @@ class RegistryImageResolver:
                     if isinstance(sup_digest, str) and sup_digest:
                         blob_suppliers.setdefault(sup_digest, set()).add(norm_key)
         cached = frozenset(cached_diff_ids)
-        seen: set[str] = set()
+        seen: set[str] = set(exclude_blobs)
         by_region: dict[str, int] = {}
         for reference, target_platform in ordered_targets:
             region = registry_region_for(reference)

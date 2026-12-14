@@ -617,10 +617,8 @@ def _ar_transfer_kind(src_region: str, dst_region: str) -> TransferKind:
     """Classify an inter-region AR pull by source/destination pricing class."""
     src = _region_continent(src_region)
     dst = _region_continent(dst_region)
-    if src == "us" and dst == "us":
-        return TransferKind.AR_INTER_REGION_US
     if src in {"us", "na"} and dst in {"us", "na"}:
-        return TransferKind.AR_INTER_REGION_NA
+        return TransferKind.AR_INTER_REGION_US
     if src == "eu" and dst == "eu":
         return TransferKind.AR_INTER_REGION_EU
     if src == "asia" and dst == "asia":

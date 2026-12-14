@@ -1006,3 +1006,17 @@ async def test_shared_layer_attributes_to_supplying_registry_by_order_and_blobs(
         )
         == {}
     )
+
+    # 5. `exclude_blobs` + `seen_blobs_out` deduplicate shared blobs across
+    # separate host fallback batches.
+    host_seen: set[str] = set()
+    assert await multi_resolver.compressed_layer_bytes_by_region(
+        targets=[(multi_ref, "linux/amd64")],
+        seen_blobs_out=host_seen,
+    ) == {"us-west1": 110_000_000}
+    assert shared_100 in host_seen
+    assert await multi_resolver.compressed_layer_bytes_by_region(
+        targets=[(multi_ref, "linux/arm64")],
+        exclude_blobs=host_seen,
+        seen_blobs_out=host_seen,
+    ) == {"us-west1": 10_000_000}

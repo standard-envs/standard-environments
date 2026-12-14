@@ -3132,11 +3132,12 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     )
     assert _task_direct_ar_refs(sibling_task) == {exec_yaml_ref, step_yaml_ref}
 
-    # 17. Class-49 redesign: when a failed direct pre-pull transfers 500 MB and
-    # leaves that completed layer cached in `pre_harbor_diff_ids`, Harbor finishing
-    # the remaining 500 MB layer MUST NOT subtract the 500 MB twice (records 1 GB
-    # total, not 500 MB), while a separate Harbor-only image reusing that cached
-    # layer counts only its new 10 MB layer (total 1,010 MB).
+    # 17. Class-49 redesign + cross-group blob dedup: when a failed direct
+    # pre-pull transfers 500 MB (`l_cached_500`, cached in `pre_harbor_diff_ids`)
+    # and Harbor completes the remaining 500 MB (`l_rest_500`) while also pulling
+    # another image sharing `l_rest_500` + a new 10 MB layer, `host_seen_blobs`
+    # deduplicates `l_rest_500` across groups and `prior_rx` subtracts `l_cached_500`
+    # once -> records 1,010 MB total (NOT 500 MB and NOT 1,510 MB).
     failed_ref = "us-west1-docker.pkg.dev/p/ge/failed-direct@sha256:" + "a" * 64
     reuse_only_ref = "us-west1-docker.pkg.dev/p/ge/reuse-only@sha256:" + "b" * 64
     l_cached_500 = "sha256:failed-prepull-500mb"
@@ -3169,14 +3170,14 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     net_fp.write_text(
         "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
     )
-    net_fp_1200 = (
-        "Inter-| R | T\\n face |b\\n ens4: 1200000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    net_fp_1600 = (
+        "Inter-| R | T\\n face |b\\n ens4: 1600000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
     )
     harbor_fp = tmp_path / "harbor_fp"
     harbor_fp.write_text(
         "#!/bin/sh\n"
         f'mkdir -p "{job_dir_fp}/jobs/{manifest_fp.job_id}"\n'
-        f'printf "{net_fp_1200}" > "{net_fp}"\n'
+        f'printf "{net_fp_1600}" > "{net_fp}"\n'
         f'printf \'{{"id":"{manifest_fp.job_id}"}}\' > "{res_fp}"\n'
         "exit 0\n"
     )
@@ -3184,23 +3185,37 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     # Snap 1 (pre-staging): cold `{}`; Snap 2 (after failed pre-pull): `{l_cached_500}`.
     fp_layer_snaps = [frozenset(), frozenset({l_cached_500})]
     fp_digest_snaps = [frozenset(), frozenset({failed_ref, reuse_only_ref})]
-    fp_resolver_calls: list[tuple[list[tuple[str, str]], frozenset[str]]] = []
+    fp_resolver_calls: list[
+        tuple[list[tuple[str, str]], frozenset[str], frozenset[str]]
+    ] = []
 
-    async def measure_fp(_refs, cached, *, targets=None, **_kw) -> dict[str, int]:
+    async def measure_fp(
+        _refs,
+        cached,
+        *,
+        targets=None,
+        exclude_blobs=(),
+        seen_blobs_out=None,
+        **_kw,
+    ) -> dict[str, int]:
         tlist = list(targets or [])
-        fp_resolver_calls.append((tlist, frozenset(cached)))
+        excl = frozenset(exclude_blobs)
+        fp_resolver_calls.append((tlist, frozenset(cached), excl))
+        seen = set(excl)
         total = 0
         for ref, _plat in tlist:
-            if ref == failed_ref:
-                if l_cached_500 not in cached:
-                    total += 500_000_000
-                if l_rest_500 not in cached:
-                    total += 500_000_000
-            elif ref == reuse_only_ref:
-                if l_cached_500 not in cached:
-                    total += 500_000_000
-                if l_extra_10 not in cached:
-                    total += 10_000_000
+            layers = (
+                ((l_cached_500, 500_000_000), (l_rest_500, 500_000_000))
+                if ref == failed_ref
+                else ((l_rest_500, 500_000_000), (l_extra_10, 10_000_000))
+            )
+            for layer_id, size in layers:
+                if layer_id in cached or layer_id in seen:
+                    continue
+                seen.add(layer_id)
+                total += size
+        if seen_blobs_out is not None:
+            seen_blobs_out.update(seen)
         return {"us-west1": total}
 
     await run_phase(
@@ -3221,13 +3236,17 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
         measure_registry_pull=measure_fp,
     )
     assert fp_resolver_calls == [
-        ([(reuse_only_ref, "linux/amd64")], frozenset({l_cached_500})),
-        ([(failed_ref, "linux/amd64")], frozenset()),
+        ([(failed_ref, "linux/amd64")], frozenset(), frozenset()),
+        (
+            [(reuse_only_ref, "linux/amd64")],
+            frozenset({l_cached_500}),
+            frozenset({l_cached_500, l_rest_500}),
+        ),
     ]
     usage_fp = PhaseUsage.model_validate_json(
         await named.read(usage_object(manifest_fp.job_id, BatchPhase.AGENT))
     )
-    # 500 MB failed pre-pull + 10 MB reuse_only + (1 GB - 500 MB) completion = 1,010 MB.
+    # 500 MB failed pre-pull + (1 GB - 500 MB) completion + 10 MB reuse_only = 1,010 MB.
     assert usage_fp.registry_pull_bytes_by_region == {"us-west1": 1_010_000_000}
     assert usage_fp.registry_pull_bytes == 1_010_000_000
 
@@ -3410,3 +3429,163 @@ async def test_per_builder_summation_interpolation_failed_prepull_and_incomplete
     )
     assert usage_alias.registry_pull_bytes_by_region == {"us-east1": 180_000_000}
     assert usage_alias.registry_pull_bytes == 180_000_000
+
+    # 20. Security: source-build phases (`approvals` non-empty) still pre-pull
+    # and meter Compose `volumes: [{type: image, source: <ar_digest>}]` mounts
+    # (and measure host-pulled AR digests via post-Harbor `local_repo_digests`
+    # diff when `prepull_ar_image=None`) alongside BuildKit builder pulls.
+    vol_mount_west = "us-west1-docker.pkg.dev/pub/repo/vol-mount@sha256:" + "f" * 64
+    src_base_east = "us-east1-docker.pkg.dev/p/ge/src-base@sha256:" + "1" * 64
+    sb_vol_task = tmp_path / "source-build-image-volume"
+    (sb_vol_task / "environment").mkdir(parents=True)
+    (sb_vol_task / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy = "on_demand"\n\n'
+        '[metadata.ge.build_network]\nmode = "none"\n\n'
+        f'[metadata.ge.source_images]\n"base:1" = "{src_base_east}"\n'
+    )
+    (sb_vol_task / "environment" / "Dockerfile").write_text("FROM base:1\n")
+    (sb_vol_task / "environment" / "docker-compose.yaml").write_text(
+        "services:\n"
+        "  main:\n"
+        "    build:\n"
+        "      context: .\n"
+        "    volumes:\n"
+        "      - type: image\n"
+        f"        source: {vol_mount_west}\n"
+        "        target: /data\n"
+    )
+    stored_sb_vol = await task_cas.put_dir_layered(sb_vol_task)
+    manifest_sb_vol = manifest.model_copy(
+        update={
+            "task_archive_digests": [stored_sb_vol.digest],
+            "harbor_job_config": {
+                **manifest.harbor_job_config,
+                "tasks": [{"path": f"cas:{stored_sb_vol.digest}"}],
+            },
+            "images": {
+                sidecar_local_name(): src_base_east,
+                "base:1": src_base_east,
+            },
+        }
+    )
+    await named.write(
+        manifest_object(manifest_sb_vol.job_id, BatchPhase.AGENT),
+        manifest_sb_vol.model_dump_json().encode(),
+    )
+    sb_vol_ev = json.dumps(
+        {
+            "role": "environment",
+            "command": ["buildx", "build", "--builder"],
+            "platform": "linux/amd64",
+            "pulled_refs": [src_base_east],
+            "pulled_targets": [[src_base_east, "linux/amd64"]],
+        }
+    )
+    work_sb_vol = tmp_path / "work_sb_vol"
+    job_dir_sb_vol = work_sb_vol / "runner" / str(manifest_sb_vol.job_id)
+    res_sb_vol = job_dir_sb_vol / "jobs" / str(manifest_sb_vol.job_id) / "result.json"
+    net_sb_vol = tmp_path / "net_sb_vol"
+    net_sb_vol.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    net_sb_400 = (
+        "Inter-| R | T\\n face |b\\n ens4: 400000000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\\n"
+    )
+    harbor_sb_vol = tmp_path / "harbor_sb_vol"
+    harbor_sb_vol.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_sb_vol}/jobs/{manifest_sb_vol.job_id}/t1"\n'
+        f"printf '%s\\n' '{sb_vol_ev}' > "
+        f'"{job_dir_sb_vol}/jobs/{manifest_sb_vol.job_id}/t1/image-build-environment.jsonl"\n'
+        f'printf "{net_sb_400}" > "{net_sb_vol}"\n'
+        f'printf \'{{"id":"{manifest_sb_vol.job_id}"}}\' > "{res_sb_vol}"\n'
+        "exit 0\n"
+    )
+    harbor_sb_vol.chmod(0o755)
+    sb_prepulled: list[tuple[str, str | None]] = []
+
+    def prepull_sb_vol(
+        ref: str, _dev: Path, *, platform: str | None = None
+    ) -> tuple[bool, int]:
+        sb_prepulled.append((ref, platform))
+        return True, 120_000_000
+
+    async def measure_sb_vol(_refs, _cached, *, targets=None, **_kw) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for ref, _plat in targets or []:
+            if ref == src_base_east:
+                out["us-east1"] = out.get("us-east1", 0) + 40_000_000
+            elif ref == vol_mount_west:
+                out["us-west1"] = out.get("us-west1", 0) + 120_000_000
+        return out
+
+    await run_phase(
+        job_id=manifest_sb_vol.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_sb_vol,
+        secret=None,
+        harbor_bin=str(harbor_sb_vol),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_sb_vol,
+        prepull_ar_image=prepull_sb_vol,
+        measure_registry_pull=measure_sb_vol,
+    )
+    assert sb_prepulled == [(vol_mount_west, None)]
+    usage_sb_vol = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest_sb_vol.job_id, BatchPhase.AGENT))
+    )
+    assert usage_sb_vol.registry_pull_bytes_by_region == {
+        "us-east1": 80_000_000,
+        "us-west1": 120_000_000,
+    }
+
+    # Same source-build task with `prepull_ar_image=None` still meters the
+    # host-pulled `vol_mount_west` via post-Harbor `local_repo_digests` diff!
+    work_sb_fb = tmp_path / "work_sb_vol_fb"
+    job_dir_sb_fb = work_sb_fb / "runner" / str(manifest_sb_vol.job_id)
+    res_sb_fb = job_dir_sb_fb / "jobs" / str(manifest_sb_vol.job_id) / "result.json"
+    net_sb_fb = tmp_path / "net_sb_fb"
+    net_sb_fb.write_text(
+        "Inter-| R | T\n face |b\n ens4: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n"
+    )
+    harbor_sb_fb = tmp_path / "harbor_sb_fb"
+    harbor_sb_fb.write_text(
+        "#!/bin/sh\n"
+        f'mkdir -p "{job_dir_sb_fb}/jobs/{manifest_sb_vol.job_id}/t1"\n'
+        f"printf '%s\\n' '{sb_vol_ev}' > "
+        f'"{job_dir_sb_fb}/jobs/{manifest_sb_vol.job_id}/t1/image-build-environment.jsonl"\n'
+        f'printf "{net_sb_400}" > "{net_sb_fb}"\n'
+        f'printf \'{{"id":"{manifest_sb_vol.job_id}"}}\' > "{res_sb_fb}"\n'
+        "exit 0\n"
+    )
+    harbor_sb_fb.chmod(0o755)
+    sb_digest_snaps = [
+        frozenset({src_base_east}),
+        frozenset({src_base_east, vol_mount_west}),
+    ]
+    await run_phase(
+        job_id=manifest_sb_vol.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work_sb_fb,
+        secret=None,
+        harbor_bin=str(harbor_sb_fb),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+        net_dev=net_sb_fb,
+        local_repo_digests=lambda: sb_digest_snaps.pop(0),
+        measure_registry_pull=measure_sb_vol,
+    )
+    usage_sb_fb = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest_sb_vol.job_id, BatchPhase.AGENT))
+    )
+    assert usage_sb_fb.registry_pull_bytes_by_region == {
+        "us-east1": 80_000_000,
+        "us-west1": 120_000_000,
+    }
