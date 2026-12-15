@@ -33,3 +33,17 @@
   status: pass
   method: "Re-read edited passages of okf/architectures/compute-usage-metering.md (lines 45-80, 150-185, 590-615) after rebasing onto origin/main 04ef54d88 (auto-merged with PR #4013); remaining sections were not re-read."
   details: "STA-983 rebase onto 04ef54d88: verified PR #4013 TRANSFER_SKU paragraph and STA-983 transfer-to-Stripe outbox passages coexist cleanly."
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T06:49:54.099815Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0047-stripe-usage-meter-delivery.md in full (lines 1-96) after rebasing onto 54dcdf4e8 and re-chaining migration c4e8a91b2d70 down_revision to de5987a61b42."
+  details: "STA-983 rebase onto 54dcdf4e8: verified ADR-0047 still accurately describes migration c4e8a91b2d70 and Stripe transfer delivery behavior after re-chaining onto de5987a61b42."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T06:49:56.992598Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited passages of okf/architectures/compute-usage-metering.md (lines 45-80, 155-175, 598-620) after rebasing onto 54dcdf4e8 (auto-merged cleanly) and re-chaining c4e8a91b2d70 onto de5987a61b42; remaining sections were not re-read."
+  details: "STA-983 rebase onto 54dcdf4e8: verified covers list and transfer-to-Stripe outbox passages remain accurate after re-chaining migration c4e8a91b2d70 to parent de5987a61b42."
