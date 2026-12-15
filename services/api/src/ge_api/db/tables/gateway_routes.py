@@ -467,6 +467,13 @@ class GatewayCallRecord(Base):
             "created_at",
             "object_name",
         ),
+        sa.Index(
+            "ix_gateway_call_records_user_se_key_run_summary",
+            "user_id",
+            "se_key_prefix",
+            "run_summary_id",
+            postgresql_where=sa.text("run_summary_id IS NOT NULL"),
+        ),
     )
 
     #: The object under `users/<user>/sessions/<session>/` in the call-records bucket.
@@ -481,6 +488,8 @@ class GatewayCallRecord(Base):
     trial_id: Mapped[str | None] = mapped_column(sa.Text)
     saved_key: Mapped[str | None] = mapped_column(sa.Text)
     session: Mapped[str | None] = mapped_column(sa.Text)
+    #: The run summary that has counted this call; NULL means it is still pending.
+    run_summary_id: Mapped[str | None] = mapped_column(sa.Text)
     agent: Mapped[str | None] = mapped_column(sa.Text)
     parent_agent: Mapped[str | None] = mapped_column(sa.Text)
     trace_id: Mapped[str | None] = mapped_column(sa.Text)
@@ -502,6 +511,40 @@ class GatewayCallRecord(Base):
     size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
     object_created_at: Mapped[datetime | None] = mapped_column(Timestamp)
     created_at: Mapped[datetime] = created_at()
+
+
+class GatewayKeyRun(Base):
+    """One SE key's aggregate for a run; call records govern retention, and a reader
+    must check the owner before using it."""
+
+    __tablename__ = "gateway_key_runs"
+    __table_args__ = (
+        sa.Index(
+            "ix_gateway_key_runs_user_se_key_started_run",
+            "user_id",
+            "se_key_prefix",
+            sa.text("started_at DESC NULLS LAST"),
+            sa.text("run_id DESC"),
+        ),
+    )
+
+    user_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    se_key_prefix: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    run_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    has_session: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    call_count: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    prompt_tokens: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    prompt_tokens_known: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    completion_tokens: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    completion_tokens_known: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    cache_read_tokens: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    cache_read_tokens_known: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    cache_write_tokens: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    cache_write_tokens_known: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    cost_usd: Mapped[Decimal] = mapped_column(sa.Numeric, nullable=False)
+    cost_usd_known: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
 class GatewayCallDeletion(Base):

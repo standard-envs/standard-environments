@@ -47,6 +47,11 @@ from ge_worker.activities import (
     TRACE_CONVERSIONS,
     WakeTable,
 )
+from ge_worker.gateway_key_runs import (
+    COUNTED_COLUMNS,
+    apply_call_changes,
+    run_summary_id,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -310,15 +315,18 @@ def _call_record_row(notice: CallRecordNotice) -> dict[str, Any]:
 async def store_call_records(
     session: AsyncSession, notices: set[CallRecordNotice]
 ) -> None:
-    """Add one index row per record object and confirm unminted SE keys in one batch
-    UPDATE guarded by minted_at IS NULL."""
+    """Index accepted calls and run contributions, then confirm unminted SE keys."""
     rows = [_call_record_row(n) for n in notices]
+    for row in rows:
+        row["run_summary_id"] = run_summary_id(row)
     from ge_worker.call_record_deletion import expiry_asks
     from ge_worker.settings import get_worker_settings
 
     days = get_worker_settings().gateway_calls_retention_days
     cutoff = datetime.now(UTC) - timedelta(days=days) if days is not None else None
-    await session.execute(call_record_insert(rows))
+    result = await session.execute(call_record_insert(rows))
+    inserted = [dict(row) for row in result.mappings().all()]
+    await apply_call_changes(session, [], inserted)
     expired = [
         n.object_name
         for n in notices
@@ -362,6 +370,7 @@ def call_record_insert(rows: list[dict[str, Any]]) -> Any:
             ).where(~tombstoned(source.c.user_id), ~deleted),
         )
         .on_conflict_do_nothing(index_elements=["object_name"])
+        .returning(*COUNTED_COLUMNS)
     )
 
 

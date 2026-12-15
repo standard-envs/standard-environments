@@ -119,6 +119,11 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/openrouter_sync.py"
   - "packages/ge-core/src/ge_core/models/model_*.py"
   - "infra/litellm/gcp/**"
+  - "services/api/src/ge_api/db/tables/gateway_routes.py"
+  - "services/api/migrations/versions/20261206_gateway_key_runs.py"
+  - "services/worker/src/ge_worker/gateway_key_runs.py"
+  - "services/worker/src/ge_worker/call_record_backfill.py"
+  - "services/worker/src/ge_worker/call_record_deletion.py"
 ---
 
 # Platform Gateway Architecture
@@ -1753,6 +1758,34 @@ held neither field. Each batch links trials in the session that filled it, so a 
 count matches what `--apply` links. A filled row is not scanned again, so run `--apply` once
 the jobs in flight when the new callback rolled out have finished: a call whose trial lands
 later stays unlinked.
+
+**SE-key run summaries (STA-509, storage, [ADR-0051](../adrs/adr-0051-gateway-key-run-summaries.md)).**
+The gateway's stored session identifies a run within the indexed call's owner and SE key prefix.
+A call with no session is a run of its own. W3C trace IDs and time gaps do not decide membership.
+The run id is a SHA-256 of the owner, key prefix and session (or the call's object name), so the
+summary copies neither the session header nor the object name.
+
+The call record's nullable `run_summary_id` names the run that has counted the call. Only the
+rows the index insert's `ON CONFLICT DO NOTHING` returns add to `gateway_key_runs`, so a
+redelivered notice adds nothing. The same transaction updates the call count, the token and cost
+sums, a known count beside each, and the earliest start and latest end. An unknown value does not
+count as zero usage. Each delete (owner deletion, expiry, the creation-time backfill) subtracts
+only the counted rows its `RETURNING` names. The legacy metadata fill locks the source row, then
+subtracts its old contribution and adds the new one. Each summary upsert locks its runs in key
+order. After a removal, one `UPDATE` recomputes start and end from the run's remaining calls, and
+a run with no calls left is deleted. No page reads these rows yet, and Zero does not publish them.
+
+Once the new worker has replaced the old one and the jobs in flight at the callback rollout have
+finished, as above, run the existing `call_record_backfill --apply`.
+It also counts each unmarked SE row that names an owner and key prefix into its run, in keyset
+batches, without downloading objects, and leaves every other SE row uncounted. An old-callback
+row (above) with no prefix whose object is missing or unreadable is read again by each later run
+and counted once its object supplies a prefix. Once the fill has set a row's `ended_at` or
+`trace_id`, no later run reads it again. Separately, the worker's `backfill_creation_times`
+deletes an index row whose object is missing and whose `object_created_at` is NULL.
+Each batch locks its source rows and writes their markers and summaries in one transaction. A
+rerun does not count marked rows again, and a dry run commits nothing. The migration changes no
+rows, and no timer rebuilds the summaries.
 
 No object names a trial: job keys are minted per job (`litellm_route_lifecycle.py`, with no
 trial id), and a 2026-11-30 sample of 360 objects found no `owner.trial_id` and no

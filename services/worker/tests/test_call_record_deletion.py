@@ -14,6 +14,132 @@ from ge_worker.call_record_deletion import delete_owner_objects
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 
 
+def empty_result(rowcount: int = 1) -> Mock:
+    """A statement result with no returned rows, as for an already-removed record."""
+    return Mock(rowcount=rowcount, mappings=lambda: Mock(all=lambda: []))
+
+
+@pytest.mark.parametrize("kind", ["owner", "expiry", "legacy"])
+@pytest.mark.parametrize("removed", [True, False], ids=["deleted", "raced-away"])
+async def test_record_deletes_update_only_returned_run_contributions(
+    monkeypatch: pytest.MonkeyPatch, kind: str, removed: bool
+) -> None:
+    """A delete updates summaries from RETURNING in its transaction, including races."""
+    from unittest.mock import AsyncMock
+
+    import sqlalchemy as sa
+
+    from ge_api.db.tables.gateway_routes import GatewayCallRecord
+    from ge_worker import call_record_deletion as records
+
+    name = "users/owner/call"
+    returned = (
+        [
+            {
+                **dict.fromkeys(GatewayCallRecord.__table__.c.keys()),
+                "object_name": name,
+                "user_id": "owner",
+                "call_id": "call",
+                "status": "success",
+                "key_kind": "se",
+                "se_key_prefix": "se-prefix",
+                "run_summary_id": "run-id",
+            }
+        ]
+        if removed
+        else []
+    )
+    steps = []
+    statements = []
+
+    async def execute(statement):
+        """Return only the rows actually removed, independent of the earlier read."""
+        statements.append(statement)
+        if isinstance(statement, sa.sql.dml.Delete):
+            steps.append("delete")
+            return Mock(mappings=lambda: Mock(all=lambda: returned))
+        return Mock(rowcount=1, all=lambda: [(name, "owner")])
+
+    async def apply(session, before, after):
+        """Record the delta before the deletion's transaction can commit."""
+        steps.append("apply")
+
+    changes = AsyncMock(side_effect=apply)
+    monkeypatch.setattr(records, "apply_call_changes", changes, raising=False)
+    session = Mock(
+        execute=AsyncMock(side_effect=execute),
+        commit=AsyncMock(side_effect=lambda: steps.append("commit")),
+        rollback=AsyncMock(),
+        scalars=AsyncMock(return_value=[name]),
+        get=AsyncMock(
+            return_value=Mock(
+                pending=True,
+                cutoff=NOW,
+                account_deleted=False,
+                generation=1,
+                object_created_at=NOW - timedelta(days=1),
+                user_id="owner",
+            )
+        ),
+    )
+    bucket = Mock()
+    bucket.list_blobs.return_value = []
+
+    if kind == "owner":
+        await records.settle_deletion(session, "owner", bucket)
+    elif kind == "expiry":
+        await records.settle_expiry(session, name, bucket, NOW)
+    else:
+        await records.backfill_creation_times(session, bucket)
+
+    deletion = next(s for s in statements if isinstance(s, sa.sql.dml.Delete))
+    # Only the fields apply_call_changes reads come back, not the whole row.
+    assert {column.name for column in deletion._returning} == {
+        "user_id",
+        "se_key_prefix",
+        "run_summary_id",
+        "session",
+        "prompt_tokens",
+        "completion_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "cost_usd",
+        "started_at",
+        "ended_at",
+    }
+    changes.assert_awaited_once_with(session, returned, [])
+    start = steps.index("delete")
+    assert steps[start : start + 2] == ["delete", "apply"]
+
+
+async def test_refused_expiry_changes_no_run_summary(monkeypatch) -> None:
+    """A storage owner mismatch removes no row and sends no summary delta."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker import call_record_deletion as records
+
+    changes = AsyncMock()
+    monkeypatch.setattr(records, "apply_call_changes", changes, raising=False)
+    session = Mock(
+        get=AsyncMock(
+            return_value=Mock(
+                user_id="owner", object_created_at=NOW - timedelta(days=1)
+            )
+        ),
+        commit=AsyncMock(),
+        execute=AsyncMock(),
+    )
+    replaced = blob("other", NOW - timedelta(days=1))
+    replaced.name = "users/owner/call"
+    bucket = Mock(list_blobs=Mock(return_value=[replaced]))
+
+    with pytest.raises(RuntimeError, match="changed"):
+        await records.settle_expiry(session, replaced.name, bucket, NOW)
+
+    session.execute.assert_not_awaited()
+    changes.assert_not_awaited()
+
+
 @pytest.fixture
 def gateway_wakes() -> None:
     """These isolated unit tests never invoke a gateway wake."""
@@ -541,7 +667,7 @@ async def test_completion_is_fenced_by_request_generation() -> None:
         )
     )
     session.scalars = AsyncMock(return_value=[])
-    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    session.execute = AsyncMock(return_value=empty_result())
     bucket = Mock()
     bucket.list_blobs.return_value = []
     await settle_deletion(session, "owner", bucket)
@@ -559,7 +685,7 @@ async def test_a_changed_request_keeps_progress_and_queues_its_own_ask() -> None
 
     events = Mock()
     events.commit = AsyncMock()
-    events.execute = AsyncMock(return_value=Mock(rowcount=0))
+    events.execute = AsyncMock(return_value=empty_result(0))
     session = Mock(commit=events.commit, execute=events.execute)
     session.get = AsyncMock(
         return_value=Mock(
@@ -611,7 +737,7 @@ async def test_the_absence_check_reads_only_rows_the_request_deletes(
         )
     )
     session.scalars = AsyncMock(return_value=[])
-    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    session.execute = AsyncMock(return_value=empty_result())
     bucket = Mock()
     bucket.list_blobs.return_value = []
     await settle_deletion(session, "owner", bucket)
@@ -722,7 +848,7 @@ async def test_expired_notice_is_indexed_and_queued_before_ack(monkeypatch) -> N
         1,
         NOW - timedelta(days=90),
     )
-    session = Mock(execute=AsyncMock())
+    session = Mock(execute=AsyncMock(return_value=empty_result()))
 
     await store_call_records(session, {notice})
 
@@ -747,7 +873,7 @@ async def test_expiry_deletes_only_the_named_expired_generation() -> None:
     session = Mock()
     session.commit = AsyncMock()
     session.get = AsyncMock(return_value=record)
-    session.execute = AsyncMock()
+    session.execute = AsyncMock(return_value=empty_result())
     stored = blob("owner", created)
     bucket = Mock()
     stored.name = "users/owner/x"
@@ -898,7 +1024,7 @@ async def test_deletion_ends_read_transaction_before_storage_io() -> None:
     )
     session.scalars = AsyncMock(return_value=[])
     session.commit = AsyncMock(side_effect=lambda: events("commit"))
-    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    session.execute = AsyncMock(return_value=empty_result())
     bucket = Mock()
     bucket.list_blobs.side_effect = lambda **_: (events("storage"), [])[1]
     await settle_deletion(session, "owner", bucket)
@@ -921,7 +1047,7 @@ async def test_account_deletion_removes_records_on_both_sides_of_cutoff() -> Non
     )
     session.scalars = AsyncMock(return_value=[])
     session.commit = AsyncMock()
-    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    session.execute = AsyncMock(return_value=empty_result())
 
     await settle_deletion(session, "owner", bucket)
 
@@ -1142,7 +1268,7 @@ async def test_retry_removes_index_for_objects_deleted_before_a_failure() -> Non
         return_value=Mock(cutoff=NOW, pending=True, account_deleted=False, generation=2)
     )
     session.scalars = AsyncMock(return_value=["users/owner/call"])
-    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    session.execute = AsyncMock(return_value=empty_result())
     bucket = Mock()
     bucket.list_blobs.return_value = []
     await settle_deletion(session, "owner", bucket)
@@ -1161,7 +1287,7 @@ def _pending_deletion_session(names: list[str]) -> Mock:
         return_value=Mock(cutoff=NOW, pending=True, account_deleted=False, generation=2)
     )
     session.scalars = AsyncMock(return_value=names)
-    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    session.execute = AsyncMock(return_value=empty_result())
     return session
 
 
@@ -1347,7 +1473,7 @@ async def test_a_refused_object_still_drops_the_rows_of_deleted_objects() -> Non
     session.scalars = AsyncMock(return_value=[owned.name])
     session.execute = AsyncMock(
         side_effect=lambda statement: (
-            events.append(str(statement).lower()) or Mock(rowcount=1)
+            events.append(str(statement).lower()) or empty_result()
         )
     )
     bucket = Mock()
