@@ -320,18 +320,21 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    bytes hash to the digest, and requires the config's `os`, `architecture` and
    `variant` to be the exact platform. It reads no config for an index's manifest. A
    pull counts only when each ID it reported matches exactly one layer digest and not
-   the config. Each of its layers then bills at its descriptor `size` when every
-   manifest read for the call's pulls gives that digest one size and one AR location
-   alone reported it. The caller passes one store's evidence for one phase, and each
-   digest counts once per call. A pull is withheld whole, with its IDs listed, when it
-   has a tag with no printed digest, an AR host written with a port, an unreadable,
-   undecodable, altered or malformed manifest or index, a manifest with no index whose
-   config is unreadable, altered, undecodable or names another platform, a blank or
-   ambiguous platform, or an ID that matches no layer, two layers or the config. Other
-   pulls keep their bytes. A withheld pull's IDs that each match one layer still give
-   that layer's size. So a blob is withheld by itself when two manifests give it
-   different sizes, even if one of their pulls was withheld, or when another region or
-   a non-AR host also reported it. Evidence `None`
+   the config. Each of its layers then bills at its descriptor `size` when no reported
+   ID claims another size for that digest and one AR location alone reported it. A
+   size claim comes only from a reported ID that matches exactly one layer, and not
+   the config, in its pull's eligible manifest: pinned, hash-checked, well-formed and
+   for the exact platform. The claim stands even when a different ID withholds that
+   pull. A descriptor no pull reported claims no size. The caller passes one store's
+   evidence for one phase, and each digest counts once per call. A pull is withheld
+   whole, with its IDs listed, when it has a tag with no printed digest, an AR host
+   written with a port, an unreadable, undecodable, altered or malformed manifest or
+   index, a manifest with no index whose config is unreadable, altered, undecodable
+   or names another platform, a blank or ambiguous platform, or an ID that matches no
+   layer, two layers or the config. Other pulls keep their bytes. So a blob is
+   withheld by itself when reported IDs claim two sizes for it, even if one of their
+   pulls was withheld, or when another region or a non-AR host also reported it.
+   Evidence `None`
    means the caller has no readable evidence, and the resolver then returns `None`
    without a registry request. An empty layer set means the store confirmed the image was
    already cached, so that pull is a verified zero. When only some pulls' output was

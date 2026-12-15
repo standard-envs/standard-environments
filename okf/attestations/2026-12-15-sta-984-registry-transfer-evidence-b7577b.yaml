@@ -110,3 +110,17 @@
   status: pass
   method: "Re-read the reflowed bytes_read paragraph (lines 175-191) after a wrap-only edit, against the _count_read call sites, _download_bytes, _download_to and the _finish_on_cancel file write in gcs_storage.py, shown in the same command. Other sections were not reverified."
   details: "Wrap-only reflow of the round-1 bytes_read sentences; wording unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:07:38.204937Z"
+  kind: reread
+  status: pass
+  method: "Read the corrected observed_layer_bytes passage (lines 309-343) against the size and found loops of observed_layer_bytes and _layer_of in gcp_batch/registry.py, shown in the same command: sizes come only from reported IDs that uniquely match a layer of the pull's eligible manifest, and unreported descriptors add none. The 164 test_gcp_batch_registry cases passed at 2be5be5d2, whose code this doc-only edit leaves unchanged. Other sections were not reverified."
+  details: "Review round 1 of PR 4022, orchestrator correction: a size claim comes only from a reported ID that uniquely matches a layer of its pull's eligible manifest, even when a different ID withholds that pull; a descriptor no pull reported claims no size."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:07:41.101318Z"
+  kind: reread
+  status: pass
+  method: "Read the corrected Decision 8 (line 79) against the size and found loops of observed_layer_bytes in gcp_batch/registry.py, shown in the same command. Decisions 1-7 and Consequences were not reverified."
+  details: "Review round 1 of PR 4022, orchestrator correction: only a reported ID that matches exactly one layer of its pull's eligible manifest claims that layer's size, even when a different ID withholds the pull; unreported descriptors claim none."
