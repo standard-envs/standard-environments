@@ -1686,7 +1686,10 @@ definition mark drops the shown page's Zero key, so `useOwnedZeroLeaderboardPage
 gone and Metrics unmounts `AnalyzeBoard` until REST answers; before this, every card came back on
 its defaults. `BenchmarkAnalyze` now keeps, in memory only (`analyze-board/card-choices.tsx`), fixed
 display choices: Chart or Table, All or Lineup, the measure (p50 or p90 included), a task, tool or
-server table's order and a Show all the viewer pressed, and Tools called's kind. It keeps them for
+server table's order and a Show all the viewer pressed, and Tools called's kind. Agreement with a
+reference judge keeps neither its reference judge nor its ROC-AUC, Precision or Recall measure
+(`ReferenceJudgeBars` state): a rerender keeps a pick the board still offers, and each mount opens
+on the first reference judge offered and ROC-AUC. It keeps the display choices for
 one scope (the viewer, role, Zero permission-list generation and revocation time, source, the
 Metrics workspace, and the Standard group and requested partition or the model setup and audience)
 and one drawn board: the board key (viewer, source, effective partition) and that document's
@@ -1724,9 +1727,10 @@ fills an address that names none; whether the lineup is collapsed is kept in bro
 viewer. The pass line, Show detailed statistics and the Add run group panel are `AnalyzeBoard`
 state: they last while Metrics keeps it mounted and open on 0.5 and closed when it mounts again.
 The sector axis and term, coverage's line, pass@k's k and switch, and the reference judge and its
-measure are each card's own state: a pick lasts while the card is mounted, gives way to the
-board's default while the board does not offer it, and opens on that default when the card mounts
-again, as it does after the board's loading, building or error state.
+measure (defaults: the first reference judge offered and ROC-AUC) are each card's own state: a pick
+lasts while the card is mounted, gives way to the board's default while the board does not offer
+it, and opens on that default when the card mounts again, as it does after the board's loading,
+building or error state.
 
 ## New trials
 
