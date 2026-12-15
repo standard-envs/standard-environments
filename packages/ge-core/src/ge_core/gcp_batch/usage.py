@@ -12,7 +12,7 @@ import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
-from typing import Self
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -72,23 +72,57 @@ class PhaseUsage(BaseModel):
     samples: int = 0
     interval_seconds: float = SAMPLE_SECONDS
 
-    @model_validator(mode="after")
-    def _coerce_negative_transfer_bytes_to_unknown(self) -> Self:
-        """Treat impossible negative transfer or NIC counters as unknown (`None`)."""
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_transfer_bytes(cls, data: Any) -> Any:
+        """Normalize malformed, negative, or conflicting transfer counters to None."""
+        if not isinstance(data, Mapping):
+            return data
+        out = dict(data)
         for field in ("cas_read_bytes", "net_rx_bytes", "net_tx_bytes"):
-            value = getattr(self, field)
-            if value is not None and value < 0:
-                setattr(self, field, None)
-        by_region = self.registry_pull_bytes_by_region
-        has_bad_region = by_region is not None and any(
-            value < 0 for value in by_region.values()
+            if field in out:
+                out[field] = _non_negative_byte_count(out[field])
+        raw_total = out.get("registry_pull_bytes")
+        raw_map = out.get("registry_pull_bytes_by_region")
+        has_total = raw_total is not None
+        has_map = raw_map is not None
+        norm_total = _non_negative_byte_count(raw_total) if has_total else None
+        norm_map = _normalized_region_bytes(raw_map) if has_map else None
+        bad_total = has_total and norm_total is None
+        bad_map = has_map and norm_map is None
+        conflict = (
+            norm_total is not None
+            and norm_map is not None
+            and norm_total != sum(norm_map.values())
         )
-        if has_bad_region or (
-            self.registry_pull_bytes is not None and self.registry_pull_bytes < 0
-        ):
-            self.registry_pull_bytes = None
-            self.registry_pull_bytes_by_region = None
-        return self
+        if bad_total or bad_map or conflict:
+            norm_total = None
+            norm_map = None
+        if "registry_pull_bytes" in out or bad_total or bad_map or conflict:
+            out["registry_pull_bytes"] = norm_total
+        if "registry_pull_bytes_by_region" in out or bad_total or bad_map or conflict:
+            out["registry_pull_bytes_by_region"] = norm_map
+        return out
+
+
+def _non_negative_byte_count(value: Any) -> int | None:
+    """Return *value* if it is a non-negative `int` (not `bool`), else None."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _normalized_region_bytes(value: Any) -> dict[str, int] | None:
+    """Return a non-negative `str -> int` map from *value*, or None if malformed."""
+    if not isinstance(value, Mapping):
+        return None
+    normalized: dict[str, int] = {}
+    for region, count in value.items():
+        parsed = _non_negative_byte_count(count)
+        if not isinstance(region, str) or not region or parsed is None:
+            return None
+        normalized[region] = parsed
+    return normalized
 
 
 def size_mib(text: str) -> int | None:

@@ -443,29 +443,51 @@ def test_phase_usage_transfer_bytes_preserve_legacy_none_and_measured_zero() -> 
     assert reloaded.net_tx_bytes == 450
 
 
-def test_phase_usage_treats_negative_transfer_bytes_as_unknown() -> None:
-    """Negative transfer or NIC counters become None while keeping unrelated phase
-    fields and valid zeros; negative regional values clear registry totals too."""
+def test_phase_usage_normalizes_malformed_negative_and_conflicting_bytes() -> None:
+    """Malformed, negative, or conflicting transfer fields become None while keeping
+    unrelated phase fields, valid zeros, and consistent single-field payloads."""
     from ge_core.gcp_batch.usage import PhaseUsage
 
-    scalar_neg = PhaseUsage.model_validate_json(
-        '{"samples": 4, "disk_peak_gib": 12, "cas_read_bytes": -1, '
-        '"registry_pull_bytes": 0, "net_rx_bytes": -7, "net_tx_bytes": 0}'
+    malformed_scalar = PhaseUsage.model_validate_json(
+        '{"oom_kills": 1, "samples": 4, "disk_peak_gib": 12, '
+        '"cas_read_bytes": -1, "registry_pull_bytes": 0, '
+        '"net_rx_bytes": 1.5, "net_tx_bytes": true}'
     )
-    assert scalar_neg.samples == 4
-    assert scalar_neg.disk_peak_gib == 12
-    assert scalar_neg.cas_read_bytes is None
-    assert scalar_neg.registry_pull_bytes == 0
-    assert scalar_neg.net_rx_bytes is None
-    assert scalar_neg.net_tx_bytes == 0
+    assert malformed_scalar.oom_kills == 1
+    assert malformed_scalar.samples == 4
+    assert malformed_scalar.disk_peak_gib == 12
+    assert malformed_scalar.cas_read_bytes is None
+    assert malformed_scalar.registry_pull_bytes == 0
+    assert malformed_scalar.net_rx_bytes is None
+    assert malformed_scalar.net_tx_bytes is None
 
-    bad_region = PhaseUsage.model_validate_json(
-        '{"cas_read_bytes": 100, "registry_pull_bytes": 500, '
-        '"registry_pull_bytes_by_region": {"us-central1": 500, "europe-west1": -1}}'
+    null_region = PhaseUsage.model_validate_json(
+        '{"oom_kills": 1, "cas_read_bytes": 100, "registry_pull_bytes": 500, '
+        '"registry_pull_bytes_by_region": {"us-central1": null}}'
     )
-    assert bad_region.cas_read_bytes == 100
-    assert bad_region.registry_pull_bytes is None
-    assert bad_region.registry_pull_bytes_by_region is None
+    assert null_region.oom_kills == 1
+    assert null_region.cas_read_bytes == 100
+    assert null_region.registry_pull_bytes is None
+    assert null_region.registry_pull_bytes_by_region is None
+
+    for bad_payload in (
+        '{"cas_read_bytes": 100, "registry_pull_bytes": 500, '
+        '"registry_pull_bytes_by_region": {"us-central1": 500, "europe-west1": -1}}',
+        '{"cas_read_bytes": 100, "registry_pull_bytes": 500, '
+        '"registry_pull_bytes_by_region": {"us-central1": 1.5}}',
+        '{"cas_read_bytes": 100, "registry_pull_bytes": 500, '
+        '"registry_pull_bytes_by_region": "not-a-map"}',
+        '{"cas_read_bytes": 100, "registry_pull_bytes": 1, '
+        '"registry_pull_bytes_by_region": {"us-central1": 11000}}',
+        '{"cas_read_bytes": 100, "registry_pull_bytes": 1, '
+        '"registry_pull_bytes_by_region": {}}',
+        '{"cas_read_bytes": 100, "registry_pull_bytes": 0, '
+        '"registry_pull_bytes_by_region": {"us-central1": 500}}',
+    ):
+        parsed = PhaseUsage.model_validate_json(bad_payload)
+        assert parsed.cas_read_bytes == 100
+        assert parsed.registry_pull_bytes is None
+        assert parsed.registry_pull_bytes_by_region is None
 
     bad_total = PhaseUsage(
         cas_read_bytes=0,
@@ -475,6 +497,22 @@ def test_phase_usage_treats_negative_transfer_bytes_as_unknown() -> None:
     assert bad_total.cas_read_bytes == 0
     assert bad_total.registry_pull_bytes is None
     assert bad_total.registry_pull_bytes_by_region is None
+
+    total_only = PhaseUsage.model_validate_json('{"registry_pull_bytes": 500}')
+    assert total_only.registry_pull_bytes == 500
+    assert total_only.registry_pull_bytes_by_region is None
+
+    map_only = PhaseUsage.model_validate_json(
+        '{"registry_pull_bytes_by_region": {"us-central1": 500}}'
+    )
+    assert map_only.registry_pull_bytes is None
+    assert map_only.registry_pull_bytes_by_region == {"us-central1": 500}
+
+    empty_map_only = PhaseUsage.model_validate_json(
+        '{"registry_pull_bytes_by_region": {}}'
+    )
+    assert empty_map_only.registry_pull_bytes is None
+    assert empty_map_only.registry_pull_bytes_by_region == {}
 
 
 def test_vm_net_bytes_filters_loopback_docker_and_malformed_lines(
