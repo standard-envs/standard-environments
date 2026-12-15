@@ -29,9 +29,9 @@ certified base. The separate MCP catalogue stores source archives and metadata,
 not the install and runtime recipes required by that composer. Its source browser
 provides a task configuration template for authors to adapt.
 
-The composer produces local Docker image tags and the draft selection path queues
-Docker image builds. The hosted VM permits only the GCP Batch lane, so it refuses
-those builds. Task authors can edit Harbor configuration and files in the workbench,
+The composer produces local Docker image tags. The draft selector queued Docker
+image builds, which the hosted VM refused because it permits only the GCP Batch
+lane. Task authors can edit Harbor configuration and files in the workbench,
 use `/mcp` and `se mcp pull`, build task images on demand, and use `se task fork`
 and `se push` for local edits. ADR-0022 also rejects running catalogue servers
 as-is for the alert-triage eval.
@@ -39,13 +39,16 @@ as-is for the alert-triage eval.
 ## Decision
 
 Retire the draft app catalog selector rather than wire it to `mcp_catalog_servers`.
-The first change removes the web selector and its client calls; the draft footer
-continues to count the task's `app_slugs`. The second removes
+The first change removed the web selector and its client calls. The draft
+footer still counts the task's `app_slugs`. The second removed
 `GET /app-catalog/base-images`, `PUT /drafts/{id}/apps`, the selection planner,
-the workspace's `base_image_id`, and the edit refusals for its `task.toml` marker,
-so no API path queues an `image_build` job. Follow-on changes are planned to retire
-`/catalog/apps*`, `McpSourceKind.CATALOG`, `mcp_catalog_root`, and `catalog/mcp/`.
-Those API and worker paths remain in place until their respective changes land.
+the workspace's `base_image_id`, and the edit refusals for its `task.toml` marker.
+The API no longer queues `image_build` jobs.
+
+The third change retired `GET /catalog/apps`, `POST /catalog/apps` and
+`POST /catalog/apps/{app_id}/review`. Both GET and POST remain available at
+`/catalog/components`. The fourth change will retire `McpSourceKind.CATALOG`,
+`mcp_catalog_root` and `catalog/mcp/`.
 
 Keep the `catalog_apps`, `registry_components`, `image_build_specs`, and
 `image_build_spec_mcps` tables: existing ORM and foreign-key callers still use

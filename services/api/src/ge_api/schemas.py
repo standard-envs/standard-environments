@@ -114,7 +114,7 @@ from ge_core.models.agent_roster import (
     HarnessRoutingMechanism,
     ModelCatalogState,
 )
-from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
+from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
@@ -3688,90 +3688,6 @@ class DecisionCreate(BaseModel):
 # --------------------------------------------------------------------------
 
 
-class McpToolIn(BaseModel):
-    name: str
-    description: str | None = None
-    is_destructive: bool = False
-
-
-class CredentialIn(BaseModel):
-    env_var: str
-    description: str | None = None
-    required: bool = True
-    third_party_api: bool = False
-
-
-class CatalogAppToolRead(ORMModel):
-    name: str
-    description: str | None
-    is_destructive: bool
-
-
-class CatalogAppCredentialRead(ORMModel):
-    env_var: str
-    description: str | None
-    required: bool
-    third_party_api: bool
-
-
-class CatalogAppCreate(BaseModel):
-    """A curated application (SPEC 5.3).
-
-    `source_repo_url` + `source_commit` are required because we rebuild from
-    source and never promote a contributor-supplied binary. A catalog entry
-    that cannot be reproduced from a pin is not a catalog entry.
-    """
-
-    slug: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9._-]*$")
-    name: str
-    version: str
-    description: str | None = None
-    domains: list[str] = Field(default_factory=list)
-    source_repo_url: str
-    source_commit: str
-    license: str
-    license_allows_commercial_redistribution: bool = False
-    transport: McpTransport = McpTransport.STDIO
-    command: str | None = None
-    args: list[str] = Field(default_factory=list)
-    url: str | None = None
-    image_ref: str | None = None
-    install_lines: list[str] = Field(default_factory=list)
-    tools: list[McpToolIn] = Field(default_factory=list)
-    credentials: list[CredentialIn] = Field(default_factory=list)
-    is_stateful: bool = False
-    seed_data_digest: str | None = None
-    state_dump_command: str | None = None
-    state_dump_path: str | None = None
-
-
-class CatalogAppRead(ORMModel):
-    app_id: UUID
-    slug: str
-    name: str
-    description: str | None
-    version: str
-    source_repo_url: str
-    source_commit: str
-    license: str
-    license_allows_commercial_redistribution: bool
-    transport: McpTransport
-    command: str | None
-    args: list[str]
-    url: str | None
-    image_ref: str | None
-    install_lines: list[str]
-    domains: list[str]
-    tools: list[CatalogAppToolRead]
-    credentials: list[CatalogAppCredentialRead]
-    is_stateful: bool
-    seed_data_digest: str | None
-    state_dump_command: str | None
-    state_dump_path: str | None
-    review_state: SecurityReviewState
-    created_at: datetime
-
-
 class ComponentCreate(BaseModel):
     kind: ComponentKind
     org: str
@@ -4123,17 +4039,7 @@ class TailnetRead(BaseModel):
 
 
 class UserCredentialCreate(BaseModel):
-    """Register one provider credential.
-
-    Named `UserCredential*` rather than `Credential*` because `CredentialIn`
-    above is a catalog app's *declaration* that it needs an env var -- a
-    different thing entirely, and the one collision worth spelling out.
-
-    `secret` is write-only and appears in no response model in this file. That
-    is checkable rather than promised: nothing named `secret` exists on
-    `UserCredentialRead`, and a test asserts the registered value does not
-    appear as a substring of any response body.
-    """
+    """Register one provider credential. The secret is write-only."""
 
     provider: CredentialProvider
     kind: CredentialKind
