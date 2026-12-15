@@ -1392,6 +1392,16 @@ describe("saved own-key gateway names", () => {
     }
   });
 
+  it.each([true, false])("keeps the first embedded selection ID for repeated identical names (available %s)", (available) => {
+    const item = model("vendor/m");
+    const original = card(["vendor/m"], "openrouter");
+    const route = original.modelRoutes![0];
+    const models = [{ ...item, available }, { ...item, available: !available }];
+    const row = { ...original, modelRoutes: [{ ...route, catalog: { ...route.catalog, models } }] };
+    expect(agentOffersByokModel(row, "vendor/m", credentialId)).toBe(available);
+    expect(agentOffersByokModel(row, "openrouter/vendor/m", credentialId)).toBe(available);
+  });
+
   it.each([true, false])("reserves the exact Harbor name before testing availability (%s)", (available) => {
     const exact = { ...model("m", "cheaperinference"), available };
     const other = { ...model("cheaperinference/m", "cheaperinference"), available: !available };

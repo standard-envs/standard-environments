@@ -54,3 +54,17 @@
   status: unknown
   method: "Dependency-only: Searched for run-submission, gatewayPick, agentOffersByokModel, own.key, picked_model, credential listings, model picker and OpenRouter. Compared the run-submission change with origin/main. Did not reread the dependent notes in full or verify their implementations."
   details: "STA-872 changes how the web client resolves a saved model on its named credential. Campaign locks, review artifacts, QA, orchestration and worker admission are unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-872-saved-picker-alias"
+  at: "2026-12-15T15:28:12.512224Z"
+  kind: reread
+  status: pass
+  method: "Checked only the named gateway selection paragraph against ownKeyModels, ownKeyCatalogModel and the provider ID lookup in admit_own_key_price."
+  details: "For repeated provider IDs with the same Harbor name, the first record supplies the option even when disabled."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-872-saved-picker-alias"
+  at: "2026-12-15T15:28:14.828342Z"
+  kind: reread
+  status: pass
+  method: "Checked only the gateway delisting paragraph against gatewayPickDelisted, runTargetRefusal and namedRouteListsModel."
+  details: "The public delisting exemption requires an available model on the named key."

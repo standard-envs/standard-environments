@@ -222,7 +222,8 @@ export function byokModelOptionsWithListings(
       for (const model of remaining) add(model, extra);
       continue;
     }
-    // A stale response can price an existing ID but cannot add choices.
+    // A stale response can price an existing ID but cannot add choices. _own_key_route embeds
+    // models only on whole, fresh stored cards, whose account lists have no expiry.
     const options = catalog.models
       ? catalog.models.map((model) => catalogModelToOption(model, "byo_api_key", catalog.freshness))
       : catalog.choices.map((id) => idOnlyOption(id, "byo_api_key"));

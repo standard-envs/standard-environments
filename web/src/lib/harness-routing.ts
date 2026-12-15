@@ -71,11 +71,15 @@ export function ownKeyModels(
     // Embedded rows already carry selection IDs, including disabled rows omitted from choices.
     for (const model of sibling.catalog.models ?? []) offered.add(model.providerModelId);
   }
-  const exact = new Map(items.map((item) => [item.harborModelName, item]));
+  // When a provider repeats an ID, admit_own_key_price checks the first row, even if disabled.
+  const exact = new Map<string, AgentCatalogModel>();
+  for (const item of items) {
+    if (!exact.has(item.harborModelName)) exact.set(item.harborModelName, item);
+  }
   const alternates = new Map<string, string | null>();
   for (const [name, item] of exact) {
     const id = item.gatewaySelectionId ?? item.providerModelId;
-    // Only OpenRouter also admits the supplied bare ID beyond the card's choices.
+    // gateway_selection_id admits bare OpenRouter IDs independently of the platform owner's provider.
     if (exact.has(id) || (!offered.has(id) && route.provider !== "openrouter")) continue;
     alternates.set(id, alternates.has(id) ? null : name);
   }
@@ -105,7 +109,7 @@ export function ownKeyCatalogModel(route: AgentModelRoute, id: string) {
   for (const model of models ?? []) {
     if (model.providerModelId !== id && model.gatewaySelectionId !== id) continue;
     if (match && match.harborModelName !== model.harborModelName) return undefined;
-    match = model;
+    match ??= model;
   }
   return match;
 }

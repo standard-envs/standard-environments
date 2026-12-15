@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentCatalogModel, AgentRosterEntry } from "@/contracts";
-import { rosterWithListings } from "@/lib/harness-routing";
+import { agentOffersByokModel, credentialListingRefusal, rosterWithListings } from "@/lib/harness-routing";
+import { pickedCatalogModel } from "@/lib/launch-options";
 import {
   directModelOptions,
   byokModelOptions,
@@ -9,6 +10,7 @@ import {
   catalogModelToOption,
   liveModelFromOption,
   mergeModelOptions,
+  modelOptionIds,
   ownerKeysModelOptions,
   rankAndFilterModelOptions,
   type OpenRouterModelOption,
@@ -341,6 +343,43 @@ describe("byokModelOptionsWithListings (ticket 424, Codex r1)", () => {
         { providerModelId: "cheaperinference/cheaperinference/claude-fable-5.1", available: true, price: null, efforts: ["high"] },
       ]);
     }
+  });
+
+  it.each([true, false])("uses the first repeated provider and Harbor ID even when availability differs (first available %s)", (available) => {
+    const id = "deepseek/deepseek-flash";
+    const first = { ...listed, provider: "deepseek", providerModelId: "deepseek-flash", harborModelName: id,
+      displayName: "Flash", available: true, efforts: ["high"] };
+    const disabled = { ...first, available: false, availabilityReason: "provider_unavailable" as const,
+      price: null, efforts: ["low"] };
+    const items = available ? [first, disabled] : [disabled, first];
+    const route = { ...routed.modelRoutes[0], provider: "deepseek",
+      catalog: { ...routed.modelRoutes[0].catalog, choices: [id, id] } };
+    const row = { ...routed, modelRoutes: [route] };
+    const listings = new Map([[credentialId, { items, total: 2, freshness: "fresh" as const }]]);
+    const target = { harness: row.name, credentialId, gateway: "litellm" as const,
+      credentialSource: "byo_api_key" as const, providerModelId: id };
+    const [overlaid] = rosterWithListings([row], listings);
+    const expected = { providerModelId: id, available, efforts: available ? ["high"] : ["low"],
+      price: available ? listed.price : null };
+    expect(byokModelOptionsWithListings(row, listings)).toMatchObject([expected]);
+    expect(byokModelOptions(overlaid)).toMatchObject([expected]);
+    expect(pickedCatalogModel(overlaid, target, true)).toMatchObject(expected);
+    expect(agentOffersByokModel(overlaid, id, credentialId)).toBe(available);
+    expect(credentialListingRefusal([overlaid], [target], listings)).toEqual(
+      available ? null : "credential 9a9e3327: deepseek/deepseek-flash is provider_unavailable on this account",
+    );
+  });
+
+  it("does not gain a second spelling or a model from a stale credential response", () => {
+    const item = { ...listed, provider: "openrouter", providerModelId: "vendor/m", harborModelName: "openrouter/vendor/m" };
+    const stale = new Map([[credentialId, { items: [item], total: 1, freshness: "stale" as const }]]);
+    const route = { ...routed.modelRoutes[0], provider: "openrouter" };
+    const catalog = { ...route.catalog, choices: ["vendor/m"] };
+    const row = { ...routed, modelRoutes: [{ ...route, catalog }] };
+    const options = byokModelOptionsWithListings(row, stale);
+    expect(options.map(modelOptionIds)).toEqual([["vendor/m"]]);
+    const empty = { ...catalog, choices: [], freshness: "stale" as const };
+    expect(byokModelOptionsWithListings({ ...row, modelRoutes: [{ ...route, catalog: empty }] }, stale)).toEqual([]);
   });
 
   it("keeps a newer roster observation ahead of an older stored response", () => {

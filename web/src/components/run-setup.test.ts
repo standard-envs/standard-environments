@@ -1051,6 +1051,17 @@ describe("runTargetRefusal for an own-key OpenRouter pick the gateway page does 
     );
   });
 
+  it("keeps a disabled exact own-key row refused when the public lookup also misses", () => {
+    const route = claudeCode.modelRoutes![0];
+    const disabled = { ...listed, providerModelId: "deepseek/deepseek-v4.1-flash-1017", available: false };
+    const row = { ...claudeCode, modelRoutes: [
+      { ...route, catalog: { ...route.catalog, choices: [], models: [disabled] } },
+    ] };
+    const absent = new Set([`claude-code::${DEEPSEEK}`]);
+    expect(resolveRunTargets([row], [picked], absent)).toEqual([]);
+    expect(resolveRunTargetRefusal([row], [picked], absent)).toBe("no longer offered");
+  });
+
   it("launches at a tier the key's listing offers", () => {
     expect(
       runTargetRefusal([claudeCode], [{ ...picked, options: { reasoning_effort: "high" } }]),
