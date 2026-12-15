@@ -135,6 +135,19 @@
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T21:30:54.820986Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the whole ADR (lines 1-83, frontmatter included) after its last edit. Checked the edited claims against code: analyze-board.tsx:98-103 (the measure fallback derives metric from list and writes nothing) and :155 (setChosen reaches only MetricChips' buttons); board-tables.tsx:28-31, :48 (the order fallback writes nothing; setOrder only from order buttons) and :78-81 (a neutral measure has no worst order); board-cards.tsx:91-93 and chart-primitives.ts:20 (avail and flat read v.m; widened keeps v.m). The other claims were checked this round against card-choices.tsx:1-111, analyze-board.tsx:186, :229, :286-327, :35-51, board-bars.tsx:49-58, :84, :108-109, :135-136, board-sectors.tsx:30, :96, board-model.ts:247-266, 294-295, benchmark-analyze.tsx:530, :865-871, :920-930, :990-1004, data/analyze-board.ts:172-176, zero-leaderboard-page.ts:139-175 and analyze_stats.py:1089-1090, 1760-1771, 1894-1898, 3692; none of that code changed since. Not run in a browser."
-  details: "A kept measure or order the card does not offer (a same-board refresh dropping the measure, or a neutral measure without the order) shows the first listed one; the fallback writes nothing, and only a measure or order button replaces its kind."
+  details: "A kept measure or order the card does not offer (a same-board refresh dropping the measure, or a neutral measure without the order) shows the first listed one; the fallback writes nothing, and only a measure or order button replaces its kind.\nRetraction: Retracted: cited lines 1-83 of an 82-line file, the measure fallback at analyze-board.tsx:98-103 (it is :105) and worst/sorts at board-tables.tsx:78-81 (they are :79-82); the ADR changed again after it."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T21:34:31.514568Z"
+  kind: reread
+  status: unknown
+  method: "Full reread of all 82 lines after the last edit, checked against board-cards.tsx:81,91,93 (dropped/avail/flatOf read v.m) and chart-primitives.ts:20 (widened changes only the lineup), analyze-board.tsx:98,105,155 (measure kept, fallback, only MetricChips call setChosen), board-tables.tsx:16,28-31,48 and 79-82 (PagedTable order fallback, only order buttons call setOrder, TaskTable drops worst for neutral; :102 and :131-133 callers use fixed sorts)."
+  details: "Retraction: Retracted: cited the other tables' fixed sorts at board-tables.tsx:131-133, but the Tools called sorts are at :134."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T21:34:44.489061Z"
+  kind: reread
+  status: pass
+  method: "Full reread of all 82 lines after the last edit, checked against board-cards.tsx:81,91,93 (dropped/avail/flatOf read v.m) and chart-primitives.ts:20 (widened changes only the lineup), analyze-board.tsx:98,105,155 (measure kept, fallback, only MetricChips call setChosen), board-tables.tsx:16,28-31,48 and 79-82 (PagedTable order fallback, only order buttons call setOrder, TaskTable drops worst for neutral; the other callers' sorts at :102 and :134 are fixed)."

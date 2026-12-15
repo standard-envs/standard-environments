@@ -295,6 +295,7 @@ describe("card choices", () => {
   });
 
   it("shows the first order while a measure lacks the kept one, the kept one once it is back, and an order pressed meanwhile instead", () => {
+    // Component-only: no card offers wall time and cached tokens together, so this drives `TaskTable` itself between them.
     const { rerender } = render(<TasksPage metric="wall_seconds" />);
     fireEvent.click(screen.getByRole("button", { name: "Highest first" }));
     rerender(<TasksPage metric="cached_tokens" />);

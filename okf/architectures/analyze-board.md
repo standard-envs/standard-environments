@@ -1711,12 +1711,12 @@ for a model setup's board), or the board's own refusal, drops the kept choices, 
 opens every card on its defaults; this holds for custom benchmark, public dataset and model setup
 boards. Any other failed read keeps them. A store over a group's or setup's row keeps its
 `board_id`; a dataset group or model setup whose page is gone loses its row, and the row built
-later has a new `board_id`, so its choices reset. While a card does not offer a kept measure or
-order (a same-board refresh that drops the measure, or a neutral measure that has no Highest or
-Lowest first order), it shows the first listed one, as before, and that fallback alone writes
-nothing, so once the same card, scope and board offer it again it shows again. Only a measure
-button replaces the kept measure, and only an order button the kept order, the one shown in its
-place included. Other controls are not among these choices.
+later has a new `board_id`, so its choices reset. While a card does not offer a kept measure, as
+when a same-board refresh drops it for a while, it shows the first listed one, as before; a task
+table does the same for a kept order its measure does not offer (`PagedTable`). That fallback
+alone writes nothing, so once the same card, scope and board offer it again it shows again.
+Pressing a measure, the shown one included, replaces the kept measure, and pressing an order
+replaces only the kept order. Other controls are not among these choices.
 The lineup lives in the address (`lineup` on a public dataset board and `model_lineup` on a model
 setup's, through `selectLineup`; `compare` on a custom benchmark board, through `select`) and in
 the viewer's remembered selection for the benchmark (`rememberSelection`, browser storage), which

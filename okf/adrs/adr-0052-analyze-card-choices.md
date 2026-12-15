@@ -31,11 +31,11 @@ the same group's board came back on its defaults.
 `BenchmarkAnalyze` stays mounted and holds the cards' display choices in memory (`CardChoices`):
 Chart or Table, All or Lineup, the measure, a table's order and a Show all the viewer pressed, and
 Tools called's kind. A card reads them as it mounts and writes on each change, so the parent does
-not re-render per keystroke. While the card does not offer a kept measure or order (a same-board
-refresh that drops the measure, or a neutral measure that has no Highest or Lowest first order),
-it shows the first listed one. That fallback alone writes nothing, so the choice shows again once
-the same card, scope and board offer it. Only a measure button replaces the kept measure, and only
-an order button the kept order, the one shown in its place included.
+not re-render per keystroke. While the card does not offer a kept measure, as when a same-board
+refresh drops it for a while, it shows the first listed one; a task table does the same for a kept
+order its measure does not offer. That fallback alone writes nothing, so the choice shows again
+once the same card, scope and board offer it. Pressing a measure, the shown one included, replaces
+the kept measure, and pressing an order replaces only the kept order.
 
 Searches and By task's picked task are not kept (`useCardInput`). REST names a task the viewer
 may no longer see "hidden task N" under the same `board_id`, and nothing the page reads says the
