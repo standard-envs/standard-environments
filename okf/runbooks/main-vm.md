@@ -1290,8 +1290,10 @@ image sets `GE_CLI_PROXY_SPOOL=/dev/shm`. Docker gives each container its
 own shared memory filesystem (64 MiB by default). An upload that exhausts it
 returns 507 and leaves the API's scratch space available. The static guard
 (`packages/ge-core/tests/control_plane_allowlist.toml`) lists the writers as `SCRATCH`:
-a vendor CLI home per model-listing call and the worker's
-catalog search build (54.3 MB a version on 2026-11-09). Each is removed by its writer
+a vendor CLI home per model-listing call, the worker's
+catalog search build (54.3 MB a version on 2026-11-09), and the GCS adapter's staged
+download of the archive the API extracts the catalog search index from, or of a guide
+seed's duplicate upload it verifies. Each is removed by its writer
 before the call returns. The one `DERIVED` copy is not: the API extracts the catalog
 search index from the CAS under `catalog-search/` and keeps it until a newer version
 replaces it, so a swap briefly holds two versions (109 MB at the 2026-11-09 size). The

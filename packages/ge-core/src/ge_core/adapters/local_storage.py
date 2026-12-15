@@ -30,6 +30,7 @@ import shutil
 import stat
 import tarfile
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
@@ -154,6 +155,19 @@ class LocalFileStorage:
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
         self._upload_concurrency = upload_concurrency
+        self._bytes_read = 0
+        self._bytes_read_lock = threading.Lock()
+
+    @property
+    def bytes_read(self) -> int:
+        """CAS object payload bytes read through this adapter, as on GCS; staged
+        reads are not counted."""
+        return self._bytes_read
+
+    def _count_read(self, size: int) -> None:
+        """Add one leaf read's payload; reads finish on several threads."""
+        with self._bytes_read_lock:
+            self._bytes_read += size
 
     @property
     def upload_concurrency(self) -> int:
@@ -556,10 +570,9 @@ class LocalFileStorage:
                 if not blob.is_file():
                     raise FileNotFoundError(f"no object for {entry.digest}")
                 shutil.copyfile(blob, out)
-                if (
-                    out.stat().st_size != entry.size
-                    or _sha256_file(out) != entry.digest
-                ):
+                copied = out.stat().st_size
+                self._count_read(copied)
+                if copied != entry.size or _sha256_file(out) != entry.digest:
                     out.unlink(missing_ok=True)
                     raise ValueError(f"layer blob does not match {entry.path!r}")
                 out.chmod(entry.mode or REGULAR_MODE)
@@ -588,7 +601,9 @@ class LocalFileStorage:
         path = self._path_for(digest)
         if not path.exists():
             raise FileNotFoundError(f"no object for {digest}")
-        return path.read_bytes()
+        data = path.read_bytes()
+        self._count_read(len(data))
+        return data
 
     async def get_bytes(self, digest: str) -> bytes:
         return await asyncio.to_thread(self._get_bytes_sync, digest)
@@ -598,7 +613,9 @@ class LocalFileStorage:
             raise ValueError("max_bytes must be positive")
         path = self._path_for(digest)
         with path.open("rb") as source:
-            return source.read(max_bytes)
+            data = source.read(max_bytes)
+        self._count_read(len(data))
+        return data
 
     async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
         return await asyncio.to_thread(self._get_prefix_sync, digest, max_bytes)
@@ -610,7 +627,9 @@ class LocalFileStorage:
             raise FileNotFoundError(f"no object for {digest}")
         with path.open("rb") as source:
             source.seek(start)
-            return source.read(end - start + 1)
+            data = source.read(end - start + 1)
+        self._count_read(len(data))
+        return data
 
     def open_reader(
         self,
@@ -628,7 +647,9 @@ class LocalFileStorage:
             """Bytes *start* through *end* of the object file."""
             with path.open("rb") as source:
                 source.seek(start)
-                return source.read(end - start + 1)
+                data = source.read(end - start + 1)
+            self._count_read(len(data))
+            return data
 
         reader = VerifyingReader(
             fetch, digest=digest, size=expected_size, chunk_bytes=chunk_bytes

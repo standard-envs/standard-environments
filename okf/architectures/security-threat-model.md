@@ -616,6 +616,12 @@ not evidence that the threat is controlled.
   ignored, as Docker ignores it, 2026-10-28). The check proves
   identity, not trust: a pinned `docker_image` from any host is admitted, as
   the GCP Batch lane already did.
+- The registry token, the worker's or the Batch VM's cloud-platform credential,
+  goes only to a host that is exactly `<location>-docker.pkg.dev`: no port,
+  userinfo, query, fragment or extra label (`registry._bearer`, STA-984). A pulled
+  reference can come from a task, and a suffix match alone would accept a string
+  such as `attacker.example?x=-docker.pkg.dev`, whose request host is
+  `attacker.example`.
 - On the local Docker lane every job shares one daemon, so an image alias is a
   mutable tag another job can move between staging and Harbor's build. A job that
   froze aliases runs `PinnedDockerEnvironment` (2026-10-03): from the model

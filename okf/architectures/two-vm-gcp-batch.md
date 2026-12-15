@@ -306,6 +306,41 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    resets to zero, other virtual or overlay interfaces (`tun*`, `virbr*`, etc.) may
    still be included, so these raw NIC sums cannot independently establish a billable
    pull or Cloud NAT bytes, and runner/worker wiring ships separately.
+   `RegistryImageResolver.observed_layer_bytes` (`gcp_batch/registry.py`, STA-984)
+   prices Artifact Registry pulls only from what one image store reported fetching in
+   one phase: Docker's 12-hex layer IDs or BuildKit's full blob digests, one
+   `PullEvidence` per pulled reference and platform. It reads the manifest pinned by
+   the reference's digest or by the digest the pull printed, never a tag as it stands
+   now. It checks that the manifest bytes hash to that digest. Every descriptor in
+   the index and the manifest must carry a full `sha256` digest and a nonnegative
+   integer `size`, and every index entry a platform with no blank part. From an index
+   it takes the one distinct manifest digest its exact-platform entries name; entries
+   that repeat that digest are accepted. A manifest pulled with no index names no
+   platform, so the resolver also reads its config blob by digest, checks that those
+   bytes hash to the digest, and requires the config's `os`, `architecture` and
+   `variant` to be the exact platform. It reads no config for an index's manifest. A
+   pull counts only when each ID it reported matches exactly one layer digest and not
+   the config. Each of its layers then bills at its descriptor `size` when no reported
+   ID claims another size for that digest and one AR location alone reported it. A
+   size claim comes only from a reported ID that matches exactly one layer, and not
+   the config, in its pull's eligible manifest: pinned, hash-checked, well-formed and
+   for the exact platform. The claim stands even when a different ID withholds that
+   pull. A descriptor no pull reported claims no size. The caller passes one store's
+   evidence for one phase, and each digest counts once per call. A pull is withheld
+   whole, with its IDs listed, when it has a tag with no printed digest, an AR host
+   written with a port, an unreadable, undecodable, altered or malformed manifest or
+   index, a manifest with no index whose config is unreadable, altered, undecodable
+   or names another platform, a blank or ambiguous platform, or an ID that matches no
+   layer, two layers or the config. Other pulls keep their bytes. So a blob is
+   withheld by itself when reported IDs claim two sizes for it, even if one of their
+   pulls was withheld, or when another region or a non-AR host also reported it.
+   Evidence `None`
+   means the caller has no readable evidence, and the resolver then returns `None`
+   without a registry request. An empty layer set means the store confirmed the image was
+   already cached, so that pull is a verified zero. When only some pulls' output was
+   readable, the caller records the rest as incomplete itself and passes only the
+   confirmed pulls. No cache snapshot, configuration, manifest or NIC byte is ever
+   priced (STA-998). The runner wiring ships separately (STA-988).
    `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its
    `disk_peak_gib` to the disk the phase launched on, read from the worker's own handle. No disk
    reports more than its size, so a real reading never changes, and a forged peak raises the
