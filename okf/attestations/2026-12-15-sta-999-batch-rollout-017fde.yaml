@@ -1,0 +1,24 @@
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/sta-999-batch-rollout"
+  at: "2026-12-15T05:10:54.351467Z"
+  kind: reread
+  status: pass
+  method: "Re-read only section 9 after editing against worker-loop.md 1162-1200 and 1225-1371, images/control-plane/Dockerfile 31-44, images/batch-runner/Dockerfile 1-10, 66-94 and 120, runner_code.py 141-224, runner_bootstrap.py 14-91, runner_contract.py 593-635 and 702-726, gcp_batch_runner.py 559-647, 816-837, 1328-1390 and 2472-2533, and worker service.py 3535-3541 and 3744-3795; other sections of the note were not re-read."
+- note: "okf/architectures/network-topology.md"
+  by: "codex/sta-999-batch-rollout"
+  at: "2026-12-15T05:14:03.291777Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this impact hit comes from infra/gcpbatch/README.md being listed as a source or resource. Searched both notes for PhaseManifest, shared CAS, ge_core, code wheels, toolchain, build-batch-runner and runner image/digest guidance; the network topology still describes the same GCS phase-file route and onboarding has no ge-core wheel-shipping procedure. Neither note was reread in full or rechecked against code."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "codex/sta-999-batch-rollout"
+  at: "2026-12-15T05:14:03.291777Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this impact hit comes from infra/gcpbatch/README.md being listed as a source or resource. Searched both notes for PhaseManifest, shared CAS, ge_core, code wheels, toolchain, build-batch-runner and runner image/digest guidance; the network topology still describes the same GCS phase-file route and onboarding has no ge-core wheel-shipping procedure. Neither note was reread in full or rechecked against code."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/sta-999-batch-rollout"
+  at: "2026-12-15T05:15:30.299049Z"
+  kind: reread
+  status: pass
+  method: "After rebase, re-read only section 9 against current worker-loop.md 1162-1200, 1265-1297 and 1341-1371; control-plane and batch-runner Dockerfiles; runner_code.py 176-224; runner_bootstrap.py 14-18, 38-42, 56-81; runner_contract.py 593-635, 702-726; gcp_batch_runner.py 559-647, 816-837, 1328-1390, 2472-2522; and worker service.py 3535-3541, 3744-3795. Other sections of isolated-worktree-dev-stack.md were not re-read."

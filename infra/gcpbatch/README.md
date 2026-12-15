@@ -57,13 +57,27 @@ to `false`. Removing the managed folders preserves the stored objects. The
 shared account retains its bucket write grant during this rollout. See
 [ADR-0036](../../okf/adrs/adr-0036-gcp-batch-job-write-isolation.md).
 
-**Version skew is refused at submit, not tolerated mid-trial (187).** The
-runner image bakes its `PhaseManifest` schema hash into an OCI label at
-build; `GcpBatchRunner.submit` compares it to the worker's own hash before
-writing a manifest, refusing a stale image with a rebuild hint instead of
-failing the agent phase at manifest load. Rebuild on beast whenever
-`ge_core` changes -- `GE_BATCH_REGISTRY` defaults from `.env`'s own
-`GE_GCPBATCH__RUNNER_IMAGE`, or name it explicitly:
+**The Batch image carries the toolchain; worker code ships by digest.** The
+image includes Harbor, its runtime dependencies and the bootstrap. ge-core and
+its workspace wheels come from the launching worker: the deployed control-plane
+image sets `GE_RUNNER__CODE_WHEELS_DIR` to prebuilt wheels under
+`/opt/ge/runner-code`; without that setting, a local checkout falls back to
+building them once per process. For each new phase, the worker puts missing wheel
+digests in shared CAS and names the selected wheel filenames and digests in the
+Batch job. The VM bootstrap verifies and installs those exact bytes. A submitted
+phase keeps its image and wheel inputs; a later phase rechecks the job's pinned
+runner-image digest before launch.
+
+The image contract covers the Harbor pin, exported requirements, bootstrap
+bytes and image recipe. Missing or incompatible toolchain images are prepared
+automatically before a new phase launches. A ge-core-only change ships with the
+worker wheels and does not require an image rebuild. See [runner code ships per
+job](../../okf/runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23) and
+[automatic runner image preparation](../../okf/runbooks/worker-loop.md#automatic-runner-image-preparation-2026-10-01).
+
+Manual toolchain-image publication on beast remains an operator option.
+`GE_BATCH_REGISTRY` defaults from `.env`'s `GE_GCPBATCH__RUNNER_IMAGE`, or name
+it explicitly:
 
     DOCKER_HOST=ssh://beast make build-batch-runner
     # or, without a populated .env:
