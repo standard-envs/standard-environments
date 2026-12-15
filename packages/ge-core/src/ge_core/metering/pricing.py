@@ -291,6 +291,9 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
             "Networking Cloud Nat Data Processing",
             "NAT Gateway: Data processing charge",
         ),
+        # Review note (STA-993 PR 4019): both prefixes stay global: STA-833 found no
+        # stored NAT price rows at audit time, fresh exports normalize regional rows to
+        # global, and booked owner reconciliation reads bill lines independently.
         region=GLOBAL_REGION,
         category="cloud_nat",
     ),

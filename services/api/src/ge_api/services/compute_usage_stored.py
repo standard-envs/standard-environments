@@ -71,7 +71,7 @@ FIRST_BACKOFF_SECONDS = 1.0
 _LOCK_CLASS = 1526
 _NUMBERS_LOCK = "numbers"
 _VIEWS_LOCK = "views"
-VIEWS_VERSION = 5
+VIEWS_VERSION = 6
 #: Derived from PostgreSQL v3 Bind's Int16 parameter limit (32,767) across 15 insert
 #: columns; needed by the 2026-12-03 STA-225 10k-attempt backfill (140,000 params).
 _ATTEMPT_VIEW_BATCH = 32_767 // 15

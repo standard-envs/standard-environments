@@ -509,7 +509,7 @@ only month the run asks for. The month close still reads the books live under th
 
 The same consumer also prepares `compute_usage_month_views`, one owner-keyed document per
 month with its lines, raw totals, user-paid totals, users, per-user ranked `user_features`
-(since version 2), `organizations` (since version 3), each sum's `charged_cents` (since version 4), an owner-only `transfer` reconciliation summary comparing estimated transfer cost, user-charged transfer cents, and billed egress/NAT lines outside `RUN_COMPUTE` (since `VIEWS_VERSION = 5`, STA-957, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), accuracy, days and close, plus `compute_usage_attempt_views`
+(since version 2), `organizations` (since version 3), each sum's `charged_cents` (since version 4), an owner-only `transfer` reconciliation summary comparing estimated transfer cost, user-charged transfer cents, and billed egress/NAT lines outside `RUN_COMPUTE` (introduced at `VIEWS_VERSION = 5`, STA-957, and recomputed at `VIEWS_VERSION = 6`, STA-993, so stored owner views include Cloud NAT processing; the shared attempt projection version follows the same constant, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), accuracy, days and close, plus `compute_usage_attempt_views`
 (migration `e8c4b1f92a61`, 2026-12-03, STA-225), one owner-keyed row per attempt (`attempt_id`
 PK) carrying `organization_id` (migration `c41f7d90b2e6`: the attempt's, or `platform`; null on a
 row not yet rewritten) and its REST sort columns (`month`, `user_id`, `feature`, `started_at_key`,
@@ -619,7 +619,7 @@ meter. It records delivery and failures in the private outbox. Settings →
 Charges continues to read the local usage books and wallet.
 
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
-unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them (`VIEWS_VERSION = 5` in STA-957 adds transfer charges and the owner-only `transfer` reconciliation summary). Both leave out launches before
+unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them (`VIEWS_VERSION = 5` in STA-957 adds transfer charges and the owner-only `transfer` reconciliation summary; `VIEWS_VERSION = 6` in STA-993 recomputes stored owner month views after Cloud NAT processing classification, and the shared attempt projection version moves with it). Both leave out launches before
 `CHARGES_FROM` and attempts with no user. `sync_charges` also unions user-paid non-ingress `transfer_usage_events` grouped per `(month, organization_id, user_id, feature)` into `compute_charge_totals` and one `subject_kind='transfer_month'`, `subject_id=month` row in `compute_charges` (rounded half-up from exact summed `charge_micros`, exposing zero cost/markup/rate columns), and `months()` / `ask_for_stale_rows()` union `transfer_usage_events` bill months. `computeFeatureLabel` maps `task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, and `vm_transfer` to their display names.
 
 | Table | One row per | Holds |
