@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0052: Keep Analyze card choices while the same board comes back"
-description: "The Analyze page keeps each card's display choices in memory for one viewer, access, comparison and drawn board, so a board that unmounts and returns reopens them; searches and picked tasks are never kept and clear when the drawn names change."
+description: "The Analyze page keeps each card's display choices in memory for one viewer, access, comparison and drawn board, so a board that unmounts and returns reopens them; searches and picked tasks are never kept and clear once a task or tool name they could match is gone."
 resource: "web/src/components/analyze-board/card-choices.tsx"
 tags: [adr, analyze, leaderboard, zero]
 status: stable
@@ -36,9 +36,12 @@ not re-render per keystroke.
 Searches and By task's picked task are not kept (`useCardInput`). REST names a task the viewer
 may no longer see "hidden task N" under the same `board_id`, and nothing the page reads says the
 aliases are unchanged, so a kept search or task could sit beside a hidden task's alias. A mounted
-card also clears them in the first render that draws another scope or board, or task keys, names
-or tool kinds and names that differ from the last document it drew; a pending read changes
-nothing. That comparison uses the document already drawn and ends with the mount.
+card also clears one in the first render on another scope or board, or once a name it could match
+is gone. By task's search and pick and the task tables' searches compare each task's key, full
+and short name as one tuple (`taskNames`). Tools called's search compares the names of the kind
+it shows. Reordered rows, a name repeated under another configuration, value-only changes, added
+names and changes the input cannot name keep it. Each input holds the last names it saw only while
+it is mounted.
 
 The values belong to one scope (viewer, role, Zero permission-list generation and revocation
 time, source, workspace, Standard group and requested partition or model setup and audience)
@@ -46,7 +49,9 @@ and one drawn document (board key with its effective partition, and that documen
 `board_id`). Any other scope or board, or a 401, 403 or 404 on the drawn board's reads (summary,
 page and group read for a Standard board; model summary and model rows for a model setup) or the
 board's own, drops them, and a mounted card looks them up again in the first render on another
-scope or board. Other failures keep them.
+scope or board. Other failures keep them. A store over a group's or setup's row keeps its
+`board_id`, but a dataset group or model setup whose page is gone loses its row
+(`analyze_stats.py`), and the row built later has a new `board_id`, so its choices reset.
 
 Nothing goes to storage, no read or timer is added, and the board's rows and documents are
 not kept. The pass line, lineup, detailed statistics and sector, coverage, pass and
@@ -56,6 +61,6 @@ reference-judge pickers keep their own state.
 
 A return after another board, scope or refusal opens on defaults, even when the first viewer,
 group or board comes back, and so does a board replaced in place. A search or picked task never
-survives a return, and clears in place when the drawn names change. A kept choice the returned
-board no longer offers falls back as a new one does. Leaving Metrics or the page drops
+survives a return, and clears in place once a name it could match is gone. A kept choice the
+returned board no longer offers falls back as a new one does. Leaving Metrics or the page drops
 everything.

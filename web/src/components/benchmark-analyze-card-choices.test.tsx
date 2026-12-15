@@ -55,12 +55,12 @@ function splitRow(args: Parameters<typeof pageRow>[0]) {
 }
 
 /** Open the page on a Zero page answer (its evidence split when `split`), hold REST pages, and set By task to the table of first-token p90 over All, searched. */
-async function chooseTable(split = false) {
+async function chooseTable(split = false, read = firstTokenRead()) {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze");
   const replica = pageReplica((args) => split ? splitRow(args) : pageRow(args, { total: 81 }));
   synced.zero = replica;
-  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(firstTokenRead() as never);
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(read as never);
   const pages = holdPages();
   mount("custom");
   if (split) await waitFor(() => { for (const settle of pages) act(() => settle()); expect(screen.getByRole("region", { name: "Time and speed" })).toBeTruthy(); });
@@ -128,12 +128,12 @@ it("keeps By task's display choices through a server failure while the page is a
 });
 
 /** Open the page as `chooseTable` does, then pick By task's second task in its chart and find it by its last characters. */
-async function pickInChart() {
+async function pickInChart(read = firstTokenRead()) {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze");
   const replica = pageReplica((args) => pageRow(args, { total: 81 }));
   synced.zero = replica;
-  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(firstTokenRead() as never);
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(read as never);
   const pages = holdPages();
   mount("custom");
   const card = await byTask();
@@ -336,4 +336,58 @@ it("reads nothing more while the viewer types in By task's search", async () => 
   for (const text of ["a", "af", "af7"]) fireEvent.change(within(byTaskArticle()).getByRole("textbox", { name: "Search tasks" }), { target: { value: text } });
   await act(async () => {});
   expect(reads()).toEqual(before);
+});
+
+/** A tool or MCP server row as the writer stores it, on configuration `config`. */
+const toolRow = (config: string, kind: "tool" | "server", name: string, calls = 4) => ({ config, kind, name, calls, trials: 2, traced: 2, per_trial: calls / 2 });
+
+/** The board read with the tool rows `rows` makes from its two configurations' keys. */
+function tooled(rows: (a: string, b: string) => ReturnType<typeof toolRow>[]) {
+  const read = firstTokenRead(), [a, b] = read.board.configurations.map((c) => c.key);
+  return { ...read, board: { ...read.board, tool_names: rows(a, b) } };
+}
+
+/** An MCP server on the first configuration and a tool on the second. */
+const TOOLS = (a: string, b: string) => [toolRow(a, "server", "review_server977"), toolRow(b, "tool", "review_tool977")];
+
+/** Press Refresh with the board read answering `read`, and wait until the board has been read again where it stands. */
+async function redraw(pages: ReturnType<typeof holdPages>, read: unknown) {
+  const asked = vi.mocked(fetchAnalyzeBoard).mock.calls.length;
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(read as never);
+  await refresh(pages);
+  await waitFor(() => expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(asked + 1));
+  await act(async () => {});
+}
+
+it.each([
+  ["come back reversed", (a: string, b: string) => [...TOOLS(a, b)].reverse()],
+  ["list the server under a second configuration too", (a: string, b: string) => [...TOOLS(a, b), toolRow(b, "server", "review_server977")]],
+  ["rename the server", (a: string, b: string) => [toolRow(a, "server", "new_review_server977"), TOOLS(a, b)[1]]],
+  ["move the server to the tools", (a: string, b: string) => [toolRow(a, "tool", "review_server977"), TOOLS(a, b)[1]]],
+] as const)("keeps By task's search and picked task when the same board's tool rows %s in place", async (_how, rows) => {
+  const { pages, chosen } = await pickInChart(tooled(TOOLS));
+  const article = byTaskArticle();
+  await redraw(pages, tooled(rows));
+  expect(choices(within(article))).toEqual(chosen);
+  expect(byTaskArticle()).toBe(article);
+});
+
+it("keeps By task's table search when the same board's tools are renamed in place", async () => {
+  const { pages, chosen } = await chooseTable(false, tooled(TOOLS));
+  const article = byTaskArticle();
+  await redraw(pages, tooled((a, b) => [toolRow(a, "server", "new_review_server977"), toolRow(b, "tool", "new_review_tool977")]));
+  expect(choices(within(article))).toEqual(chosen);
+  expect(byTaskArticle()).toBe(article);
+});
+
+it("keeps By task's search when the same board adds a task in place, and clears it once that task goes again", async () => {
+  const { pages, chosen } = await chooseTable();
+  const article = byTaskArticle();
+  const added = firstTokenRead();
+  added.board.tasks.push({ ...added.board.tasks[0], task: "dev-contributor/t-added977", name: "t-added977" });
+  await redraw(pages, added);
+  expect(choices(within(article))).toEqual(chosen);
+  await redraw(pages, firstTokenRead());
+  expect(choices(within(article))).toEqual({ ...chosen, search: "" });
+  expect(byTaskArticle()).toBe(article);
 });

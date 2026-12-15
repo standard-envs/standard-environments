@@ -61,3 +61,10 @@
   status: pass
   method: "Reread line 465's edited pageRefused sentence after the edit (the whole line read before it) against benchmark-analyze.tsx's choicesRefused and leaderboard-group-bar.tsx:111,219,325; other sections not read."
   details: "Analyze reads the Standard refusals for a Standard board and the model reads' refusals for a model setup's board to drop the display choices it keeps."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T18:12:16.890214Z"
+  kind: reread
+  status: pass
+  method: "Reread the STA-977 paragraph (lines 1684-1710) after rewrapping it, against card-choices.tsx useCardInput and taskNames, board-bars.tsx TaskBars, board-tables.tsx PagedTable and ToolTable, and analyze_stats.py:1763-1772, 1801-1804, 1896-1900."
+  details: "STA-977 input ruling: searches and picks compare only the names they can match (task tuples, or tool names of the shown kind) and clear when one is gone; the shared names count is removed; recreated dataset or setup rows get a new board_id, so choices reset."

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Model } from "./board-model";
 
 /** The display choices a mounted Analyze page keeps for one scope and board, so a board that remounts on them reopens them. */
 class Held {
@@ -16,9 +17,8 @@ class Held {
   }
 }
 
-/** Where a card control reads and writes: the page's store, the scope and board it may use, a count that moves with each new set
-    of task and tool names drawn, and the card. */
-interface Place { held: Held; scope: string | null; board: string | null; names: number; card: string | null }
+/** Where a card control reads and writes: the page's store, the scope and board it may use, and the card. */
+interface Place { held: Held; scope: string | null; board: string | null; card: string | null }
 
 const Choices = createContext<Place | null>(null);
 
@@ -27,25 +27,19 @@ export function CardChoices({ scope, refused, children }: { scope: string; refus
   const [held] = useState(() => new Held());
   const at = refused ? null : scope;
   useEffect(() => { if (held.scope !== at) held.reset(at, null); }, [held, at]);
-  const place = useMemo(() => ({ held, scope: at, board: null, names: 0, card: null }), [held, at]);
+  const place = useMemo(() => ({ held, scope: at, board: null, card: null }), [held, at]);
   return <Choices.Provider value={place}>{children}</Choices.Provider>;
 }
 
-/** Tie the kept choices to the board `board` names, null while none is drawn, and count each new set of task and tool `names`
-    it draws; another board, or a refusal, drops them. */
-export function useHeldBoard(board: string | null, refused: boolean, names: string | null): Place | null {
+/** Tie the kept choices to the board `board` names, null while none is drawn; another board, or a refusal, drops them. */
+export function useHeldBoard(board: string | null, refused: boolean): Place | null {
   const page = useContext(Choices);
   const on = refused ? null : board;
-  // A read still pending names nothing new; a refusal forgets the names with the board.
-  const [drawn, setDrawn] = useState({ names, count: 0 });
-  const now = refused ? null : names ?? drawn.names;
-  const named = now === drawn.names ? drawn : { names: now, count: drawn.count + 1 };
-  if (named !== drawn) setDrawn(named);
   useEffect(() => {
     const held = page?.held;
     if (held && held.board !== null && (refused || (board !== null && held.board !== board))) held.reset(held.scope, null);
   }, [page, board, refused]);
-  return useMemo(() => page && { ...page, board: on, names: named.count }, [page, on, named.count]);
+  return useMemo(() => page && { ...page, board: on }, [page, on]);
 }
 
 /** Hand the cards inside the place `useHeldBoard` gave. */
@@ -65,6 +59,7 @@ function useAt<T>(at: string, open: () => T): [T, (value: T) => void] {
   const [state, setState] = useState(() => ({ at, value: open() }));
   const now = state.at === at ? state : { at, value: open() };
   if (now !== state) setState(now);
+  /** Show `value` under the current `at`. */
   const set = useCallback((value: T) => setState({ at, value }), [at]);
   return [now.value, set];
 }
@@ -89,9 +84,23 @@ export function useCardChoice<T>(name: string, initial: T): [T, (value: T) => vo
   return [value, choose];
 }
 
-/** A control that can name a task or tool (a search, a picked task): never kept past its mount, and `initial` again in the first
-    render on another scope, board or set of names, which may hide what it named. */
-export function useCardInput<T>(initial: T): [T, (value: T) => void] {
+/** A control that can name one of `names` (a search, a picked task): never kept past its mount, and `initial` again in the first
+    render on another scope or board, or where a name it last saw is gone; reordered or added names keep it. */
+export function useCardInput<T>(initial: T, names: ReadonlySet<string>): [T, (value: T) => void] {
   const place = useContext(Choices);
-  return useAt(JSON.stringify([place?.scope ?? null, place?.board ?? null, place?.names ?? 0]), () => initial);
+  const at = JSON.stringify([place?.scope ?? null, place?.board ?? null]);
+  const [state, setState] = useState({ at, names, value: initial });
+  let now = state;
+  if (state.at !== at) now = { at, names, value: initial };
+  else if (state.names !== names) now = { at, names, value: [...state.names].every((n) => names.has(n)) ? state.value : initial };
+  if (now !== state) setState(now);
+  /** Show `value` beside the names drawn now. */
+  const set = useCallback((value: T) => setState((s) => ({ ...s, value })), []);
+  return [now.value, set];
+}
+
+/** Each task of `m` as a search or pick names it, key, full and short name in one tuple, so a renamed, aliased or unnamed task
+    reads as gone. */
+export function taskNames(m: Model): ReadonlySet<string> {
+  return new Set(m.tasks.map((t) => JSON.stringify([t, m.taskName(t), m.taskShort(t)])));
 }

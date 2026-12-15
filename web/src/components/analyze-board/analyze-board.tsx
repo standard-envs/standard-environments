@@ -311,6 +311,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   if (boardRefused && kept !== undefined) setKept(undefined);
   else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
   const shown = boardRefused ? undefined : (fresh ?? (kept?.key === keptKey ? kept.read : undefined));
+  // Bound to the drawn document, not the status, so kept controls only reopen beside the labels they were chosen on.
+  const choices = useHeldBoard(shown ? JSON.stringify([...board, shown.board_id]) : null, boardRefused);
   // The status read is the fresher of the two for the flags, the calculation time and the viewer's own stats.
   const data = useMemo(() => (shown && ids
     ? { ...shown, ...ids, board: { ...shown.board, stats: { ...shown.board.stats, ...viewerStats(ids) } } } : shown), [shown, ids]);
@@ -328,10 +330,6 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const [offsets, setOffsets] = useState({ header: 0, lineup: 0 });
   const stored = data?.board;
   const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
-  // What a card's search or picked task can name: each task's key, full and short name, and each tool row's kind and name.
-  const names = useMemo(() => m && JSON.stringify([m.tasks.map((t) => [t, m.taskName(t), m.taskShort(t)]), (m.d.tool_names ?? []).map((r) => [r.kind, r.name])]), [m]);
-  // Kept display choices follow the drawn board's id; new names clear searches and picks where they stand.
-  const choices = useHeldBoard(shown ? JSON.stringify([...board, shown.board_id]) : null, boardRefused, names);
   /** The selection id the page's URL carries for a row key. */
   const rowId = useCallback((key: string) => rowIdOf(m!.cfg[key]), [m, rowIdOf]);
   // A restored or shared selection may name more rows than the limit; the first ones count.

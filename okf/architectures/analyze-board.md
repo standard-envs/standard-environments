@@ -1681,29 +1681,33 @@ held refusal, so a viewer given access sees the board. This holds for custom ben
 dataset and model setup boards (2026-12-13, STA-932: Terra's refused board went back to Loading
 at each re-read).
 
-Since 2026-12-15 (STA-977) each card's display choices outlive a board that leaves and comes back.
-A definition mark drops the shown page's Zero key, so `useOwnedZeroLeaderboardPage` reports the
-row gone and Metrics unmounts `AnalyzeBoard` until REST answers; before this, every card came
-back on its defaults. `BenchmarkAnalyze` now keeps, in memory only (`analyze-board/card-choices.tsx`),
-fixed display choices: Chart or Table, All or Lineup, the measure (p50 or p90 included), a task,
-tool or server table's order and a Show all the viewer pressed, and Tools called's kind. It keeps
-them for one scope (the viewer, role, Zero permission-list generation and revocation time, source,
-the Metrics workspace, and the Standard group and requested partition or the model setup and
-audience) and one drawn board: the board key (viewer, source, effective partition) and that
-document's `board_id`, not the status's. A card reads them as it mounts, and a mounted card looks
-them up again in the first render on another scope or board, so it opens there on its defaults.
-Searches and By task's picked task are never kept (`useCardInput`): REST can name a task the
-viewer may no longer see "hidden task N" under the same `board_id` (see "Rules that hide"), and no
-field the page reads says the aliases are unchanged. A mounted card also clears them in the first
-render that draws another scope or board, or a document whose task keys, full or short names, or
-tool kinds and names differ from the last one it drew (`names` in `AnalyzeBoard`); a read still
-pending changes nothing. A 401, 403 or 404 on the drawn board's own reads (the groups summary, the
-page and the group read for a Standard board; the model summary and model rows for a model setup's
-board), or the board's own refusal, drops the kept choices, so a later answer opens every card on
-its defaults; this holds for custom benchmark, public dataset and model setup boards. Any other
-failed read keeps them. A kept choice the board no longer offers falls back as before: the first
-listed measure or order. The pass line, the lineup, detailed statistics and the sector, coverage,
-pass and reference-judge pickers are not kept.
+Since 2026-12-15 (STA-977) each card's display choices outlive a board that leaves and comes back. A
+definition mark drops the shown page's Zero key, so `useOwnedZeroLeaderboardPage` reports the row
+gone and Metrics unmounts `AnalyzeBoard` until REST answers; before this, every card came back on
+its defaults. `BenchmarkAnalyze` now keeps, in memory only (`analyze-board/card-choices.tsx`), fixed
+display choices: Chart or Table, All or Lineup, the measure (p50 or p90 included), a task, tool or
+server table's order and a Show all the viewer pressed, and Tools called's kind. It keeps them for
+one scope (the viewer, role, Zero permission-list generation and revocation time, source, the
+Metrics workspace, and the Standard group and requested partition or the model setup and audience)
+and one drawn board: the board key (viewer, source, effective partition) and that document's
+`board_id`, not the status's. A card reads them as it mounts, and a mounted card looks them up again
+in the first render on another scope or board, so it opens there on its defaults. Searches and By
+task's picked task are never kept (`useCardInput`): REST can name a task the viewer may no longer
+see "hidden task N" under the same `board_id` (see "Rules that hide"), and no field the page reads
+says the aliases are unchanged. A mounted card also clears one in the first render on another scope
+or board, or once a name it could match is gone: By task's search and pick and the task tables'
+searches compare each task's key, full and short name as one tuple (`taskNames`), and Tools called's
+search the names of the kind it shows. Reordered rows, a name repeated under another configuration,
+value-only changes, added names and changes the input cannot name keep it; each input holds the last
+names it saw only while mounted. A 401, 403 or 404 on the drawn board's own reads (the groups
+summary, the page and the group read for a Standard board; the model summary and model rows for a
+model setup's board), or the board's own refusal, drops the kept choices, so a later answer opens
+every card on its defaults; this holds for custom benchmark, public dataset and model setup boards.
+Any other failed read keeps them. A store over a group's or setup's row keeps its `board_id`; a
+dataset group or model setup whose page is gone loses its row, and the row built later has a new
+`board_id`, so its choices reset. A kept choice the board no longer offers falls back as before: the
+first listed measure or order. The pass line, the lineup, detailed statistics and the sector,
+coverage, pass and reference-judge pickers are not kept.
 
 ## New trials
 
