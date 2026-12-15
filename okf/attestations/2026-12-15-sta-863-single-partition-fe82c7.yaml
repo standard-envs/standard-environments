@@ -1,14 +1,14 @@
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-863-single-partition"
-  at: "2026-12-15T20:53:12.150561Z"
+  at: "2026-12-15T20:56:53.443843Z"
   kind: reread
   status: pass
-  method: "Re-read the custom board read paragraph (lines 1565-1582, edited here) against analyze_stats._partition_rows, _checked_group, _checked_benchmark_board, read_group_stats/read_group_status/read_group_new_trials, _served, _built_new_trials and _building, analyze_status_http.analyze_status_read and the three custom_benchmarks routes (analyze, analyze/status, analyze/new-trials); a group refusal is plain AnalyzeStatsUnavailable, a 404 even with include_refusal. The rest of the note was not re-read."
-  details: "STA-863: _checked_group skips read_groups when exactly one partition is a candidate; the paragraph now says how a partition is selected (named, unnamed, marked on a named miss, default else first) and when the selection is served."
+  method: "Re-read the custom board read paragraph (lines 1565-1583, edited here) against analyze_stats._partition_rows (order by partition_id, falsy partition_id admits all built rows, marked fallback over the whole group), _checked_group, _checked_benchmark_board, read_group_stats/read_group_status/read_group_new_trials, _served, _built_new_trials and _building, analyze_status_http.analyze_status_read and the three custom_benchmarks routes (analyze, analyze/status, analyze/new-trials). A group refusal is plain AnalyzeStatsUnavailable, a 404 even with include_refusal. The rest of the note was not re-read."
+  details: "STA-863: _checked_group skips read_groups when exactly one partition is a candidate. The paragraph now says which rows are candidates (empty or missing partition_id, named, marked on a named miss), how several are decided (first truthy group.default by partition ID, else the first) and the viewer and pending outcomes."
 - note: "okf/architectures/campaigns.md"
   by: "claude/sta-863-single-partition"
-  at: "2026-12-15T20:53:20.857649Z"
+  at: "2026-12-15T20:56:55.720261Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named through analyze-board.md. Searched campaigns.md with rg -w for _checked_group, read_groups, _partition_rows, group.default, is_default, default partition, viewer_reads_all, new-trials and STA-863: zero matches. The body was not read."
-  details: "No contract described by campaigns.md changed; STA-863 only skips the group-default lookup in the custom Analyze board read when one partition is a candidate."
+  details: "No contract described by campaigns.md changed. STA-863 only skips the group-default lookup in the custom Analyze board read when one partition is a candidate."
