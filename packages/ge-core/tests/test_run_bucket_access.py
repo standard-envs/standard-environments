@@ -5,16 +5,17 @@ from __future__ import annotations
 import re
 import textwrap
 import unicodedata
+from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
 
-from scripts.repo_scans import scanned_files
+from scripts.repo_scans import scan_matches, scanned_files
 
 ROOT = Path(__file__).resolve().parents[3]
 #: The files this guard reads (grammar: `scripts/repo_scans.py`).
-SCANS = ("infra/gcpbatch/*.tf",)
+SCANS = ("infra/gcpbatch/*.tf", "infra/gcpbatch/*.tf.json")
 #: Outside named run and conversion outputs, neither role can delete or overwrite.
 _NON_DELETING = {"roles/storage.objectViewer", "roles/storage.objectCreator"}
 _RUNNER = "google_service_account.runner.email"
@@ -32,7 +33,6 @@ _TOP_LEVEL_BLOCK_ARITY: dict[str, int] = {
     "ephemeral": 2,
     "variable": 1,
     "output": 1,
-    "module": 1,
     "provider": 1,
     "check": 1,
     "locals": 0,
@@ -493,13 +493,21 @@ def _parse_resources(text: str) -> list[_HclResource]:
     return found
 
 
+def _load_terraform_files(paths: Iterable[Path]) -> list[_HclResource]:
+    """Parse `.tf` files and fail closed on any `.tf.json` file in the guarded root."""
+    found: list[_HclResource] = []
+    for path in paths:
+        if path.name.endswith(".tf.json"):
+            raise ValueError(
+                f"Terraform JSON file {path.name!r} is disallowed in guarded root"
+            )
+        found.extend(_parse_resources(path.read_text()))
+    return found
+
+
 def _all_resources() -> list[_HclResource]:
     """All top-level HCL2 `resource` blocks across the scanned Terraform files."""
-    return [
-        res
-        for path in scanned_files(ROOT, SCANS, untracked=True)
-        for res in _parse_resources(path.read_text())
-    ]
+    return _load_terraform_files(scanned_files(ROOT, SCANS, untracked=True))
 
 
 def _blocks(kind: str) -> list[str]:
@@ -830,10 +838,25 @@ def test_hcl_scrubber_and_parser_handle_comments_whitespace_strings_and_heredocs
         'locals {}\n\ufeffresource "google_storage_bucket_iam_member" "extra" {}',
         'ephemeral "only_one" {}',
         'locals "extra" {}',
+        'module "extra" { source = "../modules/extra" }',
         'resource "google_storage_bucket_iam_member" "dangling"',
     ):
         with pytest.raises(ValueError):
             _parse_resources(broken)
+
+
+def test_terraform_json_files_in_guarded_root_fail_closed(tmp_path: Path) -> None:
+    """Any `.tf.json` file in `infra/gcpbatch/` is scanned and fails closed."""
+    assert scan_matches(SCANS, "infra/gcpbatch/extra.tf.json")
+    assert scan_matches(SCANS, "infra/gcpbatch/extra_override.tf.json")
+    tf_json = tmp_path / "extra.tf.json"
+    tf_json.write_text(
+        '{"resource": {"google_storage_bucket_iam_member": {"extra": '
+        '{"bucket": "${google_storage_bucket.batch.name}", '
+        '"role": "roles/storage.objectAdmin", "member": "allUsers"}}}}\n'
+    )
+    with pytest.raises(ValueError, match=r"\.tf\.json"):
+        _load_terraform_files([tf_json])
 
 
 def test_bucket_and_folder_iam_allow_list_rejects_forbidden_mutations() -> None:
