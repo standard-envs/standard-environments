@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -68,9 +70,14 @@ async def test_default_catalog_reads_paginated_artifact_registry_prices() -> Non
         "Artifact Registry Network Inter Region Egress Intercontinental (Excl Oceania)"
     )
     gcs_sku = "GCP Storage Data Transfer between Northern America and Europe"
-    pages = {
+    pages: dict[tuple[str, str | None], _Response] = {
         (f"{base}{service_id}/skus", None): _Response(200, {"skus": []})
-        for service_id in ("6F81-5844-456A", "152E-C115-5142", "95FF-2EF5-5EA1")
+        for service_id in (
+            "6F81-5844-456A",
+            "152E-C115-5142",
+            "95FF-2EF5-5EA1",
+            "E505-1604-58F8",
+        )
     }
     pages[(ar_url, None)] = _Response(
         200,
@@ -177,6 +184,35 @@ async def test_default_catalog_reads_paginated_artifact_registry_prices() -> Non
     ]
 
 
+async def test_catalog_reads_networking_cloud_nat_processing_only() -> None:
+    """Verified Networking row yields 0.045/GiB globally; four NAT negatives drop."""
+    assert CATALOG_SERVICES["Networking"] == "E505-1604-58F8"
+    fixture = json.loads(
+        (
+            Path(__file__).parent
+            / "fixtures"
+            / "price_catalog"
+            / "networking_nat_skus.json"
+        ).read_text()
+    )
+    url = "https://cloudbilling.googleapis.com/v1/services/E505-1604-58F8/skus"
+    session = _FakeSession({(url, None): _Response(200, fixture)})
+    got = await PriceCatalog(
+        services={"Networking": "E505-1604-58F8"}, session=session
+    ).prices()
+    assert got == [
+        CatalogPrice(
+            "Networking Cloud Nat Data Processing",
+            "015F-5732-FFF0",
+            "global",
+            "gibibyte",
+            Decimal("0.045"),
+            date(2026, 12, 14),
+        )
+    ]
+    assert session.calls == [("GET", url, {"pageSize": 5000}, {})]
+
+
 async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
     """Multi-region SKUs expand per region, unpriced SKUs drop, pagination continues."""
     ce_url = (
@@ -194,6 +230,10 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
     ar_url = (
         "https://cloudbilling.googleapis.com/v1/services/"
         f"{CATALOG_SERVICES['Artifact Registry']}/skus"
+    )
+    net_url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Networking']}/skus"
     )
     session = _FakeSession(
         {
@@ -312,6 +352,7 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
                 },
             ),
             (ar_url, None): _Response(200, {"skus": []}),
+            (net_url, None): _Response(200, {"skus": []}),
             (cs_url, None): _Response(
                 200,
                 {
@@ -356,6 +397,7 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
         "Cloud Run": "152E-C115-5142",
         "Cloud Storage": "95FF-2EF5-5EA1",
         "Artifact Registry": "149C-F9EC-3994",
+        "Networking": "E505-1604-58F8",
     }
     assert got == [
         CatalogPrice(

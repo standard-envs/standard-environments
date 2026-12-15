@@ -11,6 +11,7 @@ from sqlalchemy.dialects import postgresql
 
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.cost_classes import CostClass
+from ge_core.metering.usage import PriceSource
 from ge_worker.billing_sync import import_window, line_key
 
 PG = postgresql.dialect()
@@ -216,3 +217,76 @@ async def test_import_window_learns_transfer_sku_prices_as_bill_export_fallback(
     ce = by_sku["Network Internet Data Transfer Out from Americas to Americas"]
     assert ce.region == "us-east1"
     assert ce.unit_price == Decimal("0.1200")
+
+
+async def test_import_window_learns_cloud_nat_processing_global_price() -> None:
+    """Export-shaped Networking lines learn 0.045 globally for processing only."""
+    skus = [
+        (
+            "Networking Cloud Nat Data Processing",
+            "015F-5732-FFF0",
+            "gibibyte",
+            Decimal("1852"),
+            83_340_000,
+        ),
+        (
+            "Networking Cloud Nat Gateway Uptime",
+            "32E2-4EFC-EF9F",
+            "hour",
+            Decimal("100"),
+            140_000,
+        ),
+        (
+            "Networking Cloud NAT IP Usage",
+            "8515-9425-D2CE",
+            "hour",
+            Decimal("10"),
+            50_000,
+        ),
+        (
+            "Networking Private Nat Data Processing",
+            "6B7A-B4EC-BCA5",
+            "gibibyte",
+            Decimal("100"),
+            4_500_000,
+        ),
+        (
+            "Networking Private Nat Gateway Uptime",
+            "AAF7-1D17-BFC4",
+            "hour",
+            Decimal("10"),
+            450_000,
+        ),
+    ]
+    lines = [
+        ExportLine(
+            usage_date=date(2026, 12, 14),
+            invoice_month="2026-12",
+            service="Networking",
+            sku=sku,
+            sku_id=sku_id,
+            region="us-east1",
+            resource_name=None,
+            batch_job_id=None,
+            ge_job_id=None,
+            ge_phase=None,
+            usage_unit=unit,
+            usage_amount=amount,
+            cost_micros=cost_micros,
+            credits_micros=0,
+            exported_at=datetime(2026, 12, 14, 20, 0, tzinfo=UTC),
+        )
+        for sku, sku_id, unit, amount, cost_micros in skus
+    ]
+    session = _FakeSession()
+    written = await import_window(session, lines)  # type: ignore[arg-type]
+    assert written == 5
+    assert len(session.added) == 1
+    row = session.added[0]
+    assert row.sku == "Networking Cloud Nat Data Processing"
+    assert row.sku_id == "015F-5732-FFF0"
+    assert row.region == "global"
+    assert row.unit == "gibibyte"
+    assert row.unit_price == Decimal("0.045")
+    assert row.source is PriceSource.BILL_EXPORT
+    assert row.effective_from == date(2026, 12, 14)

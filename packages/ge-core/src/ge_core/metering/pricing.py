@@ -287,8 +287,11 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
         }.items()
     },
     TransferKind.CLOUD_NAT_PROCESSING: TransferSku(
-        sku_prefixes=("NAT Gateway: Data processing charge",),
-        region=None,
+        sku_prefixes=(
+            "Networking Cloud Nat Data Processing",
+            "NAT Gateway: Data processing charge",
+        ),
+        region=GLOBAL_REGION,
         category="cloud_nat",
     ),
     TransferKind.INGRESS: TransferSku(sku_prefixes=(), region=None, category="ingress"),

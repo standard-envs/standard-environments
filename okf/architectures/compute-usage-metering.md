@@ -166,7 +166,10 @@ trace uploads. `LocalTransfer` assigns the stored feature and subject pair befor
 recorder writes each event. User-visible Charges includes the paid download features.
 
 `TRANSFER_SKU` classifies the documented Cloud Storage within-zone and cross-zone
-transfer SKUs and Artifact Registry inter-region SKUs by route. Transfer rate lookup
+transfer SKUs, Artifact Registry inter-region SKUs and Cloud NAT processing SKUs by
+route. Cloud NAT processing matches the verified global `Networking Cloud Nat Data
+Processing` prefix first and keeps the legacy `NAT Gateway: Data processing charge`
+alias; gateway uptime, NAT IP and Private NAT SKUs stay unpriced. Transfer rate lookup
 uses only rows classified to the requested kind, leaving missing prices unpriced;
 for each matched prefix and region, Catalog prices take precedence over bill-export
 prices. This registry does not assign
@@ -342,7 +345,7 @@ model's rates (GE Analyze's export and Compare runs), anything else is `agent`;
 The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs daily at
 00:30 UTC from Cloud Scheduler with its own CPU and connections: it syncs public list prices
 from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`, `ge_worker.price_catalog`,
-Compute Engine `6F81-5844-456A`, Cloud Run `152E-C115-5142`, Cloud Storage `95FF-2EF5-5EA1`, and Artifact Registry `149C-F9EC-3994`, using ADC with no API key and
+Compute Engine `6F81-5844-456A`, Cloud Run `152E-C115-5142`, Cloud Storage `95FF-2EF5-5EA1`, Artifact Registry `149C-F9EC-3994`, and Networking `E505-1604-58F8`, using ADC with no API key and
 expanding multi-region SKUs per region — normalizing global addresses and global transfer SKUs via `price_region_for`), imports the bill, then
 prices the books. A failed Catalog API read is logged and does not stop the bill import or
 allocation. The worker's folded `usage_close` step still runs on the worker because

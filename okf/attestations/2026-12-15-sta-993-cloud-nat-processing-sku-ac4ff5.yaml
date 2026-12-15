@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent10/sta-993"
+  at: "2026-12-15T05:15:06.475923Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0048 lines 62-70 and compute-usage-metering lines 163-172 and 331-340 and checked them against pricing.py and price_catalog.py; rest of each note not reread in this pass."
+  details: "Cloud NAT processing uses the verified global Networking prefix first with legacy alias kept and four other NAT SKUs rejected; Networking service added to Catalog sync."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent10/sta-993"
+  at: "2026-12-15T05:15:06.475923Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0048 lines 62-70 and compute-usage-metering lines 163-172 and 331-340 and checked them against pricing.py and price_catalog.py; rest of each note not reread in this pass."
+  details: "Cloud NAT processing uses the verified global Networking prefix first with legacy alias kept and four other NAT SKUs rejected; Networking service added to Catalog sync."
