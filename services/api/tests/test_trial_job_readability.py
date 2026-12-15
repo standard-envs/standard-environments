@@ -271,11 +271,25 @@ async def test_trial_review_projects_readable_job_id_for_run_job(
         assert str(trial_job_id) not in compiled
 
 
-async def test_trial_review_skips_job_readability_query_when_review_disabled() -> None:
-    """No extra job-readability query runs when review is not enabled."""
+@pytest.mark.parametrize("has_launch", [False, True])
+async def test_trial_review_skips_job_readability_query_when_review_disabled(
+    has_launch: bool,
+) -> None:
+    """Skip job-readability query when preference is missing or review is disabled."""
     trial_id, job_id = uuid4(), uuid4()
+    execute_rows: list[list[Any]] = (
+        [
+            [],
+            [(job_id, "execution_integrity", False, True)],
+            [],
+            [],
+            [],
+        ]
+        if has_launch
+        else [[], [], []]
+    )
     session = SimpleNamespace(
-        execute=AsyncMock(side_effect=[_Result([]), _Result([]), _Result([])]),
+        execute=AsyncMock(side_effect=[_Result(r) for r in execute_rows]),
         scalars=AsyncMock(),
         scalar=AsyncMock(),
     )
@@ -286,6 +300,11 @@ async def test_trial_review_skips_job_readability_query_when_review_disabled() -
 
     assert result.job_id == job_id
     assert result.readable_job_id is None
+    if has_launch:
+        assert result.human_preference is not None
+        assert result.human_preference.review_enabled is False
+    else:
+        assert result.human_preference is None
     session.scalar.assert_not_awaited()
 
 
