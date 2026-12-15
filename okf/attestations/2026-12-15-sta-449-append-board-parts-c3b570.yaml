@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched campaigns.md for analyze-board.md, finished campaign becomes, converting a round, boardFromParts, assembleBoard, tool_names, judge pairing and board parts. Checked the source link, finished rows and conversion against Analyze, publish_campaign_group and convertible_round. Did not reread the rest of the note or audit campaign services."
   details: "Client assembly leaves campaign publication and round conversion unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-449-append-board-parts"
+  at: "2026-12-15T22:55:29.782116Z"
+  kind: reread
+  status: pass
+  method: "Compared the Stored as parts inventory with SPLIT, split and assemble in analyze_parts.py and assembleBoard in analyze-board.ts. Other sections were outside this check."
+  details: "The inventory now lists tool_names by config alongside cells and task_field."

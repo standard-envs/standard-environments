@@ -1445,9 +1445,9 @@ and deletes the parts the new document no longer has. A statement-level delete t
 each board table removes a deleted row's parts, including rows that a benchmark or
 publication delete cascades to. The parts are:
 
-- `["cells", <run group>, <task>]` and `["task_field", <task>]`: the rows one scored
-  trial can change. The board-wide part keeps an empty list for each, so a section with
-  no rows still assembles as one.
+- `["cells", <run group>, <task>]`, `["task_field", <task>]` and `["tool_names", <config>]`
+  hold the rows one scored trial can change. The board-wide part keeps an empty list
+  for each split section so assembly preserves sections with no rows.
 - `["tasks"]`, the task list. Until 2026-11-30 (STA-110) a `["stats", "task_corr"]` part held
   the task correlation matrix. The STA-110 migration deleted every such part, so
   `assemble` (`analyze_parts.py`) and the web's `assembleBoard` read no `["stats", …]` part.
@@ -1462,9 +1462,9 @@ carries the existing part digest: REST reads the page and parts in one database
 statement and rejects a mismatched digest; a pre-digest page keeps the old count check.
 
 For each board or judge pairing, the web client appends each keyed part to one local
-array per section, including `tool_names` keyed by `config`. Appending leaves earlier
-entries in place. The client sorts each array by full part name, keeping arrival order
-for ties, then flattens its rows. Every reader joins the rows by key.
+array per section. Appending leaves earlier entries in place. The client sorts each
+array by full part name, keeping arrival order for ties, then flattens its rows.
+Every reader joins the rows by key.
 A run group's key is the shortest prefix of its configuration digest that is unique
 on the board, at least eight hex characters (`c7e389498`). A rank change or a new run
 group therefore renames no part. The longer keys make APEX's REST read 2.3% larger
