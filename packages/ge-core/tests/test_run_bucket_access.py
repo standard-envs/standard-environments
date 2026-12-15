@@ -106,10 +106,33 @@ def test_canary_job_role_waits_for_the_iam_api() -> None:
     )
 
 
-def test_a_canary_account_holds_a_bucket_grant_only_on_the_cas_bucket() -> None:
-    """A canary VM account reaches the Batch bucket only through its managed folder."""
-    cas = r"^\s*bucket\s*=\s*data\.google_storage_bucket\.cas\.name\s*$"
-    canary = [
+def test_only_the_shared_accounts_and_the_canary_cas_pair_hold_bucket_grants() -> None:
+    """Every bucket IAM block targets the shared runner/worker or a canary CAS grant."""
+    shared_members = {
+        '"serviceAccount:${google_service_account.runner.email}"',
+        '"serviceAccount:${google_service_account.worker.email}"',
+    }
+    member_header = re.compile(
+        r'^resource "google_storage_bucket_iam_member" "[^"]+" \{'
+    )
+    canary_header = re.compile(
+        r'^resource "google_storage_bucket_iam_member" "canary_[^"]+" \{'
+    )
+
+    def is_allowed(block: str) -> bool:
+        """Accept only a runner/worker member grant or a canary CAS member grant."""
+        if not member_header.match(block):
+            return False
+        members = re.findall(r"^\s*member\s*=\s*(.+?)\s*$", block, re.MULTILINE)
+        if len(members) == 1 and members[0] in shared_members:
+            return True
+        buckets = re.findall(r"^\s*bucket\s*=\s*(.+?)\s*$", block, re.MULTILINE)
+        return bool(
+            canary_header.match(block)
+            and buckets == ["data.google_storage_bucket.cas.name"]
+        )
+
+    blocks = [
         block
         for kind in (
             "google_storage_bucket_iam_member",
@@ -117,10 +140,11 @@ def test_a_canary_account_holds_a_bucket_grant_only_on_the_cas_bucket() -> None:
             "google_storage_bucket_iam_policy",
         )
         for block in _blocks(kind)
-        if "canary" in block
     ]
-    assert canary
-    assert all(re.search(cas, block, re.MULTILINE) for block in canary)
+    assert blocks
+    assert any(canary_header.match(block) for block in blocks)
+    unexpected = [block.splitlines()[0] for block in blocks if not is_allowed(block)]
+    assert not unexpected, f"unexpected bucket IAM blocks: {unexpected}"
 
 
 def test_skill2env_phase_outputs_allow_progress_replacement_without_control_writes():
