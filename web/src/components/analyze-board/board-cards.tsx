@@ -68,8 +68,12 @@ const claimRows = (v: View, scope: string) => {
     return r ? [{ config: id, value: r.rate, extra: [["Invented / assessed", `${r.invented} of ${r.assessed}`], ["Without a usable assessment", `${r.unknown}`]] as [string, string][] }] : [];
   });
 };
-/** Time measures: the registry's efficiency rows in seconds or tokens per second. */
+/** Time and speed measures from the efficiency registry. */
 const TIME = (v: View) => registry(v, "Efficiency and cost", true);
+const FIRST_TOKEN = new Set(["ttft_p50_ms", "ttft_p90_ms"]);
+/** Only offer percentiles measured for at least one configuration on this board. */
+const firstToken = (v: View) => TIME(v).filter((key) => FIRST_TOKEN.has(key) && v.m.ids.some((id) => !bad(v.m.row(key, id)?.value)));
+const TASK_PERCENTILE = "Each task mean averages the selected percentile across measured trials for that task and configuration.";
 /** Behaviour measures: the registry's Behaviour rows. */
 const BEHAV = (v: View) => registry(v, "Behaviour");
 
@@ -185,8 +189,12 @@ export const CARDS: Card[] = [
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
       after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
+  { sector: "time", id: "t-first-token", wide: true, scope: true, showSingleMetric: true, title: "Time to first token by configuration",
+    list: (v) => avail(v, firstToken), flat: (v) => flatOf(v, firstToken),
+    detail: () => `Each bar shows the median of the task means for that configuration. ${TASK_PERCENTILE}`,
+    upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
   { sector: "time", id: "t-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, TIME), flat: (v) => flatOf(v, TIME), title: "By task",
-    chart: taskChart },
+    detail: (_v, k) => FIRST_TOKEN.has(k) ? TASK_PERCENTILE : undefined, chart: taskChart },
 
   { sector: "behaviour", id: "b-rank", scope: true, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "Ranked",
     detail: (v, k) => bySize(v, k),
