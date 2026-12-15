@@ -12,8 +12,9 @@ import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from ge_cli_core.harbor.safe_read import read_confined_text, resolve_chosen_root
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, collection_lost
@@ -64,12 +65,30 @@ class PhaseUsage(BaseModel):
     cas_read_bytes: int | None = None
     registry_pull_bytes: int | None = None
     registry_pull_bytes_by_region: dict[str, int] | None = None
-    #: Raw host VM NIC byte deltas from `/proc/net/dev` (excluding lo and Docker vifs);
-    #: observational telemetry only, not billable Cloud NAT bytes on their own.
+    #: Raw host NIC deltas skipping lo/Docker; other overlays may remain and these
+    #: sums cannot alone establish a billable pull or Cloud NAT bytes.
     net_rx_bytes: int | None = None
     net_tx_bytes: int | None = None
     samples: int = 0
     interval_seconds: float = SAMPLE_SECONDS
+
+    @model_validator(mode="after")
+    def _coerce_negative_transfer_bytes_to_unknown(self) -> Self:
+        """Treat impossible negative transfer or NIC counters as unknown (`None`)."""
+        for field in ("cas_read_bytes", "net_rx_bytes", "net_tx_bytes"):
+            value = getattr(self, field)
+            if value is not None and value < 0:
+                setattr(self, field, None)
+        by_region = self.registry_pull_bytes_by_region
+        has_bad_region = by_region is not None and any(
+            value < 0 for value in by_region.values()
+        )
+        if has_bad_region or (
+            self.registry_pull_bytes is not None and self.registry_pull_bytes < 0
+        ):
+            self.registry_pull_bytes = None
+            self.registry_pull_bytes_by_region = None
+        return self
 
 
 def size_mib(text: str) -> int | None:
@@ -103,12 +122,12 @@ def vm_memory_mib(meminfo: str) -> tuple[int, int] | None:
     return total - fields["MemAvailable"] // 1024, total
 
 
-#: Virtual host interfaces excluded from `/proc/net/dev` to avoid double-counting.
+#: Docker virtual interface prefixes excluded from raw `/proc/net/dev` snapshots.
 _IGNORED_NET_PREFIXES = ("docker", "br-", "veth")
 
 
 def vm_net_bytes(text: str) -> dict[str, tuple[int, int]]:
-    """Per-NIC `(rx_bytes, tx_bytes)` from `/proc/net/dev`, skipping lo and Docker."""
+    """Parse raw `(rx_bytes, tx_bytes)` skipping lo/Docker; other overlays remain."""
     result: dict[str, tuple[int, int]] = {}
     for line in text.splitlines():
         if ":" not in line:

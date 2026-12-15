@@ -387,7 +387,9 @@ def test_a_finished_multi_step_trial_counts_a_failed_copy_in_one_step(tmp_path: 
 
 def test_phase_usage_transfer_bytes_preserve_legacy_none_and_measured_zero() -> None:
     """Older usage.json payloads default transfer fields to None, while explicit
-    zeros stay zero so unknown measurements stay distinct from zero transfer."""
+    zeros and populated wire values serialize literally."""
+    import json
+
     from ge_core.gcp_batch.usage import PhaseUsage
 
     legacy = PhaseUsage.model_validate_json('{"samples": 3, "disk_peak_gib": 12}')
@@ -416,8 +418,63 @@ def test_phase_usage_transfer_bytes_preserve_legacy_none_and_measured_zero() -> 
         net_rx_bytes=9000,
         net_tx_bytes=450,
     )
-    round_trip = PhaseUsage.model_validate_json(populated.model_dump_json())
-    assert round_trip == populated
+    wire = json.loads(populated.model_dump_json())
+    assert wire["cas_read_bytes"] == 1234
+    assert wire["registry_pull_bytes"] == 5678
+    assert wire["registry_pull_bytes_by_region"] == {
+        "us-central1": 5000,
+        "europe-west1": 678,
+    }
+    assert wire["net_rx_bytes"] == 9000
+    assert wire["net_tx_bytes"] == 450
+
+    reloaded = PhaseUsage.model_validate_json(
+        '{"cas_read_bytes": 1234, "registry_pull_bytes": 5678, '
+        '"registry_pull_bytes_by_region": {"us-central1": 5000, "europe-west1": 678}, '
+        '"net_rx_bytes": 9000, "net_tx_bytes": 450}'
+    )
+    assert reloaded.cas_read_bytes == 1234
+    assert reloaded.registry_pull_bytes == 5678
+    assert reloaded.registry_pull_bytes_by_region == {
+        "us-central1": 5000,
+        "europe-west1": 678,
+    }
+    assert reloaded.net_rx_bytes == 9000
+    assert reloaded.net_tx_bytes == 450
+
+
+def test_phase_usage_treats_negative_transfer_bytes_as_unknown() -> None:
+    """Negative transfer or NIC counters become None while keeping unrelated phase
+    fields and valid zeros; negative regional values clear registry totals too."""
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    scalar_neg = PhaseUsage.model_validate_json(
+        '{"samples": 4, "disk_peak_gib": 12, "cas_read_bytes": -1, '
+        '"registry_pull_bytes": 0, "net_rx_bytes": -7, "net_tx_bytes": 0}'
+    )
+    assert scalar_neg.samples == 4
+    assert scalar_neg.disk_peak_gib == 12
+    assert scalar_neg.cas_read_bytes is None
+    assert scalar_neg.registry_pull_bytes == 0
+    assert scalar_neg.net_rx_bytes is None
+    assert scalar_neg.net_tx_bytes == 0
+
+    bad_region = PhaseUsage.model_validate_json(
+        '{"cas_read_bytes": 100, "registry_pull_bytes": 500, '
+        '"registry_pull_bytes_by_region": {"us-central1": 500, "europe-west1": -1}}'
+    )
+    assert bad_region.cas_read_bytes == 100
+    assert bad_region.registry_pull_bytes is None
+    assert bad_region.registry_pull_bytes_by_region is None
+
+    bad_total = PhaseUsage(
+        cas_read_bytes=0,
+        registry_pull_bytes=-7,
+        registry_pull_bytes_by_region={"us-central1": 500},
+    )
+    assert bad_total.cas_read_bytes == 0
+    assert bad_total.registry_pull_bytes is None
+    assert bad_total.registry_pull_bytes_by_region is None
 
 
 def test_vm_net_bytes_filters_loopback_docker_and_malformed_lines(

@@ -5,3 +5,17 @@
   status: pass
   method: "Read lines 1-309 and 801-1211 of two-vm-gcp-batch.md and updated the usage.json/gcp_batch/usage.py passage (lines 284-307) against packages/ge-core/src/ge_core/gcp_batch/usage.py (read in full) and test_gcp_batch_usage.py; lines 310-800 and 1212-1282 were not re-read."
   details: "Documented additive nullable PhaseUsage transfer/NIC fields and /proc/net/dev NIC delta helpers (skipping lo/docker*/br-*/veth*, malformed rows, and newly appearing NICs without a starting snapshot, clamping per-counter resets to zero; raw NIC deltas are not Cloud NAT billing evidence)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent7/sta-989-batch-network-counters"
+  at: "2026-12-15T04:01:46.323443Z"
+  kind: reread
+  status: unknown
+  method: "Re-read updated usage.json/gcp_batch/usage.py passage (lines 284-312 of two-vm-gcp-batch.md) against usage.py (read in full) and test_gcp_batch_usage.py; lines 313-800 and 1212-1282 were not re-read."
+  details: "Updated PhaseUsage negative-to-None coercion (including clearing registry_pull_bytes and registry_pull_bytes_by_region together on negative regional or total values) and documented that other overlay NICs (tun*/virbr*) remain in raw vm_net_bytes sums so NIC deltas cannot alone prove a billable pull or Cloud NAT bytes.\nRetraction: Retracted premature attestation recorded before re-reading the edited lines."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent7/sta-989-batch-network-counters"
+  at: "2026-12-15T04:03:16.336993Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited usage.json/gcp_batch/usage.py passage (lines 284-312 of two-vm-gcp-batch.md) against packages/ge-core/src/ge_core/gcp_batch/usage.py (lines 1-397 read in full) and test_gcp_batch_usage.py; lines 313-800 and 1212-1282 were not re-read."
+  details: "Updated PhaseUsage negative-to-None coercion (clearing registry_pull_bytes and registry_pull_bytes_by_region together on negative regional or total values) and documented that other overlay NICs remain in raw vm_net_bytes sums so NIC deltas cannot alone establish a billable pull or Cloud NAT bytes."

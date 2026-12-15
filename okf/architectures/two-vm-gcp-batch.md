@@ -295,12 +295,16 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    (`compute-usage-metering.md`); a missing file records nothing and fails nothing.
    `PhaseUsage` (`gcp_batch/usage.py`) also carries optional `cas_read_bytes`,
    `registry_pull_bytes`, `registry_pull_bytes_by_region`, `net_rx_bytes`, and
-   `net_tx_bytes` fields (defaulting to `None` on older payloads to separate unknown
-   from measured zero), alongside `/proc/net/dev` helpers (`vm_net_bytes`, `read_net_dev`,
-   `net_dev_delta`) that skip `lo`, `docker*`, `br-*`, `veth*`, malformed rows, and newly
-   appearing NICs without a starting snapshot, and clamp per-counter resets to zero;
-   these NIC deltas are raw host telemetry only, not Cloud NAT billing evidence on
-   their own, and runner/worker wiring ships separately.
+   `net_tx_bytes` fields (defaulting to `None` on older payloads and coercing impossible
+   negative counters to `None` while keeping unrelated phase fields and measured zeros,
+   with any negative regional value or negative registry total clearing both
+   `registry_pull_bytes_by_region` and `registry_pull_bytes` to `None`), alongside pure
+   raw `/proc/net/dev` helpers (`vm_net_bytes`, `read_net_dev`, `net_dev_delta`) that skip
+   `lo`, `docker*`, `br-*`, `veth*`, malformed rows, and newly appearing or missing NICs
+   without a baseline, and clamp per-counter resets to zero; other virtual or overlay
+   interfaces (`tun*`, `virbr*`, etc.) may still be included, so these raw NIC sums
+   cannot independently establish a billable pull or Cloud NAT bytes, and runner/worker
+   wiring ships separately.
    `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its
    `disk_peak_gib` to the disk the phase launched on, read from the worker's own handle. No disk
    reports more than its size, so a real reading never changes, and a forged peak raises the
