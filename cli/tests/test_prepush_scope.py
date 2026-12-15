@@ -3913,42 +3913,53 @@ def test_retired_non_surface_deletion(
         assert selected == []
 
 
-@pytest.mark.parametrize(
-    "new",
-    [
-        "services/api/tests/data/git_image_components/clock/server.py",
-        "scripts/clock.py",
-    ],
-)
-def test_retired_non_surface_rename_selects_both_readers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, new: str
+RETIRED = "catalog/mcp/clock/server.py"
+FIXTURE = "services/api/tests/data/git_image_components/clock/server.py"
+COMPOSE = "services/api/tests/test_image_compose.py"
+
+
+def _reads(path: str) -> str:
+    """A runnable test that reads the file at *path*."""
+    return f'from pathlib import Path\n\ndef test_reads(): assert Path("{path}")\n'
+
+
+def _retired_move(
+    tree: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, str],
+    old: str = RETIRED,
+    new: str = FIXTURE,
+) -> tuple[list[str], bool, list[str]]:
+    """Select Git's R100 move of *old* to *new* in a real Git tree holding *files*."""
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    _fixture(monkeypatch, tree, files, before={old: files[new]})
+    subprocess.run(["git", "add", "--", *files], check=True)
+    return gate.touched_surfaces([old, new], changes=(("R100", old, new),), base="base")
+
+
+def test_retired_catalog_move_selects_both_readers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The old path's absence check and the destination's reader both run."""
-    old = "catalog/mcp/clock/server.py"
+    """Tests naming the old place, the catalog or the fixture all run."""
     retired = "cli/tests/test_retired.py"
-    reader = "services/api/tests/test_image_compose.py"
+    guard = "cli/tests/test_polling_guard_common.py"
     files = {
-        new: "print('clock')\n",
-        retired: (
-            "from pathlib import Path\n\n"
-            f'def test_retired(): assert not Path("{old}").exists()\n'
-        ),
-        reader: (
-            "from pathlib import Path\n\n"
-            f'def test_component(): assert Path("{new}").exists()\n'
-        ),
+        FIXTURE: "print('clock')\n",
+        retired: _reads(RETIRED),
+        guard: 'CASES = [("catalog/mcp/server.py", False)]\n\ndef test_guard(): pass\n',
+        COMPOSE: _reads(FIXTURE),
         "services/api/tests/data/component.toml": 'run = "python3 -u server.py"\n',
-        "docs/history.md": old,
-        "okf/attestations/history.yaml": f"path: {old}\n",
+        "docs/history.md": RETIRED,
+        "okf/attestations/history.yaml": f"path: {RETIRED}\n",
     }
-    _fixture(monkeypatch, tmp_path, files, before={old: files[new]})
+    _fixture(monkeypatch, tmp_path, files, before={RETIRED: files[FIXTURE]})
     _name_search(monkeypatch, files)
-    manifest = _manifest(tmp_path, [old, new], [["R100", old, new]])
+    manifest = _manifest(tmp_path, [RETIRED, FIXTURE], [["R100", RETIRED, FIXTURE]])
     selected = _gate_tree(monkeypatch, tmp_path)
     paths, groups = gate.read_manifest(manifest)
     gate.execute_groups(paths, groups, gate=True)
     assert [chosen for chosen, _kwargs in selected] == [paths]
-    assert {retired, reader} <= set(selected[0][1]["python_roots"])
+    assert {retired, guard, COMPOSE} <= set(selected[0][1]["python_roots"])
 
 
 @pytest.mark.parametrize(
@@ -3957,42 +3968,53 @@ def test_retired_non_surface_rename_selects_both_readers(
         "docs-dest",
         "unmapped-dest",
         "runnable-test-dest",
+        "scripts-dest",
         "non-test-ref",
         "old-still-on-disk",
         "copy-op",
         "empty-test-root",
         "unregistered-test-root",
         "untracked-dest",
+        "non-catalog-old",
+        "catalog-prefix-old",
+        "orphan-helper",
+        "unregistered-ref",
     ],
 )
-def test_retired_non_surface_rename_still_refused(
+def test_retired_catalog_move_still_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    """An invalid destination or a surviving script or reader blocks the move."""
-    old = "catalog/mcp/clock/server.py"
-    fixture_dest = "services/api/tests/data/git_image_components/clock/server.py"
+    """An invalid source or destination, or a surviving reader, blocks the move."""
+    old = {
+        "non-catalog-old": "extra/src/pkg/helper.py",
+        "catalog-prefix-old": "catalog/mcpx/clock/server.py",
+    }.get(case, RETIRED)
     dest = {
         "docs-dest": "docs/server.py",
         "unmapped-dest": "unmapped/dir/server.py",
         "runnable-test-dest": "services/api/tests/test_moved.py",
+        "scripts-dest": "scripts/clock.py",
         "unregistered-test-root": "services/api/examples/tests/server.py",
-    }.get(case, fixture_dest)
+    }.get(case, FIXTURE)
     files: dict[str, str] = {dest: "print('clock')\n"}
     if case not in {"empty-test-root", "runnable-test-dest"}:
-        files["services/api/tests/test_image_compose.py"] = (
-            "from pathlib import Path\n\n"
-            f'def test_component(): assert Path("{dest}").exists()\n'
-        )
-    if case == "empty-test-root":
-        files["services/api/tests/conftest.py"] = ""
-    if case == "unregistered-test-root":
-        files["services/api/examples/tests/test_server.py"] = (
-            "def test_server(): pass\n"
-        )
-    if case == "non-test-ref":
-        files["services/api/src/ge_api/spec.py"] = f'PATH = "{old}"\n'
-    if case == "old-still-on-disk":
-        files[old] = "print('clock')\n"
+        files[COMPOSE] = _reads(dest)
+    survivor = {
+        "empty-test-root": ("services/api/tests/conftest.py", ""),
+        "unregistered-test-root": (
+            "services/api/examples/tests/test_server.py",
+            "def test_server(): pass\n",
+        ),
+        "non-test-ref": ("services/api/src/ge_api/spec.py", f'PATH = "{old}"\n'),
+        "old-still-on-disk": (old, "print('clock')\n"),
+        "orphan-helper": (
+            "services/api/tests/launch.py",
+            'CWD = "catalog/mcp/clock"\n',
+        ),
+        "unregistered-ref": ("services/api/examples/tests/run.py", f'RUN = "{old}"\n'),
+    }.get(case)
+    if survivor:
+        files[survivor[0]] = survivor[1]
     untracked = dest if case == "untracked-dest" else old
     tracked = [path for path in files if path != untracked]
     _fixture(
@@ -4010,118 +4032,109 @@ def test_retired_non_surface_rename_still_refused(
 
 
 @pytest.mark.parametrize(
-    "launcher,command,blocked",
+    "survivor,text,old,blocked",
     [
-        ("catalog/mcp/clock/component.toml", "python3 -u server.py", True),
-        ("catalog/mcp/run.sh", "python3 clock/server.py", True),
-        ("catalog/mcp/other/run.sh", "python3 ../clock/server.py", True),
-        ("catalog/mcp/other/run.sh", 'python3 "../clock/server.py"', True),
-        ("catalog/mcp/other/run.sh", "run --script=../clock/server.py", True),
-        ("infra/run.sh", "run --script=./catalog/mcp/other/../clock/server.py", True),
-        ("catalog/mcp/other/run.sh", "run --script=../notes/server.py", False),
-        ("catalog/mcp/clock/other/component.toml", "python3 -u server.py", False),
+        (
+            "catalog/mcp/clock/component.toml",
+            'run = "python3 -u server.py"',
+            RETIRED,
+            True,
+        ),
+        (
+            "catalog/mcp/notes/component.toml",
+            "run = 'python3 ../clock/server.py'",
+            RETIRED,
+            True,
+        ),
+        ("catalog/mcp/clock/client.py", "import server", RETIRED, True),
+        (
+            "catalog/mcp/clock/component.toml",
+            'run = "python3 -m server"',
+            RETIRED,
+            True,
+        ),
+        (
+            "catalog/mcp/notes/component.toml",
+            "run = \"python3 'my server.py'\"",
+            "catalog/mcp/clock/my server.py",
+            True,
+        ),
+        ("infra/run.sh", "cd catalog/mcp/clock && python server.py", RETIRED, True),
+        ("infra/run.sh", "cd catalog && python mcp/clock/server.py", RETIRED, True),
+        (
+            "packages/ge-core/src/ge_core/config.py",
+            'ROOT = REPO / "catalog" / "mcp"',
+            RETIRED,
+            True,
+        ),
+        ("infra/run.sh", "python3 tools/server.py", RETIRED, False),
+        (
+            "catalog/mcp/notes/component.toml",
+            'run = "python3 -u main.py"',
+            RETIRED,
+            False,
+        ),
+        ("docs/clock.md", "cd catalog/mcp/clock && python server.py", RETIRED, False),
+    ],
+    ids=[
+        "own-descriptor",
+        "sibling-relative",
+        "sibling-import",
+        "bare-module",
+        "quoted-space",
+        "cd-component",
+        "cd-catalog-tail",
+        "config-parts",
+        "unrelated-server",
+        "catalog-file-not-naming-it",
+        "markdown",
     ],
 )
-def test_retired_non_surface_move_checks_relative_launchers(
+def test_retired_catalog_move_refuses_surviving_launchers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    launcher: str,
-    command: str,
+    survivor: str,
+    text: str,
+    old: str,
     blocked: bool,
 ) -> None:
-    """Only a launcher whose relative path still points to the old file blocks."""
-    old = "catalog/mcp/clock/server.py"
-    new = "services/api/tests/data/clock/server.py"
-    reader = "services/api/tests/test_image_compose.py"
-    files = {
-        new: "print('clock')\n",
-        reader: "from pathlib import Path\n\ndef test_server():\n"
-        f'    assert Path("{new}").exists()\n',
-        launcher: f'run = "{command}"\n' if launcher.endswith(".toml") else command,
-    }
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    _fixture(monkeypatch, tmp_path, files, before={old: files[new]})
-    subprocess.run(["git", "add", "--", *files], check=True)
-    roots, _, unknown = gate.touched_surfaces(
-        [old, new], changes=(("R100", old, new),), base="base"
-    )
+    """A file outside test roots naming the catalog, or one left in it naming the
+    file, blocks the move whatever its launch spelling."""
+    new = f"{Path(FIXTURE).parent}/{Path(old).name}"
+    files = {new: "print('clock')\n", COMPOSE: _reads(new), survivor: f"{text}\n"}
+    roots, _, unknown = _retired_move(tmp_path, monkeypatch, files, old, new)
     assert unknown == ([old] if blocked else [])
     if not blocked:
-        assert reader in roots
-
-
-@pytest.mark.parametrize(
-    "old,consumer,source",
-    [
-        ("extra/src/server.py", "extra/src/consumer.py", "import server\n"),
-        ("foo.py", "cli/tests/test_legacy.py", "import foo\n"),
-    ],
-)
-def test_retired_non_surface_move_refuses_bare_imports(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    old: str,
-    consumer: str,
-    source: str,
-) -> None:
-    """A surviving bare import under src or at the repository root blocks a move."""
-    new = "services/api/tests/data/retired.py"
-    files = {
-        new: "VALUE = 1\n",
-        "services/api/tests/test_fixture.py": (
-            "from pathlib import Path\n\n"
-            f'def test_fixture(): assert Path("{new}").is_file()\n'
-        ),
-        consumer: source,
-    }
-    _fixture(monkeypatch, tmp_path, files, before={old: files[new]})
-    _name_search(monkeypatch, files)
-    _, _, unknown = gate.touched_surfaces(
-        [old, new], changes=(("R100", old, new),), base="base"
-    )
-    assert unknown == [old]
+        assert COMPOSE in roots
 
 
 @pytest.mark.parametrize(
     "launcher,expected",
     [
-        ("test_legacy.py", "cli/tests/test_legacy.py"),
-        ("legacy_helper.py", "cli/tests/test_consumer.py"),
-        ("conftest.py", "cli/tests"),
-        ("orphan.py", None),
+        ("cli/tests/test_legacy.py", "cli/tests/test_legacy.py"),
+        ("cli/tests/legacy_helper.py", "cli/tests/test_consumer.py"),
+        ("cli/tests/conftest.py", "cli/tests"),
+        ("cli/tests/data/launch.toml", "cli/tests/test_consumer.py"),
+        ("cli/tests/orphan.py", None),
     ],
 )
-def test_retired_non_surface_move_keeps_dotted_test_launchers(
+def test_retired_catalog_move_selects_test_root_readers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launcher: str, expected: str | None
 ) -> None:
-    """A literal module launch selects its runnable readers or blocks the move."""
-    old = "extra/src/pkg/helper.py"
-    new = "services/api/tests/data/retired.py"
-    reader = "services/api/tests/test_fixture.py"
+    """A test-root file naming the catalog selects its runnable readers or blocks."""
+    consumer = {
+        "cli/tests/legacy_helper.py": "def test_consumer(): import legacy_helper\n",
+        "cli/tests/data/launch.toml": 'def test_consumer(): open("launch.toml")\n',
+    }.get(launcher, "def test_unrelated(): pass\n")
     files = {
-        new: "VALUE = 1\n",
-        reader: (
-            "from pathlib import Path\n\n"
-            f'def test_fixture(): assert Path("{new}").is_file()\n'
-        ),
-        f"cli/tests/{launcher}": (
-            "import subprocess, sys\n\n"
-            'subprocess.run([sys.executable, "-m", "pkg.helper"], cwd="extra/src")\n'
-        ),
-        "cli/tests/test_consumer.py": (
-            "def test_consumer(): import legacy_helper\n"
-            if launcher == "legacy_helper.py"
-            else "def test_unrelated(): pass\n"
-        ),
+        FIXTURE: "print('clock')\n",
+        COMPOSE: _reads(FIXTURE),
+        launcher: 'cwd = "catalog/mcp/clock"\nargv = ["python", "-m", "server"]\n',
+        "cli/tests/test_consumer.py": consumer,
     }
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    _fixture(monkeypatch, tmp_path, files, before={old: files[new]})
-    subprocess.run(["git", "add", "--", *files], check=True)
-    roots, _, unknown = gate.touched_surfaces(
-        [old, new], changes=(("R100", old, new),), base="base"
-    )
+    roots, _, unknown = _retired_move(tmp_path, monkeypatch, files)
     if expected is None:
-        assert unknown == [old]
+        assert unknown == [RETIRED]
     else:
         assert not unknown
-        assert {expected, reader} <= set(roots)
+        assert {expected, COMPOSE} <= set(roots)

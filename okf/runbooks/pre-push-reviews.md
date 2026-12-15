@@ -649,25 +649,24 @@ A renamed Python source on a known surface can use a confirmed reader of its
 tracked destination. Exact Git paths preserve case-only renames on case-insensitive
 filesystems and keep tests that import the old name.
 
-For a Python file outside those surfaces, Git must record a rename and the old
-file must be gone from disk. A surviving static import blocks the move, including
-a bare import of a module at the repository root or directly under `src/`.
-The hook searches tracked text for the file name and dotted names as whole words,
-skipping Markdown and `okf/attestations/`. A search error blocks the move.
-It checks the full old path and resolves literal paths against both the repository
-root and the referring file's directory. That catches a sibling launcher naming
-`../clock/server.py` without counting an unrelated `server.py` in its own directory.
-Names or paths built at runtime can evade these checks.
-
-A literal reference in a non-Python file or outside a registered Python test
-root blocks the move. Inside a registered test root the hook selects the
-matching Python tests, including a test launching `python -m pkg.helper`. A
-matching helper or `conftest.py` must lead to runnable tests, which also run.
-The new Python file must have a confirmed reader or serve as a fixture or helper
-in a registered test root. In the latter case the hook runs its readers or, if
-none name it, the root's runnable tests.
-Copies, documents, runnable test destinations and unmapped replacements cannot
-justify a rename.
+A script in a retired folder that `RETIRED_SCRIPT_ROOTS` in
+`scripts/run_touched_tests.py` lists (only `catalog/mcp/`) can also move into a
+registered test root as a helper or test data. Git must record a rename, the old file
+must be gone from disk, and the new file needs readers in that root, else the root's
+runnable tests. No tracked file outside a registered test root may name the folder,
+or the file with its own folder, as a whole word, written with slashes or as quoted
+pathlib parts (`catalog/mcp`, `"catalog" / "mcp"`, `clock/server.py`,
+`"clock" / "server.py"`). No file left in the folder may name the file or its stem
+(`server.py`, `server`), which covers that folder's own launchers however they write
+the path. Both searches skip Markdown and `okf/attestations/`, and a search error
+blocks the move. A file the first search finds in a registered test root selects itself when
+it is a runnable test, the tests reaching it when it is a helper, and its readers or
+its root's tests when it is test data. A helper no test reaches blocks the move.
+Tests naming the old path also run. A path assembled one folder at a time
+(`cd catalog && cd mcp`, `Path("catalog", "mcp")`) or built at run time is not seen.
+A Python file moved from any other unmapped place stays blocked, and copies,
+documents, runnable test destinations and unmapped replacements cannot justify a
+rename.
 
 The deletion rule also covers Python modules outside known surfaces.
 A Python module the push deletes outright is admitted with no reader (2026-12-01) when the
@@ -682,7 +681,7 @@ sharing its file name with one still named stays refused. Before that a module d
 with its only tests could not be pushed through the hook at all, since no test can import
 a file that is gone. One that something still imports or names stays refused, as does the
 old side of a rename or copy, and any path of a legacy manifest, which records no status.
-A deletion outside any package stays blocked because the bare name is too short to
+A module outside any package is never admitted, because its bare name is too short to
 search for. A module loaded by a name built at run time
 (`importlib.import_module(f"{package}.{name}")`) is not seen, so its deletion is admitted.
 

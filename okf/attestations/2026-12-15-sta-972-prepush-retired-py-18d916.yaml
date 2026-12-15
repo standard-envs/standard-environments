@@ -33,3 +33,17 @@
   status: pass
   method: "Reread the rename and deletion paragraphs against _importers_of_deleted, _names_moved_file, _retired_readers and rename_admitted. Other sections were not reverified."
   details: "PR 4025 checks bare import aliases, resolves literal paths against the referring directory and repository root, and selects matching test readers. Both notes explain the limits of static detection."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T14:45:22.566963Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python rename and deletion paragraphs of each note against _gone_unread, _named_by, _retired_readers, RETIRED_SCRIPT_ROOTS and rename_admitted in scripts/run_touched_tests.py. Other sections were not reverified."
+  details: "PR 4025 narrows retired-script moves to the catalog/mcp folder listed in RETIRED_SCRIPT_ROOTS: nothing outside test roots may name the folder or the file with its folder (slash or quoted pathlib parts), nothing left in the folder may name the file or its stem, and other unmapped moves stay blocked. The deletion rule is unchanged from main apart from also covering modules outside known surfaces."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T14:45:22.566963Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python rename and deletion paragraphs of each note against _gone_unread, _named_by, _retired_readers, RETIRED_SCRIPT_ROOTS and rename_admitted in scripts/run_touched_tests.py. Other sections were not reverified."
+  details: "PR 4025 narrows retired-script moves to the catalog/mcp folder listed in RETIRED_SCRIPT_ROOTS: nothing outside test roots may name the folder or the file with its folder (slash or quoted pathlib parts), nothing left in the folder may name the file or its stem, and other unmapped moves stay blocked. The deletion rule is unchanged from main apart from also covering modules outside known surfaces."
