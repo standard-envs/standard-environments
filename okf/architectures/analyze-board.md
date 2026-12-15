@@ -522,8 +522,8 @@ Deleting a task version needs no rebuild of its own: both
 delete paths remove its runs first in their own commit, which marks the boards while
 the version's memberships still find them. The SQL in `analyze_queries.py` builds the descriptive
 tables, and `analyze_statistics.group_statistics` the inferential ones. A
-configuration's `value` for a metric follows the registry row's `config_aggregate`:
-the mean of its task means, or their median for the token metrics. A regraded run's
+configuration's `value` for a metric follows the registry row's `config_aggregate`,
+either the mean or the median of its task means. A regraded run's
 reward, reward dimensions and verifier time come from the regrade the leaderboard counts,
 and every other measurement (registry rows not `graded`) from the run itself
 (`root_trial_id`), as the leaderboard's usage reads it. Since 2026-11-30 (STA-110) a judge
@@ -2607,8 +2607,14 @@ criterion or Rubric row. Failure signals offers the failure rate and the registr
 Reliability rows, Time and speed's By task offers the registry's timed Efficiency rows (units `seconds`,
 `milliseconds` and `tokens_per_second`, `TIMED` in `board-cards.tsx`), Behaviour's
 cards offer its Behaviour rows, and Per round and Retries per round offer the round usage.
-The page's code names no grader criterion or benchmark. Apart from the three native reward
-dimensions above, the measures it names itself (reward, cost, time, pass@k and the like)
+On Standard and Model groups for custom benchmarks and datasets, Time to first token by
+configuration offers the measured `ttft_p50_ms` and `ttft_p90_ms` rows (STA-971, ADR-0035).
+By task shows each task's mean of the measured trial percentiles for that configuration.
+The configuration card ranks the stored median of those task means (`configs.value`),
+lowest first. Hover gives measured task and trial counts. The two cards keep independent
+scope and measure choices. A single measured cell stays selectable, including a zero.
+The page's code names no grader criterion or benchmark. Apart from the two first-token
+measures and three native reward dimensions, the measures it names itself (reward, cost, time, pass@k and the like)
 are ones every run records. An every-effort preset groups run groups that agree on
 model, provider, harness and harness version and differ in effort, and is offered only
 where a group holds two efforts; two presets with one short name are told apart by the
@@ -2894,7 +2900,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   set did not record there (as RandomBench's read_edit_ratio on 6 shared tasks), or a group with no
   compared set gets bars whose hover names no field.
 - **A measure with one value everywhere is not offered.** Where a measure has two or more cells
-  and every cell holds one value, the measure buttons of Ranked, By task and Failure signals
+  and every cell holds the same value, the measure buttons of Ranked, By task,
+  Time to first token by configuration and Failure signals
   leave it out, and the card names it with its value under the chart ("the same value wherever
   measured"); a card whose every measure is such keeps its title and that note. A model group's lone row
   counts the same way, so a single cell is the only case kept. On RandomBench (2026-11-01)

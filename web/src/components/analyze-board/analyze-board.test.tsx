@@ -551,15 +551,123 @@ it("draws a measure the registry adds to a group with no board list to edit", as
   expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent).toContain("A measure only the registry names.");
 });
 
-/** The second group alone recorded a first token delay on one task. */
-function timedBoard() {
-  const key = "ttft_p50_ms", config = B.key, value = 1470;
-  const metric = { ...stored.metrics.find((m) => m.key === "wall_seconds")!, key, label: "Time to first token, p50", unit: "milliseconds" };
+/** Registry metadata for the measured trial percentile. */
+const tokenMetric = (p: number) => ({
+  key: `ttft_p${p}_ms`, label: `Time to first token, p${p}`, unit: "milliseconds", direction: "lower", group: "Efficiency and cost",
+  method: `The ${p}th percentile of the trial's first-token delays.`, config_aggregate: "median",
+});
+
+/** The second group recorded a first token delay on one task, optionally alongside the first group. */
+function timedBoard(second = 1470, first?: number) {
+  const metric = tokenMetric(50), key = metric.key;
+  const samples = [{ config: B.key, value: second }];
+  if (first !== undefined) samples.push({ config: A.key, value: first });
   return { ...stored, configurations: [{ ...A, model: "Astra" }, { ...B, model: "Solar" }],
     metrics: [...stored.metrics, metric],
-    configs: [...stored.configs, { key, config, value, mean: value, median: value, n: 1, attempts: 1, lo: value, hi: value, q1: value, q3: value, sd: null, ci_low: null, ci_high: null }],
-    cells: [...stored.cells, { key, config, task: stored.tasks[0].task, mean: value, lo: value, hi: value, n: 1, sd: null }] };
+    configs: [...stored.configs, ...samples.map(({ config, value }) => ({ key, config, value, mean: value, median: value, n: 1, attempts: 1,
+      lo: value, hi: value, q1: value, q3: value, sd: null, ci_low: null, ci_high: null }))],
+    cells: [...stored.cells, ...samples.map(({ config, value }) => ({ key, config, task: stored.tasks[0].task, mean: value, lo: value, hi: value, n: 1, sd: null }))] };
 }
+
+/** The middle task is 400 ms at p50 and 1400 ms at p90. The means across tasks are 500 and 1500 ms. */
+function firstTokenBoard() {
+  const samples = [{ key: "ttft_p50_ms", offset: 0 }, { key: "ttft_p90_ms", offset: 1000 }];
+  return { ...stored,
+    metrics: [...stored.metrics, tokenMetric(50), tokenMetric(90)],
+    configs: [...stored.configs, ...samples.map(({ key, offset }) => ({
+      key, config: B.key, value: 400 + offset, median: 400 + offset, mean: 500 + offset, n: 3, attempts: 3,
+      lo: 100 + offset, hi: 1000 + offset, q1: 250 + offset, q3: 700 + offset, sd: Math.sqrt(210000), ci_low: null, ci_high: null,
+    }))],
+    cells: [...stored.cells, ...samples.flatMap(({ key, offset }) => [100, 400, 1000].map((x, i) => ({
+      key, config: B.key, task: stored.tasks[i].task, mean: x + offset, lo: x + offset, hi: x + offset, n: 1, sd: null,
+    })))],
+  };
+}
+
+/** Find the configuration card without matching the task view's percentile controls. */
+const configurationCard = () => within(screen.getByRole("heading", { name: /^Time to first token by configuration/ }).closest("article")!);
+
+it("shows first-token configuration medians independently of the filtered task, lineup and reads", async () => {
+  const requests = serve({ board: firstTokenBoard() });
+  const select = mount([row(A)]);
+  const section = await screen.findByRole("region", { name: "Time and speed" });
+  const task = within(within(section).getByRole("heading", { name: /^By task/ }).closest("article")!);
+  fireEvent.click(task.getByRole("button", { name: "Time to first token, p50" }));
+  fireEvent.change(task.getByRole("searchbox"), { target: { value: "9b9285" } });
+  const config = configurationCard();
+  expect(config.getByText(/outside (?:the|your) lineup/i)).toBeVisible();
+  fireEvent.click(config.getByRole("button", { name: "Show all" }));
+  expect(config.getByRole("img")).toHaveAttribute("data-values", "400");
+  fireEvent.click(config.getByRole("button", { name: "Time to first token, p90" }));
+  expect(config.getByRole("img")).toHaveAttribute("data-values", "1400");
+  expect(task.getByRole("button", { name: "Lineup" })).toHaveAttribute("aria-pressed", "true");
+  expect(task.getByRole("searchbox")).toHaveValue("9b9285");
+  fireEvent.click(task.getByRole("button", { name: "Show all" }));
+  expect(task.getByRole("img")).toHaveAttribute("data-values", "100");
+  fireEvent.click(config.getByRole("button", { name: "Lineup" }));
+  expect(config.getByRole("button", { name: "Show all" })).toBeVisible();
+  expect(task.getByRole("img")).toHaveAttribute("data-values", "100");
+  expect(select).not.toHaveBeenCalled();
+  expect(urls(requests)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}`), apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`)]);
+});
+
+it.each([
+  ["custom", true], ["dataset", true], ["dataset", false],
+] as const)("keeps a single first-token configuration with a measured zero on %s (model groups %s)", async (kind, model) => {
+  const board = timedBoard(0);
+  serve({ board: model ? { ...board, group: MODEL_BOARD.group, configurations: MODEL_BOARD.configurations }
+    : { ...board, group: { ...board.group, kind: "public" } } });
+  const source = { kind, id: BENCHMARK, ...(model ? { settingsId: "setup" } : { groupId: GROUP, partitionId: null }) };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={source} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  await screen.findByRole("region", { name: "Time and speed" });
+  const card = configurationCard();
+  expect(card.getByRole("button", { name: "Time to first token, p50" })).toHaveAttribute("aria-pressed", "true");
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "0");
+  fireEvent.click(card.getByRole("button", { name: "Lineup" }));
+  expect(card.queryByRole("img")).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "0");
+});
+
+it("ranks first-token configurations fastest first, including zero", async () => {
+  serve({ board: timedBoard(0, 875) });
+  mount([]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  expect(configurationCard().getByRole("img")).toHaveAttribute("data-values", "0,875");
+});
+
+it("lists the flat first-token configuration value with its unit instead of ranking identical cells", async () => {
+  serve({ board: timedBoard(875, 875) });
+  mount([]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  const card = configurationCard();
+  expect(card.queryByRole("img")).toBeNull();
+  expect(card.queryByRole("button")).toBeNull();
+  fireEvent.click(card.getByText(/same value wherever measured/));
+  expect(card.getByText(/Time to first token, p50 \(875 ms\)/)).toBeVisible();
+});
+
+it("keeps a single selectable first-token configuration measure beside a flat percentile", async () => {
+  const board = firstTokenBoard();
+  serve({ board: { ...board,
+    cells: board.cells.map((c) => c.key === "ttft_p50_ms" ? { ...c, mean: 400, lo: 400, hi: 400 } : c),
+    configs: board.configs.map((r) => r.key === "ttft_p50_ms" ? { ...r, mean: 400, lo: 400, hi: 400, q1: 400, q3: 400, sd: 0 } : r),
+  } });
+  mount([]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  const card = configurationCard();
+  expect(card.queryByRole("button", { name: "Time to first token, p50" })).toBeNull();
+  expect(card.getByRole("button", { name: "Time to first token, p90" })).toHaveAttribute("aria-pressed", "true");
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "1400");
+});
+
+it("omits the first-token configuration card when only the registry names the measures", async () => {
+  serve({ board: { ...stored, metrics: [...stored.metrics, tokenMetric(50), tokenMetric(90)] } });
+  mount([]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  expect(screen.queryByRole("heading", { name: /^Time to first token by configuration/ })).toBeNull();
+});
 
 /** Open Time and speed's task comparison at the first token delay. */
 async function firstToken() {
