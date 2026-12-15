@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import re
+import textwrap
 from pathlib import Path
+from typing import NamedTuple
+
+import pytest
 
 from scripts.repo_scans import scanned_files
 
@@ -13,20 +17,313 @@ SCANS = ("infra/gcpbatch/*.tf",)
 #: Outside named run and conversion outputs, neither role can delete or overwrite.
 _NON_DELETING = {"roles/storage.objectViewer", "roles/storage.objectCreator"}
 _RUNNER = "google_service_account.runner.email"
+_HEREDOC_START = re.compile(r"<<(-?)([A-Za-z_][A-Za-z0-9_-]*)[ \t]*\r?\n")
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+_BUCKET_IAM_KINDS = (
+    "google_storage_bucket_iam_member",
+    "google_storage_bucket_iam_binding",
+    "google_storage_bucket_iam_policy",
+)
+_MANAGED_FOLDER_IAM_KINDS = (
+    "google_storage_managed_folder_iam_member",
+    "google_storage_managed_folder_iam_binding",
+    "google_storage_managed_folder_iam_policy",
+)
+_CANARY_CAS_LABELS = frozenset({"canary_cas_read", "canary_cas_trees"})
+
+
+class _HclToken(NamedTuple):
+    """Single HCL2 lexical token with character offsets in scrubbed text."""
+
+    kind: str
+    value: str
+    start: int
+    end: int
+
+
+class _HclResource(NamedTuple):
+    """Parsed top-level HCL2 `resource` block with normalized top-level attributes."""
+
+    kind: str
+    label: str
+    raw: str
+    attrs: dict[str, list[tuple[str, ...]]]
+
+
+def _scan_quoted(text: str, start: int) -> int:
+    """Return end index after a double-quoted HCL2 string and its templates."""
+    i, n = start + 1, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+        elif ch == '"':
+            return i + 1
+        elif ch in "$%" and i + 1 < n and text[i + 1] == ch:
+            i += 2
+        elif ch in "$%" and i + 1 < n and text[i + 1] == "{":
+            i = _scan_template_expr(text, i + 2)
+        else:
+            i += 1
+    raise ValueError(f"unterminated HCL string at offset {start}")
+
+
+def _scan_template_expr(text: str, start: int) -> int:
+    """Return end index after the closing `}` of a `${...}` or `%{...}` expression."""
+    i, n, depth = start, len(text), 1
+    while i < n and depth:
+        ch = text[i]
+        if ch == '"':
+            i = _scan_quoted(text, i)
+        elif ch == "<" and _HEREDOC_START.match(text, i):
+            i = _scan_heredoc(text, i)
+        elif ch == "#" or text[i : i + 2] == "//":
+            nl = text.find("\n", i)
+            i = n if nl < 0 else nl + 1
+        elif text[i : i + 2] == "/*":
+            end = text.find("*/", i + 2)
+            if end < 0:
+                raise ValueError(f"unterminated HCL block comment at offset {i}")
+            i = end + 2
+        else:
+            depth += 1 if ch == "{" else -1 if ch == "}" else 0
+            i += 1
+    if depth:
+        raise ValueError(f"unterminated HCL template expression at offset {start}")
+    return i
+
+
+def _scan_heredoc(text: str, start: int) -> int:
+    """Return end index of a `<<IDENT` / `<<-IDENT` heredoc before its final newline."""
+    match = _HEREDOC_START.match(text, start)
+    assert match is not None
+    indented, marker = bool(match.group(1)), match.group(2)
+    pos, n = match.end(), len(text)
+    while pos <= n:
+        nl = text.find("\n", pos)
+        line_end = n if nl < 0 else nl
+        line = text[pos:line_end].rstrip("\r")
+        if (line.lstrip(" \t") if indented else line) == marker:
+            return line_end
+        if nl < 0:
+            break
+        pos = nl + 1
+    raise ValueError(f"unterminated HCL heredoc {marker!r} at offset {start}")
+
+
+def _strip_hcl_comments(text: str) -> str:
+    """Strip `#`, `//`, and `/* ... */` comments outside HCL2 strings and heredocs."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            end = _scan_quoted(text, i)
+            out.append(text[i:end])
+            i = end
+        elif ch == "<" and _HEREDOC_START.match(text, i):
+            end = _scan_heredoc(text, i)
+            out.append(text[i:end])
+            i = end
+        elif ch == "#" or text[i : i + 2] == "//":
+            nl = text.find("\n", i)
+            i = n if nl < 0 else nl
+        elif text[i : i + 2] == "/*":
+            end = text.find("*/", i + 2)
+            if end < 0:
+                raise ValueError(f"unterminated HCL block comment at offset {i}")
+            out.append("\n" * text[i : end + 2].count("\n") + " ")
+            i = end + 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _tokenize_hcl(scrubbed: str) -> list[_HclToken]:
+    """Tokenize comment-stripped HCL2 text into strings, heredocs, and symbols."""
+    tokens: list[_HclToken] = []
+    i, n = 0, len(scrubbed)
+    while i < n:
+        ch = scrubbed[i]
+        if ch in " \t\r":
+            i += 1
+        elif ch == "\n":
+            tokens.append(_HclToken("NL", "\n", i, i + 1))
+            i += 1
+        elif ch == '"':
+            end = _scan_quoted(scrubbed, i)
+            tokens.append(_HclToken("STR", scrubbed[i:end], i, end))
+            i = end
+        elif ch == "<" and _HEREDOC_START.match(scrubbed, i):
+            end = _scan_heredoc(scrubbed, i)
+            tokens.append(_HclToken("HEREDOC", scrubbed[i:end], i, end))
+            i = end
+        elif ch in "{}[]()=":
+            tokens.append(_HclToken(ch, ch, i, i + 1))
+            i += 1
+        elif match := _IDENT.match(scrubbed, i):
+            tokens.append(_HclToken("IDENT", match.group(0), i, match.end()))
+            i = match.end()
+        else:
+            tokens.append(_HclToken("OTHER", ch, i, i + 1))
+            i += 1
+    return tokens
+
+
+def _expr_tokens(expr: str) -> tuple[str, ...]:
+    """Return normalized non-newline token values for an HCL2 attribute expression."""
+    return tuple(
+        tok.value
+        for tok in _tokenize_hcl(_strip_hcl_comments(expr))
+        if tok.kind != "NL"
+    )
+
+
+_SHARED_BUCKET_MEMBERS = frozenset(
+    {
+        _expr_tokens('"serviceAccount:${google_service_account.runner.email}"'),
+        _expr_tokens('"serviceAccount:${google_service_account.worker.email}"'),
+    }
+)
+_CAS_BUCKET_EXPR = _expr_tokens("data.google_storage_bucket.cas.name")
+_CANARY_FOLDER_FOR_EACH = _expr_tokens("google_storage_managed_folder.canary_job")
+_CANARY_FOLDER_BUCKET = _expr_tokens("each.value.bucket")
+_CANARY_FOLDER_NAME = _expr_tokens("each.value.name")
+_CANARY_FOLDER_MEMBER = _expr_tokens(
+    '"serviceAccount:${google_service_account.canary_runner[each.key].email}"'
+)
+
+
+def _parse_block_attrs(tokens: list[_HclToken]) -> dict[str, list[tuple[str, ...]]]:
+    """Parse top-level `name = expr` attributes, ignoring nested blocks."""
+    attrs: dict[str, list[tuple[str, ...]]] = {}
+    i, n = 0, len(tokens)
+    while i < n:
+        if tokens[i].kind == "NL":
+            i += 1
+            continue
+        if tokens[i].kind == "IDENT" and i + 1 < n and tokens[i + 1].kind == "=":
+            name = tokens[i].value
+            i += 2
+            expr: list[str] = []
+            depth = 0
+            while i < n:
+                kind = tokens[i].kind
+                if kind == "NL" and depth == 0:
+                    i += 1
+                    break
+                if kind in "{[(":
+                    depth += 1
+                elif kind in "}])":
+                    depth -= 1
+                if kind != "NL":
+                    expr.append(tokens[i].value)
+                i += 1
+            attrs.setdefault(name, []).append(tuple(expr))
+            continue
+        depth = 0
+        while i < n:
+            kind = tokens[i].kind
+            if kind == "{":
+                depth += 1
+            elif kind == "}":
+                depth -= 1
+                if depth == 0:
+                    i += 1
+                    break
+            elif kind == "NL" and depth == 0:
+                i += 1
+                break
+            i += 1
+    return attrs
+
+
+def _label_text(tok: _HclToken) -> str:
+    """Return unquoted label text from an HCL2 string or identifier token."""
+    return tok.value[1:-1] if tok.kind == "STR" else tok.value
+
+
+def _parse_resources(text: str) -> list[_HclResource]:
+    """Extract all top-level HCL2 `resource` blocks and their normalized attributes."""
+    scrubbed = _strip_hcl_comments(text)
+    tokens = _tokenize_hcl(scrubbed)
+    found: list[_HclResource] = []
+    header: list[_HclToken] = []
+    i, n = 0, len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if tok.kind == "NL":
+            i += 1
+            continue
+        if tok.kind == "}":
+            raise ValueError(f"unexpected '}}' at top level at offset {tok.start}")
+        if tok.kind != "{":
+            header.append(tok)
+            i += 1
+            continue
+        open_idx = i
+        depth, i = 1, i + 1
+        while i < n and depth:
+            depth += 1 if tokens[i].kind == "{" else -1 if tokens[i].kind == "}" else 0
+            i += 1
+        if depth:
+            raise ValueError(f"unterminated HCL block at offset {tok.start}")
+        close_idx = i - 1
+        if (
+            len(header) == 3
+            and header[0].kind == "IDENT"
+            and header[0].value == "resource"
+            and header[1].kind in {"STR", "IDENT"}
+            and header[2].kind in {"STR", "IDENT"}
+        ):
+            found.append(
+                _HclResource(
+                    kind=_label_text(header[1]),
+                    label=_label_text(header[2]),
+                    raw=scrubbed[header[0].start : tokens[close_idx].end],
+                    attrs=_parse_block_attrs(tokens[open_idx + 1 : close_idx]),
+                )
+            )
+        header.clear()
+    return found
+
+
+def _all_resources() -> list[_HclResource]:
+    """All top-level HCL2 `resource` blocks across the scanned Terraform files."""
+    return [
+        res
+        for path in scanned_files(ROOT, SCANS, untracked=True)
+        for res in _parse_resources(path.read_text())
+    ]
 
 
 def _blocks(kind: str) -> list[str]:
-    """Every `resource "<kind>"` block, matched by brace depth, not by indentation."""
-    found = []
-    for path in scanned_files(ROOT, SCANS, untracked=True):
-        text = path.read_text()
-        for start in re.finditer(rf'resource "{kind}" "[^"]+" \{{', text):
-            depth, index = 1, start.end()
-            while depth and index < len(text):
-                depth += {"{": 1, "}": -1}.get(text[index], 0)
-                index += 1
-            found.append(text[start.start() : index])
-    return found
+    """Every comment-stripped `resource "<kind>"` block across the scanned files."""
+    return [res.raw for res in _all_resources() if res.kind == kind]
+
+
+def _is_allowed_bucket_iam_resource(res: _HclResource) -> bool:
+    """Allow only shared runner/worker member grants or the exact canary CAS pair."""
+    if res.kind != "google_storage_bucket_iam_member":
+        return False
+    members = res.attrs.get("member", [])
+    if len(members) == 1 and members[0] in _SHARED_BUCKET_MEMBERS:
+        return True
+    buckets = res.attrs.get("bucket", [])
+    return res.label in _CANARY_CAS_LABELS and buckets == [_CAS_BUCKET_EXPR]
+
+
+def _is_allowed_managed_folder_iam_resource(res: _HclResource) -> bool:
+    """Allow only the per-job canary managed-folder member grant."""
+    return (
+        res.kind == "google_storage_managed_folder_iam_member"
+        and res.label == "canary_job_objects"
+        and res.attrs.get("for_each") == [_CANARY_FOLDER_FOR_EACH]
+        and res.attrs.get("bucket") == [_CANARY_FOLDER_BUCKET]
+        and res.attrs.get("managed_folder") == [_CANARY_FOLDER_NAME]
+        and res.attrs.get("member") == [_CANARY_FOLDER_MEMBER]
+    )
 
 
 def _write_table() -> dict[str, str]:
@@ -127,3 +424,249 @@ def test_skill2env_phase_outputs_allow_progress_replacement_without_control_writ
         control.startswith(prefix) and role != "roles/storage.objectViewer"
         for prefix, role in table.items()
     )
+
+
+def test_only_the_shared_accounts_and_the_canary_cas_pair_hold_bucket_grants() -> None:
+    """Every bucket IAM block targets runner/worker or an exact canary CAS grant."""
+    resources = [res for res in _all_resources() if res.kind in _BUCKET_IAM_KINDS]
+    assert resources
+    canary_labels = {res.label for res in resources if res.label in _CANARY_CAS_LABELS}
+    assert canary_labels == _CANARY_CAS_LABELS
+    unexpected = [
+        f"{res.kind}.{res.label}"
+        for res in resources
+        if not _is_allowed_bucket_iam_resource(res)
+    ]
+    assert not unexpected, f"unexpected bucket IAM blocks: {unexpected}"
+
+
+def test_only_per_job_canary_folders_hold_managed_folder_grants() -> None:
+    """Every managed-folder IAM block is scoped to each canary's own job folder."""
+    resources = [
+        res for res in _all_resources() if res.kind in _MANAGED_FOLDER_IAM_KINDS
+    ]
+    assert [res.label for res in resources] == ["canary_job_objects"]
+    unexpected = [
+        f"{res.kind}.{res.label}"
+        for res in resources
+        if not _is_allowed_managed_folder_iam_resource(res)
+    ]
+    assert not unexpected, f"unexpected managed-folder IAM blocks: {unexpected}"
+
+
+def test_hcl_scrubber_and_parser_handle_comments_whitespace_strings_and_heredocs() -> (
+    None
+):
+    """HCL2 scrubber and parser handle comments, whitespace, strings, and heredocs."""
+    sample = textwrap.dedent(
+        r"""
+        # resource "google_storage_bucket_iam_member" "commented_hash" {
+        #   bucket = google_storage_bucket.batch.name
+        # }
+        // resource "google_storage_bucket_iam_member" "commented_slash" {
+        //   bucket = google_storage_bucket.batch.name
+        // }
+        /* resource "google_storage_bucket_iam_member" "commented_block" {
+             bucket = google_storage_bucket.batch.name
+           } */
+        locals {
+          url = "https://example.com/#not-comment/*also-not*/"
+          script = <<EOF
+        # keep hash
+        // keep slash
+        /* keep block */
+          EOF
+        resource "google_storage_bucket_iam_member" "inside_heredoc" {
+          bucket = google_storage_bucket.batch.name
+        }
+        EOF
+          indented = <<-END
+            }
+            resource "google_storage_bucket_iam_member" "inside_indented" {
+              bucket = google_storage_bucket.batch.name
+            }
+          END
+        }
+        /* leading */ resource "google_storage_bucket_iam_member" "leading_comment" {
+          bucket = google_storage_bucket.batch.name # trailing comment
+          role   = "roles/storage.objectViewer" // slash comment
+          member = "serviceAccount:${lookup(local.m, "}", "x")}"
+          condition {
+            title      = "tricky \"}\\ }"
+            note       = "ends with backslash \\"
+            member     = "serviceAccount:${google_service_account.runner.email}"
+            expression = <<-EXPR
+              member = "serviceAccount:${google_service_account.runner.email}"
+            EXPR
+          }
+        }
+        """
+    )
+    scrubbed = _strip_hcl_comments(sample)
+    assert '"https://example.com/#not-comment/*also-not*/"' in scrubbed
+    assert "# keep hash" in scrubbed
+    assert "commented_hash" not in scrubbed
+    assert "commented_slash" not in scrubbed
+    assert "commented_block" not in scrubbed
+
+    resources = _parse_resources(sample)
+    assert [(r.kind, r.label) for r in resources] == [
+        ("google_storage_bucket_iam_member", "leading_comment")
+    ]
+    [res] = resources
+    assert res.attrs["bucket"] == [_expr_tokens("google_storage_bucket.batch.name")]
+    assert res.attrs["member"] == [
+        _expr_tokens('"serviceAccount:${lookup(local.m, "}", "x")}"')
+    ]
+    assert not _is_allowed_bucket_iam_resource(res)
+
+    body = (
+        "\n"
+        "  for_each = local.job_accounts\n"
+        "  bucket   = google_storage_bucket.batch.name\n"
+        '  role     = "roles/storage.objectViewer"\n'
+        '  member   = "serviceAccount:${each.value.email}"\n'
+        "}\n"
+    )
+    for header in (
+        'resource "google_storage_bucket_iam_member" "extra" {',
+        'resource  "google_storage_bucket_iam_member"  "extra"  {',
+        'resource\t"google_storage_bucket_iam_member"\t"extra"{',
+        'resource"google_storage_bucket_iam_member""extra"{',
+        '/* inline */ resource "google_storage_bucket_iam_member" "extra" {',
+        'resource /* a */ "google_storage_bucket_iam_member" /* b */ "extra" /* c */ {',
+        'resource\n  "google_storage_bucket_iam_member"\n  "extra"\n{',
+        "resource google_storage_bucket_iam_member extra {",
+    ):
+        parsed = _parse_resources(header + body)
+        assert len(parsed) == 1, f"missed header: {header!r}"
+        assert parsed[0].kind == "google_storage_bucket_iam_member"
+        assert parsed[0].label == "extra"
+        assert not _is_allowed_bucket_iam_resource(parsed[0])
+
+    for broken in (
+        'resource "google_storage_bucket_iam_member" "x" { a = "unterminated }',
+        '/* unterminated comment resource "google_storage_bucket_iam_member" "x" {}',
+        'resource "google_storage_bucket_iam_member" "x" {\n  a = <<EOF\n  hello\n',
+        'resource "google_storage_bucket_iam_member" "x" {',
+    ):
+        with pytest.raises(ValueError):
+            _parse_resources(broken)
+
+
+def test_bucket_and_folder_iam_allow_list_rejects_forbidden_mutations() -> None:
+    """Allow-list rejects canary Batch grants, aliases, bindings, and extra labels."""
+    disallowed_bucket = [
+        """
+        resource "google_storage_bucket_iam_member" "canary_batch_read" {
+          for_each = google_service_account.canary_runner
+          bucket   = google_storage_bucket.batch.name
+          role     = "roles/storage.objectViewer"
+          member   = "serviceAccount:${each.value.email}"
+        }
+        """,
+        (
+            'resource "google_storage_bucket_iam_member" "canary_batch_interp" {\n'
+            "  for_each = var.job_identity_canaries\n"
+            '  bucket   = "${var.project_id}-batch"\n'
+            '  role     = "roles/storage.objectViewer"\n'
+            '  member   = "serviceAccount:'
+            '${google_service_account.canary_runner[each.key].email}"\n'
+            "}\n"
+        ),
+        """
+        locals { job_accounts = google_service_account.canary_runner }
+        resource "google_storage_bucket_iam_member" "x" {
+          for_each = local.job_accounts
+          bucket   = google_storage_bucket.batch.name
+          role     = "roles/storage.objectViewer"
+          member   = "serviceAccount:${each.value.email}"
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_member" "runner_batch_read" {
+          for_each = local.all_runners
+          bucket   = google_storage_bucket.batch.name
+          role     = "roles/storage.objectViewer"
+          member   = "serviceAccount:${each.value.email}"
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_member" "canary_cas_read" {
+          for_each = google_service_account.canary_runner
+          bucket   = google_storage_bucket.batch.name
+          role     = "roles/storage.objectViewer"
+          member   = "serviceAccount:${each.value.email}"
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_member" "canary_extra" {
+          for_each = google_service_account.canary_runner
+          bucket   = data.google_storage_bucket.cas.name
+          role     = "roles/storage.objectAdmin"
+          member   = "serviceAccount:${each.value.email}"
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_binding" "runner_batch" {
+          bucket  = google_storage_bucket.batch.name
+          role    = "roles/storage.objectViewer"
+          members = ["serviceAccount:${google_service_account.runner.email}"]
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_policy" "batch_policy" {
+          bucket      = google_storage_bucket.batch.name
+          policy_data = data.google_iam_policy.batch.policy_data
+        }
+        """,
+    ]
+    for snippet in disallowed_bucket:
+        [res] = _parse_resources(snippet)
+        assert not _is_allowed_bucket_iam_resource(res), snippet
+
+    allowed_bucket = [
+        """
+        resource "google_storage_bucket_iam_member" "runner_batch_read" {
+          bucket /* c */ = google_storage_bucket.batch.name
+          role           = "roles/storage.objectViewer"
+          member /* c */ = "serviceAccount:${google_service_account.runner.email}" # ok
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_member" "canary_cas_read" {
+          for_each = google_service_account.canary_runner
+          bucket   = data . google_storage_bucket /* c */ . cas . name
+          role     = "roles/storage.objectViewer"
+          member   = "serviceAccount:${each.value.email}"
+        }
+        """,
+    ]
+    for snippet in allowed_bucket:
+        [res] = _parse_resources(snippet)
+        assert _is_allowed_bucket_iam_resource(res), snippet
+
+    disallowed_folder = [
+        """
+        resource "google_storage_managed_folder_iam_binding" "canary_job_objects" {
+          bucket         = google_storage_bucket.batch.name
+          managed_folder = "jobs/"
+          role           = "roles/storage.objectAdmin"
+          members        = ["serviceAccount:${google_service_account.runner.email}"]
+        }
+        """,
+        (
+            'resource "google_storage_managed_folder_iam_member" '
+            '"canary_job_objects" {\n'
+            "  for_each       = google_storage_managed_folder.canary_job\n"
+            "  bucket         = each.value.bucket\n"
+            '  managed_folder = "jobs/"\n'
+            "  role = google_project_iam_custom_role.canary_job_objects[0].id\n"
+            '  member         = "serviceAccount:'
+            '${google_service_account.canary_runner[each.key].email}"\n'
+            "}\n"
+        ),
+    ]
+    for snippet in disallowed_folder:
+        [res] = _parse_resources(snippet)
+        assert not _is_allowed_managed_folder_iam_resource(res), snippet
