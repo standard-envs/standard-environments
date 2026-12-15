@@ -10,6 +10,7 @@ import {
 
 import {
   agentOffersByokModel,
+  agentOffersAnyByokModel,
   agentOffersGatewayModel,
   credentialListingRefusal,
   agentOffersModel,
@@ -1317,6 +1318,97 @@ describe("ownKeyRouteLacksModel on a route never read (STA-866)", () => {
     expect(
       ownKeyRouteLacksModel(withRoute({ state: "gateway_proven", choices: [], freshness: "unavailable" }), "anthropic/haiku", "cred-a"),
     ).toBe(false);
+  });
+});
+
+describe("saved own-key gateway names", () => {
+  const credentialId = "44444444-4444-4444-8444-444444444444";
+  /** A listing item carries both names regardless of its position on the card. */
+  function model(id: string, provider = "openrouter"): AgentCatalogModel {
+    return {
+      provider, providerModelId: id, harborModelName: `${provider}/${id}`, displayName: id,
+      contextLength: 8192, inputModalities: ["text"], outputModalities: ["text"],
+      supportedParameters: [], price: null, efforts: [], isFree: false, available: true,
+    };
+  }
+  /** A credential route with the choices the card held before the listing arrived. */
+  function card(choices: string[], provider?: string): AgentRosterEntry {
+    return agent({
+      modelRoutes: [{
+        credentialId, provider, gateway: "litellm",
+        catalog: { state: "gateway_proven", freshness: "fresh", choices, truncated: choices.length === 200 },
+      }],
+    });
+  }
+  /** A fresh response from the selected credential. */
+  function listings(items: AgentCatalogModel[]) {
+    return new Map([[credentialId, { freshness: "fresh" as const, liveAccountCatalog: false, items, total: items.length }]]);
+  }
+
+  it("keeps both saved OpenRouter names when the model moves past position 200", () => {
+    const page = Array.from({ length: 200 }, (_, index) => `vendor/a${String(index).padStart(3, "0")}`);
+    const items = [...page, "vendor/m", "vendor/z001", "vendor/z002"].map((id) => model(id));
+    const original = card(page, "openrouter");
+    const [row] = rosterWithListings([original], listings(items));
+    expect(agentOffersByokModel(row, "vendor/m", credentialId)).toBe(true);
+    expect(agentOffersByokModel(row, "openrouter/vendor/m", credentialId)).toBe(true);
+    expect(ownKeyRouteLacksModel(row, "vendor/m", credentialId)).toBe(false);
+    expect(ownKeyRouteLacksModel(row, "openrouter/vendor/m", credentialId)).toBe(false);
+    expect(row.modelRoutes![0].catalog.choices.slice(200)).toEqual([
+      "openrouter/vendor/m", "openrouter/vendor/z001", "openrouter/vendor/z002",
+    ]);
+    expect(agentOffersAnyByokModel(row, "vendor/m")).toBe(false);
+    expect(agentOffersByokModel(row, "vendor/m", "other")).toBe(false);
+    expect(agentOffersByokModel(original, "vendor/m", credentialId)).toBe(false);
+    expect(items[200].providerModelId).toBe("vendor/m");
+    expect(rosterWithListings([row], listings(items))).toEqual([row]);
+  });
+
+  it.each(["cheaperinference", undefined])("does not infer a listing-only alternate on a %s route", (provider) => {
+    const item = model("vendor/m", provider);
+    const [row] = rosterWithListings([card([], provider)], listings([item]));
+    expect(agentOffersByokModel(row, item.harborModelName, credentialId)).toBe(true);
+    expect(agentOffersByokModel(row, "vendor/m", credentialId)).toBe(false);
+  });
+
+  it("keeps ambiguous alternates out of membership even when only one contender is available", () => {
+    const first = model("vendor/m");
+    const second = { ...first, harborModelName: "openrouter/vendor/other", available: false };
+    const [row] = rosterWithListings([card(["vendor/m"], "openrouter")], listings([first, second]));
+    expect(agentOffersByokModel(row, "vendor/m", credentialId)).toBe(false);
+    expect(row.modelRoutes![0].catalog.choices).toEqual(["openrouter/vendor/m"]);
+  });
+
+  it("resolves ambiguous embedded names the same way before the first overlay", () => {
+    const first = model("vendor/m");
+    const second = { ...first, harborModelName: "openrouter/vendor/other", available: false };
+    const original = card(["vendor/m"], "openrouter");
+    const route = original.modelRoutes![0];
+    for (const models of [[first, second], [second, first]]) {
+      const row = { ...original, modelRoutes: [{ ...route, catalog: { ...route.catalog, models } }] };
+      expect(agentOffersByokModel(row, "vendor/m", credentialId)).toBe(false);
+      expect(ownKeyRouteLacksModel(row, "vendor/m", credentialId)).toBe(true);
+      expect(agentOffersByokModel(row, first.harborModelName, credentialId)).toBe(true);
+    }
+  });
+
+  it.each([true, false])("reserves the exact Harbor name before testing availability (%s)", (available) => {
+    const exact = { ...model("m", "cheaperinference"), available };
+    const other = { ...model("cheaperinference/m", "cheaperinference"), available: !available };
+    const original = card(["cheaperinference/m", "cheaperinference/cheaperinference/m"], "cheaperinference");
+    const pick: RunTargetSelection = {
+      harness: "goose", credentialId, gateway: "litellm", credentialSource: "byo_api_key", providerModelId: "cheaperinference/m",
+    };
+    for (const items of [[other, exact], [exact, other]]) {
+      const response = listings(items);
+      const [row] = rosterWithListings([original], response);
+      expect(agentOffersByokModel(row, "cheaperinference/m", credentialId)).toBe(available);
+      expect(ownKeyRouteLacksModel(row, "cheaperinference/m", credentialId)).toBe(!available);
+      expect(agentOffersByokModel(row, "cheaperinference/cheaperinference/m", credentialId)).toBe(!available);
+      expect(credentialListingRefusal([row], [pick], response)).toBe(
+        available ? null : "credential 44444444: cheaperinference/m is unavailable on this account",
+      );
+    }
   });
 });
 

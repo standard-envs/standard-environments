@@ -360,7 +360,7 @@ list and starts the live search at the first query, Free only change or Show mor
 embedded `modelCatalog` or `gatewayModels` is `truncated` it offers Show more before any
 search, and pressing it runs the first page (offset 0). `useDelistedTargetConfirmation` is
 unchanged: a saved pick past the embedded page still does its one `limit=1` lookup, and a
-confirmed-delisted model is still refused as "no longer offered". Since STA-872 a stored plugin
+confirmed-delisted platform pick is still refused as "no longer offered". Since STA-872 a stored plugin
 card's route on each own key its picks name holds that key's whole fresh stored list, each model
 under its choice id (`_own_key_route(models=True)`); `storedListings` (harness-routing.ts) hands it
 to the plugin page and its selector as that key's listing, so no listing read is sent for it and a
@@ -372,6 +372,15 @@ card did not pick) proves no absence: `ownKeyRouteUnread` (harness-routing.ts) k
 `routeLacksModelRefusal` (target-refusal.ts) says "<key>'s model list has not loaded" until its listing lands, for
 the launchers too; the refusal still blocks Save and Run, and read, unavailable and populated routes are worded as before.
 Not verified here: Zero-served cards in a live database (the checks used synthetic transport).
+
+The Settings, Workbench and benchmark pickers show one option per key and Harbor
+name on a fresh gateway list. Both supported IDs find that option. A new pick uses
+the roster's selection ID or, for a model only the full listing supplies, its Harbor
+name. Reopening, clicking or pressing Enter on the selection keeps the saved ID,
+including both `model` and `picked_model` on a plugin save. Each role keeps its own
+spelling. The selected key supplies the price, availability and reasoning tiers.
+When a search misses the selected row, the picker pins it without counting it as
+a match. Free only still hides a paid row.
 
 A row picked from that search on a gateway route launches on the gateway even when
 it is past the embedded page (2026-10-07): `agentOffersGatewayModel` accepts a

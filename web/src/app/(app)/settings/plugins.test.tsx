@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -522,6 +522,99 @@ const ANTHROPIC_LISTING: api.CredentialModelListing = {
   ],
 };
 
+const BARE = "vendor/m";
+const QUALIFIED = "openrouter/vendor/m";
+
+/** Reopen on the first page, then release the full key listing and inspect the save request. */
+it.each([
+  ["role", 200, "vendor/a001", BARE, "click"],
+  ["role", 201, "vendor/a001", QUALIFIED, "click"],
+  ["role", 201, BARE, BARE, "click"],
+  ["role", 200, QUALIFIED, QUALIFIED, "click"],
+  ["single", 200, QUALIFIED, QUALIFIED, "save"],
+  ["harbor-checks", 201, BARE, BARE, "save"],
+  ["role", 200, BARE, BARE, "save"],
+  ["role", 201, QUALIFIED, QUALIFIED, "save"],
+  ["role", 0, BARE, null, "removed"],
+] as const)("preserves %s gateway spelling at position %i from %s to %s on %s", async (form, rank, saved, expected, action) => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  const key = { ...ANTHROPIC_KEY, id: CREDENTIAL_ID, provider: "openrouter", label: "OR-fixture" };
+  const pick = { agent: "langgraph", model: saved, pickedModel: saved, credentialId: key.id,
+    agentOptions: {}, clis: ["langgraph"], gateway: "litellm" as const };
+  const plugin = form === "harbor-checks" ? form : "alert-triage";
+  const settings = { ...UNSET, plugin, clis: pick.clis,
+    ...(form === "role" ? { roles: [{ ...pick, role: "triage" }] } : pick) };
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue(form === "harbor-checks" ? [] : [settings]);
+  vi.mocked(pluginsApi.fetchHarborChecksPick).mockResolvedValue({ ...NO_CHECKER, ...pick });
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([key]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const ids = Array.from({ length: 200 }, (_, index) => `vendor/a${String(index).padStart(3, "0")}`);
+  if (rank === 200) ids.shift();
+  if (rank) ids.push(BARE);
+  ids.push("vendor/z001", "vendor/z002");
+  const items = ids.map((id) => ({
+    ...AGY_MODEL, providerModelId: id, harborModelName: `openrouter/${id}`, provider: "openrouter",
+    displayName: id === BARE ? "Boundary Model" : `Filler ${id}`, efforts: [], isFree: false,
+  }));
+  if (action === "click") serveLanggraphCard(key, ids.slice(0, 200), ids.length, "dev-contributor");
+  const roster = stubAgentRoster({ items: [{ ...LANGGRAPH_ROSTER, modelRoutes: [{
+    credentialId: key.id, provider: key.provider, credentialLabel: key.label, gateway: "litellm",
+    catalog: { state: "gateway_proven", freshness: "fresh", choices: ids.slice(0, 200), providerTotal: ids.length, truncated: true },
+  }] }] });
+  const response = Promise.withResolvers<api.CredentialModelListing>();
+  const reads = vi.spyOn(api, "fetchCredentialModels").mockReturnValue(response.promise);
+  const search = vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0, providerTotal: 0 });
+  const puts: unknown[] = [];
+  const path = form === "harbor-checks" ? "/settings/harbor-checks" : "/settings/plugins/mine/alert-triage";
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (!String(url).endsWith(path) || init?.method !== "PUT") throw new Error("Unexpected request");
+    const body = JSON.parse(String(init.body));
+    puts.push(body);
+    return Response.json({ ...settings, ...body, targets: [], updated_at: null,
+      roles: body.roles ? [{ role: "triage", clis: pick.clis, gateway: "litellm", ...body.roles.triage }] : [] });
+  });
+  nav.go(`/settings?section=plugins&plugin=${plugin}`);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = render(<QueryClientProvider client={client}><Plugins /></QueryClientProvider>);
+  const route = await appears(() => container.querySelector("select[aria-label='langgraph route']"));
+  expect(route).toHaveValue(`byok:${key.id}`);
+  const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]')!;
+  if (rank !== 200 && saved === BARE) expect(save).toBeDisabled();
+  await act(async () => { response.resolve({ items, total: items.length, freshness: "fresh", liveAccountCatalog: false }); });
+  await appears(() => container.querySelector('button[role="option"][aria-label^="Filler vendor/z002 ("]'));
+  expect(reads.mock.calls.map(([id]) => id)).toEqual([key.id]);
+  expect(roster.models).toHaveBeenCalledTimes(action === "click" ? 0 : 1);
+  expect(search).not.toHaveBeenCalled();
+  const boundary = container.querySelector<HTMLButtonElement>('button[role="option"][aria-label^="Boundary Model ("]');
+  if (!expected) {
+    expect(boundary).toBeNull();
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("OR-fixture does not offer vendor/m");
+    expect(puts).toEqual([]);
+    return;
+  }
+  expect(boundary).toBeEnabled();
+  expect(boundary).toHaveAccessibleName(expect.stringContaining(`Boundary Model (${expected})`));
+  if (action === "click") fireEvent.click(boundary!);
+  expect(container.querySelectorAll('button[role="option"][aria-selected="true"]')).toHaveLength(1);
+  expect(container.querySelector('button[role="option"][aria-selected="true"]')).toHaveAccessibleName(
+    expect.stringContaining(`Boundary Model (${expected})`),
+  );
+  expect(container.querySelector('[aria-label="langgraph model selection"]')).toHaveTextContent(`✓ Selected modelBoundary Model${expected}`);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  const result = await appears(() => container.querySelector('form button[type="submit"] ~ :is([role="status"], [role="alert"])'));
+  const wire = { agent: "langgraph", credential_id: key.id, model: expected, picked_model: expected, agent_options: {} };
+  expect(puts).toEqual([form === "role" ? {
+    agent: null, credential_id: null, model: null, picked_model: null, agent_options: {}, roles: { triage: wire },
+  } : wire]);
+  expect(result).toHaveTextContent("Saved.");
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(roster.models).toHaveBeenCalledTimes(action === "click" ? 0 : 1);
+  expect(search).not.toHaveBeenCalled();
+});
+
 /** The Alert triage card (2026-11-12): langgraph's only models are what the caller's API
  *  keys reach, so the picker reads the plugin roster, offers the key and saves the pick. */
 it("picks a graph harness on an API key the gateway can call", async () => {
@@ -686,6 +779,65 @@ it("reads only the saved pick's key on open and sends no catalog search", async 
   expect(search).not.toHaveBeenCalled();
 });
 
+/** A stored langgraph card carries either the whole key list or the first page and a total. */
+function serveLanggraphCard(key: Credential, choices: string[], listing: Record<string, unknown>[] | number, userId = "dev-admin") {
+  const card = {
+    row: {
+      name: "langgraph", state: "available", credential_provider: null, credential_kinds: [],
+      satisfying_credential_id: null, satisfying_credential_source: null, reason: null,
+      routing: {
+        classification: "unproven", routing_mechanism: "undetermined", accepted_providers: [],
+        model_name_separator: "/", credential_channel: "undetermined", source_sha256: "langgraph-fixture",
+        gateway_blocker: null, gateway_smoke_proven: false, gateway_smoke_model: null,
+        evidence_freshness: "fresh", evidence_error: null,
+      },
+      model_catalog: { state: "unknown", choices: [] },
+      model_routes: [{
+        provider: key.provider, credential_id: key.id, credential_label: key.label, gateway: "litellm",
+        catalog: {
+          state: "gateway_proven", choices, freshness: "fresh",
+          ...(typeof listing === "number" ? { provider_total: listing, truncated: true }
+            : { provider_total: listing.length, truncated: false, models: listing }),
+        },
+      }],
+    },
+    shared_models: {},
+    credential_ids: [key.id],
+  };
+  zeroCards.answer = [{ userId, dirtyVersion: null, arrivedAt: Date.now(), cards: [{ userId, harness: "langgraph", card }] }];
+}
+
+it("keeps opposite saved spellings on two roles sharing one whole key list", async () => {
+  const key = { ...ANTHROPIC_KEY, provider: "openrouter", label: "OR-fixture" };
+  serveLanggraphCard(key, [BARE], [{
+    provider_model_id: BARE, harbor_model_name: QUALIFIED, provider: "openrouter",
+    display_name: "Shared model", is_free: false, available: true,
+  }]);
+  const roles = [["triage", BARE], ["reviewer", QUALIFIED]];
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{
+    ...UNSET, plugin: "alert-triage", launch: "admins", clis: ["langgraph"], roles: roles.map(([role, model]) => ({
+      role, agent: "langgraph", clis: ["langgraph"], gateway: "litellm", model, pickedModel: model,
+      credentialId: key.id, agentOptions: {},
+    })),
+  }]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([key]);
+  const listings = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({ items: [], total: 0, freshness: "fresh" });
+  const roster = stubAgentRoster({ items: [LANGGRAPH_ROSTER] });
+  nav.go("/settings?section=plugins&plugin=alert-triage");
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <Plugins />
+  </QueryClientProvider>);
+  for (const [role, id] of roles) {
+    const group = await appears(() => screen.queryByRole("group", { name: `How the ${role} role runs` }));
+    const option = await appears(() => group.querySelector('button[role="option"][aria-label^="Shared model ("]'));
+    expect(option).toHaveAttribute("aria-selected", "true");
+    expect(option).toHaveAccessibleName(expect.stringContaining(`(${id})`));
+    expect(within(group).queryByRole("alert")).toBeNull();
+  }
+  expect(listings).not.toHaveBeenCalled();
+  expect(roster.models).not.toHaveBeenCalled();
+});
+
 /** A card carries the whole list of the key its picks name, so two roles on that key open on
  *  their models with no listing read, and a listed but unavailable pick is refused at once (STA-872). */
 it("opens two roles on a card's whole key list with no listing read", async () => {
@@ -718,29 +870,7 @@ it("opens two roles on a card's whole key list with no listing read", async () =
     available,
     ...(available ? {} : { availability_reason: "provider_unavailable" }),
   });
-  const card = {
-    row: {
-      name: "langgraph", state: "available", credential_provider: null, credential_kinds: [],
-      satisfying_credential_id: null, satisfying_credential_source: null, reason: null,
-      routing: {
-        classification: "unproven", routing_mechanism: "undetermined", accepted_providers: [],
-        model_name_separator: "/", credential_channel: "undetermined", source_sha256: "langgraph-fixture",
-        gateway_blocker: null, gateway_smoke_proven: false, gateway_smoke_model: null,
-        evidence_freshness: "fresh", evidence_error: null,
-      },
-      model_catalog: { state: "unknown", choices: [] },
-      model_routes: [{
-        provider: "anthropic", credential_id: ANTHROPIC_KEY_ID, credential_label: "anthropic_api_key_main", gateway: "litellm",
-        catalog: {
-          state: "gateway_proven", choices: [haiku.harborModelName, sonnet.harborModelName], freshness: "fresh",
-          provider_total: 2, truncated: false, models: [stored(haiku), stored(sonnet, false)],
-        },
-      }],
-    },
-    shared_models: {},
-    credential_ids: [ANTHROPIC_KEY_ID],
-  };
-  zeroCards.answer = [{ userId: "dev-admin", dirtyVersion: null, arrivedAt: Date.now(), cards: [{ userId: "dev-admin", harness: "langgraph", card }] }];
+  serveLanggraphCard(ANTHROPIC_KEY, [haiku.harborModelName, sonnet.harborModelName], [stored(haiku), stored(sonnet, false)]);
   vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([roled]);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
   const listings = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);

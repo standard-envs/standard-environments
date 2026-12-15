@@ -12,6 +12,7 @@ import { providerLabel } from "@/lib/credential-catalog";
 import {
   OWNER_KEYS_PROVIDER,
   catalogUnavailableReasonLabel,
+  currentListing,
   gatewayModelId,
   isByokRoute,
   ownerKeysProviderLabel,
@@ -23,6 +24,8 @@ import {
   directModelOptions,
   idOnlyOption,
   mergeModelOptions,
+  modelOptionIds,
+  modelOptionKey,
   ownerKeysModelOptions,
   rankAndFilterModelOptions,
   type ModelRoute,
@@ -386,7 +389,11 @@ export function OpenRouterModelCombobox({
     const base = mergeModelOptions(
       directOptions,
       ownerKeysModelOptions(agent),
-      byokModelOptionsWithListings(agent, byokListings),
+      byokModelOptionsWithListings(agent, byokListings).map((option) =>
+        option.credentialId === credentialId && value && modelOptionIds(option).includes(value)
+          ? { ...option, providerModelId: value }
+          : option,
+      ),
     );
     if (liveResult?.freshness !== "unavailable" && liveResult?.freshness !== "stale") {
       return base;
@@ -419,6 +426,8 @@ export function OpenRouterModelCombobox({
     directOptions,
     agent,
     byokListings,
+    credentialId,
+    value,
     independentOwnerKeysRegistrations,
     liveResult,
     liveRoute,
@@ -466,8 +475,9 @@ export function OpenRouterModelCombobox({
             : option.credentialId === undefined),
       )
     : undefined;
+  const namedKey = credentialId && agent.modelRoutes?.some((route) => route.credentialId === credentialId);
   const pinnedFromSelfHosted =
-    !pinnedFromMerged && value
+    !namedKey && !pinnedFromMerged && value
       ? rawSelfHostedOptions.find((option) => option.providerModelId === value)
       : undefined;
   // An id-only pin never bypasses a stale/unavailable live verdict
@@ -482,7 +492,7 @@ export function OpenRouterModelCombobox({
   });
   const pinnedOpenRouter =
     pinnedFromMerged ??
-    (!pinnedFromSelfHosted && value
+    (!namedKey && !pinnedFromSelfHosted && value
       ? liveDirectBlocked
         ? {
             ...livePin(),
@@ -494,7 +504,7 @@ export function OpenRouterModelCombobox({
       : undefined);
   const pinnedOpenRouterVisible = Boolean(
     pinnedOpenRouter &&
-      ranked.some((option) => option.providerModelId === pinnedOpenRouter.providerModelId),
+      ranked.some((option) => modelOptionKey(option) === modelOptionKey(pinnedOpenRouter)),
   );
   // A paid pin must not survive Free only just because it was selected
   // before the filter was checked (PR 236, Greptile P1).
@@ -640,7 +650,7 @@ export function OpenRouterModelCombobox({
   // reason, not the roster snapshot from before the search (ticket 169 §4).
   const haveLiveResult = Boolean(fetcher && liveResult && !liveError);
   const activeByokListing = activeByokRoute?.credentialId
-    ? byokListings.get(activeByokRoute.credentialId)
+    ? currentListing(activeByokRoute, byokListings.get(activeByokRoute.credentialId))
     : undefined;
   const effectiveFreshness = activeByokRoute
     ? (activeByokListing?.freshness ?? activeByokRoute.catalog.freshness)
@@ -832,7 +842,7 @@ export function OpenRouterModelCombobox({
                     : option.credentialId === undefined);
                 return (
                   <button
-                    key={`${isSelfHosted ? "self-hosted" : "model"}-${option.providerModelId}-${option.credentialId ?? "shared"}`}
+                    key={`${isSelfHosted ? "self-hosted" : "model"}-${modelOptionKey(option)}`}
                     type="button"
                     id={`${id}-option-${index}`}
                     role="option"

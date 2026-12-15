@@ -186,6 +186,15 @@ OpenRouter shares `openai/` and `anthropic/` ids with those routes. The same che
 (`missingOwnKeyProvider`) decides whether `resolveRunTargets` keeps the pick, so a pick the
 prompt lets through is also launched. A card already on an own key is not asked for one.
 
+On a fresh gateway list, `ownKeyModels` matches a saved ID within one credential,
+harness and release. An exact `harbor_model_name` wins even when disabled. A supplied
+`provider_model_id` can also select that row if no other Harbor name claims it and
+the roster offers it as a choice or embedded selection ID. A route stamped
+`openrouter` also accepts that unique ID beyond the first 200 choices (STA-872).
+The client keeps it as `gatewaySelectionId` when the option offers the Harbor name.
+A partial page alone supplies no such match. Settings (including Harbor checks),
+Workbench and benchmark launches still refuse a model removed from the key on every lane.
+
 Since T14b a key switch keeps the card's model, and only a card with no model takes the key's
 first listed one (`targetForByokRoute`, `targetForCredential` in `credential-switch.ts`). A
 native pick moves onto an own key's gateway route only when that key offers it, since native

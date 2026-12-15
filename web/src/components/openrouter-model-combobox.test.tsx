@@ -55,6 +55,55 @@ function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
 }
 
 describe("OpenRouterModelCombobox", () => {
+  it.each([
+    ["vendor/m", "openrouter/vendor/m"],
+    ["openrouter/vendor/m", "vendor/m"],
+  ])("shows and reselects the saved spelling %s on its own key only", (value, offered) => {
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const other = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+    const onSelect = vi.fn();
+    const row = agent({
+      modelRoutes: [credentialId, other].map((id) => ({
+        provider: "openrouter", credentialId: id, credentialLabel: "Same", gateway: "litellm",
+        catalog: { state: "gateway_proven", choices: [id === other ? value : offered], freshness: "fresh" },
+      })),
+    });
+    const listings = new Map([credentialId, other].map((id) => [id, {
+      items: [model("vendor/m", { displayName: id === other ? "Elsewhere" : "Mine", isFree: id === other })],
+      total: 1, freshness: "fresh" as const,
+    }]));
+    render(<OpenRouterModelCombobox id="saved" label="saved model" agent={row} value={value}
+      credentialId={credentialId} source={`byok:${credentialId}`} onSelect={onSelect} credentialListings={listings} />);
+    const input = screen.getByRole("combobox", { name: "saved model" });
+    const selected = screen.getByRole("option", { selected: true });
+    expect(selected).toHaveAccessibleName(expect.stringContaining(`Mine (${value})`));
+    expect(within(selected).getByText(value)).toBeVisible();
+    fireEvent.click(selected);
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ credentialId, providerModelId: value }));
+    fireEvent.change(input, { target: { value: offered } });
+    expect(screen.getByText(/Same · 9a9e3327 · 1$/)).toBeVisible();
+    fireEvent.change(input, { target: { value: "Elsewhere" } });
+    expect(screen.getByText(/Same · 9a9e3327 · 0$/)).toBeVisible();
+    expect(screen.getByRole("option", { selected: true })).toBe(selected);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ credentialId, providerModelId: value }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Free only" }));
+    expect(screen.queryByRole("option")).toBeNull();
+    expect(screen.getByRole("status", { name: "saved model selection" })).toHaveTextContent("Mine");
+  });
+
+  it("never invents a live-search pin for a model missing from its own key", () => {
+    const onSelect = vi.fn();
+    render(<OpenRouterModelCombobox id="removed" label="removed model" value="vendor/gone"
+      credentialId="cred-a" onSelect={onSelect} notOffered agent={agent({
+        modelRoutes: [{ credentialId: "cred-a", provider: "openrouter", gateway: "litellm",
+          catalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] } }],
+      })} />);
+    expect(screen.queryByRole("option", { name: /vendor\/gone/ })).toBeNull();
+    expect(screen.getByRole("status", { name: "removed model selection" })).toHaveTextContent("not offered");
+  });
+
   it("renders equal Platform and CheaperInference BYOK models as separate choices", async () => {
     const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
     const onSelect = vi.fn();

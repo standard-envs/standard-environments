@@ -1030,6 +1030,27 @@ describe("runTargetRefusal for an own-key OpenRouter pick the gateway page does 
     credentialSource: "byo_api_key",
   };
 
+  it("keeps a saved bare pick on its release despite a public delisting of that spelling", () => {
+    const bare = "deepseek/deepseek-v4.1-flash-1017";
+    const route = claudeCode.modelRoutes![0];
+    const row = { ...claudeCode, listedVersion: "2.0.0", modelRoutes: [
+      { ...route, catalog: { ...route.catalog, choices: ["vendor/other"], models: undefined, truncated: true } },
+    ] };
+    const listings = new Map([["cred-or", { items: [{ ...listed, providerModelId: bare }], total: 1, freshness: "fresh" as const }]]);
+    const [current] = rosterWithListings([row], listings);
+    const sibling = { ...claudeCode, listedVersion: "1.0.0", modelRoutes: [] };
+    const roster = [sibling, current];
+    const target = { ...picked, credentialSource: undefined, providerModelId: bare, harnessVersion: "2.0.0",
+      options: { reasoning_effort: "high" } };
+    const absent = new Set([`claude-code::${bare}`]);
+    expect(resolveRunTargets(roster, [target], absent)).toEqual([target]);
+    expect(resolveRunTargetRefusal(roster, [target], absent)).toBeNull();
+    expect(resolveRunTargets(roster, [{ ...target, harnessVersion: "1.0.0" }], absent)).toEqual([]);
+    expect(runTargetRefusal(roster, [{ ...target, options: undefined }])).toBe(
+      "deepseek/deepseek-v4.1-flash-1017 needs a reasoning effort; pick one of its tiers.",
+    );
+  });
+
   it("launches at a tier the key's listing offers", () => {
     expect(
       runTargetRefusal([claudeCode], [{ ...picked, options: { reasoning_effort: "high" } }]),

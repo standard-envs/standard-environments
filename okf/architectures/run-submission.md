@@ -657,7 +657,10 @@ The same absence rule covers the platform gateway's list (2026-10-07). A row's
 (`web/src/lib/harness-routing.ts`) reads a pick the picker marked `gateway` as a
 gateway model when the page is cut short and holds no row for it; the server then
 admits or refuses it. A model an own-key route lists is the exception: it is that
-route's to offer, so the form still asks for that credential. Before this the gate
+route's to offer, so the form still asks for that credential. When the target names
+the key, a public delisting cannot override the key's fresh match under either
+supported ID. On every lane the launcher checks reasoning effort against the
+selected row and submits the saved spelling (STA-872). Before this the gate
 looked only in the page, so a searched model past it, on an agent that also holds a
 native credential (claude-code with an Anthropic subscription), was given that
 credential and sent as a native run, which the server refused with `models not
