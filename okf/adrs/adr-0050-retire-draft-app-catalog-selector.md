@@ -40,10 +40,12 @@ as-is for the alert-triage eval.
 
 Retire the draft app catalog selector rather than wire it to `mcp_catalog_servers`.
 The first change removes the web selector and its client calls; the draft footer
-continues to count the task's `app_slugs`. Follow-on changes are planned to retire
-`GET /app-catalog/base-images`, `PUT /drafts/{id}/apps`, `/catalog/apps*`,
-`McpSourceKind.CATALOG`, `mcp_catalog_root`, and `catalog/mcp/`. Those API and
-worker paths remain in place until their respective changes land.
+continues to count the task's `app_slugs`. The second removes
+`GET /app-catalog/base-images`, `PUT /drafts/{id}/apps`, the selection planner,
+the workspace's `base_image_id`, and the edit refusals for its `task.toml` marker,
+so no API path queues an `image_build` job. Follow-on changes are planned to retire
+`/catalog/apps*`, `McpSourceKind.CATALOG`, `mcp_catalog_root`, and `catalog/mcp/`.
+Those API and worker paths remain in place until their respective changes land.
 
 Keep the `catalog_apps`, `registry_components`, `image_build_specs`, and
 `image_build_spec_mcps` tables: existing ORM and foreign-key callers still use

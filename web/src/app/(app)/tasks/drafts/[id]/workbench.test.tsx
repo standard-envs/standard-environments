@@ -77,7 +77,6 @@ function workspaceResponse(
       instruction,
       task_toml: '[task]\nname = "acme/my-private-fork"\n',
       app_slugs: appSlugs,
-      base_image_id: "b6358f8c-d839-40f9-8139-55d00397e304",
       criteria: {
         aggregation: "weighted_mean",
         criteria: [

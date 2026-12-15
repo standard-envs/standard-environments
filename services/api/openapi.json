@@ -2074,107 +2074,6 @@
         "title": "ApiKeyRead",
         "type": "object"
       },
-      "AppSelectionBaseImageRead": {
-        "properties": {
-          "image_id": {
-            "format": "uuid",
-            "title": "Image Id",
-            "type": "string"
-          },
-          "origin": {
-            "$ref": "#/components/schemas/ImageOrigin"
-          },
-          "reference": {
-            "title": "Reference",
-            "type": "string"
-          }
-        },
-        "required": [
-          "image_id",
-          "reference",
-          "origin"
-        ],
-        "title": "AppSelectionBaseImageRead",
-        "type": "object"
-      },
-      "AppSelectionBaseImagesRead": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/AppSelectionBaseImageRead"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "AppSelectionBaseImagesRead",
-        "type": "object"
-      },
-      "AppSelectionBuildRead": {
-        "properties": {
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "image": {
-            "title": "Image",
-            "type": "string"
-          },
-          "spec_digest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spec Digest"
-          },
-          "status": {
-            "enum": [
-              "ready",
-              "pending",
-              "failed"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "spec_digest",
-          "image"
-        ],
-        "title": "AppSelectionBuildRead",
-        "type": "object"
-      },
-      "AppSelectionRead": {
-        "properties": {
-          "app_slugs": {
-            "items": {
-              "type": "string"
-            },
-            "title": "App Slugs",
-            "type": "array"
-          }
-        },
-        "required": [
-          "app_slugs"
-        ],
-        "title": "AppSelectionRead",
-        "type": "object"
-      },
       "AppendInstructions": {
         "description": "Add `text` as a closing paragraph of each selected instruction.",
         "properties": {
@@ -11283,61 +11182,6 @@
         "title": "DocsResolveIn",
         "type": "object"
       },
-      "DraftAppSelectionRead": {
-        "properties": {
-          "build": {
-            "$ref": "#/components/schemas/AppSelectionBuildRead"
-          },
-          "draft": {
-            "$ref": "#/components/schemas/AuthoringDraftRead"
-          },
-          "selection": {
-            "$ref": "#/components/schemas/AppSelectionRead"
-          }
-        },
-        "required": [
-          "draft",
-          "selection",
-          "build"
-        ],
-        "title": "DraftAppSelectionRead",
-        "type": "object"
-      },
-      "DraftAppSelectionRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "app_ids": {
-            "items": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "title": "App Ids",
-            "type": "array"
-          },
-          "base_image_id": {
-            "format": "uuid",
-            "title": "Base Image Id",
-            "type": "string"
-          },
-          "expected_revision_id": {
-            "format": "uuid",
-            "title": "Expected Revision Id",
-            "type": "string"
-          },
-          "wire_state_dumps": {
-            "default": true,
-            "title": "Wire State Dumps",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "expected_revision_id",
-          "base_image_id",
-          "app_ids"
-        ],
-        "title": "DraftAppSelectionRequest",
-        "type": "object"
-      },
       "DraftConfigPatch": {
         "additionalProperties": false,
         "description": "One structured edit to the draft's task.toml.\n\nAbsent fields are left untouched; the write lands as a normal file\nrevision through the same path as a raw task.toml edit, so identity\nenforcement and optimistic concurrency apply identically.",
@@ -12241,18 +12085,6 @@
             "title": "App Slugs",
             "type": "array"
           },
-          "base_image_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Base Image Id"
-          },
           "config": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
@@ -12355,7 +12187,6 @@
           "instruction",
           "task_toml",
           "app_slugs",
-          "base_image_id",
           "criteria",
           "estimated_usd",
           "active_live_trial_ids",
@@ -16219,16 +16050,6 @@
         ],
         "title": "HumanReviewSave",
         "type": "object"
-      },
-      "ImageOrigin": {
-        "description": "Where an environment image came from, and therefore whose it is to fix.\n\nTwo questions have no answer without this field, and both are operational\nrather than academic: *which images must I ship to run this suite*, and\n*which images are ours to patch when a CVE lands*. `digest_source` answers\nneither -- it says whether bytes are pullable, not whether we can rebuild\nthem.\n\n**The axis is rebuildability, not authorship of the bytes.** `imported` and\n`platform` divide on one test: is there a build context in *this repo* that\nproduces the image. That is why an upstream base like `python:3.12-slim` is\n`imported` even though no corpus brought it -- we did not build it and we\ncannot rebuild it, which is exactly what a patch decision needs to know.\nThe corpus attribution is therefore nullable\n(`EnvironmentImage.imported_from_dataset_id`): *most* imported images\narrive with a converted corpus, not all of them do.\n\n**No default, in Python or in the database.** A defaulted origin is a wrong\nanswer that looks like an answer -- it would read as a recorded fact and be\na guess, and the guess is silently load-bearing the first time someone\nfilters \"ours to patch\" and ships the result to a security reviewer.",
-        "enum": [
-          "imported",
-          "platform",
-          "composed"
-        ],
-        "title": "ImageOrigin",
-        "type": "string"
       },
       "ImprovementIssueRead": {
         "description": "A durable issue with the verdicts its reader may read, oldest first.",
@@ -39165,92 +38986,6 @@
         ]
       }
     },
-    "/app-catalog/base-images": {
-      "get": {
-        "operationId": "listAppSelectionBaseImages",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "origin",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/ImageOrigin"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Origin"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppSelectionBaseImagesRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthenticationErrorRead"
-                }
-              }
-            },
-            "description": "Authentication required",
-            "headers": {
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Resource not visible"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Invalid authoring input"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Layered authoring storage unavailable"
-          }
-        },
-        "summary": "List certified base images for the authoring app catalog",
-        "tags": [
-          "authoring"
-        ]
-      }
-    },
     "/authoring/task-schema": {
       "get": {
         "operationId": "readAuthoringTaskSchema",
@@ -49197,106 +48932,6 @@
           }
         },
         "summary": "Read the current private authoring draft",
-        "tags": [
-          "authoring"
-        ]
-      }
-    },
-    "/drafts/{draft_id}/apps": {
-      "put": {
-        "operationId": "replaceDraftAppSelection",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "draft_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Draft Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DraftAppSelectionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DraftAppSelectionRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthenticationErrorRead"
-                }
-              }
-            },
-            "description": "Authentication required",
-            "headers": {
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Resource not visible"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Authoring conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Invalid authoring input"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Layered authoring storage unavailable"
-          }
-        },
-        "summary": "Replace a draft's catalog app selection atomically",
         "tags": [
           "authoring"
         ]
