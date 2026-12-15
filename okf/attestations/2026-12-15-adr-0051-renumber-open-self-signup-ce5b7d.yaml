@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0051-open-self-signup.md"
+  by: "claude-haiku-5-5/adr-0051-renumber-open-self-signup"
+  at: "2026-12-15T04:22:08.882457Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR (lines 1-73) and checked its flag claims against web/src/lib/auth-config.ts:37-39, web/src/app/auth/start/route.ts:14 and web/src/app/auth/sign-in/page.tsx:19,42-46. Not read: the bodies of identity.py and owner_key_spend.py (grep only, no GE_WEB_OPEN_SIGN_UP hit); WorkOS allowSignUp is set outside the repo and was not checked."
+  details: "Renamed from ADR-0036 to ADR-0051: title, heading and timestamp (2026-12-12 to 2026-12-15) changed; the decision text is unchanged. Its sources list omits web/src/lib/auth-config.ts, which reads the flag; left as it was."
+- note: "okf/architectures/live-events.md"
+  by: "claude-haiku-5-5/adr-0051-renumber-open-self-signup"
+  at: "2026-12-15T04:22:15.833300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ADR-0036 (none) and GE_WEB_OPEN_SIGN_UP (task-qa.md:187, the flag itself, unchanged) and for env.example mentions; the only changed env.example line is the comment at line 117 naming the ADR. Did not reread the rest of any note."
+  details: "Named because infra/main-vm/env.example changed: its line 117 comment now says ADR-0051 instead of ADR-0036. No claim in these notes changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-haiku-5-5/adr-0051-renumber-open-self-signup"
+  at: "2026-12-15T04:22:15.833300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ADR-0036 (none) and GE_WEB_OPEN_SIGN_UP (task-qa.md:187, the flag itself, unchanged) and for env.example mentions; the only changed env.example line is the comment at line 117 naming the ADR. Did not reread the rest of any note."
+  details: "Named because infra/main-vm/env.example changed: its line 117 comment now says ADR-0051 instead of ADR-0036. No claim in these notes changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude-haiku-5-5/adr-0051-renumber-open-self-signup"
+  at: "2026-12-15T04:22:15.833300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ADR-0036 (none) and GE_WEB_OPEN_SIGN_UP (task-qa.md:187, the flag itself, unchanged) and for env.example mentions; the only changed env.example line is the comment at line 117 naming the ADR. Did not reread the rest of any note."
+  details: "Named because infra/main-vm/env.example changed: its line 117 comment now says ADR-0051 instead of ADR-0036. No claim in these notes changed."
