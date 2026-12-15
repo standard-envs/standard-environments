@@ -16,7 +16,7 @@
     "@astrojs/sitemap": "3.7.6",
     "@csstools/css-tokenizer": "4.0.3",
     "@observablehq/plot": "0.6.19",
-    "astro": "7.4.13",
+    "astro": "7.4.14",
     "linkedom": "0.18.15",
     "typescript": "6.0.3",
     "wrangler": "4.166.0"
