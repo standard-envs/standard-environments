@@ -19,3 +19,10 @@
   status: pass
   method: "Read item 5 of the storage invariants and the canary paragraph against main.tf, job_identities.tf, GcpBatchRunner._ensure_secret and client.ensure_secret. Live IAM: read-only gcloud on beast at 2026-12-15T04:00Z (Batch bucket and project allow policies, managed-folders list empty, geBatchJobObjects NOT_FOUND, 0 ge-bj accounts of 28); git grep of infra and .github on main finds no skill2env account grant. The rest of the note was not re-read."
   details: "The shared runner's bucket read and per-job secret binding are stated beside its jobs/ write; the canary paragraph says no canary was provisioned by 2026-12-15 and points to ADR-0036 step 3."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "claude/sta-325-threat-model-and-adr-0036"
+  at: "2026-12-15T04:09:44.665491Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR frontmatter against ge_okf.models (timestamp is the creation or primary modification time) after the Open question section was added; the body was not changed since the earlier stamp of this PR."
+  details: "timestamp moves from 2026-12-12 to 2026-12-15 for the Open question and rollout changes."

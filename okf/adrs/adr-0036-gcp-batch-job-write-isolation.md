@@ -4,7 +4,7 @@ title: "ADR-0036: GCP Batch job write isolation"
 description: "Keyless job identities and managed-folder IAM for Batch run files."
 resource: "infra/gcpbatch/job_identities.tf"
 tags: [adr, gcp-batch, isolation, iam]
-timestamp: "2026-12-12"
+timestamp: "2026-12-15"
 status: stable
 sources:
   - "infra/gcpbatch/main.tf"
