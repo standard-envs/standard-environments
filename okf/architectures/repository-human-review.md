@@ -286,6 +286,8 @@ Seen in the STA-900 replays (synthetic data on a local database):
 - Before the benchmark state recheck was added, an open that waited behind a benchmark
   deletion committed after that deletion archived the benchmark because runs remained.
   This was an open; no save was replayed there.
+- With the recheck, the same open waited on the benchmark key, then was refused with 403
+  "this benchmark is read-only" and left no review rows.
 - A preparation refused with 409 "execution membership changed during preparation;
   prepare again" because the deletion changed its inventory.
 - A preparation whose group lost the task refused with 409 "this launch has no captured
@@ -297,10 +299,8 @@ Seen in the STA-900 replays (synthetic data on a local database):
 
 Read from the code and not replayed:
 
-- With the benchmark state recheck, that open is expected to be refused with 403 "this
-  benchmark is read-only" after its keys, since the archive has committed by then.
-  A save or a preparation that waits the same way meets the same recheck in
-  `_lock_scope`.
+- A save or a preparation that waits behind an archiving benchmark deletion meets the
+  same benchmark state recheck in `_lock_scope`.
 - A preparation compares its whole inventory across the scope, so it refuses with that
   "prepare again" 409 even when its own group, task and round remain.
 - A save with no round left refuses with 409 "no prepared comparison". With only an
@@ -321,7 +321,8 @@ Read from the code and not replayed:
 
 Without the deletion the same preparation commits, and a request that starts after the
 deletion committed gets 404 for a group it removed. This holds for groups on every
-lane; no refusal was added.
+lane. No new kind of refusal was added: the benchmark state recheck raises the existing
+read-only 403 again, after the keys.
 
 ## Opening a review
 
