@@ -20,6 +20,27 @@ _NON_DELETING = {"roles/storage.objectViewer", "roles/storage.objectCreator"}
 _RUNNER = "google_service_account.runner.email"
 _IDENT_START_CATS = frozenset({"Lu", "Ll", "Lt", "Lm", "Lo", "Nl"})
 _IDENT_CONT_CATS = _IDENT_START_CATS | frozenset({"Nd", "Mn", "Mc", "Pc"})
+_OTHER_ID_START = frozenset(
+    {"\u1885", "\u1886", "\u2118", "\u212e", "\u309b", "\u309c"}
+)
+_OTHER_ID_CONT = _OTHER_ID_START | frozenset(
+    {"\u00b7", "\u0387", "\u19da", *(chr(cp) for cp in range(0x1369, 0x1372))}
+)
+_TOP_LEVEL_BLOCK_ARITY: dict[str, int] = {
+    "resource": 2,
+    "data": 2,
+    "ephemeral": 2,
+    "variable": 1,
+    "output": 1,
+    "module": 1,
+    "provider": 1,
+    "check": 1,
+    "locals": 0,
+    "terraform": 0,
+    "moved": 0,
+    "import": 0,
+    "removed": 0,
+}
 _SIMPLE_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 _BUCKET_IAM_KINDS = (
@@ -77,12 +98,20 @@ def _scan_ident(text: str, start: int) -> int:
     if start >= n:
         return start
     ch = text[start]
-    if ch != "_" and unicodedata.category(ch) not in _IDENT_START_CATS:
+    if (
+        ch != "_"
+        and ch not in _OTHER_ID_START
+        and unicodedata.category(ch) not in _IDENT_START_CATS
+    ):
         return start
     i = start + 1
     while i < n:
         ch = text[i]
-        if ch in {"_", "-"} or unicodedata.category(ch) in _IDENT_CONT_CATS:
+        if (
+            ch in {"_", "-"}
+            or ch in _OTHER_ID_CONT
+            or unicodedata.category(ch) in _IDENT_CONT_CATS
+        ):
             i += 1
         else:
             break
@@ -133,7 +162,7 @@ def _scan_template_expr(text: str, start: int) -> int:
         ch = text[i]
         if ch == '"':
             i = _scan_quoted(text, i)
-        elif ch == "<" and _match_heredoc_start(text, i) is not None:
+        elif text[i : i + 2] == "<<":
             i = _scan_heredoc(text, i)
         elif ch == "#" or text[i : i + 2] == "//":
             nl = text.find("\n", i)
@@ -154,7 +183,8 @@ def _scan_template_expr(text: str, start: int) -> int:
 def _scan_heredoc(text: str, start: int) -> int:
     """Return end index of a `<<IDENT` / `<<-IDENT` heredoc before its final newline."""
     matched = _match_heredoc_start(text, start)
-    assert matched is not None
+    if matched is None:
+        raise ValueError(f"invalid HCL heredoc opener at offset {start}")
     marker, pos = matched
     n = len(text)
     while pos <= n:
@@ -169,7 +199,8 @@ def _scan_heredoc(text: str, start: int) -> int:
 
 
 def _strip_hcl_comments(text: str) -> str:
-    """Strip `#`, `//`, and `/* ... */` comments outside HCL2 strings and heredocs."""
+    """Strip a leading BOM and `#`/`//`/`/* ... */` comments outside strings."""
+    text = text.removeprefix("\ufeff")
     out: list[str] = []
     i, n = 0, len(text)
     while i < n:
@@ -178,7 +209,7 @@ def _strip_hcl_comments(text: str) -> str:
             end = _scan_quoted(text, i)
             out.append(text[i:end])
             i = end
-        elif ch == "<" and _match_heredoc_start(text, i) is not None:
+        elif text[i : i + 2] == "<<":
             end = _scan_heredoc(text, i)
             out.append(text[i:end])
             i = end
@@ -212,7 +243,7 @@ def _tokenize_hcl(scrubbed: str) -> list[_HclToken]:
             end = _scan_quoted(scrubbed, i)
             tokens.append(_HclToken("STR", scrubbed[i:end], i, end))
             i = end
-        elif ch == "<" and _match_heredoc_start(scrubbed, i) is not None:
+        elif scrubbed[i : i + 2] == "<<":
             end = _scan_heredoc(scrubbed, i)
             tokens.append(_HclToken("HEREDOC", scrubbed[i:end], i, end))
             i = end
@@ -420,15 +451,24 @@ def _parse_resources(text: str) -> list[_HclResource]:
         if depth:
             raise ValueError(f"unterminated HCL block at offset {tok.start}")
         close_idx = i - 1
-        if header and header[0].kind == "IDENT" and header[0].value == "resource":
-            if (
-                len(header) != 3
-                or header[1].kind not in {"STR", "IDENT"}
-                or header[2].kind not in {"STR", "IDENT"}
-            ):
-                raise ValueError(
-                    f"malformed HCL resource header at offset {header[0].start}"
-                )
+        if not header or header[0].kind != "IDENT":
+            offset = header[0].start if header else tok.start
+            raise ValueError(
+                f"unexpected HCL top-level block header at offset {offset}"
+            )
+        arity = _TOP_LEVEL_BLOCK_ARITY.get(header[0].value)
+        if arity is None:
+            raise ValueError(
+                f"unsupported HCL top-level block {header[0].value!r} "
+                f"at offset {header[0].start}"
+            )
+        if len(header) != arity + 1 or any(
+            label.kind not in {"STR", "IDENT"} for label in header[1:]
+        ):
+            raise ValueError(
+                f"malformed HCL {header[0].value!r} header at offset {header[0].start}"
+            )
+        if header[0].value == "resource":
             attrs, blocks = _parse_block_body(tokens[open_idx + 1 : close_idx])
             found.append(
                 _HclResource(
@@ -440,6 +480,8 @@ def _parse_resources(text: str) -> list[_HclResource]:
                 )
             )
         header.clear()
+    if header:
+        raise ValueError(f"unexpected trailing HCL tokens at offset {header[0].start}")
     return found
 
 
@@ -732,6 +774,26 @@ def test_hcl_scrubber_and_parser_handle_comments_whitespace_strings_and_heredocs
         (r.kind, r.label) for r in plain_benign
     ]
 
+    assert _parse_resources('ephemeral "google_secret" "tok" {}') == []
+
+    bom_grant = '\ufeffresource "google_storage_bucket_iam_member" "extra" {' + body
+    bom_parsed = _parse_resources(bom_grant)
+    assert [(r.kind, r.label) for r in bom_parsed] == [
+        ("google_storage_bucket_iam_member", "extra")
+    ]
+    assert not _is_allowed_bucket_iam_resource(bom_parsed[0])
+
+    for marker in ("A\u00b7B", "\u2118"):
+        hidden_grant = (
+            f"locals {{\n  x = <<{marker}\n}}\n/*\n{marker}\n}}\n"
+            'resource "google_storage_bucket_iam_member" "extra" {' + body + "# */\n"
+        )
+        hidden_parsed = _parse_resources(hidden_grant)
+        assert [(r.kind, r.label) for r in hidden_parsed] == [
+            ("google_storage_bucket_iam_member", "extra")
+        ]
+        assert not _is_allowed_bucket_iam_resource(hidden_parsed[0])
+
     for broken in (
         'resource "google_storage_bucket_iam_member" "x" { a = "unterminated }',
         '/* unterminated comment resource "google_storage_bucket_iam_member" "x" {}',
@@ -740,6 +802,13 @@ def test_hcl_scrubber_and_parser_handle_comments_whitespace_strings_and_heredocs
         'resource "google_storage_bucket_iam_member" "a" "b" {}',
         r'resource "google_storage_bucket_iam_member" "bad\x41" {}',
         'resource "google_storage_bucket_iam_member" "${var.x}" {}',
+        "locals {\n  x = <<123\n}\n",
+        "locals {\n  x = <<A\u200cB\n}\n",
+        'bogus "google_storage_bucket_iam_member" "extra" {}',
+        'locals {}\n\ufeffresource "google_storage_bucket_iam_member" "extra" {}',
+        'ephemeral "only_one" {}',
+        'locals "extra" {}',
+        'resource "google_storage_bucket_iam_member" "dangling"',
     ):
         with pytest.raises(ValueError):
             _parse_resources(broken)
