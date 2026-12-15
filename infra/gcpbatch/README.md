@@ -117,15 +117,15 @@ the probe inside such a task, and no Terraform grants an operator impersonation 
   the own secret only. Create the other secret first: the deny check passes on any 403, so an
   absent secret could look refused.
 - `--cas-bucket` (must differ from `--bucket`) with `--cas-read-digest sha256:<64 lowercase hex>`:
-  the digest must already exist in the CAS bucket. `--cas-bucket` alone also adds a deny check:
-  one write to `probe-deny/<job>/outside-sha256-<nonce>.json`, which must be refused. If it is
+  the digest must already exist in the CAS bucket. `--cas-bucket` alone also adds a deny check.
+  The probe attempts one write to `probe-deny/<job>/outside-sha256-<nonce>.json`, which must be refused. If it is
   ever allowed, the probe tries to delete that object, which the canary account cannot do on CAS,
   so the object stays and the check fails.
 - `--cas-write-probe` (needs `--cas-bucket`) writes one synthetic JSON object under CAS `sha256/`.
   The probe never deletes it, and the canary account has no delete role on CAS, so omit the flag
   if you do not want that object.
 
-A run writes disposable objects and deletes none of them on success: two live batches under
+A run writes objects and deletes none of them on success: two live batches under
 `jobs/<canary>/<phase>/live/<trial>-<nonce>/batches/`, a marker `done.json.sta-325-<nonce>.json`
 beside `done.json`, and the seeded manifest if used. Each run uses a fresh trial name and nonce,
 so it never overwrites a real `done.json` or live batch.
