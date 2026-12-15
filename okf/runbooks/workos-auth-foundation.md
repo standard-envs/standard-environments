@@ -123,7 +123,7 @@ supersedes: []
 ## Scope and current evidence
 
 GE's hosted development app uses invite-only WorkOS sign-in until the Production
-cutover in [ADR-0036](../adrs/adr-0036-open-self-signup.md). The existing
+cutover in [ADR-0051](../adrs/adr-0051-open-self-signup.md). The existing
 application is in WorkOS staging. On 2026-10-01 its dashboard was updated to
 allow localhost callback and sign-out URLs on ports 3000 and 3028, preserving
 the hosted defaults and initiate-login URL. New-developer local
@@ -256,7 +256,7 @@ otherwise sign-in keeps invite-only copy and `/auth/start?screen=sign-up` falls
 back to sign-in. Because `GE_WEB_OPEN_SIGN_UP` defaults to `false`, this change
 can merge ahead of Production cutover and activates when `ge-main-web-env` sets
 `GE_WEB_OPEN_SIGN_UP=true` alongside WorkOS Production `allowSignUp: true`
-(ADR-0036). When an admin destructive route returns `403`
+(ADR-0051). When an admin destructive route returns `403`
 `reauthentication_required` (STA-100), the web client sends the browser to
 `/auth/sign-in?returnTo=...&reauth=1`, which forwards `reauth=1` to `/auth/start` so
 `getSignInUrl` sets OIDC `maxAge: 0` (`max_age=0`) and WorkOS forces a fresh sign-in.

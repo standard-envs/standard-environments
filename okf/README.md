@@ -159,7 +159,7 @@ Immutable historical records of key engineering decisions:
 - [ADR-0024: Alert-Triage Seats Run Live and Talk Over Messaging, With No Needs-You Ending](adrs/adr-0024-alert-triage-seats-talk-over-messaging.md)
 - [ADR-0025: The Alert-Triage Eval's Sandbox Comes From the Task's Sandbox Spec, on Linux](adrs/adr-0025-alert-triage-sandbox-from-the-task-spec.md)
 - [ADR-0028: Production Deploys Ship on a GitHub Release, Not on Every Merge](adrs/adr-0028-deploys-ship-on-a-release.md)
-- [ADR-0036: Open Self Sign-Up](adrs/adr-0036-open-self-signup.md)
+- [ADR-0051: Open Self Sign-Up](adrs/adr-0051-open-self-signup.md)
 
 ### 3. [Runbooks](runbooks/)
 Operational procedures, validation checklists, and execution workflows:

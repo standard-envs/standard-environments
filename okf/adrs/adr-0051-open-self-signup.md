@@ -1,14 +1,15 @@
 ---
 type: adr
-title: "ADR-0036: Open Self Sign-Up"
+title: "ADR-0051: Open Self Sign-Up"
 description: "Open WorkOS Production sign-up with contributor defaults and own credentials."
 resource: "web/src/app/auth/sign-in/page.tsx"
 tags: [adr, identity, workos, security]
-timestamp: "2026-12-12"
+timestamp: "2026-12-15"
 status: stable
 sources:
   - "web/src/app/auth/sign-in/page.tsx"
   - "web/src/app/auth/start/route.ts"
+  - "web/src/lib/auth-config.ts"
   - "services/api/src/ge_api/services/identity.py"
   - "services/api/src/ge_api/services/owner_key_spend.py"
 related:
@@ -21,7 +22,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-838"
 ---
 
-# ADR-0036: Open Self Sign-Up
+# ADR-0051: Open Self Sign-Up
 
 ## Status
 
@@ -69,4 +70,6 @@ sign-in. People invitations and organization invitations remain separate: an
 organization invitation does not grant membership until accepted. The public
 landing site's copy changes in the later cutover PR, because merging `landing/`
 deploys it immediately. Real Production sign-up, provider methods, verified-email
-handling, access restrictions and Radar state need cutover evidence.
+handling, access restrictions and Radar state need cutover evidence. Neither
+prerequisite above covers TM-27, the GCP Batch cross-job secret read (STA-325,
+`okf/architectures/security-threat-model.md`).
