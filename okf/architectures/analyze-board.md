@@ -1461,8 +1461,11 @@ viewer can read, and a changed page id cannot reuse its former grant. Each page 
 carries the existing part digest: REST reads the page and parts in one database
 statement and rejects a mismatched digest; a pre-digest page keeps the old count check.
 
-Assembly puts a split section's rows in part-name order, and every reader joins them by
-key. A run group's key is the shortest prefix of its configuration digest that is unique
+For each board or judge pairing, the web client appends each keyed part to one local
+array per section, including `tool_names` keyed by run group. Appending leaves earlier
+entries in place. The client sorts each array by full part name, keeping arrival order
+for ties, then flattens its rows. Every reader joins the rows by key.
+A run group's key is the shortest prefix of its configuration digest that is unique
 on the board, at least eight hex characters (`c7e389498`). A rank change or a new run
 group therefore renames no part. The longer keys make APEX's REST read 2.3% larger
 (17.39 to 17.79 MB).

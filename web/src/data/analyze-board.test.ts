@@ -93,6 +93,51 @@ it("assembles the parts the API splits a board into back into that board", () =>
   expect(sorted(assembleBoard(parts))).toEqual(sorted(stored));
 });
 
+it("appends keyed parts without replacing arrays of preceding entries", () => {
+  const sections = new Set<string>();
+  let displaced = 0;
+  /** Observe only the fixture's split sections during synchronous assembly. */
+  class ObservedMap extends Map<unknown, unknown> {
+    /** Count earlier entries discarded when a section gets a different array. */
+    override set(key: unknown, value: unknown) {
+      if ((key === "cells" || key === "task_field") && Array.isArray(value)) {
+        sections.add(key);
+        const previous = super.get(key);
+        if (Array.isArray(previous) && previous !== value) displaced += previous.length;
+      }
+      return super.set(key, value);
+    }
+  }
+  let board;
+  vi.stubGlobal("Map", ObservedMap);
+  try {
+    board = assembleBoard(parts);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(sections).toEqual(new Set(["cells", "task_field"]));
+  expect(sorted(board)).toEqual(sorted(stored));
+  expect(displaced).toBe(0);
+});
+
+it("keeps row order and duplicates within tied part names without carrying parts across calls", () => {
+  const first = Object.freeze({ ...stored.cells[0], config: "c0", task: "org/a" });
+  const second = Object.freeze({ ...first, key: "cache_hit_rate" });
+  const tied = Object.freeze({ ...first, key: "reward" });
+  const last = Object.freeze({ ...first, task: "org/z" });
+  const field = Object.freeze({ ...stored.task_field[0], task: "org/a" });
+  const input = Object.freeze([
+    { part: '["cells", "c0", "org/z"]', content: Object.freeze([last]) },
+    { part: '["task_field", "org/a"]', content: Object.freeze([field]) },
+    { part: '["cells", "c0", "org/a"]', content: Object.freeze([first, second, first]) },
+    { part: '["cells", "c0", "org/a"]', content: Object.freeze([tied]) },
+  ]);
+  const board = assembleBoard(input);
+  expect(board).toEqual({ cells: [first, second, first, tied, last], task_field: [field] });
+  expect((board.cells as unknown[])[3]).toBe(tied);
+  expect(assembleBoard([input[0]])).toEqual({ cells: [last] });
+});
+
 // Review finding (docstring on this callback) does not hold: none of the web tests' 5,625
 // `it` callbacks carries one, and the title states what it checks (Code rule 1).
 // Review finding (use the legacy `{tasks, r}` stats object) does not hold: no build writes one

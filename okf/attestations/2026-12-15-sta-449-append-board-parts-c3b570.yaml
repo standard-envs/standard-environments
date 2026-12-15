@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-449-append-board-parts"
+  at: "2026-12-15T22:21:38.615879Z"
+  kind: reread
+  status: pass
+  method: "Compared the stored parts and web assembly passages with analyze_parts.split and assemble, assembleBoard and boardFromParts. Ran the data module Vitest tests. Other sections were not reverified."
+  details: "The web client appends keyed parts to a local array per section and preserves part-name order and ties."
