@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent8/sta-790-public-repo-pypi"
+  at: "2026-12-15T03:43:32.596792Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Trusted Publishing and Public package links paragraphs of adr-0030 and the One-time setup steps 1 and 4 of cli-pypi-release against the edited text; other sections were not re-read."
+  details: "Public repo owner standard-envs and Repository and Issues URLs."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "agent8/sta-790-public-repo-pypi"
+  at: "2026-12-15T03:43:32.596792Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Trusted Publishing and Public package links paragraphs of adr-0030 and the One-time setup steps 1 and 4 of cli-pypi-release against the edited text; other sections were not re-read."
+  details: "Public repo owner standard-envs and Repository and Issues URLs."

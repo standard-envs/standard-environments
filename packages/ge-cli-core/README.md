@@ -1,6 +1,6 @@
 # ge-cli-core
 
-The contracts the `se` CLI shares with the general-environments platform, so a task
+The contracts the `se` CLI shares with the Standard Environments platform, so a task
 checked on a laptop and on the server is checked by one definition.
 
 - `ge_cli_core.task_layout`: a task's shared paths, step names and step files, and bundle limits.

@@ -35,11 +35,13 @@ Both distributions link to the signed-out CLI reference at
 
 ## One-time setup
 
-1. In GitHub **Settings → Environments**, confirm the repository's plan supports
-   **Required reviewers** for `pypi`. GitHub Free, Pro and Team offer this rule
-   only for public repositories. The repository owner must confirm support,
-   make the repo public, or use GitHub Enterprise before registering the PyPI
-   publishers or pushing the first CLI tag.
+1. The repository `standard-envs/standard-environments` is public, so its plan
+   supports **Required reviewers**. In GitHub **Settings → Environments**,
+   confirm `pypi` has **Required reviewers** with the release approver selected
+   and `testpypi` and `pypi` each have a `cli-v*` tag deployment rule. Checked
+   on 2026-12-15: `pypi` (environment `30554127246`) names reviewer `davidbzyk`
+   and tag policy `71011155`, and `testpypi` (environment `30554126679`) has
+   tag policy `70696640`.
    [GitHub environment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers)
 2. Before creating the publishing environments, use **Settings → Rules → Rulesets**
    to create an active tag ruleset for `cli-v*`. Enable **Restrict creations**,
@@ -52,7 +54,7 @@ Both distributions link to the signed-out CLI reference at
 4. On [TestPyPI](https://test.pypi.org/manage/account/publishing/) and
    [PyPI](https://pypi.org/manage/account/publishing/), create a pending publisher
    for each of `ge-cli-core` and `ge-cli`. For each record, enter owner
-   `davidbzyk`, repository `general-environments`, and workflow filename
+   `standard-envs`, repository `standard-environments`, and workflow filename
    `pypi-publish.yml`. Enter environment `testpypi` on TestPyPI or `pypi` on
    PyPI. First upload creates each project and binds its existing publisher.
 
