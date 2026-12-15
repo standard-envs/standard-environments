@@ -245,6 +245,21 @@ it("redraws pass@k's bars from the pass line its chips pick", async () => {
   expect(bars()).toBe("0.9,0.8");
 });
 
+it("keeps the rate and attempts pick when widening an empty Lineup", async () => {
+  const c = stored.stats.config.c1;
+  const pass = { ...c.pass["0.5"], k: 2, pass_at_k: { 1: 0.5, 2: 0.7 }, pass_hat_k: { 1: 0.5, 2: 0.3 } };
+  const c1 = { ...c, k_min: 2, k_max: 2, pass: { ...c.pass, "0.5": pass } };
+  serve({ board: { ...stored, stats: { ...stored.stats, config: { ...stored.stats.config, c1 } } } });
+  mount([row(A)]);
+  const card = within((await screen.findByRole("heading", { name: /^pass@k and pass/ })).closest("article")!);
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "0.7");
+  fireEvent.click(card.getByRole("button", { name: "pass^k" }));
+  fireEvent.click(card.getByRole("button", { name: "Lineup" }));
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "0.3");
+});
+
 it("keeps a chart's own All or Lineup choice when the lineup changes, while the other charts follow it", async () => {
   serve();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -536,6 +551,92 @@ it("draws a measure the registry adds to a group with no board list to edit", as
   expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent).toContain("A measure only the registry names.");
 });
 
+/** The second group alone recorded a first token delay on one task. */
+function timedBoard() {
+  const key = "ttft_p50_ms", config = B.key, value = 1470;
+  const metric = { ...stored.metrics.find((m) => m.key === "wall_seconds")!, key, label: "Time to first token, p50", unit: "milliseconds" };
+  return { ...stored, configurations: [{ ...A, model: "Astra" }, { ...B, model: "Solar" }],
+    metrics: [...stored.metrics, metric],
+    configs: [...stored.configs, { key, config, value, mean: value, median: value, n: 1, attempts: 1, lo: value, hi: value, q1: value, q3: value, sd: null, ci_low: null, ci_high: null }],
+    cells: [...stored.cells, { key, config, task: stored.tasks[0].task, mean: value, lo: value, hi: value, n: 1, sd: null }] };
+}
+
+/** Open Time and speed's task comparison at the first token delay. */
+async function firstToken() {
+  const section = await screen.findByRole("region", { name: "Time and speed" });
+  const card = within(within(section).getByRole("heading", { name: /^By task/ }).closest("article")!);
+  expect(card.getByRole("button", { name: "About Time to first token, p50" })).toBeVisible();
+  return card;
+}
+
+it("offers measured groups outside the lineup in Chart and Table without changing picks or fetching", async () => {
+  const requests = serve({ board: timedBoard() });
+  const select = mount([row(A)]);
+  const card = await firstToken();
+  const before = urls(requests);
+  expect(card.getByText(/outside (?:the|your) lineup/i)).toBeVisible();
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "1470");
+  expect(card.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Lineup" }));
+  fireEvent.click(card.getByRole("button", { name: "Table" }));
+  expect(card.queryByRole("table")).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("columnheader", { name: /Solar/ })).toBeVisible();
+  expect(card.getByText("1.47 s")).toBeVisible();
+  expect(drawn("Rasch ability").pressed).toBe("Lineup");
+  expect(select).not.toHaveBeenCalled();
+  expect(urls(requests)).toEqual(before);
+});
+
+it("keeps an explicitly empty Lineup empty in both task views on a dataset", async () => {
+  serve({ board: timedBoard() });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "dataset", id: BENCHMARK, groupId: "group", partitionId: null }} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  const card = await firstToken();
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "1470");
+  fireEvent.click(card.getByRole("button", { name: "Lineup" }));
+  for (const view of ["Chart", "Table"]) {
+    fireEvent.click(card.getByRole("button", { name: view }));
+    expect(card.queryByRole("img")).toBeNull();
+    expect(card.queryByRole("table")).toBeNull();
+    expect.soft(card.queryByText(/Add a run group/), view).toBeNull();
+    expect.soft(card.queryByText(/Your lineup is empty/), view).toBeVisible();
+    expect(card.getByRole("button", { name: "Show all" })).toBeVisible();
+  }
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByText("1.47 s")).toBeVisible();
+});
+
+it("keeps an explicitly empty Lineup empty in Tools called and checks the chosen kind", async () => {
+  serve({ board: { ...stored, tool_names: [{ config: B.key, kind: "tool", name: "read_file", class: "read", calls: 1, traced: 1, trials: 1, per_trial: 1 }] } });
+  mount([]);
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
+  const card = within(screen.getByRole("heading", { name: /^Tools called/ }).closest("article")!);
+  fireEvent.click(card.getByRole("button", { name: "Lineup" }));
+  expect(card.queryByText("read_file")).toBeNull();
+  expect.soft(card.queryByText(/Add a run group/)).toBeNull();
+  expect.soft(card.queryByText(/Your lineup is empty/)).toBeVisible();
+  fireEvent.click(card.getByRole("button", { name: "MCP servers" }));
+  expect(card.getByText(/Add a run group/)).toBeVisible();
+  expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Tools" }));
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByText("read_file")).toBeVisible();
+});
+
+it("offers measured groups for an assessed zero rate outside the model lineup", async () => {
+  const assessed = { invented: 0, assessed: 1, unknown: 0, rate: 0 };
+  serve({ board: MODEL_BOARD, invented_claims: { configs: [{ ...assessed, config: B.key }, { config: A.key, invented: 0, assessed: 0, unknown: 1, rate: null }],
+    total: { ...assessed, unknown: 1 } } });
+  mount([`group:${A.key}`]);
+  const card = within((await screen.findByRole("heading", { name: /^Model-judged/ })).closest("article")!);
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "0");
+  expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
+});
+
 it("shows native agent measures by selected metric, not a missing or derived quantity", async () => {
   serve({ board: rewardMetricBoard() });
   mount([row(A)]);
@@ -543,12 +644,14 @@ it("shows native agent measures by selected metric, not a missing or derived qua
   const card = within(chart.closest("article")!);
   expect(card.queryByRole("button", { name: "findings" })).toBeNull();
   expect(card.queryByRole("button", { name: "validator/recall" })).toBeNull();
+  expect(card.getByRole("button", { name: "Show all" })).toBeVisible();
   fireEvent.click(card.getByRole("button", { name: "All" }));
   expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0.8");
   fireEvent.click(card.getByRole("button", { name: "recall" }));
   expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0.75,0");
   fireEvent.click(card.getByRole("button", { name: "Lineup" }));
   expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0");
+  expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
   fireEvent.click(card.getByRole("button", { name: "All" }));
   fireEvent.click(card.getByRole("button", { name: "f1" }));
   expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0.5,0.5");
@@ -704,7 +807,16 @@ it("draws every run group on a card that draws only the lineup when no lineup is
   expect(drawn("Gap on shared tasks")).toEqual({ rows: 2, pressed: "All" });
   const gap = screen.getByRole("img", { name: "Gap on shared tasks" }).closest("article")!;
   fireEvent.click(within(gap).getByRole("button", { name: "Lineup" }));
-  expect(drawn("Gap on shared tasks")).toEqual({ rows: NaN, pressed: "Lineup" });
+  expect(within(gap).getByRole("button", { name: "Lineup" })).toHaveAttribute("aria-pressed", "true");
+  expect(within(gap).queryByRole("img")).toBeNull();
+  expect(within(gap).getByText(/Your lineup is empty/)).toBeVisible();
+  expect(within(gap).getByRole("button", { name: "Show all" })).toBeVisible();
+  const coverage = within(screen.getByRole("img", { name: "Coverage (Cover@τ)" }).closest("article")!);
+  fireEvent.change(coverage.getByRole("combobox"), { target: { value: "1.0" } });
+  fireEvent.click(coverage.getByRole("button", { name: "Lineup" }));
+  fireEvent.click(coverage.getByRole("button", { name: "Show all" }));
+  expect(coverage.getByRole("combobox")).toHaveValue("1.0");
+  expect(coverage.getByRole("img")).toHaveAttribute("data-rows", "2");
   // Neither run group retried an attempt, so the retries card is left out.
   expect(screen.queryByRole("heading", { name: /Retries per round/ })).toBeNull();
 });
@@ -951,6 +1063,10 @@ it("draws the term bars inside the composition card through the board's own char
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("1");
   fireEvent.click(within(card).getByRole("button", { name: "S2, 10 tasks" }));
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("2");
+  fireEvent.click(within(card).getByRole("button", { name: "Lineup" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Show all" }));
+  expect(within(card).getByRole("button", { name: "S2, 10 tasks" })).toHaveAttribute("aria-pressed", "true");
+  expect(within(card).getByRole("img", { name: "What the benchmark is made of" })).toHaveAttribute("data-values", "0.7,0.4");
   // The card's title is its only text about its figures: the frame draws no empty sub line and no why line.
   expect(within(card).queryByText(/Mean reward per run group/)).toBeNull();
   expect(within(card).queryByText(/Shows which sectors/)).toBeNull();

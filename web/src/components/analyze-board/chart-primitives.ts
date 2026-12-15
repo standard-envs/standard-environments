@@ -7,9 +7,17 @@ export type Option = Record<string, unknown>;
 export interface KeyItem { mark: "dashed" | "hollow"; text: string }
 /** A drawn chart; `missing` lists lineup run groups it has no value for, which the card names, and
     `listed` a long list the card opens from a one-line count, and `w` the least width it needs, which a narrower card scrolls. */
-export interface Built { h: number; w?: number; fit?: RowFit; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
+export interface Built { h: number; w?: number; fit?: RowFit; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; outside?: boolean; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
-export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
+export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string; showAll?: () => void }
+
+/** Use the same chart and picker settings to check All only when Lineup draws nothing. */
+export function scopedChart(v: View, chart: Built, all: () => Built): Built {
+  return v.showAll && chart.empty && !all().empty ? { ...chart, outside: true } : chart;
+}
+
+/** A card that treats All as a lineup draws the board's full ordered list. */
+export const widened = (v: View): View => ({ ...v, lineup: v.m.order, showAll: undefined });
 
 /** Whether run group *id* is in the lineup, which draws it heavier and labelled; colour alone does not say so. */
 export const hot = (v: View, id: string) => v.lineup.includes(id);

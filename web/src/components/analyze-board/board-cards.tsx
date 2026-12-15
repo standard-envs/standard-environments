@@ -54,8 +54,8 @@ const registry = (v: View, group: string, timed?: boolean) =>
   v.m.d.metrics.filter((r) => r.group === group && (timed === undefined || TIMED.has(r.unit) === timed)).map((r) => r.key);
 /** A per-task card's chart: a task picker over each run group's bar on the task. */
 const taskChart = (v: View, c: CardState, _judge: BoardJudge | null, draw: (built: Built) => ReactNode) => <TaskBars v={v} metric={c.metric} draw={draw} />;
-/** A per-task card's table: the lineup, or every run group when it is empty. */
-const taskTable = (v: View, c: CardState) => <TaskTable v={v} metric={c.metric} ids={v.lineup.length ? v.lineup : v.m.order} />;
+/** A per-task table uses the same scoped rows as its chart. */
+const taskTable = (v: View, c: CardState) => <TaskTable v={v} metric={c.metric} ids={v.lineup} />;
 /** Failure signals: the agent failure rate and the registry's Reliability rows. */
 const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
 /** The native answer-quality dimensions this board actually carries, including ties and zeros. */
@@ -194,8 +194,8 @@ export const CARDS: Card[] = [
   { sector: "behaviour", id: "b-mix", scope: true, info: "tool_mix", title: "Tool mix",
     build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: "#3fa7d6" }, { key: "share_search", label: "Search", color: "#a9d8ee" }, { key: "share_edit", label: "Edit", color: "#ef9a5f" },
       { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: "#d7dce2" }], { scope: c.scope, sortKey: "share_read", unit: "fraction", infoKey: "tool_mix" }) },
-  { sector: "behaviour", id: "b-tools", wide: true, detailed: true, scope: true, info: "tools_called", title: "Tools called",
-    table: (v, c) => <ToolTable v={v} ids={c.scope === "lineup" && v.lineup.length ? v.lineup : v.m.order} /> },
+  { sector: "behaviour", id: "b-tools", wide: true, detailed: true, scope: true, widens: true, info: "tools_called", title: "Tools called",
+    table: (v) => <ToolTable v={v} ids={v.lineup} /> },
   { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "By task",
     chart: taskChart },
 

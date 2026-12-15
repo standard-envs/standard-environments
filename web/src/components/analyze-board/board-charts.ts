@@ -233,10 +233,17 @@ export function retriedTotals(v: View, key: string, scope: string, fit: Fit): Bu
   return ranked(v, rows, key, { upright: fit, unit, dir: "lower", label: `${whatWhy(v.m, key).label}, retried attempts, one round` });
 }
 
+/** A task is eligible when at least one displayed group has a measured mean, including zero. */
+const measured = (v: View, key: string, ids: readonly string[], task: string) => ids.some((id) => !bad(v.m.cell(key, id, task)?.mean));
+
+/** Would the same task search and measure return a row under All? */
+export const hasTask = (v: View, key: string, query: string) => v.m.tasks.some((task) =>
+  v.m.taskName(task).toLowerCase().includes(query) && measured(v, key, v.m.order, task));
+
 /** How far run groups *ids* differ on each task they measured *key* on, in task order; one value has no gap. A measure
     spanning ten times or more compares by ratio, unless a value is 0 (a $0 run), which has no ratio. */
 export function taskGaps(v: View, key: string, ids: readonly string[]) {
-  const tasks = v.m.tasks.filter((t) => ids.some((id) => !bad(v.m.cell(key, id, t)?.mean)));
+  const tasks = v.m.tasks.filter((t) => measured(v, key, ids, t));
   const shown = tasks.flatMap((t) => ids.map((id) => v.m.cell(key, id, t)?.mean));
   const ratio = logScale(v, key, shown) && shown.every((x) => bad(x) || x > 0);
   return { ratio, gaps: tasks.map((task) => {
