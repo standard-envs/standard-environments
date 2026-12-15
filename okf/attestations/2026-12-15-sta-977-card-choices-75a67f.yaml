@@ -156,5 +156,12 @@
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T22:05:56.069612Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Full reread of all 85 lines after the last edit. Edited claims checked against board-bars.tsx:126-130 (ROC-AUC, Precision, Recall), :133-137 (ReferenceJudgeBars useState pickedRef and metric roc_auc; active falls back to entries[0]) and :151 (measure buttons set only that state); analyze-board.tsx:98,105,155; board-tables.tsx:16,28-31,48,79-82,102,134; board-cards.tsx:81,91,93; chart-primitives.ts:20. web/src/components/analyze-board unchanged since 5192a2dd99 (git diff --quiet exit 0); other cited code not reread this round. Not run in a browser."
+  details: "Retraction: Full reread of all 85 lines after the last edit, citing board-bars.tsx:151 as where the measure buttons set state.\nRetracted: board-bars.tsx:151 only opens the Agreement measure group; the setter is at :152 and the reference judge select at :147."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T22:09:33.266403Z"
+  kind: reread
+  status: pass
+  method: "Full reread of all 85 lines after the last edit. Edited claims checked against board-bars.tsx:126-130 (ROC-AUC, Precision, Recall), :133-137 (ReferenceJudgeBars useState pickedRef and metric roc_auc; active falls back to entries[0]), :147 (reference judge select sets pickedRef) and :151-152 (Agreement measure group; its buttons set metric); analyze-board.tsx:98,105,155; board-tables.tsx:16,28-31,48,79-82,102,134; board-cards.tsx:81,91,93; chart-primitives.ts:20. web/src/components/analyze-board unchanged since 5192a2dd99 (git diff --quiet exit 0); other cited code not reread this round. Not run in a browser."
