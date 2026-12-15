@@ -26,3 +26,10 @@
   status: pass
   method: "Read the ADR frontmatter against ge_okf.models (timestamp is the creation or primary modification time) after the Open question section was added; the body was not changed since the earlier stamp of this PR."
   details: "timestamp moves from 2026-12-12 to 2026-12-15 for the Open question and rollout changes."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "claude/sta-325-threat-model-and-adr-0036"
+  at: "2026-12-15T04:29:14.172183Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten Open question against the Decision section, runner_project_roles in infra/gcpbatch/main.tf and data.google_storage_bucket.cas (the CAS bucket is in the same project); read Google's conditions-attribute-reference (Cloud Storage recognizes iam.googleapis.com/modifiedGrantsByRole; only projects, folders and organizations accept it) and setting-limits-on-granting-roles. The rest of the ADR was not changed since this PR's earlier stamps."
+  details: "The Open question states what the Decision fixes and what it leaves open, compares both provisioning designs on worker authority, shared policies, launch delay and reuse, and no longer says the worker could grant any role on CAS."

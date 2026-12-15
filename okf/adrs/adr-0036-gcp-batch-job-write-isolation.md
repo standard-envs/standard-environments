@@ -90,22 +90,32 @@ objects in place.
 
 ## Open question: Phase 2 provisioning
 
-The decision does not say where the worker gets the authority to provision
-job accounts. Each account needs the runner's project roles
-(`runner_project_roles` in `main.tf`) and its CAS grants, so every job would
-edit the project and CAS allow policies, the shared-policy problem rejected
-above. Two designs await the principal's ruling on STA-325:
+The Decision fixes the identity a job runs as: an account used for that job,
+attached to every phase VM, granted only its own folder and saved in the
+handle. It does not fix how the worker provisions that account. Each account
+needs the runner's project roles (`runner_project_roles` in `main.tf`) and its
+CAS grants. Two designs meet the Decision and await the principal's ruling on
+STA-325:
 
-- **A dynamic account per job**, as decided above. The worker must create and
-  delete accounts, set their IAM policies, set the project policy and set the
-  CAS bucket policy. Only projects, folders and organizations accept a
-  condition limiting which roles a principal may grant, so the worker could
-  grant any role on CAS. Each launch waits for IAM propagation.
-- **A Terraform-made pool of static accounts**, each granted its project and
-  CAS roles once. Per job the worker binds a pool account only on that job's
-  managed folder. An account is reused only an hour plus IAM propagation after
-  its last VM ends, since an access token taken from a VM stays valid for up
-  to an hour. The pool's size limits concurrent jobs.
+- **Create an account per job.**
+  - Worker authority: create and delete accounts, set their IAM policies, and
+    set the project and CAS bucket policies. The grant behind the last two
+    sits on the project and can carry a `modifiedGrantsByRole` condition
+    limiting it to the roles a job account needs; Cloud Storage honors it.
+  - Shared policies each job edits: the project and CAS allow policies, the
+    same shared-policy edit that ruled out per-job bucket conditions above.
+  - Launch delay: each launch waits for the new account and its grants to
+    propagate.
+  - Reuse: none; the account is deleted when its job ends.
+- **Lease from a Terraform-made pool.**
+  - Worker authority: act as the pool accounts and set the IAM policy of each
+    job's managed folder.
+  - Shared policies each job edits: none; Terraform grants each pool account
+    its project and CAS roles once.
+  - Launch delay: the folder binding must propagate before the job writes.
+  - Reuse: an account is leased again only an hour plus IAM propagation after
+    its last VM ends, since an access token taken from a VM stays valid for up
+    to an hour. The pool's size limits concurrent jobs.
 
 Downscoped tokens keep the shared VM account, so they do not close the
 cross-job secret read.
