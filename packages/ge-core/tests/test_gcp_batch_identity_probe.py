@@ -106,18 +106,18 @@ class PolicyCasStorage:
         self,
         initial: dict[str, bytes] | None = None,
         *,
-        read_error: BaseException | None = None,
+        on_read: Callable[[str], BaseException | None] | None = None,
         write_error: BaseException | None = None,
     ) -> None:
-        """Initialise digest map and optional read/write errors."""
+        """Initialise digest map and optional read/write fault hooks."""
         self.blobs: dict[str, bytes] = dict(initial or {})
-        self._read_error = read_error
+        self._on_read = on_read
         self._write_error = write_error
 
     async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
         """Return up to *max_bytes* for *digest* or raise the configured error."""
-        if self._read_error is not None:
-            raise self._read_error
+        if self._on_read is not None and (err := self._on_read(digest)) is not None:
+            raise err
         if digest not in self.blobs:
             raise FileNotFoundError(digest)
         return self.blobs[digest][:max_bytes]
@@ -361,7 +361,9 @@ async def test_allow_checks_fail_when_denied_or_broken(
             read_secret=lambda _v: (_ for _ in ()).throw(PermissionDenied("denied")),
         )
     elif failure_case == "cas_read_forbidden":
-        cas_storage._read_error = Forbidden("cas read denied")
+        cas_storage._on_read = lambda digest: (
+            Forbidden("cas read denied") if digest == CAS_DIGEST else None
+        )
     elif failure_case == "cas_write_forbidden":
         cas_storage._write_error = Forbidden("cas sha256 create denied")
 
@@ -369,7 +371,9 @@ async def test_allow_checks_fail_when_denied_or_broken(
     by_name = {check.name: check for check in report.checks}
 
     assert report.passed is False
-    assert by_name[failed_check].passed is False
+    assert [name for name, check in by_name.items() if not check.passed] == [
+        failed_check
+    ]
 
 
 @pytest.mark.parametrize(

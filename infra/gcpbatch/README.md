@@ -85,13 +85,17 @@ Pass `--seed-manifest` when no synthetic `manifest.json` was pre-staged under
 `probe-trial`. `--own-secret`, `--other-secret`, `--cas-bucket`,
 `--cas-read-digest`, and `--cas-write-probe` are optional; omit
 `--cas-write-probe` to avoid creating an immutable synthetic object under
-`sha256/`. The probe prints one `PASS`/`FAIL` verdict per check (plain or JSON)
-and exits `0` only when every allow check succeeds (including
-`LiveRelayPush._highest_sequence` prefix listing and `done.json` overwrite) and
-every deny check (sibling write/read/list, CAS write outside `sha256/`, sibling
-secret read) is refused with HTTP `403` / `PermissionDenied`. If a deny write
-unexpectedly succeeds, the probe attempts best-effort cleanup of the synthetic
-object it wrote and reports the cleanup outcome in the `FAIL` detail.
+`sha256/`. The CAS write-outside-`sha256/` deny check runs only when
+`--cas-bucket` is set, and the sibling secret read deny check runs only when
+`--other-secret` is set. The probe prints one `PASS`/`FAIL` verdict per check
+that ran (plain or JSON) and exits `0` only when every configured allow check
+succeeds (including `LiveRelayPush._highest_sequence` prefix listing and
+`done.json` overwrite) and every configured deny check (sibling
+write/read/list, plus CAS write outside `sha256/` and sibling secret read when
+configured) is refused with HTTP `403` / `PermissionDenied`; omitted optional
+checks are not verified by exit `0`. If a deny write unexpectedly succeeds, the
+probe attempts best-effort cleanup of the synthetic object it wrote and reports
+the cleanup outcome in the `FAIL` detail.
 
 Finish the canaries before removing their
 Terraform entries or downgrading the worker. Keep `retain_canary_job_objects_role`
