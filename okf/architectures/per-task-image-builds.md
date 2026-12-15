@@ -146,6 +146,14 @@ or not) are intersected: a host-native common platform adds no flag, no common
 platform or an unrunnable one fails the build by name, and an unreadable manifest
 leaves BuildKit's own choice. amd64 hosts make no lookup.
 
+`image_sources.dockerfile_stage_platforms` records each stage as its index, alias,
+source and the platform the stage states. A global build or target argument and an
+explicit argument resolve where they are given, an explicit argument overriding the
+Dockerfile's own default, and a stage that states no platform or one whose argument
+is still unresolved records no platform. The parser shares the FROM scan and the
+argument expansion that `dockerfile_dependencies` uses, and it changes no build,
+execution or charge.
+
 A final Compose overlay selects the freshly built images with pulling disabled.
 Harbor executes the original services and tests. Build output and image IDs are
 recorded in each trial's `image-build-environment.jsonl` or `image-build-tests.jsonl`.

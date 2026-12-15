@@ -9,6 +9,7 @@ from ge_core.harbor.image_sources import (
     compose_builds,
     dockerfile_bases,
     dockerfile_dependencies,
+    dockerfile_stage_platforms,
     inspect_image_sources,
 )
 from ge_core.harbor.source_environment import task_build_role
@@ -842,6 +843,65 @@ def test_compose_builds_names_each_build_service_with_its_args_and_target() -> N
         ("collector", "environment/collector/Dockerfile", {}, None),
         ("side", "environment/side/x.Dockerfile", {"BASE": "b:1", "N": "2"}, "final"),
     ]
+
+
+def test_a_stage_records_its_index_alias_source_and_stated_platform() -> None:
+    """Each FROM keeps its stage index, alias, source and only a platform it states."""
+    text = "FROM --platform=linux/arm64 alpine:3 AS base\nFROM base AS app\n"
+    assert dockerfile_stage_platforms(text) == [
+        (0, "base", "alpine:3", "linux/arm64"),
+        (1, "app", "base", None),
+    ]
+
+
+def test_build_and_target_arguments_resolve_only_what_is_given() -> None:
+    """Each automatic argument resolves alone; the other side stays unresolved."""
+    text = (
+        "FROM --platform=$BUILDPLATFORM native:1 AS native\n"
+        "FROM --platform=$TARGETPLATFORM target:1 AS target\n"
+    )
+    assert dockerfile_stage_platforms(text, build_platform="linux/amd64") == [
+        (0, "native", "native:1", "linux/amd64"),
+        (1, "target", "target:1", None),
+    ]
+    assert dockerfile_stage_platforms(text, target_platform="linux/arm64") == [
+        (0, "native", "native:1", None),
+        (1, "target", "target:1", "linux/arm64"),
+    ]
+    assert dockerfile_stage_platforms(
+        text, build_platform="linux/amd64", target_platform="linux/arm64"
+    ) == [
+        (0, "native", "native:1", "linux/amd64"),
+        (1, "target", "target:1", "linux/arm64"),
+    ]
+
+
+def test_an_explicit_argument_overrides_the_dockerfile_default() -> None:
+    """A caller argument wins over an earlier ARG default, including nested ones."""
+    text = (
+        "ARG BASE=placeholder:1\n"
+        "ARG PLAT=linux/amd64\n"
+        "FROM --platform=${PLAT} ${BASE} AS chosen\n"
+    )
+    assert dockerfile_stage_platforms(text) == [
+        (0, "chosen", "placeholder:1", "linux/amd64")
+    ]
+    assert dockerfile_stage_platforms(
+        text, {"BASE": "real:2", "PLAT": "linux/arm64/v8"}
+    ) == [(0, "chosen", "real:2", "linux/arm64/v8")]
+    nested = "ARG MIRROR=mirror.example\nARG BASE=${MIRROR}/app:1\nFROM ${BASE}\n"
+    assert dockerfile_stage_platforms(nested) == [
+        (0, None, "mirror.example/app:1", None)
+    ]
+    assert dockerfile_stage_platforms(nested, {"MIRROR": "other.example"}) == [
+        (0, None, "other.example/app:1", None)
+    ]
+
+
+def test_an_unresolved_argument_stays_unresolved() -> None:
+    """A variable with no declaration and no caller value is not guessed."""
+    text = "ARG BASE\nFROM --platform=${MISSING} ${BASE} AS open\n"
+    assert dockerfile_stage_platforms(text) == [(0, "open", "${BASE}", None)]
 
 
 def test_dockerfile_bases_falls_back_to_the_from_scan() -> None:

@@ -26,7 +26,7 @@ from ge_core.task_tree import TaskPath
 
 POLICY = IMAGE_POLICY_ON_DEMAND
 EXECUTED_COMPOSE_FILE = "docker-compose.yaml"
-_FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
+_FROM = re.compile(r"^\s*FROM(?:\s+--platform=(\S+))?\s+(\S+)(?:\s+AS\s+(\S+))?", re.I)
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")
 _ARG_REFERENCE = re.compile(
     r"\$(?:\{([A-Za-z_][A-Za-z_0-9_]*)|([A-Za-z_][A-Za-z_0-9]*))"
@@ -266,7 +266,7 @@ def with_stage_arg(text: str, name: str, source: str) -> str:
     ends: list[int] = []
     after = set()
     for line in _dockerfile_instructions(text, ends):
-        if _FROM.match(line):
+        if _FROM.match(line):  # group 1 is the platform, group 2 the image
             after.add(ends[-1])
     out = []
     for number, line in enumerate(io.StringIO(text.lstrip("\ufeff"), newline=None), 1):
@@ -333,6 +333,133 @@ def contained[P: TaskPath](root: P, path: P) -> P:
     return resolved
 
 
+def _resolve_from_template(
+    template: str,
+    *,
+    variables: Mapping[str, str],
+    args: Mapping[str, str],
+    declared_at: Mapping[str, int],
+    budget: ImageWorkBudget,
+) -> str:
+    """Expand a FROM lazily using earlier declared Dockerfile arguments."""
+    # Frames hold source expressions and positions, not expanded ARG copies.
+    frames: list[tuple[str, int, int | None, str | None]] = [(template, 0, None, None)]
+    active: set[str] = set()
+    pieces: list[str] = []
+    size = 0
+
+    def emit(text: str, start: int, end: int) -> None:
+        """Check the byte limit before retaining a result slice."""
+        nonlocal size
+        if end - start > MAX_IMAGE_REF_BYTES - size:
+            raise ImageReferenceBudgetError("image reference byte budget exceeded")
+        if budget.candidate_bytes + size + end - start > MAX_IMAGE_CANDIDATE_BYTES:
+            raise ImageReferenceBudgetError("image candidate byte budget exceeded")
+        piece = text[start:end]
+        size += len(piece.encode("utf-8"))
+        if size > MAX_IMAGE_REF_BYTES:
+            raise ImageReferenceBudgetError("image reference byte budget exceeded")
+        if budget.candidate_bytes + size > MAX_IMAGE_CANDIDATE_BYTES:
+            raise ImageReferenceBudgetError("image candidate byte budget exceeded")
+        pieces.append(piece)
+
+    while frames:
+        text, cursor, scope, active_key = frames[-1]
+        variable = _VAR.search(text, cursor)
+        if variable is None:
+            emit(text, cursor, len(text))
+            frames.pop()
+            if active_key is not None:
+                active.remove(active_key)
+            continue
+        budget.charge()
+        emit(text, cursor, variable.start())
+        frames[-1] = (text, variable.end(), scope, active_key)
+        key = variable[1] or variable[2]
+        position = declared_at.get(key)
+        value = variables.get(key)
+        visible = scope is None or (position is not None and position < scope)
+        if value is None or not visible or key in active:
+            emit(text, variable.start(), variable.end())
+        elif key in args:
+            # Compose-provided values are not expanded using the controller.
+            emit(value, 0, len(value))
+        else:
+            active.add(key)
+            frames.append((value, 0, position, key))
+    budget.candidate_size(size)
+    return "".join(pieces)
+
+
+def dockerfile_stage_platforms(
+    text: str,
+    args: Mapping[str, str] | None = None,
+    *,
+    build_platform: str | None = None,
+    target_platform: str | None = None,
+) -> list[tuple[int, str | None, str, str | None]]:
+    """Return `(stage index, alias, source, platform)` for each FROM stage.
+
+    A platform is recorded only when the stage states one and every argument in
+    it resolves. A missing build or target argument stays unresolved.
+    """
+    with image_work_budget():
+        budget = _budget()
+        arg_map = dict(args or {})
+        variables = dict(arg_map)
+        for key, value in (
+            ("BUILDPLATFORM", build_platform),
+            ("TARGETPLATFORM", target_platform),
+        ):
+            if value is not None:
+                variables[key] = value
+        declared_args: set[str] = set()
+        declared_at: dict[str, int] = {}
+        stage_idx = 0
+        results: list[tuple[int, str | None, str, str | None]] = []
+        for line in _dockerfile_instructions(text):
+            instruction = line.strip().split(None, 1)
+            if instruction[0].upper() == "ARG" and stage_idx == 0:
+                declaration = instruction[1].strip() if len(instruction) > 1 else ""
+                declarations = shlex.split(declaration)
+                if len(declarations) != 1:
+                    raise ImageSourceError("declare one ARG per instruction")
+                key, separator, value = declarations[0].partition("=")
+                key = key.strip()
+                value = value.strip()
+                if separator and value:
+                    variables.setdefault(key, value)
+                declared_at.setdefault(key, len(declared_args))
+                declared_args.add(key)
+                continue
+            match = _FROM.match(line)
+            if not match:
+                continue
+            dep = _resolve_from_template(
+                match.group(2).strip(),
+                variables=variables,
+                args=arg_map,
+                declared_at=declared_at,
+                budget=budget,
+            ).strip()
+            platform: str | None = None
+            if match.group(1) is not None:
+                expanded = _resolve_from_template(
+                    match.group(1).strip(),
+                    variables=variables,
+                    args=arg_map,
+                    declared_at=declared_at,
+                    budget=budget,
+                ).strip()
+                if expanded and "$" not in expanded:
+                    platform = expanded
+            alias = match.group(3)
+            alias = alias.strip() if alias and alias.strip() else None
+            results.append((stage_idx, alias, dep, platform))
+            stage_idx += 1
+        return results
+
+
 def dockerfile_dependencies(
     text: str,
     args: dict[str, str],
@@ -366,55 +493,13 @@ def _dockerfile_dependencies(
 
     def resolve_from_template(template: str) -> str:
         """Expand a FROM lazily using earlier declared Dockerfile arguments."""
-        # Frames hold source expressions and positions, not expanded ARG copies.
-        frames: list[tuple[str, int, int | None, str | None]] = [
-            (template, 0, None, None)
-        ]
-        active: set[str] = set()
-        pieces: list[str] = []
-        size = 0
-
-        def emit(text: str, start: int, end: int) -> None:
-            """Check the byte limit before retaining a result slice."""
-            nonlocal size
-            if end - start > MAX_IMAGE_REF_BYTES - size:
-                raise ImageReferenceBudgetError("image reference byte budget exceeded")
-            if budget.candidate_bytes + size + end - start > MAX_IMAGE_CANDIDATE_BYTES:
-                raise ImageReferenceBudgetError("image candidate byte budget exceeded")
-            piece = text[start:end]
-            size += len(piece.encode("utf-8"))
-            if size > MAX_IMAGE_REF_BYTES:
-                raise ImageReferenceBudgetError("image reference byte budget exceeded")
-            if budget.candidate_bytes + size > MAX_IMAGE_CANDIDATE_BYTES:
-                raise ImageReferenceBudgetError("image candidate byte budget exceeded")
-            pieces.append(piece)
-
-        while frames:
-            text, cursor, scope, active_key = frames[-1]
-            variable = _VAR.search(text, cursor)
-            if variable is None:
-                emit(text, cursor, len(text))
-                frames.pop()
-                if active_key is not None:
-                    active.remove(active_key)
-                continue
-            budget.charge()
-            emit(text, cursor, variable.start())
-            frames[-1] = (text, variable.end(), scope, active_key)
-            key = variable[1] or variable[2]
-            position = declared_at.get(key)
-            value = variables.get(key)
-            visible = scope is None or (position is not None and position < scope)
-            if value is None or not visible or key in active:
-                emit(text, variable.start(), variable.end())
-            elif key in args:
-                # Compose-provided values are not expanded using the controller.
-                emit(value, 0, len(value))
-            else:
-                active.add(key)
-                frames.append((value, 0, position, key))
-        budget.candidate_size(size)
-        return "".join(pieces)
+        return _resolve_from_template(
+            template,
+            variables=variables,
+            args=args,
+            declared_at=declared_at,
+            budget=budget,
+        )
 
     def depends_on_arg(name: str, *, missing: bool) -> bool:
         """Trace Dockerfile ARG defaults to dynamic or unset Compose arguments."""
@@ -456,11 +541,11 @@ def _dockerfile_dependencies(
         match = _FROM.match(line)
         if match:
             # Stage bases are resolved only if reachable from the selected stage.
-            budget.candidate(match[1])
-            stages.append([match[1]])
-            if match[2]:
-                budget.candidate(match[2])
-                names[match[2].lower()] = len(stages) - 1
+            budget.candidate(match[2])
+            stages.append([match[2]])
+            if match[3]:
+                budget.candidate(match[3])
+                names[match[3].lower()] = len(stages) - 1
         elif instruction[0].upper() in ("COPY", "ADD") and stages:
             if len(instruction) == 1:
                 raise ImageSourceError(f"{instruction[0]} requires operands")
@@ -555,9 +640,9 @@ def dockerfile_from_instructions(text: str) -> list[re.Match[str]]:
             for line in lines:
                 match = _FROM.match(line)
                 if match:
-                    budget.candidate(match.group(1))
-                    if match.group(2):
-                        budget.candidate(match.group(2))
+                    budget.candidate(match.group(2))
+                    if match.group(3):
+                        budget.candidate(match.group(3))
                     matches.append(match)
             return matches
 
@@ -575,7 +660,7 @@ def dockerfile_bases(
     """Collect literal FROMs and reachable external build dependencies."""
     with image_work_budget():
         matches = dockerfile_from_instructions(text)
-        stages = {match.group(2).lower() for match in matches if match.group(2)}
+        stages = {match.group(3).lower() for match in matches if match.group(3)}
         found: dict[str, None] = {}
 
         def add(ref: str) -> None:
@@ -585,7 +670,7 @@ def dockerfile_bases(
             found[ref] = None
 
         for match in matches:
-            ref = match.group(1)
+            ref = match.group(2)
             if (
                 ref.lower() not in stages
                 and ref.lower() != "scratch"
