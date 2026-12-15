@@ -617,6 +617,7 @@ def test_every_unresolved_name_is_reported_in_one_message(tmp_path: Path) -> Non
             base_digest=BASE_DIGEST,
         )
     message = str(excinfo.value)
+    assert "nope-one" in message and "nope-two" in message
     assert "-one" in message and "-two" in message
     assert "2 of 2" in message
 

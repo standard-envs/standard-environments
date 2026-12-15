@@ -438,6 +438,7 @@ def resolve_spec(
             continue
         try:
             name = _require_str(entry, "name", location)
+            location = f"{location} ({name!r})"
             if name in seen:
                 raise SpecError(
                     f"{location}: {name!r} is selected twice. One name is one "
