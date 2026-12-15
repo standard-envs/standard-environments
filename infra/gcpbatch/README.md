@@ -56,9 +56,9 @@ Run the standalone canary identity probe inside a Batch VM executing as the
 canary service account against a dedicated synthetic `<canary-uuid>` (never a
 live GE job, since the probe writes synthetic `done.json` and
 `live/<trial>/batches/` objects under `jobs/<canary-uuid>/<phase>/`). The stock
-`gcpbatch` runner image does not pre-install `ge-core`, so override the
-container entrypoint to `/opt/ge/runner_bootstrap.py` with `GE_CODE_STORE` and
-`GE_CODE_WHEELS` set to load `ge-core` wheels from CAS:
+`gcpbatch` runner image does not pre-install `ge-core`, so keep `python` as the
+container entrypoint, pass `/opt/ge/runner_bootstrap.py` as its first argument,
+and set `GE_CODE_STORE` and `GE_CODE_WHEELS` to load `ge-core` wheels from CAS:
 
 ```bash
 python /opt/ge/runner_bootstrap.py ge_core.gcp_batch.identity_probe \

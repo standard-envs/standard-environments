@@ -319,13 +319,17 @@ async def test_done_check_allows_rerun_over_prior_probe_marker() -> None:
     """A prior sta-325 synthetic done.json marker can be overwritten on rerun."""
     batch_store, _, _, clients = _canary_clients()
     done_path = done_object(JOB_ID, BatchPhase.AGENT)
-    batch_store.objects[done_path] = b'{"probe":"sta-325","step":"overwrite"}'
+    batch_store.objects[done_path] = b'{"probe":"sta-325","step":"prior-run"}'
 
     report = await run_probe(_full_config(), clients)
     by_name = {check.name: check for check in report.checks}
 
     assert report.passed is True
     assert by_name["own_done_create_overwrite"].passed is True
+    assert json.loads(batch_store.objects[done_path]) == {
+        "probe": "sta-325",
+        "step": "overwrite",
+    }
 
 
 async def test_deny_write_failure_attempts_cleanup_and_reports_outcome() -> None:
@@ -543,13 +547,15 @@ def test_secret_version_name_and_forbidden_helpers() -> None:
         == "projects/proj-1/secrets/ge-job-abc/versions/latest"
     )
     assert (
-        secret_version_name("proj-1", "projects/p2/secrets/ge-job-abc")
-        == "projects/p2/secrets/ge-job-abc/versions/latest"
+        secret_version_name("proj-1", "projects/proj-1/secrets/ge-job-abc")
+        == "projects/proj-1/secrets/ge-job-abc/versions/latest"
     )
     assert (
-        secret_version_name("proj-1", "projects/p2/secrets/ge-job-abc/versions/3")
-        == "projects/p2/secrets/ge-job-abc/versions/3"
+        secret_version_name("proj-1", "projects/proj-1/secrets/ge-job-abc/versions/3")
+        == "projects/proj-1/secrets/ge-job-abc/versions/3"
     )
+    with pytest.raises(ValueError, match="does not match"):
+        secret_version_name("proj-1", "projects/p2/secrets/ge-job-abc")
     assert is_forbidden_error(Forbidden("403")) is True
     assert is_forbidden_error(PermissionDenied("403")) is True
     assert is_forbidden_error(NotFound("404")) is False
@@ -557,7 +563,7 @@ def test_secret_version_name_and_forbidden_helpers() -> None:
 
 
 def test_config_validation_rejects_invalid_combinations() -> None:
-    """Identical job IDs, identical secrets, or missing cas_bucket raise ValueError."""
+    """Identical job IDs, cross-project secrets, or bad options raise ValueError."""
     with pytest.raises(ValueError, match="other_job_id"):
         ProbeConfig(project="p", bucket="b", job_id=JOB_ID, other_job_id=JOB_ID)
     with pytest.raises(ValueError, match="cas_bucket"):
@@ -577,6 +583,14 @@ def test_config_validation_rejects_invalid_combinations() -> None:
             own_secret=f"ge-job-{JOB_ID}",
             other_secret=f"projects/p/secrets/ge-job-{JOB_ID}/versions/latest",
         )
+    with pytest.raises(ValueError, match="does not match"):
+        ProbeConfig(
+            project="p",
+            bucket="b",
+            job_id=JOB_ID,
+            other_job_id=OTHER_JOB_ID,
+            other_secret=f"projects/other-proj/secrets/ge-job-{OTHER_JOB_ID}",
+        )
     with pytest.raises(ValueError, match="trial_name"):
         ProbeConfig(
             project="p",
@@ -595,6 +609,38 @@ def test_config_validation_rejects_invalid_combinations() -> None:
         )
     with pytest.raises(ValueError, match="invalid secret"):
         secret_version_name("p", "projects/p/secrets/foo/extra/bar")
+
+
+@pytest.mark.parametrize(
+    ("config_overrides", "missing_client"),
+    [
+        ({"cas_bucket": "cas", "cas_read_digest": CAS_DIGEST}, "cas_storage"),
+        ({"cas_bucket": "cas", "cas_write_probe": True}, "cas_storage"),
+        ({"cas_bucket": "cas"}, "cas_named_store"),
+    ],
+)
+async def test_run_probe_validates_required_clients_before_mutating(
+    config_overrides: dict[str, Any], missing_client: str
+) -> None:
+    """Missing optional clients fail fast before any Batch bucket write occurs."""
+    batch_store, cas_storage, cas_named, _ = _canary_clients()
+    before_objects = dict(batch_store.objects)
+    clients = ProbeClients(
+        batch_store=batch_store,
+        cas_storage=None if missing_client == "cas_storage" else cas_storage,
+        cas_named_store=None if missing_client == "cas_named_store" else cas_named,
+    )
+    config = ProbeConfig(
+        project="test-project",
+        bucket="test-batch-bucket",
+        job_id=JOB_ID,
+        other_job_id=OTHER_JOB_ID,
+        **config_overrides,
+    )
+
+    with pytest.raises(ValueError, match=missing_client):
+        await run_probe(config, clients)
+    assert batch_store.objects == before_objects
 
 
 def test_cli_json_and_plain_outputs_and_exit_codes(

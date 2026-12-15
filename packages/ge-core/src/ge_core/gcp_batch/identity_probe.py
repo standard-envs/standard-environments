@@ -51,18 +51,27 @@ def is_forbidden_error(exc: BaseException) -> bool:
 
 def secret_version_name(project: str, secret: str) -> str:
     """Normalize a secret ID or resource path to a Secret Manager version name."""
+    expected_project = project.strip()
+    if not expected_project:
+        raise ValueError("project must be nonempty")
     cleaned = secret.strip().rstrip("/")
     if not cleaned:
         raise ValueError("secret name must be nonempty")
     if cleaned.startswith("projects/"):
         if not _SECRET_RESOURCE.fullmatch(cleaned):
             raise ValueError(f"invalid secret resource path: {secret!r}")
+        resource_project = cleaned.split("/", 2)[1]
+        if resource_project != expected_project:
+            raise ValueError(
+                f"secret resource project {resource_project!r} does not match "
+                f"project {expected_project!r}"
+            )
         if "/versions/" in cleaned:
             return cleaned
         return f"{cleaned}/versions/latest"
     if "/" in cleaned:
         raise ValueError(f"invalid secret identifier: {secret!r}")
-    return f"projects/{project}/secrets/{cleaned}/versions/latest"
+    return f"projects/{expected_project}/secrets/{cleaned}/versions/latest"
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,6 +376,21 @@ async def _cleanup_unexpected_write(store: NamedObjectStore, target: str) -> str
 
 async def run_probe(config: ProbeConfig, clients: ProbeClients) -> ProbeReport:
     """Run every configured allow and deny check and return a ProbeReport."""
+    cas_storage: CasProbeStore | None = None
+    if config.cas_read_digest is not None or config.cas_write_probe:
+        if clients.cas_storage is None:
+            raise ValueError(
+                "clients.cas_storage is required for cas_read_digest or cas_write_probe"
+            )
+        cas_storage = clients.cas_storage
+    cas_named: NamedObjectStore | None = None
+    if config.cas_bucket is not None:
+        if clients.cas_named_store is None:
+            raise ValueError(
+                "clients.cas_named_store is required when cas_bucket is set"
+            )
+        cas_named = clients.cas_named_store
+
     checks: list[ProbeCheckResult] = [
         await _check_own_manifest(config, clients),
         await _check_own_live_relay(config, clients),
@@ -386,9 +410,7 @@ async def run_probe(config: ProbeConfig, clients: ProbeClients) -> ProbeReport:
         )
 
     if config.cas_read_digest is not None:
-        if clients.cas_storage is None:
-            raise ValueError("clients.cas_storage is required for cas_read_digest")
-        cas_storage = clients.cas_storage
+        assert cas_storage is not None
         digest = config.cas_read_digest
 
         async def _read_cas() -> str:
@@ -399,9 +421,7 @@ async def run_probe(config: ProbeConfig, clients: ProbeClients) -> ProbeReport:
         checks.append(await _run_allow("cas_read", digest, _read_cas))
 
     if config.cas_write_probe:
-        if clients.cas_storage is None:
-            raise ValueError("clients.cas_storage is required for cas_write_probe")
-        cas_storage = clients.cas_storage
+        assert cas_storage is not None
         payload = json.dumps(
             {"probe": "sta-325", "job_id": str(config.job_id), "nonce": uuid4().hex}
         ).encode("utf-8")
@@ -464,11 +484,7 @@ async def run_probe(config: ProbeConfig, clients: ProbeClients) -> ProbeReport:
     )
 
     if config.cas_bucket is not None:
-        if clients.cas_named_store is None:
-            raise ValueError(
-                "clients.cas_named_store is required when cas_bucket is set"
-            )
-        cas_named = clients.cas_named_store
+        assert cas_named is not None
         outside_target = f"probe-deny/{config.job_id}/outside-sha256-{deny_nonce}.json"
 
         async def _cas_outside_write() -> str:
