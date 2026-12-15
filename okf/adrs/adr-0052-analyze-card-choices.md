@@ -57,11 +57,12 @@ saw only while it is mounted.
 The values belong to one scope (viewer, role, Zero permission-list generation and revocation
 time, source, workspace, Standard group and requested partition or model setup and audience)
 and one drawn document (board key with its effective partition, and that document's
-`board_id`). Any other scope or board, or a 401, 403 or 404 on the drawn board's reads (summary,
+`board_id`). Any other scope or board, a 401, 403 or 404 on the drawn board's reads (summary,
 page and group read for a Standard board; model summary and model rows for a model setup) or the
-board's own, drops them, and a mounted card looks them up again in the first render on another
-scope or board. Other failures keep them. A store over a group's or setup's row keeps its
-`board_id`, but a dataset group or model setup whose page is gone loses its row
+board's own, or a model setup's rows read settling on 409 because its saved tasks are unavailable,
+drops them, and a mounted card looks them up again in the first render on another scope or board.
+Other failures keep them, a Standard read's 409 included. A store over a group's or setup's row
+keeps its `board_id`, but a dataset group or model setup whose page is gone loses its row
 (`analyze_stats.py`), and the row built later has a new `board_id`, so its choices reset.
 
 Nothing goes to storage, no read or timer is added, and the board's rows and documents are

@@ -1710,9 +1710,11 @@ input cannot name keep it; each input holds the last names it saw only while mou
 permission-list generation in the scope is account-wide, so a permission change resets
 mounted cards while the board stays open. A 401, 403 or 404 on the drawn board's own reads (the
 groups summary, the page and the group read for a Standard board; the model summary and model rows
-for a model setup's board), or the board's own refusal, drops the kept choices, so a later answer
-opens every card on its defaults; this holds for custom benchmark, public dataset and model setup
-boards. Any other failed read keeps them. A store over a group's or setup's row keeps its
+for a model setup's board), the board's own refusal, or a model setup's rows read settling on 409
+because its saved tasks are unavailable (`unavailableRows`), drops the kept choices, so a later
+answer opens every card on its defaults; this holds for custom benchmark, public dataset and model
+setup boards. Any other failed read keeps them, a Standard read's 409 and a rows 409 a retry
+answers included. A store over a group's or setup's row keeps its
 `board_id`; a dataset group or model setup whose page is gone loses its row, and the row built
 later has a new `board_id`, so its choices reset. While a card does not offer a kept measure, as
 when a same-board refresh drops it for a while, it shows the first listed one, as before; a task

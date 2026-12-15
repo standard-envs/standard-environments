@@ -4,6 +4,7 @@ import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryC
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
+import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -925,7 +926,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const choiceScope = JSON.stringify([identity.userId, identity.role, listChange ?? null, revokedAt ?? null, source.kind, source.id, workspace,
     modelBoardShown ? ["models", grouping.audience, settingsId] : ["groups", group.effectiveGroupId, group.partitionId]]);
   // Only the drawn board's reads refuse its cards' choices: the model setup's, or the Standard group's.
-  const choicesRefused = modelBoardShown ? refusal(modelSummary.error) || refusal(modelPage.error) : group.summaryRefused || group.pageRefused || refusal(group.query.error);
+  // A model setup's rows settled on 409 refuse them too: its saved tasks are unavailable (ADR-0052).
+  const unavailableRows = modelPage.error instanceof CustomBenchmarkRequestError && modelPage.error.status === 409;
+  const choicesRefused = modelBoardShown ? refusal(modelSummary.error) || refusal(modelPage.error) || unavailableRows : group.summaryRefused || group.pageRefused || refusal(group.query.error);
   const comparisonId = params.get("comparison");
   const comparisonQueryKey = ["analyses", identity.userId, "comparison", comparisonId];
   const comparison = useQuery({
