@@ -106,6 +106,20 @@ def test_canary_job_role_waits_for_the_iam_api() -> None:
     )
 
 
+def test_a_canary_account_holds_no_grant_on_the_batch_bucket() -> None:
+    """A canary VM account reaches the Batch bucket only through its managed folder."""
+    for kind in (
+        "google_storage_bucket_iam_member",
+        "google_storage_bucket_iam_binding",
+        "google_storage_bucket_iam_policy",
+    ):
+        assert not [
+            b
+            for b in _blocks(kind)
+            if "google_storage_bucket.batch" in b and "canary_runner" in b
+        ]
+
+
 def test_skill2env_phase_outputs_allow_progress_replacement_without_control_writes():
     """Phase outputs can be replaced; trusted control records stay read-only."""
     from uuid import uuid4
