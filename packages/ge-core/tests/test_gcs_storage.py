@@ -895,6 +895,82 @@ def test_bucket_placement_metadata(
     assert store.placement_known is known
 
 
+@pytest.mark.parametrize(
+    ("location", "kind", "members"),
+    [
+        ("US", "dual-region", ["US-CENTRAL1", "US-EAST1"]),
+        ("EU", "dual-region", ["EUROPE-WEST4", "EUROPE-NORTH1"]),
+        ("US", "dual-region", ["US-EAST5", "US-WEST1"]),
+        ("EU", "dual-region", ["EUROPE-WEST8", "EUROPE-WEST12"]),
+        ("EU", "dual-region", ["EUROPE-WEST10", "EUROPE-WEST3"]),
+        ("ASIA", "dual-region", ["ASIA-EAST1", "ASIA-EAST2"]),
+        ("US-EAST1-B", "zone", None),
+        ("bogus1", None, None),
+        ("bogus1", "region", None),
+        ("us-east999", "region", None),
+        ("IN", "dual-region", ["asia-southeast1", "asia-southeast2"]),
+        ("DE", "dual-region", ["europe-west8", "europe-west12"]),
+        ("bogus1", "dual-region", None),
+        ("bogus", "multi-region", None),
+        ("EUROPE", "multi-region", None),
+        ("US-EAST1", "dual-region", None),
+        ("US-EAST1", "multi-region", None),
+        ("US-EAST1", "unknown", None),
+        ("NAM4", "region", None),
+        ("US", "dual-region", ["some", "strings"]),
+        ("US", "dual-region", ["US-EAST4", "us-east4 "]),
+        ("US", "dual-region", ["US-EAST4", "EUROPE-WEST1"]),
+        ("US", "dual-region", ["US-EAST4", "US-CENTRAL1", None]),
+        ("US", "dual-region", ["US-EAST4", "US-CENTRAL1", "US-EAST4"]),
+        ("US", "multi-region", ["US-EAST4", "US-CENTRAL1"]),
+        ("US-EAST1", "region", ["US-EAST4", "US-CENTRAL1"]),
+        ("NAM4", "dual-region", ["US-EAST4", "US-CENTRAL1"]),
+    ],
+)
+def test_conflicting_bucket_placement_is_unknown(
+    bucket_requests: Mock, location, kind, members
+) -> None:
+    """Malformed codes, inconsistent types and invalid pairs cannot verify placement."""
+    metadata = {"name": BUCKET, "location": location}
+    if kind is not None:
+        metadata["locationType"] = kind
+    if members is not None:
+        metadata["customPlacementConfig"] = {"dataLocations": members}
+    bucket_requests.side_effect = [{}, metadata]
+    store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert store.location == location.lower()
+    assert store.placement_known is False
+
+
+@pytest.mark.parametrize(
+    ("area", "left", "right"),
+    [
+        ("ASIA", "ASIA-EAST1", "ASIA-SOUTHEAST1"),
+        ("AU", "AUSTRALIA-SOUTHEAST1", "AUSTRALIA-SOUTHEAST2"),
+        ("CA", "NORTHAMERICA-NORTHEAST1", "NORTHAMERICA-NORTHEAST2"),
+        ("DE", "EUROPE-WEST3", "EUROPE-WEST10"),
+        ("EU", "EUROPE-WEST3", "EUROPE-WEST8"),
+        ("IN", "ASIA-SOUTH1", "ASIA-SOUTH2"),
+        ("IT", "EUROPE-WEST12", "EUROPE-WEST8"),
+        ("US", "US-EAST5", "US-CENTRAL1"),
+        ("US", "US-EAST1", "US-EAST5"),
+    ],
+)
+def test_configurable_bucket_pair(bucket_requests: Mock, area, left, right) -> None:
+    """A pair must use its documented area code, in either member order."""
+    bucket_requests.side_effect = [
+        {},
+        {
+            "name": BUCKET,
+            "location": area,
+            "locationType": "dual-region",
+            "customPlacementConfig": {"dataLocations": [left, right]},
+        },
+    ]
+    store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert store.placement_known is True
+
+
 def test_injected_bucket_placement_stays_offline() -> None:
     """Opening an injected client only reads metadata it already has."""
     client = Client(project=PROJECT, credentials=AnonymousCredentials())

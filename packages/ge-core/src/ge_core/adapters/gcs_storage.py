@@ -43,6 +43,12 @@ from google.auth.transport.requests import Request
 
 from ge_core.adapters.local_storage import LocalFileStorage, _HashingWriter
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE, gcs_client
+from ge_core.gcs_locations import (
+    GCS_MULTI_REGIONS,
+    GCS_PREDEFINED_DUAL_REGIONS,
+    GCS_REGIONS,
+    is_configurable_dual_region,
+)
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,
@@ -378,16 +384,23 @@ class GcsStorage:
     def placement_known(self) -> bool:
         """Whether bucket metadata establishes placement for transfer metering."""
         location = self.location
-        if not location:
+        kind = getattr(self._bucket, "location_type", None)
+        if not location or not isinstance(kind, str):
             return False
-        if getattr(self._bucket, "data_locations", None) is not None:
-            return len(self.data_locations) == 2
-        # An area code such as US can also name a configurable dual-region.
-        # Single regions and predefined pairs have numbered codes such as NAM4.
-        if location.isalpha():
-            kind = getattr(self._bucket, "location_type", None)
-            return isinstance(kind, str) and kind.strip().lower() == "multi-region"
-        return location[-1].isdigit()
+        kind = kind.strip().lower()
+        raw = getattr(self._bucket, "data_locations", None)
+        if raw is not None:
+            return (
+                kind == "dual-region"
+                and isinstance(raw, list)
+                and len(raw) == 2
+                and is_configurable_dual_region(location, self.data_locations)
+            )
+        if kind == "region":
+            return location in GCS_REGIONS
+        if kind == "multi-region":
+            return location in GCS_MULTI_REGIONS
+        return kind == "dual-region" and location in GCS_PREDEFINED_DUAL_REGIONS
 
     @property
     def upload_concurrency(self) -> int:

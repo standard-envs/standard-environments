@@ -5,6 +5,7 @@ description: "Repository-wide Content-Addressed Storage (CAS) design using SHA-2
 resource: "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
 covers:
   - "packages/ge-core/src/ge_core/gcs_http.py"
+  - "packages/ge-core/src/ge_core/gcs_locations.py"
   - "packages/ge-core/src/ge_core/config.py"
 tags:
   - architecture
@@ -155,11 +156,21 @@ A denied or failed metadata read leaves placement unknown and the store usable.
 An injected client makes no startup requests.
 
 `GcsStorage.location` and `data_locations` expose the lowercase bucket code and
-custom member regions. `placement_known` requires a location. A code like `US`
-needs either an explicit multi-region type or both distinct custom regions.
-A single region like `us-east1` or a predefined pair like `nam4` needs no member
-list. `StorageSettings.region` and `StorageSettings.data_locations` hold optional
-configuration separately from this SDK evidence.
+custom member regions. `placement_known` requires a matching GCS location type
+and code. A single region like `us-east1`, a multi-region like `us` or a predefined
+pair like `nam4` has no custom members. A configurable dual-region must report
+exactly two distinct regional codes for its area. Missing, duplicate or extra
+entries leave placement unknown even when the filtered set contains two regions.
+
+`ge_core.gcs_locations` follows the [Cloud Storage location tables](https://cloud.google.com/storage/docs/locations)
+checked on 2026-12-15. They list 43 regions, three multi-regions, six predefined
+pairs and eight configurable areas. The configurable pairs exclude predefined
+pairs. The Frankfurt–Berlin and Milan–Turin pairs use `de` and `it` respectively.
+`us-east5` pairs only with `us-central1` or `us-east1`. Unsupported locations,
+including zonal buckets, leave placement unknown.
+
+`StorageSettings.region` and `StorageSettings.data_locations` hold configuration
+independently of SDK evidence. The adapter does not determine billing routes.
 
 This correction checks `_key_for` in `gcs_storage.py`. The broader storage
 invariants below still require the validation listed in the

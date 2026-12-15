@@ -124,7 +124,8 @@ class StorageSettings(BaseModel):
     root: Path | None = None
     bucket: str | None = None  # GCS only
     project: str | None = None
-    #: Configured GCS location and member regions of a configurable dual-region.
+    #: STA-987 reads configured placement separately from GcsStorage. A configured
+    #: region cannot establish what the SDK observed when bucket access was denied.
     region: str | None = None
     data_locations: list[str] = Field(default_factory=list)
     signing_service_account: str | None = None
