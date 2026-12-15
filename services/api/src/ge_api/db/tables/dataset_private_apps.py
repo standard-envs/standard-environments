@@ -1,5 +1,5 @@
-"""Dataset-scoped apps (SPEC 7.1). Migration 116b1c2d3e4f enforces one binding
-per app identity in a dataset, either private or reviewed."""
+"""An app identity cannot have both private and reviewed bindings in one dataset.
+Migration 116b1c2d3e4f requires a binding for each identity a task references."""
 
 from __future__ import annotations
 
@@ -158,14 +158,7 @@ class DatasetPrivateAppCredential(Base):
 
 
 class CanonicalDatasetPrivateComponent(Base):
-    """The private half of a publication's component binding.
-
-    Deliberately a separate table from M2's `canonical_dataset_components`
-    rather than a nullable column on it: the two carry different foreign
-    keys (one into the reviewed registry, one into this dataset's own private
-    aggregate) and answer to different lifecycles. A deferred trigger proves
-    an app identity appears in exactly one of them per dataset.
-    """
+    """Bind a component to this dataset's private app by identity and digest."""
 
     __tablename__ = "canonical_dataset_private_components"
     __table_args__ = (

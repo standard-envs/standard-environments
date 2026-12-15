@@ -12,6 +12,9 @@ from ge_api.deps import ApiConfig, Contributor, CurrentUser, DbSession
 from ge_api.schemas import ComponentCreate, ComponentRead, Page
 from ge_core.models.catalog import ComponentKind, SecurityReviewState
 
+# ADR-0050 retires app submission and review. Components can still reference
+# existing apps. The unique catalog_apps.slug already prevented a second
+# submission under the same slug, even with a different version.
 router = APIRouter(prefix="/catalog", tags=["catalog"])
 
 
