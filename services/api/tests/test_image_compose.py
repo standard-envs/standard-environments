@@ -62,6 +62,7 @@ from ge_api.services.image_spec import (
     SpecError,
     canonical_json,
     directory_digest,
+    load_component,
     load_spec_document,
     parse_git_entry,
     resolve_spec,
@@ -594,6 +595,13 @@ def test_directory_digest_ignores_working_artifacts(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------
 
 
+def test_missing_component_descriptor_reports_required_fields(tmp_path: Path) -> None:
+    """A missing descriptor gives a complete instruction for fixing it."""
+    with pytest.raises(SpecError) as excinfo:
+        load_component(tmp_path)
+    assert "A component declares `name`, `version`, and `run`." in str(excinfo.value)
+
+
 def test_a_catalog_selection_without_a_git_pin_is_refused() -> None:
     """Legacy catalog names do not resolve after the catalog is retired."""
     document = {"base": BASE_IMAGE, "mcp": [{"name": "clock"}]}
@@ -993,7 +1001,7 @@ def _local_git_fetch_for_docker_tests(request, monkeypatch: pytest.MonkeyPatch) 
 
 
 @pytest.mark.docker
-async def test_composing_twice_builds_once(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_composing_twice_builds_once() -> None:
     """The cache, end to end and against the daemon.
 
     The first run builds; the second must not invoke `docker build` and must
@@ -1011,9 +1019,7 @@ async def test_composing_twice_builds_once(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 @pytest.mark.docker
-async def test_a_composed_image_certifies_against_the_five_verbs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_a_composed_image_certifies_against_the_five_verbs() -> None:
     """012's checker, run on our own output. A composed image that fails is a
     build failure, so this is the criterion the builder is judged by."""
     result = await compose_image(SPECS / "two-mcp.toml")
@@ -1027,9 +1033,7 @@ async def test_a_composed_image_certifies_against_the_five_verbs(
 
 
 @pytest.mark.docker
-async def test_a_composed_image_stays_close_to_its_base(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_a_composed_image_stays_close_to_its_base() -> None:
     """The ticket's size tripwire, with the diagnosis corrected.
 
     The harvest measured apex's bulk as 8.9 GB across eleven virtualenvs, not
@@ -1050,9 +1054,7 @@ async def test_a_composed_image_stays_close_to_its_base(
 
 
 @pytest.mark.docker
-async def test_an_image_that_fails_certification_is_a_build_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_an_image_that_fails_certification_is_a_build_failure() -> None:
     """The `deadlocking` component starts and answers nothing.
 
     "The process did not exit non-zero" passes; the `initialize` handshake times
@@ -1072,9 +1074,7 @@ async def test_an_image_that_fails_certification_is_a_build_failure(
 
 
 @pytest.mark.docker
-async def test_adding_a_server_reuses_the_layers_below_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_adding_a_server_reuses_the_layers_below_it() -> None:
     """Layer ordering, measured rather than asserted.
 
     A one-MCP image and a two-MCP image that share `clock` must share every

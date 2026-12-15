@@ -266,7 +266,7 @@ def load_component(directory: Path) -> dict[str, Any]:
     if not path.is_file():
         raise SpecError(
             f"{directory} has no component.toml, so nothing says how to build "
-            "it. A component declares `name`, `version`, and `run`; see "
+            "it. A component declares `name`, `version`, and `run`. "
             "Provide these fields in the Git repository descriptor."
         )
     try:

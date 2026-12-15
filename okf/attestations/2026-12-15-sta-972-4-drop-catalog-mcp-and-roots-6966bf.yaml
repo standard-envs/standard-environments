@@ -1,196 +1,189 @@
 - note: "okf/architectures/capacity-model.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/platform-gateway.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/run-submission.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/security-threat-model.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/two-vm-gcp-batch.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/runbooks/local-workos-setup.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/runbooks/platform-gateway-cloud-run.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/runbooks/workos-auth-foundation.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/live-events.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/polling-config-guard.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/polling-shell-guard.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/oidc-byok-vaulting.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/task-metadata-documents.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/runbooks/controlled-taxonomy-rollout.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/runbooks/dataset-image-readiness.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/runbooks/incident-response.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/harbor-harness-matrix.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/adrs/adr-0042-monthly-organization-spend-alerts.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/architectures/task-qa.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/runbooks/worker-loop.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:26:51.010365Z"
-  kind: reread
-  status: pass
-  method: "Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common. Task-image build hits concern separate per-task builds; image-build-progress recovery and common runtime classification remain. Other passages were not re-read."
-  details: "Retire the legacy component catalog and preserve recovery."
+  at: "2026-12-15T06:16:06.708935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for mcp_catalog_root, catalog/mcp, default_mcp_catalog_root, image_build, image compose and polling_guard/common; other passages were not re-read."
+  details: "Legacy catalog retired; unrelated per-task builds and progress recovery remain."
 - note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:27:01.557196Z"
+  at: "2026-12-15T06:16:08.998444Z"
   kind: reread
   status: pass
-  method: "Read the changed ADR decision, MCP sync setting sentence and Temporal job paragraph against worker process_image_build and launch retry handling; other passages were not re-read."
-  details: "Remove retired catalog root and record legacy image-build retirement and recovery."
+  method: "Read the changed ADR decision, MCP catalogue sync setting and Temporal job paragraph against API settings, CLI, component routes and the worker retirement handler; other passages were not re-read."
+  details: "Record completion of the legacy selector retirement and retained recovery."
 - note: "okf/architectures/mcp-catalog.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:27:01.557196Z"
+  at: "2026-12-15T06:16:08.998444Z"
   kind: reread
   status: pass
-  method: "Read the changed ADR decision, MCP sync setting sentence and Temporal job paragraph against worker process_image_build and launch retry handling; other passages were not re-read."
-  details: "Remove retired catalog root and record legacy image-build retirement and recovery."
+  method: "Read the changed ADR decision, MCP catalogue sync setting and Temporal job paragraph against API settings, CLI, component routes and the worker retirement handler; other passages were not re-read."
+  details: "Record completion of the legacy selector retirement and retained recovery."
 - note: "okf/architectures/temporal-orchestration.md"
   by: "codex/sta-972-4"
-  at: "2026-12-15T05:27:01.557196Z"
+  at: "2026-12-15T06:16:08.998444Z"
   kind: reread
   status: pass
-  method: "Read the changed ADR decision, MCP sync setting sentence and Temporal job paragraph against worker process_image_build and launch retry handling; other passages were not re-read."
-  details: "Remove retired catalog root and record legacy image-build retirement and recovery."
-- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
-  by: "codex/sta-972-4"
-  at: "2026-12-15T05:56:02.855108Z"
-  kind: reread
-  status: pass
-  method: "Read the reconciled ADR decision against the retained component routes and retired worker image-build handler; other ADR passages were not re-read."
-  details: "Record completion of the four-stage selector retirement and retained recovery."
+  method: "Read the changed ADR decision, MCP catalogue sync setting and Temporal job paragraph against API settings, CLI, component routes and the worker retirement handler; other passages were not re-read."
+  details: "Record completion of the legacy selector retirement and retained recovery."
