@@ -119,6 +119,50 @@ run "each_job_gets_its_own_folder_and_account" {
   }
 }
 
+run "canary_accounts_hold_no_project_wide_storage_role" {
+  command = plan
+
+  variables {
+    job_identity_canaries = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"]
+  }
+
+  override_resource {
+    target          = google_service_account.canary_runner["11111111-1111-4111-8111-111111111111"]
+    override_during = plan
+    values = {
+      email = "first-runner@test-project.iam.gserviceaccount.com"
+      name  = "projects/test-project/serviceAccounts/first-runner@test-project.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
+    target          = google_service_account.canary_runner["22222222-2222-4222-8222-222222222222"]
+    override_during = plan
+    values = {
+      email = "second-runner@test-project.iam.gserviceaccount.com"
+      name  = "projects/test-project/serviceAccounts/second-runner@test-project.iam.gserviceaccount.com"
+    }
+  }
+
+  # An exact set, not a "roles/storage" deny-list: a basic role such as editor reaches buckets too.
+  # A new runner project role fails here until its storage reach is checked and listed.
+  assert {
+    condition = (
+      toset([for grant in google_project_iam_member.canary_runner_roles : [grant.member, grant.role]]) ==
+      setproduct(
+        toset([for id in var.job_identity_canaries : "serviceAccount:${google_service_account.canary_runner[id].email}"]),
+        toset([
+          "roles/artifactregistry.reader",
+          "roles/batch.agentReporter",
+          "roles/logging.logWriter",
+          "roles/serviceusage.serviceUsageConsumer",
+        ]),
+      )
+    )
+    error_message = "Each canary VM account must receive exactly the four runner project roles, with no project-wide storage access."
+  }
+}
+
 run "canary_inputs_cannot_name_other_prefixes" {
   command = plan
 
