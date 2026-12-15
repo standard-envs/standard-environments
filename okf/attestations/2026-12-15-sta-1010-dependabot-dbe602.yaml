@@ -2,23 +2,23 @@
   by: "claude/sta-1010-dependabot"
   at: "2026-12-15T21:02:42.657536Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the WORKOS_COOKIE_MAX_AGE row and the callback/session paragraph against AuthKit 4.6.4's installed dist: cookie.js DEFAULT_COOKIE_MAX_AGE is 400 days; session.js isUserAccessTokenPayload requires string sid, numeric auth_time, no sub_type; invalid clears the cookie without refresh, ERR_JWT_EXPIRED takes the refresh path. The rest of the note was not re-read."
-  details: "Pins AuthKit 4.6.4 and states its user-token claim check and the re-sign-in it causes for a cookie lacking auth_time."
+  details: "Pins AuthKit 4.6.4 and states its user-token claim check and the re-sign-in it causes for a cookie lacking auth_time.\nRetraction: Retracts the 21:02:42 pass: only the lines this PR edited (SDK version, the 4.6.4 token paragraph) were read against AuthKit 4.6.4; the rest of the note was not reread against the code."
 - note: "okf/runbooks/local-workos-setup.md"
   by: "claude/sta-1010-dependabot"
   at: "2026-12-15T21:02:44.019965Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the AuthKit transport regression paragraph against web/src/lib/workos-public-client.test.ts: with AuthKit 4.6.4 the unchanged fixture failed 2 of 6 (saveSession at :71, callback 500 vs 307 at :201) and passes 6 of 6 with auth_time in both synthetic tokens. The rest of the note was not re-read."
-  details: "Records why both synthetic tokens now carry a fixed auth_time."
+  details: "Records why both synthetic tokens now carry a fixed auth_time.\nRetraction: Retracts the 21:02:44 pass: only the added auth_time sentence and the fixture lines it names were read against the test file; the rest of the note was not reread against the code."
 - note: "okf/research/aikido-2026-10-20.md"
   by: "claude/sta-1010-dependabot"
   at: "2026-12-15T21:02:45.340851Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the miniflare/sharp paragraph against landing/pnpm-lock.yaml and the installed manifest: wrangler 4.170.0 resolves miniflare 5.20261129.0-beta, which declares sharp 0.35.5; landing's sharp override is unchanged and the floors test passes (126 passed). The rest of the note was not re-read."
-  details: "Adds wrangler 4.170.0's miniflare to the chain that already declares sharp 0.35.5."
+  details: "Adds wrangler 4.170.0's miniflare to the chain that already declares sharp 0.35.5.\nRetraction: Retracts the 21:02:45 pass: only line 55's miniflare list was read against the landing lock; the rest of the note was not reread."
 - note: "okf/architectures/task-qa.md"
   by: "claude/sta-1010-dependabot"
   at: "2026-12-15T21:06:18.640559Z"
