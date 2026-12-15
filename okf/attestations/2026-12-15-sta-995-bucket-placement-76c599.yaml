@@ -5,3 +5,10 @@
   status: pass
   method: "Checked the placement paragraphs against StorageSettings, GcsStorage properties and bucket validation. Other sections were not reverified."
   details: "Native clients list objects before optionally loading placement. Area codes require evidence of a multi-region or a complete member pair."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "codex/sta-995-bucket-placement"
+  at: "2026-12-15T04:21:58.055118Z"
+  kind: reread
+  status: pass
+  method: "Compared the CAS key and immutable write decisions with _key_for, _upload_bytes, _upload_file and _validate_bucket in gcs_storage.py. Did not reverify display projections or other storage backends."
+  details: "Placement reads bucket metadata after list validation. SHA-256 keys and generation-zero writes are unchanged."
