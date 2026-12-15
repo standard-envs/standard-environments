@@ -200,9 +200,9 @@ reason = "ships a run folder for the GCP Batch runner and the local Docker lane"
 [[allow]]
 module = "services/worker/src/ge_worker/service.py"
 function = "JobService._claim_and_launch"
-names = ["bundle_root", "runner_work_dir"]
+names = ["bundle_root"]
 host = "EH"
-reason = "local-lane preparers and claim-time reference resolution; image builds run on beast"
+reason = "local-lane preparers and claim-time reference resolution"
 
 [[allow]]
 module = "services/worker/src/ge_worker/service.py"

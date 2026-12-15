@@ -201,3 +201,10 @@
   status: pass
   method: "Read changed ADR decision and Temporal dispatch passages against enum mapping, launch retirement and spec failure code; other sections were not re-read."
   details: "Retain catalog enum for persisted rows and fail retired jobs without retry while preserving cancellation."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/sta-972-4"
+  at: "2026-12-15T17:58:32.153598Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Skill2Env note for control_plane_allowlist and image build; this removes a stale legacy image-build entry, and other passages were not re-read."
+  details: "Removed obsolete runner_work_dir allowance from the image-build launch site."
