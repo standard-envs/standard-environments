@@ -32,7 +32,9 @@ from contextlib import suppress
 from pathlib import Path
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
+from ge_api.db.tables import ImageBuildSpecMcp
 from ge_api.services import image_compose as image_compose_module
 from ge_api.services.image_compose import (
     ComposeCancelled,
@@ -617,14 +619,24 @@ def test_a_catalog_selection_without_a_git_pin_is_refused() -> None:
         resolve_spec(document, base_digest=BASE_DIGEST)
 
 
+def test_legacy_catalog_source_kind_is_readable() -> None:
+    """Persisted catalog source rows remain readable after retirement."""
+    column_type = ImageBuildSpecMcp.__table__.c.source_kind.type
+    processor = column_type.result_processor(postgresql.dialect(), None)
+    assert processor is not None
+    assert processor("catalog").value == "catalog"
+
+
 def test_every_unresolved_name_is_reported_in_one_message(tmp_path: Path) -> None:
     """A contributor who typed two names wrong should learn both the first
     time, not one build at a time."""
     spec = tmp_path / "spec.toml"
     spec.write_text(
         'base = "ge-minimal:0.1.0"\n'
-        '[[mcp]]\nname = "nope-one"\nrepo = "-one"\ncommit = "' + "a" * 40 + '"\n'
-        '[[mcp]]\nname = "nope-two"\nrepo = "-two"\ncommit = "' + "a" * 40 + '"\n'
+        '[[mcp]]\nname = "nope-one"\nrepo = "https://example.test/mcp.git"\n'
+        'commit = "' + "a" * 40 + '"\nsubdir = "nope-one"\n'
+        '[[mcp]]\nname = "nope-two"\nrepo = "https://example.test/mcp.git"\n'
+        'commit = "' + "a" * 40 + '"\nsubdir = "nope-two"\n'
     )
     with pytest.raises(SpecError) as excinfo:
         resolve_spec(
@@ -634,8 +646,33 @@ def test_every_unresolved_name_is_reported_in_one_message(tmp_path: Path) -> Non
         )
     message = str(excinfo.value)
     assert "nope-one" in message and "nope-two" in message
-    assert "-one" in message and "-two" in message
+    assert "2 of 2" in message and message.count("has no component.toml") == 2
+
+
+def test_invalid_repositories_report_each_diagnostic() -> None:
+    """Git option-like repository names are identified for each server."""
+    document = {
+        "base": BASE_IMAGE,
+        "mcp": [
+            {"name": "nope-one", "repo": "-one", "commit": "a" * 40},
+            {"name": "nope-two", "repo": "-two", "commit": "a" * 40},
+        ],
+    }
+    with pytest.raises(SpecError) as excinfo:
+        resolve_spec(document, base_digest=BASE_DIGEST, git_resolver=_git_checkout)
+    message = str(excinfo.value)
+    assert "nope-one" in message and "nope-two" in message
+    assert "`repo` '-one' starts with '-'" in message
+    assert "`repo` '-two' starts with '-'" in message
     assert "2 of 2" in message
+
+
+def test_missing_component_in_pinned_spec_is_reported() -> None:
+    """A missing descriptor is reported even when another component exists."""
+    with pytest.raises(
+        SpecError, match="definitely-not-published.*has no component.toml"
+    ):
+        _resolve("unknown-mcp.toml")
 
 
 def test_a_version_pin_that_does_not_match_is_an_error() -> None:

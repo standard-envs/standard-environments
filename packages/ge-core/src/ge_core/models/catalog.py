@@ -249,8 +249,9 @@ class ImageBuildStatus(StrEnum):
 
 
 class McpSourceKind(StrEnum):
-    """A Git repository pinned by commit SHA."""
+    """Git sources and the catalog value retained for existing rows."""
 
+    CATALOG = "catalog"
     GIT = "git"
 
 

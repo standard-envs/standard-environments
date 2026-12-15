@@ -187,3 +187,17 @@
   status: pass
   method: "Read the changed ADR decision, MCP catalogue sync setting and Temporal job paragraph against API settings, CLI, component routes and the worker retirement handler; other passages were not re-read."
   details: "Record completion of the legacy selector retirement and retained recovery."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "codex/sta-972-4"
+  at: "2026-12-15T17:46:47.912436Z"
+  kind: reread
+  status: pass
+  method: "Read changed ADR decision and Temporal dispatch passages against enum mapping, launch retirement and spec failure code; other sections were not re-read."
+  details: "Retain catalog enum for persisted rows and fail retired jobs without retry while preserving cancellation."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-972-4"
+  at: "2026-12-15T17:46:47.912436Z"
+  kind: reread
+  status: pass
+  method: "Read changed ADR decision and Temporal dispatch passages against enum mapping, launch retirement and spec failure code; other sections were not re-read."
+  details: "Retain catalog enum for persisted rows and fail retired jobs without retry while preserving cancellation."

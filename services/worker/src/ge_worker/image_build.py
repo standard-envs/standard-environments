@@ -6,7 +6,6 @@ import json
 import logging
 import os
 import stat
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -325,14 +324,8 @@ async def _fail_pending_image_build_spec(
 async def process_image_build(
     session: AsyncSession,
     job: JobSubmission,
-    *,
-    output_root: Path,
-    watcher: TrialWatcher,
-    cancel_requested: Callable[[], Awaitable[bool]],
-    wait_cancelled: Callable[[], Awaitable[None]],
 ) -> LiveStreamState | None:
-    """Fail a retired image-build job while preserving exhausted spec state."""
+    """Fail a retired image-build job and its pending spec."""
     error = "image_build jobs are retired"
-    if job.is_exhausted:
-        await _fail_pending_image_build_spec(session, job, error=error)
+    await _fail_pending_image_build_spec(session, job, error=error)
     raise ImageBuildJobError(error)

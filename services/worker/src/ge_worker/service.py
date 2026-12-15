@@ -255,7 +255,7 @@ from ge_api.services.trial_analysis import (
 )
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.trial_records import save_trial_records
-from ge_api.services.worker_wakes import WorkerWakesUnavailable, worker_wakes
+from ge_api.services.worker_wakes import worker_wakes
 from ge_api.services.workos_invitations import WorkOSInvitations
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_cli_core.models.credential import GATEWAY_KINDS
@@ -438,6 +438,7 @@ from ge_worker.cli_model_listing import (
 from ge_worker.control_lease import ControlLease
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
+    ImageBuildJobError,
     fail_exhausted_image_build,
     finish_image_build_progress,
     process_image_build,
@@ -2655,49 +2656,22 @@ class JobService:
         # is platform build work, not a Harbor run. It therefore dispatches
         # before bundle materialisation, credentials, and runner submission.
         if job.kind == IMAGE_BUILD_KIND:
-
-            async def image_cancel_requested() -> bool:
-                """Read cancellation and suspension in a short, independent session."""
-                # A suspended submitter cancels the build too (Macroscope, PR 239).
-                async with self._sessionmaker() as cancellation_session:
-                    requested = await cancellation_session.scalar(
-                        sa.select(JobSubmission.cancel_requested_at).where(
-                            JobSubmission.job_id == job.job_id
-                        )
-                    )
-                    suspended = await self._owner_suspended(cancellation_session, job)
-                return requested is not None or suspended
-
-            async def wait_image_cancelled() -> None:
-                """Subscribe before reading and release the session before waiting."""
-                subjects = [f"job:{job.job_id}"]
-                if job.submitted_by is not None:
-                    subjects.append(f"user:{job.submitted_by}")
-                await worker_wakes.wait_until(subjects, image_cancel_requested)
-
+            await self._require_launch_owner(session, job, run_id, lock=True)
+            if await self._stopped_before_launch(session, job):
+                return job
             terminal_stream_state: LiveStreamState | None = None
             try:
-                worker_wakes.require_available()
-                terminal_stream_state = await process_image_build(
-                    session,
-                    job,
-                    output_root=(
-                        self._services.settings.runner_work_dir / "image-builds"
-                    ),
-                    watcher=self._trial_watcher,
-                    cancel_requested=image_cancel_requested,
-                    wait_cancelled=wait_image_cancelled,
-                )
+                terminal_stream_state = await process_image_build(session, job)
             except store.StaleRun:
                 raise
-            except WorkerWakesUnavailable as exc:
-                await self._require_launch_owner(session, job, run_id, lock=True)
-                await store.defer_unstarted_launch(
+            except ImageBuildJobError as exc:
+                await store.fail_unstarted_launch(
                     session,
                     job,
-                    error=f"image build waiting: {type(exc).__name__}: {exc}",
-                    retry_in_seconds=self._settings.retry_backoff_seconds,
+                    error=f"image build failed: {type(exc).__name__}: {exc}",
+                    failure_retryable=False,
                 )
+                terminal_stream_state = LiveStreamState.FAILED
             except Exception as exc:  # noqa: BLE001 -- durable retry boundary
                 logger.exception("failed to compose image for job %s", job.job_id)
                 await store.nack(
