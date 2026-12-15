@@ -64,15 +64,18 @@ cannot meet the measured workload.
    can reuse the shared role ID. The flag defaults to `false`. Use Terraform's
    account map to configure the worker. The UUID set and worker map default
    empty. The normal API generates its own UUID, and as of 2026-12-15 no path
-   on `main` submits a job with a reserved one.
+   on `main` submits a job with a reserved one. The first canary's UUID,
+   `a6a6ce6d-d048-4194-a982-06a48f9a3c8a`, was reserved in
+   `infra/gcpbatch/poc.auto.tfvars` on 2026-12-15, and the release that
+   carries that file provisions its account and folder.
 2. In the authorized canary, verify effective IAM, IAM propagation, quota,
    role-secret access, CAS handoff, relay resume, and writes using the real
    VM identity. Verify sibling-prefix writes are denied using synthetic
    objects. Finish canary jobs before retiring their accounts or rolling
    back to a worker predating the handle field. A probe job that runs these
-   checks as the job's own account needs no GE submission; whether the canary
-   uses such a probe or a controlled GE submission awaits the principal
-   (STA-325).
+   checks as the job's own account needs no GE submission. The principal
+   chose that probe over a controlled GE submission on 2026-12-15 (STA-325),
+   so the worker's canary map stays empty.
 3. Build per-job provisioning, in the design the principal picks from the
    open question below, and terminal revocation using the existing job
    lifecycle and recovery paths. Drain or requeue jobs on the shared account,

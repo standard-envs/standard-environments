@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "claude/sta-325-canary"
+  at: "2026-12-15T15:54:29.070878Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR in full (lines 1-124) against infra/gcpbatch/job_identities.tf (variables and resources, lines 1-100), this branch's infra/gcpbatch/poc.auto.tfvars and the 2026-12-15 read-only beast plan (11 creates). Not re-read: main.tf, gcp_batch_runner.py, handle.py."
+  details: "Rollout step 1 names the first canary UUID reserved in poc.auto.tfvars; step 2 records the principal's 2026-12-15 choice of the probe over a controlled GE submission, so the worker map stays empty."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-325-canary"
+  at: "2026-12-15T15:54:37.434453Z"
+  kind: reread
+  status: pass
+  method: "Read the Security follow-ups section (lines 482-537: TM-27 and TM-14/TM-15) against infra/gcpbatch/job_identities.tf, this branch's poc.auto.tfvars and the 2026-12-15 read-only beast checks (no ge-bj-* account, 0 managed folders, geBatchJobObjects NOT_FOUND, plan 11 creates). The rest of the note was not re-read."
+  details: "TM-27's 2026-12-15 audit bullet adds that the step-2 canary UUID was reserved in poc.auto.tfvars and is provisioned by the release that carries it."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-325-canary"
+  at: "2026-12-15T15:54:43.846683Z"
+  kind: reread
+  status: pass
+  method: "Read item 5 of the run-tree list (lines 694-734, the 454 sha256/ guard, the job identity canary paragraph and the no-delete rule) against infra/gcpbatch/job_identities.tf and this branch's poc.auto.tfvars. The rest of the note was not re-read."
+  details: "The job identity canary paragraph adds that the step-2 canary UUID was reserved in poc.auto.tfvars on 2026-12-15 and is provisioned by the release that carries it."
