@@ -39,14 +39,14 @@ def _model_names() -> tuple[str, str, str]:
         and str(c.sqltext)
         == "(attempt_id IS NOT NULL) <> (transfer_event_id IS NOT NULL)"
     ]
-    assert len(xor_checks) == 1 and xor_checks[0] is not None
+    assert len(xor_checks) == 1 and isinstance(xor_checks[0], str)
     transfer_uqs = [
         c.name
         for c in table.constraints
         if isinstance(c, sa.UniqueConstraint)
         and [col.name for col in c.columns] == ["transfer_event_id"]
     ]
-    assert len(transfer_uqs) == 1 and transfer_uqs[0] is not None
+    assert len(transfer_uqs) == 1 and isinstance(transfer_uqs[0], str)
     return table.name, xor_checks[0], transfer_uqs[0]
 
 
