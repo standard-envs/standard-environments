@@ -82,3 +82,31 @@
   status: pass
   method: "After the redesign edit, read the observed_layer_bytes passage (lines 309-332, shown in this command) against _pinned_manifest (shown here): an unbuildable request (httpx.InvalidURL) and a body json cannot decode (RecursionError, ValueError) leave that manifest unavailable, so the pull is withheld whole while other pulls keep their bytes; the rest of the passage was checked against the same code in the a14ccd3b3 attestation. Other sections were not reverified."
   details: "Adds 'undecodable' to the manifest or index failures that withhold a pull whole."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:02:36.405951Z"
+  kind: reread
+  status: pass
+  method: "Read the observed_layer_bytes passage (lines 309-340) against _pulled_manifest, observed_layer_bytes, _layer_of and _exact_platform_digest in gcp_batch/registry.py, shown in the same command; the 164 test_gcp_batch_registry cases pass on the uncommitted round-1 tree. Other sections were not reverified."
+  details: "Review round 1 of PR 4022: an index yields the one distinct digest its exact-platform entries name (repeats allowed); a direct manifest's hash-checked config must name the exact platform, and no config is read for an index child; a withheld pull's uniquely matched layers still give sizes, so a size conflict withholds that blob."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:02:50.672548Z"
+  kind: reread
+  status: pass
+  method: "Read Decision 8 (line 79) against the direct-manifest config check in _pulled_manifest and the rejected-pull size loop in observed_layer_bytes (gcp_batch/registry.py), shown in the same command. Decisions 1-7 and Consequences were not reverified."
+  details: "Review round 1 of PR 4022: Decision 8 adds that a manifest pulled with no index proves its platform through its hash-checked config blob, and that a withheld pull's matched layers still give sizes, so a blob two manifests size differently is withheld."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:02:54.433871Z"
+  kind: reread
+  status: pass
+  method: "Read the bytes_read paragraph (lines 175-191) against _download_bytes, _download_to, _read_bytes, _read_prefix, _download_file and _finish_on_cancel in gcs_storage.py, shown in the same command; the 371 focused cases in test_gcs_storage, test_local_storage and test_gcp_batch_registry pass on the uncommitted round-1 tree, including the cancelled get_bytes, get_prefix and file-download cases. Other sections were not reverified."
+  details: "Review round 1 of PR 4022: the GCS adapter counts on the download's worker thread when it returns, so a cancelled caller's read still counts, and a file download cancelled mid-write waits for the write, then deletes the file."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:03:07.014364Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reflowed bytes_read paragraph (lines 175-191) after a wrap-only edit, against the _count_read call sites, _download_bytes, _download_to and the _finish_on_cancel file write in gcs_storage.py, shown in the same command. Other sections were not reverified."
+  details: "Wrap-only reflow of the round-1 bytes_read sentences; wording unchanged."

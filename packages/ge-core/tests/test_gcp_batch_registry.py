@@ -522,13 +522,29 @@ def _layer(digest: str, size: object) -> dict[str, object]:
     return {"mediaType": LAYER_TYPE, "digest": digest, "size": size}
 
 
-def _image(*layers: object) -> dict[str, object]:
-    """A platform manifest with a 700-byte config and *layers*."""
-    config = {"mediaType": "application/vnd.oci.image.config.v1+json"}
+def _config_blob(config: dict[str, object]) -> tuple[str, int]:
+    """Serve *config* as a config blob from every `_Registry`; its digest and size."""
+    body = json.dumps(config, sort_keys=True).encode()
+    digest = "sha256:" + hashlib.sha256(body).hexdigest()
+    CONFIG_BLOBS[digest] = body
+    return digest, len(body)
+
+
+CONFIG_TYPE = "application/vnd.oci.image.config.v1+json"
+CONFIG_BLOBS: dict[str, bytes] = {}
+IMAGE_CONFIG = _config_blob({**AMD64, "config": {}})[0]
+
+
+def _image(
+    *layers: object, config: dict[str, object] | None = None
+) -> dict[str, object]:
+    """A platform manifest with *layers* and a served config blob, linux/amd64
+    unless *config* is given."""
+    digest, size = _config_blob(config or {**AMD64, "config": {}})
     return {
         "schemaVersion": 2,
         "mediaType": MANIFEST_TYPE,
-        "config": {**config, "digest": CONFIG_DIGEST, "size": 700},
+        "config": {"mediaType": CONFIG_TYPE, "digest": digest, "size": size},
         "layers": list(layers),
     }
 
@@ -546,7 +562,8 @@ def _index(*entries: tuple[dict[str, object], str]) -> dict[str, object]:
 
 
 class _Registry:
-    """Serves manifests by `(host, repository, digest)` and records each request."""
+    """Serves manifests by `(host, repository, digest)`, and `_image` config blobs,
+    and records each request."""
 
     def __init__(self) -> None:
         """Start with no manifests and no requests."""
@@ -566,17 +583,18 @@ class _Registry:
         return digest
 
     def handler(self, request: httpx.Request) -> httpx.Response:
-        """Answer a manifest GET from the stored bodies."""
+        """Answer a manifest or blob GET from the stored bodies."""
         self.requests.append(request)
-        repository, _, digest = request.url.path.removeprefix("/v2/").rpartition(
-            "/manifests/"
-        )
+        place, _, digest = request.url.path.removeprefix("/v2/").rpartition("/")
+        repository, _, kind = place.rpartition("/")
         failure = self.failures.get(digest)
         if isinstance(failure, BaseException):
             raise failure
         if failure is not None:
             return failure
         body = self.bodies.get((request.url.host, repository, digest))
+        if body is None and kind == "blobs":
+            body = CONFIG_BLOBS.get(digest)
         return (
             httpx.Response(404) if body is None else httpx.Response(200, content=body)
         )
@@ -692,7 +710,12 @@ async def test_a_layer_shared_or_repeated_across_one_stores_pulls_bills_once() -
     assert result == ObservedLayerBytes(
         by_region={"us-east1": 8_000}, withheld=frozenset()
     )
-    assert len(registry.requests) == 2
+    assert [r.url.path for r in registry.requests] == [
+        f"/v2/proj/ge/app/manifests/{app}",
+        f"/v2/proj/ge/app/blobs/{IMAGE_CONFIG}",
+        f"/v2/proj/ge/tool/manifests/{tool}",
+        f"/v2/proj/ge/tool/blobs/{IMAGE_CONFIG}",
+    ]
 
 
 async def test_a_pull_without_a_pinned_manifest_is_withheld_without_requests() -> None:
@@ -737,12 +760,12 @@ async def test_a_manifest_whose_bytes_do_not_match_its_digest_is_withheld() -> N
     "bad",
     [
         "ab" * 6,
-        "c" * 12,
         "9" * 12,
         "E" * 12,
         "e" * 6,
         "sha256:" + "e" * 12,
-        CONFIG_DIGEST,
+        IMAGE_CONFIG[7:19],
+        IMAGE_CONFIG,
     ],
 )
 async def test_an_ambiguous_config_unmatched_or_malformed_id_withholds_its_pull(
@@ -759,7 +782,7 @@ async def test_an_ambiguous_config_unmatched_or_malformed_id_withholds_its_pull(
             _layer(twin_a, 10),
             _layer(twin_b, 20),
             _layer(_blob("e"), 30),
-            _layer("sha256:" + "c" * 12 + "1" * 52, 40),
+            _layer("sha256:" + IMAGE_CONFIG[7:19] + "1" * 52, 40),
         ),
     )
     tool = registry.add(HOST, "proj/ge/tool", _image(_layer(_blob("f"), 7)))
@@ -795,12 +818,17 @@ MALFORMED_IMAGES: dict[str, dict[str, object]] = {
 }
 
 
+@pytest.mark.parametrize("via_index", [False, True])
 @pytest.mark.parametrize("case", MALFORMED_IMAGES)
-async def test_a_malformed_image_manifest_withholds_its_whole_pull(case: str) -> None:
-    """A hash-correct manifest with any malformed descriptor bills nothing for its
-    pull, even for a well-formed layer, and a separate pull keeps its bytes."""
+async def test_a_malformed_image_manifest_withholds_its_whole_pull(
+    case: str, via_index: bool
+) -> None:
+    """A hash-correct manifest with any malformed descriptor, pulled directly or via
+    an index, bills nothing for its pull, and a separate pull keeps its bytes."""
     registry = _Registry()
     image = registry.add(HOST, "proj/ge/app", MALFORMED_IMAGES[case])
+    if via_index:
+        image = registry.add(HOST, "proj/ge/app", _index((AMD64, image)))
     tool = registry.add(HOST, "proj/ge/tool", _image(_layer(_blob("f"), 7)))
     evidence = [
         _pull(f"{HOST}/proj/ge/app@{image}", {"a" * 12}),
@@ -1024,26 +1052,33 @@ async def test_a_manifest_nested_too_deep_to_decode_withholds_only_its_pull(
 
 
 @pytest.mark.parametrize("error", [asyncio.CancelledError, LookupError])
+@pytest.mark.parametrize("read", ["manifest", "config"])
 @pytest.mark.parametrize("side", ["transport", "decoder"])
 async def test_cancellation_and_unexpected_manifest_errors_still_propagate(
-    side: str, error: type[BaseException], monkeypatch: pytest.MonkeyPatch
+    side: str, read: str, error: type[BaseException], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only the expected read and decode failures mean unavailable: cancellation and
-    programming errors from the transport or the decoder reach the caller."""
+    programming errors from the transport or decoder, manifest or config, propagate."""
     registry = _Registry()
     good = registry.add(HOST, "proj/ge/good", _image(_layer(_blob("f"), 7)))
-    bad = registry.add(HOST, "proj/ge/tool", _image(_layer(_blob("a"), 100)))
-    bad_body = registry.bodies[(HOST, "proj/ge/tool", bad)]
+    config = {**AMD64, "config": {"Env": ["TOOL=1"]}}
+    bad = registry.add(
+        HOST, "proj/ge/tool", _image(_layer(_blob("a"), 100), config=config)
+    )
+    failing = bad if read == "manifest" else _config_blob(config)[0]
+    failing_body = (
+        registry.bodies.get((HOST, "proj/ge/tool", failing)) or (CONFIG_BLOBS[failing])
+    )
     decode = registry_module._json_object
 
     def decoder(body: bytes | None) -> dict[str, object] | None:
         """Decode as the resolver does, except that the second pull's body raises."""
-        if body == bad_body:
+        if body == failing_body:
             raise error()
         return decode(body)
 
     if side == "transport":
-        registry.failures[bad] = error()
+        registry.failures[failing] = error()
     else:
         monkeypatch.setattr(registry_module, "_json_object", decoder)
     evidence = [
@@ -1053,6 +1088,131 @@ async def test_cancellation_and_unexpected_manifest_errors_still_propagate(
 
     with pytest.raises(error):
         await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+
+@pytest.mark.parametrize("conflict", [True, False])
+@pytest.mark.parametrize("rejected_id", ["a" * 12, _blob("a")])
+@pytest.mark.parametrize("rejected_first", [True, False])
+async def test_a_rejected_pulls_size_still_withholds_a_blob_it_conflicts_on(
+    rejected_first: bool, rejected_id: str, conflict: bool
+) -> None:
+    """A pull withheld for an unmatched ID still gives its matched layers' sizes, so
+    one it disagrees on is withheld; agreeing and independent blobs keep their bytes."""
+    registry = _Registry()
+    app = registry.add(
+        HOST,
+        "proj/ge/app",
+        _image(_layer(_blob("a"), 1_000), _layer(_blob("b"), 2_000)),
+    )
+    tool = registry.add(
+        HOST,
+        "proj/ge/tool",
+        _image(
+            _layer(_blob("a"), 1_001 if conflict else 1_000), _layer(_blob("e"), 50)
+        ),
+    )
+    base = registry.add(EU_HOST, "proj/ge/base", _image(_layer(_blob("f"), 7)))
+    good = _pull(f"{HOST}/proj/ge/app@{app}", {"a" * 12, _blob("a"), "b" * 12})
+    rejected = _pull(f"{HOST}/proj/ge/tool@{tool}", {rejected_id, "9" * 12, "e" * 12})
+    pulls = [rejected, good] if rejected_first else [good, rejected]
+    evidence = [*pulls, _pull(f"{EU_HOST}/proj/ge/base@{base}", {"f" * 12})]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    withheld = {rejected_id, "9" * 12, "e" * 12}
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 2_000 if conflict else 3_000, "europe-west1": 7},
+        withheld=frozenset(withheld | ({"a" * 12, _blob("a")} if conflict else set())),
+    )
+
+
+DIRECT_CONFIGS: dict[str, tuple[dict[str, object], str, bool]] = {
+    "amd64": (AMD64, "linux/amd64", True),
+    "amd64 v1": ({**AMD64, "variant": "v1"}, "linux/amd64/v1", True),
+    "x86_64 alias": ({"os": "linux", "architecture": "x86_64"}, "linux/amd64", True),
+    "arm64 default": ({"os": "linux", "architecture": "arm64"}, "linux/arm64/v8", True),
+    "other architecture": (AMD64, "linux/arm64", False),
+    "other os": ({"os": "windows", "architecture": "amd64"}, "linux/amd64", False),
+    "other variant": ({**AMD64, "variant": "v3"}, "linux/amd64", False),
+    "blank variant": ({**AMD64, "variant": ""}, "linux/amd64", False),
+    "no architecture": ({"os": "linux"}, "linux/amd64", False),
+    "no platform": ({}, "linux/amd64", False),
+}
+
+
+@pytest.mark.parametrize("case", DIRECT_CONFIGS)
+async def test_a_direct_manifest_bills_only_for_the_platform_its_config_names(
+    case: str,
+) -> None:
+    """A pinned image manifest with no index bills only when its hash-checked config
+    names the requested platform, and a separate pull keeps its bytes."""
+    platform_fields, platform, billed = DIRECT_CONFIGS[case]
+    registry = _Registry()
+    app = registry.add(
+        HOST,
+        "proj/ge/app",
+        _image(_layer(_blob("a"), 100), config={**platform_fields, "config": {}}),
+    )
+    tool = registry.add(HOST, "proj/ge/tool", _image(_layer(_blob("f"), 7)))
+    evidence = [
+        _pull(f"{HOST}/proj/ge/app@{app}", {"a" * 12}, platform=platform),
+        _pull(f"{HOST}/proj/ge/tool@{tool}", {"f" * 12}),
+    ]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 107 if billed else 7},
+        withheld=frozenset() if billed else frozenset({"a" * 12}),
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "500",
+        "404",
+        "connect error",
+        "invalid url",
+        "altered",
+        "not json",
+        "json array",
+        "too deep",
+    ],
+)
+async def test_an_unread_altered_or_undecodable_direct_config_withholds_its_pull(
+    case: str,
+) -> None:
+    """A direct manifest whose config blob fails, does not hash to its digest, or
+    decodes to no object withholds its pull; the good pull before it keeps its bytes."""
+    registry = _Registry()
+    good = registry.add(HOST, "proj/ge/good", _image(_layer(_blob("f"), 7)))
+    bodies = {"not json": b"not json", "json array": b"[]", "too deep": DEEP_JSON}
+    body = bodies.get(case, json.dumps({**AMD64, "config": {}}).encode())
+    config = registry.add_body(HOST, "proj/ge/app", body)
+    failures: dict[str, httpx.Response | BaseException] = {
+        "500": httpx.Response(500),
+        "404": httpx.Response(404),
+        "connect error": httpx.ConnectError("boom"),
+        "invalid url": httpx.InvalidURL("unbuildable config request"),
+    }
+    if case in failures:
+        registry.failures[config] = failures[case]
+    if case == "altered":
+        registry.bodies[(HOST, "proj/ge/app", config)] = body + b" "
+    image = _image(_layer(_blob("a"), 100))
+    descriptor = {"mediaType": CONFIG_TYPE, "digest": config, "size": len(body)}
+    app = registry.add(HOST, "proj/ge/app", {**image, "config": descriptor})
+    evidence = [
+        _pull(f"{HOST}/proj/ge/good@{good}", {"f" * 12}),
+        _pull(f"{HOST}/proj/ge/app@{app}", {"a" * 12}),
+    ]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 7}, withheld=frozenset({"a" * 12})
+    )
 
 
 @pytest.mark.parametrize("rival", ["docker.io", "localhost", "europe", "unread"])

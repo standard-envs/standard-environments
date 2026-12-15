@@ -566,3 +566,37 @@ async def test_bytes_read_sums_concurrent_reads_exactly(
     )
 
     assert storage.bytes_read == 12 * len(payload)
+
+
+async def test_bytes_read_counts_a_read_whose_caller_was_cancelled(
+    storage: LocalFileStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As in the GCS adapter, a cancel while the read thread runs propagates, and the
+    bytes that thread then reads still count."""
+    stored = await storage.put_bytes(b"cancelled but read")
+    started, release, counted = threading.Event(), threading.Event(), threading.Event()
+    read_bytes, count = Path.read_bytes, storage._count_read
+
+    def blocked(path: Path) -> bytes:
+        """Hold the read until its caller has been cancelled."""
+        started.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("read was never released")
+        return read_bytes(path)
+
+    def counting(received: int) -> None:
+        """Count as the adapter does, then say so."""
+        count(received)
+        counted.set()
+
+    monkeypatch.setattr(Path, "read_bytes", blocked)
+    monkeypatch.setattr(storage, "_count_read", counting)
+    pending = asyncio.create_task(storage.get_bytes(stored.digest))
+    assert await asyncio.to_thread(started.wait, 5)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    release.set()
+
+    assert await asyncio.to_thread(counted.wait, 5)
+    assert storage.bytes_read == len(b"cancelled but read")

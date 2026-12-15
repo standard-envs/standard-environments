@@ -21,6 +21,7 @@ import pytest
 import requests
 import urllib3
 from gcs_test_support import (
+    FakeBlob,
     FakeStorageClient,
     digest_of,
     finite_timeouts,
@@ -2400,3 +2401,86 @@ async def test_bytes_read_sums_concurrent_reads_exactly() -> None:
     )
 
     assert storage.bytes_read == 12 * len(payload)
+
+
+@pytest.mark.parametrize(("read", "size"), [("get_bytes", 23), ("get_prefix", 9)])
+async def test_bytes_read_counts_a_download_whose_caller_was_cancelled(
+    read: str, size: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel while the download thread runs propagates, and the bytes that thread
+    then receives still count."""
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    stored = await storage.put_bytes(b"cancelled but delivered")
+    started, release, counted = threading.Event(), threading.Event(), threading.Event()
+    download, count = FakeBlob.download_as_bytes, storage._count_read
+
+    def blocked(blob: FakeBlob, **kwargs: object) -> bytes:
+        """Hold the download until its caller has been cancelled."""
+        started.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("download was never released")
+        return download(blob, **kwargs)
+
+    def counting(received: int) -> None:
+        """Count as the adapter does, then say so."""
+        count(received)
+        counted.set()
+
+    monkeypatch.setattr(FakeBlob, "download_as_bytes", blocked)
+    monkeypatch.setattr(storage, "_count_read", counting)
+    args = (stored.digest,) if read == "get_bytes" else (stored.digest, size)
+    pending = asyncio.create_task(getattr(storage, read)(*args))
+    assert await asyncio.to_thread(started.wait, 5)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    release.set()
+
+    assert await asyncio.to_thread(counted.wait, 5)
+    assert storage.bytes_read == size
+
+
+@pytest.mark.parametrize("opened", [True, False])
+async def test_a_cancelled_file_download_counts_its_bytes_and_leaves_no_file(
+    opened: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel during a blocked write, before or after the file opens, waits for the
+    write: the bytes count, the cancel propagates and no file is left."""
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    payload = b"a blob downloaded to disk"
+    stored = await storage.put_bytes(payload)
+    started, release, complete = threading.Event(), threading.Event(), threading.Event()
+
+    def hold() -> None:
+        """Say the write has begun, then wait for the caller's cancel."""
+        started.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("download was never released")
+
+    def blocked(blob: FakeBlob, filename: str, **kwargs: object) -> None:
+        """Write *filename* in two parts, held before the open or between parts."""
+        data = blob._download("download_to_filename", dict(kwargs))
+        try:
+            if not opened:
+                hold()
+            with open(filename, "wb") as handle:
+                handle.write(data[:5])
+                if opened:
+                    hold()
+                handle.write(data[5:])
+        finally:
+            complete.set()
+
+    monkeypatch.setattr(FakeBlob, "download_to_filename", blocked)
+    target = tmp_path / "blob"
+    pending = asyncio.create_task(storage._download_file(stored.digest, target))
+    assert await asyncio.to_thread(started.wait, 5)
+    pending.cancel()
+    await asyncio.sleep(0)  # the cancel reaches the call before the write resumes
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    assert await asyncio.to_thread(complete.wait, 5)
+
+    assert storage.bytes_read == len(payload)
+    assert not target.exists()

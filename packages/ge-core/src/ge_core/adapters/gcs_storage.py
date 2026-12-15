@@ -418,6 +418,18 @@ class GcsStorage:
         with self._bytes_read_lock:
             self._bytes_read += size
 
+    def _download_bytes(self, blob: Any, **kwargs: Any) -> bytes:
+        """`download_as_bytes`, counted on its worker thread so a cancelled caller
+        still counts what arrived."""
+        data = blob.download_as_bytes(**kwargs)
+        self._count_read(len(data))
+        return data
+
+    def _download_to(self, blob: Any, target: Path) -> None:
+        """`download_to_filename`, counting the written file on its worker thread."""
+        blob.download_to_filename(str(target), timeout=_TIMEOUT, retry=None)
+        self._count_read(target.stat().st_size)
+
     @property
     def upload_concurrency(self) -> int:
         """The `StorageSettings.upload_concurrency` this store was opened with."""
@@ -519,11 +531,10 @@ class GcsStorage:
         provider_size = await self._reload(blob, digest)
         try:
             data = await self._call(
-                blob.download_as_bytes, timeout=_TIMEOUT, retry=None
+                self._download_bytes, blob, timeout=_TIMEOUT, retry=None
             )
         except (NotFound, FileNotFoundError) as exc:
             raise FileNotFoundError(f"no object for {digest}") from exc
-        self._count_read(len(data))
         if len(data) != provider_size:
             raise ValueError(
                 f"object size does not match provider metadata for {digest}"
@@ -542,7 +553,8 @@ class GcsStorage:
         expected_size = min(provider_size, max_bytes)
         try:
             data = await self._call(
-                blob.download_as_bytes,
+                self._download_bytes,
+                blob,
                 start=0,
                 end=expected_size - 1,
                 timeout=_TIMEOUT,
@@ -550,7 +562,6 @@ class GcsStorage:
             )
         except (NotFound, FileNotFoundError) as exc:
             raise FileNotFoundError(f"no object for {digest}") from exc
-        self._count_read(len(data))
         if len(data) != expected_size:
             raise ValueError(f"object prefix size does not match for {digest}")
         return data
@@ -563,14 +574,9 @@ class GcsStorage:
         if expected_size is not None and provider_size != expected_size:
             raise ValueError(f"layer blob size does not match manifest for {digest}")
         try:
-            await self._call(
-                blob.download_to_filename,
-                str(target),
-                timeout=_TIMEOUT,
-                retry=None,
-            )
+            # A cancel waits for the write, so the cleanup below never races it.
+            await self._finish_on_cancel(self._call(self._download_to, blob, target))
             actual_digest, actual_size = await asyncio.to_thread(_digest_file, target)
-            self._count_read(actual_size)
             if actual_size != provider_size or actual_digest != digest:
                 raise ValueError(
                     f"downloaded blob does not match content address {digest}"

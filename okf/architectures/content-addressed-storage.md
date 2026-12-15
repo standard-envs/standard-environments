@@ -180,9 +180,12 @@ download a duplicate GCS put makes when the bucket has no MD5 to compare. A laye
 materialise counts its manifest plus its blobs, and an object read twice counts
 twice. Bytes count when they arrive, so an object that then fails its digest check
 still counts, and a failed request whose partial bytes never came back counts
-nothing. Staged-upload reads (`open_staged`) do not count. Request and protocol
-overhead is not included, so the total is not a wire byte count. Reads finish on
-several threads, so the counter updates under a lock. Nothing reads it yet. The Batch
+nothing. The GCS adapter counts on the download's own worker thread when the
+download returns, so a read whose caller was cancelled still counts. A file
+download cancelled mid-write waits for the write to finish, then deletes the file.
+Staged-upload reads (`open_staged`) do not count. Request and protocol overhead is
+not included, so the total is not a wire byte count. Reads finish on several
+threads, so the counter updates under a lock. Nothing reads it yet. The Batch
 runner wiring into `PhaseUsage.cas_read_bytes` ships separately (STA-988).
 
 This correction checks `_key_for` in `gcs_storage.py`. The broader storage

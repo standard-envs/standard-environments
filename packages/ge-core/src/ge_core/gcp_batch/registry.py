@@ -362,17 +362,15 @@ class RegistryImageResolver:
                 await http.aclose()
         return bytes(body)
 
-    async def _pinned_manifest(
-        self, host: str, path: str, digest: str
+    async def _pinned_json(
+        self, host: str, path: str, kind: str, digest: str, accept: str
     ) -> dict[str, Any] | None:
-        """The manifest whose bytes hash to *digest*, or None on an expected read or
-        decode failure; any other error, cancellation included, propagates."""
+        """The manifest or blob whose bytes hash to *digest*, or None on an expected
+        read or decode failure; any other error, cancellation included, propagates."""
         if not _FULL_DIGEST.fullmatch(digest):
             return None
         try:
-            body = await self._get_body(
-                host, path, "manifests", digest, MANIFEST_ACCEPT
-            )
+            body = await self._get_body(host, path, kind, digest, accept)
         except (ImageResolveError, httpx.InvalidURL):
             return None
         if body is None or f"sha256:{hashlib.sha256(body).hexdigest()}" != digest:
@@ -386,7 +384,7 @@ class RegistryImageResolver:
         self, pull: PullEvidence
     ) -> tuple[str, str, dict[str, int]] | None:
         """The AR location, config digest and layer sizes *pull* fetched, or None when
-        no pinned digest, exact platform or well-formed manifest proves them."""
+        no pinned digest, exact platform, well-formed manifest and config prove them."""
         location = registry_region_for(pull.reference)
         wanted = _requested_platform(pull.platform)
         base, at, named = pull.reference.partition("@")
@@ -399,13 +397,28 @@ class RegistryImageResolver:
             host, path, _ = _split_digest_reference(f"{base}@{digest}")
         except ValueError:
             return None
-        manifest = await self._pinned_manifest(host, path, digest)
+        manifest = await self._pinned_json(
+            host, path, "manifests", digest, MANIFEST_ACCEPT
+        )
         entries = manifest.get("manifests") if manifest else None
         if entries is not None:
             pick = _exact_platform_digest(entries, wanted)
-            manifest = await self._pinned_manifest(host, path, pick) if pick else None
+            manifest = (
+                await self._pinned_json(host, path, "manifests", pick, MANIFEST_ACCEPT)
+                if pick
+                else None
+            )
         image = _image_layers(manifest) if manifest else None
-        return (location, *image) if image is not None else None
+        if image is None:
+            return None
+        if entries is None:
+            # A direct manifest names no platform, so its hash-checked config must.
+            config = await self._pinned_json(
+                host, path, "blobs", image[0], CONFIG_ACCEPT
+            )
+            if config is None or _entry_platform(config) != wanted:
+                return None
+        return (location, *image)
 
     async def observed_layer_bytes(
         self, evidence: Collection[PullEvidence] | None
@@ -432,12 +445,18 @@ class RegistryImageResolver:
             if key not in read:
                 read[key] = await self._pulled_manifest(pull)
             pulled = read[key]
-            matched = _matched_layers(pull.layers, *pulled[1:]) if pulled else None
-            if pulled is None or matched is None:
+            if pulled is None:
                 withheld.update(pull.layers)
                 continue
-            for observed, digest in matched.items():
+            matched = {i: _layer_of(i, *pulled[1:]) for i in pull.layers}
+            named = {i: digest for i, digest in matched.items() if digest}
+            # A rejected pull's sizes still count, so its conflict withholds a blob.
+            for digest in named.values():
                 sizes.setdefault(digest, set()).add(pulled[2][digest])
+            if len(named) != len(matched):
+                withheld.update(pull.layers)
+                continue
+            for observed, digest in named.items():
                 found.setdefault(digest, set()).add(observed)
         by_region: dict[str, int] = {}
         for digest, reported in found.items():
@@ -505,18 +524,13 @@ def _image_layers(manifest: dict[str, Any]) -> tuple[str, dict[str, int]] | None
     return config[0], sizes
 
 
-def _matched_layers(
-    observed: frozenset[str], config: str, layers: dict[str, int]
-) -> dict[str, str] | None:
-    """Each reported ID's one layer digest, or None when any ID matches the config,
+def _layer_of(observed: str, config: str, layers: dict[str, int]) -> str | None:
+    """The one layer digest a reported ID names, or None when it matches the config,
     no layer or two layers (an ID of no valid form matches nothing)."""
-    matched: dict[str, str] = {}
-    for item in observed:
-        digests = [digest for digest in layers if _same_blob(item, digest)]
-        if len(digests) != 1 or _same_blob(item, config):
-            return None
-        matched[item] = digests[0]
-    return matched
+    digests = [digest for digest in layers if _same_blob(observed, digest)]
+    return (
+        digests[0] if len(digests) == 1 and not _same_blob(observed, config) else None
+    )
 
 
 def _exact_size(value: object) -> int | None:
@@ -577,7 +591,7 @@ def _exact_platform_digest(entries: object, wanted: tuple[str, str, str]) -> str
 
 
 def _entry_platform(platform: dict[str, Any]) -> tuple[str, str, str] | None:
-    """An index entry's `platform` object as a comparable key."""
+    """An index entry's `platform` object, or an image config, as a comparable key."""
     return _platform_key(
         platform.get("os"), platform.get("architecture"), platform.get("variant")
     )
