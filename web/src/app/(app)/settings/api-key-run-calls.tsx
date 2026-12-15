@@ -29,7 +29,7 @@ function formatTokens(value: number | null): string {
   return value == null ? "—" : value.toLocaleString();
 }
 
-/** One run's indexed calls in chronological order, updated by `gateway_calls` live wakes. */
+/** One run's indexed calls in `(created_at, object_name)` order, updated by `gateway_calls` live wakes. */
 export function ApiKeyRunCalls({ userId, prefix, runId }: { userId: string; prefix: string; runId: string }) {
   const query = useApiKeyRunCalls(userId, prefix, runId, true);
   if (query.isLoading) return <p role="status" className="text-muted">Loading calls…</p>;
@@ -56,15 +56,14 @@ export function ApiKeyRunCalls({ userId, prefix, runId }: { userId: string; pref
         <table className="w-full text-left text-[11.5px]">
           <thead className="text-faint">
             <tr>
-              {["#", "Model", "Status", "Input tokens", "Output tokens", "Cache read tokens", "Cache write tokens", "Cost", "Started", "TTFT", "Duration"].map(
+              {["Model", "Status", "Input tokens", "Output tokens", "Cache read tokens", "Cache write tokens", "Cost", "Started", "TTFT", "Duration"].map(
                 (heading) => <th key={heading} className="whitespace-nowrap px-2 py-1 font-medium">{heading}</th>,
               )}
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {calls.map((call, index) => (
+            {calls.map((call) => (
               <tr key={call.callId}>
-                <td className="px-2 py-1.5 text-faint">{index + 1}</td>
                 <td className="px-2 py-1.5 font-mono">{call.model ?? "—"}</td>
                 <td className={`whitespace-nowrap px-2 py-1.5 font-mono ${statusClass(call.status)}`}>{statusLabel(call)}</td>
                 <td className="px-2 py-1.5">{formatTokens(call.promptTokens)}</td>

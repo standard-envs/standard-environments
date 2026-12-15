@@ -252,7 +252,7 @@ export function useApiKeyRunCalls(userId: string, prefix: string, runId: string,
   return useInfiniteQuery({
     queryKey,
     initialPageParam: undefined as string | undefined,
-    queryFn: /** Read one chronological page of calls for this owner, key prefix, and run. */ ({
+    queryFn: /** Read one page of calls in indexed order for this owner, key prefix, and run. */ ({
       pageParam,
       signal,
     }) => fetchGatewayCallRecords({ seKeyPrefix: prefix, runSummaryId: runId, order: "asc", limit: 50, cursor: pageParam }, signal),

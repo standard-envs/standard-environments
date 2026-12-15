@@ -78,6 +78,7 @@ it("loads a run's calls in order, updates on gateway_calls live wakes, and pages
 
   const bodyRows = screen.getAllByRole("row").slice(1);
   expect(bodyRows).toHaveLength(2);
+  expect(screen.queryByRole("columnheader", { name: "#" })).not.toBeInTheDocument();
   expect(within(bodyRows[0]).getByText("claude-sonnet-5-5")).toBeInTheDocument();
   expect(within(bodyRows[0]).getByText("success")).toHaveClass("text-ok");
   expect(within(bodyRows[0]).getByText("1,200")).toBeInTheDocument();
