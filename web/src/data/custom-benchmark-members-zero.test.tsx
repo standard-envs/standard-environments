@@ -1322,6 +1322,14 @@ it("resets count across A->B->A re-entry, rejects unrelated/removed/late unlocks
   const client = createQueryClient();
   observeQueryCacheRefusals(client);
   const cache = client.getQueryCache();
+  const benchBKey = customBenchmarkKeys.members("alice", BENCH_B);
+  const benchBHash = hashKey(benchBKey);
+  let benchBNonManualSuccesses = 0;
+  const stopBenchBProbe = cache.subscribe(/** Count non-manual cache successes for BENCH_B without disturbing hook listener counts. */ (event) => {
+    if (event.type === "updated" && event.action.type === "success" && !event.action.manual && event.query.queryHash === benchBHash) {
+      benchBNonManualSuccesses += 1;
+    }
+  });
   const realSubscribe = cache.subscribe.bind(cache);
   let active = 0;
   vi.spyOn(cache, "subscribe").mockImplementation(/** Track active listener count across key switches and shared readers. */ (listener) => {
@@ -1345,7 +1353,8 @@ it("resets count across A->B->A re-entry, rejects unrelated/removed/late unlocks
     .mockResolvedValueOnce({ items: rowsA, total: 1, limit: 500, offset: 0 })
     .mockImplementationOnce(/** Hold BENCH_B walk open so B has no success before returning to A. */ () => benchBWalk.promise)
     .mockImplementationOnce(/** Hold BENCH_A re-entry confirming walk open. */ () => confirmA.promise);
-  zeroMocks.memberList.mockReturnValue(undefined);
+  let zeroA: ZeroCustomMemberList | undefined;
+  zeroMocks.memberList.mockImplementation(/** Route Zero partial state to BENCH_ID while keeping BENCH_B on REST. */ (id) => (id === BENCH_ID ? zeroA : undefined));
 
   let benchmarkId = BENCH_ID;
   const hook = renderHook(/** Switch A -> B (no B success) -> A and verify identical confirmation baseline. */ () => useCustomBenchmarkMembers("alice", benchmarkId), {
@@ -1355,32 +1364,45 @@ it("resets count across A->B->A re-entry, rejects unrelated/removed/late unlocks
   expect(hook.result.current.restFallbackPending).toBe(false);
   expect(active).toBe(1);
 
-  // Switch A -> B with no B success, then back to A.
+  // Switch A -> B with no B success, keep B observed so A re-entry does not cancel B's fetch, then return to A.
   benchmarkId = BENCH_B;
   hook.rerender();
   await flushAsync();
   expect(active).toBe(1);
+  const hookB = renderHook(/** Keep BENCH_B observed so switching hook back to A leaves benchBWalk uncanceled. */ () => useCustomBenchmarkMembers("alice", BENCH_B), {
+    wrapper: /** Supply QueryClient. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  expect(active).toBe(2);
 
   benchmarkId = BENCH_ID;
-  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha A")], partial: true });
+  zeroA = { items: [zeroMember(0, TASK_A, "alpha", "Alpha A")], partial: true };
   hook.rerender();
   expect(hook.result.current.restFallbackPending).toBe(true);
-  expect(active).toBe(1);
+  expect(active).toBe(2);
 
-  zeroMocks.memberList.mockReturnValue(undefined);
+  zeroA = undefined;
   hook.rerender();
   await flushAsync();
   expect(membersSpy).toHaveBeenCalledTimes(3);
   expect(hook.result.current.restFallbackPending).toBe(true);
 
-  // Late B response, unrelated query success, and manual setQueryData must NOT unlock A.
+  // Late B response must reach non-manual cache success while A is pending, yet B, detail, and manual A writes must NOT unlock A.
   benchBWalk.resolve({ items: [restMember(0, TASK_B, "beta", "Late B")], total: 1, limit: 500, offset: 0 });
+  await flushAsync(client, benchBKey);
+  expect(benchBNonManualSuccesses).toBe(1);
+  expect(client.getQueryState(benchBKey)?.dataUpdateCount).toBe(1);
+  expect(hookB.result.current.data?.[0]?.task.title).toBe("Late B");
+  expect(hook.result.current.restFallbackPending).toBe(true);
+
   await act(/** Emit unrelated non-manual success and manual setQueryData on A. */ async () => {
     await client.fetchQuery({ queryKey: customBenchmarkKeys.detail("alice", BENCH_ID), queryFn: /** Return synthetic header. */ async () => benchmarkHeader(1) });
     client.setQueryData(customBenchmarkKeys.members("alice", BENCH_ID), rowsA);
   });
   await flushAsync();
   expect(hook.result.current.restFallbackPending).toBe(true);
+  hookB.unmount();
+  expect(active).toBe(1);
+  stopBenchBProbe();
 
   // Genuine identical confirmation on A unlocks cleanly.
   confirmA.resolve({ items: [restMember(0, TASK_A, "alpha", "Alpha A")], total: 1, limit: 500, offset: 0 });
