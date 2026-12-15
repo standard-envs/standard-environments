@@ -404,6 +404,9 @@ class GcsStorage:
             return location in GCS_MULTI_REGIONS
         return kind == "dual-region" and location in GCS_PREDEFINED_DUAL_REGIONS
 
+    # Review (2026-12-15) asked to put this on the port: API test fakes stand in for
+    # the port, the API's WholeBundleGuard forwards this attribute, and the consumer
+    # (STA-988) reads it with getattr as the saved runner did, so the port stays as is.
     @property
     def bytes_read(self) -> int:
         """CAS object payload bytes received through this adapter; staged reads and

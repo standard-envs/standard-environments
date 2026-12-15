@@ -606,6 +606,7 @@ def _offline_resolver(minted: list[str] | None = None) -> RegistryImageResolver:
 
 
 async def test_unknown_evidence_returns_none_without_a_registry_request() -> None:
+    """Evidence None stays unknown: no token is minted and no registry is read."""
     minted: list[str] = []
     assert await _offline_resolver(minted).observed_layer_bytes(None) is None
     assert minted == []
@@ -620,6 +621,7 @@ async def test_a_pull_that_reported_no_layers_is_a_verified_zero_offline() -> No
 
 
 async def test_short_ids_resolve_in_the_pinned_index_for_the_exact_platform() -> None:
+    """Docker short IDs bill through the pinned index's amd64 manifest in two GETs."""
     registry = _Registry()
     amd64 = registry.add(
         HOST,
@@ -655,6 +657,7 @@ async def test_short_ids_resolve_in_the_pinned_index_for_the_exact_platform() ->
 
 
 async def test_a_layer_shared_or_repeated_across_one_stores_pulls_bills_once() -> None:
+    """A digest reported by several pulls or twice in one manifest bills once."""
     registry = _Registry()
     app = registry.add(
         HOST,
@@ -704,6 +707,7 @@ async def test_a_pull_without_a_pinned_manifest_is_withheld_without_requests() -
 
 
 async def test_a_manifest_whose_bytes_do_not_match_its_digest_is_withheld() -> None:
+    """An image or index whose bytes do not hash to its pinned digest bills nothing."""
     registry = _Registry()
     image = registry.add(HOST, "proj/ge/app", _image(_layer(_blob("a"), 1_000)))
     tampered_image = registry.add(HOST, "proj/ge/app", _image(_layer(_blob("b"), 50)))
@@ -724,6 +728,7 @@ async def test_a_manifest_whose_bytes_do_not_match_its_digest_is_withheld() -> N
 
 
 async def test_ambiguous_config_unmatched_and_malformed_ids_are_withheld() -> None:
+    """IDs matching two layers, the config, nothing or no valid form are withheld."""
     registry = _Registry()
     twin_a, twin_b = "sha256:" + "ab" * 6 + "0" * 52, "sha256:" + "ab" * 6 + "1" * 52
     image = registry.add(
@@ -751,6 +756,7 @@ async def test_ambiguous_config_unmatched_and_malformed_ids_are_withheld() -> No
 
 
 async def test_malformed_layer_descriptors_never_bill() -> None:
+    """Only a nonnegative integer size bills; a non-list `layers` bills nothing."""
     registry = _Registry()
     image = registry.add(
         HOST,
@@ -785,6 +791,7 @@ async def test_malformed_layer_descriptors_never_bill() -> None:
 async def test_conflicting_sizes_for_one_blob_are_withheld_in_either_order(
     app_first: bool,
 ) -> None:
+    """A blob given two sizes, by pulls in either order or one manifest, is withheld."""
     registry = _Registry()
     app = registry.add(
         HOST,
@@ -836,6 +843,7 @@ async def test_conflicting_sizes_for_one_blob_are_withheld_in_either_order(
 async def test_only_one_exact_platform_entry_selects_the_pulled_manifest(
     entries: list[tuple[dict[str, object], str]], platform: str, billed: bool
 ) -> None:
+    """An index bills only through its one entry for the exact platform."""
     registry = _Registry()
     images = {
         "m": registry.add(HOST, "proj/ge/app", _image(_layer(_blob("a"), 100))),
@@ -900,6 +908,7 @@ async def test_a_blob_another_supplier_also_reported_is_withheld(rival: str) -> 
 async def test_an_unread_manifest_withholds_only_its_own_pull(
     failure: httpx.Response | Exception,
 ) -> None:
+    """A failed, missing or non-JSON manifest withholds only its own pull."""
     registry = _Registry()
     app = registry.add(
         HOST,
@@ -920,6 +929,8 @@ async def test_an_unread_manifest_withholds_only_its_own_pull(
 
 
 async def test_a_token_failure_withholds_the_pull_without_raising() -> None:
+    """A failed token mint withholds the pull and sends no request."""
+
     async def token() -> str:
         """The metadata server is unreachable."""
         raise OSError("metadata server unreachable")
@@ -954,6 +965,7 @@ CRAFTED_HOSTS = [
 async def test_a_crafted_or_ported_host_gets_no_token_and_its_layers_are_withheld(
     host: str,
 ) -> None:
+    """A host other than exactly `<location>-docker.pkg.dev` never gets the token."""
     minted: list[str] = []
     resolver = _offline_resolver(minted)
     reference = f"{host}/p/img@{_blob('9')}"
@@ -968,6 +980,7 @@ async def test_a_crafted_or_ported_host_gets_no_token_and_its_layers_are_withhel
 
 
 async def test_a_non_artifact_registry_pull_is_neither_billed_nor_withheld() -> None:
+    """A Docker Hub pull carries no AR transfer: no bytes and no withheld IDs."""
     pull = _pull("docker.io/library/base@" + _blob("7"), {"a" * 12, _blob("b")})
     assert await _offline_resolver().observed_layer_bytes([pull]) == ObservedLayerBytes(
         by_region={}, withheld=frozenset()
@@ -988,4 +1001,5 @@ async def test_a_non_artifact_registry_pull_is_neither_billed_nor_withheld() -> 
 def test_registry_region_for_names_the_first_strict_artifact_registry_location(
     references: tuple[str | None, ...], region: str | None
 ) -> None:
+    """The first reference or host on a strict AR host names the region; else None."""
     assert registry_region_for(*references) == region

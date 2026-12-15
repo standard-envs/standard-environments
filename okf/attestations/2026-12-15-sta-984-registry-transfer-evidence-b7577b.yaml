@@ -40,3 +40,17 @@
   status: unknown
   method: "Dependency-only: Named because gcs_storage.py changed. Read the ADR body (lines 30-84, frontmatter skipped) for claims about keys, writes or reads: this diff changes no key, write, generation precondition or read result, only adds a bytes_read counter. Not re-verified against the code."
   details: "No ADR-0002 decision changes."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:39:05.541640Z"
+  kind: reread
+  status: pass
+  method: "After the review-fix edit, read Decision 8 (line 79) against observed_layer_bytes (registry.py lines 403-450, shown in this command): it bills each digest once per call over the evidence passed, so the per-call wording and the one-store-one-phase caller contract match the code. Decisions 1-7 and Consequences were not reverified."
+  details: "Decision 8 now says each call takes one store's evidence for one phase and bills each layer once, replacing 'once per store per phase'."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:39:13.090649Z"
+  kind: reread
+  status: pass
+  method: "After the review-fix edit, read the observed_layer_bytes passage (lines 309-325, shown in this command) against observed_layer_bytes (registry.py lines 403-450, read in the previous command) and _pinned_manifest/_pulled_manifest (lines 340-402, shown here): one store's evidence for one phase per call, each digest once per call, withheld cases as listed. Other sections were not reverified."
+  details: "States the caller contract: one store's evidence for one phase per call, each digest counted once per call."

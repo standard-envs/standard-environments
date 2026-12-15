@@ -2372,6 +2372,7 @@ async def test_bytes_read_counts_a_payload_that_then_fails_its_digest() -> None:
 
 
 async def test_bytes_read_leaves_staged_upload_reads_out() -> None:
+    """Reading back a staged upload is not a CAS read, so the counter stays zero."""
     storage = gcs_storage(FakeStorageClient(), BUCKET)
     data = b"staged bytes\n"
     await storage.put_staged("s1-0", io.BytesIO(data), size=len(data))

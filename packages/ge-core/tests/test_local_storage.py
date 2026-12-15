@@ -538,6 +538,7 @@ async def test_bytes_read_counts_each_cas_payload_once_at_its_leaf_read(
 async def test_bytes_read_leaves_staged_upload_reads_out(
     storage: LocalFileStorage,
 ) -> None:
+    """Reading back a staged upload is not a CAS read, so the counter stays zero."""
     data = b"staged bytes\n"
     await storage.put_staged("s1-0", io.BytesIO(data), size=len(data))
 
@@ -550,6 +551,7 @@ async def test_bytes_read_leaves_staged_upload_reads_out(
 async def test_bytes_read_sums_concurrent_reads_exactly(
     storage: LocalFileStorage,
 ) -> None:
+    """Reads finish on worker threads and the loop at once; none is lost."""
     payload = bytes(range(256)) * 4
     stored = await storage.put_bytes(payload)
 

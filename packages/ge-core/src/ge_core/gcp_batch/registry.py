@@ -415,6 +415,9 @@ class RegistryImageResolver:
         withheld: set[str] = set()
         read: dict[tuple[str, str, str | None], tuple[str, dict[str, Any]] | None] = {}
         for pull in evidence:
+            # Review (2026-12-15) asked to withhold non-AR pulls: they carry no AR
+            # transfer and our images live only on `*-docker.pkg.dev`, so zero is right.
+            # Their IDs are still in `claims`, so a blob they share stays withheld.
             if not pull.layers or not _names_artifact_registry(pull.reference):
                 continue
             key = (pull.reference, pull.platform, pull.manifest_digest)

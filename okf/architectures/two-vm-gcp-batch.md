@@ -315,7 +315,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    index entry for the exact platform. A layer bills at its descriptor `size` only
    when the reported ID matches exactly one layer digest (never the config), every
    descriptor of that digest gives the same nonnegative integer size, and one AR
-   location alone reported it. Each digest counts once per call. Everything else is
+   location alone reported it. The caller passes one store's evidence for one phase,
+   and each digest counts once per call. Everything else is
    withheld and listed: a tag with no printed digest, an unreadable or altered
    manifest, an ambiguous platform or ID, conflicting sizes, another region or a
    non-AR host reporting the same blob, and an AR host written with a port. Evidence
