@@ -361,6 +361,87 @@ it("does not repeat the earlier missing-child GET when the same benchmark become
   expect({ beforeDelivery, duringPartial }).toEqual({ beforeDelivery: true, duringPartial: true });
 });
 
+it.each(["true", "missing"])("returns to a benchmark after a silent second view without reusing its earlier %s", async (prior) => {
+  const { row, result, starts, rerender, url } = await mountOwnerSummary();
+  const missing = { ...row, behindForks: undefined };
+  await act(async () => { sync.listeners[0](prior === "true" ? row : missing, "complete"); });
+  const expected = prior === "true" ? [] : [url];
+  expect(starts).toEqual(expected);
+  if (prior === "true") expect(result.current.summary.data).toBe(true);
+  const otherId = "5d0c1e2f-0000-4000-8000-00000000c0df";
+  rerender({ id: otherId, enabled: true });
+  await awaitListenerCount(2);
+  expect(result.current.summary.isPending).toBe(true);
+  rerender({ id: row.benchmarkId, enabled: true });
+  await awaitListenerCount(3);
+  expect(sync.destroy).toHaveBeenCalledTimes(2);
+  const before = result.current.summary.isPending;
+  const earlierAction = result.current.summary.data === true;
+  act(() => sync.listeners[0](row, "complete"));
+  const afterFirst = result.current.summary.isPending;
+  act(() => sync.listeners[1]({ ...row, benchmarkId: otherId }, "complete"));
+  const afterSecond = result.current.summary.isPending;
+  await act(async () => { sync.listeners[2](missing, "unknown"); });
+  const partial = result.current.summary.isPending;
+  const partialAction = result.current.summary.data === true;
+  const reads = [...starts];
+  act(() => sync.listeners[2]({ ...row, behindForks: { ownerId: sync.userId, hasUpdates: false } }, "complete"));
+  expect(result.current.summary.data).toBe(false);
+  expect({ before, afterFirst, afterSecond, partial, earlierAction, partialAction, reads }).toEqual({
+    before: true, afterFirst: true, afterSecond: true, partial: true, earlierAction: false, partialAction: false, reads: expected,
+  });
+});
+
+it("returns to a benchmark after a silent second view with the production key on the hook owner", async () => {
+  const { wrapper, starts } = benchmarkSummaryReader();
+  const ownerId = sync.userId;
+  const row = zeroCustomBenchmark({ ownerId, behindForks: { ownerId, hasUpdates: true } });
+  /** Match the detail view's React key while keeping the cache and provider mounted. */
+  function Probe({ id }: { id: string }) {
+    const summary = useBehindForksSummary(sync.userId, id, true);
+    return <span data-testid="return">{summary.isPending ? "pending" : String(summary.data)}</span>;
+  }
+  const a = row.benchmarkId, b = "5d0c1e2f-0000-4000-8000-00000000c0df";
+  const { rerender } = render(<Probe key={a} id={a} />, { wrapper });
+  await awaitListenerCount(1);
+  act(() => sync.listeners[0](row, "complete"));
+  expect(screen.getByTestId("return")).toHaveTextContent("true");
+  rerender(<Probe key={b} id={b} />);
+  await awaitListenerCount(2);
+  rerender(<Probe key={a} id={a} />);
+  await awaitListenerCount(3);
+  expect(screen.getByTestId("return")).toHaveTextContent("pending");
+  act(() => sync.listeners[2]({ ...row, behindForks: undefined }, "unknown"));
+  expect(screen.getByTestId("return")).toHaveTextContent("pending");
+  act(() => sync.listeners[2]({ ...row, behindForks: { ownerId, hasUpdates: false } }, "complete"));
+  expect(screen.getByTestId("return")).toHaveTextContent("false");
+  expect(starts).toEqual([]);
+});
+
+it("starts a new summary when the benchmark consumer changes, preserving early header answers", async () => {
+  const { wrapper } = benchmarkSummaryReader();
+  const ownerId = sync.userId;
+  const row = zeroCustomBenchmark({ ownerId, behindForks: { ownerId, hasUpdates: true } });
+  const partial = { ...row, behindForks: undefined };
+  const { result, rerender } = renderHook(/** Switch consumers without changing the benchmark. */ (summary: boolean) =>
+    useZeroCustomBenchmark(row.benchmarkId, true, summary ? "behind-forks" : "header"), { wrapper, initialProps: false });
+  await awaitListenerCount(1);
+  act(() => sync.listeners[0](partial, "unknown"));
+  expect(result.current).toBe(partial);
+  rerender(true);
+  await awaitListenerCount(2);
+  expect(result.current).toBe(ZERO_PENDING);
+  act(() => sync.listeners[1](row, "cached"));
+  expect(result.current).toBe(ZERO_PENDING);
+  act(() => sync.listeners[1](row, "complete"));
+  expect(result.current).toBe(row);
+  rerender(false);
+  await awaitListenerCount(3);
+  expect(result.current).toBe(ZERO_PENDING);
+  act(() => sync.listeners[2](partial, "unknown"));
+  expect(result.current).toBe(partial);
+});
+
 it.each(["withdrawal", "provider revocation"])("keeps a benchmark %s across a summary toggle until a new complete answer", async (reason) => {
   vi.useFakeTimers();
   try {

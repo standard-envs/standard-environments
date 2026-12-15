@@ -1428,7 +1428,8 @@ guard). While the header can show a partial row, the summary waits for its first
 under the existing deadline (STA-857). A matching true or false then answers without REST.
 If Zero is unavailable, revoked, times out or delivers a complete answer without a matching
 owner flag, the summary falls back to `GET /custom-benchmarks/{id}/behind-forks/summary`.
-If editing stops and resumes on the same benchmark, the summary waits again.
+The detail page remounts its view on a benchmark ID change. Even if the hook stays
+mounted, the summary waits again after a benchmark switch or a loss of editability.
 It cannot reuse the earlier flag or treat an earlier missing flag as a new answer.
 REST also applies when a complete answer loses a previously visible flag. The menu then
 withholds the old action while the fresh read is pending. The stored row is kept current by

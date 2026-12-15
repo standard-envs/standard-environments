@@ -275,13 +275,13 @@ function useRestUntilZero<Answer>(key: string, { answer, reason }: { answer: Ans
 }
 
 /** A display read that REST answers once its replica has been silent past the deadline. */
-function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, clearOnDisable = false) {
+function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, scopeToListener = false) {
   const key = useDeadlineKey(resourceKey);
-  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read, fallbackOnDisconnect, clearOnDisable), key, false, read);
+  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read, fallbackOnDisconnect, scopeToListener), key, false, read);
 }
 
 /** Bind display snapshots and revocation markers to one viewer-and-resource key and replica lifecycle. */
-function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, clearOnDisable = false) {
+function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, scopeToListener = false) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch, hidden } = useZeroConnectionWait(zero);
@@ -289,9 +289,11 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
   // An event-backed fallback subscribes per connection, as a list's does, so no earlier connection's row reads as current.
   const resync = fallbackOnDisconnect ? epoch : 0;
   const open = !fallbackOnDisconnect || connected;
-  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; epoch: number; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
-  // A new listener can open for the same viewer and resource. Keep withdrawals, but let that listener supply its own answer.
-  if (clearOnDisable && !enabled && snapshot && snapshot.revokedAt === undefined) setSnapshot(undefined);
+  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; epoch: number; scopeToListener: boolean; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
+  const current = snapshot !== undefined && snapshot.zero === zero && snapshot.key === key && snapshot.scopeToListener === scopeToListener;
+  // A silent intervening view may never replace the old answer. Drop it when the listener changes, keeping withdrawals.
+  if (snapshot && snapshot.revokedAt === undefined && (scopeToListener || snapshot.scopeToListener)
+      && (!enabled || !current || snapshot.providerRevokedAt !== providerRevokedAt)) setSnapshot(undefined);
   useEffect(() => {
     if (!zero || !enabled || !resourceKey || !open) return;
     const view = materialize(zero);
@@ -308,18 +310,17 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
         if (!row && !complete && previous?.zero === zero && previous.key === key && previous.row) return previous;
         // A new connection's partial answer leaves the earlier connection's row, which REST outranks, until its complete one.
         if (!complete && previous?.zero === zero && previous.key === key && previous.row && previous.epoch !== resync) return previous;
-        return { zero, key, row, epoch: resync, complete, providerRevokedAt, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
+        return { zero, key, row, epoch: resync, scopeToListener, complete, providerRevokedAt, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
       });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
-  }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt, open, resync]);
+  }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt, open, resync, scopeToListener]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: unknown; reason?: FallbackReason } => {
-    if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(resourceKey) };
+    if (enabled && providerRevokedAt !== undefined && (!zero || !current || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(resourceKey) };
     if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: snapshot.revokedAt }, reason: "withdrawn" };
     if (!enabled || !resourceKey) return { answer: undefined };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: hidden ? "hidden" : noClient };
-    const current = snapshot?.zero === zero && snapshot.key === key;
     // An event-backed fallback reads REST while disconnected and through the new connection's re-sync, as a list's does.
     if (fallbackOnDisconnect && current && snapshot.row && (!connected || snapshot.epoch !== resync)) return { answer: undefined, reason: "not-answering" };
     // A row shown stays through a reconnect; with none yet, a replica that will answer is awaited.
