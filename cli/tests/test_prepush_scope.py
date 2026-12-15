@@ -4114,6 +4114,21 @@ def test_retired_catalog_move_refuses_surviving_launchers(
         assert COMPOSE in roots
 
 
+def test_retired_catalog_move_ignores_the_selectors_own_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pushed tree's selector names each retired root in RETIRED_SCRIPT_ROOTS,
+    which launches nothing, so that row never blocks the move."""
+    files = {
+        FIXTURE: "print('clock')\n",
+        COMPOSE: _reads(FIXTURE),
+        "scripts/run_touched_tests.py": Path(gate.__file__).read_text(),
+    }
+    roots, _, unknown = _retired_move(tmp_path, monkeypatch, files)
+    assert unknown == []
+    assert COMPOSE in roots
+
+
 @pytest.mark.parametrize(
     "launcher,expected",
     [

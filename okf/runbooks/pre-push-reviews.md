@@ -660,8 +660,8 @@ joined by ` / ` (`catalog/mcp`, `"catalog" / "mcp"`, `clock/server.py`,
 as an import or `python -m` of a file in it by full module path does
 (`from catalog.mcp.clock import server`). No file left in the folder may name the file or its stem
 (`server.py`, `server`), which covers that folder's own launchers however they write
-the path. Both searches skip Markdown and `okf/attestations/`, and a search error
-blocks the move. A file the first search finds in a registered test root selects itself when
+the path. Both searches skip Markdown, `okf/attestations/` and the selector itself,
+whose `RETIRED_SCRIPT_ROOTS` row names the folder, and a search error blocks the move. A file the first search finds in a registered test root selects itself when
 it is a runnable test, the tests reaching it when it is a helper, and its readers or
 its root's tests when it is test data. A helper no test reaches blocks the move.
 Tests naming the old path also run. Any other spelling of the folder is not seen,

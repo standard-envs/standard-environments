@@ -100,6 +100,8 @@ RETIRED_SCRIPT_ROOTS = ("catalog/mcp",)
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
+#: This selector's path in a scanned tree; its RETIRED_SCRIPT_ROOTS row names each root.
+SELECTOR = Path(__file__).resolve().relative_to(TOOLING.parent).as_posix()
 #: The module every polling-guard test reaches the Node parser through, and its package.
 PARSER_MODULE = "scripts/polling_guard/javascript.py"
 PARSER_PACKAGE = "scripts/polling_guard/parser"
@@ -1443,13 +1445,14 @@ def _gone_unread(tree: str, path: str) -> bool:
 
 
 def _named_by(tree: str, needles: list[str], where: str) -> list[str] | None:
-    """Tracked files under *where* naming a needle as a whole word, Markdown and
-    attestations aside; None when the search fails."""
+    """Tracked files under *where* naming a needle as a whole word, Markdown,
+    attestations and this selector aside; None when the search fails."""
     named = subprocess.run(
         [
             *("git", "-C", tree, "grep", "-l", "-z", "-I", "-F", "-w"),
             *(part for needle in needles for part in ("-e", needle)),
             *("--", where, ":(exclude)*.md", ":(exclude)okf/attestations"),
+            f":(exclude){SELECTOR}",
         ],
         check=False,
         capture_output=True,
