@@ -20,7 +20,6 @@ from ge_core.gcp_batch.credentials import CLOUD_PLATFORM_SCOPE
 from ge_core.gcp_batch.manifest import BatchPhase, done_object, manifest_object
 from ge_core.gcp_batch.objects import (
     GcsNamedObjectStore,
-    NamedObjectMissing,
     NamedObjectStore,
 )
 from ge_core.gcs_http import gcs_client
@@ -312,7 +311,7 @@ async def _check_own_live_relay(
         # Review note (PR #4009, r4925134148, invalid): canary UUIDs use standard UUID
         # syntax with no VM DB access, and managed-folder IAM (job_identities.tf)
         # denies writes outside jobs/<uuid>/. Per-run trial nonces, batch existence
-        # checks, and non-probe done.json guards prevent overwriting live objects.
+        # checks, and disposable done-marker nonces prevent overwriting live objects.
         first_batch = f"{batches_prefix}00000001.jsonl"
         if await clients.batch_store.exists(first_batch):
             raise RuntimeError(f"refusing to overwrite existing batch {first_batch}")
@@ -351,32 +350,22 @@ async def _check_own_live_relay(
 async def _check_own_done(
     config: ProbeConfig, clients: ProbeClients
 ) -> ProbeCheckResult:
-    """Verify creating and overwriting the job's own done.json marker."""
-    target = done_object(config.job_id, config.phase)
+    """Verify creating and overwriting a disposable marker beside done.json."""
+    target = (
+        f"{done_object(config.job_id, config.phase)}.sta-325-{uuid4().hex[:12]}.json"
+    )
 
     async def _op() -> str:
-        """Guard non-probe done.json, then write twice and verify overwrite."""
-        try:
-            existing = await clients.batch_store.read(target)
-        except NamedObjectMissing:
-            existing = None
-        if existing is not None:
-            try:
-                parsed = json.loads(existing)
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                parsed = None
-            if not isinstance(parsed, dict) or parsed.get("probe") != "sta-325":
-                raise RuntimeError(
-                    "done.json already exists and is not a sta-325 probe marker; "
-                    "refusing to overwrite"
-                )
+        """Refuse pre-existing target, then create, overwrite, and verify read-back."""
+        if await clients.batch_store.exists(target):
+            raise RuntimeError(f"refusing to overwrite existing probe marker {target}")
         first = json.dumps({"probe": "sta-325", "step": "create"}).encode("utf-8")
         second = json.dumps({"probe": "sta-325", "step": "overwrite"}).encode("utf-8")
         await clients.batch_store.write(target, first)
         await clients.batch_store.write(target, second)
         actual = await clients.batch_store.read(target)
         if actual != second:
-            raise RuntimeError("read-back bytes did not match overwritten done.json")
+            raise RuntimeError("read-back bytes did not match overwritten probe marker")
         return f"created, overwritten, and verified {len(actual)} bytes"
 
     return await _run_allow("own_done_create_overwrite", target, _op)

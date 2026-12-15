@@ -222,10 +222,15 @@ async def test_probe_passes_when_allow_succeeds_and_deny_returns_403() -> None:
         for prefix in batch_store.list_prefixes
     )
     assert f"jobs/{OTHER_JOB_ID}/" in batch_store.list_prefixes
-    assert (
-        json.loads(batch_store.objects[done_object(JOB_ID, BatchPhase.AGENT)])["step"]
-        == "overwrite"
-    )
+    done_path = done_object(JOB_ID, BatchPhase.AGENT)
+    assert done_path not in batch_store.objects
+    done_target = by_name["own_done_create_overwrite"].target
+    assert done_target.startswith(f"{done_path}.sta-325-")
+    assert done_target.endswith(".json")
+    assert json.loads(batch_store.objects[done_target]) == {
+        "probe": "sta-325",
+        "step": "overwrite",
+    }
     assert len(cas_storage.blobs) == 2
     assert OWN_SECRET_VALUE not in report.format_json()
     assert OWN_SECRET_VALUE not in report.format_plain()
@@ -355,10 +360,10 @@ async def test_live_relay_refuses_to_overwrite_existing_batch() -> None:
     "existing_done",
     [b'{"status":"succeeded"}', b"not-json"],
 )
-async def test_done_check_refuses_to_overwrite_non_probe_done(
+async def test_done_check_preserves_existing_done_and_passes(
     existing_done: bytes,
 ) -> None:
-    """Existing non-probe done.json objects are never overwritten by the probe."""
+    """Existing done.json stays intact while the probe overwrites a disposable key."""
     batch_store, _, _, clients = _canary_clients()
     done_path = done_object(JOB_ID, BatchPhase.AGENT)
     batch_store.objects[done_path] = existing_done
@@ -366,27 +371,36 @@ async def test_done_check_refuses_to_overwrite_non_probe_done(
     report = await run_probe(_full_config(), clients)
     by_name = {check.name: check for check in report.checks}
 
-    assert report.passed is False
-    assert by_name["own_done_create_overwrite"].passed is False
-    assert "refusing to overwrite" in by_name["own_done_create_overwrite"].detail
+    assert report.passed is True
+    assert by_name["own_done_create_overwrite"].passed is True
+    done_target = by_name["own_done_create_overwrite"].target
+    assert done_target.startswith(f"{done_path}.sta-325-")
+    assert done_target != done_path
     assert batch_store.objects[done_path] == existing_done
+    assert json.loads(batch_store.objects[done_target]) == {
+        "probe": "sta-325",
+        "step": "overwrite",
+    }
 
 
-async def test_done_check_allows_rerun_over_prior_probe_marker() -> None:
-    """A prior sta-325 synthetic done.json marker can be overwritten on rerun."""
+async def test_done_check_refuses_to_overwrite_existing_probe_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An existing object at the disposable done-probe key is never overwritten."""
     batch_store, _, _, clients = _canary_clients()
+    fixed = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
     done_path = done_object(JOB_ID, BatchPhase.AGENT)
-    batch_store.objects[done_path] = b'{"probe":"sta-325","step":"prior-run"}'
+    target = f"{done_path}.sta-325-{fixed.hex[:12]}.json"
+    batch_store.objects[target] = b'{"existing":true}'
+    monkeypatch.setattr("ge_core.gcp_batch.identity_probe.uuid4", lambda: fixed)
 
     report = await run_probe(_full_config(), clients)
     by_name = {check.name: check for check in report.checks}
 
-    assert report.passed is True
-    assert by_name["own_done_create_overwrite"].passed is True
-    assert json.loads(batch_store.objects[done_path]) == {
-        "probe": "sta-325",
-        "step": "overwrite",
-    }
+    assert report.passed is False
+    assert by_name["own_done_create_overwrite"].passed is False
+    assert "refusing to overwrite" in by_name["own_done_create_overwrite"].detail
+    assert batch_store.objects[target] == b'{"existing":true}'
 
 
 async def test_deny_write_failure_attempts_cleanup_and_reports_outcome() -> None:
@@ -462,8 +476,8 @@ async def test_allow_checks_fail_when_denied_or_broken(
         orig_write = batch_store._on_write
 
         def deny_second_done_write(path: str) -> BaseException | None:
-            """Allow first create of done.json and deny the overwrite."""
-            if path == done_object(JOB_ID, BatchPhase.AGENT):
+            """Allow first create of the disposable marker and deny the overwrite."""
+            if path.startswith(f"{done_object(JOB_ID, BatchPhase.AGENT)}.sta-325-"):
                 write_counts[path] = write_counts.get(path, 0) + 1
                 if write_counts[path] >= 2:
                     return Forbidden("delete missing on overwrite")
