@@ -112,6 +112,8 @@ the probe inside such a task, and no Terraform grants an operator impersonation 
   already exists, that check fails rather than overwriting it. A GE-submitted canary already has
   its manifest, because submission writes it before the VM is placed, so omit the flag there.
 - `--own-secret` and `--other-secret` each need a Secret Manager secret with an enabled version.
+  A full resource path (`projects/<project>/...`) must name the same project as `--project`: the
+  probe refuses another project before it calls GCP.
   A submitted job creates its own secret, `ge-job-<job_id>`, with the job's account as accessor.
   A hand-made secret needs `roles/secretmanager.secretAccessor` granted to the canary account, on
   the own secret only. Create the other secret first: the deny check passes on any 403, so an
