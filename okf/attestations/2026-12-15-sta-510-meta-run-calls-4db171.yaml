@@ -61,3 +61,24 @@
   status: unknown
   method: "Dependency-only: searched all 9 named notes with rg for run_summary_id, gateway_calls, gateway-calls/records, gateway_key_runs, and apiKeys.runs; zero hits in any note. Notes were not re-read in full."
   details: "Added run_summary_id equality filter on GET /settings/gateway-calls/records and inline run-calls view on Settings > API keys."
+- note: "okf/adrs/adr-0029-cli-live-gateway-tracing.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T06:11:48.227205Z"
+  kind: reread
+  status: pass
+  method: "Re-read all 42 lines of adr-0029-cli-live-gateway-tracing.md against services/api/src/ge_api/services/gateway_calls.py and routers/gateway_calls.py; owner-only scope, deletion cutoff, (created_at, object_name) keyset ordering, and metadata-only deferral still hold after adding the run_summary_id equality filter."
+  details: "Verified ADR-0029 remains accurate with run_summary_id filter on GET /settings/gateway-calls/records."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T06:11:50.589621Z"
+  kind: reread
+  status: pass
+  method: "Re-read all 55 lines of adr-0032-gateway-call-record-deletion-status.md against web/src/data/api-keys-hooks.ts, services/zero/src/schema.ts, and services/zero/src/queries.ts; gatewayCallDeletions.own, generation ordering, revocation gate, and REST fallback hooks were not changed by adding useApiKeyRunCalls or apiKeys.runs."
+  details: "Verified ADR-0032 remains accurate after adding useApiKeyRunCalls in api-keys-hooks.ts."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T06:11:53.109448Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 555-600 of okf/architectures/live-events.md (the subject table including gateway_calls at line 566 and gateway_call_deletion at lines 564,579-582) against web/src/lib/live-events.tsx:634-636 and web/src/data/api-keys-hooks.ts:246-249; other sections of live-events.md were not re-read."
+  details: "Updated gateway_calls subject row for liveSubject.gatewayCalls in Settings > API keys run-calls panel."
