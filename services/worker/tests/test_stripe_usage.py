@@ -329,3 +329,54 @@ async def test_deployment_reconcile_only_notifies_for_enabled_due_usage(
         ]
     else:
         db.session.execute.assert_not_awaited()
+
+
+async def test_transfer_delivery_row_sends_without_attempt_id() -> None:
+    """Worker delivers a transfer outbox row with attempt_id=None by identifier."""
+    event_id = uuid4()
+    delivery = _pending(
+        attempt_id=None,
+        transfer_event_id=event_id,
+        identifier=f"ge:transfer:{event_id}",
+        amount_usd_cents=15,
+    )
+    db = _Database(delivery, CUSTOMER, None)
+    requests: list[httpx.Request] = []
+
+    def send(request: httpx.Request) -> httpx.Response:
+        """Capture the Stripe meter request while no DB connection is open."""
+        assert not db.connected
+        requests.append(request)
+        return httpx.Response(202)
+
+    async with stripe_http(
+        "meter-test-key", transport=httpx.MockTransport(send)
+    ) as http:
+        assert (
+            await drain_stripe_usage(
+                db.sessionmaker,
+                StripeClient(http),
+                EVENT,
+                asyncio.Event(),
+                clock=lambda: NOW,
+            )
+            is None
+        )
+
+    assert len(requests) == 1
+    meter = requests[0]
+    assert (meter.method, meter.url.path) == ("POST", "/v1/billing/meter_events")
+    assert meter.headers["Idempotency-Key"] == f"stripe-meter:ge:transfer:{event_id}"
+    assert parse_qs(meter.content.decode()) == {
+        "event_name": [EVENT],
+        "identifier": [f"ge:transfer:{event_id}"],
+        "timestamp": [str(int((NOW - timedelta(seconds=30)).timestamp()))],
+        "payload[stripe_customer_id]": [CUSTOMER],
+        "payload[value]": ["15"],
+    }
+    posted = db.outcome()
+    assert (posted["status"], posted["sent_at"], posted["last_error"]) == (
+        "sent",
+        NOW,
+        None,
+    )

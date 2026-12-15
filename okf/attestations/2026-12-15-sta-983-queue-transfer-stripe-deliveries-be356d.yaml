@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T04:21:56.904819Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0047-stripe-usage-meter-delivery.md in full (lines 1-96) against 20261215_stripe_transfer_deliveries.py, stripe_billing.py, transfer_metering.py, worker_wakes.py, and ge_worker/stripe_usage.py."
+  details: "STA-983: documented transfer_event_id (unique nullable UUID, no FK matching attempt_id), XOR check ck_stripe_usage_deliveries_exactly_one_source, ge:transfer:{event_id} queueing + queue:stripe-usage wake in _accumulate_and_post_ledger, pre-boundary sub-cent rollover, and migration c4e8a91b2d70 protected downgrade."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T04:21:59.204231Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md in full (lines 1-84) against transfer_metering.py and adr-0047-stripe-usage-meter-delivery.md."
+  details: "STA-983: added ADR-0047 cross-reference and one sentence in Decision 2 noting whole-cent transfer_charge debits enqueue stripe_usage_deliveries + queue:stripe-usage when stripe_usage_from covers occurred_at."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T04:22:01.508396Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited passages of okf/architectures/compute-usage-metering.md (lines 45-80, 150-170, 585-605) against 20261215_stripe_transfer_deliveries.py, stripe_billing.py, transfer_metering.py, and test_stripe_transfer_delivery_migration.py; remaining sections of compute-usage-metering.md were not re-read."
+  details: "STA-983: added migration, stripe_billing.py, and migration test to covers; documented transfer_charge queueing into stripe_usage_deliveries (attempt_id=NULL, transfer_event_id=event_id, ge:transfer:{event_id}) and pre-boundary watermark rollover."

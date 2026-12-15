@@ -92,7 +92,7 @@ class StripeLedgerEvent(Base):
 
 
 class StripeUsageDelivery(Base):
-    """The send state of one immutable compute charge."""
+    """The send state of one immutable compute or transfer ledger charge."""
 
     __tablename__ = "stripe_usage_deliveries"
     __table_args__ = (
@@ -101,6 +101,10 @@ class StripeUsageDelivery(Base):
             "status IN ('pending', 'sent', 'failed_permanent')", name="status_known"
         ),
         sa.CheckConstraint("attempts >= 0", name="attempts_nonnegative"),
+        sa.CheckConstraint(
+            "(attempt_id IS NOT NULL) <> (transfer_event_id IS NOT NULL)",
+            name="exactly_one_source",
+        ),
         sa.Index(
             "ix_stripe_usage_deliveries_pending",
             sa.text("next_attempt_at NULLS FIRST"),
@@ -114,7 +118,8 @@ class StripeUsageDelivery(Base):
         sa.ForeignKey("ledger_entries.entry_id", ondelete="RESTRICT"),
         primary_key=True,
     )
-    attempt_id: Mapped[UUID] = mapped_column(sa.Uuid, unique=True)
+    attempt_id: Mapped[UUID | None] = mapped_column(sa.Uuid, unique=True)
+    transfer_event_id: Mapped[UUID | None] = mapped_column(sa.Uuid, unique=True)
     organization_id: Mapped[UUID] = mapped_column(
         sa.Uuid, sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT")
     )
