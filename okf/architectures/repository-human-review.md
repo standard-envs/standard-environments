@@ -247,8 +247,9 @@ reaches (STA-900).
 
 - Version removal, for a task or a draft, takes the family key of each version it
   removes, sorted, in `task_deletion.lock_versions` right after the task identities.
-  Every version of a draft has the draft's org and name, so either removal takes one
-  family key.
+  A task removal takes one family key. Every published version of a draft has the
+  draft's org and name, so a draft removal takes one family key, or none when the draft
+  has no published version.
 - A benchmark's final deletion transaction takes the benchmark's one review key
   (`lock_benchmark_reviews`) before it re-locks the benchmark, however many tasks the
   benchmark has. The review rows it reaches belong to the benchmark's groups and rounds,

@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 from itertools import combinations
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services.human_review_access import TaskFamily, _lock_scope, _Scope
 
@@ -134,7 +136,7 @@ async def test_benchmark_deletion_holds_its_writers_key_alone_and_exclusively() 
     from ge_api.services.human_review_access import lock_benchmark_reviews
 
     transaction = _Transaction()
-    await lock_benchmark_reviews(transaction, BENCHMARK)
+    await lock_benchmark_reviews(cast(AsyncSession, transaction), BENCHMARK)
     assert transaction.locks == [
         ("pg_advisory_xact_lock", _benchmark_key(BENCHMARK), 0)
     ]
