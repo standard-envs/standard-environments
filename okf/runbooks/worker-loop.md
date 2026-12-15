@@ -325,10 +325,8 @@ the "timeless language" line is a plugin checklist, not a repo rule. -->
 also calls after it fills a row's NULL columns from its object; that backfill is run by hand,
 never by the worker loop ([platform gateway](../architectures/platform-gateway.md), "Backfill").
 Run it once the new worker has replaced its predecessor and the jobs in flight when the new
-callback rolled out have finished: it then also counts each unmarked SE row that names its owner
-and key prefix into its run, in batches that lock their source rows, without reading objects. An
-SE row still without a prefix after the fill (its object missing, unreadable or holding none) has
-no run and is never counted. A rerun adds nothing for calls already marked. The worker's
+callback rolled out have finished. Which SE rows it then counts into their runs is stated once in
+[platform gateway](../architectures/platform-gateway.md), "SE-key run summaries". The worker's
 relay pull, its rotation cursor and the stash around `_materialise` are deleted
 (`test_a_batch_lane_job_gets_no_preview_work_from_the_worker`, deleted in STA-107). After the
 terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the

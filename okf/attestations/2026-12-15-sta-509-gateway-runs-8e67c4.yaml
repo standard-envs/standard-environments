@@ -75,3 +75,17 @@
   status: pass
   method: "Displayed platform-gateway.md lines 1776-1786 and worker-loop.md lines 323-332 after stating that only SE rows naming their owner and key prefix are counted, and checked them against _seed_runs' filter (user_id != '', se_key_prefix not NULL or empty) and run_summary_id, which returns None without an owner or prefix. The rest of both notes was not reread in this step."
   details: "PR 4014 review: the backfill text no longer says every unmarked SE row is counted; a row still without a prefix after the fill has no run."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T06:13:03.696258Z"
+  kind: reread
+  status: pass
+  method: "Redesign after PR 4014 round 3: displayed platform-gateway.md lines 1747-1760 ('Backfill') and 1776-1790 (the one backfill counting statement) and worker-loop.md lines 320-330 (run timing plus pointer), and checked each claim in the same command against OLD_CALLBACK_ROW, the fill walk's read of old-callback rows and its missing/unreadable branches, _seed_runs' owner and prefix filter, and backfill_creation_times' delete of a NULL-object_created_at row whose object is gone. The rest of both notes was not reread in this step."
+  details: "The backfill counting rules now live once in platform-gateway.md; worker-loop.md keeps the run timing and points there."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T06:13:03.696258Z"
+  kind: reread
+  status: pass
+  method: "Redesign after PR 4014 round 3: displayed platform-gateway.md lines 1747-1760 ('Backfill') and 1776-1790 (the one backfill counting statement) and worker-loop.md lines 320-330 (run timing plus pointer), and checked each claim in the same command against OLD_CALLBACK_ROW, the fill walk's read of old-callback rows and its missing/unreadable branches, _seed_runs' owner and prefix filter, and backfill_creation_times' delete of a NULL-object_created_at row whose object is gone. The rest of both notes was not reread in this step."
+  details: "The backfill counting rules now live once in platform-gateway.md; worker-loop.md keeps the run timing and points there."
