@@ -3,7 +3,7 @@ mock_provider "google" {}
 run "default_leaves_legacy_jobs_running" {
   command = plan
 
-  # The root's own tfvars may name a live canary; these runs state the inputs they assume.
+  # The root's own tfvars may name a live canary, so runs that assume none say so.
   variables {
     job_identity_canaries          = []
     retain_canary_job_objects_role = false

@@ -717,11 +717,9 @@ input remains accepted during rollout.
    launch. Regrades use their own UUID. The shared account can still read and
    write canary folders until it is drained and its broad grants are removed,
    and jobs on it keep their secrets bound to it. No canary had been
-   provisioned by 2026-12-15. That day the step-2 canary's UUID,
-   `a6a6ce6d-d048-4194-a982-06a48f9a3c8a`, was reserved in
-   `infra/gcpbatch/poc.auto.tfvars`, and the release that carries that file
-   provisions its account and folder. ADR-0036 rollout step 3 lists the grants to
-   remove. See [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).
+   provisioned by 2026-12-15. ADR-0036 rollout step 1 records the step-2
+   canary reserved that day, and step 3 lists the grants to remove. See
+   [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).
 
    No automatic or age-based rule deletes anything here (453) -- the one caller that deletes is
    an admin's explicit purge of a failed/cancelled run (ticket 455,
