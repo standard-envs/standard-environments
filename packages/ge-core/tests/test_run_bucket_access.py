@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import textwrap
+import unicodedata
 from pathlib import Path
 from typing import NamedTuple
 
@@ -17,8 +18,10 @@ SCANS = ("infra/gcpbatch/*.tf",)
 #: Outside named run and conversion outputs, neither role can delete or overwrite.
 _NON_DELETING = {"roles/storage.objectViewer", "roles/storage.objectCreator"}
 _RUNNER = "google_service_account.runner.email"
-_HEREDOC_START = re.compile(r"<<(-?)([A-Za-z_][A-Za-z0-9_-]*)[ \t]*\r?\n")
-_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+_IDENT_START_CATS = frozenset({"Lu", "Ll", "Lt", "Lm", "Lo", "Nl"})
+_IDENT_CONT_CATS = _IDENT_START_CATS | frozenset({"Nd", "Mn", "Mc", "Pc"})
+_SIMPLE_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 _BUCKET_IAM_KINDS = (
     "google_storage_bucket_iam_member",
     "google_storage_bucket_iam_binding",
@@ -68,6 +71,43 @@ class _BucketIamRule(NamedTuple):
     condition: tuple[str, ...] | None = None
 
 
+def _scan_ident(text: str, start: int) -> int:
+    """Return end index of a Unicode HCL2 identifier starting at *start*, or *start*."""
+    n = len(text)
+    if start >= n:
+        return start
+    ch = text[start]
+    if ch != "_" and unicodedata.category(ch) not in _IDENT_START_CATS:
+        return start
+    i = start + 1
+    while i < n:
+        ch = text[i]
+        if ch in {"_", "-"} or unicodedata.category(ch) in _IDENT_CONT_CATS:
+            i += 1
+        else:
+            break
+    return i
+
+
+def _match_heredoc_start(text: str, start: int) -> tuple[str, int] | None:
+    """Match an HCL2 `<<IDENT` or `<<-IDENT` opener and return (marker, body_pos)."""
+    if text[start : start + 2] != "<<":
+        return None
+    pos = start + 3 if text[start + 2 : start + 3] == "-" else start + 2
+    end = _scan_ident(text, pos)
+    if end == pos:
+        return None
+    marker = text[pos:end]
+    ws_end = end
+    while ws_end < len(text) and text[ws_end] in " \t":
+        ws_end += 1
+    if text[ws_end : ws_end + 2] == "\r\n":
+        return marker, ws_end + 2
+    if text[ws_end : ws_end + 1] == "\n":
+        return marker, ws_end + 1
+    return None
+
+
 def _scan_quoted(text: str, start: int) -> int:
     """Return end index after a double-quoted HCL2 string and its templates."""
     i, n = start + 1, len(text)
@@ -77,9 +117,9 @@ def _scan_quoted(text: str, start: int) -> int:
             i += 2
         elif ch == '"':
             return i + 1
-        elif ch in "$%" and i + 1 < n and text[i + 1] == ch:
-            i += 2
-        elif ch in "$%" and i + 1 < n and text[i + 1] == "{":
+        elif text[i : i + 3] in {"$${", "%%{"}:
+            i += 3
+        elif text[i : i + 2] in {"${", "%{"}:
             i = _scan_template_expr(text, i + 2)
         else:
             i += 1
@@ -93,7 +133,7 @@ def _scan_template_expr(text: str, start: int) -> int:
         ch = text[i]
         if ch == '"':
             i = _scan_quoted(text, i)
-        elif ch == "<" and _HEREDOC_START.match(text, i):
+        elif ch == "<" and _match_heredoc_start(text, i) is not None:
             i = _scan_heredoc(text, i)
         elif ch == "#" or text[i : i + 2] == "//":
             nl = text.find("\n", i)
@@ -113,15 +153,14 @@ def _scan_template_expr(text: str, start: int) -> int:
 
 def _scan_heredoc(text: str, start: int) -> int:
     """Return end index of a `<<IDENT` / `<<-IDENT` heredoc before its final newline."""
-    match = _HEREDOC_START.match(text, start)
-    assert match is not None
-    indented, marker = bool(match.group(1)), match.group(2)
-    pos, n = match.end(), len(text)
+    matched = _match_heredoc_start(text, start)
+    assert matched is not None
+    marker, pos = matched
+    n = len(text)
     while pos <= n:
         nl = text.find("\n", pos)
         line_end = n if nl < 0 else nl
-        line = text[pos:line_end].rstrip("\r")
-        if (line.lstrip(" \t") if indented else line) == marker:
+        if text[pos:line_end].strip(" \t\r") == marker:
             return line_end
         if nl < 0:
             break
@@ -139,7 +178,7 @@ def _strip_hcl_comments(text: str) -> str:
             end = _scan_quoted(text, i)
             out.append(text[i:end])
             i = end
-        elif ch == "<" and _HEREDOC_START.match(text, i):
+        elif ch == "<" and _match_heredoc_start(text, i) is not None:
             end = _scan_heredoc(text, i)
             out.append(text[i:end])
             i = end
@@ -150,7 +189,7 @@ def _strip_hcl_comments(text: str) -> str:
             end = text.find("*/", i + 2)
             if end < 0:
                 raise ValueError(f"unterminated HCL block comment at offset {i}")
-            out.append("\n" * text[i : end + 2].count("\n") + " ")
+            out.append(" ")
             i = end + 2
         else:
             out.append(ch)
@@ -173,16 +212,16 @@ def _tokenize_hcl(scrubbed: str) -> list[_HclToken]:
             end = _scan_quoted(scrubbed, i)
             tokens.append(_HclToken("STR", scrubbed[i:end], i, end))
             i = end
-        elif ch == "<" and _HEREDOC_START.match(scrubbed, i):
+        elif ch == "<" and _match_heredoc_start(scrubbed, i) is not None:
             end = _scan_heredoc(scrubbed, i)
             tokens.append(_HclToken("HEREDOC", scrubbed[i:end], i, end))
             i = end
         elif ch in "{}[]()=":
             tokens.append(_HclToken(ch, ch, i, i + 1))
             i += 1
-        elif match := _IDENT.match(scrubbed, i):
-            tokens.append(_HclToken("IDENT", match.group(0), i, match.end()))
-            i = match.end()
+        elif (ident_end := _scan_ident(scrubbed, i)) > i:
+            tokens.append(_HclToken("IDENT", scrubbed[i:ident_end], i, ident_end))
+            i = ident_end
         else:
             tokens.append(_HclToken("OTHER", ch, i, i + 1))
             i += 1
@@ -310,9 +349,49 @@ def _parse_block_body(
     return attrs, tuple(blocks)
 
 
+def _decode_hcl_string_label(raw: str) -> str:
+    """Decode a quoted HCL2 block label per HCL2 escape rules, failing closed."""
+    assert len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"'
+    inner = raw[1:-1]
+    out: list[str] = []
+    i, n = 0, len(inner)
+    while i < n:
+        ch = inner[i]
+        if ch == "\\":
+            if i + 1 >= n:
+                raise ValueError(f"dangling escape in HCL label {raw!r}")
+            esc = inner[i + 1]
+            if esc in _SIMPLE_ESCAPES:
+                out.append(_SIMPLE_ESCAPES[esc])
+                i += 2
+            elif esc in {"u", "U"}:
+                width = 4 if esc == "u" else 8
+                hex_digits = inner[i + 2 : i + 2 + width]
+                if len(hex_digits) != width or any(
+                    c not in _HEX_DIGITS for c in hex_digits
+                ):
+                    raise ValueError(f"invalid Unicode escape in HCL label {raw!r}")
+                codepoint = int(hex_digits, 16)
+                if codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+                    raise ValueError(f"invalid Unicode scalar in HCL label {raw!r}")
+                out.append(chr(codepoint))
+                i += 2 + width
+            else:
+                raise ValueError(f"unsupported escape \\{esc} in HCL label {raw!r}")
+        elif inner[i : i + 3] in {"$${", "%%{"}:
+            out.append(inner[i + 1 : i + 3])
+            i += 3
+        elif inner[i : i + 2] in {"${", "%{"}:
+            raise ValueError(f"template syntax not allowed in HCL label {raw!r}")
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def _label_text(tok: _HclToken) -> str:
-    """Return unquoted label text from an HCL2 string or identifier token."""
-    return tok.value[1:-1] if tok.kind == "STR" else tok.value
+    """Return decoded label text from an HCL2 string or identifier token."""
+    return _decode_hcl_string_label(tok.value) if tok.kind == "STR" else tok.value
 
 
 def _parse_resources(text: str) -> list[_HclResource]:
@@ -341,13 +420,15 @@ def _parse_resources(text: str) -> list[_HclResource]:
         if depth:
             raise ValueError(f"unterminated HCL block at offset {tok.start}")
         close_idx = i - 1
-        if (
-            len(header) == 3
-            and header[0].kind == "IDENT"
-            and header[0].value == "resource"
-            and header[1].kind in {"STR", "IDENT"}
-            and header[2].kind in {"STR", "IDENT"}
-        ):
+        if header and header[0].kind == "IDENT" and header[0].value == "resource":
+            if (
+                len(header) != 3
+                or header[1].kind not in {"STR", "IDENT"}
+                or header[2].kind not in {"STR", "IDENT"}
+            ):
+                raise ValueError(
+                    f"malformed HCL resource header at offset {header[0].start}"
+                )
             attrs, blocks = _parse_block_body(tokens[open_idx + 1 : close_idx])
             found.append(
                 _HclResource(
@@ -565,17 +646,23 @@ def test_hcl_scrubber_and_parser_handle_comments_whitespace_strings_and_heredocs
         # keep hash
         // keep slash
         /* keep block */
-          EOF
+          EOF still in body
         resource "google_storage_bucket_iam_member" "inside_heredoc" {
           bucket = google_storage_bucket.batch.name
         }
-        EOF
+        EOF   
+          flush_indented = <<FLUSH
+        body line
+          FLUSH
           indented = <<-END
             }
             resource "google_storage_bucket_iam_member" "inside_indented" {
               bucket = google_storage_bucket.batch.name
             }
-          END
+          END  
+          dollars = "$$${literal"
+          quad_dollars = "$$$${literal"
+          percents = "%%%{literal"
         }
         /* leading */ resource "google_storage_bucket_iam_member" "leading_comment" {
           bucket = google_storage_bucket.batch.name # trailing comment
@@ -627,18 +714,32 @@ def test_hcl_scrubber_and_parser_handle_comments_whitespace_strings_and_heredocs
         'resource /* a */ "google_storage_bucket_iam_member" /* b */ "extra" /* c */ {',
         'resource\n  "google_storage_bucket_iam_member"\n  "extra"\n{',
         "resource google_storage_bucket_iam_member extra {",
+        "resource google_storage_bucket_iam_member café {",
+        r'resource "google_storage_bucket_iam_m\u0065mber" "extra" {',
+        r'resource "google_storage_bucket_iam_m\U00000065mber" "extra" {',
     ):
         parsed = _parse_resources(header + body)
         assert len(parsed) == 1, f"missed header: {header!r}"
         assert parsed[0].kind == "google_storage_bucket_iam_member"
-        assert parsed[0].label == "extra"
+        assert parsed[0].label in {"extra", "café"}
         assert not _is_allowed_bucket_iam_resource(parsed[0])
+
+    plain_benign = _parse_resources('resource "null_resource" "example" {}')
+    escaped_benign = _parse_resources(
+        r'resource "null_r\u0065source" "ex\U00000061mple" {}'
+    )
+    assert [(r.kind, r.label) for r in escaped_benign] == [
+        (r.kind, r.label) for r in plain_benign
+    ]
 
     for broken in (
         'resource "google_storage_bucket_iam_member" "x" { a = "unterminated }',
         '/* unterminated comment resource "google_storage_bucket_iam_member" "x" {}',
         'resource "google_storage_bucket_iam_member" "x" {\n  a = <<EOF\n  hello\n',
         'resource "google_storage_bucket_iam_member" "x" {',
+        'resource "google_storage_bucket_iam_member" "a" "b" {}',
+        r'resource "google_storage_bucket_iam_member" "bad\x41" {}',
+        'resource "google_storage_bucket_iam_member" "${var.x}" {}',
     ):
         with pytest.raises(ValueError):
             _parse_resources(broken)
@@ -749,7 +850,8 @@ def test_bucket_and_folder_iam_allow_list_rejects_forbidden_mutations() -> None:
         """
         resource "google_storage_bucket_iam_member" "canary_cas_read" {
           for_each = google_service_account.canary_runner
-          bucket   = data . google_storage_bucket /* c */ . cas . name
+          bucket /* line1
+          line2 */ = data . google_storage_bucket /* c */ . cas . name
           role     = "roles/storage.objectViewer"
           member   = "serviceAccount:${each.value.email}"
         }
