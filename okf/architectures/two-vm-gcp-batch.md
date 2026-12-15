@@ -655,8 +655,10 @@ input remains accepted during rollout.
    Since U9 a new job's trees go to the shared `-cas` bucket under the same create-only
    grant (`runner_cas_trees`, `sha256/` only); the worker may create its wheels there
    (`worker_cas_trees`) and read trees back (`worker_cas_read`), and `-batch` keeps `jobs/`.
-   The shared runner can write across `jobs/`. The metadata guard restricts ordinary task
-   containers below host privilege. `test_run_bucket_access.py` fails if an unconditional runner grant can delete, if a
+   The shared runner can write across `jobs/`, read every job's objects, and read every
+   in-flight job's secret, since the worker binds each one to it (TM-27). The metadata guard
+   restricts ordinary task containers below host privilege; a service that controls its VM
+   gets all three. Deployed IAM matched this on 2026-12-15. `test_run_bucket_access.py` fails if an unconditional runner grant can delete, if a
    conditional one is not built from the prefix table, or if any prefix outside those three
    output prefixes carries a role that can delete. The bucket declares a 90-day soft-delete window, so an object deleted
    or overwritten by anything stays recoverable.
@@ -664,9 +666,11 @@ input remains accepted during rollout.
    For a job identity canary (STA-325), Terraform grants the dedicated account
    object read, list and overwrite access at `jobs/<job_id>/`. The worker binds
    the payload to the same account and saves it on the handle for each later
-   launch. Regrades use their own UUID. The shared account can still write
-   across canary folders until it is drained and its broad grant is removed.
-   See [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).
+   launch. Regrades use their own UUID. The shared account can still read and
+   write canary folders until it is drained and its broad grants are removed,
+   and jobs on it keep their secrets bound to it. No canary had been
+   provisioned by 2026-12-15. ADR-0036 rollout step 3 lists the grants to
+   remove. See [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).
 
    No automatic or age-based rule deletes anything here (453) -- the one caller that deletes is
    an admin's explicit purge of a failed/cancelled run (ticket 455,

@@ -1,0 +1,21 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-325-threat-model-and-adr-0036"
+  at: "2026-12-15T04:04:52.895805Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-27 row and the STA-325 follow-up against infra/gcpbatch/main.tf (runner_project_roles, runner_batch_read, runner_batch_writes, worker_batch_bucket), job_identities.tf, GcpBatchRunner._runner_account, _ensure_secret and _job_request, client.ensure_secret and read_secret_version, handle.secret_id_for, manifest.SecretPayload, compose_networks.privileged_environment_unlocked, and Deploy's per-root re-plan in deploy.yml and scripts/terraform_apply_root.sh. Live IAM: read-only gcloud on beast at 2026-12-15T04:00Z (Batch bucket and project allow policies, managed-folders list empty, geBatchJobObjects NOT_FOUND, 0 ge-bj accounts of 28); git grep of infra and .github on main finds no skill2env account grant. The sign-up, prepaid-gate and Cloud Build facts are taken from STA-325-F2-SCOPE's read-only research and were not re-checked. The rest of the note was not re-read."
+  details: "TM-27 states the 2026-12-15 deployed IAM and the cross-job secret read; the STA-325 follow-up lists the unprovisioned canary, the secret read, the default compute account's Editor path and the untracked skill2env grants."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "claude/sta-325-threat-model-and-adr-0036"
+  at: "2026-12-15T04:04:55.170091Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR in full against the same Terraform and runner sources; git grep finds no reserved-UUID submission path on main (only gcp_batch_runner.py:2810 reads the canary map); the role-grant limit and the 1-hour token lifetime were read on Google's setting-limits-on-granting-roles and service-account-creds pages. Live IAM: read-only gcloud on beast at 2026-12-15T04:00Z (Batch bucket and project allow policies, managed-folders list empty, geBatchJobObjects NOT_FOUND, 0 ge-bj accounts of 28); git grep of infra and .github on main finds no skill2env account grant. Phase 2 options are recorded as open, not decided."
+  details: "Context adds the cross-job secret read; step 1 says no reserved-UUID path exists; step 2 names the probe and leaves the choice to the principal; step 3 names each grant to remove; an open question records the two Phase 2 provisioning designs."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-325-threat-model-and-adr-0036"
+  at: "2026-12-15T04:04:57.460472Z"
+  kind: reread
+  status: pass
+  method: "Read item 5 of the storage invariants and the canary paragraph against main.tf, job_identities.tf, GcpBatchRunner._ensure_secret and client.ensure_secret. Live IAM: read-only gcloud on beast at 2026-12-15T04:00Z (Batch bucket and project allow policies, managed-folders list empty, geBatchJobObjects NOT_FOUND, 0 ge-bj accounts of 28); git grep of infra and .github on main finds no skill2env account grant. The rest of the note was not re-read."
+  details: "The shared runner's bucket read and per-job secret binding are stated beside its jobs/ write; the canary paragraph says no canary was provisioned by 2026-12-15 and points to ADR-0036 step 3."

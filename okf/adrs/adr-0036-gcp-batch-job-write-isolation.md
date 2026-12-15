@@ -32,7 +32,9 @@ The shared Batch VM account can replace any run object under `jobs/`. A
 privileged task controls its VM, so the metadata guard alone cannot enforce
 cross-job integrity (TM-27). This includes manifests, completion markers,
 usage and live transcripts. The lane contract puts Harbor and object writes on
-the VM.
+the VM. The same account reads the whole Batch bucket and is the accessor of
+every in-flight job's secret, so such a VM can also read another job's live
+credentials (2026-12-15 audit, STA-325).
 
 ## Decision
 
@@ -60,18 +62,47 @@ cannot meet the measured workload.
    at first provisioning and keep it enabled between canaries so the next one
    can reuse the shared role ID. The flag defaults to `false`. Use Terraform's
    account map to configure the worker. The UUID set and worker map default
-   empty. A controlled submission supplies the reserved UUID, since the normal
-   API generates its own UUID.
+   empty. The normal API generates its own UUID, and as of 2026-12-15 no path
+   on `main` submits a job with a reserved one.
 2. In the authorized canary, verify effective IAM, IAM propagation, quota,
    role-secret access, CAS handoff, relay resume, and writes using the real
    VM identity. Verify sibling-prefix writes are denied using synthetic
    objects. Finish canary jobs before retiring their accounts or rolling
-   back to a worker predating the handle field.
+   back to a worker predating the handle field. The STA-325-PROBE harness can
+   run these checks as the job's own account without a GE submission; whether
+   the canary uses it or a controlled GE submission awaits the principal.
 3. Build per-job provisioning and terminal revocation using the existing job
-   lifecycle and recovery paths. Drain or requeue jobs on the shared account
-   and remove its broad write access, including inherited grants.
+   lifecycle and recovery paths. Drain or requeue jobs on the shared account,
+   then remove its broad access, including inherited grants: its `jobs/`
+   `objectAdmin` and bucket-wide `objectViewer`; `roles/editor` on the default
+   compute account and the bucket's legacy `projectEditor` and `projectOwner`
+   bindings, once Cloud Build no longer uses that account; and the shared
+   account's access to per-job secrets. Binding each secret only to its
+   job's account is what closes the cross-job secret read.
 
 While the shared grant exists, a VM on that account can still write the
 canary's objects. A dedicated account still controls files within its own
 job. Retiring the managed folder removes IAM metadata and preserves run
 objects in place.
+
+## Open question: Phase 2 provisioning
+
+The decision does not say where the worker gets the authority to provision
+job accounts. Each account needs the runner's project roles
+(`runner_project_roles` in `main.tf`) and its CAS grants, so every job would
+edit the project and CAS allow policies, the shared-policy problem rejected
+above. Two designs await the principal's ruling on STA-325:
+
+- **A dynamic account per job**, as decided above. The worker must create and
+  delete accounts, set their IAM policies, set the project policy and set the
+  CAS bucket policy. Only projects, folders and organizations accept a
+  condition limiting which roles a principal may grant, so the worker could
+  grant any role on CAS. Each launch waits for IAM propagation.
+- **A Terraform-made pool of static accounts**, each granted its project and
+  CAS roles once. Per job the worker binds a pool account only on that job's
+  managed folder. An account is reused only an hour plus IAM propagation after
+  its last VM ends, since an access token taken from a VM stays valid for up
+  to an hour. The pool's size limits concurrent jobs.
+
+Downscoped tokens keep the shared VM account, so they do not close the
+cross-job secret read.
