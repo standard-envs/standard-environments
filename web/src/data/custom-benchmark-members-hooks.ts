@@ -1,7 +1,7 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 
 import { accessFailure } from "@/lib/benchmark-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
@@ -95,16 +95,50 @@ export function useCustomBenchmarkMembers(
     retainedZero?.devUserId === devUserId && retainedZero.benchmarkId === benchmarkId
       ? retainedZero
       : undefined;
+  // Keep prior whole REST rows pending across a partial Zero window and handoff back to REST.
+  const [pendingRest, setPendingRest] = useState<{ devUserId: string; benchmarkId: string; restSuccessCount: number; restErrorUpdateCount: number } | null>(null);
+  const samePendingRestEntry = pendingRest?.devUserId === devUserId && pendingRest.benchmarkId === benchmarkId ? pendingRest : undefined;
   const queryClient = useQueryClient();
   const membersKey = customBenchmarkKeys.members(devUserId, benchmarkId);
+  const membersKeyHash = hashKey(membersKey);
+  const [restSuccess, setRestSuccess] = useState<{ client: QueryClient; keyHash: string; count: number }>({
+    client: queryClient,
+    keyHash: membersKeyHash,
+    count: 0,
+  });
+  if (restSuccess.client !== queryClient || restSuccess.keyHash !== membersKeyHash) {
+    setRestSuccess({ client: queryClient, keyHash: membersKeyHash, count: 0 });
+  }
+  const restSuccessCount =
+    restSuccess.client === queryClient && restSuccess.keyHash === membersKeyHash ? restSuccess.count : 0;
+  useEffect(
+    /** Count non-manual REST successes for this client and exact member key while mounted. */ () =>
+      queryClient.getQueryCache().subscribe(
+        /** Increment on non-manual member query successes matching this key hash. */ (event) => {
+          if (
+            event.type === "updated" &&
+            event.action.type === "success" &&
+            !event.action.manual &&
+            event.query.queryHash === membersKeyHash
+          ) {
+            setRestSuccess((prev) => ({
+              client: queryClient,
+              keyHash: membersKeyHash,
+              count: prev.client === queryClient && prev.keyHash === membersKeyHash ? prev.count + 1 : 1,
+            }));
+          }
+        },
+      ),
+    [queryClient, membersKeyHash],
+  );
   const restEnabled = enabled && (zero === undefined || zeroRevoked || zeroIncomplete);
   const revocationResetting = useZeroRevocationReset(membersKey, revokedAt);
   const revocationActive = zeroRevoked || providerRevokedAt !== undefined || revocationResetting;
   const rest = useQuery({
     queryKey: membersKey,
     enabled: restEnabled && !revocationResetting,
-    // Force a fresh REST read when falling back from Zero or after revocation.
-    staleTime: sameRetainedEntry !== undefined || revocationActive ? 0 : undefined,
+    // Force a fresh REST read when falling back from Zero, confirming partial-kept REST, or after revocation.
+    staleTime: sameRetainedEntry !== undefined || samePendingRestEntry !== undefined || revocationActive ? 0 : undefined,
     queryFn: /** Walk REST member pages in order when Zero cannot answer. */ async ({ signal }) => {
       const members: CustomBenchmarkMember[] = [];
       for (;;) {
@@ -136,6 +170,8 @@ export function useCustomBenchmarkMembers(
       ? rest.error !== null
       : rest.error !== null && rest.errorUpdateCount > sameRetainedEntry.restErrorUpdateCount;
   const restAccessRefusedSinceZero = restErroredSinceZero && accessFailure(rest.error);
+  const restFreshSincePartial = samePendingRestEntry !== undefined && rest.data !== undefined && restSuccessCount > samePendingRestEntry.restSuccessCount;
+  const restErroredSincePartial = samePendingRestEntry !== undefined && rest.error !== null && rest.errorUpdateCount > samePendingRestEntry.restErrorUpdateCount;
   if (wholeMembers !== undefined && zeroKey !== undefined) {
     if (
       retainedZero?.key !== zeroKey ||
@@ -161,6 +197,20 @@ export function useCustomBenchmarkMembers(
     setRetainedZero(null);
   }
   const sameRetained = sameRetainedEntry?.members;
+  const keptRest = revocationActive || revocationGate.maskCachedData || accessFailure(rest.error) ? undefined : rest.data;
+  const keptRestDuringPartial = partialMembers !== undefined && sameRetained === undefined && keptRest !== undefined;
+  if (keptRestDuringPartial) {
+    if (pendingRest?.devUserId !== devUserId || pendingRest.benchmarkId !== benchmarkId || pendingRest.restSuccessCount !== restSuccessCount || pendingRest.restErrorUpdateCount !== rest.errorUpdateCount) {
+      setPendingRest({ devUserId, benchmarkId, restSuccessCount, restErrorUpdateCount: rest.errorUpdateCount });
+    }
+  } else if (
+    pendingRest !== null &&
+    (wholeMembers !== undefined || revocationActive || revocationGate.maskCachedData || rest.data === undefined ||
+      (restFallbackActive && (restFreshSincePartial || restAccessRefusedSinceZero)) ||
+      pendingRest.devUserId !== devUserId || pendingRest.benchmarkId !== benchmarkId)
+  ) {
+    setPendingRest(null);
+  }
   const activeZeroMembers =
     wholeMembers ?? (!enabled && !revocationActive ? sameRetained : undefined);
   if (activeZeroMembers !== undefined) {
@@ -176,10 +226,9 @@ export function useCustomBenchmarkMembers(
     };
   }
   if (partialMembers !== undefined) {
-    // A reconnect keeps the whole list it had, from Zero or from REST; a first open shows its first page. Either waits with readiness pending until the rest arrive.
-    // Review finding (a kept list may be stale), shown invalid: the kept list is what the reader showed until the new whole answer, and with
-    // readiness pending nothing can be selected or launched from it before that answer replaces it.
-    const kept = revocationActive || accessFailure(rest.error) ? undefined : sameRetained ?? rest.data;
+    // A reconnect keeps the whole list (Zero or REST) with edits on; selection, launch and Task QA
+    // wait (`restFallbackPending: true`) through partial windows and any handoff back to REST.
+    const kept = revocationActive || accessFailure(rest.error) ? undefined : sameRetained ?? keptRest;
     return {
       ...rest,
       data: kept ?? partialMembers,
@@ -236,6 +285,11 @@ export function useCustomBenchmarkMembers(
       restFallbackPending: false as const,
       partial: false,
     };
+  }
+  // Keep prior whole REST rows mounted (edits stay on) while selection, launch and Task QA
+  // wait across a handoff back to REST until fresh REST confirms them or whole Zero replaces them.
+  if ((restFallbackActive || !enabled) && !revocationActive && !restFreshSincePartial && samePendingRestEntry !== undefined && rest.data !== undefined) {
+    return { ...rest, data: rest.data, error: restErroredSincePartial ? rest.error : null, isPending: false, fromZero: false as const, restFallbackPending: true as const, partial: false };
   }
   return { ...rest, fromZero: false as const, restFallbackPending: false as const, partial: false };
 }

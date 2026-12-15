@@ -625,7 +625,7 @@ function CustomBenchmarkDetailView({
                 ) : null
               ) : (
                 <>
-                  {/* A failed refetch keeps the cached rows, so the launcher and selection stay. */}
+                  {/* A failed refetch keeps cached rows; selection and launch stay unless readiness is pending. */}
                   {members.error ? (
                     <LoadError error={members.error} onRetry={() => void members.refetch()} />
                   ) : null}
@@ -709,7 +709,7 @@ function MemberTable({
   members: readonly CustomBenchmarkMember[];
   /** True when *members* came from Zero and visible-page viewer facts come from batched counts. */
   fromZero?: boolean;
-  /** True while retained Zero rows wait for REST fallback readiness facts. */
+  /** True while kept rows wait for a fresh whole answer before selection and launch unlock. */
   readinessPending?: boolean;
   /** True while *members* is only the first page, so the pager names no total. */
   partial?: boolean;
