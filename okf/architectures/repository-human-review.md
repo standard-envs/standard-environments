@@ -161,7 +161,10 @@ Each ready round is immutable, enforced by guard triggers on the review tables. 
 later renderer change affects new rounds only. Preparation runs its artifact work
 outside any lock, then takes a transaction-scoped advisory lock on the scope and task
 and records only if the inventory has not moved. Two concurrent preparers both finish
-and settle on the first committed row.
+and settle on the first committed row. Before that scope lock, a preparation, an open
+and a save each hold the task family's review key (`review_family_key`, the task's org
+and name) shared, so writers of one task in every scope run together and only a
+deletion, which holds the key exclusively, orders against them (see below).
 
 The database-free preparation tests (`test_human_review_preparation.py`) hold how a slot is matched to its
 output: a first attempt runs the slot's target entry and a retry the first, a regrade with no stored agents
@@ -236,6 +239,23 @@ renders under, other versions' candidates and saved decisions included; the dele
 other declared launches due, and the sweep prepares a new round from what remains.
 Deleting a run group with its version or benchmark takes its rounds the same way.
 Unlinking a source leaves copied history intact.
+
+Both deletions hold the review keys of the families they reach exclusively, sorted,
+before locking any row their cascade reaches (STA-900). Version removal, for a task or
+a draft, takes them in `task_deletion.lock_versions` right after the task identities.
+A benchmark's final deletion transaction takes them before it re-locks the benchmark,
+for every family its groups pin or its rounds compare (`lock_benchmark_review_families`);
+launches stop at the deletion fence, so no group joins after that read. A writer of one
+of those families, in any scope, therefore waits for the whole deletion transaction
+instead of deadlocking with its cascade. A deletion that arrives second waits for the
+writer, then its cascade removes whatever of the writer's committed rows it reaches.
+A writer that waited behind a deletion reads what the deletion left and refuses with
+the 409 its own checks already raise: "execution membership changed during
+preparation; prepare again" when a preparation's inventory moved, "this launch has no
+captured human-review contract" when its group no longer has the task, or "this comparison is
+still being prepared" when an open's round went. Without the deletion the same
+preparation commits, and a request that starts after the deletion committed gets 404
+for a group it removed. This holds for groups on every lane; no refusal was added.
 
 ## Opening a review
 
@@ -449,7 +469,9 @@ not committed when it looked. A preparation failure never changes a run's outcom
 ID and revision. Recording a change to a round, creating a presentation and saving a
 decision bump it, in one statement, for every in-scope group that has the task, including
 one whose own launch captured no review, since its runs open the same round; the
-first bump creates each row. There are no
+first bump creates each row. The bump's foreign-key check may wait on a deletion that
+locks the group, but a deletion of the writer's own task holds that family's review key
+before any row, so it never waits on the writer while holding the group. There are no
 triggers on core tables, so writes to tasks, trials and jobs do not depend on this
 feature. The `runGroups.reviewEvents` query opens a row by the group's stored keys
 (`run_group_keys`, [zero display sync](zero-display-sync.md)), and the web

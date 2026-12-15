@@ -1,0 +1,13 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-900-dec15-research"
+  at: "2026-12-15T04:46:03.199013Z"
+  kind: reread
+  status: pass
+  method: "Read against the code: the preparation lock paragraph, Presentations and decisions (lines 150-195), the deletion cascade paragraph (225-260) and Events (460-475), checked against _lock_scope, lock_review_families, lock_benchmark_review_families, task_deletion.lock_versions, benchmark_deletion.delete_benchmark and the three 409 texts. The rest of the note was not read."
+  details: "Writers hold the task family's review key shared before the scope lock; version removal and a benchmark's final deletion hold the families' keys exclusively before any row; a writer that waited behind a deletion refuses with its existing 409s; event bumps no longer deadlock with a deletion of the writer's task (STA-900)."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-900-dec15-research"
+  at: "2026-12-15T04:46:05.454775Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because it lists human_review_access.py as a source. Searched the note for lock, deletion, delete and human_review_access: only its sources entry and an unrelated storage line matched, so no text describes the locks this change adds. The note was not otherwise read."

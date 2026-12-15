@@ -633,6 +633,54 @@ async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
 
 
 @pytest.mark.asyncio
+async def test_version_locks_take_review_families_alone_after_identities(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A removal holds each removed family's review key alone after the identities and
+    before any row, so every review writer of the family orders against it (STA-900)."""
+    from ge_api.services import task_deletion
+
+    seen: list[str] = []
+
+    async def identities(_session: object, pairs: Iterable[tuple[str, str]]) -> None:
+        """Record the identity step's place and families."""
+        seen.append(f"identities {sorted(set(pairs))}")
+
+    async def run(statement: Any) -> MagicMock:
+        """Record every statement compiled for Postgres; read no rows."""
+        seen.append(
+            str(
+                statement.compile(
+                    dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+                )
+            )
+        )
+        return _result([])
+
+    monkeypatch.setattr(task_deletion, "lock_task_identities", identities)
+    monkeypatch.setattr(
+        canonical_task_counts, "lock_task_writes", AsyncMock(return_value=[])
+    )
+    session = _session()
+    session.execute = run
+    versions = [
+        ("o", "t", UUID(int=5)),
+        ("o", "t", UUID(int=6)),
+        ("a", "b", UUID(int=7)),
+    ]
+    await task_deletion.lock_versions(session, versions)
+    assert [n for n, sql in enumerate(seen) if "human-review-family:" in sql] == [1]
+    assert seen[0] == "identities [('a', 'b'), ('o', 't')]"
+    assert "pg_advisory_xact_lock(hashtextextended(" in seen[1]
+    assert "_shared" not in seen[1]
+    assert re.findall(r"'(human-review-family:[^']*)'", seen[1]) == [
+        'human-review-family:["a", "b"]',
+        'human-review-family:["o", "t"]',
+    ]
+    assert "FROM custom_benchmarks" in seen[2] and _mode(seen[2]) == "UPDATE"
+
+
+@pytest.mark.asyncio
 async def test_overlapping_row_modes_take_strongest_in_global_order() -> None:
     """Every overlapping id is locked once, in its strongest requested mode."""
     seen: list[str] = []

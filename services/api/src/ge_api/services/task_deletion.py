@@ -29,7 +29,7 @@ from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.bundles import lock_task_identities
 from ge_api.services.fork_run_returns import undo_return
-from ge_api.services.human_review_access import task_versions
+from ge_api.services.human_review_access import lock_review_families, task_versions
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
     delete_owned_runs,
@@ -571,6 +571,8 @@ async def lock_versions(
     # A version save takes the identity before its benchmarks, and a launch holds its
     # benchmark FOR SHARE before it needs the task, so this order meets both.
     await lock_task_identities(session, ((org, name) for org, name, _ in versions))
+    # Before any row the review cascade reaches, so review writers wait here (STA-900).
+    await lock_review_families(session, ((org, name) for org, name, _ in versions))
     await session.execute(
         sa.select(CustomBenchmark.benchmark_id)
         .where(
