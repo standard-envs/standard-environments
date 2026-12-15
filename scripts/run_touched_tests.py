@@ -93,9 +93,15 @@ PYTHON_LINT_CONFIGS = frozenset({"ruff.toml", ".ruff.toml", "mypy.ini", "setup.c
 PYTHON_RUNTIME_INPUTS = frozenset({"pyproject.toml", "uv.lock", ".python-version"})
 ZERO_SHA = "0" * 40
 CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
+#: Folders of retired scripts that may move into a registered test root as test data.
+#: Review (Code rule 9) does not hold: the principal scoped these moves to listed
+#: folders on 2026-12-15 (PR 4025), so another folder is one more row.
+RETIRED_SCRIPT_ROOTS = ("catalog/mcp",)
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
+#: This selector's path in a scanned tree; its RETIRED_SCRIPT_ROOTS row names each root.
+SELECTOR = Path(__file__).resolve().relative_to(TOOLING.parent).as_posix()
 #: The module every polling-guard test reaches the Node parser through, and its package.
 PARSER_MODULE = "scripts/polling_guard/javascript.py"
 PARSER_PACKAGE = "scripts/polling_guard/parser"
@@ -762,13 +768,18 @@ def _suite_texts(tree: str) -> tuple[tuple[str, str], ...]:
     )
 
 
+def _quoted_parts(parts: tuple[str, ...]) -> str:
+    """A path as a test joins it with pathlib: `"infra" / "x"`."""
+    return " / ".join(f'"{part}"' for part in parts)
+
+
 def _folder_readers(path: str) -> list[str]:
     """Test files naming a folder above *path* as a whole (`"infra"`, `"infra/x/"`,
     `ROOT / "infra"`), not one of the other files in it."""
     patterns = [
         re.compile(
             rf'(?:"{re.escape(folder.as_posix())}/?"'
-            rf"|{re.escape(' / '.join(f'"{part}"' for part in folder.parts))})"
+            rf"|{re.escape(_quoted_parts(folder.parts))})"
             r'(?!\s*/\s*")'
         )
         for folder in list(Path(path).parents)[:-1]
@@ -789,15 +800,13 @@ def _suites_naming(path: str) -> list[str]:
     # A test names a file by its path, its pathlib parts, a root file's quoted
     # name, or (for a direct script) its stem.
     parts = Path(path).parts
-    names = {path, " / ".join(f'"{part}"' for part in parts)}
+    names = {path, _quoted_parts(parts)}
     if len(parts) == 1:
         names.add(f'"{path}"')
     if len(parts) == 2 and parts[0] == "scripts" and parts[-1] != "__init__.py":
         names.add(Path(path).stem)
     parents = (
-        {str(Path(path).parent), " / ".join(f'"{part}"' for part in parts[:-1])}
-        if len(parts) > 1
-        else set()
+        {str(Path(path).parent), _quoted_parts(parts[:-1])} if len(parts) > 1 else set()
     )
     found = [
         reached
@@ -1389,6 +1398,8 @@ def _importers_of_deleted(tree: str, path: str, *, stray: bool = False) -> set[s
         *names, qualified = _test_import_names(path)
         local, gone = tuple(names), [*gone, qualified]
         root = python_test_root(path)
+    if not gone:
+        return set()
     imports = _import_names(tree) | (_stray_import_names(tree) if stray else {})
     return {
         file
@@ -1431,6 +1442,62 @@ def _gone_unread(tree: str, path: str) -> bool:
     )
     # git grep exits 1 for no match; anything else (a match, an error) keeps it refused.
     return named.returncode == 1
+
+
+def _named_by(tree: str, needles: list[str], where: str) -> list[str] | None:
+    """Tracked files under *where* naming a needle as a whole word, Markdown,
+    attestations and this selector aside; None when the search fails."""
+    named = subprocess.run(
+        [
+            *("git", "-C", tree, "grep", "-l", "-z", "-I", "-F", "-w"),
+            *(part for needle in needles for part in ("-e", needle)),
+            *("--", where, ":(exclude)*.md", ":(exclude)okf/attestations"),
+            f":(exclude){SELECTOR}",
+        ],
+        check=False,
+        capture_output=True,
+    )
+    if named.returncode == 1:
+        return []
+    if named.returncode:
+        return None
+    return list(map(os.fsdecode, filter(None, named.stdout.split(b"\0"))))
+
+
+def _retired_readers(tree: str, path: str) -> list[str] | None:
+    """The tests naming retired script *path*'s old place, or None if it is outside a
+    retired folder, on disk, imported, named outside test roots or in its folder."""
+    root = next(
+        (root for root in RETIRED_SCRIPT_ROOTS if path.startswith(f"{root}/")), None
+    )
+    if root is None or Path(tree, path).exists():
+        return None
+    if _importers_of_deleted(tree, path, stray=True):
+        return None
+    target = Path(path)
+    # The folder, or the file with its folder, with slashes or as quoted pathlib parts,
+    # and the folder's dotted name, in an import or `-m` by full module path.
+    places = (Path(root).parts, target.parts[-2:])
+    needles = [form for at in places for form in ("/".join(at), _quoted_parts(at))]
+    # Review (os.path.join) does not hold: the principal approved these spellings on
+    # 2026-12-15 (PR 4025), and both runbooks list the ones it misses.
+    named = _named_by(tree, [".".join(places[0]), *needles], ".")
+    # A file left in the folder reaches the script by name or stem, however launched.
+    if named is None or _named_by(tree, [target.name, target.stem], root) != []:
+        return None
+    readers: list[str] = []
+    for file in named:
+        if "/tests/" not in file or not in_registered_test_root(file):
+            return None
+        role = python_test_role(file)
+        if role == "runnable":
+            found = [file]
+        else:
+            found = helper_readers(file) if role else fixture_readers(file)
+        if not found:
+            return None
+        readers.extend(found)
+    return readers
 
 
 def import_readers(path: str) -> list[str]:
@@ -1908,24 +1975,36 @@ def _touched_surfaces(
             # A module deleted with everything that read it has no test left to select.
             if not admitted(path) and not deleted_unread(path):
                 unknown.append(path)
-        else:
+        elif not deleted_unread(path):
             unknown.append(path)
+
+    def rename_admitted(old: str, new: str) -> bool:
+        """A surface module's confirmed destination, or a retired script moved into a
+        test root as test data, which selects its old place's and new file's readers."""
+        if python_surface(old):
+            return test_kind(new) is None and admitted(new)
+        if python_test_role(new) != "support" or not in_registered_test_root(new):
+            return False
+        named = _retired_readers(str(Path.cwd()), old)
+        readers = fixture_readers(new)
+        if named is None or not readers:
+            return False
+        python_roots.extend([*named, *_suites_naming(old), *readers])
+        return True
+
     renamed = {
         change[1]
         for change in changes
         if change[0].startswith("R")
         and len(change) == 3
         and change[1] in unknown
-        and all(
-            path in paths and path.endswith(".py") and test_kind(path) is None
-            for path in change[1:]
-        )
-        and python_surface(change[1])
+        and all(path in paths and path.endswith(".py") for path in change[1:])
+        and test_kind(change[1]) is None
         and not change[2].startswith("docs/")
         and not _module_present(str(Path.cwd()), change[1])
         and _module_present(str(Path.cwd()), change[2])
         and change[2] not in unknown
-        and admitted(change[2])
+        and rename_admitted(change[1], change[2])
     }
     return (
         list(dict.fromkeys(python_roots)),
