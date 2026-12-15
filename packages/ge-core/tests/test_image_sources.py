@@ -930,6 +930,10 @@ def test_a_platform_that_expands_to_a_quote_or_an_empty_part_stays_unresolved() 
     ]
     gapped = "FROM --platform=linux//amd64 gap:1\nFROM --platform=linux/amd64/ tail:1\n"
     assert [stage[3] for stage in dockerfile_stage_platforms(gapped)] == [None, None]
+    inner = "ARG P\nFROM --platform=$P inner:1\n"
+    assert dockerfile_stage_platforms(inner, {"P": 'linux/"arm64"/v8'}) == [
+        (0, None, "inner:1", None)
+    ]
 
 
 def test_a_quoted_platform_is_kept_unresolved() -> None:

@@ -414,7 +414,7 @@ def _platform_parts(platform: str) -> tuple[str, str, str]:
 
 def _resolved_platform(expanded: str) -> str | None:
     """A platform whose parts are all present, or none when one is missing."""
-    if "$" in expanded or expanded[:1] in "\"'" or expanded[-1:] in "\"'/":
+    if any(mark in expanded for mark in ("$", '"', "'")):
         return None
     if any(not part.strip() for part in expanded.split("/")):
         return None
