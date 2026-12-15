@@ -407,6 +407,7 @@ it("isolates hot job cache across viewer switches in ViewerQueryClient without s
   vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([readyReport()]);
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue(READY_LAUNCH_OPTIONS);
 
+  /** Render TrialRunAnalyze for the active viewer identity. */
   const Shell = () => {
     const { identity } = useIdentity();
     return <TrialRunAnalyze trialId={TRIAL} devUserId={identity.userId} />;

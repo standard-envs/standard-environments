@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { fetchJob } from "@/data/client";
+import { fetchJob, type PlatformJob } from "@/data/client";
 import { fetchRunHumanReview, fetchTrialHumanReview, humanReviewKeys, type TrialHumanReview } from "@/data/human-reviews-client";
 import { fetchPersonNames } from "@/data/person-names-client";
 import { answerNames } from "@/data/person-names.test-support";
@@ -42,10 +42,26 @@ function read(overrides: Partial<TrialHumanReview> = {}): TrialHumanReview {
   };
 }
 
+/** A finished `PlatformJob` shaped as `fetchJob` returns it for *id*. */
+function platformJob(id: string): PlatformJob {
+  return {
+    id,
+    taskId: TASK,
+    submittedAt: "2026-11-02T22:50:00Z",
+    kind: "harbor_run",
+    status: "succeeded",
+    environment: "docker",
+    cancelRequestedAt: null,
+    estimatedUsd: null,
+    trialIds: [TRIAL],
+    liveTrialIds: [],
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   // The section reads only a job's status, to offer the review once it finished.
-  vi.mocked(fetchJob).mockResolvedValue({ jobId: JOB, status: "succeeded" } as unknown as Awaited<ReturnType<typeof fetchJob>>);
+  vi.mocked(fetchJob).mockResolvedValue(platformJob(JOB));
   vi.mocked(fetchRunHumanReview).mockRejectedValue(new Error("Review is not ready"));
   vi.mocked(fetchPersonNames).mockImplementation(answerNames(new Map([
     ["dev-admin", { name: "Dev Admin", role: "admin" }],
@@ -143,18 +159,21 @@ it.each([null, undefined])(
 it("opens regrade review when readable_job_id grants the graded run job and retires on withdrawal", async () => {
   const regradeJob = "8eb226c1-6686-4e9b-b702-ee3592099dfc";
   vi.mocked(fetchTrialHumanReview).mockResolvedValue(
-    read({ job_id: regradeJob, readable_job_id: regradeJob } as Partial<TrialHumanReview>),
+    read({ job_id: regradeJob, readable_job_id: regradeJob }),
   );
-  vi.mocked(fetchJob).mockResolvedValue({ jobId: regradeJob, status: "succeeded" } as unknown as Awaited<ReturnType<typeof fetchJob>>);
+  vi.mocked(fetchJob).mockResolvedValue(platformJob(regradeJob));
   const { createQueryClient } = await import("@/lib/query-client");
   const client = createQueryClient();
   mount("execution_integrity", client);
   const section = await screen.findByRole("region", { name: "Human preference" });
-  expect(await within(section).findByRole("button", { name: "Review task outputs" })).toBeInTheDocument();
+  const openButton = await within(section).findByRole("button", { name: "Review task outputs" });
+  expect(openButton).toBeInTheDocument();
   expect(fetchJob).toHaveBeenCalledWith(regradeJob);
+  fireEvent.click(openButton);
+  await vi.waitFor(() => expect(fetchRunHumanReview).toHaveBeenCalledWith(regradeJob));
 
   vi.mocked(fetchTrialHumanReview).mockResolvedValue(
-    read({ job_id: regradeJob, readable_job_id: null } as Partial<TrialHumanReview>),
+    read({ job_id: regradeJob, readable_job_id: null }),
   );
   await act(async () => {
     await client.invalidateQueries({ queryKey: humanReviewKeys.trial("reviewer", TRIAL), exact: true });
