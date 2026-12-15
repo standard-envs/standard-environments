@@ -1404,20 +1404,19 @@ def _importers_of_deleted(tree: str, path: str, *, stray: bool = False) -> set[s
     }
 
 
-def _gone_unread(tree: str, path: str) -> bool:
-    """Whether Python module *path* left *tree* with nothing to break: no tracked Python
-    file imports its old name, and none but Markdown or an attestation names it."""
+def _gone_unread(tree: str, path: str, *, moved: bool = False) -> bool:
+    """Check for surviving imports and references. On a move, the caller runs
+    the tests naming the old path and the destination can keep its file name."""
     if not path.endswith(".py") or Path(tree, path).exists():
         return False
-    if _importers_of_deleted(tree, path, stray=True):
-        return False
     names = [name for name in _dotted_names(path, tree) if "." in name]
-    # A module outside any package has only a bare name, too short to search for.
-    if not names:
+    if names and _importers_of_deleted(tree, path, stray=True):
         return False
-    # The file name finds every path form, `cd pkg && python name.py` included; a name
-    # built at run time is not seen, since its quoted stem also matches table names.
-    needles = [Path(path).name, *names]
+    # A bare name alone cannot establish that a deleted module has no readers.
+    if not names and not moved:
+        return False
+    needles = [path if moved else Path(path).name, *names]
+    roots = test_roots(Path(tree)) if moved else []
     named = subprocess.run(
         [
             # Whole words only, so `pkg.foo` is not found inside `pkg.foo_bar`.
@@ -1425,6 +1424,7 @@ def _gone_unread(tree: str, path: str) -> bool:
             *(part for needle in needles for part in ("-e", needle)),
             # Notes and attestations record what a module was; neither runs it.
             *("--", ".", ":(exclude)*.md", ":(exclude)okf/attestations"),
+            *(f":(exclude){root.relative_to(tree)}/*.py" for root in roots),
         ],
         check=False,
         capture_output=True,
@@ -1908,24 +1908,37 @@ def _touched_surfaces(
             # A module deleted with everything that read it has no test left to select.
             if not admitted(path) and not deleted_unread(path):
                 unknown.append(path)
-        else:
+        elif not deleted_unread(path):
             unknown.append(path)
+
+    def rename_admitted(old: str, new: str) -> bool:
+        """Check the destination and select readers of a retired script's old path."""
+        if python_surface(old):
+            return test_kind(new) is None and admitted(new)
+        if not _gone_unread(str(Path.cwd()), old, moved=True):
+            return False
+        python_roots.extend(_suites_naming(old))
+        if test_kind(new) is None:
+            return admitted(new)
+        if python_test_role(new) != "support" or not in_registered_test_root(new):
+            return False
+        readers = fixture_readers(new)
+        python_roots.extend(readers)
+        return bool(readers)
+
     renamed = {
         change[1]
         for change in changes
         if change[0].startswith("R")
         and len(change) == 3
         and change[1] in unknown
-        and all(
-            path in paths and path.endswith(".py") and test_kind(path) is None
-            for path in change[1:]
-        )
-        and python_surface(change[1])
+        and all(path in paths and path.endswith(".py") for path in change[1:])
+        and test_kind(change[1]) is None
         and not change[2].startswith("docs/")
         and not _module_present(str(Path.cwd()), change[1])
         and _module_present(str(Path.cwd()), change[2])
         and change[2] not in unknown
-        and admitted(change[2])
+        and rename_admitted(change[1], change[2])
     }
     return (
         list(dict.fromkeys(python_roots)),

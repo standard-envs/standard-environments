@@ -4,7 +4,7 @@ title: "Pre-push reviews"
 description: "Independent Codex and Claude reviews and the receipts checked before a branch's first push."
 resource: "scripts/review_receipt.py"
 tags: [runbook, review, tooling]
-timestamp: "2026-11-05T16:59:17+00:00"
+timestamp: "2026-12-15T07:21:33+00:00"
 status: stable
 sources:
   - "Makefile"
@@ -645,11 +645,22 @@ A changed runnable Python test module also selects the runnable tests importing 
 own suite, a full path (`services.api.tests.test_x`) from any suite. Deletion and rename keep surviving old-name
 readers; a module with no importer selects no additional suite. The same rule supplies
 the gate's execution targets and pushed-head test evidence.
-An unknown renamed-away Python source can
-use its present destination's confirmed reader, but generic fallbacks, copies,
-true deletions, test/document destinations and unlinked replacements supply no
-such proof. Exact Git path spellings preserve case-only renames on case-insensitive
-filesystems while retaining old-name import readers.
+A renamed Python source on a known surface can use a confirmed reader of its
+tracked destination. Exact Git paths preserve case-only renames on case-insensitive
+filesystems and keep tests that import the old name.
+
+For a Python file outside those surfaces, Git must record a rename and the old
+file must be gone from disk. The hook checks for surviving imports and searches
+tracked files for the full old path and any dotted module name. It skips Markdown,
+OKF attestations and Python files in registered test roots in that search. A match
+or a search error blocks the move. The hook runs the tests that name the old path,
+including checks that the file is gone. The new Python file must have a confirmed
+reader or serve as a fixture or helper in a registered test root. In the latter
+case the hook runs its readers or, if none name it, the root's runnable tests.
+Copies, documents, runnable test destinations and unmapped replacements cannot
+justify a rename.
+
+The deletion rule also covers Python modules outside known surfaces.
 A Python module the push deletes outright is admitted with no reader (2026-12-01) when the
 push's own record gives the path Git's `D` status, no tracked Python
 file anywhere in the repo still imports its old dotted name,
@@ -662,7 +673,7 @@ sharing its file name with one still named stays refused. Before that a module d
 with its only tests could not be pushed through the hook at all, since no test can import
 a file that is gone. One that something still imports or names stays refused, as does the
 old side of a rename or copy, and any path of a legacy manifest, which records no status.
-A module outside any package is never admitted, because its bare name is too short to
+A deletion outside any package stays blocked because the bare name is too short to
 search for. A module loaded by a name built at run time
 (`importlib.import_module(f"{package}.{name}")`) is not seen, so its deletion is admitted.
 

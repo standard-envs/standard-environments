@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-972-prepush-retired-py"
+  at: "2026-12-15T07:23:20.727410Z"
+  kind: reread
+  status: pass
+  method: "Checked the Python rename and deletion paragraphs against _gone_unread and _touched_surfaces in scripts/run_touched_tests.py. Other sections were not reverified."
+  details: "STA-972 extends the unread package deletion rule outside known surfaces and runs old-path tests and fixture readers for retired Python moves."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/sta-972-prepush-retired-py"
+  at: "2026-12-15T07:23:20.727410Z"
+  kind: reread
+  status: pass
+  method: "Checked the Python rename and deletion paragraphs against _gone_unread and _touched_surfaces in scripts/run_touched_tests.py. Other sections were not reverified."
+  details: "STA-972 extends the unread package deletion rule outside known surfaces and runs old-path tests and fixture readers for retired Python moves."

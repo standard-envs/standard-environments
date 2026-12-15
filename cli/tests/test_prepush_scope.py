@@ -3856,3 +3856,152 @@ def test_a_repository_qualified_import_selects_a_reader_in_another_suite(
     changes = (("D" if deleted else "M", source),)
     roots, web, unknown = gate.touched_surfaces([source], changes=changes, base="base")
     assert roots == [reader] and not web and not unknown
+
+
+@pytest.mark.parametrize(
+    "status,old,survivors,allowed",
+    [
+        ("D", "extra/src/pkg/helper.py", {"docs/old.md": "helper.py"}, True),
+        (
+            "D",
+            "extra/src/pkg/helper.py",
+            {"extra/run.sh": "python -m pkg.helper"},
+            False,
+        ),
+        (
+            "D",
+            "extra/src/pkg/helper.py",
+            {"extra/run.py": "from pkg import helper"},
+            False,
+        ),
+        ("D", "catalog/mcp/clock/server.py", {}, False),
+        ("A", "extra/src/pkg/helper.py", {}, False),
+        ("M", "extra/src/pkg/helper.py", {}, False),
+    ],
+)
+def test_retired_non_surface_deletion(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    old: str,
+    survivors: dict[str, str],
+    allowed: bool,
+) -> None:
+    """An unmapped deletion needs a package name and no surviving readers."""
+    files = dict(survivors)
+    if status != "D":
+        files[old] = "VALUE = 1\n"
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        files,
+        before={old: "VALUE = 0\n"} if status != "A" else None,
+    )
+    _name_search(monkeypatch, files)
+    manifest = _manifest(tmp_path, [old], [[status, old]])
+    selected = _gate_tree(monkeypatch, tmp_path)
+    paths, groups = gate.read_manifest(manifest)
+    if allowed:
+        gate.execute_groups(paths, groups, gate=True)
+        assert [chosen for chosen, _kwargs in selected] == [[old]]
+    else:
+        with pytest.raises(ValueError, match="unmapped code") as failure:
+            gate.execute_groups(paths, groups, gate=True)
+        assert old in str(failure.value)
+        assert selected == []
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        "services/api/tests/data/git_image_components/clock/server.py",
+        "scripts/clock.py",
+    ],
+)
+def test_retired_non_surface_rename_selects_both_readers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, new: str
+) -> None:
+    """The old path's absence check and the destination's reader both run."""
+    old = "catalog/mcp/clock/server.py"
+    retired = "cli/tests/test_retired.py"
+    reader = "services/api/tests/test_image_compose.py"
+    files = {
+        new: "print('clock')\n",
+        retired: (
+            "from pathlib import Path\n\n"
+            f'def test_retired(): assert not Path("{old}").exists()\n'
+        ),
+        reader: (
+            "from pathlib import Path\n\n"
+            f'def test_component(): assert Path("{new}").exists()\n'
+        ),
+        "services/api/tests/data/component.toml": 'run = "python3 -u server.py"\n',
+        "docs/history.md": old,
+        "okf/attestations/history.yaml": f"path: {old}\n",
+    }
+    _fixture(monkeypatch, tmp_path, files, before={old: files[new]})
+    _name_search(monkeypatch, files)
+    manifest = _manifest(tmp_path, [old, new], [["R100", old, new]])
+    selected = _gate_tree(monkeypatch, tmp_path)
+    paths, groups = gate.read_manifest(manifest)
+    gate.execute_groups(paths, groups, gate=True)
+    assert [chosen for chosen, _kwargs in selected] == [paths]
+    assert {retired, reader} <= set(selected[0][1]["python_roots"])
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "docs-dest",
+        "unmapped-dest",
+        "runnable-test-dest",
+        "non-test-ref",
+        "old-still-on-disk",
+        "copy-op",
+        "empty-test-root",
+        "unregistered-test-root",
+        "untracked-dest",
+    ],
+)
+def test_retired_non_surface_rename_still_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """An invalid destination or a surviving script or reader blocks the move."""
+    old = "catalog/mcp/clock/server.py"
+    fixture_dest = "services/api/tests/data/git_image_components/clock/server.py"
+    dest = {
+        "docs-dest": "docs/server.py",
+        "unmapped-dest": "unmapped/dir/server.py",
+        "runnable-test-dest": "services/api/tests/test_moved.py",
+        "unregistered-test-root": "services/api/examples/tests/server.py",
+    }.get(case, fixture_dest)
+    files: dict[str, str] = {dest: "print('clock')\n"}
+    if case not in {"empty-test-root", "runnable-test-dest"}:
+        files["services/api/tests/test_image_compose.py"] = (
+            "from pathlib import Path\n\n"
+            f'def test_component(): assert Path("{dest}").exists()\n'
+        )
+    if case == "empty-test-root":
+        files["services/api/tests/conftest.py"] = ""
+    if case == "unregistered-test-root":
+        files["services/api/examples/tests/test_server.py"] = (
+            "def test_server(): pass\n"
+        )
+    if case == "non-test-ref":
+        files["services/api/src/ge_api/spec.py"] = f'PATH = "{old}"\n'
+    if case == "old-still-on-disk":
+        files[old] = "print('clock')\n"
+    untracked = dest if case == "untracked-dest" else old
+    tracked = [path for path in files if path != untracked]
+    _fixture(
+        monkeypatch, tmp_path, files, before={old: "print('clock')\n"}, tracked=tracked
+    )
+    _name_search(monkeypatch, files)
+    op = "C100" if case == "copy-op" else "R100"
+    manifest = _manifest(tmp_path, [old, dest], [[op, old, dest]])
+    selected = _gate_tree(monkeypatch, tmp_path)
+    paths, groups = gate.read_manifest(manifest)
+    with pytest.raises(ValueError, match="unmapped code") as failure:
+        gate.execute_groups(paths, groups, gate=True)
+    assert old in str(failure.value) or dest in str(failure.value)
+    assert selected == []
