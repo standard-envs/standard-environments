@@ -1,0 +1,13 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-463-pending-harness-view"
+  at: "2026-12-15T12:37:51.370850Z"
+  kind: reread
+  status: pass
+  method: "Compared the opening of line 47 through the early-read decision with HarnessSource catalog, view, tree and file queries, marking and visible controls plus defaultHarnessView in harness-client.ts. Did not recheck the backend, private uploads or the rest of the note."
+  details: "The public page leaves both choices unpressed while the default is pending. Explicit choices take effect immediately. Cached source stays hidden during that wait."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-463-pending-harness-view"
+  at: "2026-12-15T12:37:53.717136Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for harness, source page, view=default, Original source and Harbor adapter. The matching passages cover other guide topics and target ownership. The harnesses-source-default-p wording changes no target or seed format. Did not read the rest of docs-authoring."

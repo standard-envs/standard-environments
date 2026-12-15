@@ -173,9 +173,12 @@ export function HarnessSource({
     ? queryView(version, { keepsData: true }) === "content" && treeReady
     : !catalog.isPending && (Boolean(external) || Boolean(unavailable) || treeReady);
   useMarkContent(sourceReady);
-  const installedSource = tree.data?.kind === "harbor" || tree.data?.kind === "ge";
-  const repository = tree.data?.repository.startsWith("https://github.com/")
-    ? tree.data.repository
+  // A pending catalog leaves the default undecided even if the query already has a cached tree.
+  const displayedView = privateVersion || !catalog.isPending ? view : chosen;
+  const displayedTree = displayedView && tree.data;
+  const installedSource = displayedTree?.kind === "harbor" || displayedTree?.kind === "ge";
+  const repository = displayedTree?.repository.startsWith("https://github.com/")
+    ? displayedTree.repository
     : external;
   /** Keep the selected source and its immutable revision in the browser URL. */
   const selectFile = useCallback((path: string) => {
@@ -208,9 +211,11 @@ export function HarnessSource({
             <h1 className="text-2xl font-semibold">
               {version.data?.name ?? harness?.name ?? name}
             </h1>
-            <p className="mt-2 max-w-3xl text-sm text-muted">
-              {sourceDescription(privateVersion, view, installedSource)}
-            </p>
+            {displayedView && (
+              <p className="mt-2 max-w-3xl text-sm text-muted">
+                {sourceDescription(privateVersion, displayedView, installedSource)}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap gap-3 text-sm">
             {privateVersion && (
@@ -221,10 +226,10 @@ export function HarnessSource({
                 Download version
               </a>
             )}
-            {!privateVersion && tree.data && (
+            {!privateVersion && displayedTree && (
               <a
                 className="rounded border border-border px-3 py-1 text-accent"
-                href={harnessArchiveUrl(name, view, tree.data)}
+                href={harnessArchiveUrl(name, view, displayedTree)}
               >
                 {view === "adapter"
                   ? "Download adapter source"
@@ -270,7 +275,7 @@ export function HarnessSource({
             {HARNESS_VIEWS.map(/** Render the original and Harbor adapter view controls. */ (tab) => (
               <button
                 key={tab}
-                aria-pressed={view === tab}
+                aria-pressed={displayedView === tab}
                 onClick={/** Switch source views and clear the previous revision selection. */ () => {
                   setView(tab);
                   setSelected(null);
@@ -278,7 +283,7 @@ export function HarnessSource({
                   setBaseline(null);
                   window.history.replaceState(null, "", `?view=${tab}`);
                 }}
-                className={view === tab ? "text-accent" : "text-muted"}
+                className={displayedView === tab ? "text-accent" : "text-muted"}
               >
                 {tab === "original" ? "Original source" : "Harbor adapter"}
               </button>
@@ -296,14 +301,14 @@ export function HarnessSource({
             </button>}
           </div>
         )}
-        {refresh && !installedSource && baseline && tree.data && repository && (
+        {refresh && !installedSource && baseline && displayedTree && repository && (
           <p className="text-sm text-muted">
-            {baseline === tree.data.revision ? (
+            {baseline === displayedTree.revision ? (
               "Already at the latest upstream revision."
             ) : (
               <a
                 className="text-accent"
-                href={`${repository}/compare/${baseline}...${tree.data.revision}`}
+                href={`${repository}/compare/${baseline}...${displayedTree.revision}`}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -314,7 +319,7 @@ export function HarnessSource({
         )}
         {copyError && <p role="alert" className="text-sm text-warn">{copyError}</p>}
         {version.error && <p role="alert">{version.error.message}</p>}
-        {tree.error && (
+        {displayedView && tree.error && (
           <p
             role="alert"
             className="rounded-lg border border-border p-5 text-sm text-warn"
@@ -326,12 +331,12 @@ export function HarnessSource({
           In-app source browsing currently supports GitHub repositories and installed packages. Use Upstream to browse this provider’s source.
         </p>}
         {unavailable && <p className="rounded-lg border border-border p-5 text-sm text-muted">{unavailable}</p>}
-        {tree.isPending && browsable && <p className="text-muted">Reading source tree…</p>}
-        {tree.data && (
+        {(!displayedView || tree.isPending) && browsable && <p className="text-muted">Reading source tree…</p>}
+        {displayedTree && (
           <>
             <div className="flex flex-wrap justify-between gap-3 text-xs text-muted">
               <span className="font-mono">
-                {tree.data.repository} · {tree.data.revision.slice(0, 12)}
+                {displayedTree.repository} · {displayedTree.revision.slice(0, 12)}
               </span>
               {refresh && !installedSource && (
                 <span>
@@ -340,13 +345,13 @@ export function HarnessSource({
               )}
             </div>
             <SourceBrowser
-              key={`${name}-${view}-${tree.data.revision}`}
-              tree={tree.data} path={path} onSelect={selectFile}
+              key={`${name}-${view}-${displayedTree.revision}`}
+              tree={displayedTree} path={path} onSelect={selectFile}
               content={file.data} loading={file.isFetching} error={file.error}
               copied={copied} onCopy={copy}
               rawUrl={path ? privateVersion
                 ? `${privateHarnessUrl(name, "file", path)}&raw=true`
-                : harnessFileUrl(name, view, tree.data.revision, path, true)
+                : harnessFileUrl(name, view, displayedTree.revision, path, true)
                 : undefined}
             />
           </>
