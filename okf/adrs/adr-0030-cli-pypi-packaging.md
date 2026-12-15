@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary"
-description: "standardenvs provides se and depends on standardenvs-core without Harbor or GCP. The two distributions build together and publish to TestPyPI and then to PyPI through Trusted Publishing on a CLI release tag."
+description: "se depends on ge-cli-core without Harbor or GCP. The two distributions build together and publish to TestPyPI and then to PyPI through Trusted Publishing on a CLI release tag."
 resource: "cli/src/ge_cli/main.py"
 tags:
   - adr
@@ -65,13 +65,21 @@ links:
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
 
-## Status
+## Release update, 2026-12-15
 
 The PyPI distributions are `standardenvs` and `standardenvs-core`. The first
 installs `se` and its `ge` alias. PyPI already lists unrelated projects under
-`se` and `se-cli`. The earlier names `ge-cli` and `ge-cli-core` below describe
-the extraction history. Source directories and the Python imports `ge_cli`
-and `ge_cli_core` stay unchanged.
+`se` and `se-cli`. The original decision below uses the workspace names
+`ge-cli` and `ge-cli-core`. The Python imports remain `ge_cli` and `ge_cli_core`.
+
+PyPI rejected two pending projects with identical publisher settings.
+Each package now uses its own environment on each index and uploads only
+its directory from the shared artifact. Both TestPyPI jobs must finish
+before production review. The [release runbook](../runbooks/cli-pypi-release.md)
+lists the four environments and both approvals for
+[STA-790](https://linear.app/standard-environments/issue/STA-790).
+
+## Status
 
 The import boundary was agreed on
 [STA-296](https://linear.app/standard-environments/issue/STA-296) (the 2026-12-04 plan) and built
@@ -258,17 +266,18 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   packages once with a fresh uv cache. Both builds require hashes for Hatchling
   and its build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
   GitHub serializes runs by event and ref, so manual builds queue separately
-  from tag pushes. Each job uploads one package directory from the shared
-  artifact. PyPI rejected two pending projects with identical publisher
-  settings on 2026-12-15. Each package therefore uses its own environment
-  on each index. Both TestPyPI uploads precede production review.
+  from tag pushes. TestPyPI receives the artifact first.
+  Approval in the `pypi` environment releases that same artifact to PyPI.
   Manual dispatch builds only.
+  The repository is public as `standard-envs/standard-environments`, so its
+  plan supports required reviewers on `pypi`. The
+  [release runbook](../runbooks/cli-pypi-release.md) covers environment setup,
+  registration and release approval.
 
 ## Release setup
 
-The [release runbook](../runbooks/cli-pypi-release.md) maps both distributions
-to their four environments. Approve both production deployments after testing
-the TestPyPI wheels (D6).
+Register `ge-cli-core` and `ge-cli` on both indexes and confirm the protected PyPI
+environment before the first tagged release (D6).
 
 ## Alternatives considered
 
