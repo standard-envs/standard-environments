@@ -383,3 +383,99 @@ def test_a_finished_multi_step_trial_counts_a_failed_copy_in_one_step(tmp_path: 
             (unit / "manifest.json").write_text(json.dumps([convention_row(), row]))
 
     assert failed_collection_count(tmp_path) == 1
+
+
+def test_phase_usage_transfer_bytes_preserve_legacy_none_and_measured_zero() -> None:
+    """Older usage.json payloads default transfer fields to None, while explicit
+    zeros stay zero so unknown measurements stay distinct from zero transfer."""
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    legacy = PhaseUsage.model_validate_json('{"samples": 3, "disk_peak_gib": 12}')
+    assert (
+        legacy.cas_read_bytes,
+        legacy.registry_pull_bytes,
+        legacy.registry_pull_bytes_by_region,
+        legacy.net_rx_bytes,
+        legacy.net_tx_bytes,
+    ) == (None, None, None, None, None)
+
+    zeroed = PhaseUsage.model_validate_json(
+        '{"cas_read_bytes": 0, "registry_pull_bytes": 0, '
+        '"registry_pull_bytes_by_region": {}, "net_rx_bytes": 0, "net_tx_bytes": 0}'
+    )
+    assert zeroed.cas_read_bytes == 0
+    assert zeroed.registry_pull_bytes == 0
+    assert zeroed.registry_pull_bytes_by_region == {}
+    assert zeroed.net_rx_bytes == 0
+    assert zeroed.net_tx_bytes == 0
+
+    populated = PhaseUsage(
+        cas_read_bytes=1234,
+        registry_pull_bytes=5678,
+        registry_pull_bytes_by_region={"us-central1": 5000, "europe-west1": 678},
+        net_rx_bytes=9000,
+        net_tx_bytes=450,
+    )
+    round_trip = PhaseUsage.model_validate_json(populated.model_dump_json())
+    assert round_trip == populated
+
+
+def test_vm_net_bytes_filters_loopback_docker_and_malformed_lines(
+    tmp_path: Path,
+) -> None:
+    """`/proc/net/dev` keeps normal NICs, skips lo/Docker vifs/malformed rows, and
+    returns None when the file cannot be read."""
+    from ge_core.gcp_batch.usage import read_net_dev, vm_net_bytes
+
+    raw_text = (
+        "Inter-|   Receive |  Transmit\n"
+        " face |bytes packets errs drop fifo frame compressed multicast"
+        "|bytes packets errs drop fifo colls carrier compressed\n"
+        "    lo: 1000 10 0 0 0 0 0 0 1000 10 0 0 0 0 0 0\n"
+        "docker0: 2000 10 0 0 0 0 0 0 2000 10 0 0 0 0 0 0\n"
+        "br-abcd1234: 3000 10 0 0 0 0 0 0 3000 10 0 0 0 0 0 0\n"
+        "veth99aa: 4000 10 0 0 0 0 0 0 4000 10 0 0 0 0 0 0\n"
+        "      : 5000 10 0 0 0 0 0 0 5000 10 0 0 0 0 0 0\n"
+        "no_colon 100 200\n"
+        "short0: 100 200 300\n"
+        "bad_rx: abc 10 0 0 0 0 0 0 200 10 0 0 0 0 0 0\n"
+        "bad_uni: ² 10 0 0 0 0 0 0 200 10 0 0 0 0 0 0\n"
+        "bad_tx: 100 10 0 0 0 0 0 0 -5 10 0 0 0 0 0 0\n"
+        "  ens4: 10000 10 0 0 0 0 0 0 5000 10 0 0 0 0 0 0\n"
+        "  eth1: 500 1 0 0 0 0 0 0 300 1 0 0 0 0 0 0\n"
+    )
+    parsed = vm_net_bytes(raw_text)
+    assert parsed == {"ens4": (10000, 5000), "eth1": (500, 300)}
+
+    dev = tmp_path / "net_dev"
+    dev.write_bytes(b"hdr \xff\n" + raw_text.encode("utf-8"))
+    assert read_net_dev(dev) == parsed
+    only_lo = tmp_path / "only_lo"
+    only_lo.write_text("    lo: 1000 10 0 0 0 0 0 0 1000 10 0 0 0 0 0 0\n")
+    assert read_net_dev(only_lo) == {}
+    assert read_net_dev(tmp_path / "missing") is None
+
+
+def test_net_dev_delta_handles_normal_new_missing_and_per_counter_resets() -> None:
+    """`net_dev_delta` skips newly appearing and missing NICs and clamps resets
+    independently per rx and tx counter."""
+    from ge_core.gcp_batch.usage import net_dev_delta, vm_net_bytes
+
+    start_text = (
+        "  ens4: 10000 10 0 0 0 0 0 0 5000 10 0 0 0 0 0 0\n"
+        "  eth_rx_reset: 500 1 0 0 0 0 0 0 300 1 0 0 0 0 0 0\n"
+        "  eth_tx_reset: 400 1 0 0 0 0 0 0 800 1 0 0 0 0 0 0\n"
+        "  eth_missing: 12000 5 0 0 0 0 0 0 8000 5 0 0 0 0 0 0\n"
+    )
+    end_text = (
+        "  ens4: 25000 20 0 0 0 0 0 0 12000 20 0 0 0 0 0 0\n"
+        "  eth_rx_reset: 100 1 0 0 0 0 0 0 900 1 0 0 0 0 0 0\n"
+        "  eth_tx_reset: 1000 1 0 0 0 0 0 0 200 1 0 0 0 0 0 0\n"
+        "  eth_new: 50000 30 0 0 0 0 0 0 25000 30 0 0 0 0 0 0\n"
+    )
+    start = vm_net_bytes(start_text)
+    end = vm_net_bytes(end_text)
+    # ens4 (+15000, +7000) + eth_rx_reset (0, +600) + eth_tx_reset (+600, 0).
+    assert net_dev_delta(start, end) == (15600, 7600)
+    assert net_dev_delta({}, end) == (0, 0)
+    assert net_dev_delta(start, {}) == (0, 0)

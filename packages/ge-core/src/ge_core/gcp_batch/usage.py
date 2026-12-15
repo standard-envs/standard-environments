@@ -60,6 +60,14 @@ class PhaseUsage(BaseModel):
     #: The container limits trials ran under; None is the task's declaration.
     limit_cpus: int | None = None
     limit_memory_mib: int | None = None
+    #: Exact CAS bytes read and AR bytes pulled (total and per registry region).
+    cas_read_bytes: int | None = None
+    registry_pull_bytes: int | None = None
+    registry_pull_bytes_by_region: dict[str, int] | None = None
+    #: Raw host VM NIC byte deltas from `/proc/net/dev` (excluding lo and Docker vifs);
+    #: observational telemetry only, not billable Cloud NAT bytes on their own.
+    net_rx_bytes: int | None = None
+    net_tx_bytes: int | None = None
     samples: int = 0
     interval_seconds: float = SAMPLE_SECONDS
 
@@ -93,6 +101,56 @@ def vm_memory_mib(meminfo: str) -> tuple[int, int] | None:
         return None
     total = fields["MemTotal"] // 1024
     return total - fields["MemAvailable"] // 1024, total
+
+
+#: Virtual host interfaces excluded from `/proc/net/dev` to avoid double-counting.
+_IGNORED_NET_PREFIXES = ("docker", "br-", "veth")
+
+
+def vm_net_bytes(text: str) -> dict[str, tuple[int, int]]:
+    """Per-NIC `(rx_bytes, tx_bytes)` from `/proc/net/dev`, skipping lo and Docker."""
+    result: dict[str, tuple[int, int]] = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        iface, rest = line.split(":", 1)
+        name = iface.strip()
+        if not name or name == "lo" or name.startswith(_IGNORED_NET_PREFIXES):
+            continue
+        cols = rest.split()
+        if (
+            len(cols) < 9
+            or not (cols[0].isascii() and cols[0].isdigit())
+            or not (cols[8].isascii() and cols[8].isdigit())
+        ):
+            continue
+        result[name] = (int(cols[0]), int(cols[8]))
+    return result
+
+
+def read_net_dev(
+    path: Path = Path("/proc/net/dev"),
+) -> dict[str, tuple[int, int]] | None:
+    """Read host NIC byte counters from *path*, returning None when unreadable."""
+    try:
+        return vm_net_bytes(path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
+
+
+def net_dev_delta(
+    start: Mapping[str, tuple[int, int]], end: Mapping[str, tuple[int, int]]
+) -> tuple[int, int]:
+    """Sum non-negative `(rx_bytes, tx_bytes)` deltas for NICs in both snapshots."""
+    rx = tx = 0
+    for iface, (end_rx, end_tx) in end.items():
+        start_pair = start.get(iface)
+        if start_pair is None:
+            continue
+        start_rx, start_tx = start_pair
+        rx += max(end_rx - start_rx, 0)
+        tx += max(end_tx - start_tx, 0)
+    return rx, tx
 
 
 def verifier_timeouts(job_output: Path) -> int:
