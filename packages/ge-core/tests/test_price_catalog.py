@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -59,6 +60,123 @@ class _FakeSession:
         return self._pages[(url, p.get("pageToken"))]
 
 
+async def test_default_catalog_reads_paginated_artifact_registry_prices() -> None:
+    """Catalog pages retain paid rates and drop entries with no price."""
+    base = "https://cloudbilling.googleapis.com/v1/services/"
+    ar_url = f"{base}149C-F9EC-3994/skus"
+    sku = (
+        "Artifact Registry Network Inter Region Egress Intercontinental (Excl Oceania)"
+    )
+    gcs_sku = "GCP Storage Data Transfer between Northern America and Europe"
+    pages = {
+        (f"{base}{service_id}/skus", None): _Response(200, {"skus": []})
+        for service_id in ("6F81-5844-456A", "152E-C115-5142", "95FF-2EF5-5EA1")
+    }
+    pages[(ar_url, None)] = _Response(
+        200,
+        {
+            "skus": [
+                {
+                    "skuId": "87E5-9097-2DD4",
+                    "description": "Artifact Registry Network Inter Region Egress "
+                    "Intercontinental to/from Africa",
+                    "serviceRegions": ["global"],
+                }
+            ],
+            "nextPageToken": "next",
+        },
+    )
+    pages[(ar_url, "next")] = _Response(
+        200,
+        {
+            "skus": [
+                {
+                    "skuId": "F867-73D9-ACCD",
+                    "description": sku,
+                    "serviceRegions": ["global"],
+                    "pricingInfo": [
+                        {
+                            "effectiveTime": "2026-12-14T08:00:00Z",
+                            "pricingExpression": {
+                                "usageUnit": "GiBy",
+                                "usageUnitDescription": "gibibyte",
+                                "baseUnit": "By",
+                                "baseUnitConversionFactor": 1073741824,
+                                "displayQuantity": 1,
+                                "tieredRates": [
+                                    {
+                                        "startUsageAmount": 0,
+                                        "unitPrice": {
+                                            "currencyCode": "USD",
+                                            "nanos": 80000000,
+                                        },
+                                    },
+                                ],
+                            },
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    pages[(f"{base}95FF-2EF5-5EA1/skus", None)] = _Response(
+        200,
+        {
+            "skus": [
+                {
+                    "skuId": "C7FF-4F9E-C0DB",
+                    "description": gcs_sku,
+                    "serviceRegions": ["global"],
+                    "pricingInfo": [
+                        {
+                            "effectiveTime": "2026-12-14T08:00:00Z",
+                            "pricingExpression": {
+                                "usageUnit": "GiBy",
+                                "usageUnitDescription": "gibibyte",
+                                "baseUnit": "By",
+                                "baseUnitConversionFactor": 1073741824,
+                                "displayQuantity": 1,
+                                "tieredRates": [
+                                    {
+                                        "startUsageAmount": 0,
+                                        "unitPrice": {"currencyCode": "USD"},
+                                    },
+                                    {
+                                        "startUsageAmount": 100,
+                                        "unitPrice": {
+                                            "currencyCode": "USD",
+                                            "nanos": 50000000,
+                                        },
+                                    },
+                                ],
+                            },
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    session = _FakeSession(pages)
+    assert await PriceCatalog(session=session).prices() == [
+        CatalogPrice(
+            gcs_sku,
+            "C7FF-4F9E-C0DB",
+            "global",
+            "gibibyte",
+            Decimal("0.05"),
+            date(2026, 12, 14),
+        ),
+        CatalogPrice(
+            sku,
+            "F867-73D9-ACCD",
+            "global",
+            "gibibyte",
+            Decimal("0.08"),
+            date(2026, 12, 14),
+        ),
+    ]
+
+
 async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
     """Multi-region SKUs expand per region, unpriced SKUs drop, pagination continues."""
     ce_url = (
@@ -72,6 +190,10 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
     cs_url = (
         "https://cloudbilling.googleapis.com/v1/services/"
         f"{CATALOG_SERVICES['Cloud Storage']}/skus"
+    )
+    ar_url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Artifact Registry']}/skus"
     )
     session = _FakeSession(
         {
@@ -189,6 +311,7 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
                     ]
                 },
             ),
+            (ar_url, None): _Response(200, {"skus": []}),
             (cs_url, None): _Response(
                 200,
                 {
@@ -232,6 +355,7 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
         "Compute Engine": "6F81-5844-456A",
         "Cloud Run": "152E-C115-5142",
         "Cloud Storage": "95FF-2EF5-5EA1",
+        "Artifact Registry": "149C-F9EC-3994",
     }
     assert got == [
         CatalogPrice(
