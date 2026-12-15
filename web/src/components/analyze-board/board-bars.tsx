@@ -55,8 +55,15 @@ export function TaskBars({ v, metric, draw }: { v: View; metric: string; draw: (
   // The pick stays while listed; a search that lists nothing picks nothing, so no bars stay from a task it hides.
   const task = picked && listed.includes(picked) ? picked : listed[0];
   const build = useCallback((fit: Fit) => taskBars(v, metric, task!, fit), [v, metric, task]);
-  const notice = !v.lineup.length ? "Add a run group to see it task by task."
-    : outside ? null : order.length || needle ? "No task matches the search." : "No values recorded for this measure.";
+  let body: ReactNode;
+  if (task) body = <BarsRow build={build} draw={draw} />;
+  else if (outside) body = <OutsideLineup v={v} />;
+  else {
+    let notice = "No values recorded for this measure.";
+    if (!v.lineup.length) notice = "Add a run group to see it task by task.";
+    else if (order.length || needle) notice = "No task matches the search.";
+    body = <p className="text-sm text-muted">{say(v.m, notice)}</p>;
+  }
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2">
       <input type="search" aria-label="Find a task" placeholder="Find a task" value={query} onChange={(e) => setQuery(e.target.value)} className={PICKER} />
@@ -64,10 +71,7 @@ export function TaskBars({ v, metric, draw }: { v: View; metric: string; draw: (
         {listed.map((t) => <option key={t} value={t}>{v.m.taskShort(t)}</option>)}
       </select>
     </div>
-    {task ? <BarsRow build={build} draw={draw} /> : <>
-      {notice ? <p className="text-sm text-muted">{say(v.m, notice)}</p> : null}
-      {outside ? <OutsideLineup v={v} /> : null}
-    </>}
+    {body}
   </div>;
 }
 

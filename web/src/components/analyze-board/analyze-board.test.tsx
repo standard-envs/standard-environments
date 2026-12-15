@@ -597,10 +597,14 @@ it("keeps an explicitly empty Lineup empty in both task views on a dataset", asy
   const card = await firstToken();
   expect(card.getByRole("img")).toHaveAttribute("data-values", "1470");
   fireEvent.click(card.getByRole("button", { name: "Lineup" }));
-  expect(card.getByText(/Add a run group/)).toBeVisible();
-  fireEvent.click(card.getByRole("button", { name: "Table" }));
-  expect(card.queryByRole("table")).toBeNull();
-  expect(card.getByText(/Add a run group/)).toBeVisible();
+  for (const view of ["Chart", "Table"]) {
+    fireEvent.click(card.getByRole("button", { name: view }));
+    expect(card.queryByRole("img")).toBeNull();
+    expect(card.queryByRole("table")).toBeNull();
+    expect.soft(card.queryByText(/Add a run group/), view).toBeNull();
+    expect.soft(card.queryByText(/Your lineup is empty/), view).toBeVisible();
+    expect(card.getByRole("button", { name: "Show all" })).toBeVisible();
+  }
   fireEvent.click(card.getByRole("button", { name: "Show all" }));
   expect(card.getByText("1.47 s")).toBeVisible();
 });
@@ -612,7 +616,10 @@ it("keeps an explicitly empty Lineup empty in Tools called and checks the chosen
   const card = within(screen.getByRole("heading", { name: /^Tools called/ }).closest("article")!);
   fireEvent.click(card.getByRole("button", { name: "Lineup" }));
   expect(card.queryByText("read_file")).toBeNull();
+  expect.soft(card.queryByText(/Add a run group/)).toBeNull();
+  expect.soft(card.queryByText(/Your lineup is empty/)).toBeVisible();
   fireEvent.click(card.getByRole("button", { name: "MCP servers" }));
+  expect(card.getByText(/Add a run group/)).toBeVisible();
   expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
   fireEvent.click(card.getByRole("button", { name: "Tools" }));
   fireEvent.click(card.getByRole("button", { name: "Show all" }));
@@ -800,7 +807,9 @@ it("draws every run group on a card that draws only the lineup when no lineup is
   expect(drawn("Gap on shared tasks")).toEqual({ rows: 2, pressed: "All" });
   const gap = screen.getByRole("img", { name: "Gap on shared tasks" }).closest("article")!;
   fireEvent.click(within(gap).getByRole("button", { name: "Lineup" }));
-  expect(drawn("Gap on shared tasks")).toEqual({ rows: NaN, pressed: "Lineup" });
+  expect(within(gap).getByRole("button", { name: "Lineup" })).toHaveAttribute("aria-pressed", "true");
+  expect(within(gap).queryByRole("img")).toBeNull();
+  expect(within(gap).getByText(/Your lineup is empty/)).toBeVisible();
   expect(within(gap).getByRole("button", { name: "Show all" })).toBeVisible();
   const coverage = within(screen.getByRole("img", { name: "Coverage (Cover@τ)" }).closest("article")!);
   fireEvent.change(coverage.getByRole("combobox"), { target: { value: "1.0" } });

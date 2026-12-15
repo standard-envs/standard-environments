@@ -4,7 +4,7 @@ import type { KeyItem, View } from "./chart-primitives";
 /** Widen just this card when the current lineup has nothing to display. */
 export function OutsideLineup({ v }: { v: View }) {
   return <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted">
-    Values are available outside your lineup.
+    {v.lineup.length ? "Values are available outside your lineup." : "Your lineup is empty. Other groups have values."}
     <button type="button" className="text-accent underline" onClick={v.showAll}>Show all</button>
   </p>;
 }

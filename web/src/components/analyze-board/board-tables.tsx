@@ -28,9 +28,10 @@ function PagedTable({ v, noun, headers, rows, sorts, empty, matchesAll }: {
     return [...kept].sort((a, b) => (b.sort[order] ?? -Infinity) - (a.sort[order] ?? -Infinity));
   }, [rows, q, order]);
   const outside = !found.length && v.showAll && matchesAll?.(q);
-  const notice = !rows.length && (!v.lineup.length || (!outside && !q)) ? <p className="text-sm text-muted">{say(v.m, empty)}</p> : null;
-  const action = outside ? <OutsideLineup v={v} /> : null;
-  if (!rows.length && !query) return <>{notice}{action}</>;
+  let notice: ReactNode = null;
+  if (outside) notice = <OutsideLineup v={v} />;
+  else if (!rows.length && (!v.lineup.length || !q)) notice = <p className="text-sm text-muted">{say(v.m, empty)}</p>;
+  if (!rows.length && !query) return notice;
   const shown = all || query ? found : found.slice(0, FIRST);
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -42,7 +43,7 @@ function PagedTable({ v, noun, headers, rows, sorts, empty, matchesAll }: {
       <span className="text-muted">{query ? `${found.length} of ${rows.length} ${noun} match` : `${shown.length} of ${rows.length} ${noun}`}</span>
       {!query && rows.length > FIRST ? <button type="button" className="text-accent underline" onClick={() => setAll(!all)}>{all ? `Show the first ${FIRST}` : `Show all ${rows.length}`}</button> : null}
     </div>
-    {notice}{action}
+    {notice}
     {rows.length ? <div className={`overflow-auto ${all ? "max-h-[36rem]" : ""}`}><table className="w-full text-sm">
       <thead className="sticky top-0 bg-panel"><tr className="border-b border-border-soft">{headers.map((h, i) => <th key={i} className={i ? `${TH} text-right` : TH}>{h}</th>)}</tr></thead>
       <tbody>{shown.map((r) => <tr key={r.key} className="border-b border-border-soft">{r.cells.map((c, i) => i ? <td key={i} className={TD}>{c}</td>
@@ -111,6 +112,7 @@ export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
     });
   }, [all, kind, ids]);
   if (!all.length) return <p className="text-sm text-muted">{say(v.m, "No trace was read for these run groups, or this board was built before tool names were stored.")}</p>;
+  const noCalls = kind === "tool" ? "No tool calls recorded." : "No MCP server calls recorded.";
   const traced = ids.map((id) => all.find((r) => r.config === id)?.traced ?? 0);
   const headers: ReactNode[] = [kind === "tool" ? "Tool" : "MCP server", ...(kind === "tool" ? ["Class"] : []),
     ...ids.map((id, i) => <Swatch key={id} v={v} id={id} title={`${traced[i]} read traces`} />)];
@@ -120,7 +122,7 @@ export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
         className={chip(kind === k)}>{k === "tool" ? "Tools" : "MCP servers"}</button>)}</div>
     <PagedTable key={kind} v={v} noun={kind === "tool" ? "tools" : "servers"} headers={headers} rows={rows}
       matchesAll={(q) => all.some((r) => r.kind === kind && v.m.order.includes(r.config) && r.name.toLowerCase().includes(q))}
-      empty={!ids.length ? "Add a run group to see its calls." : kind === "tool" ? "No tool calls recorded." : "No MCP server calls recorded."}
+      empty={ids.length ? noCalls : "Add a run group to see its calls."}
       sorts={[["peak", "Most calls per trial"], ["groups", "Most run groups"]]} />
   </div>;
 }

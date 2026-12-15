@@ -2579,7 +2579,8 @@ Pressing All or Lineup on a card keeps that card's choice as the lineup changes;
 cards keep following the lineup. With no lineup chosen, the lineup bar says every chart
 shows every run group "except one set to Lineup". Coverage, both By task cards, Tools called,
 pass@k and Gap on shared tasks use every group as their lineup under All (`widens`).
-An explicit Lineup with no groups stays empty in Chart and Table.
+An explicit Lineup with no groups stays empty in Chart and Table. Where All has matching
+values, the card says the lineup is empty and offers Show all in place of the add-group prompt.
 On custom benchmarks and datasets, including Model groups, an empty Lineup result offers
 Show all when the card can display a result under All. This uses the current board, measure,
 picker settings and search. A measured zero counts wherever the chart can draw it. An empty
@@ -2652,8 +2653,8 @@ sector's jump link under the lineup opens the fold as well. Output speed is draw
 Each chart gives screen readers its data, or the
 reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
 explains the card, since the pair it shows has no description of its own. A frontier card with nothing to
-plot says why: an empty lineup asks for a run group, and values all zero or missing say a log
-axis needs a value above zero. The waiting-time frontier's caption and axis name its x value
+plot says why. An empty lineup offers Show all when another group can be plotted and
+asks for a group otherwise. Values all zero or missing say a log axis needs a value above zero. The waiting-time frontier's caption and axis name its x value
 as the stored frontier row holds it: the median across tasks of each task's mean wall time.
 
 ## Rules that hide or relabel results

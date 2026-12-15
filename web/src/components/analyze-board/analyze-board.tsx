@@ -109,7 +109,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
   // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
   /** A built chart with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
-  const draw = (b: Built) => <>
+  const draw = (b: Built) => b.outside && !v.lineup.length ? <OutsideLineup v={v} /> : <>
     <div className={b.fit ? "mx-auto max-w-full" : undefined} style={b.fit ? { width: b.fit.bars } : undefined}>
       <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
         configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
