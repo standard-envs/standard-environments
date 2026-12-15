@@ -96,3 +96,10 @@
   status: pass
   method: "Reread the whole ADR (lines 22-73) after its last edit, against card-choices.tsx:1-112 (CardChoices, useHeldBoard, useCardChoice, useCardInput, taskNames; no storage, timer or fetch), benchmark-analyze.tsx:925-928 (scope, refusals), analyze-board.tsx:181 and :315, board-model.ts:249-265, 294-295 and services/analyze_stats.py:1089-1090, 1764-1770, 1896-1899."
   details: "ADR-0052 matches the code: display choices kept per scope and drawn board_id, dropped on 401/403/404; searches and picks never kept and clear in place when a name they could match is gone; an addition keeps them only if existing labels stay."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T20:02:50.069815Z"
+  kind: reread
+  status: pass
+  method: "Reread the STA-977 paragraph (lines 1684-1716) after rewording its last sentence, against benchmark-analyze.tsx selectLineup (865-872: URL and rememberSelection), analyze-board.tsx local state (323-325: tau, picking, detailed) and a grep of every useCardChoice/useCardInput use in web/src non-test tsx; sector, coverage, pass and reference-judge picker code not read; other sections not reread."
+  details: "The pass line, lineup, detailed statistics and pickers are not among the kept card choices and keep their own state; the lineup stays in the address and remembered selection (cubic finding on PR 4034)."

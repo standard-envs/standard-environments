@@ -216,6 +216,12 @@ it("drops By task's choices when the group's page comes back on another board", 
   expect(choices(await byTask())).toEqual(opening);
 });
 
+// Runs after a case that answers with another board, so each case must start on the shared default answers again.
+it("starts the next case on the stored board's own status and read", async () => {
+  const [status, read] = [fetchAnalyzeBoardStatus, fetchAnalyzeBoard] as unknown as (() => Promise<unknown>)[];
+  expect([await status(), await read()]).toEqual([BOARD_STATUS, BOARD_READ]);
+});
+
 it("drops By task's choices when the group's page comes back on another partition of the same board", async () => {
   const { replica, pages, opening } = await chooseTable();
   withdraw(replica);

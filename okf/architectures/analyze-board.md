@@ -1712,7 +1712,8 @@ boards. Any other failed read keeps them. A store over a group's or setup's row 
 `board_id`; a dataset group or model setup whose page is gone loses its row, and the row built
 later has a new `board_id`, so its choices reset. A kept choice the board no longer offers falls
 back as before: the first listed measure or order. The pass line, the lineup, detailed statistics
-and the sector, coverage, pass and reference-judge pickers are not kept.
+and the sector, coverage, pass and reference-judge pickers are not among these choices and keep
+their own state; the lineup stays in the address and the remembered selection (`selectLineup`).
 
 ## New trials
 

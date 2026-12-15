@@ -864,6 +864,8 @@ it("keeps a setup board's display choices through the hidden Standard group's re
   const table = async () => (await screen.findAllByRole("button", { name: "Table" }))[0];
   await user.click(await table());
   expect(await table()).toHaveAttribute("aria-pressed", "true");
+  // The page asked for the Standard groups' summary, so the choice is kept through that refusal.
+  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => path.endsWith("/leaderboard/groups/summary"))).toBe(true));
   // The setup's rows fail, so the board leaves; Refresh brings it back.
   rows = false;
   await user.click(screen.getByRole("button", { name: "Refresh" }));
