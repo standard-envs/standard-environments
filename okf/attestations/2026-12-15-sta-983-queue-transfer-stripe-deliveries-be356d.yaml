@@ -19,3 +19,17 @@
   status: pass
   method: "Re-read edited passages of okf/architectures/compute-usage-metering.md (lines 45-80, 150-170, 585-605) against 20261215_stripe_transfer_deliveries.py, stripe_billing.py, transfer_metering.py, and test_stripe_transfer_delivery_migration.py; remaining sections of compute-usage-metering.md were not re-read."
   details: "STA-983: added migration, stripe_billing.py, and migration test to covers; documented transfer_charge queueing into stripe_usage_deliveries (attempt_id=NULL, transfer_event_id=event_id, ge:transfer:{event_id}) and pre-boundary watermark rollover."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T05:11:40.690503Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md in full (lines 1-84) after rebasing onto origin/main 04ef54d88 and resolving the Decision 2/3 conflict against transfer_metering.py and adr-0047-stripe-usage-meter-delivery.md."
+  details: "STA-983 rebase onto 04ef54d88: preserved PR #4013 Decision 3 pricing text verbatim and clarified Decision 2 that Stripe outbox enqueue runs for that posted whole-cent debit."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T05:11:42.986374Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited passages of okf/architectures/compute-usage-metering.md (lines 45-80, 150-185, 590-615) after rebasing onto origin/main 04ef54d88 (auto-merged with PR #4013); remaining sections were not re-read."
+  details: "STA-983 rebase onto 04ef54d88: verified PR #4013 TRANSFER_SKU paragraph and STA-983 transfer-to-Stripe outbox passages coexist cleanly."
