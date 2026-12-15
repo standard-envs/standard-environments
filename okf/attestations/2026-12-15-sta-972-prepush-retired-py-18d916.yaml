@@ -61,3 +61,17 @@
   status: pass
   method: "Reread the retired-move paragraphs of each note against _named_by and _retired_readers in scripts/run_touched_tests.py and a real git grep probe of four spellings. Other sections were not reverified."
   details: "The limit now names the two spellings the move check sees (slash-joined, quoted parts joined by ' / ') and lists Path(\"catalog\") / \"mcp\" and os.path.join among the ones it misses."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T15:28:52.479187Z"
+  kind: reread
+  status: pass
+  method: "Reread the retired-move paragraphs of each note against _named_by and _retired_readers in scripts/run_touched_tests.py, and ran the namespace-import, dotted-module and word-boundary cases with real git grep. Other sections were not reverified."
+  details: "The move check also refuses when a tracked file outside test roots, Markdown and okf/attestations aside, names the folder's dotted module path (catalog.mcp), which an import or python -m of a file in it by full module path contains. The runbook lists from catalog import mcp among the spellings it misses."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T15:28:52.479187Z"
+  kind: reread
+  status: pass
+  method: "Reread the retired-move paragraphs of each note against _named_by and _retired_readers in scripts/run_touched_tests.py, and ran the namespace-import, dotted-module and word-boundary cases with real git grep. Other sections were not reverified."
+  details: "The move check also refuses when a tracked file outside test roots, Markdown and okf/attestations aside, names the folder's dotted module path (catalog.mcp), which an import or python -m of a file in it by full module path contains. The runbook lists from catalog import mcp among the spellings it misses."

@@ -1472,10 +1472,13 @@ def _retired_readers(tree: str, path: str) -> list[str] | None:
     if _importers_of_deleted(tree, path, stray=True):
         return None
     target = Path(path)
-    # The folder, or the file with its folder, with slashes or as quoted pathlib parts.
+    # The folder, or the file with its folder, with slashes or as quoted pathlib parts,
+    # and the folder's dotted name, in an import or `-m` by full module path.
     places = (Path(root).parts, target.parts[-2:])
     needles = [form for at in places for form in ("/".join(at), _quoted_parts(at))]
-    named = _named_by(tree, needles, ".")
+    # Review (os.path.join) does not hold: the principal approved these spellings on
+    # 2026-12-15 (PR 4025), and both runbooks list the ones it misses.
+    named = _named_by(tree, [".".join(places[0]), *needles], ".")
     # A file left in the folder reaches the script by name or stem, however launched.
     if named is None or _named_by(tree, [target.name, target.stem], root) != []:
         return None
