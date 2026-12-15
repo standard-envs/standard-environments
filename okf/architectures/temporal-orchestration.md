@@ -211,8 +211,9 @@ covers:
 
 ## One server, three kinds of work (source checked 2026-09-25)
 
-Every evaluation job (`harbor_run`, `validity_gate`, `trial_analyze`,
-`image_build`) runs as one `JobWorkflow` with id `job-<job_id>`. A singleton
+Every evaluation job (`harbor_run`, `validity_gate`, `trial_analyze`) runs as one
+`JobWorkflow` with id `job-<job_id>`. Legacy `image_build` launch attempts fail
+and retry through the queue; terminal progress recovery remains. A singleton
 `JobDispatcherWorkflow` per deployment (id `job-dispatcher.<deployment>`) starts those workflows, delivers
 cancellation, and admits capacity. Its start pass skips any row on a lane the deployment's allowlist
 (`GE_RUNNER__ALLOWED_LANES`) leaves out, so the row stays unowned. Housekeeping is a registry of rows that one `reconcile.<deployment>` workflow runs (see Reconcile loop).

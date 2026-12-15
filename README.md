@@ -193,7 +193,6 @@ cli/                 the `se` CLI
 images/              container images: verifier, batch-runner, egress-sidecar,
                      gateway-runtime, litellm-proxy, control-plane, web,
                      plugin-run, review-runner, minimal
-catalog/mcp/         reviewed MCP server catalog
 infra/               Terraform and ops: control-plane (Cloud SQL), main-vm,
                      gcpbatch, temporal, litellm, relay, zero, runner-builder,
                      db-dumps, cloud-sql-backups, beast, systemd units

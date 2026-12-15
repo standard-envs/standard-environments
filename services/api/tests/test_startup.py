@@ -59,14 +59,6 @@ async def test_lifespan_closes_primary_storage_when_artifact_storage_build_fails
     assert events == ["primary storage closed", "engine disposed"]
 
 
-def test_api_mcp_catalog_root_is_explicit_configuration(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("GE_API_MCP_CATALOG_ROOT", str(tmp_path))
-
-    assert ApiSettings().mcp_catalog_root == tmp_path
-
-
 def test_api_config_dependency_uses_app_scoped_settings() -> None:
     configured = ApiSettings(trial_artifact_snapshot_max_bytes=1234)
     app = create_app(configured)

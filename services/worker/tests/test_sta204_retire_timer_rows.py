@@ -86,6 +86,62 @@ async def test_claim_and_launch_commits_image_build_terminalized_at_on_finish(
     assert committed_markers[-1] == result.image_build_progress_terminalized_at
 
 
+async def test_legacy_empty_image_build_is_failed_without_acknowledging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A formerly buildable empty selection must fail after retirement."""
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        workflow_run_id="run-1",
+        kind=IMAGE_BUILD_KIND,
+        status=RunStatus.RUNNING,
+        output_dir=None,
+        image_build_progress_terminalized_at=None,
+        submitted_by="owner-1",
+        is_exhausted=True,
+    )
+    session = AsyncMock()
+    session.scalar = AsyncMock(return_value=job)
+    service = JobService.__new__(JobService)
+    service._settings = WorkerSettings(_env_file=None, retry_backoff_seconds=10)
+    service._services = SimpleNamespace(
+        settings=SimpleNamespace(runner_work_dir=Path("/tmp"))
+    )
+    service._sessionmaker = AsyncMock()
+    service._trial_watcher = SimpleNamespace()
+    service._stopped_before_launch = AsyncMock(return_value=False)
+    service._owner_suspended = AsyncMock(return_value=False)
+    service._prepare_pledge_quote = AsyncMock(return_value=None)
+    monkeypatch.setattr(worker_service.worker_wakes, "require_available", lambda: None)
+    monkeypatch.setattr(
+        worker_image_build,
+        "_load_spec_row",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                status=worker_image_build.ImageBuildStatus.BUILT
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        worker_image_build,
+        "_resolve_spec",
+        AsyncMock(return_value=SimpleNamespace(mcps=())),
+        raising=False,
+    )
+    ack = AsyncMock()
+
+    monkeypatch.setattr(worker_service.store, "ack", ack)
+    monkeypatch.setattr(
+        worker_service, "finish_image_build_progress", lambda *a, **k: False
+    )
+
+    result = await service.claim_and_launch(session, claimed_job=job, run_id="run-1")
+
+    assert result.status is RunStatus.FAILED
+    assert "ImageBuildJobError" in result.last_error
+    ack.assert_not_awaited()
+
+
 async def test_idle_prepare_reviews_executes_single_bounded_query() -> None:
     """Idle review repair uses one bounded query with zero extra clock reads/commits."""
     executed: list[str] = []

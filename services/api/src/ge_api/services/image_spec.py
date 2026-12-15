@@ -1,61 +1,4 @@
-"""The build spec: a task's image requirement as data, and its content address.
-
-A contributor picks MCP servers from a selector or points at a GitHub repo
-(R4, R28). Nothing turned that selection into a runnable container -- the only
-path to an agent image was the one apex took, where a human wrote a Dockerfile,
-baked eleven MCP servers in, and shipped 5.42 GB of image whose `apex-mcp` is a
-single bash `case` statement in a base layer. This module is the other half of
-making the build a *function of the selection*: it turns a selection into a
-normalized record and gives that record an address.
-
----
-
-**Why the address matters more than the record.** Without content addressing,
-image count grows with task count -- the same mistake ticket 005 found one layer
-down, where 480 tasks stored 169.5 GB of logical content because nothing
-expressed that they shared it. Two contributors selecting the same three MCPs
-must get the same image, and the second build must be a cache hit rather than a
-rebuild. So the spec is digested and the digest is the tag.
-
-**The canonical serialization, exactly.** RFC 8785-shaped JSON: keys sorted at
-every level, `(",", ":")` separators, no insignificant whitespace, UTF-8, and no
-floats anywhere in the preimage (there are none -- every value is a string, a
-bool, or a list of those). Then `sha256`, rendered `sha256:<hex>` like every
-other digest in the schema.
-
-The ticket says to reuse the bundle digest's canonicalization discipline rather
-than invent a second one, and that needs a correction worth writing down:
-`harbor_content_digest` is a *file-tree* manifest hash (`relpath\\0filesha\\n`
-per file, sorted), not a record canonicalizer. There was nothing to reuse for a
-record. What is reused is the *discipline* -- sort, delimit unambiguously, hash
-the bytes, render `sha256:` -- and `directory_digest` below is the file-tree
-half, deliberately written to the same rule so a component's content pin and a
-bundle's content pin mean the same kind of thing.
-
-**Two normalizations that are load-bearing, not cosmetic.** The MCP list is
-sorted by name and the system-package list is sorted and de-duplicated. A
-selection is a *set*: picking `clock` then `notes` in a workbench must produce
-the same image as picking `notes` then `clock`, or the cache is keyed on click
-order. Sorting is also what makes the generated Dockerfile's layer order
-deterministic, which is what makes the layers cacheable at all.
-
-**What is in the preimage per MCP: the pin, never the resolved descriptor.** A
-catalog component contributes its content digest; a git component contributes
-`repo` + `commit` + `subdir`. Both determine the content completely, and
-neither requires fetching anything -- which is what lets a cache lookup answer
-`ge-composed:<tag> already exists` without a clone or a network call. Putting
-the descriptor's `run`/`env`/`roots` in the preimage as well would be redundant
-for the first case and would force a clone for the second.
-
-**The base is pinned by digest.** `base = "ge-minimal:0.1.0"` is a mutable tag,
-and a spec digest that did not cover the base bytes would be a cache key that
-lies: rebuild the base, change nothing in the spec, and the same digest would
-name different images. So the resolved base digest goes in the preimage, and
-the consequence is accepted deliberately -- every base rebuild invalidates every
-composed image. That is the correct answer and it is the expensive one; the
-alternative is exactly the mutable-tag failure SPEC 5.3e exists to prevent, one
-layer up.
-"""
+"""Resolve Git-pinned MCP build specs and compute their content addresses."""
 
 from __future__ import annotations
 
@@ -184,14 +127,10 @@ def directory_digest(root: Path) -> str:
 
 @dataclass(frozen=True, slots=True)
 class McpSource:
-    """Where one MCP component's bytes come from, pinned.
-
-    Both kinds pin completely and neither pin requires fetching: that is what
-    lets `compose` answer "already built" from the tag alone.
-    """
+    """Where one MCP component's bytes come from, pinned."""
 
     kind: McpSourceKind
-    #: CATALOG: repo-relative directory, and the digest of its tree.
+    #: Legacy provenance fields remain available for persisted records.
     path: str | None = None
     content_digest: str | None = None
     #: GIT: the clone, the commit, and the subdirectory inside it.
@@ -200,21 +139,7 @@ class McpSource:
     subdir: str | None = None
 
     def preimage(self) -> dict[str, Any]:
-        """The part of this source that determines the built bytes.
-
-        **`path` is deliberately absent.** It is where the component was read
-        from on one machine, and the content digest beside it already says what
-        was read. Hashing the path would key the cache on the checkout location,
-        so the same selection resolved from `/Users/a/repo` and from
-        `/srv/build/repo` would build the same bytes twice -- exactly the
-        failure content addressing exists to prevent. It is kept on the record
-        and in the row as provenance, which is a different job.
-        """
-        if self.kind is McpSourceKind.CATALOG:
-            return {
-                "kind": self.kind.value,
-                "content_digest": self.content_digest,
-            }
+        """Return the Git pin that determines the built bytes."""
         return {
             "kind": self.kind.value,
             "repo": self.repo,
@@ -342,7 +267,7 @@ def load_component(directory: Path) -> dict[str, Any]:
         raise SpecError(
             f"{directory} has no component.toml, so nothing says how to build "
             "it. A component declares `name`, `version`, and `run`; see "
-            "catalog/mcp/clock/component.toml."
+            "Provide these fields in the Git repository descriptor."
         )
     try:
         return tomllib.loads(path.read_text(encoding="utf-8"))
@@ -416,47 +341,6 @@ def _resolve_descriptor(
     )
 
 
-def resolve_catalog_component(
-    name: str,
-    *,
-    catalog_root: Path,
-    version: str | None = None,
-) -> ResolvedMcp:
-    """Resolve one MCP the contributor picked from the selector (R4).
-
-    The catalog is a directory of component trees rather than a database table,
-    and that is the deliberate answer to "where do MCP components come from"
-    when the honest state of the world is that no registry row has ever been
-    published. A directory is reviewable in a pull request, pinnable by content
-    digest, and identical in shape to what a git-sourced component looks like
-    once cloned -- one descriptor format serving the selector path and the
-    GitHub-address path, which is what keeps the builder from growing two.
-    """
-    directory = Path(catalog_root) / name
-    if not directory.is_dir():
-        available = (
-            sorted(p.name for p in Path(catalog_root).iterdir() if p.is_dir())
-            if Path(catalog_root).is_dir()
-            else []
-        )
-        raise SpecError(
-            f"unknown MCP {name!r}: nothing at {directory}. "
-            + (
-                f"Available: {', '.join(available)}."
-                if available
-                else f"The catalog at {catalog_root} is empty."
-            )
-        )
-    source = McpSource(
-        kind=McpSourceKind.CATALOG,
-        path=directory.as_posix(),
-        content_digest=directory_digest(directory),
-    )
-    return _resolve_descriptor(
-        directory, source, declared_name=name, declared_version=version
-    )
-
-
 def git_subdir(value: str, where: str) -> str | None:
     """Require a canonical relative POSIX directory inside the checkout."""
     if not value:
@@ -522,23 +406,11 @@ def load_spec_document(path: Path) -> dict[str, Any]:
 def resolve_spec(
     document: dict[str, Any],
     *,
-    catalog_root: Path,
     base_digest: str,
     git_resolver: Any | None = None,
     where: str = "<spec>",
 ) -> BuildSpec:
-    """Turn a spec document into a resolved, addressable `BuildSpec`.
-
-    Every failure here happens before a build starts, and every unresolved MCP
-    is reported in one message rather than one per run: a contributor who typed
-    two names wrong should learn both the first time.
-
-    *git_resolver*, when given, is called as `resolver(source) -> Path` for each
-    git-sourced MCP and must return a checkout of the pinned commit. It is a
-    parameter rather than an import so resolution stays free of network and
-    subprocess concerns -- `compose` supplies the real one, and the tests
-    supply a local checkout.
-    """
+    """Resolve a spec using pinned Git checkouts and address its contents."""
     base_reference = _require_str(document, "base", where)
     declared_base_digest = document.get("base_digest")
     if declared_base_digest is not None:
@@ -577,29 +449,18 @@ def resolve_spec(
             if version is not None and not isinstance(version, str):
                 raise SpecError(f"{location}: `version` must be a string")
 
-            if "repo" in entry:
-                source = parse_git_entry(entry, location)
-                if git_resolver is None:
-                    raise SpecError(
-                        f"{location}: {name!r} is sourced from git and this "
-                        "resolution has no fetcher, so its descriptor cannot "
-                        "be read."
-                    )
-                checkout = Path(git_resolver(source))
-                resolved.append(
-                    _resolve_descriptor(
-                        checkout,
-                        source,
-                        declared_name=name,
-                        declared_version=version,
-                    )
+            source = parse_git_entry(entry, location)
+            if git_resolver is None:
+                raise SpecError(
+                    f"{location}: {name!r} is sourced from git and this "
+                    "resolution has no fetcher, so its descriptor cannot be read."
                 )
-            else:
-                resolved.append(
-                    resolve_catalog_component(
-                        name, catalog_root=catalog_root, version=version
-                    )
+            checkout = Path(git_resolver(source))
+            resolved.append(
+                _resolve_descriptor(
+                    checkout, source, declared_name=name, declared_version=version
                 )
+            )
         except SpecError as exc:
             problems.append(str(exc))
 

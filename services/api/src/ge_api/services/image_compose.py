@@ -1,59 +1,4 @@
-"""Build a task's agent image from its MCP selection (ticket 018, D16, SPEC 8.4c).
-
-The authoring flow lets a contributor pick MCP servers from a selector or point
-at a GitHub repo (R4, R28). This module is what turns that selection into a
-runnable container: it resolves the selection into an addressable `BuildSpec`
-(`image_spec.py`), renders a Dockerfile from it, builds it, certifies the result
-against the five-verb contract (012), and records it as `image_origin =
-'composed'` (017).
-
----
-
-**Why the image is built out of band rather than by Harbor.** This is the
-measured constraint the whole shape follows from. Harbor's
-`should_upload_environment_dir()` returns `False` the moment
-`environment/Dockerfile` exists (`harbor/environments/definition.py:39`), so
-letting Harbor build a composed image per task would silently disable the world
-upload that `stage` exists to consume -- tasks would run against an empty world
-and grade against nothing, with no error anywhere. A composed image is therefore
-pre-built here and named by `docker_image`, which is also the only shape in which
-a cache is possible at all. Harbor 0.21.0 has no image-composition support to
-reuse; verified against the installed source.
-
-**Layer order, and what it actually buys.** Base, then one apt layer for the
-union of declared system packages, then one layer per MCP in name order, then a
-~1 KB manifest layer. Adding a fourth MCP that declares no new system package
-rebuilds exactly one layer -- docker's cache reuses the whole prefix, because the
-prefix is a pure function of the sorted selection. Adding one that *does* declare
-a new package invalidates the apt layer and everything after it. That trade is
-deliberate: per-MCP apt layers would preserve cache reuse in that case and cost
-a `apt-get update` per selected server, and the union keeps the Dockerfile small
-and the byte count honest.
-
-**The five verbs come from the base and composition never touches them.** This is
-what keeps the contract from being re-implemented per selection, and it is only
-possible because `ge-minimal` dispatches by drop-in directory: `ge-mcp <name>`
-exec's `/opt/ge/mcp/<name>/run`, and `ge-roots` unions `/etc/ge-roots` with every
-installed server's `roots` file, so `ge-stage` and `ge-collect` are
-selection-independent *by construction*. Apex's equivalent cannot be composed --
-`apex-mcp` is one bash `case` in a base layer carrying every server's
-environment, and `apex-stage`/`apex-collect` hardcode `/filesystem` and
-`/.apps_data`, so adding a server with a new state root there produces a task
-that grades against a snapshot missing that server's data, silently.
-
-**Certification is not advisory.** Every composed image is run through 012's
-`certify_image()` before it can be recorded as usable. An image that fails is a
-*build* failure, not a task failure: the spec lands on `failed`, the image row is
-still written with `contract_ok = false` so the evidence survives, and the CLI
-exits non-zero.
-
-**Local daemon only, and the consequence is stated rather than smoothed over.**
-The ticket excludes registry push, so `registry_host` stays NULL and 017's
-portability signal correctly reports "not yet portable" -- a composed image runs
-on the machine that built it and nowhere else. SPEC 8.7 names an image registry
-with warm caches as required plumbing for the GKE substrate, so this is a
-deferral with a due date, not a design.
-"""
+"""Compose and certify images from Git-pinned MCP components."""
 
 from __future__ import annotations
 
@@ -98,7 +43,7 @@ from ge_api.services.image_spec import (
     resolve_spec,
 )
 from ge_api.services.images import resolve_image
-from ge_core.models.catalog import ImageBuildStatus, ImageOrigin, McpSourceKind
+from ge_core.models.catalog import ImageBuildStatus, ImageOrigin
 
 logger = logging.getLogger(__name__)
 
@@ -562,16 +507,9 @@ class ComposeResult:
 async def resolve_build_spec(
     spec_path: Path,
     *,
-    catalog_root: Path,
     fetch_root: Path | None = None,
 ) -> BuildSpec:
-    """Read a spec file and resolve it, touching no image.
-
-    Separated from `compose_image` because "does this selection make sense" is a
-    question worth answering on its own -- the workbench asks it while the
-    contributor is still typing, and the acceptance requires that a spec naming
-    an unknown MCP fails before any build starts.
-    """
+    """Resolve a spec from pinned Git components without building an image."""
     document = load_spec_document(spec_path)
     base_reference = document.get("base")
     if not isinstance(base_reference, str) or not base_reference.strip():
@@ -604,7 +542,6 @@ async def resolve_build_spec(
     return await asyncio.to_thread(
         resolve_spec,
         document,
-        catalog_root=Path(catalog_root),
         base_digest=resolved_base.resolved_digest,
         git_resolver=git_resolver,
         where=str(spec_path),
@@ -614,22 +551,14 @@ async def resolve_build_spec(
 async def compose_image(
     spec_path: Path,
     *,
-    catalog_root: Path,
     rebuild: bool = False,
     build_timeout: float = DEFAULT_BUILD_TIMEOUT_SECONDS,
     certify: bool = True,
     mcp_timeout: float | None = None,
 ) -> ComposeResult:
-    """Resolve, build if needed, and certify one composed image.
-
-    The order matters and is the acceptance criterion: resolution first and with
-    no side effects, so an unknown MCP fails before anything is built; then the
-    cache check, so a repeated selection never reaches `docker build`; then the
-    build; then certification, which is what decides whether the result is
-    usable at all.
-    """
+    """Resolve, build if needed, and certify one composed image."""
     started = time.monotonic()
-    spec = await resolve_build_spec(spec_path, catalog_root=catalog_root)
+    spec = await resolve_build_spec(spec_path)
     return await _compose_resolved_spec(
         spec,
         started=started,
@@ -868,11 +797,8 @@ def format_selection(spec: BuildSpec) -> str:
     """One line per selected server, for a CLI or a review page."""
     lines = []
     for mcp in spec.mcps:
-        if mcp.source.kind is McpSourceKind.CATALOG:
-            pin = f"{mcp.source.path} {mcp.source.content_digest}"
-        else:
-            subdir = f"/{mcp.source.subdir}" if mcp.source.subdir else ""
-            pin = f"{mcp.source.repo}{subdir}@{mcp.source.commit}"
+        subdir = f"/{mcp.source.subdir}" if mcp.source.subdir else ""
+        pin = f"{mcp.source.repo}{subdir}@{mcp.source.commit}"
         lines.append(f"  {mcp.name:<16} {mcp.version:<10} {pin}")
     return "\n".join(lines)
 

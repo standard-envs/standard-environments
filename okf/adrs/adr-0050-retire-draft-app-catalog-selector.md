@@ -47,8 +47,9 @@ The API no longer queues `image_build` jobs.
 
 The third change retired `GET /catalog/apps`, `POST /catalog/apps` and
 `POST /catalog/apps/{app_id}/review`. Both GET and POST remain available at
-`/catalog/components`. The fourth change will retire `McpSourceKind.CATALOG`,
-`mcp_catalog_root` and `catalog/mcp/`.
+`/catalog/components`. The fourth change retired `McpSourceKind.CATALOG`,
+`mcp_catalog_root` and `catalog/mcp/`. Legacy `image_build` attempts fail while
+terminal progress recovery remains.
 
 Keep the `catalog_apps`, `registry_components`, `image_build_specs`, and
 `image_build_spec_mcps` tables: existing ORM and foreign-key callers still use

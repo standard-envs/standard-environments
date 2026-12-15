@@ -2681,7 +2681,6 @@ class JobService:
                 terminal_stream_state = await process_image_build(
                     session,
                     job,
-                    catalog_root=self._settings.mcp_catalog_root,
                     output_root=(
                         self._services.settings.runner_work_dir / "image-builds"
                     ),

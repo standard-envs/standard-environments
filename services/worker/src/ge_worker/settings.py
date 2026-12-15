@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from decimal import Decimal
 from functools import lru_cache
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
@@ -19,7 +18,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
 from ge_cli_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
-from ge_core.config import default_mcp_catalog_root
 from ge_worker.workflows.retry import STEP_RETRY, attempts_to_ceiling
 
 DEFAULT_RECONCILE_INTERVAL_SECONDS = 300
@@ -72,8 +70,6 @@ class WorkerSettings(BaseSettings):
     #: Harbor's `--env` provider for jobs submitted without one: "docker"
     #: locally, "gke" in cloud (D12).
     environment: str = "docker"
-    #: Reviewed MCP components mounted into this worker deployment.
-    mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
 
     # Review: `scores` stays in the default: a laptop's lone worker drains what its
     # API queues. Production's `worker` names its queues in compose, without this one.
