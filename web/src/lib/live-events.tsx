@@ -632,6 +632,8 @@ export const liveSubject = {
   userRuns: (id: string | null | undefined) => (id ? `user_runs:${id}` : null),
   /** The viewer's durable call-record deletion changed. */
   gatewayCallDeletion: (id: string | null | undefined) => (id ? `gateway_call_deletion:${id}` : null),
+  /** The viewer's indexed gateway call records changed (owner-only, ADR-0029). */
+  gatewayCalls: (id: string | null | undefined) => (id ? `gateway_calls:${id}` : null),
   /** A stored credential changed, so the owner's vault re-reads its metadata. */
   credentials: (id: string | null | undefined) => (id ? `credentials:${id}` : null),
   endpoints: (id: string | null | undefined) => (id ? `endpoints:${id}` : null),

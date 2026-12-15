@@ -54,6 +54,7 @@ def _record(
     se_key_prefix: str | None = "aabbccddeeff",
     saved_key: str | None = "anthro_main",
     session: str | None = "sess-1",
+    run_summary_id: str | None = None,
     model: str | None = "claude-sonnet-5-5",
     provider: str | None = "anthropic",
     status: str = "success",
@@ -79,6 +80,7 @@ def _record(
         trial_id=None,
         saved_key=saved_key,
         session=session,
+        run_summary_id=run_summary_id,
         agent=None,
         parent_agent=None,
         trace_id="tr-1",
@@ -1372,3 +1374,194 @@ async def test_records_query_timeout_returns_503_with_retry_after() -> None:
     assert exc_info.value.status_code == 503
     assert exc_info.value.headers == {"Retry-After": "5"}
     assert "created_after" in str(exc_info.value.detail)
+
+
+@pytest.mark.anyio
+async def test_records_run_summary_id_filter_orders_pages_and_deletion() -> None:
+    """`run_summary_id` selects matching owner/key rows with cutoff and order."""
+    run_a = "a" * 64
+    run_nosess = "b" * 64
+    run_quote = "run'\\;é"
+    cutoff = T0 + timedelta(seconds=10)
+    corpus = [
+        _record(
+            "obj-a2",
+            call_id="a-2",
+            se_key_prefix="pref-1",
+            session="sess-a",
+            run_summary_id=run_a,
+            object_created_at=cutoff + timedelta(seconds=2),
+            created_at=T0 + timedelta(seconds=2),
+        ),
+        _record(
+            "obj-a1",
+            call_id="a-1",
+            se_key_prefix="pref-1",
+            session="sess-a",
+            run_summary_id=run_a,
+            object_created_at=cutoff - timedelta(seconds=1),
+            created_at=T0 + timedelta(seconds=1),
+        ),
+        _record(
+            "obj-a3",
+            call_id="a-3",
+            se_key_prefix="pref-1",
+            session="sess-a",
+            run_summary_id=run_a,
+            object_created_at=None,
+            created_at=T0 + timedelta(seconds=3),
+        ),
+        _record(
+            "obj-nosess",
+            call_id="nosess-1",
+            se_key_prefix="pref-1",
+            session=None,
+            run_summary_id=run_nosess,
+            created_at=T0 + timedelta(seconds=4),
+        ),
+        _record(
+            "obj-null-summary",
+            call_id="null-1",
+            se_key_prefix="pref-1",
+            session="sess-a",
+            run_summary_id=None,
+            created_at=T0 + timedelta(seconds=5),
+        ),
+        _record(
+            "obj-other-prefix",
+            call_id="other-pref",
+            se_key_prefix="pref-2",
+            session="sess-a",
+            run_summary_id=run_a,
+            created_at=T0 + timedelta(seconds=6),
+        ),
+        _record(
+            "obj-other-owner",
+            call_id="other-owner",
+            user_id="someone-else",
+            se_key_prefix="pref-1",
+            session="sess-a",
+            run_summary_id=run_a,
+            created_at=T0 + timedelta(seconds=7),
+        ),
+        _record(
+            "obj-quote",
+            call_id="quote-1",
+            se_key_prefix="pref-1",
+            session=None,
+            run_summary_id=run_quote,
+            created_at=T0 + timedelta(seconds=8),
+        ),
+    ]
+
+    # Chronological paging across a multi-call session run
+    page1 = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, _eval_session(corpus)),
+        settings=ApiSettings(),
+        se_key_prefix="pref-1",
+        run_summary_id=run_a,
+        order="asc",
+        limit=2,
+    )
+    assert [item.call_id for item in page1.items] == ["a-1", "a-2"]
+    assert page1.next_cursor is not None
+    assert "object_name" not in page1.items[0].model_dump()
+    assert "run_summary_id" not in page1.items[0].model_dump()
+
+    page2 = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, _eval_session(corpus)),
+        settings=ApiSettings(),
+        se_key_prefix="pref-1",
+        run_summary_id=run_a,
+        order="asc",
+        cursor=page1.next_cursor,
+        limit=2,
+    )
+    assert [item.call_id for item in page2.items] == ["a-3"]
+    assert page2.next_cursor is None
+
+    # Cursor minted for run_a is rejected on another run or without run_summary_id
+    for bad_run in (run_nosess, None):
+        with pytest.raises(HTTPException) as exc_info:
+            await routes.get_gateway_call_records(
+                principal=OWNER,
+                session=cast(AsyncSession, _eval_session(corpus)),
+                settings=ApiSettings(),
+                se_key_prefix="pref-1",
+                run_summary_id=bad_run,
+                order="asc",
+                cursor=page1.next_cursor,
+                limit=2,
+            )
+        assert exc_info.value.status_code == 422
+
+    # Single-call no-session run and empty/missing run
+    nosess_page = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, _eval_session(corpus)),
+        settings=ApiSettings(),
+        se_key_prefix="pref-1",
+        run_summary_id=run_nosess,
+        order="asc",
+    )
+    assert [item.call_id for item in nosess_page.items] == ["nosess-1"]
+    assert nosess_page.items[0].session is None
+    assert nosess_page.next_cursor is None
+
+    empty_page = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, _eval_session(corpus)),
+        settings=ApiSettings(),
+        se_key_prefix="pref-1",
+        run_summary_id="c" * 64,
+        order="asc",
+    )
+    assert empty_page.items == []
+    assert empty_page.next_cursor is None
+
+    # Special characters are bound as parameters and matched literally
+    quote_page = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, _eval_session(corpus)),
+        settings=ApiSettings(),
+        se_key_prefix="pref-1",
+        run_summary_id=run_quote,
+        order="asc",
+    )
+    assert [item.call_id for item in quote_page.items] == ["quote-1"]
+
+    # Pending, settled, and tombstone deletions apply alongside run_summary_id
+    pending = _deletion(cutoff=cutoff, pending=True, account_deleted=False)
+    pend_page = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, _eval_session(corpus, deletion=pending)),
+        settings=ApiSettings(),
+        se_key_prefix="pref-1",
+        run_summary_id=run_a,
+        order="asc",
+    )
+    assert [item.call_id for item in pend_page.items] == ["a-2"]
+
+    settled = _deletion(cutoff=cutoff, pending=False, account_deleted=False)
+    set_page = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, _eval_session(corpus, deletion=settled)),
+        settings=ApiSettings(),
+        se_key_prefix="pref-1",
+        run_summary_id=run_a,
+        order="asc",
+    )
+    assert [item.call_id for item in set_page.items] == ["a-2", "a-3"]
+
+    tombstone = _deletion(cutoff=cutoff, pending=False, account_deleted=True)
+    tomb_page = await routes.get_gateway_call_records(
+        principal=OWNER,
+        session=cast(AsyncSession, _eval_session(corpus, deletion=tombstone)),
+        settings=ApiSettings(),
+        se_key_prefix="pref-1",
+        run_summary_id=run_a,
+        order="asc",
+    )
+    assert tomb_page.items == []

@@ -1115,5 +1115,11 @@ def test_api_keys_guide_names_live_session_runs_and_unavailable_usage():
     assert "Without a live connection" in runs and "unavailable" in runs
     assert "unknown" in runs and "zero" in runs
     records = _text(_block("settings-api-keys", "settings-api-keys-call-records-p"))
-    assert "only the run summaries" in records
+    assert "indexed call metadata" in records
+    assert "without request or response bodies" in records
     assert "No page shows records yet" not in records
+    assert "Load more calls" in runs
+    reading = _text(
+        _block("settings-api-keys", "settings-api-keys-call-records-reading")
+    )
+    assert "run_summary_id" in reading

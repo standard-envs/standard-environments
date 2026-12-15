@@ -1826,8 +1826,10 @@ the insert and post-commit check. A notice with no valid creation time is stored
 unindexed. `GET /settings/gateway-calls/records` and `GET /settings/gateway-calls/sessions`
 provide owner-scoped metadata reads (no admin bypass, `Cache-Control: private, no-store`,
 immediately excluding rows covered by a caller's pending `gateway_call_deletions` cutoff or
-account tombstone, and omitting raw GCS `object_name` paths). The Runs panel reads only the stored
-summary rows, not the records themselves; no page reads the record contents yet.
+account tombstone, and omitting raw GCS `object_name` paths). The Runs panel lists stored
+summary rows from Zero, and opening a run reads its indexed call metadata from
+`GET /settings/gateway-calls/records` filtered by `se_key_prefix` and `run_summary_id`
+(woken by `gateway_calls:<user_id>`); no page reads request or response bodies yet.
 Settings → Call records offers Delete saved call records, with a confirmation, disabled action
 while pending, a completion status and request errors.
 `POST /settings/gateway-calls/deletion` asks to remove the caller's objects created through the
@@ -1881,7 +1883,7 @@ gateway's Cloud Run services. The merge's own release therefore applies the gran
 opens its own Storage client as that account and closes it when the ask settles or fails, so its
 sockets do not wait for garbage collection.
 
-**Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`, `se_key_prefix` (partial index `ix_gateway_call_records_user_se_key_started` on `(user_id, se_key_prefix, started_at)` where `se_key_prefix IS NOT NULL`), `job_id`, `trial_id`, `saved_key`, `session`, `model`, `status`, `started_at` or index arrival `(created_at, object_name)` (concurrent index `ix_gateway_call_records_user_created_object`, migration `e4c81b9a2f07`, used by `GET /settings/gateway-calls/records` for keyset paging; live tailers pair `created_after` overlap reads with `call_id` deduplication so neither slow calls nor concurrent worker commits are skipped). Statement-level `AFTER INSERT`, `AFTER UPDATE` and `AFTER DELETE` triggers emit `ge_live_changes` notices for `gateway_calls:<user_id>` once per distinct affected owner per statement (ADR-0029; deletion requests hide rows on REST reads immediately and wake live streams when the worker deletes the rows). Each row also holds `trace_id`,
+**Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`, `se_key_prefix` (partial index `ix_gateway_call_records_user_se_key_started` on `(user_id, se_key_prefix, started_at)` where `se_key_prefix IS NOT NULL`), `run_summary_id` (partial index `ix_gateway_call_records_user_se_key_run_summary` on `(user_id, se_key_prefix, run_summary_id)` where `run_summary_id IS NOT NULL`, matched by `GET /settings/gateway-calls/records?se_key_prefix=...&run_summary_id=...`), `job_id`, `trial_id`, `saved_key`, `session`, `model`, `status`, `started_at` or index arrival `(created_at, object_name)` (concurrent index `ix_gateway_call_records_user_created_object`, migration `e4c81b9a2f07`, used by `GET /settings/gateway-calls/records` for keyset paging; live tailers pair `created_after` overlap reads with `call_id` deduplication so neither slow calls nor concurrent worker commits are skipped). Statement-level `AFTER INSERT`, `AFTER UPDATE` and `AFTER DELETE` triggers emit `ge_live_changes` notices for `gateway_calls:<user_id>` once per distinct affected owner per statement (ADR-0029; deletion requests hide rows on REST reads immediately and wake live streams when the worker deletes the rows). Each row also holds `trace_id`,
 `traceparent`, `error_code`, `first_token_at`, `ended_at`, `duration_ms`, token counts
 (`prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_write_tokens`) and `cost_usd`;
 `object_name` is the object to fetch. Migration `9a3c7e51d2f4` added the nullable SE-key, trace,

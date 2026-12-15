@@ -1,14 +1,15 @@
 import { useEffect, useMemo } from "react";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   type ApiKey,
   type GatewayCallDeletionStatus,
   createApiKey,
   fetchApiKeys,
-  fetchRecordGatewayCalls,
   fetchGatewayCallDeletion,
+  fetchGatewayCallRecords,
+  fetchRecordGatewayCalls,
   requestGatewayCallDeletion,
   revokeApiKey,
   saveRecordGatewayCalls,
@@ -27,6 +28,9 @@ export const apiKeyKeys = {
   recordCalls: (userId: string) => ["record-gateway-calls", userId] as const,
   /** The signed-in account's own deletion status. */
   deletion: (userId: string) => ["gateway-call-deletion", userId] as const,
+  /** One expanded SE key run's ordered indexed calls. */
+  runCalls: (userId: string, prefix: string, runId: string) =>
+    ["gateway-run-calls", userId, prefix, runId] as const,
 };
 
 /** The pending-write key for one account's key list. */
@@ -237,5 +241,24 @@ export function useRequestGatewayCallDeletion(userId: string) {
       client.setQueryData<GatewayCallDeletionStatus>(queryKey, /** Keep the newest committed generation. */ held => newestGatewayCallDeletion(held, response));
       void client.invalidateQueries({ queryKey });
     },
+  });
+}
+
+/** One expanded run's ordered calls from `/settings/gateway-calls/records`, kept live via `gateway_calls`. */
+export function useApiKeyRunCalls(userId: string, prefix: string, runId: string, enabled = true) {
+  const active = enabled && !!userId && !!prefix && !!runId;
+  const queryKey = apiKeyKeys.runCalls(userId, prefix, runId);
+  useLiveSubjects([active && liveSubject.gatewayCalls(userId)], queryKey);
+  return useInfiniteQuery({
+    queryKey,
+    initialPageParam: undefined as string | undefined,
+    queryFn: /** Read one chronological page of calls for this owner, key prefix, and run. */ ({
+      pageParam,
+      signal,
+    }) => fetchGatewayCallRecords({ seKeyPrefix: prefix, runSummaryId: runId, order: "asc", limit: 50, cursor: pageParam }, signal),
+    getNextPageParam: /** Continue with the API's opaque keyset cursor while more calls exist. */ (page) =>
+      page.nextCursor ?? undefined,
+    enabled: active,
+    staleTime: 0,
   });
 }

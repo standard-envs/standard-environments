@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import { PageSizeSelect } from "@/components/page-size-select";
 import { Button } from "@/components/ui/button";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroApiKeyRuns } from "@/lib/zero-reads";
 import { formatUsd, formatViewerDate } from "@/lib/utils";
+
+import { ApiKeyRunCalls } from "./api-key-run-calls";
 
 /** A measured total, with incomplete coverage distinguished from unknown and zero. */
 function usage(value: number, known: number, calls: number, money = false): string {
@@ -20,6 +22,7 @@ export function ApiKeyRuns({ prefix }: { prefix: string }) {
   const answer = useZeroApiKeyRuns(prefix, true);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
+  const [expandedRunIds, setExpandedRunIds] = useState<ReadonlySet<string>>(new Set());
   if (answer === ZERO_PENDING) return <p role="status" className="text-muted">Loading runs…</p>;
   if (!answer || !("runs" in answer)) return <p role="status" className="text-warn">Runs unavailable.</p>;
   const rows = answer.runs;
@@ -27,6 +30,12 @@ export function ApiKeyRuns({ prefix }: { prefix: string }) {
   if (current !== page) setPage(current);
   if (rows.length === 0) return <p className="text-faint">No runs recorded.</p>;
   const start = current * pageSize;
+  /** Toggle one run row's inline call list. */
+  const toggleRun = (runId: string) => setExpandedRunIds((opened) => {
+    const next = new Set(opened);
+    if (next.has(runId)) next.delete(runId); else next.add(runId);
+    return next;
+  });
   return (
     <div className="space-y-2">
       <div className="overflow-x-auto">
@@ -35,19 +44,45 @@ export function ApiKeyRuns({ prefix }: { prefix: string }) {
             {["Run", "Calls", "Input tokens", "Output tokens", "Cache read tokens", "Cache write tokens", "Cost", "Started", "Ended"].map((heading) => <th key={heading} className="whitespace-nowrap px-2 py-1 font-medium">{heading}</th>)}
           </tr></thead>
           <tbody className="divide-y divide-border">
-            {rows.slice(start, start + pageSize).map((run) => (
-              <tr key={run.runId}>
-                <td className="px-2 py-2 font-mono"><span className="block max-w-64 truncate" title={run.hasSession ? run.runId : undefined}>{run.hasSession ? run.runId : "No session"}</span></td>
-                <td className="px-2 py-2">{run.callCount.toLocaleString()}</td>
-                <td className="px-2 py-2">{usage(run.promptTokens, run.promptTokensKnown, run.callCount)}</td>
-                <td className="px-2 py-2">{usage(run.completionTokens, run.completionTokensKnown, run.callCount)}</td>
-                <td className="px-2 py-2">{usage(run.cacheReadTokens, run.cacheReadTokensKnown, run.callCount)}</td>
-                <td className="px-2 py-2">{usage(run.cacheWriteTokens, run.cacheWriteTokensKnown, run.callCount)}</td>
-                <td className="whitespace-nowrap px-2 py-2">{usage(run.costUsd, run.costUsdKnown, run.callCount, true)}</td>
-                <td className="whitespace-nowrap px-2 py-2">{run.startedAt == null ? "—" : formatViewerDate(new Date(run.startedAt).toISOString())}</td>
-                <td className="whitespace-nowrap px-2 py-2">{run.endedAt == null ? "—" : formatViewerDate(new Date(run.endedAt).toISOString())}</td>
-              </tr>
-            ))}
+            {rows.slice(start, start + pageSize).map((run) => {
+              const open = expandedRunIds.has(run.runId);
+              const panelId = `run-calls-${prefix}-${run.runId}`;
+              return (
+                <Fragment key={run.runId}>
+                  <tr>
+                    <td className="px-2 py-2 font-mono">
+                      <button
+                        type="button"
+                        aria-expanded={open}
+                        aria-controls={panelId}
+                        title={run.hasSession ? run.runId : undefined}
+                        onClick={() => toggleRun(run.runId)}
+                        className="block max-w-64 truncate text-left text-accent hover:underline"
+                      >
+                        {run.hasSession ? run.runId : "No session"}
+                      </button>
+                    </td>
+                    <td className="px-2 py-2">{run.callCount.toLocaleString()}</td>
+                    <td className="px-2 py-2">{usage(run.promptTokens, run.promptTokensKnown, run.callCount)}</td>
+                    <td className="px-2 py-2">{usage(run.completionTokens, run.completionTokensKnown, run.callCount)}</td>
+                    <td className="px-2 py-2">{usage(run.cacheReadTokens, run.cacheReadTokensKnown, run.callCount)}</td>
+                    <td className="px-2 py-2">{usage(run.cacheWriteTokens, run.cacheWriteTokensKnown, run.callCount)}</td>
+                    <td className="whitespace-nowrap px-2 py-2">{usage(run.costUsd, run.costUsdKnown, run.callCount, true)}</td>
+                    <td className="whitespace-nowrap px-2 py-2">{run.startedAt == null ? "—" : formatViewerDate(new Date(run.startedAt).toISOString())}</td>
+                    <td className="whitespace-nowrap px-2 py-2">{run.endedAt == null ? "—" : formatViewerDate(new Date(run.endedAt).toISOString())}</td>
+                  </tr>
+                  {open ? (
+                    <tr>
+                      <td colSpan={9} className="bg-elev/40 px-3 py-2">
+                        <section id={panelId} aria-label={`Calls for ${run.hasSession ? run.runId : "No session"}`}>
+                          <ApiKeyRunCalls key={`${answer.userId}:${prefix}:${run.runId}`} userId={answer.userId} prefix={prefix} runId={run.runId} />
+                        </section>
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>

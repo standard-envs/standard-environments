@@ -87,6 +87,7 @@ class GatewayCallRecordFilters:
     se_key_prefix: str | None = None
     key_kind: GatewayCallKeyKind | None = None
     session_id: str | None = None
+    run_summary_id: str | None = None
     saved_key: str | None = None
     model: str | None = None
     status: GatewayCallStatus | None = None
@@ -148,6 +149,7 @@ def _record_filter_fingerprint(filters: GatewayCallRecordFilters) -> str:
             "se_key_prefix": filters.se_key_prefix,
             "key_kind": filters.key_kind,
             "session_id": filters.session_id,
+            "run_summary_id": filters.run_summary_id,
             "saved_key": filters.saved_key,
             "model": filters.model,
             "status": filters.status,
@@ -309,6 +311,7 @@ def build_records_query(
         (rec.se_key_prefix, filters.se_key_prefix),
         (rec.key_kind, filters.key_kind),
         (rec.session, filters.session_id),
+        (rec.run_summary_id, filters.run_summary_id),
         (rec.saved_key, filters.saved_key),
         (rec.status, filters.status),
     ):

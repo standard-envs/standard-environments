@@ -6,8 +6,13 @@ import type { ZeroApiKeyRun, ZeroApiKeyRuns } from "@/lib/zero-reads";
 
 import { ApiKeyRuns } from "./api-key-runs";
 
-const mock = vi.hoisted(() => ({ read: vi.fn() }));
+const mock = vi.hoisted(() => ({ read: vi.fn(), callsMounted: vi.fn(), callsUnmounted: vi.fn() }));
 vi.mock("@/lib/zero-reads", () => ({ useZeroApiKeyRuns: mock.read }));
+vi.mock("./api-key-run-calls", () => ({
+  ApiKeyRunCalls: function StubCalls({ userId, prefix, runId }: { userId: string; prefix: string; runId: string }) {
+    return <p>calls:{userId}:{prefix}:{runId}</p>;
+  },
+}));
 
 /** A stored run summary, including counts of calls whose usage was measured. */
 function run(overrides: Partial<ZeroApiKeyRun> = {}): ZeroApiKeyRun {
@@ -87,4 +92,29 @@ it("pages every row without truncating the stored list and clamps after deletion
   view.rerender(<ApiKeyRuns prefix="one" />);
   expect(screen.getByText("new-0")).toBeInTheDocument();
   expect(screen.queryByText("new-50")).not.toBeInTheDocument();
+});
+
+it("opens and closes a session run or a no-session run to show its calls", () => {
+  mock.read.mockReturnValue(anchor([
+    run({ runId: "sess-hash", hasSession: true }),
+    run({ runId: "nosess-hash", hasSession: false, callCount: 1 }),
+  ]));
+  render(<ApiKeyRuns prefix="one" />);
+
+  const sessionBtn = screen.getByRole("button", { name: /sess-hash/ });
+  expect(sessionBtn).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("calls:alice:one:sess-hash")).not.toBeInTheDocument();
+
+  fireEvent.click(sessionBtn);
+  expect(sessionBtn).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("calls:alice:one:sess-hash")).toBeInTheDocument();
+
+  const noSessionBtn = screen.getByRole("button", { name: /No session/ });
+  fireEvent.click(noSessionBtn);
+  expect(noSessionBtn).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("calls:alice:one:nosess-hash")).toBeInTheDocument();
+
+  fireEvent.click(sessionBtn);
+  expect(sessionBtn).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("calls:alice:one:sess-hash")).not.toBeInTheDocument();
 });

@@ -1,0 +1,63 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T05:52:20.227534Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 named notes with rg for run_summary_id, gateway_calls, gateway-calls/records, gateway_key_runs, and apiKeys.runs; zero hits in any note. Notes were not re-read in full."
+  details: "Added run_summary_id equality filter on GET /settings/gateway-calls/records and inline run-calls view on Settings > API keys."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T05:52:20.227534Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 named notes with rg for run_summary_id, gateway_calls, gateway-calls/records, gateway_key_runs, and apiKeys.runs; zero hits in any note. Notes were not re-read in full."
+  details: "Added run_summary_id equality filter on GET /settings/gateway-calls/records and inline run-calls view on Settings > API keys."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T05:52:20.227534Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 named notes with rg for run_summary_id, gateway_calls, gateway-calls/records, gateway_key_runs, and apiKeys.runs; zero hits in any note. Notes were not re-read in full."
+  details: "Added run_summary_id equality filter on GET /settings/gateway-calls/records and inline run-calls view on Settings > API keys."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T05:52:20.227534Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 named notes with rg for run_summary_id, gateway_calls, gateway-calls/records, gateway_key_runs, and apiKeys.runs; zero hits in any note. Notes were not re-read in full."
+  details: "Added run_summary_id equality filter on GET /settings/gateway-calls/records and inline run-calls view on Settings > API keys."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T05:52:20.227534Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 named notes with rg for run_summary_id, gateway_calls, gateway-calls/records, gateway_key_runs, and apiKeys.runs; zero hits in any note. Notes were not re-read in full."
+  details: "Added run_summary_id equality filter on GET /settings/gateway-calls/records and inline run-calls view on Settings > API keys."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T05:52:20.227534Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 named notes with rg for run_summary_id, gateway_calls, gateway-calls/records, gateway_key_runs, and apiKeys.runs; zero hits in any note. Notes were not re-read in full."
+  details: "Added run_summary_id equality filter on GET /settings/gateway-calls/records and inline run-calls view on Settings > API keys."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T05:52:20.227534Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 named notes with rg for run_summary_id, gateway_calls, gateway-calls/records, gateway_key_runs, and apiKeys.runs; zero hits in any note. Notes were not re-read in full."
+  details: "Added run_summary_id equality filter on GET /settings/gateway-calls/records and inline run-calls view on Settings > API keys."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T05:52:20.227534Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 named notes with rg for run_summary_id, gateway_calls, gateway-calls/records, gateway_key_runs, and apiKeys.runs; zero hits in any note. Notes were not re-read in full."
+  details: "Added run_summary_id equality filter on GET /settings/gateway-calls/records and inline run-calls view on Settings > API keys."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent9/sta-510-meta-run-calls"
+  at: "2026-12-15T05:52:20.227534Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 named notes with rg for run_summary_id, gateway_calls, gateway-calls/records, gateway_key_runs, and apiKeys.runs; zero hits in any note. Notes were not re-read in full."
+  details: "Added run_summary_id equality filter on GET /settings/gateway-calls/records and inline run-calls view on Settings > API keys."
