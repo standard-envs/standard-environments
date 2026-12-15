@@ -106,18 +106,21 @@ def test_canary_job_role_waits_for_the_iam_api() -> None:
     )
 
 
-def test_a_canary_account_holds_no_grant_on_the_batch_bucket() -> None:
+def test_a_canary_account_holds_a_bucket_grant_only_on_the_cas_bucket() -> None:
     """A canary VM account reaches the Batch bucket only through its managed folder."""
-    for kind in (
-        "google_storage_bucket_iam_member",
-        "google_storage_bucket_iam_binding",
-        "google_storage_bucket_iam_policy",
-    ):
-        assert not [
-            b
-            for b in _blocks(kind)
-            if "google_storage_bucket.batch" in b and "canary_runner" in b
-        ]
+    cas = r"^\s*bucket\s*=\s*data\.google_storage_bucket\.cas\.name\s*$"
+    canary = [
+        block
+        for kind in (
+            "google_storage_bucket_iam_member",
+            "google_storage_bucket_iam_binding",
+            "google_storage_bucket_iam_policy",
+        )
+        for block in _blocks(kind)
+        if "canary" in block
+    ]
+    assert canary
+    assert all(re.search(cas, block, re.MULTILINE) for block in canary)
 
 
 def test_skill2env_phase_outputs_allow_progress_replacement_without_control_writes():

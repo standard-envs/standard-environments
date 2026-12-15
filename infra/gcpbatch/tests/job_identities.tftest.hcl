@@ -144,6 +144,8 @@ run "canary_accounts_hold_no_project_wide_storage_role" {
     }
   }
 
+  # An exact set, not a "roles/storage" deny-list: a basic role such as editor reaches buckets too.
+  # A new runner project role fails here until its storage reach is checked and listed.
   assert {
     condition = toset([for grant in google_project_iam_member.canary_runner_roles : grant.role]) == toset([
       "roles/artifactregistry.reader", "roles/batch.agentReporter", "roles/logging.logWriter", "roles/serviceusage.serviceUsageConsumer",
