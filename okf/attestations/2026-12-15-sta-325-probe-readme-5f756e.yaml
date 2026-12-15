@@ -1,0 +1,12 @@
+- note: "okf/architectures/network-topology.md"
+  by: "claude/sta-325-probe-readme"
+  at: "2026-12-15T15:45:27.040250Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because infra/gcpbatch/README.md changed. Searched this note for README references (lines 15, 120-122) and read 116-124 (NAT billing and settings pointer): the README text they cite is unchanged by this PR, which only adds the identity probe subsection. Body not re-read; the note does not describe the probe."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/sta-325-probe-readme"
+  at: "2026-12-15T15:45:29.352356Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because its resource infra/gcpbatch/README.md changed. Read lines 5, 20 and 47-49: the cited platform-gateway section still exists unchanged (## Platform gateway in the README). Body not re-read; the runbook's steps do not cover the identity probe."
