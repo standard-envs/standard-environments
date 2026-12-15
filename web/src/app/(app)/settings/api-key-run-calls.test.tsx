@@ -107,6 +107,8 @@ it("loads a run's calls in order, updates on gateway_calls live wakes, and pages
   // Cursor pagination appends the next page in order.
   fireEvent.click(screen.getByRole("button", { name: "Load more calls" }));
   await waitFor(() => expect(screen.getByText("gemini-4")).toBeInTheDocument());
+  const modelsAfterPageTwo = screen.getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[0].textContent);
+  expect(modelsAfterPageTwo).toEqual(["claude-sonnet-5-5", "gpt-6.1", "claude-opus-5-5", "gemini-4"]);
   expect(screen.getByText("client_disconnected")).toHaveClass("text-warn");
   // Deletion cutoff wake immediately clears rows before worker cleanup runs.
   pageOneItems = [];
