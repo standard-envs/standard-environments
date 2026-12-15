@@ -50,58 +50,7 @@ UUID. Keep the map stable through submission.
 Use disposable objects to check that each VM can read its manifest, append and
 resume live output, overwrite its completion marker, and is denied writes to
 a sibling prefix. Check the actual VM identity, job secret, CAS handoff and
-quota before wider rollout.
-
-Run the standalone canary identity probe inside a Batch VM executing as the
-canary service account against a dedicated synthetic `<canary-uuid>` (never a
-live GE job, since the probe writes synthetic `done.json` and
-`live/<trial>-<nonce>/batches/` objects under `jobs/<canary-uuid>/<phase>/`). The stock
-`gcpbatch` runner image does not pre-install `ge-core`, so keep `python` as the
-container entrypoint, pass `/opt/ge/runner_bootstrap.py` as its first argument,
-and set `GE_CODE_STORE` and `GE_CODE_WHEELS` to load `ge-core` wheels from CAS:
-
-```bash
-python /opt/ge/runner_bootstrap.py ge_core.gcp_batch.identity_probe \
-  --project <project> \
-  --bucket <batch-bucket> \
-  --job-id <canary-uuid> \
-  --other-job-id <sibling-uuid> \
-  --phase agent \
-  --trial-name probe-trial \
-  --seed-manifest \
-  --own-secret ge-job-<canary-uuid> \
-  --other-secret ge-job-<sibling-uuid> \
-  --cas-bucket <cas-bucket> \
-  --cas-read-digest sha256:<existing-digest> \
-  --cas-write-probe \
-  --format json
-```
-
-In environments where `ge-core` is already installed, run
-`python -m ge_core.gcp_batch.identity_probe` with the same flags directly.
-
-Pass `--seed-manifest` when no synthetic `manifest.json` was pre-staged under
-`jobs/<canary-uuid>/<phase>/` (the probe refuses to overwrite an existing
-`manifest.json`). `--phase` defaults to `agent` and `--trial-name` defaults to
-`probe-trial` (the probe appends a per-run nonce so existing trials are not
-modified). `--own-secret`, `--other-secret`, `--cas-bucket`,
-`--cas-read-digest`, and `--cas-write-probe` are optional: Terraform does not
-create `ge-job-<canary-uuid>`, so create that secret and grant the canary
-account `roles/secretmanager.secretAccessor` before passing `--own-secret` (or
-omit `--own-secret` when no secret is staged), and omit `--cas-write-probe` to
-avoid creating an immutable synthetic object under `sha256/`. The CAS
-write-outside-`sha256/` deny check runs only when `--cas-bucket` is set, and
-the sibling secret read deny check runs only when `--other-secret` is set. The probe prints one `PASS`/`FAIL` verdict per check
-that ran (plain or JSON) and exits `0` only when every configured allow check
-succeeds (including `LiveRelayPush._highest_sequence` prefix listing and
-`done.json` overwrite) and every configured deny check (sibling
-write/read/list, plus CAS write outside `sha256/` and sibling secret read when
-configured) is refused with HTTP `403` / `PermissionDenied`; omitted optional
-checks are not verified by exit `0`. If a deny write unexpectedly succeeds, the
-probe attempts best-effort cleanup of the synthetic object it wrote and reports
-the cleanup outcome in the `FAIL` detail.
-
-Finish the canaries before removing their
+quota before wider rollout. Finish the canaries before removing their
 Terraform entries or downgrading the worker. Keep `retain_canary_job_objects_role`
 enabled between canaries so the next one reuses the role ID. The flag defaults
 to `false`. Removing the managed folders preserves the stored objects. The
