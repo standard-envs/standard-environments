@@ -38,8 +38,10 @@ may no longer see "hidden task N" under the same `board_id`, and nothing the pag
 aliases are unchanged, so a kept search or task could sit beside a hidden task's alias. A mounted
 card also clears one in the first render on another scope or board, or once a name it could match
 is gone. By task's search and pick and the task tables' searches compare each task's key, full
-and short name as one tuple (`taskNames`). Tools called's search compares the names of the kind
-it shows. Reordered rows, a name repeated under another configuration, value-only changes, added
+and short name as one tuple, and each stored task row by its key alone (`taskNames`), so a task
+whose row is gone clears them even when its names read the same, as twins named by their keys do.
+A row that comes back is an addition. Tools called's search compares the names of the kind it
+shows. Reordered rows, a name repeated under another configuration, value-only changes, added
 names and changes the input cannot name keep it. Each input holds the last names it saw only while
 it is mounted.
 

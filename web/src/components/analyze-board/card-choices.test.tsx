@@ -1,9 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { useLayoutEffect, useMemo } from "react";
+import { Profiler, useLayoutEffect, useMemo } from "react";
 import { describe, expect, it } from "vitest";
 import { CardChoices, ChoiceCard, HeldChoices, taskNames, useCardChoice, useCardInput, useHeldBoard } from "./card-choices";
+import { TaskBars } from "./board-bars";
 import { buildModel } from "./board-model";
-import { ToolTable } from "./board-tables";
+import { TaskTable, ToolTable } from "./board-tables";
 import type { View } from "./chart-primitives";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
@@ -72,6 +73,52 @@ function ToolsPage({ scope = "viewer-a", mounted = true, view = "base" as keyof 
 function ToolsBoard({ view }: { view: keyof typeof TOOL_VIEWS }) {
   const place = useHeldBoard("board-1", false), v = TOOL_VIEWS[view];
   return <HeldChoices place={place}><ChoiceCard id="b-tools"><ToolTable v={v} ids={v.m.order} /></ChoiceCard></HeldChoices>;
+}
+
+/** The stored fixture's three tasks named `twin` in three orgs, so each reads as its key, with the fixture's tools; `rows`
+    picks the stored task rows and `cells` reshapes the cells. */
+function twins(rows: (key: string) => boolean = () => true, cells: (c: Board["cells"][number]) => Board["cells"][number] = (c) => c) {
+  const base = stored as unknown as Board, keys = ["alpha/twin", "beta/twin", "gamma/twin"], [a, b] = buildModel(base).order;
+  const key = (task: string) => keys[base.tasks.findIndex((t) => t.task === task)];
+  return { ...base, tasks: base.tasks.map((t) => ({ ...t, task: key(t.task), org: key(t.task).split("/")[0], name: "twin" })).filter((t) => rows(t.task)),
+    cells: base.cells.map((c) => cells({ ...c, task: key(c.task) })), tool_names: TOOLS(a, b) } as Board;
+}
+
+/** Twin boards by what changed: as stored, `beta/twin`'s row gone with its cells kept, or every cell's mean moved. */
+const TWINS = { base: twins(), rowGone: twins((t) => t !== "beta/twin"), valuesMoved: twins(undefined, (c) => ({ ...c, mean: (c.mean ?? 0) + 1 })) };
+
+/** The inputs a task or tool can be named in, as drawn now. */
+const inputsNow = () => Object.fromEntries(["Find a task", "Task", "Search tasks", "Search tools"].map((label) => [label, (screen.getByLabelText(label) as HTMLInputElement).value]));
+
+/** By task, the task table and Tools called over one document `data`, under one scope and board, noting each commit. */
+function TwinCards({ data, onCommit }: { data: Board; onCommit: () => void }) {
+  const v = useMemo(() => { const m = buildModel(data); return { m, lineup: m.order, T: {} as View["T"], tau: "0.5", colorOf: () => "#3fa7d6" } as View; }, [data]);
+  return <Profiler id="twins" onRender={onCommit}><CardChoices scope="viewer-a" refused={false}><TwinBoard v={v} /></CardChoices></Profiler>;
+}
+
+/** The board around the three cards. */
+function TwinBoard({ v }: { v: View }) {
+  const place = useHeldBoard("board-1", false);
+  return <HeldChoices place={place}>
+    <ChoiceCard id="by-task"><TaskBars v={v} metric="wall_seconds" draw={() => null} /></ChoiceCard>
+    <ChoiceCard id="tasks"><TaskTable v={v} metric="wall_seconds" ids={v.m.order} /></ChoiceCard>
+    <ChoiceCard id="tools"><ToolTable v={v} ids={v.m.order} /></ChoiceCard>
+  </HeldChoices>;
+}
+
+/** Mount the cards over `TWINS.base` and return `draw`, which draws another document and gives the first commit's inputs. */
+function twinCards() {
+  const commits: ReturnType<typeof inputsNow>[] = [], onCommit = () => commits.push(inputsNow());
+  const { rerender } = render(<TwinCards data={TWINS.base} onCommit={onCommit} />);
+  return (data: Board) => { commits.length = 0; rerender(<TwinCards data={data} onCommit={onCommit} />); return commits[0]; };
+}
+
+/** Type `text` in both task searches and the tools search, and pick `task`. */
+function chooseTwin(text: string, task: string, tools = "exec") {
+  for (const label of ["Find a task", "Search tasks"]) fireEvent.change(screen.getByLabelText(label), { target: { value: text } });
+  fireEvent.change(screen.getByLabelText("Search tools"), { target: { value: tools } });
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: task } });
+  expect(inputsNow()).toEqual({ "Find a task": text, Task: task, "Search tasks": text, "Search tools": tools });
 }
 
 /** The text box named `name` as drawn now. */
@@ -172,6 +219,30 @@ describe("card choices", () => {
     // Joined with newlines, both would read "k\nc\nc\nc\nc".
     expect(names("k", "c\nc")).not.toEqual(names("k\nc\nc", "c"));
     expect(names("k", "c\nc")).toEqual(names("k", "c\nc"));
+  });
+
+  it("clears both task searches and the pick, not the tools search, in the first commit where a twin task's row is gone and its cells stay", () => {
+    // agent4's STA-977 input recheck case: a twin's name and a task with no row both read as the key, so the shown names match.
+    const shown = (m: View["m"]) => m.tasks.map((t) => [t, m.taskName(t), m.taskShort(t)]);
+    expect(shown(buildModel(TWINS.rowGone))).toEqual(shown(buildModel(TWINS.base)));
+    const draw = twinCards();
+    chooseTwin("twin", "beta/twin");
+    expect(draw(TWINS.rowGone)).toEqual({ "Find a task": "", Task: "alpha/twin", "Search tasks": "", "Search tools": "exec" });
+  });
+
+  it("keeps a fresh choice when the twin's row comes back, and clears it again in the first commit where the row goes again", () => {
+    const draw = twinCards();
+    chooseTwin("twin", "beta/twin");
+    draw(TWINS.rowGone);
+    chooseTwin("tw", "gamma/twin");
+    expect(draw(TWINS.base)).toEqual({ "Find a task": "tw", Task: "gamma/twin", "Search tasks": "tw", "Search tools": "exec" });
+    expect(draw(TWINS.rowGone)).toEqual({ "Find a task": "", Task: "alpha/twin", "Search tasks": "", "Search tools": "exec" });
+  });
+
+  it("keeps every search and the pick through a refresh that moves only the cells' numbers", () => {
+    const draw = twinCards();
+    chooseTwin("twin", "beta/twin");
+    expect(draw(TWINS.valuesMoved)).toEqual({ "Find a task": "twin", Task: "beta/twin", "Search tasks": "twin", "Search tools": "exec" });
   });
 
   it("keeps a card's display choice only for that card", () => {

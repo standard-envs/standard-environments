@@ -391,3 +391,27 @@ it("keeps By task's search when the same board adds a task in place, and clears 
   expect(choices(within(article))).toEqual({ ...chosen, search: "" });
   expect(byTaskArticle()).toBe(article);
 });
+
+/** `firstTokenRead` with its tasks keyed `alpha/twin`, `beta/twin` and `gamma/twin` and named `twin`, as twins in three orgs are stored, less the row of `gone`. */
+function twinRead(gone?: string) {
+  const twins = ["alpha/twin", "beta/twin", "gamma/twin"], keys = firstTokenRead().board.tasks.map((t) => t.task);
+  const read = JSON.parse(keys.reduce((text, key, i) => text.replaceAll(key, twins[i]), JSON.stringify(firstTokenRead()))) as ReturnType<typeof firstTokenRead>;
+  read.board.tasks = read.board.tasks.filter((t) => t.task !== gone).map((t) => ({ ...t, org: t.task.split("/")[0], name: "twin" }));
+  return read;
+}
+
+it("clears By task's find and pick in place when the same board drops a twin task's row but keeps its cells", async () => {
+  const { pages, first, other, chosen } = await pickInChart(twinRead());
+  const article = byTaskArticle();
+  await redraw(pages, twinRead(other));
+  expect(choices(within(article))).toEqual({ ...chosen, find: "", task: first });
+  expect(byTaskArticle()).toBe(article);
+});
+
+it("clears By task's table search in place when the same board drops a twin task's row but keeps its cells", async () => {
+  const { pages, chosen } = await chooseTable(false, twinRead());
+  const article = byTaskArticle();
+  await redraw(pages, twinRead("beta/twin"));
+  expect(choices(within(article))).toEqual({ ...chosen, search: "" });
+  expect(byTaskArticle()).toBe(article);
+});

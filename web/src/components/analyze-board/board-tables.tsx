@@ -15,7 +15,7 @@ interface TaskRow { key: string; search: string; sort: Record<string, number | n
 /** A table of tasks that opens on its first rows, with a search over task names and a way to show every row. */
 function PagedTable({ v, noun, headers, rows, names, sorts, empty, matchesAll }: {
   v: View; noun: string; headers: ReactNode[]; rows: TaskRow[];
-  /** What the search can name, the board's tasks unless given; a search over one now gone opens empty again. */
+  /** What the search can name, the board's tasks unless given; the search clears once one of them is gone. */
   names?: ReadonlySet<string>;
   /** The orders the reader may pick, the first being the opening one; each sorts descending, nulls last. */
   sorts: [key: string, label: string][]; empty: string; matchesAll?: (query: string) => boolean;

@@ -1696,8 +1696,10 @@ task's picked task are never kept (`useCardInput`): REST can name a task the vie
 see "hidden task N" under the same `board_id` (see "Rules that hide"), and no field the page reads
 says the aliases are unchanged. A mounted card also clears one in the first render on another scope
 or board, or once a name it could match is gone: By task's search and pick and the task tables'
-searches compare each task's key, full and short name as one tuple (`taskNames`), and Tools called's
-search the names of the kind it shows. Reordered rows, a name repeated under another configuration,
+searches compare each task's key, full and short name as one tuple, and each stored task row by its
+key alone (`taskNames`), so a task whose row is gone clears them even when its names read the same,
+as twins named by their keys do; a row that comes back is an addition. Tools called's search
+compares the names of the kind it shows. Reordered rows, a name repeated under another configuration,
 value-only changes, added names and changes the input cannot name keep it; each input holds the last
 names it saw only while mounted. A 401, 403 or 404 on the drawn board's own reads (the groups
 summary, the page and the group read for a Standard board; the model summary and model rows for a

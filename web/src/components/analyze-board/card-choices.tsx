@@ -71,6 +71,9 @@ export function useCardChoice<T>(name: string, initial: T): [T, (value: T) => vo
   const key = place?.card != null ? `${place.card}:${name}` : null;
   const [value, set] = useAt(JSON.stringify([place?.scope ?? null, place?.board ?? null]), () => {
     const { held, scope, board } = place ?? {};
+    // Review finding (STA-977 local review, the kept store read during render) does not hold: a value comes back only when
+    // `held.scope` and `held.board` equal the place drawn now. A store over a kept row keeps its `board_id`, and a row
+    // deleted and built again gets a new one (analyze_stats.py), so its choices reset as ADR-0052 decides.
     return key && held && scope && board && held.scope === scope && held.board === board && held.values.has(key) ? held.values.get(key) as T : initial;
   });
   /** Show `next` and keep it for this card's next mount under the same scope and board. */
@@ -91,6 +94,8 @@ export function useCardInput<T>(initial: T, names: ReadonlySet<string>): [T, (va
   const at = JSON.stringify([place?.scope ?? null, place?.board ?? null]);
   const [state, setState] = useState({ at, names, value: initial });
   let now = state;
+  // Review finding (STA-977 local review, clearing for a lost name the value never matched) does not hold: the input
+  // ruling resets on any lost entry, since a search or pick could have named it, and an addition alone keeps it.
   if (state.at !== at) now = { at, names, value: initial };
   else if (state.names !== names) now = { at, names, value: [...state.names].every((n) => names.has(n)) ? state.value : initial };
   if (now !== state) setState(now);
@@ -99,8 +104,8 @@ export function useCardInput<T>(initial: T, names: ReadonlySet<string>): [T, (va
   return [now.value, set];
 }
 
-/** Each task of `m` as a search or pick names it, key, full and short name in one tuple, so a renamed, aliased or unnamed task
-    reads as gone. */
+/** Each task of `m` as a search or pick names it, key, full and short name in one tuple, and each stored task row by its key
+    alone, so a renamed or aliased task, or one whose row is gone though its names read the same, reads as gone. */
 export function taskNames(m: Model): ReadonlySet<string> {
-  return new Set(m.tasks.map((t) => JSON.stringify([t, m.taskName(t), m.taskShort(t)])));
+  return new Set([...m.tasks.map((t) => JSON.stringify([t, m.taskName(t), m.taskShort(t)])), ...m.d.tasks.map((t) => JSON.stringify([t.task]))]);
 }
