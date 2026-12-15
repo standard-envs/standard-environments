@@ -1,27 +1,5 @@
-"""Ticket 116 M3: the private, dataset-scoped app aggregate (SPEC 7.1).
-
-An import can carry a manifest app we have never reviewed. M3's answer is not
-"reject the dataset" and not "quietly add it to the shared catalog": it is a
-third place to put it -- this aggregate -- which belongs to exactly one
-published dataset and to nothing else.
-
-**Why a separate table rather than a scope column on `catalog_apps`.** A scope
-column is a flag, and a flag can be forgotten by the next writer, the next
-query, or the next selector. There is no column here an import could set to
-publish into the shared catalog and no foreign key a catalog reader could join
-through, so `GET /catalog/apps` and ticket 113's selector cannot see these rows
-by construction rather than by remembering to filter. Promotion is a separate
-INSERT through the existing security-review path and it leaves these rows
-alone, as the historical record of what the import actually observed.
-
-`CanonicalDatasetPrivateComponent` is the private half of a publication's
-component binding, deliberately a sibling of M2's
-`canonical_dataset_components` rather than a nullable column on it: the two
-carry different foreign keys -- one into the reviewed registry, one into this
-dataset's own private aggregate -- and answer to different lifecycles. A
-deferred constraint trigger (in migration `116b1c2d3e4f`) proves an app
-identity appears in exactly one of the two per dataset.
-"""
+"""Dataset-scoped apps (SPEC 7.1). Migration 116b1c2d3e4f enforces one binding
+per app identity in a dataset, either private or reviewed."""
 
 from __future__ import annotations
 
@@ -36,16 +14,8 @@ from ge_api.db.base import Base, created_at, digest_check
 
 
 class DatasetPrivateApp(Base):
-    """One unknown-but-complete manifest app, bound to one published dataset.
-
-    Deliberately not a `catalog_apps` row with a scope column. There is no
-    field here an import could set to publish this into the shared catalog,
-    and no foreign key a catalog reader could join through -- so
-    `GET /catalog/apps` and ticket 113's selector cannot see it by
-    construction rather than by remembering to filter. Promotion is a
-    separate INSERT through the existing security-review path, and it leaves
-    this row alone as the historical record of what the import observed.
-    """
+    """An unreviewed manifest app belongs to one published dataset.
+    Promotion requires a separate `catalog_apps` row and preserves the import."""
 
     __tablename__ = "dataset_private_apps"
     __table_args__ = (
