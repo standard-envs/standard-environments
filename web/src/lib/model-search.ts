@@ -4,6 +4,8 @@ import {
   OWNER_KEYS_PROVIDER,
   catalogModelMatchesId,
   catalogModelProvider,
+  currentListing,
+  ownKeyModels,
   gatewayModelId,
   isByokRoute,
 } from "@/lib/harness-routing";
@@ -34,6 +36,8 @@ export interface OpenRouterModelOption {
   readonly selfHosted?: boolean;
   /** Present only for a user-funded gateway route. */
   readonly credentialId?: string;
+  /** The fresh entry behind this key's option, independent of its displayed spelling. */
+  readonly ownKeyModel?: AgentCatalogModel;
   readonly credentialProvider?: string;
   readonly credentialLabel?: string;
   /** The freshest catalog that actually offered this option (PR 236,
@@ -95,7 +99,7 @@ export function catalogModelToOption(
 export function liveModelFromOption(option: OpenRouterModelOption): AgentCatalogModel {
   return {
     providerModelId: option.providerModelId,
-    harborModelName: option.providerModelId,
+    harborModelName: option.ownKeyModel?.harborModelName ?? option.providerModelId,
     ...(option.provider ? { provider: option.provider } : {}),
     displayName: option.displayName,
     contextLength: option.contextLength ?? null,
@@ -176,81 +180,63 @@ export function ownerKeysModelOptions(
 export function byokModelOptions(
   agent: AgentRosterEntry,
 ): readonly OpenRouterModelOption[] {
-  if (agent.state !== "available") return [];
-  return (agent.modelRoutes ?? []).flatMap((route) => {
-    if (!isByokRoute(route) || route.catalog.freshness === "unavailable") {
-      return [];
-    }
-    const options = route.catalog.models
-      ? route.catalog.models.map((model) =>
-          catalogModelToOption(model, "byo_api_key", route.catalog.freshness),
-        )
-      : route.catalog.choices.map((id) => idOnlyOption(id, "byo_api_key"));
-    return options.map((option) => ({
-      ...option,
-      credentialId: route.credentialId,
-      ...(route.provider ? { credentialProvider: route.provider } : {}),
-      ...(route.credentialLabel
-        ? { credentialLabel: route.credentialLabel }
-        : {}),
-    }));
-  });
+  return byokModelOptionsWithListings(agent, new Map());
 }
 
-/** Overlay credential listings on BYOK choices while preserving roster IDs;
- *  unavailable listings remove choices, and fresh listings replace them. */
+/** The same Harbor model on two credentials can have different prices and availability. */
+export function modelOptionKey(option: OpenRouterModelOption): string {
+  return option.credentialId
+    ? `${option.ownKeyModel?.harborModelName ?? option.providerModelId}\u0000byok:${option.credentialId}`
+    : option.providerModelId;
+}
+
+/** Preserve roster order and append each fresh listing's remaining models once. */
 export function byokModelOptionsWithListings(
   agent: AgentRosterEntry,
   listings: ReadonlyMap<string, CredentialModelListing>,
 ): readonly OpenRouterModelOption[] {
-  const fromRoster = byokModelOptions(agent).flatMap((option) => {
-    if (!option.credentialId) return [option];
-    const listing = listings.get(option.credentialId);
-    if (!listing) return [option];
-    if (listing.freshness === "unavailable") return [];
-    const priced = listing.items.find((model) => catalogModelMatchesId(model, option.providerModelId));
-    // A fresh listing is the whole account: a roster model missing from it
-    // is gone (Codex r2); a stale one keeps the id-only fallback.
-    if (!priced) return listing.freshness === "fresh" ? [] : [option];
-    return [
-      {
-        ...catalogModelToOption(
-          priced,
-          "byo_api_key",
-          listing.freshness ?? option.sourceFreshness,
-        ),
-        providerModelId: option.providerModelId,
-        credentialId: option.credentialId,
-        ...(option.credentialProvider
-          ? { credentialProvider: option.credentialProvider }
-          : {}),
-        ...(option.credentialLabel ? { credentialLabel: option.credentialLabel } : {}),
-      },
-    ];
-  });
-  // A fresh listing is the whole account (Codex r4): models it names that the
-  // roster snapshot never carried are selectable too.
-  // Deduplicated per credential (Codex r6): credential B's newly listed
-  // model is a row even when credential A's roster already names it.
-  const named = new Set(
-    fromRoster.map((option) => `${option.credentialId}\u0000${option.providerModelId}`),
-  );
-  const fromListings = (agent.modelRoutes ?? []).flatMap((route) => {
-    if (!isByokRoute(route)) return [];
-    const listing = listings.get(route.credentialId);
-    if (listing?.freshness !== "fresh") return [];
-    const credentialId = route.credentialId;
-    return listing.items
-      .filter((model) => !named.has(`${credentialId}\u0000${model.harborModelName}`) && !named.has(`${credentialId}\u0000${model.providerModelId}`))
-      .map((model) => ({
-        ...catalogModelToOption(model, "byo_api_key", listing.freshness),
-        providerModelId: model.harborModelName,
-        credentialId: route.credentialId as string,
-        ...(route.provider ? { credentialProvider: route.provider } : {}),
-        ...(route.credentialLabel ? { credentialLabel: route.credentialLabel } : {}),
-      }));
-  });
-  return [...fromRoster, ...fromListings];
+  if (agent.state !== "available") return [];
+  const held = new Map<string, OpenRouterModelOption>();
+  const extra = new Map<string, OpenRouterModelOption>();
+  for (const route of agent.modelRoutes ?? []) {
+    if (!isByokRoute(route)) continue;
+    const { catalog, credentialId } = route;
+    const listing = currentListing(route, listings.get(credentialId));
+    const freshness = listing?.freshness ?? catalog.freshness;
+    if (freshness === "unavailable" || (catalog.freshness === "unavailable" && freshness !== "fresh")) continue;
+    const key = { credentialId, credentialProvider: route.provider, credentialLabel: route.credentialLabel };
+    const items = listing?.freshness === "fresh" ? listing.items : catalog.models;
+    if (items && freshness === "fresh") {
+      const { models, byId } = ownKeyModels(agent, route, items);
+      const ids = catalog.models?.map((model) => model.harborModelName) ?? catalog.choices;
+      /** Mark roster entries first so later listing-only models follow the roster. */
+      function add(model: AgentCatalogModel, group: Map<string, OpenRouterModelOption>) {
+        const option = { ...catalogModelToOption(model, "byo_api_key", freshness), ...key, ownKeyModel: model };
+        group.set(modelOptionKey(option), option);
+      }
+      const remaining = new Set(models);
+      for (const id of ids) {
+        const model = byId.get(id);
+        if (model && remaining.delete(model)) add(model, held);
+      }
+      for (const model of remaining) add(model, extra);
+      continue;
+    }
+    // A stale response can price an existing ID but cannot add choices. _own_key_route embeds
+    // models only on whole, fresh stored cards, whose account lists have no expiry.
+    const options = catalog.models
+      ? catalog.models.map((model) => catalogModelToOption(model, "byo_api_key", catalog.freshness))
+      : catalog.choices.map((id) => idOnlyOption(id, "byo_api_key"));
+    for (const option of options) {
+      const providerModelId = option.providerModelId;
+      const priced = listing?.items.find((model) => catalogModelMatchesId(model, providerModelId));
+      const base = priced ? catalogModelToOption(priced, "byo_api_key", freshness) : option;
+      const row = { ...base, ...key, providerModelId };
+      held.set(modelOptionKey(row), row);
+    }
+  }
+  for (const [id, option] of extra) if (!held.has(id)) held.set(id, option);
+  return [...held.values()];
 }
 
 /** Whether an option carries real metadata, not just its id echoed back as
@@ -267,10 +253,7 @@ export function mergeModelOptions(
   const byId = new Map<string, OpenRouterModelOption>();
   for (const group of groups) {
     for (const option of group) {
-      const routeIdentity = option.credentialId
-        ? `\u0000byok:${option.credentialId}`
-        : "";
-      const key = `${option.providerModelId}${routeIdentity}`;
+      const key = modelOptionKey(option);
       const existing = byId.get(key);
       if (!existing) {
         byId.set(key, option);
@@ -288,11 +271,20 @@ export function mergeModelOptions(
   return [...byId.values()];
 }
 
+/** Both supported spellings remain searchable when this box displays the saved one. */
+export function modelOptionIds(option: OpenRouterModelOption): string[] {
+  const model = option.ownKeyModel;
+  return model ? [model.harborModelName, model.gatewaySelectionId ?? model.providerModelId] : [option.providerModelId];
+}
+
+/** Search model IDs and the display name with the same casing policy. */
+function searchTerms(option: OpenRouterModelOption): string[] {
+  return [...modelOptionIds(option), option.displayName].map((term) => term.toLowerCase());
+}
+
+/** Exact spelling ranks ahead of a prefix or substring. */
 function tier(option: OpenRouterModelOption, needle: string): 0 | 1 | 2 {
-  const haystacks = [
-    option.providerModelId.toLowerCase(),
-    option.displayName.toLowerCase(),
-  ];
+  const haystacks = searchTerms(option);
   if (haystacks.some((haystack) => haystack === needle)) return 0;
   if (haystacks.some((haystack) => haystack.startsWith(needle))) return 1;
   return 2;
@@ -313,9 +305,7 @@ export function rankAndFilterModelOptions(
   const matched = options.filter(
     (option) =>
       (!freeOnly || option.isFree) &&
-      (!needle ||
-        option.providerModelId.toLowerCase().includes(needle) ||
-        option.displayName.toLowerCase().includes(needle)),
+      (!needle || searchTerms(option).some((term) => term.includes(needle))),
   );
   if (!needle) return matched;
   return [...matched].sort((left, right) => {

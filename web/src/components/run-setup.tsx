@@ -91,6 +91,7 @@ function gatewayPickDelisted(
   return (
     target.providerModelId !== undefined &&
     target.providerModelId !== gatewayModelId(agent) &&
+    !agentOffersByokModel(agent, target.providerModelId, target.credentialId) &&
     gatewayPickPastPage(agent, target.providerModelId, target.gateway) &&
     confirmedDelisted.has(delistedTargetKey(target.harness, target.providerModelId))
   );

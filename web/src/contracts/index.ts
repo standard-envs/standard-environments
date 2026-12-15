@@ -511,6 +511,8 @@ export interface AgentModelPrice {
 export interface AgentCatalogModel {
   readonly providerModelId: string;
   readonly harborModelName: string;
+  /** The accepted selection ID when the picker offers the Harbor name instead. */
+  readonly gatewaySelectionId?: string;
   /** Catalog provider id ("openrouter", "cheaperinference") for gateway rows;
    *  absent for direct and self-hosted catalogs. Labels derive from it. */
   readonly provider?: string;
