@@ -176,7 +176,7 @@ def test_zero_pilot_vm_and_data_disk_are_always_on(sku, resource):
     ],
 )
 def test_zero_pilot_row_leaves_near_misses_unattributed(resource):
-    """A name that only starts like the pilot's, or no name at all, is not claimed."""
+    """The row does not claim a lookalike name or a line with no name."""
     facts = BillLineFacts(
         "Compute Engine", "E2 Instance Core running in Americas", resource, False
     )

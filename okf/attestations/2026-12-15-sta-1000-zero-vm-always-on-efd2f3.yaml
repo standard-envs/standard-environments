@@ -2,6 +2,13 @@
   by: "agent2/sta-1000-zero-vm-always-on"
   at: "2026-12-15T05:04:13.323419Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read cost_classes.py lines 1-145 in full and the Who pays section (lines 295-335) after the edit, and compared the new zero-pilot sentences (lines 316-324) with the rows (:95-107), COST_CLASS_VERSION (:24), import_window in billing_sync.py (classify, stored version, restatement flag), month_lines in compute_usage.py (:107-140) and is_transfer_bill_line and _CONTROL_PLANE_VM_RE in pricing.py (:142, :252-261). Searched usage_allocate.py and compute_usage.py for cost_class use (RUN_COMPUTE filters only, not read in full), compute_charges.py and transfer_metering.py for ComputeBillLine (none), cost_jumps.py and compute_usage_stored.py for cost-class use (none). Did not re-read the books, recording, bill, month-close, charges or access sections."
-  details: "Documented COST_CLASS_VERSION 2026-12-15.1 (STA-1000): the zero-pilot row claims Compute Engine lines for ge-dev-zero and ge-dev-zero-data as always-on after control-plane-vms; stored lines keep their class; transfer billed cents unchanged."
+  details: "Documented COST_CLASS_VERSION 2026-12-15.1 (STA-1000): the zero-pilot row claims Compute Engine lines for ge-dev-zero and ge-dev-zero-data as always-on after control-plane-vms; stored lines keep their class; transfer billed cents unchanged.\nRetraction: Retracting the first stamp: it describes the Who pays wording before the noslop edit, which this PR's second stamp replaces."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent2/sta-1000-zero-vm-always-on"
+  at: "2026-12-15T05:11:07.988677Z"
+  kind: reread
+  status: pass
+  method: "After the wording edit, read the Who pays section (lines 295-336) and cost_classes.py lines 94-110 and 24, and compared the zero-pilot sentences (lines 317-324) with the rows (:95-107), the row order (reservation-hold, review-runners, batch-vm before zero-pilot) and COST_CLASS_VERSION (:24). The earlier read of import_window in billing_sync.py, month_lines in compute_usage.py, pricing.py :142 and :252-261, and the searches of usage_allocate.py, compute_charges.py, transfer_metering.py, cost_jumps.py and compute_usage_stored.py stand from the first stamp; I did not read them again after this edit. Did not re-read the books, recording, bill, month-close, charges or access sections."
+  details: "Reworded the zero-pilot sentences (STA-1000) and added that a line an earlier row matches keeps that row's class; facts unchanged: version 2026-12-15.1, ge-dev-zero and ge-dev-zero-data as always-on after control-plane-vms, stored lines keep their class, transfer billed cents unchanged."

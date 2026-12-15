@@ -98,7 +98,7 @@ COST_CLASS_ROWS: tuple[CostClassRow, ...] = (
         CostClass.ALWAYS_ON,
         resource=r"(^|/)ge-dev-(main|temporal)(-scratch)?$",
     ),
-    # The Zero pilot VM and its 50 GiB data disk, both declared in `zero.tf`.
+    # The Zero pilot VM and its data disk, both declared in `zero.tf`.
     CostClassRow(
         "zero-pilot",
         "Compute Engine",
