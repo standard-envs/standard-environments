@@ -864,34 +864,60 @@ it("names the counts and thresholds of a judge criterion too small for either ag
   expect(await screen.findByText(/1 run group and 2 cases/)).toBeInTheDocument();
 });
 
-it("names what a model board's statistics compare, and leaves Standard's wording", async () => {
-  // A model board names each row by its saved group, as the builder writes it.
-  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) } });
+it("keeps truthful legacy model board wording without full_rounds, and uses complete wording with full_rounds", async () => {
+  // Legacy model board without full_rounds still has complete=false, compared=true.
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
+  mount([row(A)]);
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
+  expect(await screen.findByText("Needs three or more model groups with attempts sharing two or more tasks.")).toBeTruthy();
+  cleanup();
+
+  // New full_rounds model board uses complete model groups wording.
+  serve({ board: { ...stored, full_rounds: true, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) } });
   mount([row(A)]);
   fireEvent.click(await screen.findByText("Show detailed statistics"));
   expect(await screen.findByText("Needs three or more complete model groups sharing two or more tasks.")).toBeTruthy();
   cleanup();
+
   serve();
   mount([row(A)]);
   fireEvent.click(await screen.findByText("Show detailed statistics"));
   expect(await screen.findByText("Needs three or more run groups sharing two or more tasks.")).toBeTruthy();
-  expect(screen.queryByText(/complete model groups?/)).toBeNull();
+  expect(screen.queryByText(/complete model groups?|model groups? with attempts/)).toBeNull();
 });
 
-it("picks a model board's presets from its complete groups", async () => {
-  // A model board names each row by its saved group, as the builder writes it.
-  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) } });
-  const select = mount([]);
-  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
+it("keeps All compared preset on legacy model boards (with and without d.compared) and All complete on full_rounds boards", async () => {
   const every = stored.configurations.map((c) => `group:${c.key}`);
+  const legacyModelConfigs = stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true }));
+
+  // Legacy model board without d.compared keeps All compared (N) selecting both partial groups.
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: legacyModelConfigs } });
+  const selectLegacy = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
+  fireEvent.click(screen.getByRole("button", { name: `All compared (${every.length})` }));
+  expect(new Set(selectLegacy.mock.lastCall![0])).toEqual(new Set(every));
+  cleanup();
+
+  // Legacy model board with explicit d.compared also keeps All compared (N).
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: legacyModelConfigs, compared: { configs: stored.configurations.map((c) => c.key), tasks: 3 } } });
+  const selectLegacyCompared = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
   fireEvent.click(screen.getByRole("button", { name: "Top 3 by reward" }));
-  expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
+  expect(new Set(selectLegacyCompared.mock.lastCall![0])).toEqual(new Set(every));
+  fireEvent.click(screen.getByRole("button", { name: `All compared (${every.length})` }));
+  expect(new Set(selectLegacyCompared.mock.lastCall![0])).toEqual(new Set(every));
+  cleanup();
+
+  // New full_rounds model board uses All complete (N).
+  serve({ board: { ...stored, full_rounds: true, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) } });
+  const selectNew = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
   fireEvent.click(screen.getByRole("button", { name: `All complete (${every.length})` }));
-  expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
+  expect(new Set(selectNew.mock.lastCall![0])).toEqual(new Set(every));
 });
 
-/** The stored board as a model board, each row a saved model group as #1382's builder writes it. */
-const MODEL_BOARD = { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) };
+/** The stored board as a legacy model board, each row a saved model group as #1382's builder wrote it. */
+const MODEL_BOARD = { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) };
 
 it("shows 'No complete round yet.' only for known new empty statistics and never on legacy, held, stale, or filtered states", async () => {
   const emptyStats = {

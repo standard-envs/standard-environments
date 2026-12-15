@@ -12,3 +12,45 @@
   status: unknown
   method: "Dependency-only: rg -n '\\b(compared_set|_selection|_failed_attempts|full_rounds|leading.incomplete|BOARD_SECTIONS|_SHAPE_DIGEST|analyze\\.json)\\b' okf/architectures/docs-authoring.md returned 0 hits; file not read in full."
   details: "Dependency of services/api/src/ge_api/docs_seed/analyze.json; STA-867 updates prose in existing block analyze-metrics-p with no authoring schema or target change."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent9/sta-867-analyze-full-rounds"
+  at: "2026-12-15T08:08:05.153284Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: rg -n '\\b(BenchmarkLeaderboardRow|merge_original_configurations|merged_field_label|included_effort_label|effective_reasoning_effort|full_rounds|_SHAPE_DIGEST|compared_set)\\b' returned 0 hits across these 4 files; files not read in full."
+  details: "Dependency of schemas.py/leaderboard_groups.py; STA-867 adds build-only PrivateAttr _included_effort_label (never serialized) and shared merged_field_label helper with no contract change here."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-867-analyze-full-rounds"
+  at: "2026-12-15T08:08:05.153284Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: rg -n '\\b(BenchmarkLeaderboardRow|merge_original_configurations|merged_field_label|included_effort_label|effective_reasoning_effort|full_rounds|_SHAPE_DIGEST|compared_set)\\b' returned 0 hits across these 4 files; files not read in full."
+  details: "Dependency of schemas.py/leaderboard_groups.py; STA-867 adds build-only PrivateAttr _included_effort_label (never serialized) and shared merged_field_label helper with no contract change here."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-867-analyze-full-rounds"
+  at: "2026-12-15T08:08:05.153284Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: rg -n '\\b(BenchmarkLeaderboardRow|merge_original_configurations|merged_field_label|included_effort_label|effective_reasoning_effort|full_rounds|_SHAPE_DIGEST|compared_set)\\b' returned 0 hits across these 4 files; files not read in full."
+  details: "Dependency of schemas.py/leaderboard_groups.py; STA-867 adds build-only PrivateAttr _included_effort_label (never serialized) and shared merged_field_label helper with no contract change here."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-867-analyze-full-rounds"
+  at: "2026-12-15T08:08:05.153284Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: rg -n '\\b(BenchmarkLeaderboardRow|merge_original_configurations|merged_field_label|included_effort_label|effective_reasoning_effort|full_rounds|_SHAPE_DIGEST|compared_set)\\b' returned 0 hits across these 4 files; files not read in full."
+  details: "Dependency of schemas.py/leaderboard_groups.py; STA-867 adds build-only PrivateAttr _included_effort_label (never serialized) and shared merged_field_label helper with no contract change here."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-867-analyze-full-rounds"
+  at: "2026-12-15T08:08:07.628988Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: rg -n '\\b(BenchmarkLeaderboardRow|merge_original_configurations|merged_field_label|included_effort_label|effective_reasoning_effort|full_rounds|_SHAPE_DIGEST|compared_set)\\b' hit lines 640 and 642 (effective_reasoning_effort); read lines 638-648; rest of file not read."
+  details: "Dependency of schemas.py; trial/handoff effective_reasoning_effort serialization is unchanged by PrivateAttr _included_effort_label."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/sta-867-analyze-full-rounds"
+  at: "2026-12-15T08:08:10.172948Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: rg -n '\\b(BenchmarkLeaderboardRow|merge_original_configurations|merged_field_label|included_effort_label|effective_reasoning_effort|full_rounds|_SHAPE_DIGEST|compared_set)\\b' hit lines 553, 604 (_SHAPE_DIGEST) and 1787 (effective_reasoning_effort); read lines 550-560, 600-610, 1784-1792; rest of file not read."
+  details: "Dependency of schemas.py/leaderboard_groups.py; serialized BenchmarkLeaderboardRow shape and public _SHAPE_DIGEST refresh contract stand unchanged."

@@ -893,14 +893,17 @@ it("reads the verdict's held pairs from the compared set on a legacy board with 
   expect(screen.getByText((text) => text.includes(`2 of the 3 pairs hold after the Holm adjustment: ${v.m.label.c0} over ${v.m.label.c1}`))).toBeTruthy();
 });
 
-it("names the compared set in the significance (i) details without the removed fallback clause", () => {
+it("preserves legacy compared-set fallback details without full_rounds, and uses complete-only wording with full_rounds", () => {
   const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
-  const v = patched({ ...d, compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
-  expect(v.m.compared).toEqual(["c0", "c1", "c2"]);
-  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks; the lineup does not change it\./);
-  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(v, "", "0.5")).not.toMatch(/fewer than three/);
-  expect(CARDS.find((c) => c.id === "k-diff")!.detail!(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks/);
+  const legacy = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  expect(legacy.m.compared).toEqual(["c0", "c1", "c2"]);
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(legacy, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task; the lineup does not change it\./);
+  expect(CARDS.find((c) => c.id === "k-diff")!.detail!(legacy, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks/);
   expect(patched({}).m.compared).toEqual(patched({}).m.complete);
+
+  const rebuilt = patched({ ...d, full_rounds: true, compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(rebuilt, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks; the lineup does not change it\./);
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(rebuilt, "", "0.5")).not.toMatch(/fewer than three/);
 });
 
 it("names a rank in its hover as taken on the shared tasks", () => {
@@ -909,22 +912,37 @@ it("names a rank in its hover as taken on the shared tasks", () => {
   expect((opt.tooltip as { formatter: (p: unknown) => string }).formatter({ dataIndex: 0 })).toMatch(/Rank on the shared tasks/);
 });
 
-it("names complete groups in omnibus help for both model and Standard boards", () => {
-  const modelBoard = patched({ group: { ...stored.group, kind: "model" } }).m, standard = patched({}).m;
-  expect(whatWhy(modelBoard, "omnibus").what).toMatch(/complete model groups/);
-  expect(whatWhy(modelBoard, "omnibus").what).not.toMatch(/with attempts|leading ones by tasks covered/);
-  expect(whatWhy(standard, "omnibus").what).toMatch(/complete run groups/);
-  expect(whatWhy(standard, "omnibus").what).not.toMatch(/leading ones by tasks covered/);
+it("keeps legacy omnibus help wording without full_rounds, and names complete groups with full_rounds", () => {
+  const legacyModel = patched({ group: { ...stored.group, kind: "model" } }).m;
+  const legacyStandard = patched({}).m;
+  expect(whatWhy(legacyModel, "omnibus").what).toMatch(/model groups with attempts/);
+  expect(whatWhy(legacyModel, "omnibus").what).not.toMatch(/compared run groups|leading ones by tasks covered/);
+  expect(whatWhy(legacyStandard, "omnibus").what).toMatch(/compared run groups/);
+  expect(whatWhy(legacyStandard, "omnibus").what).toMatch(/: the complete ones, or with fewer than three, the leading ones by tasks covered\./);
+
+  const newModel = patched({ full_rounds: true, group: { ...stored.group, kind: "model" } }).m;
+  const newStandard = patched({ full_rounds: true }).m;
+  expect(whatWhy(newModel, "omnibus").what).toMatch(/complete model groups/);
+  expect(whatWhy(newModel, "omnibus").what).not.toMatch(/with attempts|leading ones by tasks covered/);
+  expect(whatWhy(newStandard, "omnibus").what).toMatch(/complete run groups/);
+  expect(whatWhy(newStandard, "omnibus").what).not.toMatch(/leading ones by tasks covered/);
 });
 
-it("names a model board's complete compared set in the significance (i) details", () => {
+it("names a legacy model board's compared set truthfully (with and without d.compared) and a new board's as complete", () => {
   const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
-  const v = patched({ ...d, group: { ...d.group, kind: "model" }, configurations: d.configurations.map((c) => ({ ...c, complete: true, compared: true })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
-  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(v, "", "0.5")).toMatch(/^Over 3 complete model groups on 2 shared tasks; the lineup does not change it\./);
+  const legacyWithCompared = patched({ ...d, group: { ...d.group, kind: "model" }, configurations: d.configurations.map((c) => ({ ...c, complete: false, compared: true })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(legacyWithCompared, "", "0.5")).toMatch(/^Over 3 model groups with attempts on 2 shared tasks; the lineup does not change it\./);
+
+  const legacyWithoutCompared = patched({ ...d, group: { ...d.group, kind: "model" }, configurations: d.configurations.map((c) => ({ ...c, complete: false, compared: true })), compared: undefined });
+  expect(legacyWithoutCompared.m.compared).toEqual(["c0", "c1", "c2"]);
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(legacyWithoutCompared, "", "0.5")).toMatch(/^Over 3 model groups with attempts on their shared tasks; the lineup does not change it\./);
+
+  const rebuiltModel = patched({ ...d, full_rounds: true, group: { ...d.group, kind: "model" }, configurations: d.configurations.map((c) => ({ ...c, complete: true, compared: true })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(rebuiltModel, "", "0.5")).toMatch(/^Over 3 complete model groups on 2 shared tasks; the lineup does not change it\./);
 });
 
-/** The stored board as a model board: each row a saved model group, as #1382's builder writes it. */
-const modelBoard = (configurations: Record<string, unknown>[] = stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true }))) =>
+/** The stored board as a legacy model board: each row a saved model group, as #1382's builder wrote it. */
+const modelBoard = (configurations: Record<string, unknown>[] = stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true }))) =>
   patched({ group: { ...stored.group, kind: "model" }, configurations });
 
 it("names a model board's rows by model and effort, and by saved name only between groups of one model", () => {

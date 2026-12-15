@@ -155,7 +155,7 @@ def test_three_complete_run_groups_are_the_compared_set_on_every_task():
     assert compared_set(cover, ["a", "b", "c"]) == (["a", "b", "c"], sorted(every))
 
 
-def test_a_sampled_board_compares_the_leading_run_groups_on_the_tasks_they_share():
+def test_incomplete_run_groups_never_substitute_for_missing_complete_groups():
     """Incomplete run groups never enter the compared set when none are complete."""
     cover = {
         "a": _covering(0, 99),
@@ -173,7 +173,7 @@ def test_no_three_run_groups_on_two_shared_tasks_keeps_the_complete_set():
     assert compared_set(cover, ["a", "b"]) == (["a", "b"], sorted(_covering(0, 2)))
 
 
-def test_a_tie_keeps_fewer_run_groups_on_more_shared_tasks():
+def test_tied_incomplete_run_groups_stay_out_of_compared_set():
     """Tied partial coverages never replace an empty or small complete set."""
     cover = {k: _covering(0, 3) for k in ("a", "b", "c")} | {"d": _covering(0, 2)}
     assert compared_set(cover, []) == ([], [])

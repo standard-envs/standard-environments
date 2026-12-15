@@ -7,7 +7,7 @@ import {
 } from "./board-charts";
 import type { Built, Fit, View } from "./chart-primitives";
 import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
-import { bad, failedBy, fewN, fmt, INFO, meta, pIs, say, setName, type Model } from "./board-model";
+import { bad, failedBy, fewN, fmt, INFO, isFullRounds, meta, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
 import { mixAxes, SectorBalanced, SectorGate, SectorMarks, SectorRanks, SectorMix } from "./board-sectors";
@@ -42,7 +42,8 @@ export interface Card {
 }
 
 /** The set the field statistics compare, as a tooltip opens it; nothing below three run groups. */
-const overSet = (v: View) => (v.m.compared.length < 3 ? "" : `Over ${v.m.compared.length} ${setName(v.m, "run groups")} on ${v.m.shared ?? "their"} shared tasks; the lineup does not change it.`);
+const overSet = (v: View) => (v.m.compared.length < 3 ? "" : `Over ${v.m.compared.length} ${setName(v.m, "run groups")} on ${v.m.shared ?? "their"} shared tasks${
+  isFullRounds(v.m) || v.m.d.group.kind === "model" || v.m.compared.every((id) => v.m.cfg[id].complete) ? "" : ", those covering the most tasks, as fewer than three ran every task"}; the lineup does not change it.`);
 /** A ranking's note for a measure with no better direction: its order is by size alone. */
 const bySize = (v: View, k: string) => (meta(v.m, k).direction === "neutral" ? "Neither direction is better, so the order is by size alone." : undefined);
 

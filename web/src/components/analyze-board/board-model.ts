@@ -4,6 +4,12 @@ import { DEFAULT_EFFORT_LABEL, PROVIDER_DEFAULT } from "@/lib/effort-label";
 type Cell = Board["cells"][number];
 type ConfigRow = Board["configs"][number];
 
+/** Standard's legacy rule for choosing compared run groups on pre-STA-867 boards. */
+const STANDARD_RULE = ": the complete ones, or with fewer than three, the leading ones by tasks covered";
+
+/** Whether *m* was built under complete-rounds-only Analyze eligibility (STA-867). */
+export const isFullRounds = (m: Model): boolean => m.d.full_rounds === true;
+
 /** Why each measure matters; the label only where no registry row names the measure. A
     grader's reward dimensions carry no entry: they show under the grader's names. */
 export const INFO: Record<string, [label: string | null, what: string | null, why: string]> = {
@@ -43,7 +49,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   cover: ["Coverage (Cover@τ)", "At the line τ picked, from 0 to 1, the share of tasks whose mean reward reaches τ.", "Moving τ up shows the whole distribution: a run group that stays high at a high line solves tasks fully, not just partly."],
   pass_at_k: ["pass@k and pass^k", "pass@k: chance that at least one of k attempts reaches the line (unbiased estimator). pass^k: chance that all k do.", "pass@k is the ceiling with retries; pass^k is what you can rely on every time. The gap between them is luck."],
   ability: ["Rasch ability", "Ability θ from a fractional-response Rasch model: P(score) = sigmoid(θ − difficulty), fitted over every run group and task, ±1.96 standard errors.", "Puts run groups on one scale that accounts for which tasks each one ran, so partial coverage compares fairly."],
-  omnibus: ["Omnibus tests", "Friedman rank test and repeated-measures ANOVA across the complete run groups on the tasks they all share. Kendall's W is the effect size.", "One test of whether any run group differs, before any pairwise claim; it controls false positives across many models."],
+  omnibus: ["Omnibus tests", `Friedman rank test and repeated-measures ANOVA across the compared run groups on the tasks they all share${STANDARD_RULE}. Kendall's W is the effect size.`, "One test of whether any run group differs, before any pairwise claim; it controls false positives across many models."],
   gap: ["Paired gap on shared tasks", "Mean per-task difference between two run groups, 95% paired t interval, Holm-adjusted p (paired t, or the exact sign test when every difference is equal), and the smallest gap a paired t test detects at 80% power (Miller 2024).", "Pairing removes task difficulty; the adjusted p and the detectable gap say whether a difference is real or noise."],
   ranks: ["Rank intervals and tiers", "Each run group's rank in 4,000 bootstrap resamples of tasks (2.5th to 97.5th percentile), and tiers of run groups not significantly different from the tier leader after Holm adjustment.", "Ranks look precise but are not; the interval shows which places in a leaderboard are actually earned."],
   judge_dumbbell: ["Two graders, side by side", "Per run group: its mean reward from each of two graders, on the cases both graded, paired across this benchmark's groups by each task's case.", "Where two graders agree, either can stand in for the other; a long line marks a run group they score differently."],
@@ -306,8 +312,10 @@ export function meta(m: Model, key: string): { label: string; unit: string; dire
 export function whatWhy(m: Model, key: string): { label: string; what: string; why: string } {
   const i = INFO[key], r = m.reg[key];
   const text = r?.method || i?.[1] || "";
-  const what = m.d.group.kind === "model"
-    ? text.replaceAll("complete run groups", setName(m, "")) : text;
+  const what = isFullRounds(m)
+    ? text.replace(STANDARD_RULE, "").replaceAll("compared run groups", m.d.group.kind === "model" ? setName(m, "") : "complete run groups")
+    : m.d.group.kind === "model"
+      ? text.replace(STANDARD_RULE, "").replaceAll("compared run groups", setName(m, "")) : text;
   return { label: meta(m, key).label, what: say(m, what), why: say(m, i?.[2] ?? "") };
 }
 
@@ -317,10 +325,13 @@ export function whatWhy(m: Model, key: string): { label: string; what: string; w
 // stored by #1382, whose builder writes each group's name, so every model board row carries one.
 export const boardRowId = (c: BoardConfiguration) => (c.name ? `group:${c.key}` : `row:${c.id}`);
 
-/** How a board's text names the run groups its field statistics compare: complete model groups on a
-    model board (`one` for a single member), else the Standard wording the caller gives. */
+/** How a board's text names the run groups its field statistics compare: complete model groups on
+    rebuilt model boards, model groups with attempts on legacy ones, else the Standard wording. */
 export const setName = (m: Model, standard: string, one = false) => (m.d.group.kind === "model"
-  ? (one ? "complete model group" : "complete model groups") : standard);
+  ? (isFullRounds(m)
+    ? (one ? "complete model group" : "complete model groups")
+    : (one ? "model group with attempts" : "model groups with attempts"))
+  : standard);
 
 /** A value in its unit: money, durations, token counts, fractions and p-values. */
 export function fmt(unit: string, v: number | null | undefined): string {

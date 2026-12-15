@@ -325,12 +325,14 @@ async def test_incomplete_rows_omitted_from_selection_and_failed_attempts() -> N
         [_model_group()], TASK_KEYS, {}, {}, round_group=None
     )
 
-    for items, incomplete, windows in (
-        (rank_rows([std_row]), incomplete_rows([std_row]), None),
-        ([], model_rows, {GROUP_ID_1: (1, 2)}),
-        ([], empty_model_rows, {GROUP_ID_1: (1, 2)}),
+    for items, windows in (
+        (rank_rows([std_row]), None),
+        ([], {GROUP_ID_1: (1, 2)}),
+        ([], {GROUP_ID_1: (1, 2)}),
     ):
-        chosen = _selection(items, incomplete, windows)
+        assert incomplete_rows([std_row]) == [std_row]
+        assert len(model_rows) == 1 and len(empty_model_rows) == 1
+        chosen = _selection(items, windows)
         assert chosen["meta"] == []
         assert chosen["complete"] == []
         assert chosen["trials"] == []
@@ -453,7 +455,7 @@ async def test_complete_plus_partial_excludes_partial_provenance_and_failures() 
         },
         round_group=None,
     )
-    chosen = _selection(rows, [], {GROUP_ID_1: (1, 2)})
+    chosen = _selection(rows, {GROUP_ID_1: (1, 2)})
     key = chosen["meta"][0]["key"]
     assert list(chosen["digests"]) == [STD_DIGEST]
     assert chosen["runs"] == [POOL_R1]
@@ -495,7 +497,7 @@ async def test_legacy_standard_versionless_admission_and_ordinal_distinction() -
         TASK_KEYS,
     )
     assert all(e.task_version is None for e in legacy_row.evidence)
-    legacy_chosen = _selection([legacy_row], [], None)
+    legacy_chosen = _selection([legacy_row], None)
     f_v1 = UUID("30000000-0000-0000-0000-000000000011")
     f_v2 = UUID("30000000-0000-0000-0000-000000000012")
     bench_source = BoardSource(
@@ -523,7 +525,7 @@ async def test_legacy_standard_versionless_admission_and_ordinal_distinction() -
     saved_row = leaderboard_row(
         STD_DIGEST, _scored(saved_samples, rounds=1, covered_tasks=3), TASK_KEYS
     )
-    saved_chosen = _selection([saved_row], [], None)
+    saved_chosen = _selection([saved_row], None)
     saved_session = _CompiledCapture(
         [
             (STD_DIGEST, T1, 1, f_v1, str(POOL_R1), JOB_R1),
@@ -549,7 +551,7 @@ async def test_legacy_standard_versionless_admission_and_ordinal_distinction() -
         _scored(replaced_ord1, rounds=1, covered_tasks=3, next_round_covered_tasks=1),
         TASK_KEYS,
     )
-    ord_chosen = _selection([ord_row], [], None)
+    ord_chosen = _selection([ord_row], None)
     assert len(ord_chosen["trials"]) == 3
     assert str(replaced_ord1[0]["trial_id"]) in ord_chosen["trials"]
     assert str(replaced_ord1[3]["trial_id"]) not in ord_chosen["trials"]
@@ -648,7 +650,7 @@ async def test_shared_digest_per_row_runs_and_dataset_no_run_id_comparison() -> 
         },
         round_group=None,
     )
-    chosen = _selection(rows, [], {GROUP_ID_1: (1, 2), GROUP_ID_2: (2, 2)})
+    chosen = _selection(rows, {GROUP_ID_1: (1, 2), GROUP_ID_2: (2, 2)})
     key_by_group = {m["group_id"]: m["key"] for m in chosen["meta"]}
     k1, k2 = key_by_group[str(GROUP_ID_1)], key_by_group[str(GROUP_ID_2)]
 
@@ -680,7 +682,7 @@ async def test_shared_digest_per_row_runs_and_dataset_no_run_id_comparison() -> 
         {str(GROUP_ID_1): [(STD_DIGEST, _cfg_doc())]},
         round_group=DATASET_ID,
     )
-    ds_chosen = _selection(ds_rows, [], {GROUP_ID_1: (1, 2)})
+    ds_chosen = _selection(ds_rows, {GROUP_ID_1: (1, 2)})
     ds_source = BoardSource(community_scope(DATASET_ID), runs=False, counted=sa.true())
     f_comm = UUID("30000000-0000-0000-0000-000000000023")
     ds_session = _CompiledCapture([(STD_DIGEST, T1, 1, f_comm, "community", JOB_R1)])
@@ -705,7 +707,7 @@ async def test_dataset_pair_filter_before_version_rank_and_disjoint_windows() ->
         TASK_KEYS,
         round_group=DATASET_ID,
     )
-    chosen_v1 = _selection([std_ds_row], [], None)
+    chosen_v1 = _selection([std_ds_row], None)
     f_v1 = UUID("30000000-0000-0000-0000-000000000031")
     f_v2 = UUID("30000000-0000-0000-0000-000000000032")
     ds_source = BoardSource(community_scope(DATASET_ID), runs=False, counted=sa.true())
@@ -717,8 +719,10 @@ async def test_dataset_pair_filter_before_version_rank_and_disjoint_windows() ->
     )
     failed_v1 = await _failed_attempts(cast(Any, session_v1), ds_source, chosen_v1)
     assert [t for _, t, _ in failed_v1] == [str(f_v1)]
-    # Verify pair filter CTE (NOT digest x sample triples) feeds eligible_round_trials.
+    # Verify SQL compilation separately from mock row behavior:
+    # admitted_ungraded_trials feeds represented_stored_trials with exact pair binds.
     sql = session_v1.sqls[0]
+    params = session_v1.params[0]
     assert "admitted_ungraded_trials" in sql
     assert "represented_stored_trials" in sql
     assert sql.index("admitted_ungraded_trials") < sql.index(
@@ -726,6 +730,21 @@ async def test_dataset_pair_filter_before_version_rank_and_disjoint_windows() ->
     )
     assert "(numbered_stored_trials.task_id, tasks.version) IN" in sql
     assert "config_digest, numbered_stored_trials.task_id" not in sql
+    pair_uuids = [
+        v
+        for v in params.values()
+        if isinstance(v, list) and len(v) == 3 and all(isinstance(x, UUID) for x in v)
+    ]
+    pair_ints = [
+        v
+        for v in params.values()
+        if isinstance(v, list) and len(v) == 3 and all(isinstance(x, int) for x in v)
+    ]
+    assert any(
+        set(zip(u, i, strict=True)) == {(T1, 1), (T2, 1), (T3, 1)}
+        for u in pair_uuids
+        for i in pair_ints
+    )
 
     # Case 2: Disjoint windows sharing STD_DIGEST keep one highest rep (v2).
     g1 = _model_group(GROUP_ID_1, name="V1 Only", v_from=1, v_to=1)
@@ -749,7 +768,7 @@ async def test_dataset_pair_filter_before_version_rank_and_disjoint_windows() ->
         round_group=DATASET_ID,
     )
     chosen_disjoint = _selection(
-        disjoint_rows, [], {GROUP_ID_1: (1, 1), GROUP_ID_2: (2, 2)}
+        disjoint_rows, {GROUP_ID_1: (1, 1), GROUP_ID_2: (2, 2)}
     )
     key_by_group = {m["group_id"]: m["key"] for m in chosen_disjoint["meta"]}
     creator_src = BoardSource(
@@ -849,15 +868,16 @@ def test_analyze_meta_labels_isolated_without_parsing_mixed() -> None:
     assert row.configuration.harness_version == "Mixed (1.0.0, 2.0.0)"
     assert row.configuration.effective_reasoning_effort == "Mixed (high, medium)"
     # Analyze meta uses included D1 only.
-    chosen = _selection([row], [], None)
+    chosen = _selection([row], None)
     meta = chosen["meta"][0]
     assert meta["harness"] == "codex"
     assert meta["harness_version"] == "1.0.0"
     assert meta["effort_label"] == "high"
 
-    # Case B: Multiple included PROVIDER_DEFAULT digests with differing effort labels
-    # never parse Mixed or treat default effort as a logged level.
-    multi_samples = [
+    # Case B: Two included PROVIDER_DEFAULT digests (high, low) + excluded 3rd digest
+    # (medium): Analyze must NOT inherit medium, while page keeps all three and dumps
+    # no private attribute. Checked on both Standard and Model (_model_rows rewrap).
+    three_samples = [
         _sample(
             T1,
             11,
@@ -888,51 +908,127 @@ def test_analyze_meta_labels_isolated_without_parsing_mixed() -> None:
             harness_version="2.0.0",
             effort=PROVIDER_DEFAULT,
         ),
+        _sample(
+            T1,
+            14,
+            digest=THIRD_DIGEST,
+            sample_round=2,
+            included=False,
+            harness="claude-code",
+            harness_version="3.0.0",
+            effort=PROVIDER_DEFAULT,
+        ),
     ]
-    multi_scored = _scored(
-        multi_samples,
+    three_scored = _scored(
+        three_samples,
         rounds=1,
         covered_tasks=3,
-        levels=("high", "low"),
-        observed={STD_DIGEST: (), ALT_DIGEST: ("high", "low")},
+        next_round_covered_tasks=1,
+        levels=("high", "low", "medium"),
+        observed={
+            STD_DIGEST: ("high",),
+            ALT_DIGEST: ("low",),
+            THIRD_DIGEST: ("medium",),
+        },
     )
-    multi_row = leaderboard_row(STD_DIGEST, multi_scored, TASK_KEYS)
-    merge_original_configurations(
-        multi_row,
+    three_docs = [
+        (
+            STD_DIGEST,
+            _cfg_doc(harness="codex", harness_version="1.0.0", effort=PROVIDER_DEFAULT),
+        ),
+        (
+            ALT_DIGEST,
+            _cfg_doc(harness="codex", harness_version="2.0.0", effort=PROVIDER_DEFAULT),
+        ),
+        (
+            THIRD_DIGEST,
+            _cfg_doc(
+                harness="claude-code", harness_version="3.0.0", effort=PROVIDER_DEFAULT
+            ),
+        ),
+    ]
+    std_three = leaderboard_row(STD_DIGEST, three_scored, TASK_KEYS)
+    merge_original_configurations(std_three, three_docs, three_scored.observed)
+    assert (
+        std_three.configuration.effective_reasoning_effort
+        == "Mixed (high, low, medium)"
+    )
+    dumped_std = std_three.model_dump(mode="json")
+    assert "_included_effort_label" not in dumped_std
+    assert "included_effort_label" not in dumped_std
+    std_meta = _selection([std_three], None)["meta"][0]
+    assert std_meta["harness"] == "codex"
+    assert std_meta["harness_version"] == "Mixed (1.0.0, 2.0.0)"
+    assert std_meta["effort_label"] == "Mixed (high, low)"
+
+    model_three = _model_rows(
         [
-            (
-                STD_DIGEST,
-                _cfg_doc(
-                    harness="codex", harness_version="1.0.0", effort=PROVIDER_DEFAULT
-                ),
-            ),
-            (
-                ALT_DIGEST,
-                _cfg_doc(
-                    harness="codex", harness_version="2.0.0", effort=PROVIDER_DEFAULT
-                ),
-            ),
+            _model_group(
+                GROUP_ID_1,
+                effort=PROVIDER_DEFAULT,
+                harness_versions={
+                    "codex": ["1.0.0", "2.0.0"],
+                    "claude-code": ["3.0.0"],
+                },
+            )
         ],
-        multi_scored.observed,
-    )
+        TASK_KEYS,
+        {str(GROUP_ID_1): three_scored},
+        {str(GROUP_ID_1): three_docs},
+        round_group=None,
+    )[0]
     assert (
-        multi_row.original_configurations[0]["effective_reasoning_effort"]
-        == DEFAULT_EFFORT_LABEL
+        model_three.configuration.effective_reasoning_effort
+        == "Mixed (high, low, medium)"
     )
+    dumped_model = model_three.model_dump(mode="json")
+    assert "_included_effort_label" not in dumped_model
+    assert "included_effort_label" not in dumped_model
+    model_meta = _selection([model_three], {GROUP_ID_1: (1, 2)})["meta"][0]
+    assert model_meta["harness"] == "codex"
+    assert model_meta["harness_version"] == "Mixed (1.0.0, 2.0.0)"
+    assert model_meta["effort_label"] == "Mixed (high, low)"
+
+    # Empty observed levels on included digests yield DEFAULT_EFFORT_LABEL (not Mixed).
+    empty_scored = _scored(
+        three_samples,
+        rounds=1,
+        covered_tasks=3,
+        next_round_covered_tasks=1,
+        levels=("medium",),
+        observed={STD_DIGEST: (), ALT_DIGEST: (), THIRD_DIGEST: ("medium",)},
+    )
+    empty_row = leaderboard_row(STD_DIGEST, empty_scored, TASK_KEYS)
+    merge_original_configurations(empty_row, three_docs, empty_scored.observed)
+    assert empty_row.configuration.effective_reasoning_effort == "medium"
     assert (
-        multi_row.original_configurations[1]["effective_reasoning_effort"]
-        == "Mixed (high, low)"
+        _selection([empty_row], None)["meta"][0]["effort_label"] == DEFAULT_EFFORT_LABEL
     )
-    multi_meta = _selection([multi_row], [], None)["meta"][0]
-    assert multi_meta["harness"] == "codex"
-    assert multi_meta["harness_version"] == "Mixed (1.0.0, 2.0.0)"
-    # Falls back to row effective_reasoning_effort without nesting Mixed or default.
-    assert multi_meta["effort_label"] == "Mixed (high, low)"
-    assert DEFAULT_EFFORT_LABEL not in multi_meta["effort_label"]
+
+    # Explicit non-default reasoning_effort stays exact regardless of observed levels.
+    explicit_row = leaderboard_row(
+        STD_DIGEST,
+        _scored(
+            [
+                _sample(T1, 21, effort="high"),
+                _sample(T2, 22, effort="high"),
+                _sample(T3, 23, effort="high"),
+            ],
+            rounds=1,
+            covered_tasks=3,
+            observed={STD_DIGEST: ("low",)},
+        ),
+        TASK_KEYS,
+    )
+    merge_original_configurations(
+        explicit_row, [(STD_DIGEST, _cfg_doc(effort="high"))], {STD_DIGEST: ("low",)}
+    )
+    assert _selection([explicit_row], None)["meta"][0]["effort_label"] == "high"
 
 
-def test_second_complete_round_admits_round_two_and_same_pool_boundary() -> None:
-    """Completing Round 2 admits Round-2 data; same-pool errors stay unpositioned."""
+@pytest.mark.asyncio
+async def test_second_complete_round_admits_round_two_and_same_pool_boundary() -> None:
+    """Round 2 admits Round-2 data; real _failed_attempts feeds board_inputs."""
     samples = [
         _sample(
             T1,
@@ -999,20 +1095,36 @@ def test_second_complete_round_admits_round_two_and_same_pool_boundary() -> None
         ],
         scored.observed,
     )
-    chosen = _selection([row], [], None)
+    chosen = _selection([row], None)
     assert len(chosen["trials"]) == 6
     assert set(chosen["digests"]) == {STD_DIGEST, ALT_DIGEST}
     assert chosen["runs"] == [POOL_R1, POOL_R2]
     assert chosen["meta"][0]["harness_version"] == "Mixed (1.0.0, 2.0.0)"
 
-    # Same-pool unpositioned boundary: appended failure enters board_inputs.
+    # Feed same-pool unpositioned failure AND excluded-run control through real
+    # `_failed_attempts` into `board_inputs`.
+    same_pool_fail = UUID("30000000-0000-0000-0000-000000000099")
+    excluded_pool = UUID("10000000-0000-0000-0000-000000000099")
+    excluded_fail = UUID("30000000-0000-0000-0000-000000000098")
+    source = BoardSource(
+        private_group_scope(BENCHMARK_ID, OWNER.user_id, OWNER),
+        runs=True,
+        counted=sa.true(),
+    )
+    session = _CompiledCapture(
+        [
+            (STD_DIGEST, T1, 1, same_pool_fail, str(POOL_R1), JOB_R1),
+            (STD_DIGEST, T1, 1, excluded_fail, str(excluded_pool), JOB_R2),
+        ]
+    )
     samples_n = len(chosen["trials"])
-    same_pool_fail = str(UUID("30000000-0000-0000-0000-000000000099"))
-    chosen["configs"].append(chosen["meta"][0]["key"])
-    chosen["trials"].append(same_pool_fail)
-    chosen["trial_runs"].append([str(POOL_R1), str(JOB_R1)])
+    for key, trial, pool in await _failed_attempts(cast(Any, session), source, chosen):
+        chosen["configs"].append(key)
+        chosen["trials"].append(trial)
+        chosen["trial_runs"].append(pool)
     inputs = board_inputs(chosen, samples_n, True)
-    assert any(m[1] == same_pool_fail and m[4] is True for m in inputs.members)
+    assert any(m[1] == str(same_pool_fail) and m[4] is True for m in inputs.members)
+    assert all(m[1] != str(excluded_fail) for m in inputs.members)
 
 
 @pytest.mark.asyncio
@@ -1048,9 +1160,7 @@ async def test_public_positional_alignment_and_stored_measures_parity(
         round_group=None,
     )[0]
     items = [complete_row, partial_row]
-    chosen = _selection(
-        [complete_row], [partial_row], {GROUP_ID_1: (1, 2), GROUP_ID_2: (1, 2)}
-    )
+    chosen = _selection([complete_row], {GROUP_ID_1: (1, 2), GROUP_ID_2: (1, 2)})
     keys = _item_keys(chosen, items)
     assert keys == [chosen["meta"][0]["key"], None]
 
@@ -1190,7 +1300,6 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
             cast(Any, _CompiledCapture([])),
             source,
             [],
-            [],
             {"id": "g", "name": "G", "partition_id": "", "revision": None},
             board=board_id,
         )
@@ -1217,7 +1326,6 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     _, _, built_doc, _ = await _document(
         cast(Any, _EmptyDocSession()),
         source,
-        [],
         [],
         {"id": "g", "name": "G", "partition_id": "", "revision": None},
     )
@@ -1251,10 +1359,12 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
 
     @asynccontextmanager
     async def _begin() -> Any:
+        """No-op transaction context for mocked backfill session."""
         yield
 
     @asynccontextmanager
     async def _sessions() -> Any:
+        """Yield mocked backfill session with a no-op transaction block."""
         s = _BackfillSession()
         s.begin = _begin  # type: ignore[attr-defined]
         yield s

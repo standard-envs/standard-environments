@@ -921,12 +921,14 @@ $525.19 (the leaderboard no longer adds them); the query takes 85 to 334 ms on i
 `compared` has none until it is rebuilt, and the web drops a `usage` whose rounds lack
 `retried` the same way (`analyze-board.ts`), as their totals summed retries in. The
 worker's start-up pass (`project_queued`) marks every stored board whose `board` part lacks
-a section `BOARD_SECTIONS` names (`usage`, `compared`, `tool_names`, `full_rounds` -- `full_rounds` added 2026-12-15 for STA-867 complete-rounds-only eligibility, kept in `BOARD_PART` by `analyze_parts.split`), holds a usage round without a field
+a section `BOARD_SECTIONS` names, holds a usage round without a field
 `USAGE_ROUND_FIELDS` names, or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
 pages on production, scanned in 1.6 ms), or is a custom or dataset group board whose
 stored page lacks `saved_order` (added 2026-11-27; no earlier build wrote it, so each is
 rebuilt once), and asks its owner's rebuild, in one commit
-(`backfill_board_sections`). The
+(`backfill_board_sections`). Since 2026-12-15 (STA-867), `BOARD_SECTIONS` includes
+`full_rounds`, written into `BOARD_PART` so pre-STA-867 group, dataset, and model setup
+boards rebuild once. The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models, figure precision, or complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`)
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
@@ -2922,11 +2924,13 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 
 - **Only complete rounds enter Analyze statistics, sectors, and model board counts (2026-12-15, STA-867).**
   Across every execution lane (local, Docker, GCP Batch, Modal, Daytona, and CLI imports) and every board surface (Standard Benchmark, Standard Dataset, Model Benchmark, Model Dataset, and Public listings):
-  `_selection` admits only complete rows (`completed_rounds > 0`, omitting `incomplete` rows from `document["configurations"]` and `analyze_board_configs` while keeping full partial progress on the stored `row.page` and `page_trial_ids`), and `compared_set` returns only complete configurations with no leading-incomplete fallback.
-  Public listings preserve positional alignment with leaderboard `items` by returning `None` from `_item_keys` for omitted incomplete rows, yielding `None` means and null measures in `analysis`, `measures`, and `bytask` parts while keeping `STRANGER` scope free of owner state.
-  After a complete round, `_selection` collects digests, tasks, board-wide sampled `(task_id, task_version)` pairs, runs, and per-row `row_runs` only from `included=True` evidence, and derives `meta["harness"]`, `meta["harness_version"]`, and single/uniform `meta["effort_label"]` from included `original_configurations` without parsing formatted `Mixed (...)` strings or treating `default effort` as a logged level (when multiple included `PROVIDER_DEFAULT` originals disagree, `meta["effort_label"]` keeps `row.configuration.effective_reasoning_effort`).
-  Upstream graded representative selection (`eligible_round_trials(ungraded=False)`, including replacement regrades and Dataset cross-version highest-version replacement for an existing ordinal) is unchanged; new evidence for an existing ordinal updates the round whereas a partial next ordinal (`included=False`) does not.
-  The web Analyze board renders `No complete round yet.` only when `document["full_rounds"] === true`, zero configurations exist, and no run hold, recalculation, stale, or refetch-error status is active.
+  `_selection` admits only complete rows (`completed_rounds > 0`), omitting incomplete rows from `document["configurations"]` and `analyze_board_configs` while keeping full partial progress on the stored `row.page` and `page_trial_ids`.
+  `compared_set` returns only complete configurations with no leading-incomplete fallback.
+  Public listings keep positional alignment with leaderboard `items` by returning `None` from `_item_keys` for omitted incomplete rows, yielding `None` means and null measures in `analysis`, `measures`, and `bytask` parts while keeping `STRANGER` scope free of owner state.
+  After a complete round, `_selection` collects digests, tasks, board-wide sampled `(task_id, task_version)` pairs, runs, and per-row `row_runs` only from `included=True` evidence.
+  Analyze `meta` derives `harness` and `harness_version` from included `original_configurations` via `merged_field_label`, and `effort_label` from a build-only `PrivateAttr` (`BenchmarkLeaderboardRow.included_effort_label`) computed in `merge_original_configurations` from `observed` levels of included digests only (retained across `_model_rows` rewrap, never serialized on `row.page`).
+  A partial next round does not freeze every board field unconditionally: same-pool unpositioned failures/voids (below), global per-digest `ConfigurationObservedEfforts` updates on an already-included `PROVIDER_DEFAULT` digest, and upstream graded replacements for an existing ordinal (`eligible_round_trials(ungraded=False)` regrades or Dataset existing-ordinal higher-version replacements) still update the board, while partial next-ordinal graded samples (`included=False`) stay out until the next round completes.
+  On the web Analyze board, legacy boards without `full_rounds` keep their truthful legacy wording and `All compared` model preset; rebuilt `full_rounds: true` boards use `All complete` and complete-group wording and render `No complete round yet.` only when zero configurations exist and no run hold, recalculation, stale, or refetch-error status is active.
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each complete configuration's errored attempts (the failed
   or void ones of the run scores' `ungraded` set; a failed job's scored sibling is no

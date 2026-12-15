@@ -711,7 +711,7 @@ def _model_rows(
                 **row.model_dump(exclude={"model_group_id", "model_group_name"}),
                 model_group_id=group.group_id,
                 model_group_name=group.name,
-            )
+            ).with_included_effort(row.included_effort_label)
         )
     return aggregated
 
