@@ -23,6 +23,7 @@ export function ApiKeys() {
   const revoke = useRevokeApiKey(identity.userId, keys.data);
   const [label, setLabel] = useState("");
   const [expandedRuns, setExpandedRuns] = useState<ReadonlySet<string>>(new Set());
+  const [openRun, setOpenRun] = useState<{ scope: string; runId: string } | null>(null);
   // Every key expires: 90 days unless chosen, a year at most (ADR-0013).
   const [days, setDays] = useState("90");
   // Held apart from the mutation, so clearing an error while typing never hides a new key.
@@ -146,12 +147,15 @@ export function ApiKeys() {
                 aria-label={`Runs for ${key.label ?? key.prefix}`}
                 aria-expanded={expandedRuns.has(`${identity.userId}:${key.prefix}`)}
                 aria-controls={expandedRuns.has(`${identity.userId}:${key.prefix}`) ? `key-runs-${key.prefix}` : undefined}
-                onClick={() => setExpandedRuns((current) => {
-                  const next = new Set(current);
+                onClick={() => {
                   const id = `${identity.userId}:${key.prefix}`;
-                  if (next.has(id)) next.delete(id); else next.add(id);
-                  return next;
-                })}
+                  setExpandedRuns((current) => {
+                    const next = new Set(current);
+                    if (next.has(id)) next.delete(id); else next.add(id);
+                    return next;
+                  });
+                  setOpenRun((current) => (current?.scope === id ? null : current));
+                }}
               >Runs</Button>
               <Button
                 variant="danger"
@@ -167,7 +171,15 @@ export function ApiKeys() {
               </Button>
               {expandedRuns.has(`${identity.userId}:${key.prefix}`) ? (
                 <section id={`key-runs-${key.prefix}`} aria-label={`Runs for ${key.label ?? key.prefix}`} className="w-full rounded border border-border p-3">
-                  <ApiKeyRuns key={`${identity.userId}:${key.prefix}`} prefix={key.prefix} />
+                  <ApiKeyRuns
+                    key={`${identity.userId}:${key.prefix}`}
+                    prefix={key.prefix}
+                    openRunId={openRun?.scope === `${identity.userId}:${key.prefix}` ? openRun.runId : null}
+                    onToggleRun={(runId) => {
+                      const scope = `${identity.userId}:${key.prefix}`;
+                      setOpenRun((current) => (current?.scope === scope && current.runId === runId ? null : { scope, runId }));
+                    }}
+                  />
                 </section>
               ) : null}
             </li>

@@ -12,9 +12,25 @@ vi.mock("@/data/api-keys-hooks", () => ({
   useCreateApiKey: () => ({ reset: vi.fn() }),
   useRevokeApiKey: () => ({}),
 }));
-vi.mock("./api-key-runs", () => ({ ApiKeyRuns: function Runs({ prefix }: { prefix: string }) {
+vi.mock("./api-key-runs", () => ({ ApiKeyRuns: function Runs({
+  prefix,
+  openRunId,
+  onToggleRun,
+}: {
+  prefix: string;
+  openRunId?: string | null;
+  onToggleRun?: (runId: string) => void;
+}) {
   useEffect(() => { mock.subscribe(prefix); return () => { mock.destroy(prefix); }; }, [prefix]);
-  return <p>{prefix} private rows</p>;
+  return (
+    <div>
+      <p>{prefix} private rows</p>
+      <button type="button" onClick={() => onToggleRun?.(`run-${prefix}`)}>
+        Open {prefix} run
+      </button>
+      {openRunId ? <p>open:{prefix}:{openRunId}</p> : null}
+    </div>
+  );
 } }));
 
 /** An active public key row in the shape the settings hook supplies. */
@@ -51,4 +67,15 @@ it("unmounts private rows when the key is revoked and when the owner changes", (
   expect(screen.queryByText("two private rows")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Runs for two" })).toHaveAttribute("aria-expanded", "false");
   expect(mock.destroy).toHaveBeenCalledWith("two");
+});
+
+it("keeps at most one run open across expanded keys", () => {
+  render(<ApiKeys />);
+  fireEvent.click(screen.getByRole("button", { name: "Runs for one" }));
+  fireEvent.click(screen.getByRole("button", { name: "Runs for two" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open one run" }));
+  expect(screen.getByText("open:one:run-one")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Open two run" }));
+  expect(screen.queryByText("open:one:run-one")).not.toBeInTheDocument();
+  expect(screen.getByText("open:two:run-two")).toBeInTheDocument();
 });

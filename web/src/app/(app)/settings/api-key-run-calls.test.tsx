@@ -143,45 +143,47 @@ it("keeps loaded calls and allows retrying when loading the next page fails", as
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("serializes concurrent /records reads across 3 expanded run panels", async () => {
+it("shows refresh error alongside empty state when live refresh fails after empty load", async () => {
   installFakeEventSource();
-  let active = 0;
-  let peak = 0;
-  const releases: Array<() => void> = [];
-  const fetchMock = vi.fn((input: string | URL | Request) => {
-    const url = new URL(String(input), "http://localhost");
-    const runId = url.searchParams.get("run_summary_id") ?? "unknown";
-    active += 1;
-    peak = Math.max(peak, active);
-    return new Promise<Response>((resolve) => {
-      releases.push(() => {
-        active -= 1;
-        resolve(wirePage([wireRecord({ call_id: `call-${runId}`, model: `model-${runId}` })]));
-      });
-    });
+  let attempt = 0;
+  const fetchMock = vi.fn(async () => {
+    attempt += 1;
+    if (attempt === 1) return wirePage([]);
+    return Response.json({ detail: "refresh failed" }, { status: 503 });
   });
   vi.stubGlobal("fetch", fetchMock);
   const { Wrapper } = liveWrapper();
 
-  render(
-    <>
-      <ApiKeyRunCalls userId="alice" prefix="one" runId="r1" />
-      <ApiKeyRunCalls userId="alice" prefix="one" runId="r2" />
-      <ApiKeyRunCalls userId="alice" prefix="one" runId="r3" />
-    </>,
-    { wrapper: Wrapper },
-  );
+  render(<ApiKeyRunCalls userId="alice" prefix="one" runId="empty-err" />, { wrapper: Wrapper });
+  await waitFor(() => expect(screen.getByText("No calls recorded.")).toBeInTheDocument());
 
-  await waitFor(() => expect(releases).toHaveLength(1));
-  expect(peak).toBe(1);
-  act(() => releases[0]());
-  await waitFor(() => expect(releases).toHaveLength(2));
-  expect(peak).toBe(1);
-  act(() => releases[1]());
-  await waitFor(() => expect(releases).toHaveLength(3));
-  expect(peak).toBe(1);
-  act(() => releases[2]());
-  await waitFor(() => expect(screen.getByText("model-r3")).toBeInTheDocument());
+  act(() => emitChange(["gateway_calls:alice"]));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("refresh failed"));
+  expect(screen.getByText("No calls recorded.")).toBeInTheDocument();
+});
+
+it("disables Load more calls while a live refresh is in flight", async () => {
+  installFakeEventSource();
+  let releaseRefresh!: (response: Response) => void;
+  let calls = 0;
+  const fetchMock = vi.fn(() => {
+    calls += 1;
+    if (calls === 1) return Promise.resolve(wirePage([wireRecord({ call_id: "c1", model: "claude-sonnet-5-5" })], "cur-2"));
+    return new Promise<Response>((resolve) => { releaseRefresh = resolve; });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const { Wrapper } = liveWrapper();
+
+  render(<ApiKeyRunCalls userId="alice" prefix="one" runId="live-busy" />, { wrapper: Wrapper });
+  const loadMore = await screen.findByRole("button", { name: "Load more calls" });
+  expect(loadMore).not.toBeDisabled();
+
+  act(() => emitChange(["gateway_calls:alice"]));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(loadMore).toBeDisabled();
+
+  await act(async () => releaseRefresh(wirePage([wireRecord({ call_id: "c1", model: "claude-sonnet-5-5" })], "cur-2")));
+  await waitFor(() => expect(loadMore).not.toBeDisabled());
 });
 
 it("shows empty and error states", async () => {

@@ -36,9 +36,6 @@ export function ApiKeyRunCalls({ userId, prefix, runId }: { userId: string; pref
   const errorMessage = query.error
     ? (query.error instanceof Error ? query.error.message : "Failed to load calls.")
     : null;
-  if (errorMessage && !query.data) {
-    return <p role="alert" className="font-mono text-[11px] text-err">{errorMessage}</p>;
-  }
   const seen = new Set<string>();
   const calls: GatewayCallRecord[] = [];
   for (const page of query.data?.pages ?? []) {
@@ -48,40 +45,43 @@ export function ApiKeyRunCalls({ userId, prefix, runId }: { userId: string; pref
       calls.push(item);
     }
   }
-  if (calls.length === 0) return <p className="text-faint">No calls recorded.</p>;
   return (
     <div className="space-y-2">
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-[11.5px]">
-          <thead className="text-faint">
-            <tr>
-              {["Model", "Status", "Input tokens", "Output tokens", "Cache read tokens", "Cache write tokens", "Cost", "Started", "TTFT", "Duration"].map(
-                (heading) => <th key={heading} className="whitespace-nowrap px-2 py-1 font-medium">{heading}</th>,
-              )}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {calls.map((call) => (
-              <tr key={call.callId}>
-                <td className="px-2 py-1.5 font-mono">{call.model ?? "—"}</td>
-                <td className={`whitespace-nowrap px-2 py-1.5 font-mono ${statusClass(call.status)}`}>{statusLabel(call)}</td>
-                <td className="px-2 py-1.5">{formatTokens(call.promptTokens)}</td>
-                <td className="px-2 py-1.5">{formatTokens(call.completionTokens)}</td>
-                <td className="px-2 py-1.5">{formatTokens(call.cacheReadTokens)}</td>
-                <td className="px-2 py-1.5">{formatTokens(call.cacheWriteTokens)}</td>
-                <td className="whitespace-nowrap px-2 py-1.5">{call.costUsd == null ? "—" : formatUsd(call.costUsd)}</td>
-                <td className="whitespace-nowrap px-2 py-1.5">{call.startedAt == null ? "—" : formatViewerTimestamp(call.startedAt)}</td>
-                <td className="whitespace-nowrap px-2 py-1.5">{formatTtft(call)}</td>
-                <td className="whitespace-nowrap px-2 py-1.5">{call.durationMs == null ? "—" : formatDuration(call.durationMs)}</td>
+      {calls.length > 0 ? (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[11.5px]">
+            <thead className="text-faint">
+              <tr>
+                {["Model", "Status", "Input tokens", "Output tokens", "Cache read tokens", "Cache write tokens", "Cost", "Started", "TTFT", "Duration"].map(
+                  (heading) => <th key={heading} className="whitespace-nowrap px-2 py-1 font-medium">{heading}</th>,
+                )}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {calls.map((call) => (
+                <tr key={call.callId}>
+                  <td className="px-2 py-1.5 font-mono">{call.model ?? "—"}</td>
+                  <td className={`whitespace-nowrap px-2 py-1.5 font-mono ${statusClass(call.status)}`}>{statusLabel(call)}</td>
+                  <td className="px-2 py-1.5">{formatTokens(call.promptTokens)}</td>
+                  <td className="px-2 py-1.5">{formatTokens(call.completionTokens)}</td>
+                  <td className="px-2 py-1.5">{formatTokens(call.cacheReadTokens)}</td>
+                  <td className="px-2 py-1.5">{formatTokens(call.cacheWriteTokens)}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5">{call.costUsd == null ? "—" : formatUsd(call.costUsd)}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5">{call.startedAt == null ? "—" : formatViewerTimestamp(call.startedAt)}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5">{formatTtft(call)}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5">{call.durationMs == null ? "—" : formatDuration(call.durationMs)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : query.data ? (
+        <p className="text-faint">No calls recorded.</p>
+      ) : null}
       {errorMessage ? <p role="alert" className="font-mono text-[11px] text-err">{errorMessage}</p> : null}
       {query.hasNextPage ? (
         <div className="flex justify-end">
-          <Button size="sm" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+          <Button size="sm" disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>
             {query.isFetchingNextPage ? "Loading…" : "Load more calls"}
           </Button>
         </div>

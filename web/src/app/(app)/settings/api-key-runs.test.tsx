@@ -94,7 +94,7 @@ it("pages every row without truncating the stored list and clamps after deletion
   expect(screen.queryByText("new-50")).not.toBeInTheDocument();
 });
 
-it("opens and closes a session run or a no-session run to show its calls", () => {
+it("opens one run at a time, switching cleanly between session and no-session runs", () => {
   mock.read.mockReturnValue(anchor([
     run({ runId: "sess-hash", hasSession: true }),
     run({ runId: "nosess-hash", hasSession: false, callCount: 1 }),
@@ -117,9 +117,12 @@ it("opens and closes a session run or a no-session run to show its calls", () =>
   expect(noSessionBtn).toHaveAttribute("aria-expanded", "true");
   expect(noSessionBtn).toHaveAttribute("aria-controls", "run-calls-one-nosess-hash");
   expect(screen.getByText("calls:alice:one:nosess-hash")).toBeInTheDocument();
-
-  fireEvent.click(sessionBtn);
   expect(sessionBtn).toHaveAttribute("aria-expanded", "false");
   expect(sessionBtn).not.toHaveAttribute("aria-controls");
   expect(screen.queryByText("calls:alice:one:sess-hash")).not.toBeInTheDocument();
+
+  fireEvent.click(noSessionBtn);
+  expect(noSessionBtn).toHaveAttribute("aria-expanded", "false");
+  expect(noSessionBtn).not.toHaveAttribute("aria-controls");
+  expect(screen.queryByText("calls:alice:one:nosess-hash")).not.toBeInTheDocument();
 });

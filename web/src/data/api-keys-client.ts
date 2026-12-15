@@ -252,65 +252,23 @@ function callRecordFromWire(wire: z.infer<typeof gatewayCallRecordWireSchema>): 
   };
 }
 
-let gatewayRecordsTail: Promise<void> = Promise.resolve();
-
-/** Serialize `/records` reads per tab (API admits at most 2 concurrent reads/user) while honoring aborts. */
-function enqueueGatewayRecordsRead<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-  const waitForTurn = gatewayRecordsTail;
-  let release!: () => void;
-  const nextTurn = new Promise<void>((resolve) => { release = resolve; });
-  gatewayRecordsTail = waitForTurn.then(() => nextTurn);
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    /** Reject immediately and release the queued slot if aborted before the fetch starts. */
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      release();
-      reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-    void waitForTurn.then(async () => {
-      signal?.removeEventListener("abort", onAbort);
-      if (settled) return;
-      if (signal?.aborted) {
-        settled = true;
-        release();
-        reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-        return;
-      }
-      try {
-        const value = await run();
-        if (!settled) { settled = true; resolve(value); }
-      } catch (error: unknown) {
-        if (!settled) { settled = true; reject(error); }
-      } finally {
-        release();
-      }
-    });
-  });
-}
-
 /** Read one owner-scoped page of indexed calls for a run summary. */
-export function fetchGatewayCallRecords(
+export async function fetchGatewayCallRecords(
   params: GatewayCallRecordsParams,
   signal?: AbortSignal,
 ): Promise<GatewayCallRecordPage> {
-  return enqueueGatewayRecordsRead(async () => {
-    const query = new URLSearchParams({
-      se_key_prefix: params.seKeyPrefix,
-      run_summary_id: params.runSummaryId,
-      order: params.order ?? "asc",
-      limit: String(params.limit ?? 50),
-    });
-    if (params.cursor) query.set("cursor", params.cursor);
-    const payload = await settingsRequest(`/gateway-calls/records?${query.toString()}`, { signal });
-    const wire = gatewayCallRecordPageWireSchema.parse(payload);
-    return {
-      items: wire.items.map(callRecordFromWire),
-      limit: wire.limit,
-      nextCursor: wire.next_cursor,
-    };
-  }, signal);
+  const query = new URLSearchParams({
+    se_key_prefix: params.seKeyPrefix,
+    run_summary_id: params.runSummaryId,
+    order: params.order ?? "asc",
+    limit: String(params.limit ?? 50),
+  });
+  if (params.cursor) query.set("cursor", params.cursor);
+  const payload = await settingsRequest(`/gateway-calls/records?${query.toString()}`, { signal });
+  const wire = gatewayCallRecordPageWireSchema.parse(payload);
+  return {
+    items: wire.items.map(callRecordFromWire),
+    limit: wire.limit,
+    nextCursor: wire.next_cursor,
+  };
 }

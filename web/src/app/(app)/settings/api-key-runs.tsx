@@ -17,12 +17,20 @@ function usage(value: number, known: number, calls: number, money = false): stri
   return known < calls ? `${shown} known (${known}/${calls} calls)` : shown;
 }
 
-/** The expanded key's live stored runs, with only the current page mounted. */
-export function ApiKeyRuns({ prefix }: { prefix: string }) {
+/** The expanded key's live stored runs, with only the current page mounted and at most one run open. */
+export function ApiKeyRuns({
+  prefix,
+  openRunId,
+  onToggleRun,
+}: {
+  prefix: string;
+  openRunId?: string | null;
+  onToggleRun?: (runId: string) => void;
+}) {
   const answer = useZeroApiKeyRuns(prefix, true);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
-  const [expandedRunIds, setExpandedRunIds] = useState<ReadonlySet<string>>(new Set());
+  const [localOpenRunId, setLocalOpenRunId] = useState<string | null>(null);
   if (answer === ZERO_PENDING) return <p role="status" className="text-muted">Loading runs…</p>;
   if (!answer || !("runs" in answer)) return <p role="status" className="text-warn">Runs unavailable.</p>;
   const rows = answer.runs;
@@ -30,12 +38,12 @@ export function ApiKeyRuns({ prefix }: { prefix: string }) {
   if (current !== page) setPage(current);
   if (rows.length === 0) return <p className="text-faint">No runs recorded.</p>;
   const start = current * pageSize;
-  /** Toggle one run row's inline call list. */
-  const toggleRun = (runId: string) => setExpandedRunIds((opened) => {
-    const next = new Set(opened);
-    if (next.has(runId)) next.delete(runId); else next.add(runId);
-    return next;
-  });
+  const activeRunId = onToggleRun ? (openRunId ?? null) : localOpenRunId;
+  /** Toggle one run row's inline call list, closing any other open run. */
+  const toggleRun = (runId: string) => {
+    if (onToggleRun) onToggleRun(runId);
+    else setLocalOpenRunId((opened) => (opened === runId ? null : runId));
+  };
   return (
     <div className="space-y-2">
       <div className="overflow-x-auto">
@@ -45,7 +53,7 @@ export function ApiKeyRuns({ prefix }: { prefix: string }) {
           </tr></thead>
           <tbody className="divide-y divide-border">
             {rows.slice(start, start + pageSize).map((run) => {
-              const open = expandedRunIds.has(run.runId);
+              const open = activeRunId === run.runId;
               const panelId = `run-calls-${prefix}-${run.runId}`;
               return (
                 <Fragment key={run.runId}>
