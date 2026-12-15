@@ -2302,3 +2302,100 @@ async def test_all_exist_refuses_a_confirmed_absence_despite_another_error() -> 
 
     assert not await _presence_store(transport).all_exist(digests)
     assert transport.batches == [keys]
+
+
+async def test_bytes_read_counts_each_cas_payload_once_at_its_leaf_read(
+    tmp_path: Path,
+) -> None:
+    """Every read path counts the payload it received, and a composed read (layered
+    materialise, tarball extract, range and stream reads) counts its leaves once."""
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    payload = b"leading and trailing bytes"
+    tree = tmp_path / "tree"
+    (tree / "sub").mkdir(parents=True)
+    (tree / "a.txt").write_bytes(b"alpha")
+    (tree / "sub" / "b.txt").write_bytes(b"bravo!")
+    stored = await storage.put_bytes(payload)
+    layered = await storage.put_dir_layered(tree)
+    archive = await storage.put_bytes(LocalFileStorage.archive_dir(tree))
+    manifest_size = await storage.stat(layered.digest)
+    generation = client.bucket(BUCKET).objects[key_for(stored.digest)].generation
+    reads = [
+        (storage.get_bytes(stored.digest), len(payload)),
+        (storage.get_bytes(stored.digest), len(payload)),
+        (storage.get_prefix(stored.digest, 7), 7),
+        (asyncio.to_thread(storage.read_range, stored.digest, 3, 9), 7),
+        (
+            asyncio.to_thread(
+                drain,
+                storage.open_reader(
+                    stored.digest, expected_size=len(payload), chunk_bytes=5
+                ),
+            ),
+            len(payload),
+        ),
+        (
+            asyncio.to_thread(
+                drain,
+                storage.open_generation_reader(
+                    stored.digest,
+                    expected_size=len(payload),
+                    generation=generation,
+                    chunk_bytes=4,
+                ),
+            ),
+            len(payload),
+        ),
+        (storage.materialise_dir(layered.digest, tmp_path / "m"), manifest_size + 11),
+        (storage.extract_dir(archive.digest, tmp_path / "x"), archive.size_bytes),
+    ]
+
+    assert storage.bytes_read == 0
+    for read, size in reads:
+        before = storage.bytes_read
+        await read
+        assert storage.bytes_read - before == size
+
+
+async def test_bytes_read_counts_a_payload_that_then_fails_its_digest() -> None:
+    """The store delivered the bytes, so they count; never the request framing."""
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    stored = await storage.put_bytes(b"native google storage bytes")
+    client.bucket(BUCKET).objects[key_for(stored.digest)].data = b"corrupt"
+
+    with pytest.raises(ValueError):
+        await storage.get_bytes(stored.digest)
+
+    assert storage.bytes_read == len(b"corrupt")
+
+
+async def test_bytes_read_leaves_staged_upload_reads_out() -> None:
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    data = b"staged bytes\n"
+    await storage.put_staged("s1-0", io.BytesIO(data), size=len(data))
+
+    with storage.open_staged("s1-0").stream as stream:
+        assert stream.read() == data
+
+    assert storage.bytes_read == 0
+
+
+async def test_bytes_read_sums_concurrent_reads_exactly() -> None:
+    """Reads finish on worker threads and the loop at once; none is lost."""
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    payload = bytes(range(256)) * 4
+    stored = await storage.put_bytes(payload)
+
+    def ranges() -> None:
+        """Read the object one byte at a time from a worker thread."""
+        for offset in range(len(payload)):
+            storage.read_range(stored.digest, offset, offset)
+
+    await asyncio.gather(
+        *(asyncio.to_thread(ranges) for _ in range(4)),
+        *(storage.get_bytes(stored.digest) for _ in range(8)),
+    )
+
+    assert storage.bytes_read == 12 * len(payload)

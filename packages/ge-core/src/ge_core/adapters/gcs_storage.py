@@ -353,6 +353,8 @@ class GcsStorage:
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
+        self._bytes_read = 0
+        self._bytes_read_lock = threading.Lock()
         if native_client:
             self._validate_bucket()
 
@@ -401,6 +403,17 @@ class GcsStorage:
         if kind == "multi-region":
             return location in GCS_MULTI_REGIONS
         return kind == "dual-region" and location in GCS_PREDEFINED_DUAL_REGIONS
+
+    @property
+    def bytes_read(self) -> int:
+        """CAS object payload bytes received through this adapter; staged reads and
+        request overhead are not counted, so this is never a wire byte count."""
+        return self._bytes_read
+
+    def _count_read(self, size: int) -> None:
+        """Add one leaf read's received payload; reads finish on several threads."""
+        with self._bytes_read_lock:
+            self._bytes_read += size
 
     @property
     def upload_concurrency(self) -> int:
@@ -507,6 +520,7 @@ class GcsStorage:
             )
         except (NotFound, FileNotFoundError) as exc:
             raise FileNotFoundError(f"no object for {digest}") from exc
+        self._count_read(len(data))
         if len(data) != provider_size:
             raise ValueError(
                 f"object size does not match provider metadata for {digest}"
@@ -533,6 +547,7 @@ class GcsStorage:
             )
         except (NotFound, FileNotFoundError) as exc:
             raise FileNotFoundError(f"no object for {digest}") from exc
+        self._count_read(len(data))
         if len(data) != expected_size:
             raise ValueError(f"object prefix size does not match for {digest}")
         return data
@@ -552,6 +567,7 @@ class GcsStorage:
                 retry=None,
             )
             actual_digest, actual_size = await asyncio.to_thread(_digest_file, target)
+            self._count_read(actual_size)
             if actual_size != provider_size or actual_digest != digest:
                 raise ValueError(
                     f"downloaded blob does not match content address {digest}"
@@ -986,7 +1002,9 @@ class GcsStorage:
     def _fetch_range(self, key: str, digest: str, start: int, end: int) -> bytes:
         """One ranged read, retried on transient provider errors (blocking)."""
         blob = self._bucket.blob(key)
-        return self._fetch_blob_range(blob, f"object for {digest}", start, end)
+        data = self._fetch_blob_range(blob, f"object for {digest}", start, end)
+        self._count_read(len(data))
+        return data
 
     def _fetch_blob_range(self, blob: Any, what: str, start: int, end: int) -> bytes:
         """One ranged read of *blob*, at its generation when the handle names one,
@@ -1045,7 +1063,7 @@ class GcsStorage:
         def fetch(start: int, end: int) -> bytes:
             """Make one conditional request and propagate transport errors."""
             try:
-                return blob.download_as_bytes(
+                data: bytes = blob.download_as_bytes(
                     start=start,
                     end=end,
                     raw_download=True,
@@ -1055,6 +1073,8 @@ class GcsStorage:
                 )
             except (NotFound, PreconditionFailed, RequestRangeNotSatisfiable) as exc:
                 raise CorruptObject("live GCS generation unavailable") from exc
+            self._count_read(len(data))
+            return data
 
         return cast(
             "BinaryIO",

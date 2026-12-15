@@ -814,6 +814,7 @@ async def test_conflicting_sizes_for_one_blob_are_withheld_in_either_order(
     ("entries", "platform", "billed"),
     [
         ([(AMD64, "m"), ({**AMD64, "variant": "v3"}, "n")], "linux/amd64", False),
+        ([({**AMD64, "variant": "v3"}, "n")], "linux/amd64", False),
         ([({**AMD64, "variant": "v1"}, "m")], "linux/amd64", True),
         ([({"os": "linux", "architecture": "x86_64"}, "m")], "linux/amd64", True),
         ([({"os": "linux", "architecture": "arm64"}, "m")], "linux/arm64/v8", True),
