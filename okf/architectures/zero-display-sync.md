@@ -80,6 +80,12 @@ covers:
   - "services/api/src/ge_api/services/dataset_pipelines.py"
   - "web/src/data/profile-hooks.ts"
   - "web/src/data/api-keys-hooks.ts"
+  - "web/src/app/(app)/settings/api-keys.tsx"
+  - "web/src/app/(app)/settings/api-key-runs.tsx"
+  - "web/src/app/(app)/settings/api-key-runs.test.tsx"
+  - "web/src/app/(app)/settings/api-keys-runs.test.tsx"
+  - "web/src/lib/zero-api-key-runs.test.tsx"
+  - "services/zero/tests/gateway-key-runs.test.ts"
   - "web/src/data/dataset-pipeline-hooks.ts"
   - "web/src/data/plugin-cards-hooks.ts"
   - "web/src/data/plugin-cards-zero.ts"
@@ -155,7 +161,16 @@ remains set. That stamp keeps REST enabled across replica recovery, so a fresh r
 release the shared revocation gate without exposing cached status during the reset. An open
 Keys list removes each key at its `expires_at` with
 one one-shot wait at the nearest future deadline, re-armed when the rows change
-(2026-12-02, STA-214). Since 2026-12-02 (STA-218) Organizations reads the same
+(2026-12-02, STA-214). The Settings > API keys Runs panel (STA-509) opens a keyed
+`apiKeys.runs` subscription only for an expanded active key; the query filters
+the verified owner and prefix on the unrevoked key singleton and relates its summaries
+through both owner and prefix. A missing anchor is unavailable; the owned anchor
+with an empty list is a valid answer. Only the
+`gateway_key_runs` summary columns are published, not the record index or its
+object locators. Pending and revoked reads clear the rows; if Zero is absent or
+unavailable the panel says unavailable and does not fall back to REST. Summary
+changes reach the open panel on commits, without a polling timer. The displayed
+page size changes only how many stored rows are presented at a time. Since 2026-12-02 (STA-218) Organizations reads the same
 way: `organizations.named` and `organizations.github` return the viewer's orgs with their named members and
 fresh GitHub grants from the published `orgs`, `org_members` and `github_installation_grants` columns, and
 `githubOrganizations.own` returns the logins an org may link; the viewer's own email comes from the verified
