@@ -172,6 +172,19 @@ including zonal buckets, leave placement unknown.
 `StorageSettings.region` and `StorageSettings.data_locations` hold configuration
 independently of SDK evidence. The adapter does not determine billing routes.
 
+`GcsStorage.bytes_read` and `LocalFileStorage.bytes_read` count the CAS object
+payload bytes each adapter has received since it opened. Each leaf read adds what it
+got back, once: a whole read, a prefix, a range, each chunk of a verified or
+generation-pinned stream, and each downloaded blob or archive file, including the
+download a duplicate GCS put makes when the bucket has no MD5 to compare. A layered
+materialise counts its manifest plus its blobs, and an object read twice counts
+twice. Bytes count when they arrive, so an object that then fails its digest check
+still counts, and a failed request whose partial bytes never came back counts
+nothing. Staged-upload reads (`open_staged`) do not count. Request and protocol
+overhead is not included, so the total is not a wire byte count. Reads finish on
+several threads, so the counter updates under a lock. Nothing reads it yet. The Batch
+runner wiring into `PhaseUsage.cas_read_bytes` ships separately (STA-988).
+
 This correction checks `_key_for` in `gcs_storage.py`. The broader storage
 invariants below still require the validation listed in the
 [freshness triage](../research/okf-freshness-triage.md); no cloud storage run was

@@ -76,6 +76,8 @@ Trace ingress is keyed to its upload session and uses the organization admitted 
 conversion. Saved conversation attachments use
 the conversation ID as their `attempt` subject, and analysis reports use the trial ID.
 
+8. **Batch VM transfer evidence ([STA-998](https://linear.app/standard-environments/issue/STA-998), [STA-984](https://linear.app/standard-environments/issue/STA-984)).** A Batch phase prices only bytes it observed. CAS reads come from each storage adapter's `bytes_read`, the payload bytes it received. Artifact Registry pulls come from `RegistryImageResolver.observed_layer_bytes`, which bills a layer one image store reported fetching. The layer must match a unique full digest in its pinned and hash-checked manifest for the exact platform, and one AR location alone must have supplied it. It bills at its descriptor size, once per store per phase. Cache absence, a new local image, configuration and manifest bytes and VM interface totals never price a pull. Unknown evidence stays unknown, and withheld evidence is listed rather than read as zero. The runner and worker wiring that turns these into charges ships separately (STA-988, STA-987).
+
 ## Consequences
 
 - Sub-cent pulls never leak revenue and never overcharge; an enrolled organization's prepaid balance tracks exact accrued transfer charges within `< 1¢` in real time.

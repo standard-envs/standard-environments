@@ -306,6 +306,22 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    resets to zero, other virtual or overlay interfaces (`tun*`, `virbr*`, etc.) may
    still be included, so these raw NIC sums cannot independently establish a billable
    pull or Cloud NAT bytes, and runner/worker wiring ships separately.
+   `RegistryImageResolver.observed_layer_bytes` (`gcp_batch/registry.py`, STA-984)
+   prices Artifact Registry pulls only from what one image store reported fetching in
+   one phase: Docker's 12-hex layer IDs or BuildKit's full blob digests, one
+   `PullEvidence` per pulled reference and platform. It reads the manifest pinned by
+   the reference's digest or by the digest the pull printed, never a tag as it stands
+   now. It checks that the manifest bytes hash to that digest and takes the only
+   index entry for the exact platform. A layer bills at its descriptor `size` only
+   when the reported ID matches exactly one layer digest (never the config), every
+   descriptor of that digest gives the same nonnegative integer size, and one AR
+   location alone reported it. Each digest counts once per call. Everything else is
+   withheld and listed: a tag with no printed digest, an unreadable or altered
+   manifest, an ambiguous platform or ID, conflicting sizes, another region or a
+   non-AR host reporting the same blob, and an AR host written with a port. Evidence
+   `None` is unknown and returns `None` without a registry request. A pull that
+   reported no layers is a verified zero. No cache snapshot, configuration, manifest
+   or NIC byte is ever priced (STA-998). The runner wiring ships separately (STA-988).
    `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its
    `disk_peak_gib` to the disk the phase launched on, read from the worker's own handle. No disk
    reports more than its size, so a real reading never changes, and a forged peak raises the

@@ -517,8 +517,8 @@ def _requested_platform(platform: str) -> tuple[str, str, str] | None:
 
 
 def _exact_platform_digest(entries: object, wanted: tuple[str, str, str]) -> str | None:
-    """The one index entry Docker would pull for *wanted*: None when none matches,
-    or another entry of the same os and architecture could have been chosen."""
+    """The one index entry Docker would pull for *wanted*: None when no entry matches
+    or when another entry of the same os and architecture could have been chosen."""
     if not isinstance(entries, list):
         return None
     family = [

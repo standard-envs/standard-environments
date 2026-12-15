@@ -1,0 +1,42 @@
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:29:31.142837Z"
+  kind: reread
+  status: pass
+  method: "Read the new bytes_read paragraph (lines 175-187) against every _count_read call and the bytes_read property in gcs_storage.py and local_storage.py, shown in the same command; test_gcs_storage and test_local_storage bytes_read cases pass. Other sections were not reverified."
+  details: "Adds the bytes_read paragraph: CAS payload counted once per leaf read on receipt, staged reads excluded, not a wire count, lock-guarded, not yet read by the runner."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:29:46.363284Z"
+  kind: reread
+  status: pass
+  method: "Read the new observed_layer_bytes passage (lines 309-324) against _pulled_manifest and observed_layer_bytes in gcp_batch/registry.py, shown in the same command, and the helpers _same_blob, _descriptors, _exact_size and _exact_platform_digest; the 73 test_gcp_batch_registry cases pass. Other sections were not reverified."
+  details: "Adds how Batch AR pull bytes are priced from observed layers only: pinned hash-checked manifest, exact platform, unique layer digest, single supplier, once per call; None evidence is unknown with no request."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:29:58.434213Z"
+  kind: reread
+  status: pass
+  method: "Read the new registry-token bullet (lines 619-624) against _ARTIFACT_REGISTRY_HOST, _artifact_registry_location and RegistryImageResolver._bearer in gcp_batch/registry.py, shown in the same command; the eight crafted and ported host cases in test_gcp_batch_registry mint no token. Other sections and TM rows were not reverified."
+  details: "Adds that the registry token goes only to an exact <location>-docker.pkg.dev host, since a pulled reference can come from a task."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:30:02.118809Z"
+  kind: reread
+  status: pass
+  method: "Read the new Decision 8 (line 79) against GcsStorage/LocalFileStorage.bytes_read and RegistryImageResolver.observed_layer_bytes, _pulled_manifest and _pinned_manifest in this diff, shown in the same command. Decisions 1-7 and Consequences were not reverified."
+  details: "Adds Decision 8: Batch VM transfer evidence prices only observed CAS payload bytes and observed AR layers matched to a unique digest in a pinned, hash-checked manifest; NIC totals, cache absence and config bytes never price a pull."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:30:10.562344Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcs_storage.py and local_storage.py changed. Searched the note for bytes_read, open_reader, read_range, get_bytes, get_prefix, materialise, extract_dir and open_generation_reader and read the storage-port passage (lines 2055-2065): this diff adds only an adapter-level bytes_read counter and changes no read result, port method or where run files live. The rest of the note was not read."
+  details: "No claim in the note changes: reads return the same bytes and raise the same errors; only a counter was added."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:30:13.774062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcs_storage.py changed. Read the ADR body (lines 30-84, frontmatter skipped) for claims about keys, writes or reads: this diff changes no key, write, generation precondition or read result, only adds a bytes_read counter. Not re-verified against the code."
+  details: "No ADR-0002 decision changes."
