@@ -47,3 +47,17 @@
   status: pass
   method: "Reread the final STA-977 paragraph (lines 1684-1701) after adding the Tools called searches clause, against board-tables.tsx (PagedTable keyed by noun, ToolTable kind) and card-choices.tsx; the earlier record's other ranges stand, Marks and the rebuild (1945-2274) not read."
   details: "Tools called keeps its tools and MCP servers searches apart, each kept across a switch."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T17:17:44.964360Z"
+  kind: reread
+  status: pass
+  method: "Reread the rewritten STA-977 paragraph (lines 1684-1706) after the redesign edit, and the hidden-task rule in Rules that hide (2890-2896), against card-choices.tsx (useCardChoice, useCardInput, useHeldBoard's names count), analyze-board.tsx (names from the model), board-tables.tsx, board-bars.tsx and benchmark-analyze.tsx (choicesRefused by the drawn board); the earlier records' other ranges stand, Marks and the rebuild (1945-2274) not read."
+  details: "STA-977 redesign: display choices kept per scope and drawn board and looked up again in the first render on another; searches and By task's picked task never kept and cleared in place when task or tool names change; refusals follow the drawn board."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T17:17:46.110332Z"
+  kind: reread
+  status: pass
+  method: "Reread line 465's edited pageRefused sentence after the edit (the whole line read before it) against benchmark-analyze.tsx's choicesRefused and leaderboard-group-bar.tsx:111,219,325; other sections not read."
+  details: "Analyze reads the Standard refusals for a Standard board and the model reads' refusals for a model setup's board to drop the display choices it keeps."

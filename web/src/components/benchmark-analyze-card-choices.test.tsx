@@ -1,6 +1,7 @@
 import { BOARD_READ, BOARD_STATUS, groupsResponse, mount, SECOND, synced } from "./benchmark-analyze.test-support";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { focusManager } from "@tanstack/react-query";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
 import * as identityStore from "@/lib/identity-store";
@@ -44,15 +45,25 @@ function holdPages() {
   return held;
 }
 
-/** Open the page on a Zero page answer, hold REST pages, and set By task to the table of first-token p90 over All, searched. */
-async function chooseTable() {
+/** The stored page row with its rows' evidence split into parts, as the writer stores it, so the page reads REST for it. */
+function splitRow(args: Parameters<typeof pageRow>[0]) {
+  const row = pageRow(args, { total: 81 });
+  /** One row with its evidence moved into a part. */
+  const split = <T extends { configuration_id: string; evidence: unknown[] }>(item: T) =>
+    ({ ...item, evidence: [], evidence_part: JSON.stringify(["pageEvidence", row.pageId, item.configuration_id]), evidence_count: item.evidence.length });
+  return { ...row, page: { ...row.page, evidence_board_id: row.benchmarkId, items: row.page.items.map(split), incomplete: row.page.incomplete.map(split) } };
+}
+
+/** Open the page on a Zero page answer (its evidence split when `split`), hold REST pages, and set By task to the table of first-token p90 over All, searched. */
+async function chooseTable(split = false) {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze");
-  const replica = pageReplica((args) => pageRow(args, { total: 81 }));
+  const replica = pageReplica((args) => split ? splitRow(args) : pageRow(args, { total: 81 }));
   synced.zero = replica;
   vi.mocked(fetchAnalyzeBoard).mockResolvedValue(firstTokenRead() as never);
   const pages = holdPages();
   mount("custom");
+  if (split) await waitFor(() => { for (const settle of pages) act(() => settle()); expect(screen.getByRole("region", { name: "Time and speed" })).toBeTruthy(); });
   const card = await byTask();
   const opening = choices(card);
   fireEvent.click(card.getByRole("button", { name: "Time to first token, p90" }));
@@ -65,36 +76,59 @@ async function chooseTable() {
   return { replica, pages, opening, chosen };
 }
 
+/** *read* as REST serves it to a viewer who may no longer see the task keyed *key*: key and name aliased, org gone. */
+function masked(read: ReturnType<typeof firstTokenRead>, key: string) {
+  const out = JSON.parse(JSON.stringify(read).replaceAll(key, "hidden task 1")) as typeof read;
+  Object.assign(out.board.tasks.find((t) => t.task === "hidden task 1")!, { name: "hidden task 1", org: null });
+  return out;
+}
+
+/** The key of the stored task whose name ends `af76ff`, the one `chooseTable` searches for. */
+const searchedKey = () => firstTokenRead().board.tasks.find((t) => t.task.endsWith("af76ff"))!.task;
+
+/** Watch the page's text boxes from now on; the returned call lists every value any of them showed, earlier ones included. */
+function watchInputs() {
+  const seen = new Set<string>();
+  /** Note every input inside *node* as it reads now. */
+  const look = (node: Node) => { if (node instanceof Element) for (const i of node.querySelectorAll("input")) seen.add(i.value); };
+  /** Note the values each record shows, an attribute's previous value included. */
+  const note = (records: MutationRecord[]) => records.forEach((r) => { if (r.oldValue !== null) seen.add(r.oldValue); r.addedNodes.forEach(look); look(r.target); });
+  const observer = new MutationObserver(note);
+  observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["value"], attributeOldValue: true });
+  return () => { note(observer.takeRecords()); observer.disconnect(); return [...seen]; };
+}
+
 /** Have Zero answer that the shown page is gone, so the board leaves until REST answers. */
 function withdraw(replica: ReturnType<typeof pageReplica>) {
   act(() => replica.publish(() => undefined));
   expect(screen.queryByRole("region", { name: "Time and speed" })).toBeNull();
 }
 
-it("keeps By task's choices when Zero withdraws the shown page and REST answers the same group, each time", async () => {
+it("keeps By task's display choices, not its search, when Zero withdraws the shown page and REST answers the same group, each time", async () => {
   const { replica, pages, chosen } = await chooseTable();
   withdraw(replica);
   expect(pages).toHaveLength(1);
   act(() => pages[0]());
-  expect(choices(await byTask())).toEqual(chosen);
+  expect(choices(await byTask())).toEqual({ ...chosen, search: "" });
   // The row comes back and leaves again: the second return reopens the same choices.
   act(() => replica.publish((args) => pageRow(args, { total: 81 })));
   withdraw(replica);
   for (const settle of pages.slice(1)) act(() => settle());
-  expect(choices(await byTask())).toEqual(chosen);
+  expect(choices(await byTask())).toEqual({ ...chosen, search: "" });
 });
 
-it("keeps By task's choices through a server failure while the page is away, once Refresh reads it", async () => {
+it("keeps By task's display choices through a server failure while the page is away, once Refresh reads it", async () => {
   const { replica, pages, chosen } = await chooseTable();
   withdraw(replica);
   await act(async () => pages[0](new CustomBenchmarkRequestError("Service unavailable", 503)));
   expect(screen.getByText("Service unavailable")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
   for (const settle of pages.slice(1)) act(() => settle());
-  expect(choices(await byTask())).toEqual(chosen);
+  expect(choices(await byTask())).toEqual({ ...chosen, search: "" });
 });
 
-it("keeps By task's chart search and picked task across the same return", async () => {
+/** Open the page as `chooseTable` does, then pick By task's second task in its chart and find it by its last characters. */
+async function pickInChart() {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze");
   const replica = pageReplica((args) => pageRow(args, { total: 81 }));
@@ -104,14 +138,22 @@ it("keeps By task's chart search and picked task across the same return", async 
   mount("custom");
   const card = await byTask();
   const picker = card.getByRole("combobox", { name: "Task" }) as HTMLSelectElement;
-  const other = [...picker.options].map((o) => o.value).find((t) => t !== picker.value)!;
+  const first = picker.value, other = [...picker.options].map((o) => o.value).find((t) => t !== first)!;
   fireEvent.change(picker, { target: { value: other } });
   fireEvent.change(card.getByRole("searchbox", { name: "Find a task" }), { target: { value: other.slice(-4) } });
   const chosen = choices(card);
   expect(chosen.task).toBe(other);
+  return { replica, pages, first, other, chosen };
+}
+
+/** The By task card's article as drawn now. */
+const byTaskArticle = () => within(screen.getByRole("region", { name: "Time and speed" })).getByRole("heading", { name: /^By task/ }).closest("article")!;
+
+it("opens By task's chart on its first task with no search after the same return, as either could name a task now hidden", async () => {
+  const { replica, pages, first, chosen } = await pickInChart();
   withdraw(replica);
   act(() => pages[0]());
-  expect(choices(await byTask())).toEqual(chosen);
+  expect(choices(await byTask())).toEqual({ ...chosen, find: "", task: first });
 });
 
 it("keeps the first-token configuration card's measure and rows across the same return", async () => {
@@ -161,7 +203,7 @@ it("reopens By task's choices on what the returned board still offers", async ()
   act(() => pages[0]());
   const back = choices(await byTask());
   expect(back.pressed).toEqual(chosen.pressed.filter((p: string | null) => p !== "Time to first token, p90"));
-  expect(back.search).toBe("af76ff");
+  expect(back.search).toBe("");
 });
 
 it("drops By task's choices when the group's page comes back on another board", async () => {
@@ -210,4 +252,88 @@ it("drops By task's choices when the viewer leaves Metrics and comes back", asyn
   expect(screen.queryByRole("region", { name: "Time and speed" })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "Metrics" }));
   expect(choices(await byTask())).toEqual(opening);
+});
+
+it("reopens By task's table without its search when the same board comes back with the searched task hidden", async () => {
+  const { replica, pages, chosen } = await chooseTable();
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(masked(firstTokenRead(), searchedKey()) as never);
+  withdraw(replica);
+  const inputs = watchInputs();
+  act(() => pages[0]());
+  const card = await byTask();
+  expect(choices(card)).toEqual({ ...chosen, search: "" });
+  expect(card.getByTitle("hidden task 1")).toBeTruthy();
+  // No commit after the return, first or later, showed the old search.
+  expect(inputs()).not.toContain("af76ff");
+});
+
+it("opens By task's chart on the board's first task, offering the alias, when the same board comes back with the picked task hidden", async () => {
+  const { replica, pages, other } = await pickInChart();
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(masked(firstTokenRead(), other) as never);
+  withdraw(replica);
+  const inputs = watchInputs();
+  act(() => pages[0]());
+  const card = await byTask(), back = choices(card);
+  expect(back.find).toBe("");
+  expect(back.task).not.toBe(other);
+  expect([...(card.getByRole("combobox", { name: "Task" }) as HTMLSelectElement).options].map((o) => o.value)).toContain("hidden task 1");
+  expect(inputs()).not.toContain(other.slice(-4));
+});
+
+it.each([["without", false], ["with", true]] as const)("keeps By task's display choices when a page with split evidence returns %s a focus refresh", async (_how, focus) => {
+  const { replica, pages, chosen } = await chooseTable(true);
+  withdraw(replica);
+  if (focus) act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+  await waitFor(() => { for (const settle of pages) act(() => settle()); expect(screen.getByRole("region", { name: "Time and speed" })).toBeTruthy(); });
+  expect(choices(await byTask())).toEqual({ ...chosen, search: "" });
+  act(() => focusManager.setFocused(undefined));
+});
+
+/** Press Refresh and answer each page read it asks, so the board is read again where it stands. */
+async function refresh(pages: ReturnType<typeof holdPages>) {
+  const asked = pages.length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await act(async () => {});
+  for (const settle of pages.slice(asked)) act(() => settle());
+}
+
+it("opens By task on its defaults when another board is drawn where the old one stood", async () => {
+  const { pages, opening } = await chooseTable();
+  const article = byTaskArticle();
+  vi.mocked(fetchAnalyzeBoardStatus).mockResolvedValue({ ...BOARD_STATUS, board_id: SECOND } as never);
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...firstTokenRead(), board_id: SECOND } as never);
+  await refresh(pages);
+  await waitFor(() => expect(choices(within(article))).toEqual(opening));
+  expect(byTaskArticle()).toBe(article);
+});
+
+it("clears By task's search, keeping its display choices, when the same board is drawn again in place with the searched task hidden", async () => {
+  const { pages, chosen } = await chooseTable();
+  const article = byTaskArticle();
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(masked(firstTokenRead(), searchedKey()) as never);
+  await refresh(pages);
+  await waitFor(() => expect(choices(within(article)).search).toBe(""));
+  expect(choices(within(article))).toEqual({ ...chosen, search: "" });
+  expect(within(article).getByTitle("hidden task 1")).toBeTruthy();
+  expect(byTaskArticle()).toBe(article);
+});
+
+it("keeps By task's search while a refresh draws the same board with the same names in place", async () => {
+  const { pages, chosen } = await chooseTable();
+  const article = byTaskArticle(), read = vi.mocked(fetchAnalyzeBoard).mock.calls.length;
+  await refresh(pages);
+  await waitFor(() => expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(read + 1));
+  await act(async () => {});
+  expect(choices(within(article))).toEqual(chosen);
+  expect(byTaskArticle()).toBe(article);
+});
+
+it("reads nothing more while the viewer types in By task's search", async () => {
+  await chooseTable();
+  /** How many times each read has been asked so far. */
+  const reads = () => [fetchCustomBenchmarkJson, fetchAnalyzeBoard, fetchAnalyzeBoardStatus].map((f) => vi.mocked(f).mock.calls.length);
+  const before = reads();
+  for (const text of ["a", "af", "af7"]) fireEvent.change(within(byTaskArticle()).getByRole("textbox", { name: "Search tasks" }), { target: { value: text } });
+  await act(async () => {});
+  expect(reads()).toEqual(before);
 });

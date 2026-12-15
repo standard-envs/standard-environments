@@ -924,7 +924,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // The cards' controls outlive a board that unmounts and returns for this viewer, access and comparison only.
   const choiceScope = JSON.stringify([identity.userId, identity.role, listChange ?? null, revokedAt ?? null, source.kind, source.id, workspace,
     modelBoardShown ? ["models", grouping.audience, settingsId] : ["groups", group.effectiveGroupId, group.partitionId]]);
-  const choicesRefused = group.summaryRefused || group.pageRefused || refusal(group.query.error) || refusal(modelSummary.error) || refusal(modelPage.error);
+  // Only the drawn board's reads refuse its cards' choices: the model setup's, or the Standard group's.
+  const choicesRefused = modelBoardShown ? refusal(modelSummary.error) || refusal(modelPage.error) : group.summaryRefused || group.pageRefused || refusal(group.query.error);
   const comparisonId = params.get("comparison");
   const comparisonQueryKey = ["analyses", identity.userId, "comparison", comparisonId];
   const comparison = useQuery({

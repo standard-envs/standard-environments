@@ -846,3 +846,33 @@ it("says a Building group is building, not that it has no graded attempts", asyn
   expect(await screen.findByText(BUILDING_PAGE)).toBeInTheDocument();
   expect(screen.queryByText("No graded attempts in this group yet.")).not.toBeInTheDocument();
 });
+
+it("keeps a setup board's display choices through the hidden Standard group's refusal, and drops them for another setup", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  let rows = true, setup = SETUP;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    if (path.endsWith("/model-groups/default")) return { audience: "custom", settings_ids: { custom: setup } };
+    if (path.includes("/model-groups/summary")) return settings({ settings_id: setup });
+    if (/\/leaderboard\/model-groups\?/.test(path)) { if (!rows) throw new CustomBenchmarkRequestError("Service unavailable", 503); return modelPage(); }
+    // The Standard groups behind the setup's board refuse this viewer throughout.
+    if (path.endsWith("/leaderboard/groups/summary")) throw new CustomBenchmarkRequestError("Forbidden", 403);
+    return groupsResponse(path);
+  });
+  const user = userEvent.setup();
+  mount("custom");
+  /** The first card's Table button on the setup's board. */
+  const table = async () => (await screen.findAllByRole("button", { name: "Table" }))[0];
+  await user.click(await table());
+  expect(await table()).toHaveAttribute("aria-pressed", "true");
+  // The setup's rows fail, so the board leaves; Refresh brings it back.
+  rows = false;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.queryAllByRole("button", { name: "Table" })).toHaveLength(0));
+  rows = true;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await table()).toHaveAttribute("aria-pressed", "true");
+  setup = "44444444-4444-4444-8444-444444444444";
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(statusSources()).toContainEqual({ kind: "custom", id: FIRST, settingsId: setup }));
+  await waitFor(async () => expect(await table()).toHaveAttribute("aria-pressed", "false"));
+});

@@ -4,7 +4,7 @@ import { hasTask, taskGaps } from "./board-charts";
 import { bad, fmt, meta, say, setName, signed } from "./board-model";
 import { chip, OutsideLineup, Swatch, Table, TD, TH } from "./board-ui";
 import type { View } from "./chart-primitives";
-import { useCardChoice } from "./card-choices";
+import { useCardChoice, useCardInput } from "./card-choices";
 
 /** Rows a task table shows before "Show all": RandomBench's 254 tasks drew charts nobody could read (2026-11-03). */
 const FIRST = 15;
@@ -18,7 +18,7 @@ function PagedTable({ v, noun, headers, rows, sorts, empty, matchesAll }: {
   /** The orders the reader may pick, the first being the opening one; each sorts descending, nulls last. */
   sorts: [key: string, label: string][]; empty: string; matchesAll?: (query: string) => boolean;
 }) {
-  const [query, setQuery] = useCardChoice(`${noun}:query`, "");
+  const [query, setQuery] = useCardInput("");
   const [all, setAll] = useCardChoice(`${noun}:all`, false);
   const [picked, setOrder] = useCardChoice(`${noun}:order`, sorts[0]?.[0] ?? "");
   // A new measure may not offer the picked order ("Lowest first" on a neutral one): open on the first.
