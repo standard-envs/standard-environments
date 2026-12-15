@@ -247,17 +247,25 @@ a draft, takes them in `task_deletion.lock_versions` right after the task identi
 A benchmark's final deletion transaction takes them before it re-locks the benchmark,
 for every family its groups pin or its rounds compare (`lock_benchmark_review_families`);
 a launch refuses once the benchmark's deletion has started, so no group is added after
-that read. A writer of one
-of those families, in any scope, therefore waits for the whole deletion transaction
-instead of deadlocking with its cascade. A deletion that arrives second waits for the
-writer, then its cascade removes whatever of the writer's committed rows it reaches.
-A writer that waited behind a deletion reads what the deletion left and refuses with
-the 409 its own checks already raise: "execution membership changed during
-preparation; prepare again" when a preparation's inventory moved, "this launch has no
-captured human-review contract" when its group no longer has the task, or "this comparison is
-still being prepared" when an open's round went. Without the deletion the same
-preparation commits, and a request that starts after the deletion committed gets 404
-for a group it removed. This holds for groups on every lane; no refusal was added.
+that read. A writer of one of those families, in any scope, that asks for its key while
+a deletion holds it waits for the rest of that deletion transaction instead of
+deadlocking with its cascade. A deletion that asks second waits for the writer, then
+its cascade removes whatever of the writer's committed rows it reaches.
+
+A writer that waited then reads what the deletion left. If its group, task and round
+are still there, it commits, as an open does on a group the deletion kept. If the
+deletion took one of them, the writer refuses with a 409 its own checks already raise:
+
+- "execution membership changed during preparation; prepare again" when a preparation's
+  inventory moved;
+- "this launch has no captured human-review contract" when its group no longer has the
+  task;
+- "this comparison is still being prepared" when an open finds no ready round;
+- "no prepared comparison" when a save finds no round.
+
+Without the deletion the same preparation commits, and a request that starts after the
+deletion committed gets 404 for a group it removed. This holds for groups on every
+lane; no refusal was added.
 
 ## Opening a review
 

@@ -2,12 +2,19 @@
   by: "claude/sta-900-dec15-research"
   at: "2026-12-15T04:46:03.199013Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read against the code: the preparation lock paragraph, Presentations and decisions (lines 150-195), the deletion cascade paragraph (225-260) and Events (460-475), checked against _lock_scope, lock_review_families, lock_benchmark_review_families, task_deletion.lock_versions, benchmark_deletion.delete_benchmark and the three 409 texts. The rest of the note was not read."
-  details: "Writers hold the task family's review key shared before the scope lock; version removal and a benchmark's final deletion hold the families' keys exclusively before any row; a writer that waited behind a deletion refuses with its existing 409s; event bumps no longer deadlock with a deletion of the writer's task (STA-900)."
+  details: "Writers hold the task family's review key shared before the scope lock; version removal and a benchmark's final deletion hold the families' keys exclusively before any row; a writer that waited behind a deletion refuses with its existing 409s; event bumps no longer deadlock with a deletion of the writer's task (STA-900).\nRetraction: Retracted: its details said every writer that waited behind a deletion refuses; writers whose group, task and round survive commit (R12 H5-DW, H8, H9o-keep)."
 - note: "okf/architectures/human-review-artifacts.md"
   by: "claude/sta-900-dec15-research"
   at: "2026-12-15T04:46:05.454775Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because it lists human_review_access.py as a source. Searched the note for lock, deletion, delete and human_review_access: only its sources entry and an unrelated storage line matched, so no text describes the locks this change adds. The note was not otherwise read."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-900-dec15-research"
+  at: "2026-12-15T04:56:27.192959Z"
+  kind: reread
+  status: pass
+  method: "Read against the code: the preparation lock paragraph (lines 160-178), Presentations and decisions (179-200), the deletion cascade paragraphs (230-268) and Events (472-485), checked against _lock_scope, lock_review_families, lock_benchmark_review_families, task_deletion.lock_versions, benchmark_deletion.delete_benchmark and the four 409 sites (human_review_preparation.py:523, human_review_access.py:559, human_review_decisions.py:58 and :145). The rest of the note was not read."
+  details: "Writers hold the task family's review key shared before the scope lock; version removal and a benchmark's final deletion hold the families' keys exclusively before any row; a writer that waited for the rest of a deletion commits if its group, task and round remain and otherwise raises one of four existing 409s; event bumps no longer deadlock with a deletion of the writer's task (STA-900)."

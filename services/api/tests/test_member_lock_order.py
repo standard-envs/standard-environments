@@ -8,13 +8,14 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
 from score_drain_support import SyncSession
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import SETTLED_KEY
 from ge_api.services import canonical_task_counts, lock_order
@@ -637,7 +638,7 @@ async def test_version_locks_take_review_families_alone_after_identities(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A removal holds each removed family's review key alone after the identities and
-    before any row, so every review writer of the family orders against it (STA-900)."""
+    before any row, so a review writer of the family waits for it or holds it off."""
     from ge_api.services import task_deletion
 
     seen: list[str] = []
@@ -646,23 +647,11 @@ async def test_version_locks_take_review_families_alone_after_identities(
         """Record the identity step's place and families."""
         seen.append(f"identities {sorted(set(pairs))}")
 
-    async def run(statement: Any) -> MagicMock:
-        """Record every statement compiled for Postgres; read no rows."""
-        seen.append(
-            str(
-                statement.compile(
-                    dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-                )
-            )
-        )
-        return _result([])
-
     monkeypatch.setattr(task_deletion, "lock_task_identities", identities)
     monkeypatch.setattr(
         canonical_task_counts, "lock_task_writes", AsyncMock(return_value=[])
     )
-    session = _session()
-    session.execute = run
+    session = cast(AsyncSession, _session(seen))
     versions = [
         ("o", "t", UUID(int=5)),
         ("o", "t", UUID(int=6)),
