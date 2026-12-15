@@ -33,3 +33,21 @@
   status: pass
   method: "Reread item 5 of the run-tree list (lines 694-732, the 454 sha256/ guard, the job identity canary paragraph and the no-delete rule) after the local-review fix, against ADR-0036 rollout steps 1 and 3, infra/gcpbatch/job_identities.tf and this branch's poc.auto.tfvars. The rest of the note was not re-read."
   details: "The job identity canary paragraph now points to ADR-0036 rollout step 1 for the step-2 canary reserved on 2026-12-15, instead of repeating its UUID."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/sta-325-canary"
+  at: "2026-12-15T16:00:44.866330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because infra/gcpbatch/README.md (a source) changed its Job identity canary section. Searched this note for canary, CANARY_RUNNER, controlled, JobSpec.job_id, job_identity and infra/gcpbatch/README: no canary text; its README references (lines 15, 120-122) cover the regional NAT and addresses, which the change does not touch. The body was not read."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/sta-325-canary"
+  at: "2026-12-15T16:00:47.196654Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because infra/gcpbatch/README.md (its resource) changed its Job identity canary section. Searched this note for canary, CANARY_RUNNER, controlled, JobSpec.job_id, job_identity and infra/gcpbatch/README: no canary text; its README reference (line 49) covers boot images and gateway access, which the change does not touch. The body was not read."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/sta-325-canary"
+  at: "2026-12-15T16:01:08.042216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Corrects the 16:00:47 record, which said line 49 covers boot images: lines 46-50 (read) point to the README's platform-gateway section for the private management origin versus the runtime gateway address. Searched the note for canary, CANARY_RUNNER, controlled, JobSpec.job_id, job_identity and infra/gcpbatch/README: no canary text, so the README's changed Job identity canary section does not reach it. The rest of the body was not read."
