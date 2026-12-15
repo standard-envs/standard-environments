@@ -943,13 +943,15 @@ def test_a_quoted_platform_is_kept_unresolved() -> None:
 
 
 def test_a_retained_alias_is_charged_to_the_candidate_budget(monkeypatch) -> None:
-    """The alias is charged before it is kept, on the budget the dependency walk uses."""
+    """The alias is charged before it is kept, on the shared budget."""
     import ge_core.harbor.image_sources as sources
 
     monkeypatch.setattr(sources, "MAX_IMAGE_REF_BYTES", 3)
-    with pytest.raises(ImageReferenceBudgetError, match="byte budget"):
-        with image_work_budget():
-            dockerfile_stage_platforms("FROM app AS builder\n")
+    with (
+        pytest.raises(ImageReferenceBudgetError, match="byte budget"),
+        image_work_budget(),
+    ):
+        dockerfile_stage_platforms("FROM app AS builder\n")
 
 
 def test_dockerfile_bases_names_the_image_when_a_platform_is_stated() -> None:
