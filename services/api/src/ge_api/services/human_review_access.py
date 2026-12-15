@@ -267,15 +267,15 @@ def _rounds_of(family: TaskFamily) -> sa.ColumnElement[bool]:
 
 def review_family_key(family: TaskFamily) -> str:
     """The key every review writer of *family* holds shared and its deleters exclusive,
-    so a deletion orders against the family's writers in every scope (STA-900)."""
+    so a deletion waits for, or holds off, its writers in any scope (STA-900)."""
     return f"human-review-family:{json.dumps(list(family))}"
 
 
 async def lock_review_families(
     session: AsyncSession, families: Iterable[TaskFamily]
 ) -> None:
-    """Hold the review keys of *families* alone, sorted, before a deletion locks a row
-    its cascade reaches, so a writer waits here instead of holding rows it needs."""
+    """Hold the review keys of *families* exclusively, sorted, before a deletion locks a
+    row its cascade reaches, so a writer waits here, not on rows the deletion needs."""
     keys = sorted({review_family_key(family) for family in families})
     await lock_keys(session, keys, extended=True)
 
@@ -284,7 +284,7 @@ async def lock_benchmark_review_families(
     session: AsyncSession, benchmark_id: UUID
 ) -> None:
     """Hold the review keys of every family the benchmark's groups pin or its rounds
-    compare; no group joins after its deletion fence, so the read misses none."""
+    compare; launches refuse once its deletion has started, so the read misses none."""
     pinned = (
         sa.select(Task.org, Task.name)
         .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)

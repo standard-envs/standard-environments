@@ -163,8 +163,9 @@ outside any lock, then takes a transaction-scoped advisory lock on the scope and
 and records only if the inventory has not moved. Two concurrent preparers both finish
 and settle on the first committed row. Before that scope lock, a preparation, an open
 and a save each hold the task family's review key (`review_family_key`, the task's org
-and name) shared, so writers of one task in every scope run together and only a
-deletion, which holds the key exclusively, orders against them (see below).
+and name) shared, so writers of one task in any scope never wait on each other for it,
+and a deletion, which holds the key exclusively, waits for them or makes them wait
+(see below).
 
 The database-free preparation tests (`test_human_review_preparation.py`) hold how a slot is matched to its
 output: a first attempt runs the slot's target entry and a retry the first, a regrade with no stored agents
@@ -245,7 +246,8 @@ before locking any row their cascade reaches (STA-900). Version removal, for a t
 a draft, takes them in `task_deletion.lock_versions` right after the task identities.
 A benchmark's final deletion transaction takes them before it re-locks the benchmark,
 for every family its groups pin or its rounds compare (`lock_benchmark_review_families`);
-launches stop at the deletion fence, so no group joins after that read. A writer of one
+a launch refuses once the benchmark's deletion has started, so no group is added after
+that read. A writer of one
 of those families, in any scope, therefore waits for the whole deletion transaction
 instead of deadlocking with its cascade. A deletion that arrives second waits for the
 writer, then its cascade removes whatever of the writer's committed rows it reaches.
