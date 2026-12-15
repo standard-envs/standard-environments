@@ -41,13 +41,31 @@ class _HclToken(NamedTuple):
     end: int
 
 
+class _HclBlock(NamedTuple):
+    """Parsed nested HCL2 block inside a resource body."""
+
+    kind: str
+    attrs: dict[str, list[tuple[str, ...]]]
+
+
 class _HclResource(NamedTuple):
-    """Parsed top-level HCL2 `resource` block with normalized top-level attributes."""
+    """Parsed top-level HCL2 `resource` block with normalized attributes and blocks."""
 
     kind: str
     label: str
     raw: str
     attrs: dict[str, list[tuple[str, ...]]]
+    blocks: tuple[_HclBlock, ...]
+
+
+class _BucketIamRule(NamedTuple):
+    """Allowed attributes and optional condition for one bucket IAM member grant."""
+
+    bucket: tuple[str, ...]
+    role: tuple[str, ...]
+    member: tuple[str, ...]
+    for_each: tuple[str, ...] | None = None
+    condition: tuple[str, ...] | None = None
 
 
 def _scan_quoted(text: str, start: int) -> int:
@@ -180,24 +198,78 @@ def _expr_tokens(expr: str) -> tuple[str, ...]:
     )
 
 
-_SHARED_BUCKET_MEMBERS = frozenset(
-    {
-        _expr_tokens('"serviceAccount:${google_service_account.runner.email}"'),
-        _expr_tokens('"serviceAccount:${google_service_account.worker.email}"'),
-    }
-)
-_CAS_BUCKET_EXPR = _expr_tokens("data.google_storage_bucket.cas.name")
+_RUNNER_MEMBER = _expr_tokens(f'"serviceAccount:${{{_RUNNER}}}"')
+_WORKER_MEMBER = _expr_tokens('"serviceAccount:${google_service_account.worker.email}"')
+_EACH_MEMBER = _expr_tokens('"serviceAccount:${each.value.email}"')
+_BATCH_BUCKET = _expr_tokens("google_storage_bucket.batch.name")
+_CAS_BUCKET = _expr_tokens("data.google_storage_bucket.cas.name")
+_VIEWER = _expr_tokens('"roles/storage.objectViewer"')
+_CREATOR = _expr_tokens('"roles/storage.objectCreator"')
+_ADMIN = _expr_tokens('"roles/storage.objectAdmin"')
+_CAS_TREES_COND = _expr_tokens("local.cas_trees")
+_CANARY_RUNNERS = _expr_tokens("google_service_account.canary_runner")
+_ALLOWED_BUCKET_IAM: dict[str, _BucketIamRule] = {
+    "runner_batch_read": _BucketIamRule(_BATCH_BUCKET, _VIEWER, _RUNNER_MEMBER),
+    "runner_batch_write": _BucketIamRule(
+        _BATCH_BUCKET,
+        _expr_tokens("each.value.role"),
+        _RUNNER_MEMBER,
+        for_each=_expr_tokens("local.runner_batch_writes"),
+        condition=_expr_tokens(
+            r'"resource.name.startsWith(\"${local.batch_objects}/${each.value.prefix}\")"'
+        ),
+    ),
+    "worker_batch_bucket": _BucketIamRule(_BATCH_BUCKET, _ADMIN, _WORKER_MEMBER),
+    "runner_cas_reader": _BucketIamRule(_CAS_BUCKET, _VIEWER, _RUNNER_MEMBER),
+    "runner_cas_trees": _BucketIamRule(
+        _CAS_BUCKET, _CREATOR, _RUNNER_MEMBER, condition=_CAS_TREES_COND
+    ),
+    "worker_cas_trees": _BucketIamRule(
+        _CAS_BUCKET, _CREATOR, _WORKER_MEMBER, condition=_CAS_TREES_COND
+    ),
+    "worker_cas_read": _BucketIamRule(_CAS_BUCKET, _VIEWER, _WORKER_MEMBER),
+    "worker_plugin_run_cleanup": _BucketIamRule(
+        _CAS_BUCKET,
+        _expr_tokens("google_project_iam_custom_role.plugin_run_cleanup.id"),
+        _WORKER_MEMBER,
+        condition=_expr_tokens(
+            r'"resource.name.startsWith(\"projects/_/buckets/'
+            r'${data.google_storage_bucket.cas.name}/objects/plugin-runs/\")"'
+        ),
+    ),
+    "worker_deletes_call_records": _BucketIamRule(
+        _expr_tokens('"${var.project_id}-gateway-calls"'),
+        _expr_tokens("google_project_iam_custom_role.call_record_deletion.id"),
+        _WORKER_MEMBER,
+    ),
+    "canary_cas_read": _BucketIamRule(
+        _CAS_BUCKET, _VIEWER, _EACH_MEMBER, for_each=_CANARY_RUNNERS
+    ),
+    "canary_cas_trees": _BucketIamRule(
+        _CAS_BUCKET,
+        _CREATOR,
+        _EACH_MEMBER,
+        for_each=_CANARY_RUNNERS,
+        condition=_CAS_TREES_COND,
+    ),
+}
 _CANARY_FOLDER_FOR_EACH = _expr_tokens("google_storage_managed_folder.canary_job")
 _CANARY_FOLDER_BUCKET = _expr_tokens("each.value.bucket")
 _CANARY_FOLDER_NAME = _expr_tokens("each.value.name")
+_CANARY_FOLDER_ROLE = _expr_tokens(
+    "google_project_iam_custom_role.canary_job_objects[0].id"
+)
 _CANARY_FOLDER_MEMBER = _expr_tokens(
     '"serviceAccount:${google_service_account.canary_runner[each.key].email}"'
 )
 
 
-def _parse_block_attrs(tokens: list[_HclToken]) -> dict[str, list[tuple[str, ...]]]:
-    """Parse top-level `name = expr` attributes, ignoring nested blocks."""
+def _parse_block_body(
+    tokens: list[_HclToken],
+) -> tuple[dict[str, list[tuple[str, ...]]], tuple[_HclBlock, ...]]:
+    """Parse top-level attributes and direct nested blocks inside a block body."""
     attrs: dict[str, list[tuple[str, ...]]] = {}
+    blocks: list[_HclBlock] = []
     i, n = 0, len(tokens)
     while i < n:
         if tokens[i].kind == "NL":
@@ -222,21 +294,20 @@ def _parse_block_attrs(tokens: list[_HclToken]) -> dict[str, list[tuple[str, ...
                 i += 1
             attrs.setdefault(name, []).append(tuple(expr))
             continue
-        depth = 0
-        while i < n:
-            kind = tokens[i].kind
-            if kind == "{":
-                depth += 1
-            elif kind == "}":
-                depth -= 1
-                if depth == 0:
-                    i += 1
-                    break
-            elif kind == "NL" and depth == 0:
-                i += 1
-                break
+        block_kind = tokens[i].value if tokens[i].kind == "IDENT" else ""
+        while i < n and tokens[i].kind not in {"{", "NL"}:
             i += 1
-    return attrs
+        if i >= n or tokens[i].kind == "NL":
+            i += 1
+            continue
+        open_idx = i
+        depth, i = 1, i + 1
+        while i < n and depth:
+            depth += 1 if tokens[i].kind == "{" else -1 if tokens[i].kind == "}" else 0
+            i += 1
+        child_attrs, _ = _parse_block_body(tokens[open_idx + 1 : i - 1])
+        blocks.append(_HclBlock(kind=block_kind, attrs=child_attrs))
+    return attrs, tuple(blocks)
 
 
 def _label_text(tok: _HclToken) -> str:
@@ -277,12 +348,14 @@ def _parse_resources(text: str) -> list[_HclResource]:
             and header[1].kind in {"STR", "IDENT"}
             and header[2].kind in {"STR", "IDENT"}
         ):
+            attrs, blocks = _parse_block_body(tokens[open_idx + 1 : close_idx])
             found.append(
                 _HclResource(
                     kind=_label_text(header[1]),
                     label=_label_text(header[2]),
                     raw=scrubbed[header[0].start : tokens[close_idx].end],
-                    attrs=_parse_block_attrs(tokens[open_idx + 1 : close_idx]),
+                    attrs=attrs,
+                    blocks=blocks,
                 )
             )
         header.clear()
@@ -304,25 +377,42 @@ def _blocks(kind: str) -> list[str]:
 
 
 def _is_allowed_bucket_iam_resource(res: _HclResource) -> bool:
-    """Allow only shared runner/worker member grants or the exact canary CAS pair."""
+    """Allow only declared bucket IAM member grants with exact scope and condition."""
     if res.kind != "google_storage_bucket_iam_member":
         return False
-    members = res.attrs.get("member", [])
-    if len(members) == 1 and members[0] in _SHARED_BUCKET_MEMBERS:
-        return True
-    buckets = res.attrs.get("bucket", [])
-    return res.label in _CANARY_CAS_LABELS and buckets == [_CAS_BUCKET_EXPR]
+    rule = _ALLOWED_BUCKET_IAM.get(res.label)
+    if rule is None:
+        return False
+    expected_for_each = [rule.for_each] if rule.for_each is not None else None
+    if (
+        res.attrs.get("bucket") != [rule.bucket]
+        or res.attrs.get("role") != [rule.role]
+        or res.attrs.get("member") != [rule.member]
+        or res.attrs.get("for_each") != expected_for_each
+        or res.attrs.get("count") is not None
+    ):
+        return False
+    if rule.condition is None:
+        return res.blocks == ()
+    return (
+        len(res.blocks) == 1
+        and res.blocks[0].kind == "condition"
+        and res.blocks[0].attrs.get("expression") == [rule.condition]
+    )
 
 
 def _is_allowed_managed_folder_iam_resource(res: _HclResource) -> bool:
-    """Allow only the per-job canary managed-folder member grant."""
+    """Allow only the per-job canary managed-folder member grant and custom role."""
     return (
         res.kind == "google_storage_managed_folder_iam_member"
         and res.label == "canary_job_objects"
         and res.attrs.get("for_each") == [_CANARY_FOLDER_FOR_EACH]
         and res.attrs.get("bucket") == [_CANARY_FOLDER_BUCKET]
         and res.attrs.get("managed_folder") == [_CANARY_FOLDER_NAME]
+        and res.attrs.get("role") == [_CANARY_FOLDER_ROLE]
         and res.attrs.get("member") == [_CANARY_FOLDER_MEMBER]
+        and res.attrs.get("count") is None
+        and res.blocks == ()
     )
 
 
@@ -620,6 +710,29 @@ def test_bucket_and_folder_iam_allow_list_rejects_forbidden_mutations() -> None:
           policy_data = data.google_iam_policy.batch.policy_data
         }
         """,
+        """
+        resource "google_storage_bucket_iam_member" "canary_cas_read" {
+          for_each = google_service_account.canary_runner
+          bucket   = data.google_storage_bucket.cas.name
+          role     = "roles/storage.objectAdmin"
+          member   = "serviceAccount:${each.value.email}"
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_member" "canary_cas_trees" {
+          for_each = google_service_account.canary_runner
+          bucket   = data.google_storage_bucket.cas.name
+          role     = "roles/storage.objectCreator"
+          member   = "serviceAccount:${each.value.email}"
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_member" "extra_runner_batch" {
+          bucket = google_storage_bucket.batch.name
+          role   = "roles/storage.admin"
+          member = "serviceAccount:${google_service_account.runner.email}"
+        }
+        """,
     ]
     for snippet in disallowed_bucket:
         [res] = _parse_resources(snippet)
@@ -639,6 +752,18 @@ def test_bucket_and_folder_iam_allow_list_rejects_forbidden_mutations() -> None:
           bucket   = data . google_storage_bucket /* c */ . cas . name
           role     = "roles/storage.objectViewer"
           member   = "serviceAccount:${each.value.email}"
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_member" "canary_cas_trees" {
+          for_each = google_service_account.canary_runner
+          bucket   = data.google_storage_bucket.cas.name
+          role     = "roles/storage.objectCreator"
+          member   = "serviceAccount:${each.value.email}"
+          condition {
+            title      = "runner-cas-trees"
+            expression = local.cas_trees
+          }
         }
         """,
     ]
@@ -662,6 +787,17 @@ def test_bucket_and_folder_iam_allow_list_rejects_forbidden_mutations() -> None:
             "  bucket         = each.value.bucket\n"
             '  managed_folder = "jobs/"\n'
             "  role = google_project_iam_custom_role.canary_job_objects[0].id\n"
+            '  member         = "serviceAccount:'
+            '${google_service_account.canary_runner[each.key].email}"\n'
+            "}\n"
+        ),
+        (
+            'resource "google_storage_managed_folder_iam_member" '
+            '"canary_job_objects" {\n'
+            "  for_each       = google_storage_managed_folder.canary_job\n"
+            "  bucket         = each.value.bucket\n"
+            "  managed_folder = each.value.name\n"
+            '  role           = "roles/storage.admin"\n'
             '  member         = "serviceAccount:'
             '${google_service_account.canary_runner[each.key].email}"\n'
             "}\n"
