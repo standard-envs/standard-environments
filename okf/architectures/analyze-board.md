@@ -1681,6 +1681,25 @@ held refusal, so a viewer given access sees the board. This holds for custom ben
 dataset and model setup boards (2026-12-13, STA-932: Terra's refused board went back to Loading
 at each re-read).
 
+Since 2026-12-15 (STA-977) each card's own controls outlive a board that leaves and comes back.
+A definition mark drops the shown page's Zero key, so `useOwnedZeroLeaderboardPage` reports the
+row gone and Metrics unmounts `AnalyzeBoard` until REST answers; before this, every card came
+back on its defaults. `BenchmarkAnalyze` now keeps, in memory only (`analyze-board/card-choices.tsx`),
+Chart or Table, All or Lineup, the measure, each task table's search, order and Show all
+(`PagedTable`, by its noun), By task's chart search and task (`TaskBars`) and Tools called's
+kind; Tools called keeps its tools and MCP servers searches apart, each kept across a switch.
+It keeps them for one scope: the viewer, role, Zero permission-list generation and revocation
+time, source, the Metrics workspace, and the Standard group and requested partition or the
+model setup and audience. They are also bound to one drawn document: the board key
+(viewer, source, effective partition) and that document's `board_id`, not the status's, so a
+card reopens on the labels its choices were made on. A card reads them only when it mounts.
+Another scope, another board drawn, a 401, 403 or 404 on the groups summary, the page, the
+model summary or the model rows, or the board's own refusal drops them, so a later answer opens
+every card on its defaults; this holds for custom benchmark, public dataset and model setup
+boards. Any other failed read keeps them. A kept choice the board no longer offers falls back as
+before: the first listed measure, task or order. The pass line, the lineup, detailed statistics
+and the sector, coverage, pass and reference-judge pickers are not kept.
+
 ## New trials
 
 `GET .../analyze/new-trials` (custom benchmark or dataset, same parameters and read rule as

@@ -1,0 +1,49 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T16:37:55.989155Z"
+  kind: reread
+  status: unknown
+  method: "Read Reading a board (lines 1500-1716, including the new STA-977 paragraph), the card controls text (2560-2600), Delivery through Zero's definition-mark lines (2430-2445) and Rules that hide (2666-2781) against card-choices.tsx, analyze-board.tsx, board-tables.tsx, board-bars.tsx and benchmark-analyze.tsx; not read: Marks and the rebuild (1945-2274) and the other sections."
+  details: "Added the STA-977 paragraph: card controls kept in memory per scope and drawn board, dropped on another scope, board or refusal.\nRetraction: Retracted: recorded before the Rules that hide range it names was fully read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T16:37:57.195493Z"
+  kind: reread
+  status: pass
+  method: "Read lines 368-380 (definition mark holds no key) and 459-465 (useZeroLeaderboardPage removal, STA-417 scope refusal) against leaderboard-group-bar.tsx:219,325 and zero-revocation-gate.ts:106-170; other sections not read."
+  details: "Named the pageRefused value useLeaderboardComparison now returns and Analyze's use of it."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T16:37:58.482191Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR (34 lines) against leaderboard-group-bar.tsx; STA-977 only adds pageRefused to the hook's return and changes no first-read wait."
+  details: "No change: the first cold fallback decision is unaffected."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T16:37:59.686027Z"
+  kind: reread
+  status: pass
+  method: "Read lines 55-73 (checked-in guides, maintained manually) and 196-204 (seed tests) against the new analyze-metrics-choices block in docs_seed/analyze.json; other sections not read."
+  details: "No change: the guide rules hold for the added paragraph."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T16:38:00.894231Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: rg -i 'card choice|CardChoices|pageRefused|useLeaderboardComparison|All or Lineup|search tasks|Find a task|unmount' over campaigns.md found 0 matches; the note was not read."
+  details: "No contract this note describes changed; STA-977 keeps Analyze card controls across a board remount."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T16:38:21.443647Z"
+  kind: reread
+  status: pass
+  method: "Read Reading a board (lines 1500-1716, including the new STA-977 paragraph), the card controls text (2560-2600), Delivery through Zero's definition-mark lines (2430-2445) and Rules that hide (2666-2799) against card-choices.tsx, analyze-board.tsx, board-tables.tsx, board-bars.tsx and benchmark-analyze.tsx; not read: Marks and the rebuild (1945-2274) and the other sections."
+  details: "Added the STA-977 paragraph: card controls kept in memory per scope and drawn board, dropped on another scope, board or refusal."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T16:43:04.859868Z"
+  kind: reread
+  status: pass
+  method: "Reread the final STA-977 paragraph (lines 1684-1701) after adding the Tools called searches clause, against board-tables.tsx (PagedTable keyed by noun, ToolTable kind) and card-choices.tsx; the earlier record's other ranges stand, Marks and the rebuild (1945-2274) not read."
+  details: "Tools called keeps its tools and MCP servers searches apart, each kept across a switch."

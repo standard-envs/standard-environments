@@ -1,0 +1,213 @@
+import { BOARD_READ, BOARD_STATUS, groupsResponse, mount, SECOND, synced } from "./benchmark-analyze.test-support";
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
+import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
+import * as identityStore from "@/lib/identity-store";
+import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
+
+/** The stored board with the second configuration's wall time apart, so By task offers it, and with first-token p50 and p90 unless `p90` is false. */
+function firstTokenRead(p90 = true) {
+  const read = structuredClone(BOARD_READ), board = read.board, config = board.configurations[1].key;
+  for (const row of [...board.cells, ...board.configs] as Record<string, unknown>[]) {
+    if (row.config === config && row.key === "wall_seconds") for (const k of Object.keys(row)) if (row[k] === 60) row[k] = 75;
+  }
+  if (!p90) return read;
+  for (const [key, label, scale] of [["ttft_p90_ms", "Time to first token, p90", 1], ["ttft_p50_ms", "Time to first token, p50", 0.5]] as const) {
+    board.metrics.push({ key, label, unit: "milliseconds", direction: "lower", group: "Efficiency and cost", method: label.endsWith("p90") ? "90th percentile" : "median", config_aggregate: "median" } as never);
+    board.configs.push({ key, config, value: 1400 * scale, median: 1400 * scale, mean: 1500 * scale, n: 3, attempts: 3, lo: 1100 * scale, hi: 2000 * scale, q1: 1250 * scale, q3: 1700 * scale, sd: 458 * scale, ci_low: null, ci_high: null } as never);
+    [1100, 1400, 2000].forEach((mean, i) => board.cells.push({ key, config, task: board.tasks[i].task, mean: mean * scale, lo: mean * scale, hi: mean * scale, n: 1, sd: null } as never));
+  }
+  return read;
+}
+
+/** The Time and speed section's By task card once the board has drawn it. */
+async function byTask() {
+  const section = await screen.findByRole("region", { name: "Time and speed" });
+  return within(within(section).getByRole("heading", { name: /^By task/ }).closest("article")!);
+}
+
+/** The By task card's pressed controls, its table's task search and its chart's task, as a viewer sees them. */
+function choices(card: ReturnType<typeof within>) {
+  return { pressed: card.getAllByRole("button", { pressed: true }).map((b: HTMLElement) => b.textContent),
+    search: card.queryByRole("textbox", { name: "Search tasks" })?.getAttribute("value") ?? null,
+    find: card.queryByRole("searchbox", { name: "Find a task" })?.getAttribute("value") ?? null,
+    task: (card.queryByRole("combobox", { name: "Task" }) as HTMLSelectElement | null)?.value ?? null };
+}
+
+/** Hold each REST leaderboard page read until the test settles it, with `error` or with the page `change` makes. */
+function holdPages() {
+  const held: ((error?: Error, change?: (page: Record<string, unknown>) => unknown) => void)[] = [];
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation((path) => /\/leaderboard\?/.test(path)
+    ? new Promise((resolve, reject) => held.push((error, change = (page) => page) => error ? reject(error) : resolve(change(groupsResponse(path) as Record<string, unknown>))))
+    : Promise.resolve(groupsResponse(path)));
+  return held;
+}
+
+/** Open the page on a Zero page answer, hold REST pages, and set By task to the table of first-token p90 over All, searched. */
+async function chooseTable() {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  const replica = pageReplica((args) => pageRow(args, { total: 81 }));
+  synced.zero = replica;
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(firstTokenRead() as never);
+  const pages = holdPages();
+  mount("custom");
+  const card = await byTask();
+  const opening = choices(card);
+  fireEvent.click(card.getByRole("button", { name: "Time to first token, p90" }));
+  fireEvent.click(card.getByRole("button", { name: "Table" }));
+  fireEvent.click(card.getByRole("button", { name: opening.pressed.includes("All") ? "Lineup" : "All" }));
+  fireEvent.change(card.getByRole("textbox", { name: "Search tasks" }), { target: { value: "af76ff" } });
+  const chosen = choices(card);
+  expect(chosen.pressed).toEqual(expect.arrayContaining(["Table", "Time to first token, p90"]));
+  expect(chosen.search).toBe("af76ff");
+  return { replica, pages, opening, chosen };
+}
+
+/** Have Zero answer that the shown page is gone, so the board leaves until REST answers. */
+function withdraw(replica: ReturnType<typeof pageReplica>) {
+  act(() => replica.publish(() => undefined));
+  expect(screen.queryByRole("region", { name: "Time and speed" })).toBeNull();
+}
+
+it("keeps By task's choices when Zero withdraws the shown page and REST answers the same group, each time", async () => {
+  const { replica, pages, chosen } = await chooseTable();
+  withdraw(replica);
+  expect(pages).toHaveLength(1);
+  act(() => pages[0]());
+  expect(choices(await byTask())).toEqual(chosen);
+  // The row comes back and leaves again: the second return reopens the same choices.
+  act(() => replica.publish((args) => pageRow(args, { total: 81 })));
+  withdraw(replica);
+  for (const settle of pages.slice(1)) act(() => settle());
+  expect(choices(await byTask())).toEqual(chosen);
+});
+
+it("keeps By task's choices through a server failure while the page is away, once Refresh reads it", async () => {
+  const { replica, pages, chosen } = await chooseTable();
+  withdraw(replica);
+  await act(async () => pages[0](new CustomBenchmarkRequestError("Service unavailable", 503)));
+  expect(screen.getByText("Service unavailable")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  for (const settle of pages.slice(1)) act(() => settle());
+  expect(choices(await byTask())).toEqual(chosen);
+});
+
+it("keeps By task's chart search and picked task across the same return", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  const replica = pageReplica((args) => pageRow(args, { total: 81 }));
+  synced.zero = replica;
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(firstTokenRead() as never);
+  const pages = holdPages();
+  mount("custom");
+  const card = await byTask();
+  const picker = card.getByRole("combobox", { name: "Task" }) as HTMLSelectElement;
+  const other = [...picker.options].map((o) => o.value).find((t) => t !== picker.value)!;
+  fireEvent.change(picker, { target: { value: other } });
+  fireEvent.change(card.getByRole("searchbox", { name: "Find a task" }), { target: { value: other.slice(-4) } });
+  const chosen = choices(card);
+  expect(chosen.task).toBe(other);
+  withdraw(replica);
+  act(() => pages[0]());
+  expect(choices(await byTask())).toEqual(chosen);
+});
+
+it("keeps the first-token configuration card's measure and rows across the same return", async () => {
+  const { replica, pages } = await chooseTable();
+  const section = within(screen.getByRole("region", { name: "Time and speed" }));
+  /** The configuration card, found afresh after each mount. */
+  const card = () => within(within(screen.getByRole("region", { name: "Time and speed" })).getByRole("heading", { name: /^Time to first token by configuration/ }).closest("article")!);
+  expect(section.getByRole("heading", { name: /^Time to first token by configuration/ })).toBeTruthy();
+  const opening = card().getAllByRole("button", { pressed: true }).map((b: HTMLElement) => b.textContent);
+  fireEvent.click(card().getByRole("button", { name: opening.includes("Time to first token, p50") ? "Time to first token, p90" : "Time to first token, p50" }));
+  fireEvent.click(card().getByRole("button", { name: opening.includes("All") ? "Lineup" : "All" }));
+  const chosen = card().getAllByRole("button", { pressed: true }).map((b: HTMLElement) => b.textContent);
+  expect(chosen).not.toEqual(opening);
+  withdraw(replica);
+  act(() => pages[0]());
+  await byTask();
+  expect(card().getAllByRole("button", { pressed: true }).map((b: HTMLElement) => b.textContent)).toEqual(chosen);
+});
+
+it("reopens By task's chart on the first listed task when the picked one is gone", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  const replica = pageReplica((args) => pageRow(args, { total: 81 }));
+  synced.zero = replica;
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(firstTokenRead() as never);
+  const pages = holdPages();
+  mount("custom");
+  const card = await byTask();
+  const picker = card.getByRole("combobox", { name: "Task" }) as HTMLSelectElement;
+  const first = picker.value, other = [...picker.options].map((o) => o.value).find((t) => t !== first)!;
+  fireEvent.change(picker, { target: { value: other } });
+  // The same board comes back with the picked task renamed, as a task replaced in place would be.
+  const renamed = JSON.parse(JSON.stringify(firstTokenRead()).replaceAll(other, "dev-contributor/t-fresh977"));
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(renamed as never);
+  withdraw(replica);
+  act(() => pages[0]());
+  const back = choices(await byTask());
+  expect(back.task).not.toBe(other);
+  expect(back.task).toBe((within(screen.getByRole("region", { name: "Time and speed" })).getAllByRole("combobox", { name: "Task" })[0] as HTMLSelectElement).options[0].value);
+});
+
+it("reopens By task's choices on what the returned board still offers", async () => {
+  const { replica, pages, chosen } = await chooseTable();
+  // The same board comes back without first-token p90, so the card falls back to the measure it still lists.
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue(firstTokenRead(false) as never);
+  withdraw(replica);
+  act(() => pages[0]());
+  const back = choices(await byTask());
+  expect(back.pressed).toEqual(chosen.pressed.filter((p: string | null) => p !== "Time to first token, p90"));
+  expect(back.search).toBe("af76ff");
+});
+
+it("drops By task's choices when the group's page comes back on another board", async () => {
+  const { replica, pages, opening } = await chooseTable();
+  const other = { ...BOARD_STATUS, board_id: SECOND };
+  vi.mocked(fetchAnalyzeBoardStatus).mockResolvedValue(other as never);
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...firstTokenRead(), board_id: SECOND } as never);
+  withdraw(replica);
+  act(() => pages[0]());
+  expect(choices(await byTask())).toEqual(opening);
+});
+
+it("drops By task's choices when the group's page comes back on another partition of the same board", async () => {
+  const { replica, pages, opening } = await chooseTable();
+  withdraw(replica);
+  act(() => pages[0](undefined, (page) => ({ ...page, partition_id: "sha256:467b9" })));
+  expect(choices(await byTask())).toEqual(opening);
+});
+
+it("drops By task's choices when REST refuses the withdrawn page, and a later answer does not bring them back", async () => {
+  const { replica, pages, opening } = await chooseTable();
+  withdraw(replica);
+  await act(async () => pages[0](new CustomBenchmarkRequestError("Forbidden", 403)));
+  expect(screen.queryByRole("region", { name: "Time and speed" })).toBeNull();
+  expect(screen.getByText("Forbidden")).toBeTruthy();
+  // Access returns: the page row comes back, the refused read is asked again, and REST answers.
+  act(() => replica.publish((args) => pageRow(args, { total: 81 })));
+  for (const settle of pages.slice(1)) act(() => settle());
+  expect(choices(await byTask())).toEqual(opening);
+});
+
+it.each([["role changes", { role: "dev" }], ["viewer signs out and another signs in", { userId: "dev-other" }]] as const)(
+  "drops By task's choices when the %s while the page is away, even once the first viewer is back", async (_change, away) => {
+    const { replica, pages, opening } = await chooseTable();
+    withdraw(replica);
+    const viewer = identityStore.getSnapshot();
+    act(() => identityStore.setIdentity({ ...viewer, ...away }));
+    act(() => identityStore.setIdentity(viewer));
+    for (const settle of pages) act(() => settle());
+    expect(choices(await byTask())).toEqual(opening);
+  });
+
+it("drops By task's choices when the viewer leaves Metrics and comes back", async () => {
+  const { opening } = await chooseTable();
+  fireEvent.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  expect(screen.queryByRole("region", { name: "Time and speed" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Metrics" }));
+  expect(choices(await byTask())).toEqual(opening);
+});

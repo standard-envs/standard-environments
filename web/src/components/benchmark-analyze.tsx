@@ -8,7 +8,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GEAnalysisResults, type AnalysisFilePanelState } from "@/components/ge-analysis-results";
-import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
+import { AnalyzeBoard, boardNotFound, refusal, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
+import { CardChoices } from "@/components/analyze-board/card-choices";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
 import { GroupingControl, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
@@ -34,6 +35,7 @@ import { WorthAnalyzing } from "@/components/analyze-board/worth-analyzing";
 import { AnalyzeIssues } from "@/components/analyze-issues";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { useIdentity } from "@/lib/identity";
+import { useZeroListChange, useZeroReadRevokedAt } from "@/lib/zero-reads";
 import { useMarkContent } from "@/lib/page-reads";
 import { AnalysisDeleteMenu } from "./analysis-delete";
 import { displayModelName } from "@/lib/self-hosted";
@@ -581,6 +583,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Kept here so a pick, which reloads the run's report, leaves its list open.
   const [listsOpen, setListsOpen] = useState<ReadonlySet<string>>(new Set());
   const client = useQueryClient();
+  const listChange = useZeroListChange();
+  const revokedAt = useZeroReadRevokedAt();
   const custom = source.kind === "custom";
   // Metrics draws a leaderboard group's board on both kinds; a public dataset's GE Analyze keeps its runs and rounds.
   // Any signed-in viewer may save a custom group on a public dataset, so its bar is editable there.
@@ -917,6 +921,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const lineup = params.getAll("lineup").filter(Boolean);
   // The board Metrics draws: the group the bar shows, once its page names the partition; none before a group is saved.
   const boardSource: BoardSource | null = group.effectiveGroupId && group.query.data ? { kind: custom ? "custom" : "dataset", id: source.id, groupId: group.effectiveGroupId, partitionId: group.query.data.partition_id ?? group.partitionId } : null;
+  // The cards' controls outlive a board that unmounts and returns for this viewer, access and comparison only.
+  const choiceScope = JSON.stringify([identity.userId, identity.role, listChange ?? null, revokedAt ?? null, source.kind, source.id, workspace,
+    modelBoardShown ? ["models", grouping.audience, settingsId] : ["groups", group.effectiveGroupId, group.partitionId]]);
+  const choicesRefused = group.summaryRefused || group.pageRefused || refusal(group.query.error) || refusal(modelSummary.error) || refusal(modelPage.error);
   const comparisonId = params.get("comparison");
   const comparisonQueryKey = ["analyses", identity.userId, "comparison", comparisonId];
   const comparison = useQuery({
@@ -983,7 +991,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {/* The page names the partition the leaderboard shows; reading before it would read twice. */}
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
-    {modelBoard ? <AnalyzeBoard source={modelSource} userId={identity.userId ?? ""}
+    <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard source={modelSource} userId={identity.userId ?? ""}
       rowIdOf={modelRowId} selected={selected} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
@@ -991,7 +999,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.changedAt : undefined} scores={custom ? group.query.data : undefined} userId={identity.userId ?? ""}
       selected={custom ? selected : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
-      attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}
+      attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>
     {workspace === "analysis" ? <AnalyzeIssues source={source} canRefine={canRefine} reports={reports.map((found) => ({ analysisId: found.data?.newest?.analysisId, status: found.data?.newest?.status }))} /> : null}
     {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace key={modelRows ? hashKey([viewKey, viewedId]) : undefined} retainModelFiles={modelRows} chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}
   </section>;

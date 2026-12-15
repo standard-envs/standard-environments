@@ -20,8 +20,8 @@ const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: u
   publishBoard(id: string, parts: unknown) { this.boards.set(id, parts); for (const listener of this.listeners) listener(); } }));
 vi.mock("@/lib/zero-reads", async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
-  const { isZeroRevoked, useZeroReadRevokedAt } = await importOriginal<typeof import("@/lib/zero-reads")>();
-  return { isZeroRevoked, useZeroReadRevokedAt, /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, useZeroRunGroupList: () => syncedState.runGroups, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } },
+  const { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt } = await importOriginal<typeof import("@/lib/zero-reads")>();
+  return { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt, /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, useZeroRunGroupList: () => syncedState.runGroups, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } },
     useZeroBoardParts: (id: string | undefined) => useSyncExternalStore((listener) => { syncedState.listeners.add(listener); return () => { syncedState.listeners.delete(listener); }; },
       () => (id && syncedState.zero ? syncedState.boards.get(id) : undefined)) };
 });
