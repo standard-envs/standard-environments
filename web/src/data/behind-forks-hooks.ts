@@ -110,7 +110,7 @@ function serverSummarySettlement(): SummarySettlement | null {
 /** Checks only whether the owner's header should offer Update all, reading Zero when available. */
 export function useBehindForksSummary(devUserId: string, benchmarkId: string, enabled: boolean) {
   const queryClient = useQueryClient();
-  const zeroRaw = useZeroCustomBenchmark(benchmarkId, enabled);
+  const zeroRaw = useZeroCustomBenchmark(benchmarkId, enabled, "behind-forks");
   const zeroPending = enabled && zeroRaw === ZERO_PENDING;
   const zeroRevokedAt = enabled && isZeroRevoked(zeroRaw) ? zeroRaw.zeroReadRevokedAt : 0;
   const zeroRow = enabled && zeroRaw && zeroRaw !== ZERO_PENDING && !isZeroRevoked(zeroRaw) ? zeroRaw : undefined;
