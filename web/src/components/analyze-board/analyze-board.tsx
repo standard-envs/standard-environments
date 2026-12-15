@@ -9,8 +9,8 @@ import { BarsRow } from "./board-bars";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import { boardRowId, buildModel, distinguish, EFFORTS, fmt, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
-import { ChartKey, chip } from "./board-ui";
-import type { Built, Fit, View } from "./chart-primitives";
+import { ChartKey, chip, OutsideLineup } from "./board-ui";
+import { scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
 import { EChart, type ChartHub } from "./echart";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
@@ -82,7 +82,10 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   // Review finding (headless review, All on a pairwise card draws every pair past the lineup's limit)
   // does not hold: production's largest board compares 14 run groups (91 pairs, 2026-11-01), and this
   // repo caps nothing without a measured problem.
-  const v = useMemo(() => (card.widens && scope === "all" ? { ...board, lineup: board.m.order } : board), [card.widens, scope, board]);
+  const v = useMemo<View>(() => {
+    if (card.scope && scope === "lineup") return { ...board, showAll: () => setScope("all") };
+    return card.widens ? widened(board) : board;
+  }, [card, scope, board]);
   const [chosen, setChosen] = useState<string | null>(null);
   const [view, setView] = useState<"chart" | "table">("chart");
   const tabled = !!card.table && (!card.views || view === "table");
@@ -90,13 +93,18 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   const flat = card.flat?.(v) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const showMetrics = list.length > 1 || (card.showSingleMetric && list.length === 1);
-  const state = { scope, metric, tau };
+  const state = useMemo(() => ({ scope, metric, tau }), [scope, metric, tau]);
   const detail = card.detail?.(v, metric, tau);
   /** The note naming measures left out for holding one value wherever they were measured. */
   const flatNote = flat.length ? <Listed summary={`${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same value wherever measured`}
     items={flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`)} /> : null;
-  const built = useMemo(() => (tabled || card.upright || (card.list && !list.length) ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau, tabled]); // eslint-disable-line react-hooks/exhaustive-deps
-  const buildUpright = useCallback((fit: Fit) => card.upright!(v, { scope, metric, tau }, fit), [card, v, scope, metric, tau]);
+  const built = useMemo(() => {
+    if (tabled || !card.build || (card.list && !list.length)) return;
+    return scopedChart(v, card.build(v, state, judge), () => card.build!(card.widens ? widened(board) : board, { ...state, scope: "all" }, judge));
+  }, [card, board, v, judge, state, tabled, list.length]);
+  /** Fit the selected rows, checking the same measure under All if they have no bars. */
+  const buildUpright = useCallback((fit: Fit) => scopedChart(v, card.upright!(v, state, fit),
+    () => card.upright!(board, { ...state, scope: "all" }, fit)), [card, board, v, state]);
   // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
   if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
   // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
@@ -106,6 +114,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
       <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
         configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
     </div>
+    {b.outside ? <OutsideLineup v={v} /> : null}
     {b.key?.length ? <ChartKey items={b.key.map((k) => ({ ...k, text: say(v.m, k.text) }))} /> : null}
     {b.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {b.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
     {b.missing?.length ? <p className="text-xs text-muted">No value here for: {b.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}

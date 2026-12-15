@@ -1,6 +1,14 @@
 import type { ReactNode } from "react";
 import type { KeyItem, View } from "./chart-primitives";
 
+/** Widen just this card when the current lineup has nothing to display. */
+export function OutsideLineup({ v }: { v: View }) {
+  return <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted">
+    Values are available outside your lineup.
+    <button type="button" className="text-accent underline" onClick={v.showAll}>Show all</button>
+  </p>;
+}
+
 /** A table header cell's classes; a numeric column adds `text-right`. */
 export const TH = "px-2 py-1.5 text-left font-medium text-muted";
 /** A numeric table cell's classes. */

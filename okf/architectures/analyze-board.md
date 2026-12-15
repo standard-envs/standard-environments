@@ -2577,9 +2577,15 @@ one run group but fewer than the board, and every run group when the lineup is e
 holds them all, so narrowing the lineup to one run group shows that run group on its own.
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
 cards keep following the lineup. With no lineup chosen, the lineup bar says every chart
-shows every run group "except one set to Lineup", which then asks for a run group. The cards that otherwise draw only the lineup (Coverage,
-the two By task cards, pass@k and Gap on shared tasks, `widens`) have the switch too: under All their lineup is every run group, so a viewer
-who has chosen no lineup sees them drawn instead of "Add a run group". The discrimination chart
+shows every run group "except one set to Lineup". Coverage, both By task cards, Tools called,
+pass@k and Gap on shared tasks use every group as their lineup under All (`widens`).
+An explicit Lineup with no groups stays empty in Chart and Table.
+On custom benchmarks and datasets, including Model groups, an empty Lineup result offers
+Show all when the card can display a result under All. This uses the current board, measure,
+picker settings and search. A measured zero counts wherever the chart can draw it. An empty
+search result across the board offers no action. Show all selects All on that card, leaving
+the lineup and other cards alone. Choose Lineup to return.
+The discrimination chart
 shows 30 tasks at a time with a slider, since RandomBench's 254 tasks drew a 7,780 px task heatmap. Long lists under a card (measures
 holding one value, saturated tasks) open from a one-line count. Rank intervals say "tied"
 where run groups share a stored rank, whose chance of first counts the ties.
@@ -2623,10 +2629,10 @@ segment for an attempt the projector classes `unscored`. A pair of graders too s
 only one level gets a row naming what the other needs. No card draws a line series but the
 frontiers' dashed step and the grader cases' y = x diagonal (`judgeCases`); Head to head also keeps its zero
 reference line (2026-12-01, STA-109; an interaction plot per task, a coverage curve and pass@k lines before). Each "By task" chart (`board-bars.TaskBars`) is a
-search box over a task select and one upright bar per lineup run group, its mean on the task picked
+search box over a task select and one upright bar per measured group in scope, its mean on the task picked
 (`board-charts.taskBars`), sized by `rowFit` as a ringless row; hover gives its trials there and, where the
-board stores them, the field's median and range on the task. The select lists the tasks some lineup run
-group has a value for, in the table's "Where they differ most" order (`taskGaps`), so both views open on
+board stores them, the field's median and range on the task. The select lists the tasks some group in scope
+has a value for, in the table's "Where they differ most" order (`taskGaps`), so both views open on
 one task; a pick stays while the search lists it. Coverage (`CoverBars`) is a Line τ select of every
 stored line, opening at 0.50, over each lineup run group's share of tasks reaching it (`coverBars`).
 pass@k (`PassBars`) is a pass@k / pass^k switch and a chip per stored k over each lineup run group's
@@ -2882,7 +2888,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   tasks would hide a narrower set that shares more. This applies to every lane alike.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
   board lists every task the stored task list holds, complete configuration or not, and
-  the "By task" task select lists every task some lineup run group has a value for; the field's
+  the "By task" task select lists every task some group in scope has a value for; the field's
   median and range come from the compared set's shared tasks, so a task outside it, a measure the
   set did not record there (as RandomBench's read_edit_ratio on 6 shared tasks), or a group with no
   compared set gets bars whose hover names no field.
