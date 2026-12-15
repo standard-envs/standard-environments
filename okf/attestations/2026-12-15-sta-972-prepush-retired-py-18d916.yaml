@@ -12,3 +12,10 @@
   status: pass
   method: "Checked the Python rename and deletion paragraphs against _gone_unread and _touched_surfaces in scripts/run_touched_tests.py. Other sections were not reverified."
   details: "STA-972 extends the unread package deletion rule outside known surfaces and runs old-path tests and fixture readers for retired Python moves."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-972-prepush-retired-py"
+  at: "2026-12-15T07:36:18.848032Z"
+  kind: reread
+  status: pass
+  method: "Reread the rename rule against _gone_unread and its directory-scoped Git searches. Other sections were not reverified."
+  details: "STA-972 also checks relative paths in launchers left beside or above a moved Python file."

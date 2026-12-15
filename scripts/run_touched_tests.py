@@ -1415,22 +1415,36 @@ def _gone_unread(tree: str, path: str, *, moved: bool = False) -> bool:
     # A bare name alone cannot establish that a deleted module has no readers.
     if not names and not moved:
         return False
-    needles = [path if moved else Path(path).name, *names]
+    target = Path(path)
     roots = test_roots(Path(tree)) if moved else []
-    named = subprocess.run(
-        [
-            # Whole words only, so `pkg.foo` is not found inside `pkg.foo_bar`.
-            *("git", "-C", tree, "grep", "-l", "-I", "-F", "-w"),
-            *(part for needle in needles for part in ("-e", needle)),
-            # Notes and attestations record what a module was; neither runs it.
-            *("--", ".", ":(exclude)*.md", ":(exclude)okf/attestations"),
-            *(f":(exclude){root.relative_to(tree)}/*.py" for root in roots),
-        ],
-        check=False,
-        capture_output=True,
+
+    def unmentioned(*needles: str, folder: Path | None = None) -> bool:
+        """Search the repository or just the files directly in a launcher's folder."""
+        named = subprocess.run(
+            [
+                *("git", "-C", tree, "grep", "-l", "-I", "-F", "-w"),
+                *(["--max-depth=0"] if folder else []),
+                *(part for needle in needles for part in ("-e", needle)),
+                "--",
+                str(folder or "."),
+                ":(exclude)*.md",
+                ":(exclude)okf/attestations",
+                *(f":(exclude){root.relative_to(tree)}/*.py" for root in roots),
+            ],
+            check=False,
+            capture_output=True,
+        )
+        # Only exit 1 means no match. A failed search keeps the path blocked.
+        return named.returncode == 1
+
+    if not moved:
+        return unmentioned(target.name, *names)
+    # A launcher beside the old file can name it by basename, one level up by dir/name.
+    return unmentioned(path, *names) and all(
+        unmentioned(str(target.relative_to(parent)), folder=parent)
+        for parent in target.parents[:-1]
+        if (Path(tree) / parent).is_dir()
     )
-    # git grep exits 1 for no match; anything else (a match, an error) keeps it refused.
-    return named.returncode == 1
 
 
 def import_readers(path: str) -> list[str]:

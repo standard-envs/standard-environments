@@ -4005,3 +4005,39 @@ def test_retired_non_surface_rename_still_refused(
         gate.execute_groups(paths, groups, gate=True)
     assert old in str(failure.value) or dest in str(failure.value)
     assert selected == []
+
+
+@pytest.mark.parametrize(
+    "launcher,command,blocked",
+    [
+        ("catalog/mcp/clock/component.toml", "python3 -u server.py", True),
+        ("catalog/mcp/run.sh", "python3 clock/server.py", True),
+        ("catalog/mcp/clock/other/component.toml", "python3 -u server.py", False),
+    ],
+)
+def test_retired_non_surface_move_checks_relative_launchers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    launcher: str,
+    command: str,
+    blocked: bool,
+) -> None:
+    """Only a launcher whose relative path still points to the old file blocks."""
+    old = "catalog/mcp/clock/server.py"
+    new = "services/api/tests/data/clock/server.py"
+    reader = "services/api/tests/test_image_compose.py"
+    files = {
+        new: "print('clock')\n",
+        reader: "from pathlib import Path\n\ndef test_server():\n"
+        f'    assert Path("{new}").exists()\n',
+        launcher: f'run = "{command}"\n' if launcher.endswith(".toml") else command,
+    }
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _fixture(monkeypatch, tmp_path, files, before={old: files[new]})
+    subprocess.run(["git", "add", "--", *files], check=True)
+    roots, _, unknown = gate.touched_surfaces(
+        [old, new], changes=(("R100", old, new),), base="base"
+    )
+    assert unknown == ([old] if blocked else [])
+    if not blocked:
+        assert reader in roots

@@ -651,12 +651,15 @@ filesystems and keep tests that import the old name.
 
 For a Python file outside those surfaces, Git must record a rename and the old
 file must be gone from disk. The hook checks for surviving imports and searches
-tracked files for the full old path and any dotted module name. It skips Markdown,
-OKF attestations and Python files in registered test roots in that search. A match
-or a search error blocks the move. The hook runs the tests that name the old path,
-including checks that the file is gone. The new Python file must have a confirmed
-reader or serve as a fixture or helper in a registered test root. In the latter
-case the hook runs its readers or, if none name it, the root's runnable tests.
+tracked files for the full old path and any dotted module name. In each directory
+above the old file it also searches the files directly there for the relative path.
+That catches a launcher naming `server.py` beside the old script or `clock/server.py`
+one directory up. The search skips Markdown, OKF attestations and Python files in
+registered test roots. A match or a search error blocks the move. The hook runs
+the tests that name the old path, including checks that the file is gone.
+The new Python file must have a confirmed reader or serve as a fixture or helper
+in a registered test root. In the latter case the hook runs its readers or, if
+none name it, the root's runnable tests.
 Copies, documents, runnable test destinations and unmapped replacements cannot
 justify a rename.
 
