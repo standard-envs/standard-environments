@@ -28,7 +28,7 @@ Runtime settings, all names:
 | `GE_GCPBATCH__CANARY_RUNNER_SERVICE_ACCOUNTS` | `canary_runner_service_accounts` (JSON map, defaults empty) |
 | `GE_GCPBATCH__NETWORK` / `SUBNETWORK` | `network` / `subnetwork` |
 | `GE_GCPBATCH__REGISTRY_HOST` | `<region>-docker.pkg.dev` |
-| `GE_GCPBATCH__RUNNER_IMAGE` | `<registry>/ge/batch-runner:main` — a tag, resolved to its digest on every lookup (`RegistryImageResolver` keeps no cache, 2026-11-21), so the next runner preparation picks up a rebuild; a job already prepared launches on the digest it stored |
+| `GE_GCPBATCH__RUNNER_IMAGE` | `<registry>/ge/batch-runner:main` (tag) or `<registry>/ge/batch-runner@sha256:<digest>` (explicit digest); tags resolve afresh on each lookup (`RegistryImageResolver` keeps no cache, 2026-11-21), so later preparation picks up a rebuild, while each job launches on the digest selected for it |
 | `GE_GCPBATCH__WORKER_SERVICE_ACCOUNT` | `worker_service_account` |
 
 The runner sets `allocationPolicy.serviceAccount` to the job's saved account

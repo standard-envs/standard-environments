@@ -43,3 +43,10 @@
   status: pass
   method: "After final wording and rebase, reread only section 9 against worker-loop.md 1162-1200 and 1225-1371, runner_code.py 177-224, runner_bootstrap.py 56-91, runner_contract.py 185-200, batch-runner Dockerfile 67-91 and 120, and build_batch_runner_image.py 131 and 348; other sections were not reread."
   details: "Scoped the no-rebuild statement to runtime-wheel changes with image-contract inputs unchanged."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/sta-999-batch-rollout"
+  at: "2026-12-15T06:01:48.855444Z"
+  kind: reread
+  status: pass
+  method: "After the review finding, reread README row 31 and only section 9 against config.py 693-708, gcp_batch_runner.py 453-475, 530-559, 568-630 and 766-780, and worker-loop.md 1162-1200 and 1225-1371; other sections of both docs were not reread."
+  details: "Documented tag and explicit digest configuration separately from each job's selected digest."

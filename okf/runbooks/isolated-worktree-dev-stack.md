@@ -457,8 +457,10 @@ bootstrap bytes and image recipe. Launch preparation checks that contract and
 prepares a compatible image automatically when needed. Changes confined to
 ge-core/workspace runtime wheels need no image rebuild if the Harbor pin,
 toolchain requirements, bootstrap bytes and image recipe stay unchanged. The
-configured `GE_GCPBATCH__RUNNER_IMAGE` remains a **tag**, such as
-`…/ge/batch-runner:main`; the worker resolves its digest for the job. See
+configured `GE_GCPBATCH__RUNNER_IMAGE` may be a tag, such as
+`…/ge/batch-runner:main`, or an explicit digest, such as
+`…/ge/batch-runner@sha256:<digest>`. Preparation resolves tags or confirms
+explicit digests, then each job keeps the selected image digest pinned. See
 [runner code ships per job](worker-loop.md#runner-code-ships-per-job-2026-09-23)
 and [automatic runner image preparation](worker-loop.md#automatic-runner-image-preparation-2026-10-01).
 
