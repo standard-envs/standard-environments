@@ -27,6 +27,7 @@ function PagedTable({ v, noun, headers, rows, names, sorts, empty, matchesAll }:
   const [all, setAll] = useCardChoice(`${noun}:all`, false);
   const [picked, setOrder] = useCardChoice(`${noun}:order`, sorts[0]?.[0] ?? "");
   // A new measure may not offer the picked order ("Lowest first" on a neutral one): open on the first.
+  // Review finding (PR 4034, clear the kept order then) does not hold: ADR-0052 keeps it, so it shows again once offered.
   const order = sorts.some(([key]) => key === picked) ? picked : sorts[0]?.[0] ?? "";
   const q = query.trim().toLowerCase();
   const found = useMemo(() => {

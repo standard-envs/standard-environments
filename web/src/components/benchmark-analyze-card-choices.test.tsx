@@ -421,3 +421,29 @@ it("clears By task's table search in place when the same board drops a twin task
   expect(choices(within(article))).toEqual({ ...chosen, search: "" });
   expect(byTaskArticle()).toBe(article);
 });
+
+/** *read* without first-token p90, so By task still offers p50 but not the p90 `chooseTable` presses. */
+function withoutP90(read = firstTokenRead()) {
+  /** Whether *row* is not a first-token p90 row. */
+  const kept = (row: { key: string }) => row.key !== "ttft_p90_ms";
+  Object.assign(read.board, { metrics: read.board.metrics.filter(kept), configs: read.board.configs.filter(kept), cells: read.board.cells.filter(kept) });
+  return read;
+}
+
+it("shows By task's first listed measure while the same board drops the pressed one in place, that one once it is back, and a measure pressed meanwhile instead", async () => {
+  const { pages, chosen } = await chooseTable();
+  const article = byTaskArticle(), card = within(article);
+  /** The measure chips as drawn now, the first listed first. */
+  const measures = () => within(card.getByRole("group", { name: "Metric" })).getAllByRole("button");
+  await redraw(pages, withoutP90());
+  expect(card.queryByRole("button", { name: "Time to first token, p90" })).toBeNull();
+  expect(measures().map((b) => b.getAttribute("aria-pressed"))[0]).toBe("true");
+  await redraw(pages, firstTokenRead());
+  expect(choices(card)).toEqual(chosen);
+  await redraw(pages, withoutP90());
+  fireEvent.click(card.getByRole("button", { name: "Time to first token, p50" }));
+  await redraw(pages, firstTokenRead());
+  expect(choices(card).pressed).toEqual(expect.arrayContaining(["Time to first token, p50"]));
+  expect(choices(card).pressed).not.toContain("Time to first token, p90");
+  expect(byTaskArticle()).toBe(article);
+});

@@ -1695,7 +1695,8 @@ in the first render on another scope or board, so it opens there on its defaults
 task's picked task are never kept (`useCardInput`): REST can name a task the viewer may no longer
 see "hidden task N" under the same `board_id` (see "Rules that hide"), and no field the page reads
 says the aliases are unchanged. A mounted card also clears one in the first render on another scope
-or board, or once a name it could match is gone: By task's search and pick and the task tables'
+or board, or once any name it searches or picks from is gone, even one its value does not match, so
+a still-valid search or pick can clear: By task's search and pick and the task tables'
 searches compare each task's key, full and short name as one tuple, and each stored task row by its
 key alone (`taskNames`), so a task whose row is gone clears them even when its names read the same,
 as twins named by their keys do; a row that comes back is an addition. Adding a task keeps them if
@@ -1710,8 +1711,11 @@ for a model setup's board), or the board's own refusal, drops the kept choices, 
 opens every card on its defaults; this holds for custom benchmark, public dataset and model setup
 boards. Any other failed read keeps them. A store over a group's or setup's row keeps its
 `board_id`; a dataset group or model setup whose page is gone loses its row, and the row built
-later has a new `board_id`, so its choices reset. A kept choice the board no longer offers falls
-back as before: the first listed measure or order. Other controls are not among these choices.
+later has a new `board_id`, so its choices reset. While a card does not offer a kept measure or
+order (its All or Lineup, another measure, or a board without it), it shows the first listed one
+and keeps the choice, as before; once the same card, scope and board offer it again it shows again,
+unless the viewer pressed another measure or order meanwhile, the shown one included. Nothing is
+written while it is away. Other controls are not among these choices.
 The lineup lives in the address (`lineup` on a public dataset board and `model_lineup` on a model
 setup's, through `selectLineup`; `compare` on a custom benchmark board, through `select`) and in
 the viewer's remembered selection for the benchmark (`rememberSelection`, browser storage), which

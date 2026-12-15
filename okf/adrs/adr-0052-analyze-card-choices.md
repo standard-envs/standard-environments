@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0052: Keep Analyze card choices while the same board comes back"
-description: "The Analyze page keeps each card's display choices in memory for one viewer, access, comparison and drawn board, so a board that unmounts and returns reopens them. Searches and picked tasks are never kept. They clear in place once a task or tool name they could match is gone, as when an added duplicate name changes an existing task's label, or a task row is lost with its labels unchanged."
+description: "The Analyze page keeps each card's display choices in memory for one viewer, access, comparison and drawn board, so a board that unmounts and returns reopens them, and a kept measure or order the card stops offering comes back once offered again. Searches and picked tasks are never kept. They clear in place once any task or tool name they search or pick from is gone, even one they do not match, as when an added duplicate name changes an existing task's label, or a task row is lost with its labels unchanged."
 resource: "web/src/components/analyze-board/card-choices.tsx"
 tags: [adr, analyze, leaderboard, zero]
 status: stable
@@ -31,20 +31,24 @@ the same group's board came back on its defaults.
 `BenchmarkAnalyze` stays mounted and holds the cards' display choices in memory (`CardChoices`):
 Chart or Table, All or Lineup, the measure, a table's order and a Show all the viewer pressed, and
 Tools called's kind. A card reads them as it mounts and writes on each change, so the parent does
-not re-render per keystroke.
+not re-render per keystroke. While the card does not offer a kept measure or order (a card's All
+or Lineup, another measure, or a board without it), it shows the first listed one and keeps the
+choice, so the choice shows again once the same card, scope and board offer it. Pressing any
+measure or order, the shown one included, replaces it; nothing is written while it is away.
 
 Searches and By task's picked task are not kept (`useCardInput`). REST names a task the viewer
 may no longer see "hidden task N" under the same `board_id`, and nothing the page reads says the
 aliases are unchanged, so a kept search or task could sit beside a hidden task's alias. A mounted
-card also clears one in the first render on another scope or board, or once a name it could match
-is gone. By task's search and pick and the task tables' searches compare each task's key, full
-and short name as one tuple, and each stored task row by its key alone (`taskNames`), so a task
-whose row is gone clears them even when its names read the same, as twins named by their keys do.
-A row that comes back is an addition. Adding a task keeps the search and pick if the full and
-short labels of the existing tasks stay the same. A duplicate name can change an existing label,
-which clears them. Tools called's search compares the names of the kind it shows. Reordered rows,
-a name repeated under another configuration, value-only changes and changes the input cannot name
-keep it. Each input holds the last names it saw only while it is mounted.
+card also clears one in the first render on another scope or board, or once any name it searches
+or picks from is gone, even one its value does not match. By task's search and pick and the task
+tables' searches compare each task's key, full and short name as one tuple, and each stored task
+row by its key alone (`taskNames`), so a task whose row is gone clears them even when its names
+read the same, as twins named by their keys do. A row that comes back is an addition. Adding a
+task keeps the search and pick if the full and short labels of the existing tasks stay the same.
+A duplicate name can change an existing label, which clears them. Tools called's search compares
+the names of the kind it shows. Reordered rows, a name repeated under another configuration,
+value-only changes and changes the input cannot name keep it. Each input holds the last names it
+saw only while it is mounted.
 
 The values belong to one scope (viewer, role, Zero permission-list generation and revocation
 time, source, workspace, Standard group and requested partition or model setup and audience)
@@ -68,8 +72,9 @@ A return after another board, scope or refusal opens on defaults, even when the 
 group or board comes back, and so does a board replaced in place. The account's permission-list
 generation is part of the scope, so a permission change resets mounted cards while the board stays
 open. A search or picked task never survives a return, and By task's chart then opens on its first
-listed task. In place, one clears once a name it could match is gone. That includes an existing
-label an added duplicate name changes, and a task row lost while its labels stay the same. An
-addition that leaves the full and short labels of the existing tasks as they were keeps it. A kept
-choice the returned board no longer offers falls back as a new one does. Leaving Metrics or the
-page drops everything.
+listed task. In place, one clears once any name it searches or picks from is gone, even one it
+does not match, so a still-valid search or pick can clear. That includes an existing label an added
+duplicate name changes, and a task row lost while its labels stay the same. An addition that leaves
+the full and short labels of the existing tasks as they were keeps it. A kept measure or order the
+card does not offer shows the first listed one until the card offers it again, then shows again
+unless the viewer pressed another meanwhile. Leaving Metrics or the page drops everything.

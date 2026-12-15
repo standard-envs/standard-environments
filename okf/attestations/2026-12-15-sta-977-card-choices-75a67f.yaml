@@ -9,9 +9,9 @@
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T16:37:57.195493Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read lines 368-380 (definition mark holds no key) and 459-465 (useZeroLeaderboardPage removal, STA-417 scope refusal) against leaderboard-group-bar.tsx:219,325 and zero-revocation-gate.ts:106-170; other sections not read."
-  details: "Named the pageRefused value useLeaderboardComparison now returns and Analyze's use of it."
+  details: "Named the pageRefused value useLeaderboardComparison now returns and Analyze's use of it.\nRetraction: Retracts the 16:37:57 pass: only lines 368-380 and 459-465 were read; the rest of the note was not reread against the code. The PR's edit to the note counts as its update."
 - note: "okf/adrs/adr-0049-leaderboard-first-read.md"
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T16:37:58.482191Z"
@@ -23,9 +23,9 @@
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T16:37:59.686027Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read lines 55-73 (checked-in guides, maintained manually) and 196-204 (seed tests) against the new analyze-metrics-choices block in docs_seed/analyze.json; other sections not read."
-  details: "No change: the guide rules hold for the added paragraph."
+  details: "No change: the guide rules hold for the added paragraph.\nRetraction: Retracts the 16:37:59 pass: only lines 55-73 and 196-204 were read; the note is unedited and was not otherwise read, so a dependency-only record replaces it."
 - note: "okf/architectures/campaigns.md"
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T16:38:00.894231Z"
@@ -37,44 +37,44 @@
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T16:38:21.443647Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read Reading a board (lines 1500-1716, including the new STA-977 paragraph), the card controls text (2560-2600), Delivery through Zero's definition-mark lines (2430-2445) and Rules that hide (2666-2799) against card-choices.tsx, analyze-board.tsx, board-tables.tsx, board-bars.tsx and benchmark-analyze.tsx; not read: Marks and the rebuild (1945-2274) and the other sections."
-  details: "Added the STA-977 paragraph: card controls kept in memory per scope and drawn board, dropped on another scope, board or refusal."
+  details: "Added the STA-977 paragraph: card controls kept in memory per scope and drawn board, dropped on another scope, board or refusal.\nRetraction: Retracts the 16:38:21 pass: listed ranges only, Marks and the rebuild and other sections not read. The PR's edit to the note counts as its update."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T16:43:04.859868Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the final STA-977 paragraph (lines 1684-1701) after adding the Tools called searches clause, against board-tables.tsx (PagedTable keyed by noun, ToolTable kind) and card-choices.tsx; the earlier record's other ranges stand, Marks and the rebuild (1945-2274) not read."
-  details: "Tools called keeps its tools and MCP servers searches apart, each kept across a switch."
+  details: "Tools called keeps its tools and MCP servers searches apart, each kept across a switch.\nRetraction: Retracts the 16:43:04 pass: only the STA-977 paragraph was reread. The PR's edit to the note counts as its update."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T17:17:44.964360Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the rewritten STA-977 paragraph (lines 1684-1706) after the redesign edit, and the hidden-task rule in Rules that hide (2890-2896), against card-choices.tsx (useCardChoice, useCardInput, useHeldBoard's names count), analyze-board.tsx (names from the model), board-tables.tsx, board-bars.tsx and benchmark-analyze.tsx (choicesRefused by the drawn board); the earlier records' other ranges stand, Marks and the rebuild (1945-2274) not read."
-  details: "STA-977 redesign: display choices kept per scope and drawn board and looked up again in the first render on another; searches and By task's picked task never kept and cleared in place when task or tool names change; refusals follow the drawn board."
+  details: "STA-977 redesign: display choices kept per scope and drawn board and looked up again in the first render on another; searches and By task's picked task never kept and cleared in place when task or tool names change; refusals follow the drawn board.\nRetraction: Retracts the 17:17:44 pass: only the STA-977 paragraph and the hidden-task rule were reread. The PR's edit to the note counts as its update."
 - note: "okf/architectures/zero-display-sync.md"
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T17:17:46.110332Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread line 465's edited pageRefused sentence after the edit (the whole line read before it) against benchmark-analyze.tsx's choicesRefused and leaderboard-group-bar.tsx:111,219,325; other sections not read."
-  details: "Analyze reads the Standard refusals for a Standard board and the model reads' refusals for a model setup's board to drop the display choices it keeps."
+  details: "Analyze reads the Standard refusals for a Standard board and the model reads' refusals for a model setup's board to drop the display choices it keeps.\nRetraction: Retracts the 17:17:46 pass: only line 465 was reread. The PR's edit to the note counts as its update."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T18:12:16.890214Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the STA-977 paragraph (lines 1684-1710) after rewrapping it, against card-choices.tsx useCardInput and taskNames, board-bars.tsx TaskBars, board-tables.tsx PagedTable and ToolTable, and analyze_stats.py:1763-1772, 1801-1804, 1896-1900."
-  details: "STA-977 input ruling: searches and picks compare only the names they can match (task tuples, or tool names of the shown kind) and clear when one is gone; the shared names count is removed; recreated dataset or setup rows get a new board_id, so choices reset."
+  details: "STA-977 input ruling: searches and picks compare only the names they can match (task tuples, or tool names of the shown kind) and clear when one is gone; the shared names count is removed; recreated dataset or setup rows get a new board_id, so choices reset.\nRetraction: Retracts the 18:12:16 pass: only the STA-977 paragraph was reread. The PR's edit to the note counts as its update."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T18:33:33.523008Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the STA-977 paragraph (lines 1684-1712) after its last edit, against card-choices.tsx taskNames and useCardInput, board-bars.tsx:49, board-tables.tsx:23, board-model.ts:249-262 and analyze_stats.py:1089-1090, 1763-1772, 1802, 1894-1901; other sections not reread this round."
-  details: "STA-977 metadata ruling: taskNames also holds each stored task row by its key, so a task whose row is gone clears By task and task-table searches and picks even when its names read the same; a row that comes back is an addition."
+  details: "STA-977 metadata ruling: taskNames also holds each stored task row by its key, so a task whose row is gone clears By task and task-table searches and picks even when its names read the same; a row that comes back is an addition.\nRetraction: Retracts the 18:33:33 pass: only the STA-977 paragraph was reread. The PR's edit to the note counts as its update."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T18:46:55.769859Z"
@@ -86,16 +86,16 @@
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T19:24:26.100425Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the whole STA-977 paragraph (lines 1684-1715) after its last edit, against card-choices.tsx useCardInput and taskNames (:88-112) and board-model.ts:249-265, 294-295 (twin keys, shared org start and suffix); other sections not reread this round."
-  details: "Wording only: adding a task keeps searches and picks if the existing tasks' full and short labels stay the same; a duplicate name can change an existing label, which clears them; a lost task row still clears them."
+  details: "Wording only: adding a task keeps searches and picks if the existing tasks' full and short labels stay the same; a duplicate name can change an existing label, which clears them; a lost task row still clears them.\nRetraction: Retracts the 19:24:26 pass: only the STA-977 paragraph was reread. The PR's edit to the note counts as its update."
 - note: "okf/adrs/adr-0052-analyze-card-choices.md"
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T19:36:28.139294Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the whole ADR (lines 22-73) after its last edit, against card-choices.tsx:1-112 (CardChoices, useHeldBoard, useCardChoice, useCardInput, taskNames; no storage, timer or fetch), benchmark-analyze.tsx:925-928 (scope, refusals), analyze-board.tsx:181 and :315, board-model.ts:249-265, 294-295 and services/analyze_stats.py:1089-1090, 1764-1770, 1896-1899."
-  details: "ADR-0052 matches the code: display choices kept per scope and drawn board_id, dropped on 401/403/404; searches and picks never kept and clear in place when a name they could match is gone; an addition keeps them only if existing labels stay."
+  details: "ADR-0052 matches the code: display choices kept per scope and drawn board_id, dropped on 401/403/404; searches and picks never kept and clear in place when a name they could match is gone; an addition keeps them only if existing labels stay.\nRetraction: Retracts the 19:36:28 pass: lines 22-73 only, the frontmatter not read, and the ADR was edited after it; a full reread of the final ADR replaces it."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T20:02:50.069815Z"
@@ -107,13 +107,27 @@
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T20:35:49.572052Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the STA-977 paragraph (lines 1684-1724) after rewriting its last sentences from a control inventory, against: benchmark-analyze.tsx 520-575 (copySelection, rememberSelection, restore into the address), 676-684, 848-873 (select writes compare, selectLineup writes lineup/model_lineup) and 985-1010 (AnalyzeBoard mounts, no key); leaderboard-grouping.ts:13-15; analyze-board.tsx collapse storage (grep 35-51), 286-330 (tau 0.5, picking, detailed useState), 365-380, card keys (480, 491, 495) and early returns (381-386); board-sectors.tsx 27-42 and 92-112; board-bars.tsx 78-112 and 128-140; card-choices.tsx 80-111; a grep of useState, storage, history and router calls over web/src/components/analyze-board. Not run in a browser; other sections not reread."
-  details: "Corrects the retracted 20:02:50Z stamp. The lineup lives in the address (lineup, model_lineup or compare) and the remembered selection; its collapse in browser storage per viewer; the pass line, detailed statistics and Add run group in AnalyzeBoard state; each card's pickers in the card's own state, falling back to the board's default and opening on it when the card mounts again."
+  details: "Corrects the retracted 20:02:50Z stamp. The lineup lives in the address (lineup, model_lineup or compare) and the remembered selection; its collapse in browser storage per viewer; the pass line, detailed statistics and Add run group in AnalyzeBoard state; each card's pickers in the card's own state, falling back to the board's default and opening on it when the card mounts again.\nRetraction: Retracts the 20:35:49 pass: only the STA-977 paragraph was reread. The PR's edit to the note counts as its update."
 - note: "okf/adrs/adr-0052-analyze-card-choices.md"
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T20:35:54.843020Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the Decision paragraph on other controls (lines 57-63) after its edit, against the same control inventory as the analyze-board.md reread of this commit (benchmark-analyze.tsx select, selectLineup, rememberSelection; analyze-board.tsx state and collapse storage; board-sectors.tsx and board-bars.tsx picker state). Other ADR lines not reread after this edit."
-  details: "Other controls keep their existing homes: the lineup in the address and remembered selection, its collapse in browser storage, the pass line, detailed statistics and pickers in component state that opens on defaults when it mounts again."
+  details: "Other controls keep their existing homes: the lineup in the address and remembered selection, its collapse in browser storage, the pass line, detailed statistics and pickers in component state that opens on defaults when it mounts again.\nRetraction: Retracts the 20:35:54 pass: only lines 57-63 were reread; a full reread of the final ADR replaces it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T21:20:16.634583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because docs_seed/analyze.json changed (the analyze-metrics-choices paragraph). rg -i 'analyze.json|analyze-metrics-choices|card choice|measure|search|picked task|lineup' over docs-authoring.md: 7 lines, none about card choices; line 157-159's Analyze guide text names other blocks (headings, se-analyze, analyze-cost-p, time-first-token). The note was not otherwise read."
+  details: "No guide-authoring rule changed; the paragraph's wording only."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T21:21:52.242853Z"
+  kind: reread
+  status: pass
+  method: "Read the whole final ADR (lines 1-81, frontmatter included) after its last edit, and each claim against code: card-choices.tsx:1-111 (CardChoices, useHeldBoard, useCardChoice, useCardInput every-name check, taskNames; no storage, timer, fetch or query by grep); analyze-board.tsx:86-103 (scope, metric fallback, no write), :186, :229, :286-327 (board key, boardRefused, useHeldBoard on board_id; tau, picking, detailed state; collapse in localStorage :35-51); board-tables.tsx:20-31 (order fallback, no write); board-bars.tsx:49-58 (TaskBars first listed), :84, :108-109, :135-136 and board-sectors.tsx:30, :96 (picker state); board-model.ts:247-266, 294-295 (duplicate names become keys); benchmark-analyze.tsx:920-930 (choiceScope, choicesRefused), :990-1004 (CardChoices around AnalyzeBoard), :530, :865-871 (selectLineup, rememberSelection); data/analyze-board.ts:172-176 (board key); zero-leaderboard-page.ts:139-175; analyze_stats.py:1089-1090, 1760-1771, 1894-1898, 3692 (hidden task N). Not run in a browser."
+  details: "ADR-0052 matches the code: a kept measure or order the card stops offering shows the first listed one and comes back once offered on the same card, scope and board; any press replaces it; searches and picks clear once any name they search or pick from is gone, even one they do not match."

@@ -94,8 +94,8 @@ export function useCardInput<T>(initial: T, names: ReadonlySet<string>): [T, (va
   const at = JSON.stringify([place?.scope ?? null, place?.board ?? null]);
   const [state, setState] = useState({ at, names, value: initial });
   let now = state;
-  // Review finding (STA-977 local review, clearing for a lost name the value never matched) does not hold: the input
-  // ruling resets on any lost entry, since a search or pick could have named it, and an addition alone keeps it.
+  // Review findings (STA-977 local review; PR 4034, a still-valid value cleared for a lost name it never matched) do not hold:
+  // the input ruling resets on any lost entry, since a search or pick could have named it, and an addition alone keeps it.
   if (state.at !== at) now = { at, names, value: initial };
   else if (state.names !== names) now = { at, names, value: [...state.names].every((n) => names.has(n)) ? state.value : initial };
   if (now !== state) setState(now);

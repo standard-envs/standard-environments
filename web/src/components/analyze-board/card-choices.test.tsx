@@ -75,6 +75,17 @@ function ToolsBoard({ view }: { view: keyof typeof TOOL_VIEWS }) {
   return <HeldChoices place={place}><ChoiceCard id="b-tools"><ToolTable v={v} ids={v.m.order} /></ChoiceCard></HeldChoices>;
 }
 
+/** A page whose board draws only By task's table over the stored fixture for `metric`. */
+function TasksPage({ metric }: { metric: string }) {
+  return <CardChoices scope="viewer-a" refused={false}><TasksBoard metric={metric} /></CardChoices>;
+}
+
+/** The board around By task's table. */
+function TasksBoard({ metric }: { metric: string }) {
+  const place = useHeldBoard("board-1", false), v = TOOL_VIEWS.base;
+  return <HeldChoices place={place}><ChoiceCard id="by-task"><TaskTable v={v} metric={metric} ids={v.m.order} /></ChoiceCard></HeldChoices>;
+}
+
 /** The stored fixture's three tasks named `twin` in three orgs, so each reads as its key, with the fixture's tools; `rows`
     picks the stored task rows and `cells` reshapes the cells. */
 function twins(rows: (key: string) => boolean = () => true, cells: (c: Board["cells"][number]) => Board["cells"][number] = (c) => c) {
@@ -281,6 +292,20 @@ describe("card choices", () => {
     rerender(<ToolsPage mounted={false} />);
     rerender(<ToolsPage scope="viewer-b" />);
     expect(pressed("Tools")).toBe(true);
+  });
+
+  it("shows the first order while a measure lacks the kept one, the kept one once it is back, and an order pressed meanwhile instead", () => {
+    const { rerender } = render(<TasksPage metric="wall_seconds" />);
+    fireEvent.click(screen.getByRole("button", { name: "Highest first" }));
+    rerender(<TasksPage metric="cached_tokens" />);
+    expect(screen.queryByRole("button", { name: "Highest first" })).toBeNull();
+    expect(pressed("Where they differ most")).toBe(true);
+    rerender(<TasksPage metric="wall_seconds" />);
+    expect([pressed("Highest first"), pressed("Where they differ most")]).toEqual([true, false]);
+    rerender(<TasksPage metric="cached_tokens" />);
+    fireEvent.click(screen.getByRole("button", { name: "Where they differ most" }));
+    rerender(<TasksPage metric="wall_seconds" />);
+    expect([pressed("Highest first"), pressed("Where they differ most")]).toEqual([false, true]);
   });
 
   it("acts as plain state outside a page that keeps choices", () => {
