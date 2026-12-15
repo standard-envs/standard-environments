@@ -100,8 +100,8 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   const tabled = !!card.table && (!card.views || view === "table");
   const list = card.list?.(v, judge) ?? [];
   const flat = card.flat?.(v) ?? [];
-  // Review finding (PR 4034, clear a kept measure the card stops offering) does not hold: ADR-0052 keeps it while away, so
-  // a card's All or Lineup or a refresh that offers it again shows it again; pressing any chip, the shown one included, replaces it.
+  // Review finding (PR 4034, clear a kept measure the card stops offering) does not hold: ADR-0052 keeps it while away, so a
+  // same-board refresh that offers it again shows it again; the fallback writes nothing, and only a measure chip replaces it.
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const showMetrics = list.length > 1 || (card.showSingleMetric && list.length === 1);
   const state = useMemo(() => ({ scope, metric, tau }), [scope, metric, tau]);

@@ -31,10 +31,11 @@ the same group's board came back on its defaults.
 `BenchmarkAnalyze` stays mounted and holds the cards' display choices in memory (`CardChoices`):
 Chart or Table, All or Lineup, the measure, a table's order and a Show all the viewer pressed, and
 Tools called's kind. A card reads them as it mounts and writes on each change, so the parent does
-not re-render per keystroke. While the card does not offer a kept measure or order (a card's All
-or Lineup, another measure, or a board without it), it shows the first listed one and keeps the
-choice, so the choice shows again once the same card, scope and board offer it. Pressing any
-measure or order, the shown one included, replaces it; nothing is written while it is away.
+not re-render per keystroke. While the card does not offer a kept measure or order (a same-board
+refresh that drops the measure, or a neutral measure that has no Highest or Lowest first order),
+it shows the first listed one. That fallback alone writes nothing, so the choice shows again once
+the same card, scope and board offer it. Only a measure button replaces the kept measure, and only
+an order button the kept order, the one shown in its place included.
 
 Searches and By task's picked task are not kept (`useCardInput`). REST names a task the viewer
 may no longer see "hidden task N" under the same `board_id`, and nothing the page reads says the
@@ -77,4 +78,5 @@ does not match, so a still-valid search or pick can clear. That includes an exis
 duplicate name changes, and a task row lost while its labels stay the same. An addition that leaves
 the full and short labels of the existing tasks as they were keeps it. A kept measure or order the
 card does not offer shows the first listed one until the card offers it again, then shows again
-unless the viewer pressed another meanwhile. Leaving Metrics or the page drops everything.
+unless the viewer pressed a button of its kind meanwhile. Leaving Metrics or the page drops
+everything.
