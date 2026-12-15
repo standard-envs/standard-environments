@@ -185,16 +185,24 @@ def _scan_heredoc(text: str, start: int) -> int:
     matched = _match_heredoc_start(text, start)
     if matched is None:
         raise ValueError(f"invalid HCL heredoc opener at offset {start}")
-    marker, pos = matched
-    n = len(text)
-    while pos <= n:
-        nl = text.find("\n", pos)
-        line_end = n if nl < 0 else nl
-        if text[pos:line_end].strip(" \t\r") == marker:
-            return line_end
-        if nl < 0:
-            break
-        pos = nl + 1
+    marker, i = matched
+    n, at_line_start = len(text), True
+    while i < n:
+        if at_line_start:
+            nl = text.find("\n", i)
+            line_end = n if nl < 0 else nl
+            if text[i:line_end].strip(" \t\r") == marker:
+                return line_end
+            at_line_start = False
+        if text[i : i + 3] in {"$${", "%%{"}:
+            i += 3
+        elif text[i : i + 2] in {"${", "%{"}:
+            i = _scan_template_expr(text, i + 2)
+        elif text[i] == "\n":
+            i += 1
+            at_line_start = True
+        else:
+            i += 1
     raise ValueError(f"unterminated HCL heredoc {marker!r} at offset {start}")
 
 
@@ -793,6 +801,20 @@ def test_hcl_scrubber_and_parser_handle_comments_whitespace_strings_and_heredocs
             ("google_storage_bucket_iam_member", "extra")
         ]
         assert not _is_allowed_bucket_iam_resource(hidden_parsed[0])
+
+    for heredoc_body in (
+        '${/*\nOUT\n*/ ""}\n/*\n',
+        '${/*\nOUT\n*/ ""}\n$${not_expr\n/*\n',
+    ):
+        heredoc_template_grant = (
+            f"locals {{\n  x = <<OUT\n{heredoc_body}OUT\n}}\n"
+            'resource "google_storage_bucket_iam_member" "extra" {' + body + "# */\n"
+        )
+        heredoc_template_parsed = _parse_resources(heredoc_template_grant)
+        assert [(r.kind, r.label) for r in heredoc_template_parsed] == [
+            ("google_storage_bucket_iam_member", "extra")
+        ]
+        assert not _is_allowed_bucket_iam_resource(heredoc_template_parsed[0])
 
     for broken in (
         'resource "google_storage_bucket_iam_member" "x" { a = "unterminated }',
