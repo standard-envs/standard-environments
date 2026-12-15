@@ -61,9 +61,10 @@ and one drawn document (board key with its effective partition, and that documen
 page and group read for a Standard board; model summary and model rows for a model setup) or the
 board's own, or a model setup's rows read settling on 409 because its saved tasks are unavailable,
 drops them, and a mounted card looks them up again in the first render on another scope or board.
-Other failures keep them, a Standard read's 409 included. A store over a group's or setup's row
-keeps its `board_id`, but a dataset group or model setup whose page is gone loses its row
-(`analyze_stats.py`), and the row built later has a new `board_id`, so its choices reset.
+Other failures keep them; a Standard page answers unavailable saved tasks with 404, which already
+drops them. A store over a group's or setup's row keeps its `board_id`, but a dataset group or
+model setup whose page is gone loses its row (`analyze_stats.py`), and the row built later has a
+new `board_id`, so its choices reset.
 
 Nothing goes to storage, no read or timer is added, and the board's rows and documents are
 not kept. Other controls keep their existing homes: the lineup in the address and the

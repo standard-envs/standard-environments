@@ -1713,8 +1713,9 @@ groups summary, the page and the group read for a Standard board; the model summ
 for a model setup's board), the board's own refusal, or a model setup's rows read settling on 409
 because its saved tasks are unavailable (`unavailableRows`), drops the kept choices, so a later
 answer opens every card on its defaults; this holds for custom benchmark, public dataset and model
-setup boards. Any other failed read keeps them, a Standard read's 409 and a rows 409 a retry
-answers included. A store over a group's or setup's row keeps its
+setup boards. Any other failed read keeps them, a rows 409 a retry answers included; a Standard
+page answers unavailable saved tasks with 404, which already drops them. A store over a group's
+or setup's row keeps its
 `board_id`; a dataset group or model setup whose page is gone loses its row, and the row built
 later has a new `board_id`, so its choices reset. While a card does not offer a kept measure, as
 when a same-board refresh drops it for a while, it shows the first listed one, as before; a task

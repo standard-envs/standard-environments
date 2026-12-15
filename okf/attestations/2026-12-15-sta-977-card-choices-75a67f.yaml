@@ -170,5 +170,12 @@
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T22:51:13.368945Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Full reread of all 86 lines after the last edit. Edited claim (lines 60-64) checked against benchmark-analyze.tsx:610-611 (Model rows read, analyze-rows), :629 (board drawn only on success), :930-931 (unavailableRows: a settled CustomBenchmarkRequestError 409 on the rows; Standard branch unchanged) and card-choices.tsx:28-29 (a refusal drops the kept values); custom-benchmarks-client.ts:14-20 (typed status); leaderboard-model-groups.ts:105-108 (both owners' rows through fetchCustomBenchmarkJson); services leaderboard_model_groups.py:301-316 and routers/leaderboard_model_groups.py:157-158 (unavailable saved tasks give 409); leaderboard_groups.py:1199-1203 (Standard 409 kept); query-client.ts:45-46 (one retry). Other claims as in the 22:09:33 pass; web/src/components/analyze-board unchanged since 451068e149 (git diff --quiet exit 0). Not run in a browser."
+  details: "Retraction: Full reread of all 86 lines after the last edit (22:51 pass).\nRetracted: the Decision paragraph changed after this pass; it now says a Standard page answers unavailable saved tasks with 404 instead of keeping a Standard read's 409."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T22:55:43.608643Z"
+  kind: reread
+  status: pass
+  method: "Full reread of all 88 lines after the last edit. Edited claim (lines 60-65) checked against benchmark-analyze.tsx:930-931 (unavailableRows, choicesRefused) and card-choices.tsx:28-29; analyze-board.tsx:183 (refusal is 401, 403, 404); services leaderboard_groups.py:1200-1203 (GROUP_UNAVAILABLE raises BenchmarkRevisionNotFound), routers/custom_benchmarks.py:906-907 and routers/datasets.py:645-646 (mapped to 404), routers/leaderboard_model_groups.py:157-158 (mapped to 409); leaderboard-group-bar.tsx:111 and :219 (scope refusals); lib/benchmark-query.ts:4-5 (401, 403, 404). Other claims as in the 22:51 pass. Not run in a browser."
