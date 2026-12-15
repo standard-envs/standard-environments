@@ -40,3 +40,10 @@
   status: pass
   method: "Read platform-gateway.md 'Call records' (lines 1690-1855, incl. the STA-509 run-summary paragraphs) and worker-loop.md 296-335 against the rebased gateway_key_runs.py, batch_events.store_call_records/call_record_insert, call_record_deletion (missing_rows_delete, backfill_creation_times, settle_expiry), call_record_backfill (_fill, _mark_runs, _seed_runs) and the 20261206 migration; other sections not re-read."
   details: "Run summaries: a run is the stored session per owner/SE key, no-session calls are their own run; inserts add only ON CONFLICT-returned rows, deletes subtract RETURNING rows, the fill nets old and new under a row lock, the backfill seeds unmarked SE rows; no Zero publication or page yet."
+- note: "okf/adrs/adr-0050-gateway-key-run-summaries.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:30:38.112296Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0050 (all sections) against gateway_key_runs.run_summary_id (SHA-256 of owner, key prefix and session or object name), the 20261206 migration's primary key, batch_events.store_call_records/call_record_insert (ON CONFLICT DO NOTHING ... RETURNING), the three call_record_deletion deletes (RETURNING), call_record_backfill _fill/_seed_runs (FOR UPDATE, no object reads in the seed) and apply_call_changes (500-run batches, call_count = 0 delete). Decision 5 (Zero display) describes PR2 and has no code yet."
+  details: "Checked on 244bb0488 by the board-recorded scratch-PG run: gateway_key_runs equalled a GROUP BY of gateway_call_records after insert, redelivery, cutoff and account deletion, expiry, creation-time cleanup and backfill fill+seed (48/48)."
