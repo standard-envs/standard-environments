@@ -35,24 +35,27 @@ Both distributions link to the signed-out CLI reference at
 
 ## One-time setup
 
-1. In GitHub **Settings → Environments**, confirm the repository's plan supports
-   **Required reviewers** for `pypi`. GitHub Free, Pro and Team offer this rule
-   only for public repositories. The repository owner must confirm support,
-   make the repo public, or use GitHub Enterprise before registering the PyPI
-   publishers or pushing the first CLI tag.
+1. The repository `standard-envs/standard-environments` is public, so its plan
+   supports **Required reviewers**. In GitHub **Settings → Environments**,
+   confirm `pypi` has **Required reviewers** with the release approver selected
+   and `testpypi` and `pypi` each have a `cli-v*` tag deployment rule. Checked
+   on 2026-12-15: `pypi` (environment `30554127246`) names reviewer `davidbzyk`
+   and tag policy `71011155`, and `testpypi` (environment `30554126679`) has
+   tag policy `70696640`.
    [GitHub environment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers)
-2. Before creating the publishing environments, use **Settings → Rules → Rulesets**
-   to create an active tag ruleset for `cli-v*`. Enable **Restrict creations**,
-   **Restrict updates** and **Restrict deletions**, and grant bypass only to
-   release maintainers.
+2. Under **Settings → Rules → Rulesets**, confirm an active tag ruleset for
+   `cli-v*` enables **Restrict creations**, **Restrict updates** and
+   **Restrict deletions**, and grants bypass only to release maintainers.
+   Create that ruleset when none exists.
    [GitHub ruleset setup](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository#creating-a-branch-or-tag-ruleset)
-3. Create `testpypi` and `pypi`. Under **Deployment branches and tags**, select
-   **Selected branches and tags**, then add a tag rule for `cli-v*` in each.
-   Enable **Required reviewers** on `pypi` and select the release approver.
+3. Open `testpypi` and `pypi`, creating either one that is missing. Under
+   **Deployment branches and tags**, select **Selected branches and tags** and
+   confirm each environment has a tag rule for `cli-v*`. Confirm **Required
+   reviewers** is enabled on `pypi` with the release approver selected.
 4. On [TestPyPI](https://test.pypi.org/manage/account/publishing/) and
    [PyPI](https://pypi.org/manage/account/publishing/), create a pending publisher
    for each of `ge-cli-core` and `ge-cli`. For each record, enter owner
-   `davidbzyk`, repository `general-environments`, and workflow filename
+   `standard-envs`, repository `standard-environments`, and workflow filename
    `pypi-publish.yml`. Enter environment `testpypi` on TestPyPI or `pypi` on
    PyPI. First upload creates each project and binds its existing publisher.
 

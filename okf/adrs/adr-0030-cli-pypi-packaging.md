@@ -241,8 +241,10 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   `https://standardenvs.com/docs/cli`, served as a static landing page without a sign-in,
   and Support at the public contact page. The guide gives prerequisites before the
   first verified PyPI release. The release runbook describes when to add versioned
-  install commands. The repository and issue tracker URLs are omitted while the
-  repository is private. D4 removes internal references from the
+  install commands. Both manifests publish Repository at
+  `https://github.com/standard-envs/standard-environments` and Issues at
+  `https://github.com/standard-envs/standard-environments/issues`, added once
+  the repository became public. D4 removes internal references from the
   published distributions before the first release. STA-855 cleans up the package
   manifests, and STA-854 tracks the source and README scrub.
 - **Trusted Publishing (STA-790).** A `cli-v<version>` tag must match both
@@ -253,9 +255,8 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   from tag pushes. TestPyPI receives the artifact first.
   Approval in the `pypi` environment releases that same artifact to PyPI.
   Manual dispatch builds only.
-  Before registering the PyPI publishers or pushing the first CLI tag, the
-  repository owner must confirm the plan supports required reviewers on `pypi`,
-  make the repo public, or use GitHub Enterprise. The
+  The repository is public as `standard-envs/standard-environments`, so its
+  plan supports required reviewers on `pypi`. The
   [release runbook](../runbooks/cli-pypi-release.md) covers environment setup,
   registration and release approval.
 

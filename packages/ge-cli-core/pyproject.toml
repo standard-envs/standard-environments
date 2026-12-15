@@ -1,7 +1,7 @@
 [project]
 name = "ge-cli-core"
 version = "0.1.0"
-description = "The contracts the se CLI shares with the general-environments platform."
+description = "The contracts the se CLI shares with the Standard Environments platform."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -26,6 +26,8 @@ dependencies = [
 Homepage = "https://standardenvs.com/"
 Documentation = "https://standardenvs.com/docs/cli"
 Support = "https://standardenvs.com/contact/"
+Repository = "https://github.com/standard-envs/standard-environments"
+Issues = "https://github.com/standard-envs/standard-environments/issues"
 
 [build-system]
 requires = ["hatchling==1.33.0"]

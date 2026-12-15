@@ -47,6 +47,8 @@ def test_published_project_urls_are_public(directory: Path) -> None:
         "Homepage": "https://standardenvs.com/",
         "Documentation": "https://standardenvs.com/docs/cli",
         "Support": "https://standardenvs.com/contact/",
+        "Repository": "https://github.com/standard-envs/standard-environments",
+        "Issues": "https://github.com/standard-envs/standard-environments/issues",
     }
 
 
