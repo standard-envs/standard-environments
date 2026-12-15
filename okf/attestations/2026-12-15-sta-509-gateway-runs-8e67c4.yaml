@@ -1,0 +1,42 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:03:31.372378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py now exports GatewayKeyRun. Searched each note for gateway_call_records, gateway_key_runs, GatewayKeyRun, GatewayCallRecord and run_summary: no matches in any of the four. The notes were not re-read."
+  details: "tables/__init__.py adds the GatewayKeyRun export for the new gateway_key_runs table; nothing these notes describe changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:03:31.372378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py now exports GatewayKeyRun. Searched each note for gateway_call_records, gateway_key_runs, GatewayKeyRun, GatewayCallRecord and run_summary: no matches in any of the four. The notes were not re-read."
+  details: "tables/__init__.py adds the GatewayKeyRun export for the new gateway_key_runs table; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:03:31.372378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py now exports GatewayKeyRun. Searched each note for gateway_call_records, gateway_key_runs, GatewayKeyRun, GatewayCallRecord and run_summary: no matches in any of the four. The notes were not re-read."
+  details: "tables/__init__.py adds the GatewayKeyRun export for the new gateway_key_runs table; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:03:31.372378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py now exports GatewayKeyRun. Searched each note for gateway_call_records, gateway_key_runs, GatewayKeyRun, GatewayCallRecord and run_summary: no matches in any of the four. The notes were not re-read."
+  details: "tables/__init__.py adds the GatewayKeyRun export for the new gateway_key_runs table; nothing these notes describe changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:04:06.042317Z"
+  kind: reread
+  status: pass
+  method: "Read platform-gateway.md 'Call records' (lines 1690-1855, incl. the STA-509 run-summary paragraphs) and worker-loop.md 296-335 against the rebased gateway_key_runs.py, batch_events.store_call_records/call_record_insert, call_record_deletion (missing_rows_delete, backfill_creation_times, settle_expiry), call_record_backfill (_fill, _mark_runs, _seed_runs) and the 20261206 migration; other sections not re-read."
+  details: "Run summaries: a run is the stored session per owner/SE key, no-session calls are their own run; inserts add only ON CONFLICT-returned rows, deletes subtract RETURNING rows, the fill nets old and new under a row lock, the backfill seeds unmarked SE rows; no Zero publication or page yet."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:04:06.042317Z"
+  kind: reread
+  status: pass
+  method: "Read platform-gateway.md 'Call records' (lines 1690-1855, incl. the STA-509 run-summary paragraphs) and worker-loop.md 296-335 against the rebased gateway_key_runs.py, batch_events.store_call_records/call_record_insert, call_record_deletion (missing_rows_delete, backfill_creation_times, settle_expiry), call_record_backfill (_fill, _mark_runs, _seed_runs) and the 20261206 migration; other sections not re-read."
+  details: "Run summaries: a run is the stored session per owner/SE key, no-session calls are their own run; inserts add only ON CONFLICT-returned rows, deletes subtract RETURNING rows, the fill nets old and new under a row lock, the backfill seeds unmarked SE rows; no Zero publication or page yet."
