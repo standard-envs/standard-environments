@@ -5,6 +5,7 @@ description: "Repository-wide Content-Addressed Storage (CAS) design using SHA-2
 resource: "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
 covers:
   - "packages/ge-core/src/ge_core/gcs_http.py"
+  - "packages/ge-core/src/ge_core/config.py"
 tags:
   - architecture
   - cas
@@ -146,6 +147,19 @@ gets `PreconditionFailed` and settles the object by size and MD5 instead of
 re-sending it. A `put_stream` over 2 MiB reads its stream once, so its upload is never
 retried; it refreshes an expired token through the retried path first, so a refresh that
 loses the network does not fail the upload.
+
+When `GcsStorage` creates its own client, it lists one object to check access.
+A failed list still stops startup. After a successful list, the adapter tries
+to load bucket metadata. It retries transient errors separately for each call.
+A denied or failed metadata read leaves placement unknown and the store usable.
+An injected client makes no startup requests.
+
+`GcsStorage.location` and `data_locations` expose the lowercase bucket code and
+custom member regions. `placement_known` requires a location. A code like `US`
+needs either an explicit multi-region type or both distinct custom regions.
+A single region like `us-east1` or a predefined pair like `nam4` needs no member
+list. `StorageSettings.region` and `StorageSettings.data_locations` hold optional
+configuration separately from this SDK evidence.
 
 This correction checks `_key_for` in `gcs_storage.py`. The broader storage
 invariants below still require the validation listed in the

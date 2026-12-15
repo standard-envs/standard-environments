@@ -1,0 +1,7 @@
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-995-bucket-placement"
+  at: "2026-12-15T04:06:06.952424Z"
+  kind: reread
+  status: pass
+  method: "Checked the placement paragraphs against StorageSettings, GcsStorage properties and bucket validation. Other sections were not reverified."
+  details: "Native clients list objects before optionally loading placement. Area codes require evidence of a multi-region or a complete member pair."

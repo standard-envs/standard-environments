@@ -14,7 +14,7 @@ from email import policy
 from email.parser import BytesParser
 from http import HTTPStatus
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
@@ -29,7 +29,7 @@ from gcs_test_support import (
     key_for,
     native_gcs_module,
 )
-from google.api_core.exceptions import Forbidden, ServiceUnavailable
+from google.api_core.exceptions import Forbidden, NotFound, ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.auth.exceptions import RefreshError
 from google.cloud.storage import Client
@@ -38,7 +38,7 @@ from pydantic import ValidationError
 import ge_core.adapters.factory as storage_factory
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.config import Settings, StorageBackend
+from ge_core.config import Settings, StorageBackend, StorageSettings
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 from ge_core.layer_manifest import LayerEntry
 from ge_core.storage_stream import CorruptObject, drain
@@ -806,6 +806,189 @@ async def test_signed_url_fails_typed_when_adc_refresh_produces_no_token() -> No
         await storage.url_for(digest_of(b"tokenless ADC"))
 
     assert bucket.signed_calls == []
+
+
+@pytest.fixture
+def bucket_requests(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Run native startup with an anonymous SDK client and offline responses."""
+    # The SDK can issue a background GET for tracing during list_blobs.
+    monkeypatch.setenv("DISABLE_GCS_PYTHON_CLIENT_OTEL_BUCKET_METADATA", "true")
+    module = native_gcs_module()
+    credentials = AnonymousCredentials()
+    client = Client(project=PROJECT, credentials=credentials)
+    monkeypatch.setattr(
+        module.google.auth, "default", Mock(return_value=(credentials, PROJECT))
+    )
+    monkeypatch.setattr(module, "gcs_client", Mock(return_value=client))
+    request = Mock()
+    monkeypatch.setattr(client._connection, "api_request", request)
+    return request
+
+
+def test_native_bucket_loads_placement(bucket_requests: Mock) -> None:
+    """A configurable dual-region exposes its member regions after list validation."""
+    bucket_requests.side_effect = [
+        {"kind": "storage#objects"},
+        {
+            "name": BUCKET,
+            "location": "US",
+            "locationType": "dual-region",
+            "customPlacementConfig": {"dataLocations": ["US-CENTRAL1", "US-EAST4"]},
+        },
+    ]
+    store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+
+    assert [call.kwargs["path"] for call in bucket_requests.call_args_list] == [
+        f"/b/{BUCKET}/o",
+        f"/b/{BUCKET}",
+    ]
+    assert store.location == "us"
+    assert store.data_locations == frozenset({"us-central1", "us-east4"})
+    assert store.placement_known is True
+
+
+@pytest.mark.parametrize(
+    ("metadata", "location", "members", "known"),
+    [
+        ({"location": " US-EAST1 ", "locationType": "region"}, "us-east1", set(), True),
+        ({"location": "EU", "locationType": "multi-region"}, "eu", set(), True),
+        ({"location": "NAM4", "locationType": "dual-region"}, "nam4", set(), True),
+        ({}, None, set(), False),
+        ({"location": " "}, None, set(), False),
+        ({"location": 7}, None, set(), False),
+        ({"location": "US"}, "us", set(), False),
+        ({"location": "US", "locationType": "dual-region"}, "us", set(), False),
+        ({"location": "US", "locationType": "DUAL-REGION"}, "us", set(), False),
+        *[
+            (
+                {
+                    "location": "US",
+                    "locationType": "dual-region",
+                    "customPlacementConfig": config,
+                },
+                "us",
+                set(),
+                False,
+            )
+            for config in [None, {}, {"dataLocations": "US-EAST4"}]
+        ],
+        (
+            {
+                "location": "US",
+                "locationType": "dual-region",
+                "customPlacementConfig": {"dataLocations": [" US-EAST4 ", None, "", 1]},
+            },
+            "us",
+            {"us-east4"},
+            False,
+        ),
+    ],
+)
+def test_bucket_placement_metadata(
+    bucket_requests: Mock, metadata, location, members, known
+) -> None:
+    """Distinguish complete placements from incomplete dual-region metadata."""
+    bucket_requests.side_effect = [{}, {"name": BUCKET, **metadata}]
+    store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert store.location == location
+    assert store.data_locations == frozenset(members)
+    assert store.placement_known is known
+
+
+def test_injected_bucket_placement_stays_offline() -> None:
+    """Opening an injected client only reads metadata it already has."""
+    client = Client(project=PROJECT, credentials=AnonymousCredentials())
+    bucket = client.bucket(BUCKET)
+    with (
+        patch.object(client, "bucket", return_value=bucket),
+        patch.object(client._connection, "api_request") as request,
+    ):
+        store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT, client=client)
+        assert store.placement_known is False
+        bucket._set_properties({"location": "US-WEST1", "locationType": "region"})
+        assert store.location == "us-west1"
+        assert store.placement_known is True
+        request.assert_not_called()
+
+
+def test_transient_bucket_reload_does_not_repeat_a_successful_list(
+    bucket_requests: Mock,
+) -> None:
+    """Retry a failing list and reload independently."""
+    bucket_requests.side_effect = [
+        ServiceUnavailable("list"),
+        {},
+        ServiceUnavailable("reload"),
+        {"location": "ASIA", "locationType": "multi-region"},
+    ]
+    with patch("time.sleep") as sleep:
+        store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert store.location == "asia"
+    assert store.placement_known is True
+    assert [call.kwargs["path"] for call in bucket_requests.call_args_list] == [
+        f"/b/{BUCKET}/o",
+        f"/b/{BUCKET}/o",
+        f"/b/{BUCKET}",
+        f"/b/{BUCKET}",
+    ]
+    assert all(
+        call.kwargs["retry"] is None and call.kwargs["timeout"] == 30
+        for call in bucket_requests.call_args_list
+    )
+    assert [call.args[0] for call in sleep.call_args_list] == [0.05, 0.05]
+
+
+@pytest.mark.parametrize(
+    ("error", "attempts"),
+    [(Forbidden("denied"), 1), (NotFound("gone"), 1), (ServiceUnavailable("busy"), 4)],
+)
+def test_optional_bucket_reload_failure_leaves_placement_unknown(
+    bucket_requests: Mock, error, attempts
+) -> None:
+    """A metadata failure after listing leaves the store usable."""
+    bucket_requests.side_effect = [{}, *([error] * attempts)]
+    with patch("time.sleep") as sleep:
+        store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert store.location is None
+    assert store.data_locations == frozenset()
+    assert store.placement_known is False
+    assert [call.kwargs["path"] for call in bucket_requests.call_args_list] == [
+        f"/b/{BUCKET}/o",
+        *([f"/b/{BUCKET}"] * attempts),
+    ]
+    assert [call.args[0] for call in sleep.call_args_list] == [0.05, 0.1, 0.2][
+        : attempts - 1
+    ]
+
+
+@pytest.mark.parametrize(
+    ("error", "expected", "attempts"),
+    [
+        (NotFound("gone"), FileNotFoundError, 1),
+        (Forbidden("denied"), Forbidden, 1),
+        (ServiceUnavailable("busy"), ServiceUnavailable, 4),
+    ],
+)
+def test_bucket_list_failure_still_stops_startup(
+    bucket_requests: Mock, error, expected, attempts
+) -> None:
+    """List validation must succeed before the optional metadata call."""
+    bucket_requests.side_effect = error
+    with patch("time.sleep"), pytest.raises(expected):
+        native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert [call.kwargs["path"] for call in bucket_requests.call_args_list] == [
+        f"/b/{BUCKET}/o"
+    ] * attempts
+
+
+def test_storage_placement_settings_are_optional() -> None:
+    """Location hints can be provided separately from SDK evidence."""
+    defaults = StorageSettings()
+    assert defaults.region is None
+    assert defaults.data_locations == []
+    settings = StorageSettings(region="us", data_locations=["us-central1", "us-east4"])
+    assert settings.region == "us"
+    assert settings.data_locations == ["us-central1", "us-east4"]
 
 
 def test_native_client_uses_configured_project_for_adc_quota_and_client(

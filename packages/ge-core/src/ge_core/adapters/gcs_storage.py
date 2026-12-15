@@ -355,6 +355,41 @@ class GcsStorage:
         await asyncio.to_thread(self._client.close)
 
     @property
+    def location(self) -> str | None:
+        """The bucket location reported by GCS, when available."""
+        raw = getattr(self._bucket, "location", None)
+        if not isinstance(raw, str):
+            return None
+        return raw.strip().lower() or None
+
+    @property
+    def data_locations(self) -> frozenset[str]:
+        """Member regions reported for a configurable dual-region bucket."""
+        raw = getattr(self._bucket, "data_locations", None)
+        if not isinstance(raw, (list, tuple, set, frozenset)):
+            return frozenset()
+        return frozenset(
+            item.strip().lower()
+            for item in raw
+            if isinstance(item, str) and item.strip()
+        )
+
+    @property
+    def placement_known(self) -> bool:
+        """Whether bucket metadata establishes placement for transfer metering."""
+        location = self.location
+        if not location:
+            return False
+        if getattr(self._bucket, "data_locations", None) is not None:
+            return len(self.data_locations) == 2
+        # An area code such as US can also name a configurable dual-region.
+        # Single regions and predefined pairs have numbered codes such as NAM4.
+        if location.isalpha():
+            kind = getattr(self._bucket, "location_type", None)
+            return isinstance(kind, str) and kind.strip().lower() == "multi-region"
+        return location[-1].isdigit()
+
+    @property
     def upload_concurrency(self) -> int:
         """The `StorageSettings.upload_concurrency` this store was opened with."""
         return self._upload_concurrency
@@ -364,19 +399,40 @@ class GcsStorage:
         return _transient(error)
 
     def _validate_bucket(self) -> None:
+        """Require object listing and try to learn placement with separate retries."""
+
+        def list_one() -> None:
+            """Consume the lazy iterator to check list access."""
+            blobs = self._client.list_blobs(
+                self._bucket, max_results=1, page_size=1, timeout=_TIMEOUT, retry=None
+            )
+            next(iter(blobs), None)
+
+        try:
+            self._retry_bucket_call(list_one)
+        except NotFound as exc:
+            raise FileNotFoundError(f"no GCS bucket {self._bucket.name}") from exc
+
+        if self.placement_known or not hasattr(self._bucket, "reload"):
+            return
+        try:
+            self._retry_bucket_call(
+                lambda: self._bucket.reload(timeout=_TIMEOUT, retry=None)
+            )
+        except Exception as exc:
+            _logger.warning(
+                "GCS bucket %s placement unavailable (%s)",
+                self._bucket.name,
+                type(exc).__name__,
+            )
+
+    @staticmethod
+    def _retry_bucket_call(operation: Callable[[], None]) -> None:
+        """Retry a transient failure during synchronous bucket initialization."""
         for attempt in range(_MAX_ATTEMPTS):
             try:
-                blobs = self._client.list_blobs(
-                    self._bucket,
-                    max_results=1,
-                    page_size=1,
-                    timeout=_TIMEOUT,
-                    retry=None,
-                )
-                next(iter(blobs), None)
+                operation()
                 return
-            except NotFound as exc:
-                raise FileNotFoundError(f"no GCS bucket {self._bucket.name}") from exc
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
