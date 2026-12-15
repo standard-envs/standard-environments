@@ -50,3 +50,17 @@
   status: pass
   method: "After the review finding, reread README row 31 and only section 9 against config.py 693-708, gcp_batch_runner.py 453-475, 530-559, 568-630 and 766-780, and worker-loop.md 1162-1200 and 1225-1371; other sections of both docs were not reread."
   details: "Documented tag and explicit digest configuration separately from each job's selected digest."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/sta-999-batch-rollout"
+  at: "2026-12-15T06:36:25.985884Z"
+  kind: reread
+  status: pass
+  method: "After editing, visibly reread README row 31 and rollout lines 60-71, plus only section 9 of isolated-worktree-dev-stack.md; compared with gcp_batch_runner.py 478-511, 530-557, 578-590 and 607-619, _create 2483-2486, worker service.py 3495-3544, and the two focused offline tests; other runbook sections were not reread."
+  details: "Scoped unresolved-tag pass-through to direct adapter launches without a prepared digest on ordinary lookup errors; worker-bound launch uses its stored digest, while missing-image and failed fresh-inspection paths remain separate."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/sta-999-batch-rollout"
+  at: "2026-12-15T06:38:45.014570Z"
+  kind: reread
+  status: pass
+  method: "After final wording edit, visibly reread README row 31 and rollout lines 60-71, plus only section 9 of isolated-worktree-dev-stack.md; compared with gcp_batch_runner.py 478-511, 530-557, 578-590 and 607-619, _create 2483-2486, worker service.py 3495-3544, and the two focused offline tests; other runbook sections were not reread."
+  details: "Kept the uncached tag lookup note; qualified digest selection to successful resolution; distinguished direct-adapter tag pass-through on ordinary lookup errors from stored worker-bound digests and missing-image or fresh-inspection paths."

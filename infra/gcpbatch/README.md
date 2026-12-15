@@ -28,7 +28,7 @@ Runtime settings, all names:
 | `GE_GCPBATCH__CANARY_RUNNER_SERVICE_ACCOUNTS` | `canary_runner_service_accounts` (JSON map, defaults empty) |
 | `GE_GCPBATCH__NETWORK` / `SUBNETWORK` | `network` / `subnetwork` |
 | `GE_GCPBATCH__REGISTRY_HOST` | `<region>-docker.pkg.dev` |
-| `GE_GCPBATCH__RUNNER_IMAGE` | `<registry>/ge/batch-runner:main` (tag) or `<registry>/ge/batch-runner@sha256:<digest>` (explicit digest); tags resolve afresh on each lookup (`RegistryImageResolver` keeps no cache, 2026-11-21), so later preparation picks up a rebuild, while each job launches on the digest selected for it |
+| `GE_GCPBATCH__RUNNER_IMAGE` | `<registry>/ge/batch-runner:main` (tag) or `<registry>/ge/batch-runner@sha256:<digest>` (explicit digest); tags resolve afresh (`RegistryImageResolver` keeps no cache, 2026-11-21), and successful resolution selects a digest. A direct adapter launch without a prepared digest may pass its configured tag to Batch on an ordinary lookup error such as registry access denial; reported missing images and failed fresh inspections use their refusal or preparation paths. Worker-bound launches use their stored digest. |
 | `GE_GCPBATCH__WORKER_SERVICE_ACCOUNT` | `worker_service_account` |
 
 The runner sets `allocationPolicy.serviceAccount` to the job's saved account
@@ -64,9 +64,11 @@ image sets `GE_RUNNER__CODE_WHEELS_DIR` to prebuilt wheels under
 `/opt/ge/runner-code`; without that setting, a local checkout falls back to
 building them once per process. For each new phase, the worker puts missing wheel
 digests in shared CAS and names the selected wheel filenames and digests in the
-Batch job. The VM bootstrap verifies and installs those exact bytes. A submitted
-phase keeps its image and wheel inputs; a later phase rechecks the job's pinned
-runner-image digest before launch.
+Batch job. The VM bootstrap verifies and installs those exact bytes. A
+worker-bound phase keeps its selected image and wheel inputs; launch uses the
+stored runner-image digest without a new registry probe. A direct adapter
+launch without a prepared digest follows the tag-resolution behavior in the
+setting row above.
 
 The image contract covers the Harbor pin, exported requirements, bootstrap
 bytes and image recipe. Missing or incompatible toolchain images are prepared

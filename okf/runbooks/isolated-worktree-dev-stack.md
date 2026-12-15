@@ -449,8 +449,11 @@ worker in a local checkout falls back to building them once per process when
 `GE_RUNNER__CODE_WHEELS_DIR` is unset. For each new phase, the worker puts missing wheel
 digests in the shared CAS and names the selected wheel filenames and digests in
 the Batch job. The VM bootstrap verifies and installs those exact bytes. A
-submitted phase keeps its image and wheel inputs; a later phase rechecks the
-job's pinned runner-image digest at its launch boundary.
+worker-bound phase keeps its selected image and wheel inputs; launch uses the
+stored runner-image digest without a new registry probe. A direct adapter
+launch without a prepared digest may pass the configured tag to Batch on an
+ordinary lookup error such as registry access denial. Reported missing images
+and failed fresh inspections use their refusal or preparation paths.
 
 The toolchain contract covers the Harbor commit, exported requirements,
 bootstrap bytes and image recipe. Launch preparation checks that contract and
@@ -459,8 +462,9 @@ ge-core/workspace runtime wheels need no image rebuild if the Harbor pin,
 toolchain requirements, bootstrap bytes and image recipe stay unchanged. The
 configured `GE_GCPBATCH__RUNNER_IMAGE` may be a tag, such as
 `…/ge/batch-runner:main`, or an explicit digest, such as
-`…/ge/batch-runner@sha256:<digest>`. Preparation resolves tags or confirms
-explicit digests, then each job keeps the selected image digest pinned. See
+`…/ge/batch-runner@sha256:<digest>`. Worker preparation resolves tags or
+confirms explicit digests, then stores the selected digest for worker-bound
+launches. See
 [runner code ships per job](worker-loop.md#runner-code-ships-per-job-2026-09-23)
 and [automatic runner image preparation](worker-loop.md#automatic-runner-image-preparation-2026-10-01).
 
