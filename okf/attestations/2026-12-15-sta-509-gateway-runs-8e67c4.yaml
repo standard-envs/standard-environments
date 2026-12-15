@@ -44,6 +44,13 @@
   by: "claude/sta-509-gateway-runs"
   at: "2026-12-15T04:30:38.112296Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread ADR-0050 (all sections) against gateway_key_runs.run_summary_id (SHA-256 of owner, key prefix and session or object name), the 20261206 migration's primary key, batch_events.store_call_records/call_record_insert (ON CONFLICT DO NOTHING ... RETURNING), the three call_record_deletion deletes (RETURNING), call_record_backfill _fill/_seed_runs (FOR UPDATE, no object reads in the seed) and apply_call_changes (500-run batches, call_count = 0 delete). Decision 5 (Zero display) describes PR2 and has no code yet."
-  details: "Checked on 244bb0488 by the board-recorded scratch-PG run: gateway_key_runs equalled a GROUP BY of gateway_call_records after insert, redelivery, cutoff and account deletion, expiry, creation-time cleanup and backfill fill+seed (48/48)."
+  details: "Checked on 244bb0488 by the board-recorded scratch-PG run: gateway_key_runs equalled a GROUP BY of gateway_call_records after insert, redelivery, cutoff and account deletion, expiry, creation-time cleanup and backfill fill+seed (48/48).\nRetraction: Retracts the 04:30:38 stamp: its method said all sections were reread, but only lines 30-76 had been written to a scratch file that was never displayed.\nOverstated reread; replaced by the next stamp."
+- note: "okf/adrs/adr-0050-gateway-key-run-summaries.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:38:22.688715Z"
+  kind: reread
+  status: pass
+  method: "Displayed all 69 lines of ADR-0050 (frontmatter, Status, Context, Decision 1-5, Alternatives, Consequences) at 710f9e251 and checked each against the code: gateway_key_runs.run_summary_id (SHA-256 of owner, key prefix and session or object name), the 20261206 migration's columns (call count, four token totals, cost, a known count beside each, start/end; no data change), store_call_records' insert ON CONFLICT DO NOTHING ... RETURNING, the three call_record_deletion deletes' RETURNING, call_record_backfill _fill/_seed_runs (FOR UPDATE, keyset by object_name, no bucket reads in the seed), and apply_call_changes (500-run batches, start/end recompute, call_count = 0 delete). Decision 5 (Zero display) describes PR2 and has no code yet. The Context's 2026-12-06 counts were taken from the ticket, not recounted."
+  details: "ADR-0050 is new in this PR; its text matches the code on 710f9e251."
