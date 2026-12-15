@@ -1759,24 +1759,27 @@ count matches what `--apply` links. A filled row is not scanned again, so run `-
 the jobs in flight when the new callback rolled out have finished: a call whose trial lands
 later stays unlinked.
 
-**SE-key run summaries (STA-509, storage).** The gateway's stored session identifies a run within
-the indexed call's owner and SE key prefix. An absent session makes a separate single-call run;
-W3C trace IDs and time gaps do not decide membership. An opaque hash of the scoped session or
-call identity names the run without copying session headers or object names into the summary.
+**SE-key run summaries (STA-509, storage, [ADR-0050](../adrs/adr-0050-gateway-key-run-summaries.md)).**
+The gateway's stored session identifies a run within the indexed call's owner and SE key prefix.
+A call with no session is a run of its own. W3C trace IDs and time gaps do not decide membership.
+The run id is a SHA-256 of the owner, key prefix and session (or the call's object name), so the
+summary copies neither the session header nor the object name.
 
-The call record's nullable `run_summary_id` marks a counted contribution. Only rows actually
-inserted by finalize's conflict guard add to `gateway_key_runs`; the same transaction updates
-count, token/cost sums and known counts, and earliest start/latest end. Unknown values do not
-count as zero usage. A deletion or expiry removes only returned counted rows; a filled legacy
-row replaces its contribution under its source-row lock. The same atomic delta upsert locks
-groups in key order and recalculates extrema from remaining marked rows after removal; an empty
-summary is deleted. These rows are not yet published to Zero or read by a page.
+The call record's nullable `run_summary_id` names the run that has counted the call. Only the
+rows the index insert's `ON CONFLICT DO NOTHING` returns add to `gateway_key_runs`, so a
+redelivered notice adds nothing. The same transaction updates the call count, the token and cost
+sums, a known count beside each, and the earliest start and latest end. An unknown value does not
+count as zero usage. Each delete (owner deletion, expiry, the creation-time backfill) subtracts
+only the counted rows its `RETURNING` names. The legacy metadata fill locks the source row, then
+subtracts its old contribution and adds the new one. Each summary upsert locks its runs in key
+order. After a removal, one `UPDATE` recomputes start and end from the run's remaining calls, and
+a run with no calls left is deleted. No page reads these rows yet, and Zero does not publish them.
 
-After the new worker has replaced the old one, the existing `call_record_backfill --apply`
-command also seeds all eligible unmarked SE call-index rows in keyset batches, with no object
-download for that seed. Source locks, marker and summary write share each transaction; a rerun
-does not count marked rows again, and a dry run does not commit. No history DML runs in the
-migration, and no timer rebuilds the summaries.
+After the new worker has replaced the old one, run the existing `call_record_backfill --apply`.
+It also counts every unmarked SE row into its run in keyset batches, without downloading objects.
+Each batch locks its source rows and writes their markers and summaries in one transaction. A
+rerun does not count marked rows again, and a dry run commits nothing. The migration changes no
+rows, and no timer rebuilds the summaries.
 
 No object names a trial: job keys are minted per job (`litellm_route_lifecycle.py`, with no
 trial id), and a 2026-11-30 sample of 360 objects found no `owner.trial_id` and no

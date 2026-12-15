@@ -23,7 +23,8 @@ METRICS = (
 )
 COUNTERS = ("call_count", *METRICS, *(f"{name}_known" for name in METRICS))
 KEYS = ("user_id", "se_key_prefix", "run_id")
-# Bound each SQL statement's parameter count; every affected group is written.
+# Not a cap, as every run is written: PostgreSQL takes 65,535 parameters a statement,
+# and one owner's deletion can touch thousands of runs at 17 parameters each.
 WRITE_BATCH = 500
 
 Call = Mapping[str, Any]
