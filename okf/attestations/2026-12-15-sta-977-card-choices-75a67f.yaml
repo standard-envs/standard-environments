@@ -79,6 +79,13 @@
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T18:46:55.769859Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the whole STA-977 paragraph (lines 1684-1715) after its last edit, against card-choices.tsx taskNames and useCardInput, board-model.ts:249-262 (duplicate names become keys) and benchmark-analyze.tsx:925 (choiceScope holds listChange); other sections not reread this round."
-  details: "Wording only: an added duplicate name turns old labels into keys and clears the inputs; only additions that leave every old label keep them; an account-wide permission change resets mounted cards while the board stays open."
+  details: "Wording only: an added duplicate name turns old labels into keys and clears the inputs; only additions that leave every old label keep them; an account-wide permission change resets mounted cards while the board stays open.\nRetraction: Retracts the 18:46:55 reread: its details said every added duplicate name clears the inputs, but the code clears only when an existing task's full or short label changes (recheck-977-copy-result.md:7).\nRetraction of a wrong claim about duplicate additions; the reread recorded after it states the existing-label rule."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T19:24:26.100425Z"
+  kind: reread
+  status: pass
+  method: "Reread the whole STA-977 paragraph (lines 1684-1715) after its last edit, against card-choices.tsx useCardInput and taskNames (:88-112) and board-model.ts:249-265, 294-295 (twin keys, shared org start and suffix); other sections not reread this round."
+  details: "Wording only: adding a task keeps searches and picks if the existing tasks' full and short labels stay the same; a duplicate name can change an existing label, which clears them; a lost task row still clears them."

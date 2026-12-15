@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0052: Keep Analyze card choices while the same board comes back"
-description: "The Analyze page keeps each card's display choices in memory for one viewer, access, comparison and drawn board, so a board that unmounts and returns reopens them. Searches and picked tasks are never kept. They clear in place once a task or tool name they could match is gone, including an old label an added duplicate name changes and a task row lost with its labels unchanged."
+description: "The Analyze page keeps each card's display choices in memory for one viewer, access, comparison and drawn board, so a board that unmounts and returns reopens them. Searches and picked tasks are never kept. They clear in place once a task or tool name they could match is gone, as when an added duplicate name changes an existing task's label, or a task row is lost with its labels unchanged."
 resource: "web/src/components/analyze-board/card-choices.tsx"
 tags: [adr, analyze, leaderboard, zero]
 status: stable
@@ -40,11 +40,11 @@ card also clears one in the first render on another scope or board, or once a na
 is gone. By task's search and pick and the task tables' searches compare each task's key, full
 and short name as one tuple, and each stored task row by its key alone (`taskNames`), so a task
 whose row is gone clears them even when its names read the same, as twins named by their keys do.
-A row that comes back is an addition. An added task whose name another task already has turns
-both full names into their keys, so the old label is lost and the inputs clear. Tools called's
-search compares the names of the kind it shows. Reordered rows, a name repeated under another
-configuration, value-only changes, additions that leave every old label as it was and changes the
-input cannot name keep it. Each input holds the last names it saw only while it is mounted.
+A row that comes back is an addition. Adding a task keeps the search and pick if the full and
+short labels of the existing tasks stay the same. A duplicate name can change an existing label,
+which clears them. Tools called's search compares the names of the kind it shows. Reordered rows,
+a name repeated under another configuration, value-only changes and changes the input cannot name
+keep it. Each input holds the last names it saw only while it is mounted.
 
 The values belong to one scope (viewer, role, Zero permission-list generation and revocation
 time, source, workspace, Standard group and requested partition or model setup and audience)
@@ -66,7 +66,8 @@ A return after another board, scope or refusal opens on defaults, even when the 
 group or board comes back, and so does a board replaced in place. The account's permission-list
 generation is part of the scope, so a permission change resets mounted cards while the board stays
 open. A search or picked task never survives a return, and By task's chart then opens on its first
-listed task. In place, one clears once a name it could match is gone. That includes an old label
-an added duplicate name turns into a key, and a task row lost while its labels stay the same.
-An addition that leaves every old label as it was keeps it. A kept choice the returned board no
-longer offers falls back as a new one does. Leaving Metrics or the page drops everything.
+listed task. In place, one clears once a name it could match is gone. That includes an existing
+label an added duplicate name changes, and a task row lost while its labels stay the same. An
+addition that leaves the full and short labels of the existing tasks as they were keeps it. A kept
+choice the returned board no longer offers falls back as a new one does. Leaving Metrics or the
+page drops everything.

@@ -1698,12 +1698,12 @@ says the aliases are unchanged. A mounted card also clears one in the first rend
 or board, or once a name it could match is gone: By task's search and pick and the task tables'
 searches compare each task's key, full and short name as one tuple, and each stored task row by its
 key alone (`taskNames`), so a task whose row is gone clears them even when its names read the same,
-as twins named by their keys do; a row that comes back is an addition. An added task whose name
-another task already has turns both full names into their keys, so the old label is lost and they
-clear. Tools called's search compares the names of the kind it shows. Reordered rows, a name
-repeated under another configuration, value-only changes, additions that leave every old label as
-it was and changes the input cannot name keep it; each input holds the last names it saw only while
-mounted. The permission-list generation in the scope is account-wide, so a permission change resets
+as twins named by their keys do; a row that comes back is an addition. Adding a task keeps them if
+the full and short labels of the existing tasks stay the same; a duplicate name can change an
+existing label, which clears them. Tools called's search compares the names of the kind it shows.
+Reordered rows, a name repeated under another configuration, value-only changes and changes the
+input cannot name keep it; each input holds the last names it saw only while mounted. The
+permission-list generation in the scope is account-wide, so a permission change resets
 mounted cards while the board stays open. A 401, 403 or 404 on the drawn board's own reads (the
 groups summary, the page and the group read for a Standard board; the model summary and model rows
 for a model setup's board), or the board's own refusal, drops the kept choices, so a later answer
