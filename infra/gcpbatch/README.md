@@ -50,7 +50,39 @@ UUID. Keep the map stable through submission.
 Use disposable objects to check that each VM can read its manifest, append and
 resume live output, overwrite its completion marker, and is denied writes to
 a sibling prefix. Check the actual VM identity, job secret, CAS handoff and
-quota before wider rollout. Finish the canaries before removing their
+quota before wider rollout.
+
+Run the standalone canary identity probe inside a Batch VM executing as the
+canary service account (`ge_core.gcp_batch.identity_probe`, or with container
+entrypoint `python /opt/ge/runner_bootstrap.py ge_core.gcp_batch.identity_probe`
+when shipping `ge-core` wheels from CAS):
+
+```bash
+python -m ge_core.gcp_batch.identity_probe \
+  --project <project> \
+  --bucket <batch-bucket> \
+  --job-id <canary-uuid> \
+  --other-job-id <sibling-uuid> \
+  --seed-manifest \
+  --own-secret ge-job-<canary-uuid> \
+  --other-secret ge-job-<sibling-uuid> \
+  --cas-bucket <cas-bucket> \
+  --cas-read-digest sha256:<existing-digest> \
+  --cas-write-probe \
+  --format json
+```
+
+Pass `--seed-manifest` when no synthetic `manifest.json` was pre-staged under
+`jobs/<canary-uuid>/<phase>/`. `--own-secret`, `--other-secret`, `--cas-bucket`,
+`--cas-read-digest`, and `--cas-write-probe` are optional; omit
+`--cas-write-probe` to avoid creating an immutable synthetic object under
+`sha256/`. The probe prints one `PASS`/`FAIL` verdict per check (plain or JSON)
+and exits `0` only when every allow check succeeds (including
+`LiveRelayPush._highest_sequence` prefix listing and `done.json` overwrite) and
+every deny check (sibling write/read/list, CAS write outside `sha256/`, sibling
+secret read) is refused with HTTP `403` / `PermissionDenied`.
+
+Finish the canaries before removing their
 Terraform entries or downgrading the worker. Keep `retain_canary_job_objects_role`
 enabled between canaries so the next one reuses the role ID. The flag defaults
 to `false`. Removing the managed folders preserves the stored objects. The
