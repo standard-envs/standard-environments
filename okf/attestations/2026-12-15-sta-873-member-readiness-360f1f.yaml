@@ -42,3 +42,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because custom-benchmarks.md changed. Searched all three with rg for useCustomBenchmarkMembers|restFallbackPending|readinessPending|partialMembers|pendingRest|custom-benchmark-members-hooks|MemberTable: 0 hits. None was re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "antigravity/sta-873-member-readiness"
+  at: "2026-12-15T15:58:49.654171Z"
+  kind: reread
+  status: pass
+  method: "Re-read line 492 (custom benchmark members paragraph) against redesigned useCustomBenchmarkMembers committed useEffect QueryCache listener in web/src/data/custom-benchmark-members-hooks.ts; rest of note not re-read."
+  details: "Replaced module-level restSuccessCountByClient/restSuccessCountsOf with committed cleaned-up useEffect listener scoped to (queryClient, membersKeyHash); OKF behavior unchanged."

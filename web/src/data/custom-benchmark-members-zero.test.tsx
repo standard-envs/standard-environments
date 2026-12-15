@@ -1,5 +1,6 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { hashKey, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { Component, StrictMode, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { CustomBenchmarkDetail } from "@/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail";
@@ -11,6 +12,7 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import { useRunGroups } from "@/data/run-groups-hooks";
 import { createQueryClient } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { observeQueryCacheRefusals } from "@/lib/zero-revocation-gate";
 import type { ZeroCustomMember, ZeroCustomMemberList } from "@/lib/zero-reads";
 
 const zeroMocks = vi.hoisted(/** Create hoisted Zero read mocks for member fallback tests. */ () => ({
@@ -1161,4 +1163,341 @@ it("preserves viewer/benchmark isolation, inactive-tab gating, and empty lists a
 
   confirm.resolve({ items: [restMember(0, TASK_A, "alpha", "Alpha Confirmed")], total: 1, limit: 500, offset: 0 });
   await flushAsync();
+});
+
+/** Minimal error boundary used to test abandoned renders without noisy uncaught errors. */
+class TestErrorBoundary extends Component<{ children: ReactNode }, { caught: boolean }> {
+  /** Initialize unthrown boundary state. */
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { caught: false };
+  }
+  /** Mark boundary caught on child render throw. */
+  static getDerivedStateFromError() {
+    return { caught: true };
+  }
+  /** Render fallback text once a child render aborts. */
+  render() {
+    return this.state.caught ? <span data-testid="abandoned">caught</span> : this.props.children;
+  }
+}
+
+it("attaches no render-time QueryCache listener on abandoned render and cleans up under StrictMode", /** Render-time subscribe red control: abandoned renders attach 0 listeners and StrictMode unmount cleans up to 0. */ async () => {
+  const client = createQueryClient();
+  observeQueryCacheRefusals(client);
+  const cache = client.getQueryCache();
+  const realSubscribe = cache.subscribe.bind(cache);
+  let subscribes = 0;
+  let active = 0;
+  vi.spyOn(cache, "subscribe").mockImplementation(/** Track active QueryCache listener count. */ (listener) => {
+    subscribes += 1;
+    active += 1;
+    const unsub = realSubscribe(listener);
+    let cleaned = false;
+    return /** Decrement active listener count once on cleanup. */ () => {
+      if (!cleaned) {
+        cleaned = true;
+        active -= 1;
+      }
+      unsub();
+    };
+  });
+  vi.spyOn(console, "error").mockImplementation(/** Silence React ErrorBoundary log for intentional throw. */ () => {});
+  zeroMocks.memberList.mockReturnValue(undefined);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
+    items: [restMember(0, TASK_A, "alpha", "Alpha Task")],
+    total: 1,
+    limit: 500,
+    offset: 0,
+  });
+
+  /** Call hook and throw before commit to exercise abandoned render safety. */
+  function AbandoningReader(): ReactNode {
+    useCustomBenchmarkMembers("alice", BENCH_ID);
+    throw new Error("abandoned render");
+  }
+  const abandoned = render(
+    <QueryClientProvider client={client}>
+      <TestErrorBoundary>
+        <AbandoningReader />
+      </TestErrorBoundary>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByTestId("abandoned")).toHaveTextContent("caught");
+  expect(subscribes).toBe(0);
+  expect(active).toBe(0);
+  abandoned.unmount();
+
+  // StrictMode mount -> settle -> partial -> handoff -> identical confirm -> unmount leaves 0 active listeners.
+  const confirm = deferredPage();
+  const membersSpy = vi
+    .spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers")
+    .mockResolvedValue({ items: [restMember(0, TASK_A, "alpha", "Alpha Task")], total: 1, limit: 500, offset: 0 });
+
+  /** Observe hook readiness under StrictMode. */
+  function StrictProbe() {
+    const m = useCustomBenchmarkMembers("alice", BENCH_ID);
+    return <span data-testid="strict-state">{`${m.restFallbackPending}|${m.data?.length ?? 0}`}</span>;
+  }
+  const view = render(
+    <StrictMode>
+      <QueryClientProvider client={client}>
+        <StrictProbe />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+  await flushAsync(client, customBenchmarkKeys.members("alice", BENCH_ID));
+  expect(screen.getByTestId("strict-state")).toHaveTextContent("false|1");
+  expect(active).toBe(1);
+
+  const callsBeforePartial = membersSpy.mock.calls.length;
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
+  view.rerender(
+    <StrictMode>
+      <QueryClientProvider client={client}>
+        <StrictProbe />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+  membersSpy.mockImplementationOnce(/** Hold StrictMode confirming walk open. */ () => confirm.promise);
+  zeroMocks.memberList.mockReturnValue(undefined);
+  view.rerender(
+    <StrictMode>
+      <QueryClientProvider client={client}>
+        <StrictProbe />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(callsBeforePartial + 1);
+  expect(screen.getByTestId("strict-state")).toHaveTextContent("true|1");
+
+  confirm.resolve({ items: [restMember(0, TASK_A, "alpha", "Alpha Task")], total: 1, limit: 500, offset: 0 });
+  await flushAsync(client, customBenchmarkKeys.members("alice", BENCH_ID));
+  expect(screen.getByTestId("strict-state")).toHaveTextContent("false|1");
+
+  view.unmount();
+  expect(active).toBe(0);
+});
+
+it("retains no per-hash Map entries after real REST success and cache eviction while QueryClient survives", /** Eviction hash-retention red control: captures Map.prototype.set/delete for the member key hash with no production exports. */ async () => {
+  const client = createQueryClient();
+  observeQueryCacheRefusals(client);
+  const membersKey = customBenchmarkKeys.members("alice", BENCH_ID);
+  const targetHash = hashKey(membersKey);
+  zeroMocks.memberList.mockReturnValue(undefined);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
+    items: [restMember(0, TASK_A, "alpha", "Alpha Task")],
+    total: 1,
+    limit: 500,
+    offset: 0,
+  });
+
+  const mapsHoldingHash = new Set<Map<unknown, unknown>>();
+  const origSet = Map.prototype.set;
+  const origDelete = Map.prototype.delete;
+  const origClear = Map.prototype.clear;
+  Map.prototype.set = function trackedSet(k: unknown, v: unknown) {
+    if (k === targetHash) mapsHoldingHash.add(this);
+    return origSet.call(this, k, v);
+  };
+  Map.prototype.delete = function trackedDelete(k: unknown) {
+    if (k === targetHash) mapsHoldingHash.delete(this);
+    return origDelete.call(this, k);
+  };
+  Map.prototype.clear = function trackedClear() {
+    mapsHoldingHash.delete(this);
+    return origClear.call(this);
+  };
+  try {
+    const view = renderHook(/** Populate real REST success then evict and unmount while client survives. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
+      wrapper: /** Supply surviving QueryClient. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    await flushAsync(client, membersKey);
+    expect(view.result.current.data).toHaveLength(1);
+
+    await act(/** Evict the member query from the surviving QueryClient. */ async () => {
+      client.removeQueries({ queryKey: membersKey, exact: true });
+    });
+    view.unmount();
+    const stillRetained = [...mapsHoldingHash].filter(/** Count maps still containing targetHash. */ (m) => m.has(targetHash));
+    expect(stillRetained).toHaveLength(0);
+  } finally {
+    Map.prototype.set = origSet;
+    Map.prototype.delete = origDelete;
+    Map.prototype.clear = origClear;
+  }
+});
+
+it("resets count across A->B->A re-entry, rejects unrelated/removed/late unlocks, supports shared readers and keyed remount", /** Verifies A->B->A re-entry baseline, shared-reader notification + cleanup, and ViewerQueryClient keyed remount isolation. */ async () => {
+  const client = createQueryClient();
+  observeQueryCacheRefusals(client);
+  const cache = client.getQueryCache();
+  const realSubscribe = cache.subscribe.bind(cache);
+  let active = 0;
+  vi.spyOn(cache, "subscribe").mockImplementation(/** Track active listener count across key switches and shared readers. */ (listener) => {
+    active += 1;
+    const unsub = realSubscribe(listener);
+    let cleaned = false;
+    return /** Decrement active listener count once. */ () => {
+      if (!cleaned) {
+        cleaned = true;
+        active -= 1;
+      }
+      unsub();
+    };
+  });
+
+  const rowsA = [restMember(0, TASK_A, "alpha", "Alpha A")];
+  const benchBWalk = deferredPage();
+  const confirmA = deferredPage();
+  const membersSpy = vi
+    .spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers")
+    .mockResolvedValueOnce({ items: rowsA, total: 1, limit: 500, offset: 0 })
+    .mockImplementationOnce(/** Hold BENCH_B walk open so B has no success before returning to A. */ () => benchBWalk.promise)
+    .mockImplementationOnce(/** Hold BENCH_A re-entry confirming walk open. */ () => confirmA.promise);
+  zeroMocks.memberList.mockReturnValue(undefined);
+
+  let benchmarkId = BENCH_ID;
+  const hook = renderHook(/** Switch A -> B (no B success) -> A and verify identical confirmation baseline. */ () => useCustomBenchmarkMembers("alice", benchmarkId), {
+    wrapper: /** Supply QueryClient. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await flushAsync(client, customBenchmarkKeys.members("alice", BENCH_ID));
+  expect(hook.result.current.restFallbackPending).toBe(false);
+  expect(active).toBe(1);
+
+  // Switch A -> B with no B success, then back to A.
+  benchmarkId = BENCH_B;
+  hook.rerender();
+  await flushAsync();
+  expect(active).toBe(1);
+
+  benchmarkId = BENCH_ID;
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha A")], partial: true });
+  hook.rerender();
+  expect(hook.result.current.restFallbackPending).toBe(true);
+  expect(active).toBe(1);
+
+  zeroMocks.memberList.mockReturnValue(undefined);
+  hook.rerender();
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(3);
+  expect(hook.result.current.restFallbackPending).toBe(true);
+
+  // Late B response, unrelated query success, and manual setQueryData must NOT unlock A.
+  benchBWalk.resolve({ items: [restMember(0, TASK_B, "beta", "Late B")], total: 1, limit: 500, offset: 0 });
+  await act(/** Emit unrelated non-manual success and manual setQueryData on A. */ async () => {
+    await client.fetchQuery({ queryKey: customBenchmarkKeys.detail("alice", BENCH_ID), queryFn: /** Return synthetic header. */ async () => benchmarkHeader(1) });
+    client.setQueryData(customBenchmarkKeys.members("alice", BENCH_ID), rowsA);
+  });
+  await flushAsync();
+  expect(hook.result.current.restFallbackPending).toBe(true);
+
+  // Genuine identical confirmation on A unlocks cleanly.
+  confirmA.resolve({ items: [restMember(0, TASK_A, "alpha", "Alpha A")], total: 1, limit: 500, offset: 0 });
+  await flushAsync(client, customBenchmarkKeys.members("alice", BENCH_ID));
+  expect(hook.result.current.restFallbackPending).toBe(false);
+
+  // Evicting via removeQueries while pending must never unlock stale rows, and subsequent confirmation unlocks.
+  const postEvictConfirm = deferredPage();
+  membersSpy.mockImplementationOnce(/** Hold post-eviction REST walk open. */ () => postEvictConfirm.promise);
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha A")], partial: true });
+  hook.rerender();
+  expect(hook.result.current.restFallbackPending).toBe(true);
+  await act(/** Remove the cached query while partial/pending without assuming observer data clears immediately. */ async () => {
+    client.removeQueries({ queryKey: customBenchmarkKeys.members("alice", BENCH_ID), exact: true });
+  });
+  zeroMocks.memberList.mockReturnValue(undefined);
+  hook.rerender();
+  await flushAsync();
+  // Either rows are hidden (data undefined, isPending true) or still gated (restFallbackPending true); never ready with stale data.
+  expect(hook.result.current.data === undefined || hook.result.current.restFallbackPending).toBe(true);
+  postEvictConfirm.resolve({ items: [restMember(0, TASK_A, "alpha", "Alpha A")], total: 1, limit: 500, offset: 0 });
+  await flushAsync(client, customBenchmarkKeys.members("alice", BENCH_ID));
+  expect(hook.result.current.restFallbackPending).toBe(false);
+  expect(hook.result.current.data?.[0]?.task.title).toBe("Alpha A");
+
+  hook.unmount();
+  expect(active).toBe(0);
+
+  // Shared mounted readers on same (client, key): both unlock on one deduplicated confirm and clean up independently.
+  const sharedConfirm = deferredPage();
+  membersSpy.mockReset();
+  membersSpy.mockImplementationOnce(/** Hold single deduplicated confirm walk for two shared readers. */ () => sharedConfirm.promise);
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha A")], partial: true });
+  const r1 = renderHook(/** First shared reader. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
+    wrapper: /** Supply shared QueryClient. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  const r2 = renderHook(/** Second shared reader. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
+    wrapper: /** Supply shared QueryClient. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  expect(active).toBe(2);
+  expect(r1.result.current.restFallbackPending).toBe(true);
+  expect(r2.result.current.restFallbackPending).toBe(true);
+
+  zeroMocks.memberList.mockReturnValue(undefined);
+  r1.rerender();
+  r2.rerender();
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(1);
+  expect(r1.result.current.restFallbackPending).toBe(true);
+  expect(r2.result.current.restFallbackPending).toBe(true);
+
+  sharedConfirm.resolve({ items: [restMember(0, TASK_A, "alpha", "Alpha A")], total: 1, limit: 500, offset: 0 });
+  await flushAsync(client, customBenchmarkKeys.members("alice", BENCH_ID));
+  expect(r1.result.current.restFallbackPending).toBe(false);
+  expect(r2.result.current.restFallbackPending).toBe(false);
+  r1.unmount();
+  expect(active).toBe(1);
+  r2.unmount();
+  expect(active).toBe(0);
+
+  // Keyed remount per ViewerQueryClient pattern isolates clients and cleans up prior client's listener.
+  const clientBob = createQueryClient();
+  observeQueryCacheRefusals(clientBob);
+  const bobCache = clientBob.getQueryCache();
+  const realBobSubscribe = bobCache.subscribe.bind(bobCache);
+  let activeBob = 0;
+  vi.spyOn(bobCache, "subscribe").mockImplementation(/** Track Bob's QueryClient active listeners. */ (listener) => {
+    activeBob += 1;
+    const unsub = realBobSubscribe(listener);
+    let cleaned = false;
+    return /** Decrement Bob's listener count once. */ () => {
+      if (!cleaned) {
+        cleaned = true;
+        activeBob -= 1;
+      }
+      unsub();
+    };
+  });
+  membersSpy.mockReset();
+  membersSpy.mockResolvedValueOnce({ items: [restMember(0, TASK_C, "gamma", "Bob Task")], total: 1, limit: 500, offset: 0 });
+
+  /** Probe component keyed by viewer scope like ViewerQueryClient. */
+  function ViewerProbe({ viewer }: { viewer: string }) {
+    const m = useCustomBenchmarkMembers(viewer, BENCH_ID);
+    return <span data-testid="viewer-probe">{`${viewer}|${m.restFallbackPending}|${m.data?.[0]?.task.title ?? "none"}`}</span>;
+  }
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha A")], partial: true });
+  const keyed = render(
+    <QueryClientProvider key="alice" client={client}>
+      <ViewerProbe key="alice" viewer="alice" />
+    </QueryClientProvider>,
+  );
+  expect(active).toBe(1);
+  expect(screen.getByTestId("viewer-probe")).toHaveTextContent("alice|true|Alpha A");
+
+  zeroMocks.memberList.mockReturnValue(undefined);
+  keyed.rerender(
+    <QueryClientProvider key="bob" client={clientBob}>
+      <ViewerProbe key="bob" viewer="bob" />
+    </QueryClientProvider>,
+  );
+  await flushAsync(clientBob, customBenchmarkKeys.members("bob", BENCH_ID));
+  expect(active).toBe(0);
+  expect(activeBob).toBe(1);
+  expect(screen.getByTestId("viewer-probe")).toHaveTextContent("bob|false|Bob Task");
+
+  keyed.unmount();
+  expect(activeBob).toBe(0);
 });

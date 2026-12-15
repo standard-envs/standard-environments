@@ -1,7 +1,7 @@
 "use client";
 
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { accessFailure } from "@/lib/benchmark-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
@@ -15,23 +15,6 @@ import {
   fetchCustomBenchmarkMembers,
   type CustomBenchmarkMember,
 } from "./custom-benchmarks-client";
-
-const restSuccessCountByClient = new WeakMap<QueryClient, Map<string, number>>();
-
-/** Track non-manual member REST successes on *client* so `setQueryData` cannot confirm pending rows. */
-function restSuccessCountsOf(client: QueryClient): Map<string, number> {
-  const known = restSuccessCountByClient.get(client);
-  if (known) return known;
-  const counts = new Map<string, number>();
-  restSuccessCountByClient.set(client, counts);
-  client.getQueryCache().subscribe(/** Count non-manual member query successes by hash. */ (event) => {
-    if (event.type !== "updated" || event.action.type !== "success" || event.action.manual) return;
-    if (event.query.queryKey[0] === "custom-benchmarks" && event.query.queryKey[3] === "members") {
-      counts.set(event.query.queryHash, (counts.get(event.query.queryHash) ?? 0) + 1);
-    }
-  });
-  return counts;
-}
 
 /** Map one replicated custom member row into the `CustomBenchmarkMember` UI shape. */
 function customMemberFromZero(row: ZeroCustomMember, fact: BenchmarkTaskCount): CustomBenchmarkMember {
@@ -117,7 +100,37 @@ export function useCustomBenchmarkMembers(
   const samePendingRestEntry = pendingRest?.devUserId === devUserId && pendingRest.benchmarkId === benchmarkId ? pendingRest : undefined;
   const queryClient = useQueryClient();
   const membersKey = customBenchmarkKeys.members(devUserId, benchmarkId);
-  const restSuccessCount = restSuccessCountsOf(queryClient).get(hashKey(membersKey)) ?? 0;
+  const membersKeyHash = hashKey(membersKey);
+  const [restSuccess, setRestSuccess] = useState<{ client: QueryClient; keyHash: string; count: number }>({
+    client: queryClient,
+    keyHash: membersKeyHash,
+    count: 0,
+  });
+  if (restSuccess.client !== queryClient || restSuccess.keyHash !== membersKeyHash) {
+    setRestSuccess({ client: queryClient, keyHash: membersKeyHash, count: 0 });
+  }
+  const restSuccessCount =
+    restSuccess.client === queryClient && restSuccess.keyHash === membersKeyHash ? restSuccess.count : 0;
+  useEffect(
+    /** Count non-manual REST successes for this client and exact member key while mounted. */ () =>
+      queryClient.getQueryCache().subscribe(
+        /** Increment on non-manual member query successes matching this key hash. */ (event) => {
+          if (
+            event.type === "updated" &&
+            event.action.type === "success" &&
+            !event.action.manual &&
+            event.query.queryHash === membersKeyHash
+          ) {
+            setRestSuccess((prev) => ({
+              client: queryClient,
+              keyHash: membersKeyHash,
+              count: prev.client === queryClient && prev.keyHash === membersKeyHash ? prev.count + 1 : 1,
+            }));
+          }
+        },
+      ),
+    [queryClient, membersKeyHash],
+  );
   const restEnabled = enabled && (zero === undefined || zeroRevoked || zeroIncomplete);
   const revocationResetting = useZeroRevocationReset(membersKey, revokedAt);
   const revocationActive = zeroRevoked || providerRevokedAt !== undefined || revocationResetting;
