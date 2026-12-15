@@ -89,3 +89,10 @@
   status: pass
   method: "Reread the whole STA-977 paragraph (lines 1684-1715) after its last edit, against card-choices.tsx useCardInput and taskNames (:88-112) and board-model.ts:249-265, 294-295 (twin keys, shared org start and suffix); other sections not reread this round."
   details: "Wording only: adding a task keeps searches and picks if the existing tasks' full and short labels stay the same; a duplicate name can change an existing label, which clears them; a lost task row still clears them."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T19:36:28.139294Z"
+  kind: reread
+  status: pass
+  method: "Reread the whole ADR (lines 22-73) after its last edit, against card-choices.tsx:1-112 (CardChoices, useHeldBoard, useCardChoice, useCardInput, taskNames; no storage, timer or fetch), benchmark-analyze.tsx:925-928 (scope, refusals), analyze-board.tsx:181 and :315, board-model.ts:249-265, 294-295 and services/analyze_stats.py:1089-1090, 1764-1770, 1896-1899."
+  details: "ADR-0052 matches the code: display choices kept per scope and drawn board_id, dropped on 401/403/404; searches and picks never kept and clear in place when a name they could match is gone; an addition keeps them only if existing labels stay."
