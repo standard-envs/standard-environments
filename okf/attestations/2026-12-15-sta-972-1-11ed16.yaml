@@ -54,3 +54,10 @@
   status: pass
   method: "Read the REST inventory note against the generated inventory diff; the generator remains unchanged."
   details: "Inventory no longer attributes catalog selection reads and writes to the web client."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "codex/sta-972-1"
+  at: "2026-12-15T04:09:17.319289Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR against MCP metadata extraction, local image composition, draft build submission, and draft workbench and app-slug mapping; later retirement is described as planned."
+  details: "Records the staged retirement decision and the web selector removal."
