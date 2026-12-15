@@ -2899,12 +2899,14 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   median and range come from the compared set's shared tasks, so a task outside it, a measure the
   set did not record there (as RandomBench's read_edit_ratio on 6 shared tasks), or a group with no
   compared set gets bars whose hover names no field.
-- **A measure with one value everywhere is not offered.** Where a measure has two or more cells
-  and every cell holds the same value, the measure buttons of Ranked, By task,
-  Time to first token by configuration and Failure signals
-  leave it out, and the card names it with its value under the chart ("the same value wherever
-  measured"); a card whose every measure is such keeps its title and that note. A model group's lone row
-  counts the same way, so a single cell is the only case kept. On RandomBench (2026-11-01)
+- **A measure with one value everywhere is not offered.** Ranked, By task,
+  Time to first token by configuration and Failure signals omit a measure from the picker
+  when it has at least two cells and every measured trial across those cells has the same
+  value. The board compares the lowest and highest trial values. Equal cell means alone
+  leave the measure selectable, as does a single cell. The same rule applies to a single
+  model group across tasks. The card lists each omitted measure and its value under
+  "the same value wherever measured". If all measures are omitted, the card keeps its
+  title and that list. On RandomBench (2026-11-01)
   one such Behaviour measure is models used (1). Failure signals says how many of all run groups
   record its measure. This applies to every lane alike.
 - **A recorded zero cannot sit on a log axis**, so the log frontier scatters (`cost_frontier`,
