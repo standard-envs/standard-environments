@@ -147,10 +147,19 @@ run "canary_accounts_hold_no_project_wide_storage_role" {
   # An exact set, not a "roles/storage" deny-list: a basic role such as editor reaches buckets too.
   # A new runner project role fails here until its storage reach is checked and listed.
   assert {
-    condition = toset([for grant in google_project_iam_member.canary_runner_roles : grant.role]) == toset([
-      "roles/artifactregistry.reader", "roles/batch.agentReporter", "roles/logging.logWriter", "roles/serviceusage.serviceUsageConsumer",
-    ])
-    error_message = "A canary VM account holds only the runner's four project roles, none of which reaches Cloud Storage."
+    condition = (
+      toset([for grant in google_project_iam_member.canary_runner_roles : [grant.member, grant.role]]) ==
+      setproduct(
+        toset([for id in var.job_identity_canaries : "serviceAccount:${google_service_account.canary_runner[id].email}"]),
+        toset([
+          "roles/artifactregistry.reader",
+          "roles/batch.agentReporter",
+          "roles/logging.logWriter",
+          "roles/serviceusage.serviceUsageConsumer",
+        ]),
+      )
+    )
+    error_message = "Each canary VM account must receive exactly the four runner project roles, with no project-wide storage access."
   }
 }
 
