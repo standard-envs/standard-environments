@@ -29,6 +29,27 @@ def _load_migration() -> Any:
     return module
 
 
+def _model_names() -> tuple[str, str, str]:
+    """Return `(table, xor_check_name, transfer_unique_name)` from the ORM model."""
+    table = cast(sa.Table, StripeUsageDelivery.__table__)
+    xor_checks = [
+        c.name
+        for c in table.constraints
+        if isinstance(c, sa.CheckConstraint)
+        and str(c.sqltext)
+        == "(attempt_id IS NOT NULL) <> (transfer_event_id IS NOT NULL)"
+    ]
+    assert len(xor_checks) == 1 and xor_checks[0] is not None
+    transfer_uqs = [
+        c.name
+        for c in table.constraints
+        if isinstance(c, sa.UniqueConstraint)
+        and [col.name for col in c.columns] == ["transfer_event_id"]
+    ]
+    assert len(transfer_uqs) == 1 and transfer_uqs[0] is not None
+    return table.name, xor_checks[0], transfer_uqs[0]
+
+
 def test_stripe_usage_delivery_model_has_xor_source_and_no_source_fks() -> None:
     """Outbox allows nullable unique attempt/transfer UUIDs with XOR and no FKs."""
     table = cast(sa.Table, StripeUsageDelivery.__table__)
@@ -42,14 +63,10 @@ def test_stripe_usage_delivery_model_has_xor_source_and_no_source_fks() -> None:
     assert cols["transfer_event_id"].unique is True
     assert len(cols["transfer_event_id"].foreign_keys) == 0
 
-    checks = {
-        c.name: str(c.sqltext)
-        for c in table.constraints
-        if isinstance(c, sa.CheckConstraint)
-    }
-    assert checks["ck_stripe_usage_deliveries_exactly_one_source"] == (
-        "(attempt_id IS NOT NULL) <> (transfer_event_id IS NOT NULL)"
-    )
+    table_name, xor_name, uq_name = _model_names()
+    assert table_name == "stripe_usage_deliveries"
+    assert xor_name == "ck_stripe_usage_deliveries_exactly_one_source"
+    assert uq_name == "uq_stripe_usage_deliveries_transfer_event_id"
 
 
 def test_migration_revision_chains_on_a17ce025b84d() -> None:
@@ -59,20 +76,20 @@ def test_migration_revision_chains_on_a17ce025b84d() -> None:
     assert module.down_revision == "a17ce025b84d"
 
 
-def test_upgrade_and_downgrade_manage_xor_concurrent_index_and_data_guard(
+def test_upgrade_and_downgrade_phase_order_model_names_and_data_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Upgrade builds index/XOR online and idempotently; downgrade guards data."""
+    """Upgrade attaches UNIQUE USING INDEX after autocommit; downgrade drops cleanly."""
     module = _load_migration()
-    added_cols: list[tuple[str, str, bool, bool, int]] = []
-    altered_cols: list[tuple[str, str, bool | None]] = []
-    created_checks: list[tuple[str, str, str, bool]] = []
+    table_name, xor_name, uq_name = _model_names()
+    added_cols: list[tuple[int, str, str, bool, bool, int]] = []
+    altered_cols: list[tuple[int, str, str, bool | None]] = []
+    created_checks: list[tuple[int, str, str, str, bool]] = []
     dropped_constraints: list[tuple[str, str]] = []
     dropped_cols: list[tuple[str, str]] = []
-    dropped_indexes: list[tuple[str, str | None, bool]] = []
-    executed: list[str] = []
-    autocommit_executed: list[str] = []
-    in_autocommit = False
+    dropped_indexes: list[tuple[int, str, str | None, bool]] = []
+    phased_sql: list[tuple[int, str]] = []
+    phase = 0
     autocommit_entries = 0
     bind_calls = 0
     index_valid: bool | None = None
@@ -95,7 +112,7 @@ def test_upgrade_and_downgrade_manage_xor_concurrent_index_and_data_guard(
             return _FakeScalar()
 
     class _FakeCtx:
-        """Expose `as_sql` and track `autocommit_block` entry."""
+        """Expose `as_sql` and advance phase across `autocommit_block`."""
 
         @property
         def as_sql(self) -> bool:
@@ -104,20 +121,18 @@ def test_upgrade_and_downgrade_manage_xor_concurrent_index_and_data_guard(
 
         @contextmanager
         def autocommit_block(self) -> Any:
-            """Toggle *in_autocommit* around the concurrent DDL block."""
-            nonlocal in_autocommit, autocommit_entries
-            in_autocommit = True
+            """Enter phase 1 inside autocommit and phase 2 upon exit."""
+            nonlocal phase, autocommit_entries
+            phase = 1
             autocommit_entries += 1
             try:
                 yield
             finally:
-                in_autocommit = False
+                phase = 2
 
     def _exec(sql: str) -> None:
-        """Record SQL executed inside and outside `autocommit_block`."""
-        executed.append(sql)
-        if in_autocommit:
-            autocommit_executed.append(sql)
+        """Record SQL with its execution phase (0=pre, 1=autocommit, 2=post)."""
+        phased_sql.append((phase, sql))
 
     monkeypatch.setattr(alembic.op, "f", lambda name: name)
     monkeypatch.setattr(alembic.op, "get_context", lambda: _FakeCtx())
@@ -126,7 +141,7 @@ def test_upgrade_and_downgrade_manage_xor_concurrent_index_and_data_guard(
         alembic.op,
         "drop_index",
         lambda name, table_name=None, **kw: dropped_indexes.append(
-            (name, table_name, bool(kw.get("postgresql_concurrently")))
+            (phase, name, table_name, bool(kw.get("postgresql_concurrently")))
         ),
     )
     monkeypatch.setattr(
@@ -134,6 +149,7 @@ def test_upgrade_and_downgrade_manage_xor_concurrent_index_and_data_guard(
         "add_column",
         lambda table, col, **kw: added_cols.append(
             (
+                phase,
                 table,
                 col.name,
                 bool(col.nullable),
@@ -145,13 +161,15 @@ def test_upgrade_and_downgrade_manage_xor_concurrent_index_and_data_guard(
     monkeypatch.setattr(
         alembic.op,
         "alter_column",
-        lambda table, col, **kw: altered_cols.append((table, col, kw.get("nullable"))),
+        lambda table, col, **kw: altered_cols.append(
+            (phase, table, col, kw.get("nullable"))
+        ),
     )
     monkeypatch.setattr(
         alembic.op,
         "create_check_constraint",
         lambda name, table, expr, **kw: created_checks.append(
-            (name, table, expr, bool(kw.get("postgresql_not_valid")))
+            (phase, name, table, expr, bool(kw.get("postgresql_not_valid")))
         ),
     )
     monkeypatch.setattr(
@@ -167,79 +185,76 @@ def test_upgrade_and_downgrade_manage_xor_concurrent_index_and_data_guard(
     monkeypatch.setattr(alembic.op, "execute", _exec)
 
     module.upgrade()
-    assert added_cols == [
-        ("stripe_usage_deliveries", "transfer_event_id", True, True, 0)
-    ]
-    assert altered_cols == [("stripe_usage_deliveries", "attempt_id", True)]
+    assert added_cols == [(0, table_name, "transfer_event_id", True, True, 0)]
+    assert altered_cols == [(0, table_name, "attempt_id", True)]
     assert created_checks == [
         (
-            "ck_stripe_usage_deliveries_exactly_one_source",
-            "stripe_usage_deliveries",
+            0,
+            xor_name,
+            table_name,
             "(attempt_id IS NOT NULL) <> (transfer_event_id IS NOT NULL)",
             True,
         )
     ]
-    upgrade_sql = "\n".join(executed)
-    autocommit_sql = "\n".join(autocommit_executed)
+
+    autocommit_sql = [sql for p, sql in phased_sql if p == 1]
+    post_autocommit_sql = [sql for p, sql in phased_sql if p == 2]
+    all_upgrade_sql = "\n".join(sql for _, sql in phased_sql)
+
+    assert autocommit_sql == [
+        f"CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS {uq_name} "
+        f"ON {table_name} (transfer_event_id)",
+        f"ALTER TABLE {table_name} VALIDATE CONSTRAINT {xor_name}",
+    ]
+    # Constraint attachment runs outside autocommit as the final step under env.py's
+    # existing lock_timeout, never adding a migration-local timeout.
+    assert len(post_autocommit_sql) == 1
     assert (
-        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
-        "uq_stripe_usage_deliveries_transfer_event_id "
-        "ON stripe_usage_deliveries (transfer_event_id)" in autocommit_executed
+        f"ADD CONSTRAINT {uq_name} UNIQUE USING INDEX {uq_name}"
+        in (post_autocommit_sql[0])
     )
-    assert "UNIQUE USING INDEX uq_stripe_usage_deliveries_transfer_event_id" in (
-        autocommit_sql
-    )
-    assert "pg_constraint" in autocommit_sql
-    assert "UNIQUE (transfer_event_id)" not in upgrade_sql
-    assert (
-        "ALTER TABLE stripe_usage_deliveries VALIDATE CONSTRAINT "
-        "ck_stripe_usage_deliveries_exactly_one_source" in autocommit_executed
-    )
+    assert f"'{table_name}'::regclass" in post_autocommit_sql[0]
+    assert "pg_constraint" in post_autocommit_sql[0]
+    assert phased_sql[-1] == (2, post_autocommit_sql[0])
+    assert "UNIQUE (transfer_event_id)" not in all_upgrade_sql
+    assert "lock_timeout" not in all_upgrade_sql.lower()
     assert dropped_indexes == []
     assert bind_calls == 1
 
     # An interrupted concurrent index build (indisvalid=False) is dropped concurrently.
+    phase = 0
     index_valid = False
     module.upgrade()
-    assert dropped_indexes == [
-        (
-            "uq_stripe_usage_deliveries_transfer_event_id",
-            "stripe_usage_deliveries",
-            True,
-        )
-    ]
+    assert dropped_indexes == [(1, uq_name, table_name, True)]
 
-    # Offline SQL generation skips live catalog inspection while emitting DDL.
+    # Offline SQL generation skips live catalog inspection while keeping phase order.
+    phase = 0
     offline = True
     bind_before = bind_calls
-    autocommit_executed.clear()
+    phased_sql.clear()
     module.upgrade()
     assert bind_calls == bind_before
-    assert (
-        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
-        "uq_stripe_usage_deliveries_transfer_event_id "
-        "ON stripe_usage_deliveries (transfer_event_id)" in autocommit_executed
-    )
+    assert [sql for p, sql in phased_sql if p == 1] == [
+        f"CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS {uq_name} "
+        f"ON {table_name} (transfer_event_id)",
+        f"ALTER TABLE {table_name} VALIDATE CONSTRAINT {xor_name}",
+    ]
+    assert len([sql for p, sql in phased_sql if p == 2]) == 1
 
-    # Downgrade stays in a single transaction and guards populated rows.
+    # Downgrade stays in one transaction, guards data, and skips redundant DROP INDEX.
+    phase = 0
     offline = False
     altered_cols.clear()
-    executed.clear()
+    phased_sql.clear()
     autocommit_before = autocommit_entries
     module.downgrade()
     assert autocommit_entries == autocommit_before
-    sql = "\n".join(executed)
-    assert "LOCK TABLE stripe_usage_deliveries IN ACCESS EXCLUSIVE MODE" in sql
+    sql = "\n".join(stmt for _, stmt in phased_sql)
+    assert f"LOCK TABLE {table_name} IN ACCESS EXCLUSIVE MODE" in sql
     assert "transfer_event_id IS NOT NULL" in sql
     assert "attempt_id IS NULL" in sql
-    assert altered_cols == [("stripe_usage_deliveries", "attempt_id", False)]
-    assert ("stripe_usage_deliveries", "transfer_event_id") in dropped_cols
-    assert (
-        "ck_stripe_usage_deliveries_exactly_one_source",
-        "stripe_usage_deliveries",
-    ) in dropped_constraints
-    assert (
-        "uq_stripe_usage_deliveries_transfer_event_id",
-        "stripe_usage_deliveries",
-    ) in dropped_constraints
-    assert "DROP INDEX IF EXISTS uq_stripe_usage_deliveries_transfer_event_id" in sql
+    assert altered_cols == [(0, table_name, "attempt_id", False)]
+    assert (table_name, "transfer_event_id") in dropped_cols
+    assert (xor_name, table_name) in dropped_constraints
+    assert (uq_name, table_name) in dropped_constraints
+    assert "DROP INDEX" not in sql

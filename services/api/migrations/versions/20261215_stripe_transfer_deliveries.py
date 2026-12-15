@@ -37,7 +37,7 @@ def upgrade() -> None:
         postgresql_not_valid=True,
     )
 
-    # Commit short metadata locks, then build unique index and validate online.
+    # Commit metadata locks, then build index and validate online without blocking.
     with op.get_context().autocommit_block():
         valid = (
             None
@@ -62,24 +62,25 @@ def upgrade() -> None:
             f"CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS {_UQ_TRANSFER} "
             "ON stripe_usage_deliveries (transfer_event_id)"
         )
-        # bounded: catalog lookup for one constraint name so reruns stay idempotent.
-        op.execute(
-            f"""
-            DO $$ BEGIN
-              IF NOT EXISTS (
-                SELECT 1 FROM pg_constraint
-                WHERE conname = '{_UQ_TRANSFER}'
-                  AND conrelid = 'stripe_usage_deliveries'::regclass
-              ) THEN
-                ALTER TABLE stripe_usage_deliveries
-                  ADD CONSTRAINT {_UQ_TRANSFER} UNIQUE USING INDEX {_UQ_TRANSFER};
-              END IF;
-            END $$
-            """
-        )
         op.execute(
             f"ALTER TABLE stripe_usage_deliveries VALIDATE CONSTRAINT {_XOR_CHECK}"
         )
+
+    # bounded: attach index under env.py lock_timeout; single-constraint catalog lookup.
+    op.execute(
+        f"""
+        DO $$ BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conname = '{_UQ_TRANSFER}'
+              AND conrelid = 'stripe_usage_deliveries'::regclass
+          ) THEN
+            ALTER TABLE stripe_usage_deliveries
+              ADD CONSTRAINT {_UQ_TRANSFER} UNIQUE USING INDEX {_UQ_TRANSFER};
+          END IF;
+        END $$
+        """
+    )
 
 
 def downgrade() -> None:
@@ -109,7 +110,6 @@ def downgrade() -> None:
         "stripe_usage_deliveries",
         type_="unique",
     )
-    op.execute(f"DROP INDEX IF EXISTS {_UQ_TRANSFER}")
     op.drop_column("stripe_usage_deliveries", "transfer_event_id")
     op.alter_column(
         "stripe_usage_deliveries",
