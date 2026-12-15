@@ -84,11 +84,13 @@ Pass `--seed-manifest` when no synthetic `manifest.json` was pre-staged under
 `jobs/<canary-uuid>/<phase>/` (the probe refuses to overwrite an existing
 `manifest.json`). `--phase` defaults to `agent` and `--trial-name` defaults to
 `probe-trial`. `--own-secret`, `--other-secret`, `--cas-bucket`,
-`--cas-read-digest`, and `--cas-write-probe` are optional; omit
-`--cas-write-probe` to avoid creating an immutable synthetic object under
-`sha256/`. The CAS write-outside-`sha256/` deny check runs only when
-`--cas-bucket` is set, and the sibling secret read deny check runs only when
-`--other-secret` is set. The probe prints one `PASS`/`FAIL` verdict per check
+`--cas-read-digest`, and `--cas-write-probe` are optional: Terraform does not
+create `ge-job-<canary-uuid>`, so create that secret and grant the canary
+account `roles/secretmanager.secretAccessor` before passing `--own-secret` (or
+omit `--own-secret` when no secret is staged), and omit `--cas-write-probe` to
+avoid creating an immutable synthetic object under `sha256/`. The CAS
+write-outside-`sha256/` deny check runs only when `--cas-bucket` is set, and
+the sibling secret read deny check runs only when `--other-secret` is set. The probe prints one `PASS`/`FAIL` verdict per check
 that ran (plain or JSON) and exits `0` only when every configured allow check
 succeeds (including `LiveRelayPush._highest_sequence` prefix listing and
 `done.json` overwrite) and every configured deny check (sibling
