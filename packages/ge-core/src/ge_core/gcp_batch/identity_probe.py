@@ -293,53 +293,57 @@ async def _check_own_live_relay(
     config: ProbeConfig, clients: ProbeClients
 ) -> ProbeCheckResult:
     """Verify prefix listing and resume through LiveRelayPush._highest_sequence."""
+    probe_trial = f"{config.trial_name[:240]}-{uuid4().hex[:12]}"
     batches_prefix = (
-        f"{live_prefix(config.job_id, config.phase.value)}{config.trial_name}/batches/"
+        f"{live_prefix(config.job_id, config.phase.value)}{probe_trial}/batches/"
     )
 
     async def _op() -> str:
-        """Query highest sequence first, then append two batches and verify resume."""
+        """Write two batches under a fresh trial nonce and verify resume listing."""
         relay_before = LiveRelayPush(
             clients.batch_store, job_id=config.job_id, phase=config.phase.value
         )
-        seq_before = await relay_before._highest_sequence(config.trial_name)
+        seq_before = await relay_before._highest_sequence(probe_trial)
+        if seq_before != 0:
+            raise RuntimeError(
+                f"probe trial {probe_trial!r} already has batches (seq={seq_before}); "
+                "refusing to write"
+            )
         # Review note (PR #4009, r4925134148, invalid): canary UUIDs use standard UUID
         # syntax with no VM DB access, and managed-folder IAM (job_identities.tf)
-        # denies writes outside jobs/<uuid>/. Adding an unrequested refusal gate also
-        # conflicts with Code rule 14; prior batches and non-probe done are guarded.
-        first_seq = seq_before + 1
-        first_batch = f"{batches_prefix}{first_seq:08d}.jsonl"
+        # denies writes outside jobs/<uuid>/. Per-run trial nonces, batch existence
+        # checks, and non-probe done.json guards prevent overwriting live objects.
+        first_batch = f"{batches_prefix}00000001.jsonl"
+        if await clients.batch_store.exists(first_batch):
+            raise RuntimeError(f"refusing to overwrite existing batch {first_batch}")
         await clients.batch_store.write(
             first_batch,
-            (json.dumps({"probe": "sta-325", "seq": first_seq}) + "\n").encode("utf-8"),
+            (json.dumps({"probe": "sta-325", "seq": 1}) + "\n").encode("utf-8"),
         )
         relay_mid = LiveRelayPush(
             clients.batch_store, job_id=config.job_id, phase=config.phase.value
         )
-        seq_mid = await relay_mid._highest_sequence(config.trial_name)
-        if seq_mid != first_seq:
+        seq_mid = await relay_mid._highest_sequence(probe_trial)
+        if seq_mid != 1:
             raise RuntimeError(
-                f"LiveRelayPush._highest_sequence returned {seq_mid}, "
-                f"expected {first_seq}"
+                f"LiveRelayPush._highest_sequence returned {seq_mid}, expected 1"
             )
-        second_seq = first_seq + 1
-        resumed_batch = f"{batches_prefix}{second_seq:08d}.jsonl"
+        resumed_batch = f"{batches_prefix}00000002.jsonl"
+        if await clients.batch_store.exists(resumed_batch):
+            raise RuntimeError(f"refusing to overwrite existing batch {resumed_batch}")
         await clients.batch_store.write(
             resumed_batch,
-            (json.dumps({"probe": "sta-325", "seq": second_seq}) + "\n").encode(
-                "utf-8"
-            ),
+            (json.dumps({"probe": "sta-325", "seq": 2}) + "\n").encode("utf-8"),
         )
         relay_after = LiveRelayPush(
             clients.batch_store, job_id=config.job_id, phase=config.phase.value
         )
-        seq_after = await relay_after._highest_sequence(config.trial_name)
-        if seq_after != second_seq:
+        seq_after = await relay_after._highest_sequence(probe_trial)
+        if seq_after != 2:
             raise RuntimeError(
-                f"LiveRelayPush._highest_sequence returned {seq_after}, "
-                f"expected {second_seq}"
+                f"LiveRelayPush._highest_sequence returned {seq_after}, expected 2"
             )
-        return f"resumed sequence {seq_before} -> {seq_mid} -> {seq_after}"
+        return f"resumed sequence 0 -> {seq_mid} -> {seq_after} under {probe_trial}"
 
     return await _run_allow("own_live_relay_resume", batches_prefix, _op)
 
@@ -559,7 +563,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--trial-name",
         default="probe-trial",
-        help="Synthetic trial directory for relay check",
+        help="Base prefix for the per-run synthetic relay trial directory",
     )
     parser.add_argument(
         "--seed-manifest",

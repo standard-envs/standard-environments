@@ -55,7 +55,7 @@ quota before wider rollout.
 Run the standalone canary identity probe inside a Batch VM executing as the
 canary service account against a dedicated synthetic `<canary-uuid>` (never a
 live GE job, since the probe writes synthetic `done.json` and
-`live/<trial>/batches/` objects under `jobs/<canary-uuid>/<phase>/`). The stock
+`live/<trial>-<nonce>/batches/` objects under `jobs/<canary-uuid>/<phase>/`). The stock
 `gcpbatch` runner image does not pre-install `ge-core`, so keep `python` as the
 container entrypoint, pass `/opt/ge/runner_bootstrap.py` as its first argument,
 and set `GE_CODE_STORE` and `GE_CODE_WHEELS` to load `ge-core` wheels from CAS:
@@ -83,7 +83,8 @@ In environments where `ge-core` is already installed, run
 Pass `--seed-manifest` when no synthetic `manifest.json` was pre-staged under
 `jobs/<canary-uuid>/<phase>/` (the probe refuses to overwrite an existing
 `manifest.json`). `--phase` defaults to `agent` and `--trial-name` defaults to
-`probe-trial`. `--own-secret`, `--other-secret`, `--cas-bucket`,
+`probe-trial` (the probe appends a per-run nonce so existing trials are not
+modified). `--own-secret`, `--other-secret`, `--cas-bucket`,
 `--cas-read-digest`, and `--cas-write-probe` are optional: Terraform does not
 create `ge-job-<canary-uuid>`, so create that secret and grant the canary
 account `roles/secretmanager.secretAccessor` before passing `--own-secret` (or

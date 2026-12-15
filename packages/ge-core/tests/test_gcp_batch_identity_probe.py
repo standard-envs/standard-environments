@@ -216,7 +216,11 @@ async def test_probe_passes_when_allow_succeeds_and_deny_returns_403() -> None:
         "deny_sibling_secret_read",
     }
     assert all(check.passed for check in report.checks)
-    assert f"jobs/{JOB_ID}/agent/live/probe-trial/batches/" in batch_store.list_prefixes
+    assert any(
+        prefix.startswith(f"jobs/{JOB_ID}/agent/live/probe-trial-")
+        and prefix.endswith("/batches/")
+        for prefix in batch_store.list_prefixes
+    )
     assert f"jobs/{OTHER_JOB_ID}/" in batch_store.list_prefixes
     assert (
         json.loads(batch_store.objects[done_object(JOB_ID, BatchPhase.AGENT)])["step"]
@@ -272,26 +276,79 @@ async def test_seed_manifest_refuses_to_overwrite_existing_manifest() -> None:
     assert batch_store.objects[manifest_object(JOB_ID, BatchPhase.AGENT)] == original
 
 
-async def test_live_relay_rerun_preserves_existing_batches_and_appends() -> None:
-    """Rerunning live relay resume keeps existing batches and appends next sequences."""
+async def test_live_relay_uses_fresh_trial_namespace_per_run() -> None:
+    """Each run writes under a fresh nonce trial so existing trials stay untouched."""
     batch_store, _, _, clients = _canary_clients()
-    prefix = f"jobs/{JOB_ID}/agent/live/probe-trial/batches/"
-    batch1 = f"{prefix}00000001.jsonl"
-    batch2 = f"{prefix}00000002.jsonl"
+    existing_prefix = f"jobs/{JOB_ID}/agent/live/probe-trial/batches/"
+    batch1 = f"{existing_prefix}00000001.jsonl"
+    batch2 = f"{existing_prefix}00000002.jsonl"
     sentinel1 = b'{"existing":true,"seq":1}\n'
     sentinel2 = b'{"existing":true,"seq":2}\n'
     batch_store.objects[batch1] = sentinel1
     batch_store.objects[batch2] = sentinel2
 
-    report = await run_probe(_full_config(), clients)
-    by_name = {check.name: check for check in report.checks}
+    first = await run_probe(_full_config(), clients)
+    second = await run_probe(_full_config(), clients)
+    first_check = {c.name: c for c in first.checks}["own_live_relay_resume"]
+    second_check = {c.name: c for c in second.checks}["own_live_relay_resume"]
 
-    assert report.passed is True
-    assert by_name["own_live_relay_resume"].passed is True
+    assert first.passed is True
+    assert second.passed is True
+    assert first_check.target != existing_prefix
+    assert second_check.target != existing_prefix
+    assert first_check.target != second_check.target
+    assert [k for k in batch_store.objects if k.startswith(existing_prefix)] == [
+        batch1,
+        batch2,
+    ]
     assert batch_store.objects[batch1] == sentinel1
     assert batch_store.objects[batch2] == sentinel2
-    assert f"{prefix}00000003.jsonl" in batch_store.objects
-    assert f"{prefix}00000004.jsonl" in batch_store.objects
+
+
+async def test_live_relay_refuses_to_overwrite_existing_batch() -> None:
+    """Live relay check fails rather than overwriting an existing batch object."""
+
+    class AlwaysExistingBatchStore(PolicyNamedStore):
+        """Store reporting every live batch object as already present."""
+
+        async def exists(self, name: str) -> bool:
+            """Report live batch objects as existing to test overwrite refusal."""
+            if "/batches/" in name:
+                return True
+            return await super().exists(name)
+
+    own_prefix = f"jobs/{JOB_ID}/"
+    written_batches: list[str] = []
+
+    def track_write(path: str) -> BaseException | None:
+        """Forbid outside own prefix and record any attempted batch writes."""
+        if not path.startswith(own_prefix):
+            return Forbidden(f"403 denied on {path}")
+        if "/batches/" in path:
+            written_batches.append(path)
+        return None
+
+    batch_store = AlwaysExistingBatchStore(
+        initial={manifest_object(JOB_ID, BatchPhase.AGENT): b'{"schema_version":1}'},
+        on_read=lambda p: None if p.startswith(own_prefix) else Forbidden("denied"),
+        on_write=track_write,
+        on_list=lambda p: None if p.startswith(own_prefix) else Forbidden("denied"),
+    )
+    report = await run_probe(
+        ProbeConfig(
+            project="test-project",
+            bucket="test-batch-bucket",
+            job_id=JOB_ID,
+            other_job_id=OTHER_JOB_ID,
+        ),
+        ProbeClients(batch_store=batch_store),
+    )
+    by_name = {check.name: check for check in report.checks}
+
+    assert report.passed is False
+    assert by_name["own_live_relay_resume"].passed is False
+    assert "refusing to overwrite" in by_name["own_live_relay_resume"].detail
+    assert written_batches == []
 
 
 @pytest.mark.parametrize(
