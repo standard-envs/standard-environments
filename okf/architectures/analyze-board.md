@@ -1698,18 +1698,21 @@ says the aliases are unchanged. A mounted card also clears one in the first rend
 or board, or once a name it could match is gone: By task's search and pick and the task tables'
 searches compare each task's key, full and short name as one tuple, and each stored task row by its
 key alone (`taskNames`), so a task whose row is gone clears them even when its names read the same,
-as twins named by their keys do; a row that comes back is an addition. Tools called's search
-compares the names of the kind it shows. Reordered rows, a name repeated under another configuration,
-value-only changes, added names and changes the input cannot name keep it; each input holds the last
-names it saw only while mounted. A 401, 403 or 404 on the drawn board's own reads (the groups
-summary, the page and the group read for a Standard board; the model summary and model rows for a
-model setup's board), or the board's own refusal, drops the kept choices, so a later answer opens
-every card on its defaults; this holds for custom benchmark, public dataset and model setup boards.
-Any other failed read keeps them. A store over a group's or setup's row keeps its `board_id`; a
-dataset group or model setup whose page is gone loses its row, and the row built later has a new
-`board_id`, so its choices reset. A kept choice the board no longer offers falls back as before: the
-first listed measure or order. The pass line, the lineup, detailed statistics and the sector,
-coverage, pass and reference-judge pickers are not kept.
+as twins named by their keys do; a row that comes back is an addition. An added task whose name
+another task already has turns both full names into their keys, so the old label is lost and they
+clear. Tools called's search compares the names of the kind it shows. Reordered rows, a name
+repeated under another configuration, value-only changes, additions that leave every old label as
+it was and changes the input cannot name keep it; each input holds the last names it saw only while
+mounted. The permission-list generation in the scope is account-wide, so a permission change resets
+mounted cards while the board stays open. A 401, 403 or 404 on the drawn board's own reads (the
+groups summary, the page and the group read for a Standard board; the model summary and model rows
+for a model setup's board), or the board's own refusal, drops the kept choices, so a later answer
+opens every card on its defaults; this holds for custom benchmark, public dataset and model setup
+boards. Any other failed read keeps them. A store over a group's or setup's row keeps its
+`board_id`; a dataset group or model setup whose page is gone loses its row, and the row built
+later has a new `board_id`, so its choices reset. A kept choice the board no longer offers falls
+back as before: the first listed measure or order. The pass line, the lineup, detailed statistics
+and the sector, coverage, pass and reference-judge pickers are not kept.
 
 ## New trials
 
