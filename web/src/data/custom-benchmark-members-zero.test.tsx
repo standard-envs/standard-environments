@@ -1202,9 +1202,9 @@ it("attaches no render-time QueryCache listener on abandoned render and cleans u
       unsub();
     };
   });
-  vi.spyOn(console, "error").mockImplementation(/** Silence React ErrorBoundary log for intentional throw. */ () => {});
+  const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(/** Silence React ErrorBoundary log for intentional throw. */ () => {});
   zeroMocks.memberList.mockReturnValue(undefined);
-  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
+  const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
     items: [restMember(0, TASK_A, "alpha", "Alpha Task")],
     total: 1,
     limit: 500,
@@ -1227,12 +1227,10 @@ it("attaches no render-time QueryCache listener on abandoned render and cleans u
   expect(subscribes).toBe(0);
   expect(active).toBe(0);
   abandoned.unmount();
+  consoleErrorSpy.mockRestore();
 
   // StrictMode mount -> settle -> partial -> handoff -> identical confirm -> unmount leaves 0 active listeners.
   const confirm = deferredPage();
-  const membersSpy = vi
-    .spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers")
-    .mockResolvedValue({ items: [restMember(0, TASK_A, "alpha", "Alpha Task")], total: 1, limit: 500, offset: 0 });
 
   /** Observe hook readiness under StrictMode. */
   function StrictProbe() {
@@ -1280,7 +1278,7 @@ it("attaches no render-time QueryCache listener on abandoned render and cleans u
   expect(active).toBe(0);
 });
 
-it("retains no per-hash Map entries after real REST success and cache eviction while QueryClient survives", /** Eviction hash-retention red control: captures Map.prototype.set/delete for the member key hash with no production exports. */ async () => {
+it("retains no per-hash Map entries after real REST success and cache eviction while QueryClient survives", /** Eviction hash-retention control: captures Map.prototype.set for the member key hash and verifies .has(targetHash) after eviction. */ async () => {
   const client = createQueryClient();
   observeQueryCacheRefusals(client);
   const membersKey = customBenchmarkKeys.members("alice", BENCH_ID);
@@ -1293,39 +1291,30 @@ it("retains no per-hash Map entries after real REST success and cache eviction w
     offset: 0,
   });
 
-  const mapsHoldingHash = new Set<Map<unknown, unknown>>();
+  const candidateMaps = new Set<Map<unknown, unknown>>();
   const origSet = Map.prototype.set;
-  const origDelete = Map.prototype.delete;
-  const origClear = Map.prototype.clear;
-  Map.prototype.set = function trackedSet(k: unknown, v: unknown) {
-    if (k === targetHash) mapsHoldingHash.add(this);
+  /** Capture Map instances receiving *targetHash* so eviction retention can be checked without production exports. */
+  function trackedSet(this: Map<unknown, unknown>, k: unknown, v: unknown) {
+    if (k === targetHash) candidateMaps.add(this);
     return origSet.call(this, k, v);
-  };
-  Map.prototype.delete = function trackedDelete(k: unknown) {
-    if (k === targetHash) mapsHoldingHash.delete(this);
-    return origDelete.call(this, k);
-  };
-  Map.prototype.clear = function trackedClear() {
-    mapsHoldingHash.delete(this);
-    return origClear.call(this);
-  };
+  }
+  Map.prototype.set = trackedSet;
   try {
     const view = renderHook(/** Populate real REST success then evict and unmount while client survives. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
       wrapper: /** Supply surviving QueryClient. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
     await flushAsync(client, membersKey);
     expect(view.result.current.data).toHaveLength(1);
+    expect([...candidateMaps].some(/** Confirm capture observed a Map holding targetHash before eviction. */ (m) => m.has(targetHash))).toBe(true);
 
     await act(/** Evict the member query from the surviving QueryClient. */ async () => {
       client.removeQueries({ queryKey: membersKey, exact: true });
     });
     view.unmount();
-    const stillRetained = [...mapsHoldingHash].filter(/** Count maps still containing targetHash. */ (m) => m.has(targetHash));
+    const stillRetained = [...candidateMaps].filter(/** Count candidate maps still containing targetHash after eviction. */ (m) => m.has(targetHash));
     expect(stillRetained).toHaveLength(0);
   } finally {
     Map.prototype.set = origSet;
-    Map.prototype.delete = origDelete;
-    Map.prototype.clear = origClear;
   }
 });
 
