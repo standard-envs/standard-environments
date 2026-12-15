@@ -565,8 +565,8 @@ async def jobs_with_other_tasks(
 async def lock_versions(
     session: AsyncSession, versions: list[tuple[str, str, UUID]]
 ) -> None:
-    """Lock (org, name, task_id) versions for removal: identities, benchmarks by id,
-    task rows and those it rewires, run groups (as save and launch do), then members."""
+    """Lock (org, name, task_id) versions for removal: identities, review families,
+    benchmarks by id, task and rewired rows, groups (as save and launch do), members."""
     task_ids = [task_id for _, _, task_id in versions]
     # A version save takes the identity before its benchmarks, and a launch holds its
     # benchmark FOR SHARE before it needs the task, so this order meets both.
