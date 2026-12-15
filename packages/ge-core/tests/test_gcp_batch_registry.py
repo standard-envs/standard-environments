@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+
 import httpx
 import pytest
 
 from ge_core.gcp_batch.registry import (
     ImageResolveError,
+    ObservedLayerBytes,
+    PullEvidence,
     RegistryImageResolver,
+    registry_region_for,
     split_reference,
 )
 
@@ -492,3 +498,493 @@ def test_the_metadata_type_is_public():
 
     returned = get_type_hints(registry.ImageResolver.metadata_for)["return"]
     assert returned.__name__ in registry.__all__
+
+
+# -- observed layer bytes (STA-984) --------------------------------------------
+
+HOST = "us-east1-docker.pkg.dev"
+EU_HOST = "europe-west1-docker.pkg.dev"
+INDEX_TYPE = "application/vnd.oci.image.index.v1+json"
+MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
+LAYER_TYPE = "application/vnd.oci.image.layer.v1.tar+gzip"
+AMD64: dict[str, object] = {"os": "linux", "architecture": "amd64"}
+
+
+def _blob(fill: str) -> str:
+    """A full sha256 digest whose hex is *fill* repeated to 64 characters."""
+    return "sha256:" + (fill * 64)[:64]
+
+
+def _layer(digest: str, size: object) -> dict[str, object]:
+    """One manifest layer descriptor."""
+    return {"mediaType": LAYER_TYPE, "digest": digest, "size": size}
+
+
+def _image(*layers: object) -> dict[str, object]:
+    """A platform manifest with a 700-byte config and *layers*."""
+    config = {"mediaType": "application/vnd.oci.image.config.v1+json"}
+    return {
+        "schemaVersion": 2,
+        "mediaType": MANIFEST_TYPE,
+        "config": {**config, "digest": CONFIG_DIGEST, "size": 700},
+        "layers": list(layers),
+    }
+
+
+def _index(*entries: tuple[dict[str, object], str]) -> dict[str, object]:
+    """An image index listing each `(platform, manifest digest)` entry."""
+    return {
+        "schemaVersion": 2,
+        "mediaType": INDEX_TYPE,
+        "manifests": [
+            {"mediaType": MANIFEST_TYPE, "digest": digest, "size": 1, "platform": p}
+            for p, digest in entries
+        ],
+    }
+
+
+class _Registry:
+    """Serves manifests by `(host, repository, digest)` and records each request."""
+
+    def __init__(self) -> None:
+        """Start with no manifests and no requests."""
+        self.bodies: dict[tuple[str, str, str], bytes] = {}
+        self.failures: dict[str, httpx.Response | Exception] = {}
+        self.requests: list[httpx.Request] = []
+
+    def add(self, host: str, repository: str, document: dict[str, object]) -> str:
+        """Store *document* and return the digest of its exact bytes."""
+        body = json.dumps(document, sort_keys=True).encode()
+        digest = "sha256:" + hashlib.sha256(body).hexdigest()
+        self.bodies[(host, repository, digest)] = body
+        return digest
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        """Answer a manifest GET from the stored bodies."""
+        self.requests.append(request)
+        repository, _, digest = request.url.path.removeprefix("/v2/").rpartition(
+            "/manifests/"
+        )
+        failure = self.failures.get(digest)
+        if isinstance(failure, Exception):
+            raise failure
+        if failure is not None:
+            return failure
+        body = self.bodies.get((request.url.host, repository, digest))
+        return (
+            httpx.Response(404) if body is None else httpx.Response(200, content=body)
+        )
+
+
+def _pull(
+    reference: str,
+    layers: set[str],
+    *,
+    digest: str | None = None,
+    platform: str = "linux/amd64",
+) -> PullEvidence:
+    """Evidence that one pull of *reference* reported *layers* fetched."""
+    return PullEvidence(reference, platform, digest, frozenset(layers))
+
+
+def _offline_resolver(minted: list[str] | None = None) -> RegistryImageResolver:
+    """A resolver that fails the test on any registry request."""
+
+    async def token() -> str:
+        """Record a minted token."""
+        if minted is not None:
+            minted.append("tok")
+        return "tok"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """No request may leave the resolver."""
+        raise AssertionError(f"unexpected registry request {request.url}")
+
+    return RegistryImageResolver(
+        token=token, http=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+
+
+async def test_unknown_evidence_returns_none_without_a_registry_request() -> None:
+    minted: list[str] = []
+    assert await _offline_resolver(minted).observed_layer_bytes(None) is None
+    assert minted == []
+
+
+async def test_a_pull_that_reported_no_layers_is_a_verified_zero_offline() -> None:
+    """A cached pull (STA-998 example 1) bills nothing, whatever the NIC saw."""
+    cached = _pull(f"{HOST}/proj/ge/app:1", set(), digest=_blob("9"))
+    for evidence in ([], [cached]):
+        result = await _offline_resolver().observed_layer_bytes(evidence)
+        assert result == ObservedLayerBytes(by_region={}, withheld=frozenset())
+
+
+async def test_short_ids_resolve_in_the_pinned_index_for_the_exact_platform() -> None:
+    registry = _Registry()
+    amd64 = registry.add(
+        HOST,
+        "proj/ge/app",
+        _image(
+            _layer(_blob("a"), 1_000), _layer(_blob("b"), 2_000), _layer(_blob("d"), 9)
+        ),
+    )
+    arm64 = registry.add(HOST, "proj/ge/app", _image(_layer(_blob("e"), 4_000)))
+    attestation = registry.add(HOST, "proj/ge/app", _image())
+    index = registry.add(
+        HOST,
+        "proj/ge/app",
+        _index(
+            ({"os": "linux", "architecture": "arm64"}, arm64),
+            (AMD64, amd64),
+            ({"os": "unknown", "architecture": "unknown"}, attestation),
+        ),
+    )
+    pull = _pull(f"{HOST}/proj/ge/app:1", {"a" * 12, "b" * 12}, digest=index)
+
+    result = await _resolver(registry.handler).observed_layer_bytes([pull])
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 3_000}, withheld=frozenset()
+    )
+    assert [r.url.path for r in registry.requests] == [
+        f"/v2/proj/ge/app/manifests/{index}",
+        f"/v2/proj/ge/app/manifests/{amd64}",
+    ]
+    assert all(r.method == "GET" for r in registry.requests)
+    assert registry.requests[0].headers["authorization"] == "Bearer tok"
+
+
+async def test_a_layer_shared_or_repeated_across_one_stores_pulls_bills_once() -> None:
+    registry = _Registry()
+    app = registry.add(
+        HOST,
+        "proj/ge/app",
+        _image(_layer(_blob("a"), 1_000), _layer(_blob("b"), 2_000)),
+    )
+    tool = registry.add(
+        HOST,
+        "proj/ge/tool",
+        _image(
+            _layer(_blob("a"), 1_000),
+            _layer(_blob("f"), 5_000),
+            _layer(_blob("f"), 5_000),
+        ),
+    )
+    evidence = [
+        _pull(f"{HOST}/proj/ge/app@{app}", {_blob("a"), _blob("b")}),
+        _pull(
+            f"{HOST}/proj/ge/tool:2", {_blob("a"), "a" * 12, _blob("f")}, digest=tool
+        ),
+        _pull(f"{HOST}/proj/ge/app@{app}", {_blob("a")}),
+    ]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 8_000}, withheld=frozenset()
+    )
+    assert len(registry.requests) == 2
+
+
+async def test_a_pull_without_a_pinned_manifest_is_withheld_without_requests() -> None:
+    """A tag may have moved since the pull, so it is never read at billing time."""
+    printed = _blob("1")
+    evidence = [
+        _pull(f"{HOST}/proj/ge/app:1", {"a" * 12}),
+        _pull(f"{HOST}/proj/ge/app@{_blob('2')}", {"b" * 12}, digest=printed),
+        _pull(f"{HOST}/proj/ge/app:1", {"d" * 12}, digest="sha256:" + "A" * 64),
+        _pull(f"{HOST}/proj/ge/app:1", {"e" * 12}, digest="sha256:abc"),
+    ]
+
+    result = await _offline_resolver().observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={}, withheld=frozenset({"a" * 12, "b" * 12, "d" * 12, "e" * 12})
+    )
+
+
+async def test_a_manifest_whose_bytes_do_not_match_its_digest_is_withheld() -> None:
+    registry = _Registry()
+    image = registry.add(HOST, "proj/ge/app", _image(_layer(_blob("a"), 1_000)))
+    tampered_image = registry.add(HOST, "proj/ge/app", _image(_layer(_blob("b"), 50)))
+    index = registry.add(HOST, "proj/ge/app", _index((AMD64, tampered_image)))
+    tampered_index = registry.add(HOST, "proj/ge/app", _index((AMD64, image)))
+    for key in [k for k in registry.bodies if k[2] in (tampered_image, tampered_index)]:
+        registry.bodies[key] = registry.bodies[key].replace(b'"size"', b'"size" ')
+    evidence = [
+        _pull(f"{HOST}/proj/ge/app@{index}", {"b" * 12}),
+        _pull(f"{HOST}/proj/ge/app@{tampered_index}", {"a" * 12}),
+    ]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={}, withheld=frozenset({"a" * 12, "b" * 12})
+    )
+
+
+async def test_ambiguous_config_unmatched_and_malformed_ids_are_withheld() -> None:
+    registry = _Registry()
+    twin_a, twin_b = "sha256:" + "ab" * 6 + "0" * 52, "sha256:" + "ab" * 6 + "1" * 52
+    image = registry.add(
+        HOST,
+        "proj/ge/app",
+        _image(_layer(twin_a, 10), _layer(twin_b, 20), _layer(_blob("e"), 30)),
+    )
+    reported = {
+        "ab" * 6,
+        "c" * 12,
+        "9" * 12,
+        "E" * 12,
+        "e" * 6,
+        CONFIG_DIGEST,
+        "e" * 12,
+    }
+
+    result = await _resolver(registry.handler).observed_layer_bytes(
+        [_pull(f"{HOST}/proj/ge/app@{image}", reported)]
+    )
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 30}, withheld=frozenset(reported - {"e" * 12})
+    )
+
+
+async def test_malformed_layer_descriptors_never_bill() -> None:
+    registry = _Registry()
+    image = registry.add(
+        HOST,
+        "proj/ge/app",
+        _image(
+            "not-a-descriptor",
+            {"size": 5},
+            _layer(_blob("1"), 1.0),
+            _layer(_blob("2"), True),
+            _layer(_blob("3"), -1),
+            _layer(_blob("4"), "7"),
+            _layer(_blob("5"), 9),
+        ),
+    )
+    no_layers = registry.add(HOST, "proj/ge/app", {"config": {}, "layers": "x"})
+    reported = {_blob(fill) for fill in "12345"}
+
+    result = await _resolver(registry.handler).observed_layer_bytes(
+        [
+            _pull(f"{HOST}/proj/ge/app@{image}", reported),
+            _pull(f"{HOST}/proj/ge/app@{no_layers}", {"6" * 12}),
+        ]
+    )
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 9},
+        withheld=frozenset(reported - {_blob("5")} | {"6" * 12}),
+    )
+
+
+@pytest.mark.parametrize("app_first", [True, False])
+async def test_conflicting_sizes_for_one_blob_are_withheld_in_either_order(
+    app_first: bool,
+) -> None:
+    registry = _Registry()
+    app = registry.add(
+        HOST,
+        "proj/ge/app",
+        _image(_layer(_blob("a"), 1_000), _layer(_blob("b"), 2_000)),
+    )
+    tool = registry.add(HOST, "proj/ge/tool", _image(_layer(_blob("a"), 1_001)))
+    twice = registry.add(
+        HOST, "proj/ge/twice", _image(_layer(_blob("d"), 3), _layer(_blob("d"), 4))
+    )
+    pulls = [
+        _pull(f"{HOST}/proj/ge/app@{app}", {"a" * 12, "b" * 12}),
+        _pull(f"{HOST}/proj/ge/tool@{tool}", {_blob("a")}),
+    ]
+    evidence = [*(pulls if app_first else pulls[::-1])]
+    evidence.append(_pull(f"{HOST}/proj/ge/twice@{twice}", {"d" * 12}))
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 2_000},
+        withheld=frozenset({"a" * 12, _blob("a"), "d" * 12}),
+    )
+
+
+@pytest.mark.parametrize(
+    ("entries", "platform", "billed"),
+    [
+        ([(AMD64, "m"), ({**AMD64, "variant": "v3"}, "n")], "linux/amd64", False),
+        ([({**AMD64, "variant": "v1"}, "m")], "linux/amd64", True),
+        ([({"os": "linux", "architecture": "x86_64"}, "m")], "linux/amd64", True),
+        ([({"os": "linux", "architecture": "arm64"}, "m")], "linux/arm64/v8", True),
+        ([({"os": "linux", "architecture": "arm64"}, "m")], "linux/aarch64", True),
+        (
+            [
+                ({"os": "linux", "architecture": "arm64"}, "m"),
+                ({"os": "linux", "architecture": "arm64", "variant": "v8"}, "n"),
+            ],
+            "linux/arm64",
+            False,
+        ),
+        ([(AMD64, "m"), (AMD64, "m")], "linux/amd64", True),
+        ([(AMD64, "m")], "linux/s390x", False),
+        ([(AMD64, "m")], "linux", False),
+        ([(AMD64, "m")], "", False),
+    ],
+)
+async def test_only_one_exact_platform_entry_selects_the_pulled_manifest(
+    entries: list[tuple[dict[str, object], str]], platform: str, billed: bool
+) -> None:
+    registry = _Registry()
+    images = {
+        "m": registry.add(HOST, "proj/ge/app", _image(_layer(_blob("a"), 100))),
+        "n": registry.add(HOST, "proj/ge/app", _image(_layer(_blob("a"), 100), {})),
+    }
+    index = registry.add(
+        HOST, "proj/ge/app", _index(*[(p, images[name]) for p, name in entries])
+    )
+
+    result = await _resolver(registry.handler).observed_layer_bytes(
+        [_pull(f"{HOST}/proj/ge/app@{index}", {"a" * 12}, platform=platform)]
+    )
+
+    assert result == (
+        ObservedLayerBytes(by_region={"us-east1": 100}, withheld=frozenset())
+        if billed
+        else ObservedLayerBytes(by_region={}, withheld=frozenset({"a" * 12}))
+    )
+
+
+@pytest.mark.parametrize("rival", ["docker.io", "localhost", "europe", "unread"])
+async def test_a_blob_another_supplier_also_reported_is_withheld(rival: str) -> None:
+    """Another region, a non-AR host or an unread pull also claims blob `a`."""
+    registry = _Registry()
+    app = registry.add(
+        HOST,
+        "proj/ge/app",
+        _image(_layer(_blob("a"), 1_000), _layer(_blob("b"), 2_000)),
+    )
+    base = registry.add(
+        EU_HOST,
+        "proj/ge/base",
+        _image(_layer(_blob("a"), 1_000), _layer(_blob("f"), 7)),
+    )
+    registry.failures[_blob("9")] = httpx.Response(500)
+    rivals = {
+        "docker.io": _pull("docker.io/library/base:1", {"a" * 12}),
+        "localhost": _pull(f"localhost:5000/base@{_blob('7')}", {_blob("a")}),
+        "europe": _pull(f"{EU_HOST}/proj/ge/base@{base}", {_blob("a"), "f" * 12}),
+        "unread": _pull(f"{EU_HOST}/proj/ge/base@{_blob('9')}", {"a" * 12}),
+    }
+    evidence = [_pull(f"{HOST}/proj/ge/app@{app}", {"a" * 12, "b" * 12}), rivals[rival]]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    expected = {"us-east1": 2_000, **({"europe-west1": 7} if rival == "europe" else {})}
+    assert result is not None
+    assert result.by_region == expected
+    assert {"a" * 12} <= result.withheld
+    assert result.withheld <= {"a" * 12, _blob("a")}
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.Response(500),
+        httpx.Response(404),
+        httpx.ConnectError("boom"),
+        httpx.Response(200, content=b"not json"),
+    ],
+)
+async def test_an_unread_manifest_withholds_only_its_own_pull(
+    failure: httpx.Response | Exception,
+) -> None:
+    registry = _Registry()
+    app = registry.add(
+        HOST,
+        "proj/ge/app",
+        _image(_layer(_blob("a"), 1_000), _layer(_blob("b"), 2_000)),
+    )
+    registry.failures[_blob("9")] = failure
+    evidence = [
+        _pull(f"{HOST}/proj/ge/app@{app}", {"a" * 12}),
+        _pull(f"{HOST}/proj/ge/tool@{_blob('9')}", {"b" * 12, "f" * 12}),
+    ]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 1_000}, withheld=frozenset({"b" * 12, "f" * 12})
+    )
+
+
+async def test_a_token_failure_withholds_the_pull_without_raising() -> None:
+    async def token() -> str:
+        """The metadata server is unreachable."""
+        raise OSError("metadata server unreachable")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """No request may be sent without a token."""
+        raise AssertionError("request sent without a token")
+
+    resolver = RegistryImageResolver(
+        token=token, http=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    pull = _pull(f"{HOST}/proj/ge/app@{_blob('9')}", {"a" * 12})
+
+    assert await resolver.observed_layer_bytes([pull]) == ObservedLayerBytes(
+        by_region={}, withheld=frozenset({"a" * 12})
+    )
+
+
+CRAFTED_HOSTS = [
+    "attacker.example?x=-docker.pkg.dev",
+    "attacker.example#x=-docker.pkg.dev",
+    "user@us-east1-docker.pkg.dev",
+    "us-east1-docker.pkg.dev:443",
+    "us-east1-docker.pkg.dev:8443",
+    "evil.us-east1-docker.pkg.dev",
+    "US-EAST1-docker.pkg.dev",
+    "-us-east1-docker.pkg.dev",
+]
+
+
+@pytest.mark.parametrize("host", CRAFTED_HOSTS)
+async def test_a_crafted_or_ported_host_gets_no_token_and_its_layers_are_withheld(
+    host: str,
+) -> None:
+    minted: list[str] = []
+    resolver = _offline_resolver(minted)
+    reference = f"{host}/p/img@{_blob('9')}"
+
+    assert registry_region_for(reference) is None
+    with pytest.raises((ImageResolveError, ValueError)):
+        await resolver.confirm(reference)
+    assert await resolver.observed_layer_bytes(
+        [_pull(reference, {"a" * 12})]
+    ) == ObservedLayerBytes(by_region={}, withheld=frozenset({"a" * 12}))
+    assert minted == []
+
+
+async def test_a_non_artifact_registry_pull_is_neither_billed_nor_withheld() -> None:
+    pull = _pull("docker.io/library/base@" + _blob("7"), {"a" * 12, _blob("b")})
+    assert await _offline_resolver().observed_layer_bytes([pull]) == ObservedLayerBytes(
+        by_region={}, withheld=frozenset()
+    )
+
+
+@pytest.mark.parametrize(
+    ("references", "region"),
+    [
+        ((f"{HOST}/proj/ge/app:1",), "us-east1"),
+        (("us-docker.pkg.dev/proj/ge/app@" + _blob("a"),), "us"),
+        ((None, "", "docker.io/library/base:1", f"{EU_HOST}"), "europe-west1"),
+        (("us-east1-docker.pkg.dev:443/proj/app:1",), None),
+        ((f" {HOST}/proj/app:1",), None),
+        ((), None),
+    ],
+)
+def test_registry_region_for_names_the_first_strict_artifact_registry_location(
+    references: tuple[str | None, ...], region: str | None
+) -> None:
+    assert registry_region_for(*references) == region

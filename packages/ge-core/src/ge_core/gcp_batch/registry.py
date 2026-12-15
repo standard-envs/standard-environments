@@ -9,8 +9,10 @@ runs that digest, so the VM spec stays reproducible without an operator editing
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
-from collections.abc import Awaitable, Callable
+import re
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -49,6 +51,16 @@ CONFIG_ACCEPT = ", ".join(
 #: Artifact Registry's Docker hosts (`<region>-docker.pkg.dev`), the only ones that
 #: may receive the worker's token.
 ARTIFACT_REGISTRY_SUFFIX = "-docker.pkg.dev"
+#: A whole Artifact Registry host: no port, userinfo, query, fragment or extra label.
+_ARTIFACT_REGISTRY_HOST = re.compile(
+    r"(?P<location>[a-z0-9]+(?:-[a-z0-9]+)*)-docker\.pkg\.dev"
+)
+#: A pinned manifest or blob digest, and Docker's 12-hex layer ID (`stringid`).
+_FULL_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_SHORT_ID = re.compile(r"[0-9a-f]{12}")
+#: OCI architecture aliases and default variants, compared as Docker compares them.
+_ARCH_ALIASES = {"x86_64": "amd64", "aarch64": "arm64"}
+_DEFAULT_VARIANT = {"amd64": "v1", "arm64": "v8", "arm": "v7"}
 
 
 class ImageResolveError(RuntimeError):
@@ -71,6 +83,26 @@ class ImageMetadata:
     entrypoint: list[str] | None
 
 
+@dataclass(frozen=True)
+class PullEvidence:
+    """Layers one image store reported fetching for one pulled reference: Docker's
+    12-hex IDs or BuildKit's full digests, and the manifest digest the pull printed."""
+
+    reference: str
+    platform: str
+    manifest_digest: str | None
+    layers: frozenset[str]
+
+
+@dataclass(frozen=True)
+class ObservedLayerBytes:
+    """Confirmed layer payload bytes per AR location and the reported AR IDs left
+    unbilled; no bytes with nothing withheld is a verified zero."""
+
+    by_region: dict[str, int]
+    withheld: frozenset[str]
+
+
 class ImageResolver(Protocol):
     async def digest_for(self, reference: str) -> str: ...
 
@@ -81,6 +113,22 @@ class ImageResolver(Protocol):
     async def confirm(self, reference: str) -> None:
         """Raise ImageNotFound unless the digest reference's manifest exists now."""
         ...
+
+
+def _artifact_registry_location(host: str) -> str | None:
+    """The `<location>` of a whole `<location>-docker.pkg.dev` host, else None."""
+    match = _ARTIFACT_REGISTRY_HOST.fullmatch(host)
+    return match.group("location") if match else None
+
+
+def registry_region_for(*references: str | None) -> str | None:
+    """The location of the first reference or bare host on a strict AR host."""
+    for reference in references:
+        if reference:
+            location = _artifact_registry_location(reference.partition("/")[0])
+            if location is not None:
+                return location
+    return None
 
 
 def split_reference(reference: str) -> tuple[str, str, str]:
@@ -150,11 +198,9 @@ class RegistryImageResolver:
     async def _bearer(self, host: str, what: str) -> str:
         """The registry token, or ImageResolveError: a refresh failure is a
         registry fault (unreadable), never an exception out of submit or status."""
-        if not host.endswith(ARTIFACT_REGISTRY_SUFFIX):
-            # The token is the worker's cloud-platform credential: Google's hosts only.
-            # Hosts come from operator env (`GE_GCPBATCH__*_IMAGE`), not users; a URL-
-            # crafted host needs write access to the worker's env, which already holds
-            # this credential, so the suffix check is not a boundary against that.
+        if _artifact_registry_location(host) is None:
+            # The token is a cloud-platform credential: whole AR hosts only, since a
+            # pulled reference can come from a task (`attacker?x=-docker.pkg.dev`).
             raise ImageResolveError(
                 f"{what}: {host} is not Artifact Registry, so no credential is sent"
             )
@@ -280,6 +326,12 @@ class RegistryImageResolver:
         self, host: str, path: str, kind: str, ref: str, accept: str
     ) -> dict[str, Any] | None:
         """Return JSON; missing manifests raise, other read faults return None."""
+        return _json_object(await self._get_body(host, path, kind, ref, accept))
+
+    async def _get_body(
+        self, host: str, path: str, kind: str, ref: str, accept: str
+    ) -> bytes | None:
+        """Return the body; missing manifests raise, other read faults return None."""
         url = f"https://{host}/v2/{path}/{kind}/{ref}"
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
@@ -306,11 +358,188 @@ class RegistryImageResolver:
         finally:
             if owned:
                 await http.aclose()
+        return bytes(body)
+
+    async def _pinned_manifest(
+        self, host: str, path: str, digest: str
+    ) -> dict[str, Any] | None:
+        """The manifest whose bytes hash to *digest*, or None when it cannot be read."""
+        if not _FULL_DIGEST.fullmatch(digest):
+            return None
         try:
-            parsed = json.loads(bytes(body))
+            body = await self._get_body(
+                host, path, "manifests", digest, MANIFEST_ACCEPT
+            )
+        except ImageResolveError:
+            return None
+        if body is None or f"sha256:{hashlib.sha256(body).hexdigest()}" != digest:
+            return None
+        return _json_object(body)
+
+    async def _pulled_manifest(
+        self, pull: PullEvidence
+    ) -> tuple[str, dict[str, Any]] | None:
+        """The AR location and the exact platform manifest *pull* fetched, or None
+        when the pull printed no pinned digest or the registry cannot prove one."""
+        location = registry_region_for(pull.reference)
+        wanted = _requested_platform(pull.platform)
+        base, at, named = pull.reference.partition("@")
+        digest = named if at else pull.manifest_digest
+        if location is None or wanted is None or digest is None:
+            return None
+        if pull.manifest_digest not in (None, digest):
+            return None
+        try:
+            host, path, _ = _split_digest_reference(f"{base}@{digest}")
         except ValueError:
             return None
-        return parsed if isinstance(parsed, dict) else None
+        manifest = await self._pinned_manifest(host, path, digest)
+        entries = manifest.get("manifests") if manifest else None
+        if entries is not None:
+            pick = _exact_platform_digest(entries, wanted)
+            manifest = await self._pinned_manifest(host, path, pick) if pick else None
+        return (location, manifest) if manifest else None
+
+    async def observed_layer_bytes(
+        self, evidence: Collection[PullEvidence] | None
+    ) -> ObservedLayerBytes | None:
+        """Bill each layer one store reported fetching in one phase, once, at its pinned
+        manifest size; None evidence is unknown and reads no registry (STA-998)."""
+        if evidence is None:
+            return None
+        claims = [
+            (_supplier(pull.reference), i) for pull in evidence for i in pull.layers
+        ]
+        sizes: dict[str, set[int | None]] = {}
+        found: dict[str, set[str]] = {}
+        withheld: set[str] = set()
+        read: dict[tuple[str, str, str | None], tuple[str, dict[str, Any]] | None] = {}
+        for pull in evidence:
+            if not pull.layers or not _names_artifact_registry(pull.reference):
+                continue
+            key = (pull.reference, pull.platform, pull.manifest_digest)
+            if key not in read:
+                read[key] = await self._pulled_manifest(pull)
+            if (pulled := read[key]) is None:
+                withheld.update(pull.layers)
+                continue
+            descriptors = _descriptors(pulled[1])
+            for observed in pull.layers:
+                matched = [d for d in descriptors if _same_blob(observed, d[0])]
+                digests = {digest for digest, _, _ in matched}
+                if len(digests) != 1 or not all(is_layer for *_, is_layer in matched):
+                    withheld.add(observed)
+                    continue
+                digest = digests.pop()
+                sizes.setdefault(digest, set()).update(size for _, size, _ in matched)
+                found.setdefault(digest, set()).add(observed)
+        by_region: dict[str, int] = {}
+        for digest, reported in found.items():
+            suppliers = {supplier for supplier, i in claims if _same_blob(i, digest)}
+            size = sizes[digest].pop() if len(sizes[digest]) == 1 else None
+            if len(suppliers) != 1 or size is None:
+                withheld.update(reported)
+                continue
+            (_, location) = suppliers.pop()
+            by_region[location] = by_region.get(location, 0) + size
+        return ObservedLayerBytes(by_region=by_region, withheld=frozenset(withheld))
+
+
+def _json_object(body: bytes | None) -> dict[str, Any] | None:
+    """*body* parsed as a JSON object, or None."""
+    try:
+        parsed = json.loads(body) if body is not None else None
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _supplier(reference: str) -> tuple[str, str]:
+    """Who served a pull: `("ar", location)`, or `("host", host)` for anything else."""
+    location = registry_region_for(reference)
+    return ("ar", location) if location else ("host", reference.partition("/")[0])
+
+
+def _names_artifact_registry(reference: str) -> bool:
+    """Whether *reference*'s host, lowercased and without a port, is an AR host."""
+    host = reference.partition("/")[0].lower().partition(":")[0]
+    return host.endswith(ARTIFACT_REGISTRY_SUFFIX)
+
+
+def _same_blob(observed: str, digest: str) -> bool:
+    """Whether a reported full digest or 12-hex Docker ID names *digest*."""
+    if _FULL_DIGEST.fullmatch(observed):
+        return observed == digest
+    hex_part = digest.partition(":")[2]
+    return bool(_SHORT_ID.fullmatch(observed)) and hex_part[:12] == observed
+
+
+def _descriptors(manifest: dict[str, Any]) -> list[tuple[str, int | None, bool]]:
+    """`(digest, exact size or None, is a layer)` for the config and every layer;
+    an unreadable layer list yields no layer, so every reported ID is withheld."""
+    layers = manifest.get("layers")
+    items = [(manifest.get("config"), False)]
+    items += [(item, True) for item in layers] if isinstance(layers, list) else []
+    return [
+        (item["digest"], _exact_size(item.get("size")), is_layer)
+        for item, is_layer in items
+        if isinstance(item, dict) and isinstance(item.get("digest"), str)
+    ]
+
+
+def _exact_size(value: object) -> int | None:
+    """A descriptor `size` that is a nonnegative int (never a bool or float)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _platform_key(
+    os_name: object, arch: object, variant: object = None
+) -> tuple[str, str, str] | None:
+    """Docker's comparable `(os, arch, variant)`, or None when a part is malformed."""
+    if not (isinstance(os_name, str) and os_name and isinstance(arch, str) and arch):
+        return None
+    if variant is not None and not isinstance(variant, str):
+        return None
+    arch = _ARCH_ALIASES.get(arch.lower(), arch.lower())
+    return (
+        os_name.lower(),
+        arch,
+        (variant or "").lower() or _DEFAULT_VARIANT.get(arch, ""),
+    )
+
+
+def _requested_platform(platform: str) -> tuple[str, str, str] | None:
+    """A pull's `os/arch[/variant]` as a comparable key, or None when malformed."""
+    parts = platform.split("/")
+    return _platform_key(*parts) if len(parts) in (2, 3) else None
+
+
+def _exact_platform_digest(entries: object, wanted: tuple[str, str, str]) -> str | None:
+    """The one index entry Docker would pull for *wanted*: None when none matches,
+    or another entry of the same os and architecture could have been chosen."""
+    if not isinstance(entries, list):
+        return None
+    family = [
+        (key, entry.get("digest"))
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entry.get("platform"), dict)
+        for key in [_entry_platform(entry["platform"])]
+        if key is not None and key[:2] == wanted[:2]
+    ]
+    digests = {digest for _, digest in family}
+    if not family or any(key != wanted for key, _ in family) or len(digests) != 1:
+        return None
+    digest = digests.pop()
+    return digest if isinstance(digest, str) else None
+
+
+def _entry_platform(platform: dict[str, Any]) -> tuple[str, str, str] | None:
+    """An index entry's `platform` object as a comparable key."""
+    return _platform_key(
+        platform.get("os"), platform.get("architecture"), platform.get("variant")
+    )
 
 
 def _split_digest_reference(reference: str) -> tuple[str, str, str]:
@@ -347,6 +576,9 @@ __all__ = [
     "ImageResolveError",
     "ImageMissingError",
     "ImageResolver",
+    "ObservedLayerBytes",
+    "PullEvidence",
     "RegistryImageResolver",
+    "registry_region_for",
     "split_reference",
 ]
