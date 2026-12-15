@@ -252,16 +252,42 @@ a deletion holds it waits for the rest of that deletion transaction instead of
 deadlocking with its cascade. A deletion that asks second waits for the writer, then
 its cascade removes whatever of the writer's committed rows it reaches.
 
-A writer that waited then reads what the deletion left. If its group, task and round
-are still there, it commits, as an open does on a group the deletion kept. If the
-deletion took one of them, the writer refuses with a 409 its own checks already raise:
+A writer that waited runs the checks it always runs against what the deletion left,
+and commits only if every one passes. The outcomes below are examples, not a complete
+list of what a waiting writer can get.
 
-- "execution membership changed during preparation; prepare again" when a preparation's
-  inventory moved;
-- "this launch has no captured human-review contract" when its group no longer has the
-  task;
-- "this comparison is still being prepared" when an open finds no ready round;
-- "no prepared comparison" when a save finds no round.
+Seen in the STA-900 replays (synthetic data on a local database):
+
+- An open on a group the deletion kept committed.
+- A preparation refused with 409 "execution membership changed during preparation;
+  prepare again" because the deletion changed its inventory.
+- A preparation whose group lost the task refused with 409 "this launch has no captured
+  human-review contract".
+- An open whose round went refused with 409 "this comparison is still being prepared".
+- An open whose event bump met another family's deletion holding the same group waited
+  for that deletion, then committed.
+
+Read from the code and not replayed:
+
+- A preparation compares its whole inventory across the scope, so it refuses with that
+  "prepare again" 409 even when its own group, task and round remain.
+- A save with no round left refuses with 409 "no prepared comparison". With only an
+  older round left, its presentation checks refuse with 409, for example "display
+  presentation changed; reload before saving".
+- A save that repeats an earlier request (same idempotency key) on a round that is left
+  returns through the final read below.
+- Open, save and that repeat all end in `read_human_review`, which runs `_authorize`
+  again. If the deletion removed the writer's group, or the task from that group, it
+  refuses with 404 "no human review group", even when a ready round of the family is
+  left.
+- That read, and the open and save paths before it, run `_samples_allowed`, which
+  refuses with 404 "review evidence is unavailable" when any sample's run is purged or
+  hidden from the caller. Neither deletion leaves a round holding a run it purged:
+  version removal refuses a run that also ran another task, and a benchmark's rounds
+  all go with it.
+- An open that creates a presentation, and a save, bump review events
+  (`_touch_review_events`) after the wait; that bump's foreign-key check can wait as
+  [Events](#events) says.
 
 Without the deletion the same preparation commits, and a request that starts after the
 deletion committed gets 404 for a group it removed. This holds for groups on every
