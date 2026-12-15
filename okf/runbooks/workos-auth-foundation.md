@@ -280,9 +280,10 @@ and spoofed internal/legacy return headers; this does not prove a real-provider 
 The callback
 uses AuthKit's state/PKCE verification and returns to local setup without launching work.
 Since AuthKit 4.6.4 (pinned 2026-12-15), the callback, proxy and refresh accept an access token
-only with a string `sid`, a numeric `auth_time` and no `sub_type`. A cookie whose unexpired token
-lacks them is cleared without a refresh, so that browser signs in again. An expired token still
-refreshes first, and the new token must pass the same check.
+only with a string `sid`, a numeric `auth_time`, a `sub_profile` absent or `user` and no
+`sub_type`. A cookie whose unexpired token fails that check is cleared without a refresh, so that
+browser signs in again. An expired token still gets a refresh attempt, which needs a usable
+refresh token, and the new token must pass the same check.
 The account menu displays safe profile information and offers server-action sign-out.
 WorkOS returns sign-out to the registered `/auth/signed-out` URI, which redirects
 to `/` and follows the site's normal entry routing. Only `reason=unverified` shows
