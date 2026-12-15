@@ -1462,7 +1462,7 @@ carries the existing part digest: REST reads the page and parts in one database
 statement and rejects a mismatched digest; a pre-digest page keeps the old count check.
 
 For each board or judge pairing, the web client appends each keyed part to one local
-array per section, including `tool_names` keyed by run group. Appending leaves earlier
+array per section, including `tool_names` keyed by `config`. Appending leaves earlier
 entries in place. The client sorts each array by full part name, keeping arrival order
 for ties, then flattens its rows. Every reader joins the rows by key.
 A run group's key is the shortest prefix of its configuration digest that is unique

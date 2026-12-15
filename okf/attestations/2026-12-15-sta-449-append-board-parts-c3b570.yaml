@@ -5,3 +5,10 @@
   status: pass
   method: "Compared the stored parts and web assembly passages with analyze_parts.split and assemble, assembleBoard and boardFromParts. Ran the data module Vitest tests. Other sections were not reverified."
   details: "The web client appends keyed parts to a local array per section and preserves part-name order and ties."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-449-append-board-parts"
+  at: "2026-12-15T22:25:38.261934Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for analyze-board.md, finished campaign becomes, converting a round, boardFromParts, assembleBoard, tool_names, judge pairing and board parts. Checked the source link, finished rows and conversion against Analyze, publish_campaign_group and convertible_round. Did not reread the rest of the note or audit campaign services."
+  details: "Client assembly leaves campaign publication and round conversion unchanged."
