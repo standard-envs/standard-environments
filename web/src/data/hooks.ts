@@ -136,8 +136,6 @@ export const queryKeys = {
   draftAuthoring: (draftId: string, devUserId: string) =>
     [...draftRoot(draftId), devUserId, "authoring"] as const,
   draftList: (devUserId: string) => ["drafts", devUserId] as const,
-  appSelectionCatalog: (devUserId: string) =>
-    ["app-selection-catalog", devUserId] as const,
   criteria: (taskId: string | undefined) => ["task", taskId ?? "", "criteria"] as const,
   trials: (taskId: string | undefined) => ["task", taskId ?? "", "trials"] as const,
   transcript: (trialId: string, devUserId = "") =>
