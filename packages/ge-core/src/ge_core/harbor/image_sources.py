@@ -333,6 +333,17 @@ def contained[P: TaskPath](root: P, path: P) -> P:
     return resolved
 
 
+def _arg_declaration(line: str) -> tuple[str, str, str]:
+    """Split one global ARG into its name, separator and default."""
+    instruction = line.strip().split(None, 1)
+    declaration = instruction[1].strip() if len(instruction) > 1 else ""
+    declarations = shlex.split(declaration)
+    if len(declarations) != 1:
+        raise ImageSourceError("declare one ARG per instruction")
+    key, separator, value = declarations[0].partition("=")
+    return key.strip(), separator, value.strip()
+
+
 def _resolve_from_template(
     template: str,
     *,
@@ -452,13 +463,7 @@ def dockerfile_stage_platforms(
         for line in _dockerfile_instructions(text):
             instruction = line.strip().split(None, 1)
             if instruction[0].upper() == "ARG" and stage_idx == 0:
-                declaration = instruction[1].strip() if len(instruction) > 1 else ""
-                declarations = shlex.split(declaration)
-                if len(declarations) != 1:
-                    raise ImageSourceError("declare one ARG per instruction")
-                key, separator, value = declarations[0].partition("=")
-                key = key.strip()
-                value = value.strip()
+                key, separator, value = _arg_declaration(line)
                 if separator and value:
                     variables.setdefault(key, value)
                 declared_at.setdefault(key, len(declared_args))
@@ -486,10 +491,13 @@ def dockerfile_stage_platforms(
                     declared_at=declared_at,
                     budget=budget,
                 ).strip()
-                if expanded and "$" not in expanded:
+                if expanded and "$" not in expanded and raw[:1] not in "\"'":
                     platform = expanded
+            budget.candidate(match.group(1))
             alias = match.group(2)
             alias = alias.strip() if alias and alias.strip() else None
+            if alias:
+                budget.candidate(alias)
             results.append((stage_idx, alias, dep, platform))
             stage_idx += 1
         return results
@@ -560,13 +568,7 @@ def _dockerfile_dependencies(
     for line in _dockerfile_instructions(text):
         instruction = line.strip().split(None, 1)
         if instruction[0].upper() == "ARG" and not stages:
-            declaration = instruction[1].strip() if len(instruction) > 1 else ""
-            declarations = shlex.split(declaration)
-            if len(declarations) != 1:
-                raise ImageSourceError("declare one ARG per instruction")
-            key, separator, value = declarations[0].partition("=")
-            key = key.strip()
-            value = value.strip()
+            key, separator, value = _arg_declaration(line)
             arg_expressions.setdefault(key, args.get(key, value))
             if separator and value and "$" not in value:
                 missing_args.discard(key)

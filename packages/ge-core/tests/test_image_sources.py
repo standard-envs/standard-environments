@@ -5,11 +5,13 @@ import pytest
 import yaml
 
 from ge_core.harbor.image_sources import (
+    ImageReferenceBudgetError,
     ImageSourceError,
     compose_builds,
     dockerfile_bases,
     dockerfile_dependencies,
     dockerfile_stage_platforms,
+    image_work_budget,
     inspect_image_sources,
 )
 from ge_core.harbor.source_environment import task_build_role
@@ -918,6 +920,29 @@ def test_an_unresolved_argument_stays_unresolved() -> None:
     """A variable with no declaration and no caller value is not guessed."""
     text = "ARG BASE\nFROM --platform=${MISSING} ${BASE} AS open\n"
     assert dockerfile_stage_platforms(text) == [(0, "open", "${BASE}", None)]
+
+
+def test_a_quoted_platform_is_kept_unresolved() -> None:
+    """Quotes around a platform are not a platform, so the stage records none."""
+    text = 'FROM --platform="linux/arm64" alpine:3 AS base\n'
+    assert dockerfile_stage_platforms(text) == [(0, "base", "alpine:3", None)]
+
+
+def test_a_retained_alias_is_charged_to_the_candidate_budget(monkeypatch) -> None:
+    """The alias is charged before it is kept, on the budget the dependency walk uses."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_REF_BYTES", 3)
+    with pytest.raises(ImageReferenceBudgetError, match="byte budget"):
+        with image_work_budget():
+            dockerfile_stage_platforms("FROM app AS builder\n")
+
+
+def test_dockerfile_bases_names_the_image_when_a_platform_is_stated() -> None:
+    """A platform flag does not change the image the existing scan reports."""
+    assert dockerfile_bases("FROM --platform=linux/arm64 a:1 AS s\nFROM s\n") == (
+        "a:1",
+    )
 
 
 def test_dockerfile_bases_falls_back_to_the_from_scan() -> None:
