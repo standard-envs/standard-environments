@@ -107,16 +107,20 @@ a GCP Batch task whose VM runs as that job's service account (`canary_runner_ser
 A run from a laptop tests the operator's identity instead. This repo has no runbook for starting
 the probe inside such a task, and no Terraform grants an operator impersonation of a canary account.
 
-- `--seed-manifest`: add it once, before the canary's first submission, because a fresh canary
-  has no `manifest.json` and the own-manifest read fails without it. Omit it after submission:
-  the seed refuses an existing manifest, which fails that check.
+- `--seed-manifest`: needed only when no `manifest.json` exists for the phase, which is the case
+  for a probe job that GE did not submit (ADR-0036 step 2). It writes a synthetic one; if one
+  already exists, that check fails rather than overwriting it. A GE-submitted canary already has
+  its manifest, because submission writes it before the VM is placed, so omit the flag there.
 - `--own-secret` and `--other-secret` each need a Secret Manager secret with an enabled version.
   A submitted job creates its own secret, `ge-job-<job_id>`, with the job's account as accessor.
   A hand-made secret needs `roles/secretmanager.secretAccessor` granted to the canary account, on
   the own secret only. Create the other secret first: the deny check passes on any 403, so an
   absent secret could look refused.
 - `--cas-bucket` (must differ from `--bucket`) with `--cas-read-digest sha256:<64 lowercase hex>`:
-  the digest must already exist in the CAS bucket.
+  the digest must already exist in the CAS bucket. `--cas-bucket` alone also adds a deny check:
+  one write to `probe-deny/<job>/outside-sha256-<nonce>.json`, which must be refused. If it is
+  ever allowed, the probe tries to delete that object, which the canary account cannot do on CAS,
+  so the object stays and the check fails.
 - `--cas-write-probe` (needs `--cas-bucket`) writes one synthetic JSON object under CAS `sha256/`.
   The probe never deletes it, and the canary account has no delete role on CAS, so omit the flag
   if you do not want that object.
