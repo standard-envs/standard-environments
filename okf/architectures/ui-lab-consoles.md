@@ -493,7 +493,7 @@ and its error shows only on the task it belongs to.
 
 ## Gates on a lane-restricted deployment (2026-09-27)
 
-On a deployment whose lane allowlist leaves out the runner's lane (the hosted VM allows only gcpbatch), `POST /tasks/{id}/gate` and `POST /drafts/{id}/gate` answer 409 with the allowlist reason (`lane_refused` for drafts), and a draft app selection that needs a new image build answers 409 `lane_refused`, instead of queuing docker jobs no worker there claims. Harbor checks (2026-11-11), added beside them, picks an allowed lane instead, so it runs there.
+On a deployment whose lane allowlist leaves out the runner's lane (the hosted VM allows only gcpbatch), `POST /tasks/{id}/gate` and `POST /drafts/{id}/gate` answer 409 with the allowlist reason (`lane_refused` for drafts), instead of queuing docker jobs no worker there claims. Harbor checks (2026-11-11), added beside them, picks an allowed lane instead, so it runs there.
 
 ## Harbor checks (2026-11-11)
 

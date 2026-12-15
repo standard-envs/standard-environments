@@ -63,14 +63,14 @@ would write again.
 `20260825_0100_116`) checks the app side -- approved app, approved
 `catalog_app` component, not superseded, matching `app_slug`/`app_version`,
 exact digest -- and also the component's *own* `name` and `version`, which is
-ticket 113's authoring selector expressed in SQL (`routers/authoring.py`,
-`_verified_selection_items`: `component.app_id == app.app_id and
-component.name == app.slug and component.version == app.version`, exactly one
-match). This preflight resolves by the same predicates, so the application
-path and the raw-SQL backstop admit the same set: a component whose name or
-version has drifted is one no selector would ever pick, and letting it in
-through either door would let a canonical import depend on an app definition
-authoring itself refuses to build.
+ticket 113's authoring selector expressed in SQL (`component.app_id ==
+app.app_id and component.name == app.slug and component.version ==
+app.version`, exactly one match; ADR-0050 retired that selector). This
+preflight resolves by the same predicates, so the application path and the
+raw-SQL backstop admit the same set: a component whose name or version has
+drifted is one the selector would never have picked, and letting it in through
+either door would let a canonical import depend on an app definition authoring
+refused to build.
 """
 
 from __future__ import annotations

@@ -1,0 +1,98 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:50:29.775831Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Gates on a lane-restricted deployment' paragraph (lines 494-496) against create_draft_gate_run's lane_refusal 409 lane_refused in routers/authoring.py and the task gate's lane_refusal in routers/tasks.py; searched services/api/src for kind image_build enqueues (none left); the rest of the note was not re-read."
+  details: "The lane-restricted gates paragraph no longer says a draft app selection answers 409 lane_refused, since PUT /drafts/{id}/apps is retired."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:51:07.944201Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against this diff: routers/authoring.py (both routes, helpers, advisory lock and image_build enqueue removed), authoring_schemas.py (selection schemas and DraftWorkspaceRead.base_image_id removed), services/authoring.py (marker refusals removed), and the deletion of services/app_selection.py; checked every JobSubmission constructor in services/api/src and services/worker/src (retry_agent_job copies only harbor_run sources) to confirm no API path queues image_build; /catalog/apps* and worker paths are still described as planned."
+  details: "The Decision paragraph records that the second change retired GET /app-catalog/base-images, PUT /drafts/{id}/apps, the selection planner, the workspace's base_image_id and the task.toml marker refusals."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:51:21.232095Z"
+  kind: reread
+  status: unknown
+  method: "Read the whole note (86 lines) against the regenerated web/rest-inventory.json diff (two rows removed: GET /app-catalog/base-images and PUT /drafts/{draft_id}/apps, both api-read/write with no caller files) and pnpm rest-inventory:check passing; the generator and marks are unchanged."
+  details: "No note text changes: the inventory drops the two retired draft app selection operations, and nothing the note describes about kinds, marks or the check changed.\nRetraction: Retracted: that read cut lines 39, 45, 53, 57, 59 and 84 at 600 characters, so it was not a whole-note read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:51:54.517888Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note: lines 1-86, with the six lines over 600 characters (39, 45, 53, 57, 59, 84) read uncut in a second pass. Checked it against the regenerated web/rest-inventory.json diff, which removes two rows (GET /app-catalog/base-images, api-read; PUT /drafts/{draft_id}/apps, write; neither had caller files), and against pnpm rest-inventory:check passing. The generator and marks are unchanged."
+  details: "No note text changes: the inventory drops the two retired draft app selection operations, and nothing the note says about kinds, call sites, marks or the drift check changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:52:13.675695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed. Searched each note (case-insensitive) for app-catalog, drafts/{...}/apps, base_image_id, AppSelection, DraftAppSelection, ImageOrigin, DraftWorkspaceRead, app selection, app-selection and app selector, with 0 hits in each; did not read the notes in full."
+  details: "The contract drops the two retired draft app selection operations, their six schemas, the ImageOrigin schema only they referenced, and DraftWorkspaceRead.base_image_id; none of these notes describes them."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:52:13.675695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed. Searched each note (case-insensitive) for app-catalog, drafts/{...}/apps, base_image_id, AppSelection, DraftAppSelection, ImageOrigin, DraftWorkspaceRead, app selection, app-selection and app selector, with 0 hits in each; did not read the notes in full."
+  details: "The contract drops the two retired draft app selection operations, their six schemas, the ImageOrigin schema only they referenced, and DraftWorkspaceRead.base_image_id; none of these notes describes them."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:52:13.675695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed. Searched each note (case-insensitive) for app-catalog, drafts/{...}/apps, base_image_id, AppSelection, DraftAppSelection, ImageOrigin, DraftWorkspaceRead, app selection, app-selection and app selector, with 0 hits in each; did not read the notes in full."
+  details: "The contract drops the two retired draft app selection operations, their six schemas, the ImageOrigin schema only they referenced, and DraftWorkspaceRead.base_image_id; none of these notes describes them."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:52:13.675695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed. Searched each note (case-insensitive) for app-catalog, drafts/{...}/apps, base_image_id, AppSelection, DraftAppSelection, ImageOrigin, DraftWorkspaceRead, app selection, app-selection and app selector, with 0 hits in each; did not read the notes in full."
+  details: "The contract drops the two retired draft app selection operations, their six schemas, the ImageOrigin schema only they referenced, and DraftWorkspaceRead.base_image_id; none of these notes describes them."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:52:13.675695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed. Searched each note (case-insensitive) for app-catalog, drafts/{...}/apps, base_image_id, AppSelection, DraftAppSelection, ImageOrigin, DraftWorkspaceRead, app selection, app-selection and app selector, with 0 hits in each; did not read the notes in full."
+  details: "The contract drops the two retired draft app selection operations, their six schemas, the ImageOrigin schema only they referenced, and DraftWorkspaceRead.base_image_id; none of these notes describes them."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:52:28.809143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/main.py changed (one line: /app-catalog/ left _is_authoring_path). Searched each note case-insensitively for app-catalog, _is_authoring_path and authoring path, with 0 hits; did not read the notes in full."
+  details: "Only a retired route prefix left the authoring-path rule for the 422 shape and private paths; nothing these notes describe changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:52:28.809143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/main.py changed (one line: /app-catalog/ left _is_authoring_path). Searched each note case-insensitively for app-catalog, _is_authoring_path and authoring path, with 0 hits; did not read the notes in full."
+  details: "Only a retired route prefix left the authoring-path rule for the 422 shape and private paths; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:52:36.999946Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/authoring.py changed (the app-selection marker refusals left patch_draft_config and compile_draft), and task-qa.md also because main.py changed. Searched each note case-insensitively for app-catalog, _is_authoring_path, authoring path, app-selection, app selection, deselect, reserved app, ge-app-selection and APP_SELECTION, with 0 hits; did not read the notes in full."
+  details: "Draft config edits and compiles no longer refuse a task.toml carrying the retired selection marker; neither note describes that refusal."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:52:36.999946Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/authoring.py changed (the app-selection marker refusals left patch_draft_config and compile_draft), and task-qa.md also because main.py changed. Searched each note case-insensitively for app-catalog, _is_authoring_path, authoring path, app-selection, app selection, deselect, reserved app, ge-app-selection and APP_SELECTION, with 0 hits; did not read the notes in full."
+  details: "Draft config edits and compiles no longer refuse a task.toml carrying the retired selection marker; neither note describes that refusal."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-972-2"
+  at: "2026-12-15T04:52:40.448886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/harbor_dataset_publish.py changed, in its module docstring only (the pointer to the deleted routers/authoring.py _verified_selection_items became a reference to ADR-0050). Searched the note case-insensitively for _verified_selection_items, ticket 113, app selection, app-selection, selector, validate_canonical_component_binding and harbor_dataset_publish; the only hit is its sources entry at line 64. Did not read the note in full."
+  details: "No behavior changed in harbor_dataset_publish.py; the threat model describes nothing the docstring edit touches."
