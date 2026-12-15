@@ -172,7 +172,7 @@ from ge_api.services.trial_stream import (
     resolve_trial_stream,
     trial_stream_subjects,
 )
-from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_api.services.visibility import job_readable_to, trial_visible_to, visible_to
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS, companion_path
@@ -931,21 +931,37 @@ async def get_trial(
     services: CoreServices,
     trial_id: UUID,
 ) -> TrialDetail:
-    """Return shared trial evidence and its readable task target."""
+    """Return shared trial evidence and its readable task and job targets."""
     # The connection is released before the regrade choices' bundle reads.
     read = await load_trial_detail(
         session, principal, services, trial_id, before_io=session.close
     )
-    target = (
-        await session.scalar(
-            sa.select(Task.task_id).where(
+    queries = []
+    if read.task_id is not None:
+        queries.append(
+            sa.select(sa.literal("task"), Task.task_id).where(
                 Task.task_id == read.task_id, visible_to(principal)
             )
         )
-        if read.task_id is not None
-        else None
+    if read.job_id is not None:
+        queries.append(
+            sa.select(sa.literal("job"), JobSubmission.job_id).where(
+                JobSubmission.job_id == read.job_id,
+                job_readable_to(principal, (read.job_id,), board=True),
+            )
+        )
+    if queries:
+        stmt = queries[0] if len(queries) == 1 else sa.union_all(*queries)
+        rows = (await session.execute(stmt)).all()
+    else:
+        rows = ()
+    targets = {kind: ident for kind, ident in rows}
+    return read.model_copy(
+        update={
+            "navigation_task_id": targets.get("task"),
+            "readable_job_id": targets.get("job"),
+        }
     )
-    return read.model_copy(update={"navigation_task_id": target})
 
 
 @router.post(

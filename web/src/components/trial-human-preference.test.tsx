@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { fetchJob } from "@/data/client";
+import { fetchJob, type PlatformJob } from "@/data/client";
 import { fetchRunHumanReview, fetchTrialHumanReview, humanReviewKeys, type TrialHumanReview } from "@/data/human-reviews-client";
 import { fetchPersonNames } from "@/data/person-names-client";
 import { answerNames } from "@/data/person-names.test-support";
@@ -31,7 +31,7 @@ const PICKED = { trial_id: TRIAL, agent: "grok-build", agent_version: "1.0.70", 
 /** `GET /trials/{id}/human-review` as routers/trials.py `get_trial_human_review` writes it. */
 function read(overrides: Partial<TrialHumanReview> = {}): TrialHumanReview {
   return {
-    trial_id: TRIAL, job_id: JOB,
+    trial_id: TRIAL, job_id: JOB, readable_job_id: JOB,
     human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 2, leading: true },
     decisions: [
       { reviewer_id: "dev-admin", round_number: 1, label: "C", outcome: "favorite", chosen: true, saved_at: "2026-11-02T22:58:51.259917Z", chosen_runs: [PICKED] },
@@ -42,10 +42,26 @@ function read(overrides: Partial<TrialHumanReview> = {}): TrialHumanReview {
   };
 }
 
+/** A finished `PlatformJob` shaped as `fetchJob` returns it for *id*. */
+function platformJob(id: string): PlatformJob {
+  return {
+    id,
+    taskId: TASK,
+    submittedAt: "2026-11-02T22:50:00Z",
+    kind: "harbor_run",
+    status: "succeeded",
+    environment: "docker",
+    cancelRequestedAt: null,
+    estimatedUsd: null,
+    trialIds: [TRIAL],
+    liveTrialIds: [],
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   // The section reads only a job's status, to offer the review once it finished.
-  vi.mocked(fetchJob).mockResolvedValue({ jobId: JOB, status: "succeeded" } as unknown as Awaited<ReturnType<typeof fetchJob>>);
+  vi.mocked(fetchJob).mockResolvedValue(platformJob(JOB));
   vi.mocked(fetchRunHumanReview).mockRejectedValue(new Error("Review is not ready"));
   vi.mocked(fetchPersonNames).mockImplementation(answerNames(new Map([
     ["dev-admin", { name: "Dev Admin", role: "admin" }],
@@ -121,4 +137,49 @@ it("adds nothing to a task-score trial, and asks the API nothing for it", async 
   expect(screen.queryByRole("alert")).toBeNull();
   expect(fetchTrialHumanReview).not.toHaveBeenCalled();
   expect(fetchJob).not.toHaveBeenCalled();
+});
+
+it.each([null, undefined])(
+  "keeps saved decisions without calling fetchJob when readable_job_id is %s",
+  async (readableJobId) => {
+    const regradeJob = "8eb226c1-6686-4e9b-b702-ee3592099dfc";
+    const payload = read({ job_id: regradeJob, readable_job_id: readableJobId });
+    if (readableJobId === undefined) delete payload.readable_job_id;
+    vi.mocked(fetchTrialHumanReview).mockResolvedValue(payload);
+    const { createQueryClient } = await import("@/lib/query-client");
+    const client = createQueryClient();
+    mount("execution_integrity", client);
+    const section = await screen.findByRole("region", { name: "Human preference" });
+    expect(within(section).getByText("Preferred 1 of 2 · Leading")).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Review task outputs" })).toBeNull();
+    expect(fetchJob).not.toHaveBeenCalled();
+  },
+);
+
+it("opens regrade review when readable_job_id grants the graded run job and retires on withdrawal", async () => {
+  const regradeJob = "8eb226c1-6686-4e9b-b702-ee3592099dfc";
+  vi.mocked(fetchTrialHumanReview).mockResolvedValue(
+    read({ job_id: regradeJob, readable_job_id: regradeJob }),
+  );
+  vi.mocked(fetchJob).mockResolvedValue(platformJob(regradeJob));
+  const { createQueryClient } = await import("@/lib/query-client");
+  const client = createQueryClient();
+  mount("execution_integrity", client);
+  const section = await screen.findByRole("region", { name: "Human preference" });
+  const openButton = await within(section).findByRole("button", { name: "Review task outputs" });
+  expect(openButton).toBeInTheDocument();
+  expect(fetchJob).toHaveBeenCalledWith(regradeJob);
+  fireEvent.click(openButton);
+  await vi.waitFor(() => expect(fetchRunHumanReview).toHaveBeenCalledWith(regradeJob));
+
+  vi.mocked(fetchTrialHumanReview).mockResolvedValue(
+    read({ job_id: regradeJob, readable_job_id: null }),
+  );
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: humanReviewKeys.trial("reviewer", TRIAL), exact: true });
+  });
+  await vi.waitFor(() => {
+    expect(within(section).queryByRole("button", { name: "Review task outputs" })).toBeNull();
+  });
+  expect(within(section).getByText("Preferred 1 of 2 · Leading")).toBeInTheDocument();
 });

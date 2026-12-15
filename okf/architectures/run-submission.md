@@ -5047,10 +5047,16 @@ including wrapped text and row gaps.
 
 STA-885 scopes workbench actions to the expanded group detail and the current execution
 lineage page, for both REST and replica lists. Each batches the exact task-version read
-checks, including returned forks, and checks job detail access before returning a job's
-actual task target. Retained slot references and trial links keep their evidence rules.
-An absent target leaves the label as text. The collapsed list and stored summary carry
-no viewer-specific targets. Direct task and job URLs authorize on their own read.
+checks, including returned forks, and checks job detail access (`job_readable_to` with
+`board=True`) before returning a job's actual task target. STA-997 reuses the same
+predicate to project standalone `TrialDetail.readable_job_id` in one query alongside
+`navigation_task_id`, and `TrialHumanReviewRead.readable_job_id` when review is enabled,
+so trial-page `fetchJob` callers skip unauthorized `GET /jobs/{job_id}` requests across
+every lane while keeping `job_id`, direct `GET /jobs/{job_id}` 404 refusals, global
+retry rules and shared-report visibility unchanged. Retained slot references and trial
+links keep their evidence rules. An absent target leaves the label as text. The
+collapsed list and stored summary carry no viewer-specific targets. Direct task and job
+URLs authorize on their own read.
 
 Task QA's `skill-refinement` plugin uses a `refinement` target whose inputs are owned
 by its conversation. Generated revisions stay inactive until a fixed-arm evaluation
