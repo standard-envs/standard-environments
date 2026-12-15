@@ -73,10 +73,10 @@ Full-height layout frames use `overflow-clip`, never `overflow-hidden`. They are
 |                          GENERAL ENVIRONMENTS UI LAB                        |
 |                                                                             |
 |  +---------------------------+  +----------------------------------------+  |
-|  | Task Authoring Workbench  |  | App & Base Selector (Ticket 113)       |  |
-|  | - Schema-driven form      |  | - Verified platform catalog browser    |  |
-|  | - Read-only task.toml     |  | - Apply selection; the server builds   |  |
-|  | - Server-side validation  |  |   the ge-composed:<digest> image       |  |
+|  | Task Authoring Workbench  |  | MCP catalogue                          |  |
+|  | - Schema-driven form      |  | - Browse server sources                |  |
+|  | - Read-only task.toml     |  | - Download source archives             |  |
+|  | - Server-side validation  |  | - Copy task configuration              |  |
 |  +---------------------------+  +----------------------------------------+  |
 |                                                                             |
 |  +---------------------------+  +----------------------------------------+  |
@@ -103,11 +103,6 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
 - **Instruction editor**: the `instruction-editor` module (`web/src/modules/instruction-editor/module.tsx`) is a plain textarea for `instruction.md`. It autosaves after a short delay and on blur, with a canary-GUID provenance hint and an unsaved-changes warning; it has no preview or variable hints.
 - **Server-side validation**: the editor sends staged operations to `previewDraftAuthoring` (debounced 350 ms) and shows the returned diagnostics. Save changes is disabled while the last returned preview is invalid. It does not wait for a preview still in flight: `preview.valid` keeps its previous value during the 350 ms debounce and the request, so a newly staged operation can be submitted before its own preview returns; `compile_draft` (`services/api/src/ge_api/services/authoring.py`) checks the operations again on the server. The browser runs no schema or AST validator.
 - **Fork lineage filter**: `GET /tasks?forked=true` returns only tasks with a `forked_from_digest` (`false` excludes them), so a list of forks follows lineage and keeps a fork its author later shared. `GET /tasks?organization=true` returns the private tasks teammates made in the caller's shared organization ([Organizations](organizations.md)).
-
-### 2. App & Base Selection Interface (Ticket 113 / 133)
-Allows benchmark engineers to select certified software bases (e.g., Python 3.12, Node 20, Ubuntu 24.04) and compose them with reviewed catalog applications (e.g., SQLite tools, PostgreSQL client, browser automation servers):
-- **Deterministic Image Rewriting**: When an app bundle is selected, the selector calls `onApply` with the base image and app ids, and the server derives the spec digest (`services/image_spec.py`, `COMPOSED_REPOSITORY = "ge-composed"`) that names the composed image; the browser computes no digest.
-- **Domain filter and credential block**: `AppSelector` (`tasks/drafts/[id]/app-selector.tsx`) filters apps by domain and disables an app that needs per-run credentials. It does not filter by agent architecture.
 
 ### 3. Dataset Imports Console (Ticket 117)
 The admin-audience "Dataset imports" section of Settings (`web/src/app/(app)/settings/dataset-imports.tsx`) publishes catalog datasets through the Temporal pipeline:

@@ -1695,12 +1695,11 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   place of Submit, and neither until the base task has loaded (a failed refetch
   keeps the base already read and offers a Retry); while it saves,
   every draft editor is locked, so no edit lands on a revision it did not save,
-  and Save version waits while any draft write (instruction, apps, compile; the
+  and Save version waits while any draft write (instruction, compile; the
   `draftMutationKeys.write` key) is still in flight, checked again at click time
   because the blur that flushes typed text starts its write in the same gesture,
   and while the Harbor editor holds staged operations or a file edit not yet
-  compiled, or the app selector holds a base or app choice not yet applied (a
-  state-dump choice counts only while a stateful app is selected) (both `onStagedChange`), since the redirect after a save would discard
+  compiled (`onStagedChange`), since the redirect after a save would discard
   them. Leaving
   the page mid-save drops the redirect; the saved version still lands in Evaluations.
 

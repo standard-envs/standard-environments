@@ -17,9 +17,7 @@ import {
   AuthoringRequestError,
   fetchDraftBase,
   REVIEWED_VISIBILITIES,
-  loadAppSelectionCatalog,
   loadDraftAuthoringWorkspace,
-  replaceDraftAppSelection,
   savePrivateVersion,
   submitDraftForReview,
   writeDraftInstruction,
@@ -33,7 +31,6 @@ import type { LayoutConfig } from "@/modules/types";
 
 import { JobLogs } from "@/components/job-logs";
 
-import { AppSelector } from "./app-selector";
 import { HarborAuthoringEditor } from "./harbor-authoring-editor";
 import { useMountedRef } from "@/lib/use-mounted";
 
@@ -61,14 +58,11 @@ export function DraftWorkbench({
   draftId: string;
   initialJobId?: string;
 }) {
-  // Staged Harbor edits and app choices are local until compiled or applied; Save version waits.
-  const [harborStaged, setHarborStaged] = useState(false);
-  const [appsStaged, setAppsStaged] = useState(false);
-  const staged = harborStaged || appsStaged;
+  // Staged Harbor edits are local until compiled; Save version waits.
+  const [staged, setHarborStaged] = useState(false);
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
   const writeController = useRef<AbortController | undefined>(undefined);
-  const selectionController = useRef<AbortController | undefined>(undefined);
   const queryKey = queryKeys.draftAuthoring(draftId, identity.userId);
   const workspace = useQuery({
     queryKey,
@@ -79,36 +73,6 @@ export function DraftWorkbench({
   const people = usePersonNames(workspace.data ? [workspace.data.org] : []);
   // An edit landing mid-save would be a revision the saved version never held.
   const saving = useIsMutating({ mutationKey: draftMutationKeys.saveVersion(draftId) }) > 0;
-  const catalog = useQuery({
-    queryKey: queryKeys.appSelectionCatalog(identity.userId),
-    queryFn: ({ signal }) => loadAppSelectionCatalog(signal),
-    retry: false,
-  });
-  const selectApps = useMutation({
-    mutationKey: draftMutationKeys.write(draftId),
-    mutationFn: async ({
-      baseImageId,
-      appIds,
-      wireStateDumps,
-    }: {
-      baseImageId: string;
-      appIds: readonly string[];
-      wireStateDumps: boolean;
-    }) => {
-      if (!workspace.data) throw new Error("Draft workspace is not loaded");
-      selectionController.current?.abort();
-      const controller = new AbortController();
-      selectionController.current = controller;
-      return replaceDraftAppSelection(
-        workspace.data,
-        baseImageId,
-        appIds,
-        wireStateDumps,
-        controller.signal,
-      );
-    },
-    onSuccess: (updated) => queryClient.setQueryData(queryKey, updated),
-  });
   const writeInstruction = useMutation({
     mutationKey: draftMutationKeys.write(draftId),
     mutationFn: async (instruction: string) => {
@@ -126,7 +90,6 @@ export function DraftWorkbench({
   useEffect(
     () => () => {
       writeController.current?.abort();
-      selectionController.current?.abort();
     },
     [],
   );
@@ -212,37 +175,7 @@ export function DraftWorkbench({
             principalId={identity.userId}
             onStagedChange={setHarborStaged}
           />
-          {catalog.data ? (
-            <AppSelector
-              key={`${draft.revisionId}:${draft.baseImageId ?? ""}:${draft.apps.map((app) => app.id).join(",")}`}
-              catalog={catalog.data}
-              selectedSlugs={draft.apps.map((app) => app.id)}
-              initialBaseImageId={draft.baseImageId}
-              pending={selectApps.isPending}
-              onStagedChange={setAppsStaged}
-              onApply={async (baseImageId, appIds, wireStateDumps) => {
-                await selectApps.mutateAsync({ baseImageId, appIds, wireStateDumps });
-              }}
-            />
-          ) : catalog.isPending ? (
-            <p className="border-t border-border p-3 font-mono text-[11px] text-faint">
-              Loading app catalog…
-            </p>
-          ) : (
-            <p role="alert" className="border-t border-border p-3 text-xs text-err">
-              App catalog unavailable: {catalog.error?.message ?? "unknown error"}
-            </p>
-          )}
         </fieldset>
-        {selectApps.error ? (
-          <p role="alert" className="m-3 rounded border border-err p-2 text-xs text-err">
-            {selectApps.error instanceof AuthoringRequestError &&
-            selectApps.error.status === 409 &&
-            selectApps.error.currentRevisionId
-              ? `Revision ${selectApps.error.currentRevisionId} is current. Reload before applying the selection.`
-              : `App selection failed: ${selectApps.error.message}`}
-          </p>
-        ) : null}
         <DraftRunControls workspace={draft} initialJobId={initialJobId} staged={staged} />
       </main>
       <footer className="flex h-[33px] items-center gap-3 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
@@ -421,7 +354,7 @@ function DraftRunControls({
               !ownDraft
                 ? "Only this draft's author can save it"
                 : staged
-                ? "Save or discard the staged Harbor and app changes first"
+                ? "Save or discard the staged Harbor changes first"
                 : "Save this revision as your task's next private version; nothing private is reviewed"
             }
             onClick={() => {

@@ -1,0 +1,56 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-972-1"
+  at: "2026-12-15T03:59:45.666175Z"
+  kind: reread
+  status: pass
+  method: "Read the updated diagram and workbench and save passages against draft workbench rendering, footer and save controls; the rest of both notes was not re-read."
+  details: "Remove the draft selector from UI documentation while retaining Harbor staging and app count."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-972-1"
+  at: "2026-12-15T03:59:45.666175Z"
+  kind: reread
+  status: pass
+  method: "Read the updated diagram and workbench and save passages against draft workbench rendering, footer and save controls; the rest of both notes was not re-read."
+  details: "Remove the draft selector from UI documentation while retaining Harbor staging and app count."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-972-1"
+  at: "2026-12-15T03:59:59.774839Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for app selector, app selection, app catalog and base image; did not read the notes in full."
+  details: "Draft selector removal does not change these notes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-972-1"
+  at: "2026-12-15T03:59:59.774839Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for app selector, app selection, app catalog and base image; did not read the notes in full."
+  details: "Draft selector removal does not change these notes."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-972-1"
+  at: "2026-12-15T03:59:59.774839Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for app selector, app selection, app catalog and base image; did not read the notes in full."
+  details: "Draft selector removal does not change these notes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-972-1"
+  at: "2026-12-15T03:59:59.774839Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for app selector, app selection, app catalog and base image; did not read the notes in full."
+  details: "Draft selector removal does not change these notes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-972-1"
+  at: "2026-12-15T03:59:59.774839Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for app selector, app selection, app catalog and base image; did not read the notes in full."
+  details: "Draft selector removal does not change these notes."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-972-1"
+  at: "2026-12-15T04:00:02.063444Z"
+  kind: reread
+  status: pass
+  method: "Read the REST inventory note against the generated inventory diff; the generator remains unchanged."
+  details: "Inventory no longer attributes catalog selection reads and writes to the web client."
