@@ -61,3 +61,17 @@
   status: pass
   method: "Displayed platform-gateway.md lines 1744-1786 (the 'Backfill' paragraph and the STA-509 run-summary paragraphs) and worker-loop.md lines 306-331 (the call-record consumer and backfill sentences) after adding the wait for jobs in flight at the callback rollout, and checked them against the uncommitted fix: the three call_record_deletion deletes and call_record_insert return COUNTED_COLUMNS, each delete still subtracts only the rows its RETURNING names, and the backfill text matches _fill/_seed_runs. The rest of both notes was not reread in this step."
   details: "PR 4014 review: the backfill instruction now names both conditions (new worker in place, callback-rollout jobs finished), matching the existing 'Backfill' rule."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T05:45:06.796482Z"
+  kind: reread
+  status: pass
+  method: "Displayed platform-gateway.md lines 1776-1786 and worker-loop.md lines 323-332 after stating that only SE rows naming their owner and key prefix are counted, and checked them against _seed_runs' filter (user_id != '', se_key_prefix not NULL or empty) and run_summary_id, which returns None without an owner or prefix. The rest of both notes was not reread in this step."
+  details: "PR 4014 review: the backfill text no longer says every unmarked SE row is counted; a row still without a prefix after the fill has no run."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T05:45:06.796482Z"
+  kind: reread
+  status: pass
+  method: "Displayed platform-gateway.md lines 1776-1786 and worker-loop.md lines 323-332 after stating that only SE rows naming their owner and key prefix are counted, and checked them against _seed_runs' filter (user_id != '', se_key_prefix not NULL or empty) and run_summary_id, which returns None without an owner or prefix. The rest of both notes was not reread in this step."
+  details: "PR 4014 review: the backfill text no longer says every unmarked SE row is counted; a row still without a prefix after the fill has no run."

@@ -1777,7 +1777,9 @@ a run with no calls left is deleted. No page reads these rows yet, and Zero does
 
 Once the new worker has replaced the old one and the jobs in flight at the callback rollout have
 finished, as above, run the existing `call_record_backfill --apply`.
-It also counts every unmarked SE row into its run in keyset batches, without downloading objects.
+It also counts every unmarked SE row that names its owner and key prefix into its run in keyset
+batches, without downloading objects. An SE row still without a prefix after the fill (its object
+missing, unreadable or holding none) has no run and is never counted.
 Each batch locks its source rows and writes their markers and summaries in one transaction. A
 rerun does not count marked rows again, and a dry run commits nothing. The migration changes no
 rows, and no timer rebuilds the summaries.
