@@ -415,8 +415,9 @@ def _selection(
     # admit versions sampled by a complete sibling (`analyze-board.md`).
     sampled: set[tuple[UUID, int | None]] = set()
     compares: dict[str, UUID | None] = {}
-    keys = config_keys([_row_id(row) for row in items])
-    for row in items:
+    complete_items = [row for row in items if row.completed_rounds]
+    keys = config_keys([_row_id(row) for row in complete_items])
+    for row in complete_items:
         key, cfg = keys[_row_id(row)], row.configuration
         row_ids[key] = _row_id(row)
         included_digests = {
@@ -966,10 +967,7 @@ async def page_selection(
         runs=True,
         counted=counted_trials(viewer),
     )
-    chosen = _selection(
-        [row for row in items if row.completed_rounds],
-        await _group_windows(session, settings_id),
-    )
+    chosen = _selection(items, await _group_windows(session, settings_id))
     for key, trial, _ in await _failed_attempts(session, source, chosen):
         chosen["configs"].append(key)
         chosen["trials"].append(trial)
@@ -1932,12 +1930,11 @@ async def build_model_setup(
                 else creator_scope(owner_id, viewer.user_id)
             )
             source = BoardSource(scope, runs=False, counted=counted_trials(viewer))
-        # Model groups lists unranked rows too; Analyze takes complete ones only.
-        ranked = [row for row in page.items if row.completed_rounds]
+        # Model groups lists unranked rows too; `_selection` keeps complete ones only.
         trials, runs, document, inputs = await _document(
             session,
             source,
-            ranked,
+            page.items,
             {
                 "id": str(settings.id),
                 "name": "Model groups",

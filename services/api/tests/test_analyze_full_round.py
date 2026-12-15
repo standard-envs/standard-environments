@@ -44,9 +44,7 @@ from ge_api.services.leaderboard_groups import (
 from ge_api.services.leaderboard_model_groups import _model_rows
 from ge_api.services.leaderboard_scoring import (
     ScoredConfiguration,
-    incomplete_rows,
     leaderboard_row,
-    rank_rows,
 )
 from ge_core.ports.identity import Principal, Role
 from ge_core.task_taxonomy import TaxonomyAxis
@@ -307,13 +305,14 @@ class _CompiledCapture:
 async def test_incomplete_rows_omitted_from_selection_and_failed_attempts() -> None:
     """Incomplete 0/3 and 2/3 rows emit no Analyze entries while page keeps progress."""
     two_samples = [
-        _sample(T1, 1, reward=1.0),
-        _sample(T2, 2, reward=0.0),
+        _sample(T1, 1, reward=1.0, included=True),
+        _sample(T2, 2, reward=0.0, included=True),
     ]
     scored_2 = _scored(
         two_samples, rounds=0, covered_tasks=2, next_round_covered_tasks=2
     )
     std_row = leaderboard_row(STD_DIGEST, scored_2, TASK_KEYS)
+    assert all(e.included for e in std_row.evidence)
     model_rows = _model_rows(
         [_model_group()],
         TASK_KEYS,
@@ -321,18 +320,17 @@ async def test_incomplete_rows_omitted_from_selection_and_failed_attempts() -> N
         {str(GROUP_ID_1): [(STD_DIGEST, _cfg_doc())]},
         round_group=None,
     )
+    assert all(e.included for e in model_rows[0].evidence)
     empty_model_rows = _model_rows(
         [_model_group()], TASK_KEYS, {}, {}, round_group=None
     )
 
-    for items, windows in (
-        (rank_rows([std_row]), None),
-        ([], {GROUP_ID_1: (1, 2)}),
-        ([], {GROUP_ID_1: (1, 2)}),
+    for rows, windows in (
+        ([std_row], None),
+        (model_rows, {GROUP_ID_1: (1, 2)}),
+        (empty_model_rows, {GROUP_ID_1: (1, 2)}),
     ):
-        assert incomplete_rows([std_row]) == [std_row]
-        assert len(model_rows) == 1 and len(empty_model_rows) == 1
-        chosen = _selection(items, windows)
+        chosen = _selection(rows, windows)
         assert chosen["meta"] == []
         assert chosen["complete"] == []
         assert chosen["trials"] == []
@@ -358,6 +356,25 @@ async def test_incomplete_rows_omitted_from_selection_and_failed_attempts() -> N
         )
         assert await _failed_attempts(cast(Any, session), source, chosen) == []
         assert session.sqls == []
+
+    # Mixed complete 3/3 + incomplete 2/3 passed together keeps only complete rows.
+    complete_3 = _scored(
+        [_sample(T1, 11), _sample(T2, 12), _sample(T3, 13)], rounds=1, covered_tasks=3
+    )
+    mixed_models = _model_rows(
+        [_model_group(GROUP_ID_1, name="Full"), _model_group(GROUP_ID_2, name="Part")],
+        TASK_KEYS,
+        {str(GROUP_ID_1): complete_3, str(GROUP_ID_2): scored_2},
+        {
+            str(GROUP_ID_1): [(STD_DIGEST, _cfg_doc())],
+            str(GROUP_ID_2): [(ALT_DIGEST, _cfg_doc(harness_version="2.0.0"))],
+        },
+        round_group=None,
+    )
+    mixed_chosen = _selection(mixed_models, {GROUP_ID_1: (1, 2), GROUP_ID_2: (1, 2)})
+    assert [m["group_id"] for m in mixed_chosen["meta"]] == [str(GROUP_ID_1)]
+    assert list(mixed_chosen["digests"]) == [STD_DIGEST]
+    assert len(mixed_chosen["trials"]) == 3
 
     # Stored page keeps 2/3 progress through split_evidence and restore_evidence.
     page = BenchmarkLeaderboardPage(
@@ -874,9 +891,8 @@ def test_analyze_meta_labels_isolated_without_parsing_mixed() -> None:
     assert meta["harness_version"] == "1.0.0"
     assert meta["effort_label"] == "high"
 
-    # Case B: Two included PROVIDER_DEFAULT digests (high, low) + excluded 3rd digest
-    # (medium): Analyze must NOT inherit medium, while page keeps all three and dumps
-    # no private attribute. Checked on both Standard and Model (_model_rows rewrap).
+    # Case B: Two included digests (high, low) + excluded 3rd (medium): Analyze stays
+    # Mixed (high, low) on Standard and Model; page keeps all three without PrivateAttr.
     three_samples = [
         _sample(
             T1,
@@ -988,6 +1004,29 @@ def test_analyze_meta_labels_isolated_without_parsing_mixed() -> None:
     assert model_meta["harness"] == "codex"
     assert model_meta["harness_version"] == "Mixed (1.0.0, 2.0.0)"
     assert model_meta["effort_label"] == "Mixed (high, low)"
+
+    # Control: mixed default (empty observed) + Mixed (high, low) included digests
+    # never treat DEFAULT_EFFORT_LABEL as a logged level or nest Mixed strings.
+    default_plus_mixed = _scored(
+        three_samples[:3],
+        rounds=1,
+        covered_tasks=3,
+        levels=("high", "low"),
+        observed={STD_DIGEST: (), ALT_DIGEST: ("high", "low")},
+    )
+    dm_row = leaderboard_row(STD_DIGEST, default_plus_mixed, TASK_KEYS)
+    merge_original_configurations(dm_row, three_docs[:2], default_plus_mixed.observed)
+    assert (
+        dm_row.original_configurations[0]["effective_reasoning_effort"]
+        == DEFAULT_EFFORT_LABEL
+    )
+    assert (
+        dm_row.original_configurations[1]["effective_reasoning_effort"]
+        == "Mixed (high, low)"
+    )
+    dm_meta = _selection([dm_row], None)["meta"][0]
+    assert dm_meta["effort_label"] == "Mixed (high, low)"
+    assert DEFAULT_EFFORT_LABEL not in dm_meta["effort_label"]
 
     # Empty observed levels on included digests yield DEFAULT_EFFORT_LABEL (not Mixed).
     empty_scored = _scored(
