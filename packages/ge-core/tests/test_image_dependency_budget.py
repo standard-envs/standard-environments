@@ -194,7 +194,7 @@ def test_shared_from_scanner_preserves_heredoc_fallback_and_budget(monkeypatch):
     import ge_core.harbor.image_sources as sources
 
     assert [
-        m.group(2)
+        m.group(1)
         for m in sources.dockerfile_from_instructions(
             "FROM base:1\nRUN <<EOF\nFROM ignored:1\nEOF\n"
         )

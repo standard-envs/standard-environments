@@ -859,20 +859,31 @@ def test_build_and_target_arguments_resolve_only_what_is_given() -> None:
     text = (
         "FROM --platform=$BUILDPLATFORM native:1 AS native\n"
         "FROM --platform=$TARGETPLATFORM target:1 AS target\n"
+        "FROM --platform=$BUILDOS/$BUILDARCH parts:1 AS parts\n"
+        "FROM --platform=$TARGETOS/$TARGETARCH/$TARGETVARIANT goal:1 AS goal\n"
     )
-    assert dockerfile_stage_platforms(text, build_platform="linux/amd64") == [
-        (0, "native", "native:1", "linux/amd64"),
-        (1, "target", "target:1", None),
+    build_only = dockerfile_stage_platforms(text, build_platform="linux/arm64/v8")
+    assert [stage[3] for stage in build_only] == [
+        "linux/arm64/v8",
+        None,
+        "linux/arm64",
+        None,
     ]
-    assert dockerfile_stage_platforms(text, target_platform="linux/arm64") == [
-        (0, "native", "native:1", None),
-        (1, "target", "target:1", "linux/arm64"),
+    target_only = dockerfile_stage_platforms(text, target_platform="linux/amd64")
+    assert [stage[3] for stage in target_only] == [
+        None,
+        "linux/amd64",
+        None,
+        "linux/amd64/",
     ]
-    assert dockerfile_stage_platforms(
-        text, build_platform="linux/amd64", target_platform="linux/arm64"
-    ) == [
-        (0, "native", "native:1", "linux/amd64"),
-        (1, "target", "target:1", "linux/arm64"),
+    both = dockerfile_stage_platforms(
+        text, build_platform="linux/amd64", target_platform="linux/arm64/v8"
+    )
+    assert [stage[3] for stage in both] == [
+        "linux/amd64",
+        "linux/arm64/v8",
+        "linux/amd64",
+        "linux/arm64/v8",
     ]
 
 
@@ -889,13 +900,18 @@ def test_an_explicit_argument_overrides_the_dockerfile_default() -> None:
     assert dockerfile_stage_platforms(
         text, {"BASE": "real:2", "PLAT": "linux/arm64/v8"}
     ) == [(0, "chosen", "real:2", "linux/arm64/v8")]
-    nested = "ARG MIRROR=mirror.example\nARG BASE=${MIRROR}/app:1\nFROM ${BASE}\n"
-    assert dockerfile_stage_platforms(nested) == [
-        (0, None, "mirror.example/app:1", None)
+    nested = (
+        "ARG PLAT=$BUILDPLATFORM\n"
+        "ARG MIRROR=mirror.example\n"
+        "ARG BASE=${MIRROR}/app:1\n"
+        "FROM --platform=$PLAT ${BASE}\n"
+    )
+    assert dockerfile_stage_platforms(nested, build_platform="linux/amd64") == [
+        (0, None, "mirror.example/app:1", "linux/amd64")
     ]
-    assert dockerfile_stage_platforms(nested, {"MIRROR": "other.example"}) == [
-        (0, None, "other.example/app:1", None)
-    ]
+    assert dockerfile_stage_platforms(
+        nested, {"MIRROR": "other.example"}, build_platform="linux/arm64"
+    ) == [(0, None, "other.example/app:1", "linux/arm64")]
 
 
 def test_an_unresolved_argument_stays_unresolved() -> None:

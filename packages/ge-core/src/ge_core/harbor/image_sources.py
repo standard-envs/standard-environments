@@ -26,7 +26,7 @@ from ge_core.task_tree import TaskPath
 
 POLICY = IMAGE_POLICY_ON_DEMAND
 EXECUTED_COMPOSE_FILE = "docker-compose.yaml"
-_FROM = re.compile(r"^\s*FROM(?:\s+--platform=(\S+))?\s+(\S+)(?:\s+AS\s+(\S+))?", re.I)
+_FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")
 _ARG_REFERENCE = re.compile(
     r"\$(?:\{([A-Za-z_][A-Za-z_0-9_]*)|([A-Za-z_][A-Za-z_0-9]*))"
@@ -266,7 +266,7 @@ def with_stage_arg(text: str, name: str, source: str) -> str:
     ends: list[int] = []
     after = set()
     for line in _dockerfile_instructions(text, ends):
-        if _FROM.match(line):  # group 1 is the platform, group 2 the image
+        if _FROM.match(line):
             after.add(ends[-1])
     out = []
     for number, line in enumerate(io.StringIO(text.lstrip("\ufeff"), newline=None), 1):
@@ -391,6 +391,42 @@ def _resolve_from_template(
     return "".join(pieces)
 
 
+def _platform_parts(platform: str) -> tuple[str, str, str]:
+    """Split `os/arch[/variant]` into the three parts a platform names."""
+    parts = [part.strip() for part in platform.split("/") if part.strip()]
+    os_name = parts[0] if parts else ""
+    arch = parts[1] if len(parts) > 1 else ""
+    variant = parts[2] if len(parts) > 2 else ""
+    return os_name, arch, variant
+
+
+def _automatic_platform_args(
+    build_platform: str | None,
+    target_platform: str | None,
+) -> dict[str, str]:
+    """The eight global platform arguments, from the values the caller gives."""
+    given = {
+        "BUILDPLATFORM": build_platform,
+        "TARGETPLATFORM": target_platform,
+    }
+    resolved = {key: value.strip() for key, value in given.items() if value}
+    parts = {key: _platform_parts(value) for key, value in resolved.items()}
+    names = (
+        ("BUILDPLATFORM", "BUILDOS", "BUILDARCH", "BUILDVARIANT"),
+        ("TARGETPLATFORM", "TARGETOS", "TARGETARCH", "TARGETVARIANT"),
+    )
+    args: dict[str, str] = {}
+    for platform_key, os_key, arch_key, variant_key in names:
+        if platform_key not in parts:
+            continue
+        os_name, arch, variant = parts[platform_key]
+        args[platform_key] = resolved[platform_key]
+        args[os_key] = os_name
+        args[arch_key] = arch
+        args[variant_key] = variant
+    return args
+
+
 def dockerfile_stage_platforms(
     text: str,
     args: Mapping[str, str] | None = None,
@@ -398,23 +434,19 @@ def dockerfile_stage_platforms(
     build_platform: str | None = None,
     target_platform: str | None = None,
 ) -> list[tuple[int, str | None, str, str | None]]:
-    """Return `(stage index, alias, source, platform)` for each FROM stage.
+    """Return `(stage index, alias, source, platform)` per FROM stage.
 
-    A platform is recorded only when the stage states one and every argument in
-    it resolves. A missing build or target argument stays unresolved.
+    A platform is recorded only when the stage states one that fully resolves.
     """
     with image_work_budget():
         budget = _budget()
-        arg_map = dict(args or {})
+        automatic = _automatic_platform_args(build_platform, target_platform)
+        arg_map = {**automatic, **dict(args or {})}
         variables = dict(arg_map)
-        for key, value in (
-            ("BUILDPLATFORM", build_platform),
-            ("TARGETPLATFORM", target_platform),
-        ):
-            if value is not None:
-                variables[key] = value
-        declared_args: set[str] = set()
-        declared_at: dict[str, int] = {}
+        declared_args: set[str] = set(automatic)
+        declared_at: dict[str, int] = {
+            key: index for index, key in enumerate(automatic)
+        }
         stage_idx = 0
         results: list[tuple[int, str | None, str, str | None]] = []
         for line in _dockerfile_instructions(text):
@@ -436,16 +468,19 @@ def dockerfile_stage_platforms(
             if not match:
                 continue
             dep = _resolve_from_template(
-                match.group(2).strip(),
+                match.group(1).strip(),
                 variables=variables,
                 args=arg_map,
                 declared_at=declared_at,
                 budget=budget,
             ).strip()
             platform: str | None = None
-            if match.group(1) is not None:
+            prefix = line[: match.start(1)]
+            marker = "--platform="
+            if marker in prefix.lower():
+                raw = prefix[prefix.lower().index(marker) + len(marker) :].strip()
                 expanded = _resolve_from_template(
-                    match.group(1).strip(),
+                    raw,
                     variables=variables,
                     args=arg_map,
                     declared_at=declared_at,
@@ -453,7 +488,7 @@ def dockerfile_stage_platforms(
                 ).strip()
                 if expanded and "$" not in expanded:
                     platform = expanded
-            alias = match.group(3)
+            alias = match.group(2)
             alias = alias.strip() if alias and alias.strip() else None
             results.append((stage_idx, alias, dep, platform))
             stage_idx += 1
@@ -541,11 +576,11 @@ def _dockerfile_dependencies(
         match = _FROM.match(line)
         if match:
             # Stage bases are resolved only if reachable from the selected stage.
-            budget.candidate(match[2])
-            stages.append([match[2]])
-            if match[3]:
-                budget.candidate(match[3])
-                names[match[3].lower()] = len(stages) - 1
+            budget.candidate(match[1])
+            stages.append([match[1]])
+            if match[2]:
+                budget.candidate(match[2])
+                names[match[2].lower()] = len(stages) - 1
         elif instruction[0].upper() in ("COPY", "ADD") and stages:
             if len(instruction) == 1:
                 raise ImageSourceError(f"{instruction[0]} requires operands")
@@ -640,9 +675,9 @@ def dockerfile_from_instructions(text: str) -> list[re.Match[str]]:
             for line in lines:
                 match = _FROM.match(line)
                 if match:
-                    budget.candidate(match.group(2))
-                    if match.group(3):
-                        budget.candidate(match.group(3))
+                    budget.candidate(match.group(1))
+                    if match.group(2):
+                        budget.candidate(match.group(2))
                     matches.append(match)
             return matches
 
@@ -660,7 +695,7 @@ def dockerfile_bases(
     """Collect literal FROMs and reachable external build dependencies."""
     with image_work_budget():
         matches = dockerfile_from_instructions(text)
-        stages = {match.group(3).lower() for match in matches if match.group(3)}
+        stages = {match.group(2).lower() for match in matches if match.group(2)}
         found: dict[str, None] = {}
 
         def add(ref: str) -> None:
@@ -670,7 +705,7 @@ def dockerfile_bases(
             found[ref] = None
 
         for match in matches:
-            ref = match.group(2)
+            ref = match.group(1)
             if (
                 ref.lower() not in stages
                 and ref.lower() != "scratch"

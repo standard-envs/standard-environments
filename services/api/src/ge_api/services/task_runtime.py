@@ -229,11 +229,11 @@ def _from_instructions(dockerfile: str) -> list[re.Match[str]]:
 def _legacy_dockerfile_references(dockerfile: str) -> tuple[str, ...]:
     """Preserve permissive FROM scanning when a Dockerfile cannot be analyzed."""
     matches = _from_instructions(dockerfile)
-    stages = {match.group(3).lower() for match in matches if match.group(3)}
+    stages = {match.group(2).lower() for match in matches if match.group(2)}
     return tuple(
         reference
         for match in matches
-        if (reference := match.group(2)).lower() not in stages
+        if (reference := match.group(1)).lower() not in stages
         and reference.lower() != "scratch"
         and not reference.startswith("$")
     )

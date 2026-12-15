@@ -2543,9 +2543,7 @@ the job's `images` map, so the VM asked docker.io and was refused in one second)
 `task_runtime.image_references` reads every Dockerfile a compose `build:` names
 (`image_sources.compose_builds`, with its `args` and `target`) and every Dockerfile's
 bases through `image_sources.dockerfile_bases`, which keeps each `FROM` as before and adds
-what `dockerfile_dependencies` resolves. The shared `FROM` scan now also keeps a
-`--platform` flag, so the image and stage-name groups move one place later; the
-references read here are unchanged. A compose `build:` service is built whatever
+what `dockerfile_dependencies` resolves. A compose `build:` service is built whatever
 `docker_image` says, so its bases are mapped even for a prebuilt role. The refusal is the
 existing one: an unregistered base now stops the gcpbatch and docker lanes at submit,
 naming the image, instead of failing on the VM. Tests: `test_sandbox_preflight.py`

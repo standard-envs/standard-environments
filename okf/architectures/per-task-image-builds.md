@@ -147,12 +147,14 @@ platform or an unrunnable one fails the build by name, and an unreadable manifes
 leaves BuildKit's own choice. amd64 hosts make no lookup.
 
 `image_sources.dockerfile_stage_platforms` records each stage as its index, alias,
-source and the platform the stage states. A global build or target argument and an
-explicit argument resolve where they are given, an explicit argument overriding the
-Dockerfile's own default, and a stage that states no platform or one whose argument
-is still unresolved records no platform. The parser shares the FROM scan and the
-argument expansion that `dockerfile_dependencies` uses, and it changes no build,
-execution or charge.
+source and the platform the stage states. The eight global platform arguments
+(`BUILDPLATFORM`, `BUILDOS`, `BUILDARCH`, `BUILDVARIANT` and the four `TARGET`
+counterparts) resolve only from the build or target value the caller gives, an
+explicit argument overrides the Dockerfile's own default, and a stage that states
+no platform or one whose argument is still unresolved records no platform. The
+parser reads the platform from the text before the image in the existing FROM scan
+and shares the argument expansion that `dockerfile_dependencies` uses, and it
+changes no build, execution or charge.
 
 A final Compose overlay selects the freshly built images with pulling disabled.
 Harbor executes the original services and tests. Build output and image IDs are
