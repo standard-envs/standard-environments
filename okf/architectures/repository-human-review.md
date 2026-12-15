@@ -163,9 +163,10 @@ outside any lock, then takes a transaction-scoped advisory lock on the scope and
 and records only if the inventory has not moved. Two concurrent preparers both finish
 and settle on the first committed row. Before that scope lock, a preparation, an open
 and a save each hold the task family's review key (`review_family_key`, the task's org
-and name) shared, so writers of one task in any scope never wait on each other for it,
-and a deletion, which holds the key exclusively, waits for them or makes them wait
-(see below).
+and name) shared. In a benchmark's scope, private or shared, they then hold the
+benchmark's review key (`review_benchmark_key`) shared. Writers never wait on each other
+for these keys. A deletion holds one of them exclusively, so it waits for the writers or
+makes them wait (see below).
 
 The database-free preparation tests (`test_human_review_preparation.py`) hold how a slot is matched to its
 output: a first attempt runs the slot's target entry and a retry the first, a regrade with no stored agents
@@ -241,24 +242,38 @@ other declared launches due, and the sweep prepares a new round from what remain
 Deleting a run group with its version or benchmark takes its rounds the same way.
 Unlinking a source leaves copied history intact.
 
-Both deletions hold the review keys of the families they reach exclusively, sorted,
-before locking any row their cascade reaches (STA-900). Version removal, for a task or
-a draft, takes them in `task_deletion.lock_versions` right after the task identities.
-A benchmark's final deletion transaction takes them before it re-locks the benchmark,
-for every family its groups pin or its rounds compare (`lock_benchmark_review_families`);
-a launch refuses once the benchmark's deletion has started, so no group is added after
-that read. A writer of one of those families, in any scope, that asks for its key while
-a deletion holds it waits for the rest of that deletion transaction instead of
-deadlocking with its cascade. A deletion that asks second waits for the writer, then
-its cascade removes whatever of the writer's committed rows it reaches.
+Each deletion holds its review keys exclusively before locking any row its cascade
+reaches (STA-900).
 
-A writer that waited runs the checks it always runs against what the deletion left,
-and commits only if every one passes. The outcomes below are examples, not a complete
-list of what a waiting writer can get.
+- Version removal, for a task or a draft, takes the family key of each version it
+  removes, sorted, in `task_deletion.lock_versions` right after the task identities.
+  Every version of a draft has the draft's org and name, so either removal takes one
+  family key.
+- A benchmark's final deletion transaction takes the benchmark's one review key
+  (`lock_benchmark_reviews`) before it re-locks the benchmark, however many tasks the
+  benchmark has. The review rows it reaches belong to the benchmark's groups and rounds,
+  and only writers in the benchmark's own scopes touch those.
+
+A writer that asks for a key while a deletion holds it waits for the rest of that
+deletion transaction instead of deadlocking with its cascade. For version removal that
+is any writer of a removed family, in any scope. For a benchmark deletion it is a writer
+in that benchmark's private or shared scopes; writers in other scopes do not wait for
+it, even writers of the same tasks. A deletion that asks second waits for the writer,
+then its cascade removes whatever of the writer's committed rows it reaches.
+
+A writer checks write access only before it waits: `_authorize(..., write=True)`
+refuses with 403 "this benchmark is read-only" when the benchmark is archived or its
+deletion has started. After the wait the writer runs its other checks against what the
+deletion left, including the final read below, which authorizes again for reading only.
+It commits only if every one passes. So a writer that waited behind a benchmark deletion
+that archived the benchmark, instead of deleting it, can commit. The outcomes below are
+examples, not a complete list of what a waiting writer can get.
 
 Seen in the STA-900 replays (synthetic data on a local database):
 
 - An open on a group the deletion kept committed.
+- An open that waited behind a benchmark deletion committed after that deletion archived
+  the benchmark because runs remained. This was an open; no save was replayed there.
 - A preparation refused with 409 "execution membership changed during preparation;
   prepare again" because the deletion changed its inventory.
 - A preparation whose group lost the task refused with 409 "this launch has no captured
@@ -278,9 +293,9 @@ Read from the code and not replayed:
 - A save replay, with the same presentation, idempotency key and request digest, on a
   round that is left returns through the final read below.
 - Open, save and that repeat all end in `read_human_review`, which runs `_authorize`
-  again. If the deletion removed the writer's group, or the task from that group, it
-  refuses with 404 "no human review group", even when a ready round of the family is
-  left.
+  again without the write check. If the deletion removed the writer's group, or the
+  task from that group, it refuses with 404 "no human review group", even when a ready
+  round of the family is left.
 - That read, and the open and save paths before it, run `_samples_allowed`, which
   refuses with 404 "review evidence is unavailable" when any sample's run is purged or
   hidden from the caller.
@@ -505,8 +520,9 @@ ID and revision. Recording a change to a round, creating a presentation and savi
 decision bump it, in one statement, for every in-scope group that has the task, including
 one whose own launch captured no review, since its runs open the same round; the
 first bump creates each row. The bump's foreign-key check may wait on a deletion that
-locks the group, but a deletion of the writer's own task holds that family's review key
-before any row, so it never waits on the writer while holding the group. There are no
+locks the group. A deletion of the writer's own task holds that family's review key
+before any row, and the final deletion of the writer's benchmark holds that benchmark's
+review key, so neither waits on the writer while holding the group. There are no
 triggers on core tables, so writes to tasks, trials and jobs do not depend on this
 feature. The `runGroups.reviewEvents` query opens a row by the group's stored keys
 (`run_group_keys`, [zero display sync](zero-display-sync.md)), and the web

@@ -36,7 +36,7 @@ from ge_api.services.custom_benchmarks import (
     close_listing,
     publication_changed,
 )
-from ge_api.services.human_review_access import lock_benchmark_review_families
+from ge_api.services.human_review_access import lock_benchmark_reviews
 from ge_api.services.lock_order import lock_owners
 from ge_api.services.owned_run_deletion import (
     TERMINAL_STATUSES,
@@ -331,8 +331,8 @@ async def delete_benchmark(
     await session.commit()
     deleted = [UUID(str(job_id)) for job_id in outcome["deleted_job_ids"]]
     failed = [UUID(str(job_id)) for job_id in outcome["failed_job_ids"]]
-    # Review family keys go before the benchmark row, as in `lock_versions` (STA-900).
-    await lock_benchmark_review_families(session, benchmark_id)
+    # The review key goes before the benchmark row, as in `lock_versions` (STA-900).
+    await lock_benchmark_reviews(session, benchmark_id)
     # Re-locked and re-read: the runs went over many commits, so the benchmark may
     # have gone public or seen new activity since the check above.
     try:

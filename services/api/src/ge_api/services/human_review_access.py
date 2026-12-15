@@ -266,8 +266,8 @@ def _rounds_of(family: TaskFamily) -> sa.ColumnElement[bool]:
 
 
 def review_family_key(family: TaskFamily) -> str:
-    """The key every review writer of *family* holds shared and its deleters exclusive,
-    so a deletion waits for, or holds off, its writers in any scope (STA-900)."""
+    """The key every review writer of *family* holds shared and removing its versions
+    holds exclusive, so removal waits for, or holds off, its writers in every scope."""
     return f"human-review-family:{json.dumps(list(family))}"
 
 
@@ -280,34 +280,36 @@ async def lock_review_families(
     await lock_keys(session, keys, extended=True)
 
 
-async def lock_benchmark_review_families(
-    session: AsyncSession, benchmark_id: UUID
-) -> None:
-    """Hold the review keys of every family the benchmark's groups pin or its rounds
-    compare; launches refuse once its deletion has started, so the read misses none."""
-    pinned = (
-        sa.select(Task.org, Task.name)
-        .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
-        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
-        .where(RunGroup.custom_benchmark_id == benchmark_id)
+def review_benchmark_key(benchmark_id: UUID) -> str:
+    """The key review writers in any of the benchmark's scopes hold shared and its final
+    deletion exclusive: one key however many tasks it has (STA-900)."""
+    return f"human-review-benchmark:{benchmark_id}"
+
+
+async def lock_benchmark_reviews(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Hold the benchmark's review key exclusively before its final deletion locks a
+    row, so a writer in its scopes waits here, not on rows the deletion needs."""
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(
+                sa.func.hashtextextended(review_benchmark_key(benchmark_id), 0)
+            )
+        )
     )
-    compared = sa.select(
-        HumanReviewCollection.task_org, HumanReviewCollection.task_name
-    ).where(HumanReviewCollection.custom_benchmark_id == benchmark_id)
-    rows = await session.execute(sa.union(pinned, compared))
-    await lock_review_families(session, ((org, name) for org, name in rows))
 
 
 async def _lock_scope(session: AsyncSession, scope: _Scope, family: TaskFamily) -> None:
     """Serialize preparation and opens of one task's comparison until commit, after
-    sharing the family's key with that task's writers in every other scope."""
-    await session.execute(
-        sa.select(
-            sa.func.pg_advisory_xact_lock_shared(
-                sa.func.hashtextextended(review_family_key(family), 0)
+    sharing the family's key, then the scope's benchmark key, with other writers."""
+    shared = [review_family_key(family)]
+    if scope.benchmark_id is not None:
+        shared.append(review_benchmark_key(scope.benchmark_id))
+    for key in shared:
+        await session.execute(
+            sa.select(
+                sa.func.pg_advisory_xact_lock_shared(sa.func.hashtextextended(key, 0))
             )
         )
-    )
     key = f"human-review:{scope.key}:{json.dumps(list(family))}"
     await session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(key, 0)))

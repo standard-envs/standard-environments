@@ -430,7 +430,7 @@ def deletion_case(
             }
         ),
         "store_benchmark_board_keys": AsyncMock(),
-        "lock_benchmark_review_families": AsyncMock(),
+        "lock_benchmark_reviews": AsyncMock(),
         "request_group_cancel": AsyncMock(),
         "lock_owners": AsyncMock(),
     }
@@ -538,7 +538,7 @@ async def test_published_deletion_closes_keys_campaigns_then_archives_remaining_
         "delete_owned_runs",
         "store_benchmark_board_keys",
         "commit",
-        "lock_benchmark_review_families",
+        "lock_benchmark_reviews",
         "_deletable",
         "scalars",
         "lock_benchmark_writes",
@@ -581,7 +581,7 @@ async def test_deletion_rechecks_and_keeps_or_reports_concurrent_removal(
     )
     assert [entry[0] for entry in case.trace.mock_calls][-6:] == [
         "commit",
-        "lock_benchmark_review_families",
+        "lock_benchmark_reviews",
         "_deletable",
         "rollback",
         "scalars",
@@ -643,11 +643,11 @@ async def test_final_deletion_returns_only_active_qa_workflow_generations(
     case.trace.lock_owners.assert_awaited_once_with(case.session, [bid])
 
 
-async def test_final_deletion_holds_review_families_before_the_benchmark_row(
+async def test_final_deletion_holds_its_review_key_before_the_benchmark_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The final transaction takes its review family keys first, before the benchmark
-    row and its groups, as `lock_versions` takes them before any row (STA-900)."""
+    """The final transaction takes the benchmark's review key first, before its row and
+    groups, as `lock_versions` takes family keys before any row (STA-900)."""
     case = deletion_case(monkeypatch)
 
     await confirm(case)
@@ -655,9 +655,9 @@ async def test_final_deletion_holds_review_families_before_the_benchmark_row(
     calls = [entry[0] for entry in case.trace.mock_calls]
     fence = calls.index("commit")
     assert calls[fence + 1 : fence + 3] == [
-        "lock_benchmark_review_families",
+        "lock_benchmark_reviews",
         "_deletable",
     ]
-    case.trace.lock_benchmark_review_families.assert_awaited_once_with(
+    case.trace.lock_benchmark_reviews.assert_awaited_once_with(
         case.session, case.row.benchmark_id
     )
