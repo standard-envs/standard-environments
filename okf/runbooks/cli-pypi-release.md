@@ -86,10 +86,11 @@ workflow and environment.
    ```
 
 3. After the TestPyPI installation succeeds, select **Review deployments** on
-   the same Actions run and approve both `pypi` and `pypi-cli`.
-   Confirm both packages appear on
-   PyPI at the tagged version after `publish-pypi` succeeds. Use the same
-   `VERSION` from step 1 for the smoke command.
+   the same Actions run. Approve **only `pypi`** first. Confirm the wheel and
+   source distribution for `standardenvs-core` at `$VERSION` appear on PyPI.
+   Then approve `pypi-cli`. Approving both at once can publish the CLI while
+   its pinned dependency is unavailable. Once both files for `standardenvs`
+   appear on PyPI, run the smoke command with `VERSION` from step 1.
 
    ```bash
    uv tool run --isolated --from "standardenvs==$VERSION" se --help
