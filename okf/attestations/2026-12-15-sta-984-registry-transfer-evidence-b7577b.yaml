@@ -75,3 +75,10 @@
   status: pass
   method: "After narrowing the wording, read the registry-token bullet (lines 619-624, shown in this command) against _ARTIFACT_REGISTRY_HOST, _artifact_registry_location and RegistryImageResolver._bearer (shown here): the token goes only to an exact <location>-docker.pkg.dev host. The bullet no longer describes a past request to another host. Other sections and TM rows were not reverified."
   details: "States the exact-host rule for the registry token and why a suffix match is not enough, without implying a live incident."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T06:11:39.674975Z"
+  kind: reread
+  status: pass
+  method: "After the redesign edit, read the observed_layer_bytes passage (lines 309-332, shown in this command) against _pinned_manifest (shown here): an unbuildable request (httpx.InvalidURL) and a body json cannot decode (RecursionError, ValueError) leave that manifest unavailable, so the pull is withheld whole while other pulls keep their bytes; the rest of the passage was checked against the same code in the a14ccd3b3 attestation. Other sections were not reverified."
+  details: "Adds 'undecodable' to the manifest or index failures that withhold a pull whole."

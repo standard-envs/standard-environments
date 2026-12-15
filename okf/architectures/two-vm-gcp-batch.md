@@ -320,7 +320,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    AR location alone reported it. The caller passes one store's evidence for one
    phase, and each digest counts once per call. A pull is withheld whole, with its
    IDs listed, when it has a tag with no printed digest, an AR host written with a
-   port, an unreadable, altered or malformed manifest or index, a blank or ambiguous
+   port, an unreadable, undecodable, altered or malformed manifest or index, a blank or ambiguous
    platform, or an ID that matches no layer, two layers or the config. Other pulls
    keep their bytes. A blob that two pulls give different sizes, or that another
    region or a non-AR host also reported, is withheld by itself. Evidence `None`

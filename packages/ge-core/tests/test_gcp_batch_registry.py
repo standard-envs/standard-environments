@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 
 import httpx
 import pytest
 
+from ge_core.gcp_batch import registry as registry_module
 from ge_core.gcp_batch.registry import (
     ImageResolveError,
     ObservedLayerBytes,
@@ -549,7 +551,7 @@ class _Registry:
     def __init__(self) -> None:
         """Start with no manifests and no requests."""
         self.bodies: dict[tuple[str, str, str], bytes] = {}
-        self.failures: dict[str, httpx.Response | Exception] = {}
+        self.failures: dict[str, httpx.Response | BaseException] = {}
         self.requests: list[httpx.Request] = []
 
     def add(self, host: str, repository: str, document: dict[str, object]) -> str:
@@ -570,7 +572,7 @@ class _Registry:
             "/manifests/"
         )
         failure = self.failures.get(digest)
-        if isinstance(failure, Exception):
+        if isinstance(failure, BaseException):
             raise failure
         if failure is not None:
             return failure
@@ -965,6 +967,92 @@ async def test_a_malformed_body_or_reference_withholds_only_its_pull(case: str) 
     assert result == ObservedLayerBytes(
         by_region={"us-east1": 1_000}, withheld=frozenset({"f" * 12})
     )
+
+
+@pytest.mark.parametrize("case", ["newline path", "nul path", "child request"])
+async def test_an_unbuildable_manifest_request_withholds_only_its_pull(
+    case: str,
+) -> None:
+    """A manifest request httpx cannot build (`InvalidURL`), for the index or the
+    child, withholds that pull while the good pull before it keeps its bytes."""
+    registry = _Registry()
+    good = registry.add(HOST, "proj/ge/good", _image(_layer(_blob("f"), 7)))
+    child = registry.add(HOST, "proj/ge/tool", _image(_layer(_blob("a"), 100)))
+    index = registry.add(HOST, "proj/ge/tool", _index((AMD64, child)))
+    registry.failures[child] = httpx.InvalidURL("unbuildable child request")
+    references = {
+        "newline path": f"{HOST}/proj/ge/a\nb@{good}",
+        "nul path": f"{HOST}/proj/ge/a\x00b@{good}",
+        "child request": f"{HOST}/proj/ge/tool@{index}",
+    }
+    evidence = [
+        _pull(f"{HOST}/proj/ge/good@{good}", {"f" * 12}),
+        _pull(references[case], {"a" * 12}),
+    ]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 7}, withheld=frozenset({"a" * 12})
+    )
+
+
+DEEP_JSON = b"[" * 100_000 + b"]" * 100_000
+
+
+@pytest.mark.parametrize("nested", ["index", "child"])
+async def test_a_manifest_nested_too_deep_to_decode_withholds_only_its_pull(
+    nested: str,
+) -> None:
+    """A hash-correct body nested deeper than `json` decodes (`RecursionError`), as
+    the index or the child, withholds that pull; the good pull keeps its bytes."""
+    registry = _Registry()
+    good = registry.add(HOST, "proj/ge/good", _image(_layer(_blob("f"), 7)))
+    deep = registry.add_body(HOST, "proj/ge/tool", DEEP_JSON)
+    if nested == "child":
+        deep = registry.add(HOST, "proj/ge/tool", _index((AMD64, deep)))
+    evidence = [
+        _pull(f"{HOST}/proj/ge/good@{good}", {"f" * 12}),
+        _pull(f"{HOST}/proj/ge/tool@{deep}", {"a" * 12}),
+    ]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 7}, withheld=frozenset({"a" * 12})
+    )
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError, LookupError])
+@pytest.mark.parametrize("side", ["transport", "decoder"])
+async def test_cancellation_and_unexpected_manifest_errors_still_propagate(
+    side: str, error: type[BaseException], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the expected read and decode failures mean unavailable: cancellation and
+    programming errors from the transport or the decoder reach the caller."""
+    registry = _Registry()
+    good = registry.add(HOST, "proj/ge/good", _image(_layer(_blob("f"), 7)))
+    bad = registry.add(HOST, "proj/ge/tool", _image(_layer(_blob("a"), 100)))
+    bad_body = registry.bodies[(HOST, "proj/ge/tool", bad)]
+    decode = registry_module._json_object
+
+    def decoder(body: bytes | None) -> dict[str, object] | None:
+        """Decode as the resolver does, except that the second pull's body raises."""
+        if body == bad_body:
+            raise error()
+        return decode(body)
+
+    if side == "transport":
+        registry.failures[bad] = error()
+    else:
+        monkeypatch.setattr(registry_module, "_json_object", decoder)
+    evidence = [
+        _pull(f"{HOST}/proj/ge/good@{good}", {"f" * 12}),
+        _pull(f"{HOST}/proj/ge/tool@{bad}", {"a" * 12}),
+    ]
+
+    with pytest.raises(error):
+        await _resolver(registry.handler).observed_layer_bytes(evidence)
 
 
 @pytest.mark.parametrize("rival", ["docker.io", "localhost", "europe", "unread"])

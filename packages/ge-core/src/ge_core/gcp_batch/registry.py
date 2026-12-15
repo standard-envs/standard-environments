@@ -365,18 +365,22 @@ class RegistryImageResolver:
     async def _pinned_manifest(
         self, host: str, path: str, digest: str
     ) -> dict[str, Any] | None:
-        """The manifest whose bytes hash to *digest*, or None when it cannot be read."""
+        """The manifest whose bytes hash to *digest*, or None on an expected read or
+        decode failure; any other error, cancellation included, propagates."""
         if not _FULL_DIGEST.fullmatch(digest):
             return None
         try:
             body = await self._get_body(
                 host, path, "manifests", digest, MANIFEST_ACCEPT
             )
-        except ImageResolveError:
+        except (ImageResolveError, httpx.InvalidURL):
             return None
         if body is None or f"sha256:{hashlib.sha256(body).hexdigest()}" != digest:
             return None
-        return _json_object(body)
+        try:
+            return _json_object(body)
+        except RecursionError:
+            return None
 
     async def _pulled_manifest(
         self, pull: PullEvidence
