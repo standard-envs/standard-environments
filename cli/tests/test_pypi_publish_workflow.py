@@ -49,8 +49,36 @@ def test_both_cli_builds_require_hashes_for_the_shared_backend_lock(
     )
     output = subprocess.check_output(["bash", "-e", "-c", build], text=True)
     commands = [shlex.split(line) for line in output.splitlines()]
-    for package, command in zip(("ge-cli-core", "ge-cli"), commands, strict=True):
+    for package, command in zip(
+        ("standardenvs-core", "standardenvs"), commands, strict=True
+    ):
         assert command[command.index("--package") + 1] == package
+        assert command[command.index("--out-dir") + 1] == f"dist/{package}"
         assert "--require-build-hashes" in command
         constraint = command[command.index("--build-constraints") + 1]
         assert constraint == "images/batch-runner/build-backends/hatchling.txt"
+
+
+@pytest.mark.parametrize("index", ["testpypi", "pypi"])
+def test_each_package_has_its_own_trusted_publisher(index: str) -> None:
+    """Each publisher can upload only the files in its package directory."""
+    jobs = _workflow()["jobs"]
+    job = jobs[f"publish-{index}"]
+    assert job["needs"] == ("build" if index == "testpypi" else "publish-testpypi")
+    assert "github.event_name == 'push'" in job["if"]
+    rows = job["strategy"]["matrix"]["include"]
+    assert job["environment"] == "${{ matrix." + index + " }}"
+    assert sorted((row["package"], row[index]) for row in rows) == [
+        ("standardenvs", f"{index}-cli"),
+        ("standardenvs-core", index),
+    ]
+    publish = next(
+        step
+        for step in job["steps"]
+        if step["uses"].startswith("pypa/gh-action-pypi-publish@")
+    )
+    assert publish["with"]["packages-dir"] == "dist/${{ matrix.package }}/"
+    if index == "testpypi":
+        assert publish["with"]["repository-url"] == "https://test.pypi.org/legacy/"
+    else:
+        assert "repository-url" not in publish["with"]

@@ -35,7 +35,7 @@ test("the landing page keeps its hero, the problem, how it works, early access a
 test("the CLI reference is built and indexed as a public page", () => {
   const html = readBuilt(site.out, "docs/cli/index.html");
   assert.match(html, /<h1>CLI reference<\/h1>/);
-  assert.doesNotMatch(html, /\b(?:uv tool|pip3?) install[^<]*\bge-cli\b/);
+  assert.doesNotMatch(html, /\b(?:uv tool|pip3?) install[^<]*\b(?:ge-cli|standardenvs)\b/);
   assert.match(html, /Version-pinned install commands will be published here after the official release is verified on PyPI/);
   assert.match(html, /reference solution for a score of 1 only if the no-op earns a clean 0/);
   assert.doesNotMatch(html, /dev\.standardenvs\.com|github\.com\/davidbzyk\/general-environments/);

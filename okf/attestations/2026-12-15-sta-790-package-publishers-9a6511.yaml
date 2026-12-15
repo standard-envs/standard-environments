@@ -1,0 +1,93 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:41.721007Z"
+  kind: reread
+  status: pass
+  method: "Read the packaging ADR, runbook and CLI setup section against the package manifests, workflow jobs and guide. Ran the build steps locally, checked each package directory and installed both versions of Python. Did not recheck unrelated guides or run a live upload."
+  details: "The standardenvs distribution provides se. Each index uses separate publishing environments for standardenvs and standardenvs-core."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:41.721007Z"
+  kind: reread
+  status: pass
+  method: "Read the packaging ADR, runbook and CLI setup section against the package manifests, workflow jobs and guide. Ran the build steps locally, checked each package directory and installed both versions of Python. Did not recheck unrelated guides or run a live upload."
+  details: "The standardenvs distribution provides se. Each index uses separate publishing environments for standardenvs and standardenvs-core."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:41.721007Z"
+  kind: reread
+  status: pass
+  method: "Read the packaging ADR, runbook and CLI setup section against the package manifests, workflow jobs and guide. Ran the build steps locally, checked each package directory and installed both versions of Python. Did not recheck unrelated guides or run a live upload."
+  details: "The standardenvs distribution provides se. Each index uses separate publishing environments for standardenvs and standardenvs-core."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:15:45.832193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."

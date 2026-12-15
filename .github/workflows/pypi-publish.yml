@@ -46,9 +46,9 @@ jobs:
       - name: Build both distributions
         run: |
           build_constraints=images/batch-runner/build-backends/hatchling.txt
-          uv build --no-sources --package ge-cli-core --out-dir dist \
+          uv build --no-sources --package standardenvs-core --out-dir dist/standardenvs-core \
             --build-constraints "$build_constraints" --require-build-hashes
-          uv build --no-sources --package ge-cli --out-dir dist \
+          uv build --no-sources --package standardenvs --out-dir dist/standardenvs \
             --build-constraints "$build_constraints" --require-build-hashes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -59,7 +59,16 @@ jobs:
     needs: build
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    environment: testpypi
+    strategy: &publish-packages
+      matrix:
+        include:
+          - package: standardenvs-core
+            testpypi: testpypi
+            pypi: pypi
+          - package: standardenvs
+            testpypi: testpypi-cli
+            pypi: pypi-cli
+    environment: ${{ matrix.testpypi }}
     permissions:
       id-token: write
     steps:
@@ -69,13 +78,15 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
+          packages-dir: dist/${{ matrix.package }}/
           repository-url: https://test.pypi.org/legacy/
 
   publish-pypi:
     needs: publish-testpypi
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
     runs-on: ubuntu-latest
-    environment: pypi
+    strategy: *publish-packages
+    environment: ${{ matrix.pypi }}
     permissions:
       id-token: write
     steps:
@@ -84,3 +95,5 @@ jobs:
           name: cli-distributions
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/${{ matrix.package }}/
