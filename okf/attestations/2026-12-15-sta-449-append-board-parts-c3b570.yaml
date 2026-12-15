@@ -19,3 +19,10 @@
   status: pass
   method: "Compared the Stored as parts inventory with SPLIT, split and assemble in analyze_parts.py and assembleBoard in analyze-board.ts. Other sections were outside this check."
   details: "The inventory now lists tool_names by config alongside cells and task_field."
+- note: "okf/architectures/analyze-board.md"
+  by: "neon/sta-449-append-board-parts"
+  at: "2026-12-15T23:19:43.846158Z"
+  kind: reread
+  status: pass
+  method: "Compared Stored as parts (lines 1448-1485) with SPLIT, APART, REST, split, assemble and assemble_text in services/api/src/ge_api/services/analyze_parts.py (lines 27-150) and assembleBoard and boardFromParts in web/src/data/analyze-board.ts (lines 230-268). Other sections of analyze-board.md were not reread."
+  details: "Documented missing, empty and populated split/assembly behavior for cells, task_field and tool_names, conditional tasks, and server/web part-name assembly order."
