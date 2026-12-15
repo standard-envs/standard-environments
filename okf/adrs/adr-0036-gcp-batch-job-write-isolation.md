@@ -24,7 +24,8 @@ links:
 
 Accepted for [STA-325](https://linear.app/standard-environments/issue/STA-325).
 The first implementation prepares an opt-in canary. Fleet-wide isolation
-requires the remaining rollout.
+requires the remaining rollout. How the worker provisions job accounts is
+open and awaits the principal (see Open question: Phase 2 provisioning).
 
 ## Context
 
@@ -68,10 +69,12 @@ cannot meet the measured workload.
    role-secret access, CAS handoff, relay resume, and writes using the real
    VM identity. Verify sibling-prefix writes are denied using synthetic
    objects. Finish canary jobs before retiring their accounts or rolling
-   back to a worker predating the handle field. The STA-325-PROBE harness can
-   run these checks as the job's own account without a GE submission; whether
-   the canary uses it or a controlled GE submission awaits the principal.
-3. Build per-job provisioning and terminal revocation using the existing job
+   back to a worker predating the handle field. A probe job that runs these
+   checks as the job's own account needs no GE submission; whether the canary
+   uses such a probe or a controlled GE submission awaits the principal
+   (STA-325).
+3. Build per-job provisioning, in the design the principal picks from the
+   open question below, and terminal revocation using the existing job
    lifecycle and recovery paths. Drain or requeue jobs on the shared account,
    then remove its broad access, including inherited grants: its `jobs/`
    `objectAdmin` and bucket-wide `objectViewer`; `roles/editor` on the default

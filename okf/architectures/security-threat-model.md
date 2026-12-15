@@ -504,8 +504,8 @@ A read-only audit of deployed IAM on 2026-12-15 found:
   account, but that does not protect jobs on the shared account. Whether a new
   self-signup account can run such a task on the Batch lane is not traced end
   to end: sign-up grants the contributor role and a personal organization, and
-  the prepaid gate checks only the balance (STA-325-F2-SCOPE). No disclosure
-  was reproduced.
+  the prepaid gate checks only the balance (2026-12-15 research on STA-325).
+  No disclosure was reproduced.
 - The default compute account holds `roles/editor`, and the bucket's legacy
   `projectEditor` and `projectOwner` bindings give project Editors and Owners
   `legacyObjectOwner`, so that account can also write `jobs/`. Cloud Build in
