@@ -62,7 +62,8 @@ call, so grouping by a client trace ID would have shown no runs.
 - **A timer that rebuilds summaries:** Code rule 10 forbids it, and it would be stale between runs.
 
 ## Consequences
-Each indexed SE call adds one summary upsert to its insert's transaction. A delete adds an upsert,
-a start/end recompute and an empty-run delete for each 500 runs it touches. Calls indexed by a
+An index insert adds one summary upsert for each 500 runs its calls touch, in the same
+transaction. A delete adds an upsert, a start/end recompute and an empty-run delete for each 500
+runs it touches. Calls indexed by a
 worker from before this change stay uncounted until the backfill runs after the new worker
 replaces it.
