@@ -454,8 +454,9 @@ job's pinned runner-image digest at its launch boundary.
 
 The toolchain contract covers the Harbor commit, exported requirements,
 bootstrap bytes and image recipe. Launch preparation checks that contract and
-prepares a compatible image automatically when needed. A ge-core-only change
-ships with the worker's wheels and does not require rebuilding the image. The
+prepares a compatible image automatically when needed. Changes confined to
+ge-core/workspace runtime wheels need no image rebuild if the Harbor pin,
+toolchain requirements, bootstrap bytes and image recipe stay unchanged. The
 configured `GE_GCPBATCH__RUNNER_IMAGE` remains a **tag**, such as
 `…/ge/batch-runner:main`; the worker resolves its digest for the job. See
 [runner code ships per job](worker-loop.md#runner-code-ships-per-job-2026-09-23)

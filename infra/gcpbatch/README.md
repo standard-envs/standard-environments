@@ -70,8 +70,10 @@ runner-image digest before launch.
 
 The image contract covers the Harbor pin, exported requirements, bootstrap
 bytes and image recipe. Missing or incompatible toolchain images are prepared
-automatically before a new phase launches. A ge-core-only change ships with the
-worker wheels and does not require an image rebuild. See [runner code ships per
+automatically before a new phase launches. Changes confined to ge-core/workspace
+runtime wheels need no image rebuild if the Harbor pin, toolchain requirements,
+bootstrap bytes and image recipe stay unchanged.
+See [runner code ships per
 job](../../okf/runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23) and
 [automatic runner image preparation](../../okf/runbooks/worker-loop.md#automatic-runner-image-preparation-2026-10-01).
 

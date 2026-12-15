@@ -22,3 +22,24 @@
   kind: reread
   status: pass
   method: "After rebase, re-read only section 9 against current worker-loop.md 1162-1200, 1265-1297 and 1341-1371; control-plane and batch-runner Dockerfiles; runner_code.py 176-224; runner_bootstrap.py 14-18, 38-42, 56-81; runner_contract.py 593-635, 702-726; gcp_batch_runner.py 559-647, 816-837, 1328-1390, 2472-2522; and worker service.py 3535-3541, 3744-3795. Other sections of isolated-worktree-dev-stack.md were not re-read."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/sta-999-batch-rollout"
+  at: "2026-12-15T05:28:55.889881Z"
+  kind: reread
+  status: pass
+  method: "After editing, reread only section 9 against worker-loop.md 1162-1200 and 1225-1371, runner_code.py 177-224, runner_bootstrap.py 56-91, runner_contract.py 185-200, batch-runner Dockerfile 67-91 and 120, and build_batch_runner_image.py 131 and 348; other sections were not reread."
+  details: "Scoped the no-rebuild statement to runtime-wheel changes with image-contract inputs unchanged."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/sta-999-batch-rollout"
+  at: "2026-12-15T05:30:30.791440Z"
+  kind: reread
+  status: pass
+  method: "After final wording edits, reread only section 9 against worker-loop.md 1162-1200 and 1225-1371, runner_code.py 177-224, runner_bootstrap.py 56-91, runner_contract.py 185-200, batch-runner Dockerfile 67-91 and 120, and build_batch_runner_image.py 131 and 348; other sections were not reread."
+  details: "Scoped the no-rebuild statement to runtime-wheel changes with image-contract inputs unchanged."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/sta-999-batch-rollout"
+  at: "2026-12-15T05:33:33.036299Z"
+  kind: reread
+  status: pass
+  method: "After final wording and rebase, reread only section 9 against worker-loop.md 1162-1200 and 1225-1371, runner_code.py 177-224, runner_bootstrap.py 56-91, runner_contract.py 185-200, batch-runner Dockerfile 67-91 and 120, and build_batch_runner_image.py 131 and 348; other sections were not reread."
+  details: "Scoped the no-rebuild statement to runtime-wheel changes with image-contract inputs unchanged."
