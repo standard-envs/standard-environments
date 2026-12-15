@@ -1759,7 +1759,7 @@ count matches what `--apply` links. A filled row is not scanned again, so run `-
 the jobs in flight when the new callback rolled out have finished: a call whose trial lands
 later stays unlinked.
 
-**SE-key run summaries (STA-509, storage, [ADR-0050](../adrs/adr-0050-gateway-key-run-summaries.md)).**
+**SE-key run summaries (STA-509, storage, [ADR-0051](../adrs/adr-0051-gateway-key-run-summaries.md)).**
 The gateway's stored session identifies a run within the indexed call's owner and SE key prefix.
 A call with no session is a run of its own. W3C trace IDs and time gaps do not decide membership.
 The run id is a SHA-256 of the owner, key prefix and session (or the call's object name), so the

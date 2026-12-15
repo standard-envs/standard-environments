@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0050: Gateway key run summaries"
+title: "ADR-0051: Gateway key run summaries"
 description: "A run is the gateway's stored session within one owner's SE key; gateway_key_runs keeps each run's totals, changed in the same transaction as the call row."
 resource: "services/worker/src/ge_worker/gateway_key_runs.py"
 tags: [adr, gateway, call-records, zero]
@@ -21,7 +21,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-509"
 ---
 
-# ADR-0050: Gateway key run summaries
+# ADR-0051: Gateway key run summaries
 
 ## Status
 Accepted for [STA-509](https://linear.app/standard-environments/issue/STA-509), ruled in its
