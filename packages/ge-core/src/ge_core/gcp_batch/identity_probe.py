@@ -29,8 +29,8 @@ _SECRET_RESOURCE = re.compile(r"^projects/[^/]+/secrets/[^/]+(?:/versions/[^/]+)
 class CasProbeStore(Protocol):
     """Minimal CAS interface needed by the canary identity probe."""
 
-    async def get_bytes(self, digest: str) -> bytes:
-        """Read and verify the CAS object at *digest*."""
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        """Read up to *max_bytes* of the CAS object at *digest*."""
         ...
 
     async def put_bytes(
@@ -364,9 +364,9 @@ async def run_probe(config: ProbeConfig, clients: ProbeClients) -> ProbeReport:
         digest = config.cas_read_digest
 
         async def _read_cas() -> str:
-            """Read and verify the specified CAS digest."""
-            data = await cas_storage.get_bytes(digest)
-            return f"read {len(data)} bytes"
+            """Read one byte via ObjectStorage.get_prefix (SN-U14 forbids get_bytes)."""
+            data = await cas_storage.get_prefix(digest, 1)
+            return f"read {len(data)} byte(s)"
 
         checks.append(await _run_allow("cas_read", digest, _read_cas))
 
@@ -383,7 +383,7 @@ async def run_probe(config: ProbeConfig, clients: ProbeClients) -> ProbeReport:
             stored = await cas_storage.put_bytes(
                 payload, content_type="application/json"
             )
-            read_back = await cas_storage.get_bytes(stored.digest)
+            read_back = await cas_storage.get_prefix(stored.digest, len(payload))
             if read_back != payload:
                 raise RuntimeError("CAS read-back did not match written bytes")
             return f"created and verified {stored.digest} ({len(payload)} bytes)"

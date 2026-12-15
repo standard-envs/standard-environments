@@ -100,7 +100,7 @@ class PolicyNamedStore:
 
 
 class PolicyCasStorage:
-    """In-memory CAS stub implementing get_bytes and put_bytes."""
+    """In-memory CAS stub implementing get_prefix and put_bytes."""
 
     def __init__(
         self,
@@ -114,13 +114,13 @@ class PolicyCasStorage:
         self._read_error = read_error
         self._write_error = write_error
 
-    async def get_bytes(self, digest: str) -> bytes:
-        """Return stored bytes for *digest* or raise the configured error."""
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        """Return up to *max_bytes* for *digest* or raise the configured error."""
         if self._read_error is not None:
             raise self._read_error
         if digest not in self.blobs:
             raise FileNotFoundError(digest)
-        return self.blobs[digest]
+        return self.blobs[digest][:max_bytes]
 
     async def put_bytes(
         self, data: bytes, *, content_type: str | None = None
