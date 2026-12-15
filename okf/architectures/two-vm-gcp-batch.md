@@ -311,18 +311,25 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    one phase: Docker's 12-hex layer IDs or BuildKit's full blob digests, one
    `PullEvidence` per pulled reference and platform. It reads the manifest pinned by
    the reference's digest or by the digest the pull printed, never a tag as it stands
-   now. It checks that the manifest bytes hash to that digest and takes the only
-   index entry for the exact platform. A layer bills at its descriptor `size` only
-   when the reported ID matches exactly one layer digest (never the config), every
-   descriptor of that digest gives the same nonnegative integer size, and one AR
-   location alone reported it. The caller passes one store's evidence for one phase,
-   and each digest counts once per call. Everything else is
-   withheld and listed: a tag with no printed digest, an unreadable or altered
-   manifest, an ambiguous platform or ID, conflicting sizes, another region or a
-   non-AR host reporting the same blob, and an AR host written with a port. Evidence
-   `None` is unknown and returns `None` without a registry request. A pull that
-   reported no layers is a verified zero. No cache snapshot, configuration, manifest
-   or NIC byte is ever priced (STA-998). The runner wiring ships separately (STA-988).
+   now. It checks that the manifest bytes hash to that digest. Every descriptor in
+   the index and the manifest must carry a full `sha256` digest and a nonnegative
+   integer `size`, and every index entry a platform with no blank part. It then takes
+   the only index entry for the exact platform. A pull counts only when each ID it
+   reported matches exactly one layer digest and not the config. Each of its layers
+   then bills at its descriptor `size` when every pull gives that digest one size and one
+   AR location alone reported it. The caller passes one store's evidence for one
+   phase, and each digest counts once per call. A pull is withheld whole, with its
+   IDs listed, when it has a tag with no printed digest, an AR host written with a
+   port, an unreadable, altered or malformed manifest or index, a blank or ambiguous
+   platform, or an ID that matches no layer, two layers or the config. Other pulls
+   keep their bytes. A blob that two pulls give different sizes, or that another
+   region or a non-AR host also reported, is withheld by itself. Evidence `None`
+   means the caller has no readable evidence, and the resolver then returns `None`
+   without a registry request. An empty layer set means the store confirmed the image was
+   already cached, so that pull is a verified zero. When only some pulls' output was
+   readable, the caller records the rest as incomplete itself and passes only the
+   confirmed pulls. No cache snapshot, configuration, manifest or NIC byte is ever
+   priced (STA-998). The runner wiring ships separately (STA-988).
    `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its
    `disk_peak_gib` to the disk the phase launched on, read from the worker's own handle. No disk
    reports more than its size, so a real reading never changes, and a forged peak raises the

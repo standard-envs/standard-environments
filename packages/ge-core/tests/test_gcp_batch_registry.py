@@ -555,6 +555,10 @@ class _Registry:
     def add(self, host: str, repository: str, document: dict[str, object]) -> str:
         """Store *document* and return the digest of its exact bytes."""
         body = json.dumps(document, sort_keys=True).encode()
+        return self.add_body(host, repository, body)
+
+    def add_body(self, host: str, repository: str, body: bytes) -> str:
+        """Store *body* as served and return the digest of its exact bytes."""
         digest = "sha256:" + hashlib.sha256(body).hexdigest()
         self.bodies[(host, repository, digest)] = body
         return digest
@@ -727,63 +731,84 @@ async def test_a_manifest_whose_bytes_do_not_match_its_digest_is_withheld() -> N
     )
 
 
-async def test_ambiguous_config_unmatched_and_malformed_ids_are_withheld() -> None:
-    """IDs matching two layers, the config, nothing or no valid form are withheld."""
-    registry = _Registry()
-    twin_a, twin_b = "sha256:" + "ab" * 6 + "0" * 52, "sha256:" + "ab" * 6 + "1" * 52
-    image = registry.add(
-        HOST,
-        "proj/ge/app",
-        _image(_layer(twin_a, 10), _layer(twin_b, 20), _layer(_blob("e"), 30)),
-    )
-    reported = {
+@pytest.mark.parametrize(
+    "bad",
+    [
         "ab" * 6,
         "c" * 12,
         "9" * 12,
         "E" * 12,
         "e" * 6,
+        "sha256:" + "e" * 12,
         CONFIG_DIGEST,
-        "e" * 12,
-    }
-
-    result = await _resolver(registry.handler).observed_layer_bytes(
-        [_pull(f"{HOST}/proj/ge/app@{image}", reported)]
-    )
-
-    assert result == ObservedLayerBytes(
-        by_region={"us-east1": 30}, withheld=frozenset(reported - {"e" * 12})
-    )
-
-
-async def test_malformed_layer_descriptors_never_bill() -> None:
-    """Only a nonnegative integer size bills; a non-list `layers` bills nothing."""
+    ],
+)
+async def test_an_ambiguous_config_unmatched_or_malformed_id_withholds_its_pull(
+    bad: str,
+) -> None:
+    """One ID matching two layers, the config, nothing or no valid form withholds
+    every ID its pull reported, and a separate pull keeps its bytes."""
     registry = _Registry()
+    twin_a, twin_b = "sha256:" + "ab" * 6 + "0" * 52, "sha256:" + "ab" * 6 + "1" * 52
     image = registry.add(
         HOST,
         "proj/ge/app",
         _image(
-            "not-a-descriptor",
-            {"size": 5},
-            _layer(_blob("1"), 1.0),
-            _layer(_blob("2"), True),
-            _layer(_blob("3"), -1),
-            _layer(_blob("4"), "7"),
-            _layer(_blob("5"), 9),
+            _layer(twin_a, 10),
+            _layer(twin_b, 20),
+            _layer(_blob("e"), 30),
+            _layer("sha256:" + "c" * 12 + "1" * 52, 40),
         ),
     )
-    no_layers = registry.add(HOST, "proj/ge/app", {"config": {}, "layers": "x"})
-    reported = {_blob(fill) for fill in "12345"}
+    tool = registry.add(HOST, "proj/ge/tool", _image(_layer(_blob("f"), 7)))
+    evidence = [
+        _pull(f"{HOST}/proj/ge/app@{image}", {bad, "e" * 12}),
+        _pull(f"{HOST}/proj/ge/tool@{tool}", {"f" * 12}),
+    ]
 
-    result = await _resolver(registry.handler).observed_layer_bytes(
-        [
-            _pull(f"{HOST}/proj/ge/app@{image}", reported),
-            _pull(f"{HOST}/proj/ge/app@{no_layers}", {"6" * 12}),
-        ]
-    )
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
 
     assert result == ObservedLayerBytes(
-        by_region={"us-east1": 9},
-        withheld=frozenset(reported - {_blob("5")} | {"6" * 12}),
+        by_region={"us-east1": 7}, withheld=frozenset({bad, "e" * 12})
+    )
+
+
+GOOD_A = _layer(_blob("a"), 100)
+MALFORMED_IMAGES: dict[str, dict[str, object]] = {
+    "short digest": _image(_layer("sha256:" + "a" * 12, 100)),
+    "other algorithm": _image(_layer("other:" + "a" * 64, 100)),
+    "colliding short digest": _image(GOOD_A, _layer("sha256:" + "a" * 12, 100)),
+    "uppercase digest": _image(GOOD_A, _layer("sha256:" + "B" * 64, 1)),
+    "list digest": _image(GOOD_A, {"mediaType": LAYER_TYPE, "digest": [], "size": 1}),
+    "no digest": _image(GOOD_A, {"mediaType": LAYER_TYPE, "size": 5}),
+    "not a descriptor": _image(GOOD_A, "not-a-descriptor"),
+    "float size": _image(GOOD_A, _layer(_blob("b"), 1.0)),
+    "bool size": _image(GOOD_A, _layer(_blob("b"), True)),
+    "negative size": _image(GOOD_A, _layer(_blob("b"), -1)),
+    "string size": _image(GOOD_A, _layer(_blob("b"), "7")),
+    "two sizes": _image(GOOD_A, _layer(_blob("a"), 101)),
+    "layers not a list": {**_image(), "layers": GOOD_A},
+    "config short digest": {**_image(GOOD_A), "config": _layer("sha256:abc", 700)},
+    "no config": {"schemaVersion": 2, "mediaType": MANIFEST_TYPE, "layers": [GOOD_A]},
+}
+
+
+@pytest.mark.parametrize("case", MALFORMED_IMAGES)
+async def test_a_malformed_image_manifest_withholds_its_whole_pull(case: str) -> None:
+    """A hash-correct manifest with any malformed descriptor bills nothing for its
+    pull, even for a well-formed layer, and a separate pull keeps its bytes."""
+    registry = _Registry()
+    image = registry.add(HOST, "proj/ge/app", MALFORMED_IMAGES[case])
+    tool = registry.add(HOST, "proj/ge/tool", _image(_layer(_blob("f"), 7)))
+    evidence = [
+        _pull(f"{HOST}/proj/ge/app@{image}", {"a" * 12}),
+        _pull(f"{HOST}/proj/ge/tool@{tool}", {"f" * 12}),
+    ]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 7}, withheld=frozenset({"a" * 12})
     )
 
 
@@ -838,6 +863,11 @@ async def test_conflicting_sizes_for_one_blob_are_withheld_in_either_order(
         ([(AMD64, "m")], "linux/s390x", False),
         ([(AMD64, "m")], "linux", False),
         ([(AMD64, "m")], "", False),
+        ([(AMD64, "m")], "linux/amd64/", False),
+        ([(AMD64, "m")], "linux//v1", False),
+        ([(AMD64, "m")], "/amd64", False),
+        ([({**AMD64, "variant": ""}, "m")], "linux/amd64", False),
+        ([({**AMD64, "variant": "v1"}, "m")], "linux/amd64/v1", True),
     ],
 )
 async def test_only_one_exact_platform_entry_selects_the_pulled_manifest(
@@ -847,7 +877,9 @@ async def test_only_one_exact_platform_entry_selects_the_pulled_manifest(
     registry = _Registry()
     images = {
         "m": registry.add(HOST, "proj/ge/app", _image(_layer(_blob("a"), 100))),
-        "n": registry.add(HOST, "proj/ge/app", _image(_layer(_blob("a"), 100), {})),
+        "n": registry.add(
+            HOST, "proj/ge/app", _image(_layer(_blob("a"), 100), _layer(_blob("b"), 1))
+        ),
     }
     index = registry.add(
         HOST, "proj/ge/app", _index(*[(p, images[name]) for p, name in entries])
@@ -861,6 +893,77 @@ async def test_only_one_exact_platform_entry_selects_the_pulled_manifest(
         ObservedLayerBytes(by_region={"us-east1": 100}, withheld=frozenset())
         if billed
         else ObservedLayerBytes(by_region={}, withheld=frozenset({"a" * 12}))
+    )
+
+
+MALFORMED_ENTRIES: dict[str, dict[str, object]] = {
+    "list digest, same platform": {"digest": [], "platform": AMD64},
+    "short digest, same platform": {"digest": "sha256:abc", "platform": AMD64},
+    "blank variant": {"digest": _blob("9"), "platform": {**AMD64, "variant": ""}},
+    "blank architecture": {
+        "digest": _blob("9"),
+        "platform": {**AMD64, "architecture": " "},
+    },
+    "no platform": {"digest": _blob("9")},
+    "no size": {"digest": _blob("9"), "platform": AMD64, "size": None},
+    "list digest, other platform": {
+        "digest": [],
+        "platform": {"os": "linux", "architecture": "arm64"},
+    },
+}
+
+
+@pytest.mark.parametrize("case", MALFORMED_ENTRIES)
+async def test_a_malformed_index_entry_withholds_its_pull_without_raising(
+    case: str,
+) -> None:
+    """An index with one malformed entry beside the good amd64 entry withholds its
+    pull rather than guessing or raising, and a separate pull keeps its bytes."""
+    registry = _Registry()
+    image = registry.add(HOST, "proj/ge/app", _image(_layer(_blob("a"), 100)))
+    index = _index((AMD64, image))
+    entries = index["manifests"]
+    assert isinstance(entries, list)
+    entries.append({"mediaType": MANIFEST_TYPE, "size": 1, **MALFORMED_ENTRIES[case]})
+    pinned = registry.add(HOST, "proj/ge/app", index)
+    tool = registry.add(HOST, "proj/ge/tool", _image(_layer(_blob("f"), 7)))
+    evidence = [
+        _pull(f"{HOST}/proj/ge/app@{pinned}", {"a" * 12}),
+        _pull(f"{HOST}/proj/ge/tool@{tool}", {"f" * 12}),
+    ]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 7}, withheld=frozenset({"a" * 12})
+    )
+
+
+@pytest.mark.parametrize(
+    "case", ["not json", "json array", "empty object", "nested index", "bad digest"]
+)
+async def test_a_malformed_body_or_reference_withholds_only_its_pull(case: str) -> None:
+    """A hash-correct body that is no image manifest, or a reference with no full
+    digest, withholds its own pull while the other pull keeps its bytes."""
+    registry = _Registry()
+    app = registry.add(HOST, "proj/ge/app", _image(_layer(_blob("a"), 1_000)))
+    inner = registry.add(HOST, "proj/ge/tool", _index((AMD64, app)))
+    references = {
+        "not json": registry.add_body(HOST, "proj/ge/tool", b"not json"),
+        "json array": registry.add_body(HOST, "proj/ge/tool", b"[]"),
+        "empty object": registry.add_body(HOST, "proj/ge/tool", b"{}"),
+        "nested index": registry.add(HOST, "proj/ge/tool", _index((AMD64, inner))),
+        "bad digest": "sha256:abc",
+    }
+    evidence = [
+        _pull(f"{HOST}/proj/ge/app@{app}", {"a" * 12}),
+        _pull(f"{HOST}/proj/ge/tool@{references[case]}", {"f" * 12}),
+    ]
+
+    result = await _resolver(registry.handler).observed_layer_bytes(evidence)
+
+    assert result == ObservedLayerBytes(
+        by_region={"us-east1": 1_000}, withheld=frozenset({"f" * 12})
     )
 
 

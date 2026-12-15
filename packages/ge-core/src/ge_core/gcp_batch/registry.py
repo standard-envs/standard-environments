@@ -58,6 +58,8 @@ _ARTIFACT_REGISTRY_HOST = re.compile(
 #: A pinned manifest or blob digest, and Docker's 12-hex layer ID (`stringid`).
 _FULL_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _SHORT_ID = re.compile(r"[0-9a-f]{12}")
+#: One `os`, `architecture` or `variant` word; blank or spaced parts are malformed.
+_PLATFORM_PART = re.compile(r"[A-Za-z0-9._-]+")
 #: OCI architecture aliases and default variants, compared as Docker compares them.
 _ARCH_ALIASES = {"x86_64": "amd64", "aarch64": "arm64"}
 _DEFAULT_VARIANT = {"amd64": "v1", "arm64": "v8", "arm": "v7"}
@@ -85,8 +87,8 @@ class ImageMetadata:
 
 @dataclass(frozen=True)
 class PullEvidence:
-    """Layers one image store reported fetching for one pulled reference: Docker's
-    12-hex IDs or BuildKit's full digests, and the manifest digest the pull printed."""
+    """Layers one store reported fetching for one pulled reference (Docker 12-hex IDs
+    or BuildKit digests); empty only when the store confirmed the image was cached."""
 
     reference: str
     platform: str
@@ -378,9 +380,9 @@ class RegistryImageResolver:
 
     async def _pulled_manifest(
         self, pull: PullEvidence
-    ) -> tuple[str, dict[str, Any]] | None:
-        """The AR location and the exact platform manifest *pull* fetched, or None
-        when the pull printed no pinned digest or the registry cannot prove one."""
+    ) -> tuple[str, str, dict[str, int]] | None:
+        """The AR location, config digest and layer sizes *pull* fetched, or None when
+        no pinned digest, exact platform or well-formed manifest proves them."""
         location = registry_region_for(pull.reference)
         wanted = _requested_platform(pull.platform)
         base, at, named = pull.reference.partition("@")
@@ -398,22 +400,24 @@ class RegistryImageResolver:
         if entries is not None:
             pick = _exact_platform_digest(entries, wanted)
             manifest = await self._pinned_manifest(host, path, pick) if pick else None
-        return (location, manifest) if manifest else None
+        image = _image_layers(manifest) if manifest else None
+        return (location, *image) if image is not None else None
 
     async def observed_layer_bytes(
         self, evidence: Collection[PullEvidence] | None
     ) -> ObservedLayerBytes | None:
         """Bill each layer one store reported fetching in one phase, once, at its pinned
-        manifest size; None evidence is unknown and reads no registry (STA-998)."""
+        manifest size; None is unavailable evidence and reads no registry (STA-998)."""
         if evidence is None:
             return None
         claims = [
             (_supplier(pull.reference), i) for pull in evidence for i in pull.layers
         ]
-        sizes: dict[str, set[int | None]] = {}
+        sizes: dict[str, set[int]] = {}
         found: dict[str, set[str]] = {}
         withheld: set[str] = set()
-        read: dict[tuple[str, str, str | None], tuple[str, dict[str, Any]] | None] = {}
+        read: dict[tuple[str, str, str | None], tuple[str, str, dict[str, int]] | None]
+        read = {}
         for pull in evidence:
             # Review (2026-12-15) asked to withhold non-AR pulls: they carry no AR
             # transfer and our images live only on `*-docker.pkg.dev`, so zero is right.
@@ -423,28 +427,22 @@ class RegistryImageResolver:
             key = (pull.reference, pull.platform, pull.manifest_digest)
             if key not in read:
                 read[key] = await self._pulled_manifest(pull)
-            if (pulled := read[key]) is None:
+            pulled = read[key]
+            matched = _matched_layers(pull.layers, *pulled[1:]) if pulled else None
+            if pulled is None or matched is None:
                 withheld.update(pull.layers)
                 continue
-            descriptors = _descriptors(pulled[1])
-            for observed in pull.layers:
-                matched = [d for d in descriptors if _same_blob(observed, d[0])]
-                digests = {digest for digest, _, _ in matched}
-                if len(digests) != 1 or not all(is_layer for *_, is_layer in matched):
-                    withheld.add(observed)
-                    continue
-                digest = digests.pop()
-                sizes.setdefault(digest, set()).update(size for _, size, _ in matched)
+            for observed, digest in matched.items():
+                sizes.setdefault(digest, set()).add(pulled[2][digest])
                 found.setdefault(digest, set()).add(observed)
         by_region: dict[str, int] = {}
         for digest, reported in found.items():
             suppliers = {supplier for supplier, i in claims if _same_blob(i, digest)}
-            size = sizes[digest].pop() if len(sizes[digest]) == 1 else None
-            if len(suppliers) != 1 or size is None:
+            if len(suppliers) != 1 or len(sizes[digest]) != 1:
                 withheld.update(reported)
                 continue
             (_, location) = suppliers.pop()
-            by_region[location] = by_region.get(location, 0) + size
+            by_region[location] = by_region.get(location, 0) + sizes[digest].pop()
         return ObservedLayerBytes(by_region=by_region, withheld=frozenset(withheld))
 
 
@@ -477,17 +475,44 @@ def _same_blob(observed: str, digest: str) -> bool:
     return bool(_SHORT_ID.fullmatch(observed)) and hex_part[:12] == observed
 
 
-def _descriptors(manifest: dict[str, Any]) -> list[tuple[str, int | None, bool]]:
-    """`(digest, exact size or None, is a layer)` for the config and every layer;
-    an unreadable layer list yields no layer, so every reported ID is withheld."""
-    layers = manifest.get("layers")
-    items = [(manifest.get("config"), False)]
-    items += [(item, True) for item in layers] if isinstance(layers, list) else []
-    return [
-        (item["digest"], _exact_size(item.get("size")), is_layer)
-        for item, is_layer in items
-        if isinstance(item, dict) and isinstance(item.get("digest"), str)
-    ]
+def _descriptor(item: object) -> tuple[str, int] | None:
+    """A descriptor's full sha256 digest and exact size, or None if either is bad."""
+    if not isinstance(item, dict) or _exact_size(item.get("size")) is None:
+        return None
+    digest = item.get("digest")
+    return (
+        (digest, item["size"])
+        if isinstance(digest, str) and _FULL_DIGEST.fullmatch(digest)
+        else None
+    )
+
+
+def _image_layers(manifest: dict[str, Any]) -> tuple[str, dict[str, int]] | None:
+    """The config digest and each layer digest's size, or None when any descriptor is
+    malformed or one layer digest is listed with two sizes."""
+    config, layers = _descriptor(manifest.get("config")), manifest.get("layers")
+    if config is None or not isinstance(layers, list):
+        return None
+    sizes: dict[str, int] = {}
+    for item in layers:
+        layer = _descriptor(item)
+        if layer is None or sizes.setdefault(*layer) != layer[1]:
+            return None
+    return config[0], sizes
+
+
+def _matched_layers(
+    observed: frozenset[str], config: str, layers: dict[str, int]
+) -> dict[str, str] | None:
+    """Each reported ID's one layer digest, or None when any ID matches the config,
+    no layer or two layers (an ID of no valid form matches nothing)."""
+    matched: dict[str, str] = {}
+    for item in observed:
+        digests = [digest for digest in layers if _same_blob(item, digest)]
+        if len(digests) != 1 or _same_blob(item, config):
+            return None
+        matched[item] = digests[0]
+    return matched
 
 
 def _exact_size(value: object) -> int | None:
@@ -500,17 +525,25 @@ def _exact_size(value: object) -> int | None:
 def _platform_key(
     os_name: object, arch: object, variant: object = None
 ) -> tuple[str, str, str] | None:
-    """Docker's comparable `(os, arch, variant)`, or None when a part is malformed."""
-    if not (isinstance(os_name, str) and os_name and isinstance(arch, str) and arch):
+    """Docker's comparable `(os, arch, variant)`, or None when a given part is blank
+    or malformed, whether a pull requested it or an index entry lists it."""
+    os_part, arch_part = _platform_part(os_name), _platform_part(arch)
+    variant_part = None if variant is None else _platform_part(variant)
+    if (
+        os_part is None
+        or arch_part is None
+        or (variant is not None and not variant_part)
+    ):
         return None
-    if variant is not None and not isinstance(variant, str):
-        return None
-    arch = _ARCH_ALIASES.get(arch.lower(), arch.lower())
-    return (
-        os_name.lower(),
-        arch,
-        (variant or "").lower() or _DEFAULT_VARIANT.get(arch, ""),
-    )
+    arch_part = _ARCH_ALIASES.get(arch_part, arch_part)
+    return (os_part, arch_part, variant_part or _DEFAULT_VARIANT.get(arch_part, ""))
+
+
+def _platform_part(value: object) -> str | None:
+    """*value* lowercased when it is one non-blank platform word, else None."""
+    if isinstance(value, str) and _PLATFORM_PART.fullmatch(value):
+        return value.lower()
+    return None
 
 
 def _requested_platform(platform: str) -> tuple[str, str, str] | None:
@@ -520,22 +553,23 @@ def _requested_platform(platform: str) -> tuple[str, str, str] | None:
 
 
 def _exact_platform_digest(entries: object, wanted: tuple[str, str, str]) -> str | None:
-    """The one index entry Docker would pull for *wanted*: None when no entry matches
-    or when another entry of the same os and architecture could have been chosen."""
+    """The one index entry Docker would pull for *wanted*: None when any entry is
+    malformed, none matches, or another of the same os and architecture could."""
     if not isinstance(entries, list):
         return None
-    family = [
-        (key, entry.get("digest"))
-        for entry in entries
-        if isinstance(entry, dict) and isinstance(entry.get("platform"), dict)
-        for key in [_entry_platform(entry["platform"])]
-        if key is not None and key[:2] == wanted[:2]
-    ]
+    family: set[tuple[tuple[str, str, str], str]] = set()
+    for entry in entries:
+        descriptor = _descriptor(entry)
+        platform = entry.get("platform") if isinstance(entry, dict) else None
+        key = _entry_platform(platform) if isinstance(platform, dict) else None
+        if descriptor is None or key is None:
+            return None
+        if key[:2] == wanted[:2]:
+            family.add((key, descriptor[0]))
     digests = {digest for _, digest in family}
-    if not family or any(key != wanted for key, _ in family) or len(digests) != 1:
+    if any(key != wanted for key, _ in family) or len(digests) != 1:
         return None
-    digest = digests.pop()
-    return digest if isinstance(digest, str) else None
+    return digests.pop()
 
 
 def _entry_platform(platform: dict[str, Any]) -> tuple[str, str, str] | None:

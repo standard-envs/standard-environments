@@ -54,3 +54,24 @@
   status: pass
   method: "After the review-fix edit, read the observed_layer_bytes passage (lines 309-325, shown in this command) against observed_layer_bytes (registry.py lines 403-450, read in the previous command) and _pinned_manifest/_pulled_manifest (lines 340-402, shown here): one store's evidence for one phase per call, each digest once per call, withheld cases as listed. Other sections were not reverified."
   details: "States the caller contract: one store's evidence for one phase per call, each digest counted once per call."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:57:13.632153Z"
+  kind: reread
+  status: pass
+  method: "After the Stop 2 validation fix, read the observed_layer_bytes passage (lines 309-332, shown in this command) against _pulled_manifest, observed_layer_bytes, _descriptor, _image_layers, _matched_layers, _platform_key/_platform_part and _exact_platform_digest in registry.py, all shown in this command: full sha256 digest and integer size on every descriptor, no blank platform part, whole-pull withholding, per-blob size and supplier conflicts, None for unavailable evidence, empty layers only for a confirmed cache. Other sections were not reverified."
+  details: "Every descriptor and index entry is validated before matching; a malformed or ambiguous pull is withheld whole while other pulls keep their bytes; empty layers mean a store-confirmed cache, and a mixed batch passes only confirmed pulls."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:57:27.149617Z"
+  kind: reread
+  status: pass
+  method: "After the Stop 2 validation fix, read Decision 8 (line 79, shown in this command) against PullEvidence and ObservedLayerBytes (shown here) and observed_layer_bytes, _pulled_manifest, _descriptor, _image_layers, _matched_layers and _exact_platform_digest (shown in full in the previous command): well-formed manifest, whole-pull withholding for malformed descriptors, blank platform parts and ambiguous IDs, one call per store and phase, zero only for a store-confirmed cache. Decisions 1-7 and Consequences were not reverified."
+  details: "Decision 8 adds the well-formed manifest requirement, whole-pull withholding with other pulls kept, and that a pull is zero only when its store confirmed the image was cached."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:57:29.542011Z"
+  kind: reread
+  status: pass
+  method: "After narrowing the wording, read the registry-token bullet (lines 619-624, shown in this command) against _ARTIFACT_REGISTRY_HOST, _artifact_registry_location and RegistryImageResolver._bearer (shown here): the token goes only to an exact <location>-docker.pkg.dev host. The bullet no longer describes a past request to another host. Other sections and TM rows were not reverified."
+  details: "States the exact-host rule for the registry token and why a suffix match is not enough, without implying a live incident."
