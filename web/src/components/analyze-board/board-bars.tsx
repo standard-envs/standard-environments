@@ -4,6 +4,7 @@ import { coverBars, hasTask, passBars, referenceJudgeBars, taskBars, taskGaps, t
 import { bad, say } from "./board-model";
 import { chip, OutsideLineup, Table } from "./board-ui";
 import { rowFit, scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
+import { taskNames, useCardInput } from "./card-choices";
 
 /** A select's classes, as the board's search box draws its frame. */
 const PICKER = "rounded border border-border-soft bg-panel px-2 py-1 text-sm";
@@ -45,8 +46,9 @@ export function BarsRow({ build, draw }: { build: (fit: Fit) => Built; draw: (bu
 /** By task's chart, as on the public page: a search box over a task select, the tasks where the run groups drawn differ most
     first, and each run group's mean on the task picked as upright bars. */
 export function TaskBars({ v, metric, draw }: { v: View; metric: string; draw: (built: Built) => ReactNode }) {
-  const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<string>();
+  const names = useMemo(() => taskNames(v.m), [v.m]);
+  const [query, setQuery] = useCardInput("", names);
+  const [picked, setPicked] = useCardInput<string | undefined>(undefined, names);
   // The table's "Where they differ most" order, so both views open on the same task.
   const order = useMemo(() => [...taskGaps(v, metric, v.lineup).gaps].sort((a, b) => (b.gap ?? -1) - (a.gap ?? -1)).map((g) => g.task), [v, metric]);
   const needle = query.trim().toLowerCase();

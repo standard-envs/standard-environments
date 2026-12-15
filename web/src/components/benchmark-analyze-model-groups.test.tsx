@@ -846,3 +846,111 @@ it("says a Building group is building, not that it has no graded attempts", asyn
   expect(await screen.findByText(BUILDING_PAGE)).toBeInTheDocument();
   expect(screen.queryByText("No graded attempts in this group yet.")).not.toBeInTheDocument();
 });
+
+it("keeps a setup board's display choices through the hidden Standard group's refusal, and drops them for another setup", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  let rows = true, setup = SETUP;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    if (path.endsWith("/model-groups/default")) return { audience: "custom", settings_ids: { custom: setup } };
+    if (path.includes("/model-groups/summary")) return settings({ settings_id: setup });
+    if (/\/leaderboard\/model-groups\?/.test(path)) { if (!rows) throw new CustomBenchmarkRequestError("Service unavailable", 503); return modelPage(); }
+    // The Standard groups behind the setup's board refuse this viewer throughout.
+    if (path.endsWith("/leaderboard/groups/summary")) throw new CustomBenchmarkRequestError("Forbidden", 403);
+    return groupsResponse(path);
+  });
+  const user = userEvent.setup();
+  mount("custom");
+  /** The first card's Table button on the setup's board. */
+  const table = async () => (await screen.findAllByRole("button", { name: "Table" }))[0];
+  await user.click(await table());
+  expect(await table()).toHaveAttribute("aria-pressed", "true");
+  // The page asked for the Standard groups' summary, so the choice is kept through that refusal.
+  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => path.endsWith("/leaderboard/groups/summary"))).toBe(true));
+  // The setup's rows fail, so the board leaves; Refresh brings it back.
+  rows = false;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.queryAllByRole("button", { name: "Table" })).toHaveLength(0));
+  rows = true;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await table()).toHaveAttribute("aria-pressed", "true");
+  setup = "44444444-4444-4444-8444-444444444444";
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(statusSources()).toContainEqual({ kind: "custom", id: FIRST, settingsId: setup }));
+  await waitFor(async () => expect(await table()).toHaveAttribute("aria-pressed", "false"));
+});
+
+const UNAVAILABLE = "saved model-group tasks are unavailable; choose visible tasks";
+/** A Standard group's page read, on a benchmark or a dataset. */
+const standardPage = (path: string) => /\/leaderboard\?/.test(path) || /\/leaderboard\/groups\/[^/]+\/leaderboard/.test(path);
+
+/** The first card's Table button on the setup's board. */
+const table = async () => (await screen.findAllByRole("button", { name: "Table" }))[0];
+/** Open *kind*'s saved setup on Metrics with live notices and press its first card's Table; `server` steers the next answers. */
+async function setupBoardOnTable(kind: "custom" | "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })) {
+  // One server state answers every read: a saved task out of reach marks the summary unavailable and refuses the rows.
+  const server = { hidden: false, rows: [] as number[], summaries: 0, rowReads: 0, standardReads: 0 };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    if (path.endsWith("/model-groups/default")) return { audience: "custom", settings_ids: { custom: SETUP } };
+    if (path.includes("/model-groups/summary")) { server.summaries += 1; return settings({ unavailable: server.hidden }); }
+    if (/\/leaderboard\/model-groups\?/.test(path)) {
+      server.rowReads += 1;
+      const status = server.rows.shift() ?? (server.hidden ? 409 : 0);
+      if (status) throw new CustomBenchmarkRequestError(status === 409 ? UNAVAILABLE : "Service unavailable", status);
+      return modelPage();
+    }
+    // The Standard group behind the setup's board refuses its page in the background throughout, with 404 as the API does.
+    if (standardPage(path)) { server.standardReads += 1; throw new CustomBenchmarkRequestError("saved tasks or runs are unavailable; edit the group to choose evidence", 404); }
+    return groupsResponse(path);
+  });
+  installFakeEventSource();
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  remember(kind, "models");
+  window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? "&leaderboard_models_audience=custom" : ""}`);
+  mount(kind, client, undefined, true);
+  await userEvent.setup().click(await table());
+  expect(await table()).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${FIRST}`));
+  await act(async () => markReady());
+  return server;
+}
+
+/** Deliver the leaderboard notice that reads the setup's rows again and not its summary. */
+const rowsNotice = () => act(async () => emitChange([`leaderboard:${FIRST}`]));
+/** Whether every board status read named the one saved setup. */
+const sameSetup = (kind: "custom" | "dataset") => statusSources().every((source) => JSON.stringify(source) === JSON.stringify({ kind, id: FIRST, settingsId: SETUP }));
+
+it.each(["custom", "dataset"] as const)("opens a %s setup board's cards on their defaults once its rows settle on 409 for unavailable saved tasks", async (kind) => {
+  const server = await setupBoardOnTable(kind);
+  const summaries = server.summaries;
+  server.hidden = true;
+  await rowsNotice();
+  expect(await screen.findByText(UNAVAILABLE)).toBeInTheDocument();
+  expect(screen.queryAllByRole("button", { name: "Table" })).toHaveLength(0);
+  server.hidden = false;
+  await rowsNotice();
+  const back = await table();
+  expect(server.summaries, "MODEL_ROWS_409_SUMMARY_NOT_READ").toBe(summaries);
+  expect(sameSetup(kind), "MODEL_ROWS_409_SAME_SETUP").toBe(true);
+  expect(back, "MODEL_ROWS_409_RESETS_CHOICES").toHaveAttribute("aria-pressed", "false");
+});
+
+it.each(["custom", "dataset"] as const)("keeps a %s setup board's choices through a rows 503 and the Standard group's background 404", async (kind) => {
+  const server = await setupBoardOnTable(kind);
+  await waitFor(() => expect(server.standardReads).toBeGreaterThan(0));
+  server.rows.push(503);
+  await rowsNotice();
+  expect(await screen.findByText("Service unavailable")).toBeInTheDocument();
+  expect(screen.queryAllByRole("button", { name: "Table" })).toHaveLength(0);
+  await rowsNotice();
+  expect(await table(), "MODEL_ROWS_503_KEEPS_CHOICES").toHaveAttribute("aria-pressed", "true");
+});
+
+it.each(["custom", "dataset"] as const)("keeps a %s setup board's choices when a retry answers its rows after a 409", async (kind) => {
+  const server = await setupBoardOnTable(kind, new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0, refetchOnWindowFocus: false } } }));
+  const reads = server.rowReads;
+  server.rows.push(409);
+  await rowsNotice();
+  await waitFor(() => expect(server.rowReads).toBe(reads + 2));
+  expect(screen.queryByText(UNAVAILABLE)).not.toBeInTheDocument();
+  expect(await table(), "MODEL_ROWS_RETRIED_409_KEEPS_CHOICES").toHaveAttribute("aria-pressed", "true");
+});

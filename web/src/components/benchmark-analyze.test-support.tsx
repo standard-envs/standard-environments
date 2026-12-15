@@ -7,6 +7,7 @@ import { IdentityProvider } from "@/lib/identity";
 import { LiveQueryProvider } from "@/lib/live-events.test-support";
 import type { Identity } from "@/contracts";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
+import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import storedBoard from "@/components/analyze-board/fixtures/stored-board.json";
@@ -20,8 +21,8 @@ const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: u
   publishBoard(id: string, parts: unknown) { this.boards.set(id, parts); for (const listener of this.listeners) listener(); } }));
 vi.mock("@/lib/zero-reads", async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
-  const { isZeroRevoked, useZeroReadRevokedAt } = await importOriginal<typeof import("@/lib/zero-reads")>();
-  return { isZeroRevoked, useZeroReadRevokedAt, /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, useZeroRunGroupList: () => syncedState.runGroups, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } },
+  const { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt } = await importOriginal<typeof import("@/lib/zero-reads")>();
+  return { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt, /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, useZeroRunGroupList: () => syncedState.runGroups, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } },
     useZeroBoardParts: (id: string | undefined) => useSyncExternalStore((listener) => { syncedState.listeners.add(listener); return () => { syncedState.listeners.delete(listener); }; },
       () => (id && syncedState.zero ? syncedState.boards.get(id) : undefined)) };
 });
@@ -131,6 +132,9 @@ beforeEach(() => {
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   localStorage.clear();
   vi.clearAllMocks();
+  // Clearing keeps an answer a case set, so each case starts on the stored board's own status and read again.
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async () => BOARD_STATUS as never);
+  vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => BOARD_READ as never);
   HTMLCanvasElement.prototype.getContext = () => null;
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => groupsResponse(path));
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);

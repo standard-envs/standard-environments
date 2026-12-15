@@ -12,6 +12,7 @@ import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip, OutsideLineup } from "./board-ui";
 import { scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
 import { EChart, type ChartHub } from "./echart";
+import { ChoiceCard, HeldChoices, useCardChoice, useHeldBoard } from "./card-choices";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, scopeRefusal, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
@@ -69,13 +70,21 @@ function Listed({ summary, items }: { summary: string; items: readonly string[] 
   return <details className="text-xs text-muted"><summary className="cursor-pointer">{summary}</summary><p className="mt-1">{items.join(", ")}.</p></details>;
 }
 
-/** One card: title, controls, and its chart or table. */
-function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = false }: {
+/** The props one card takes. */
+interface CardProps {
   card: Card; v: View; judge: BoardJudge | null; hub: ChartHub; toggle: (key: string) => void; tau: string; setTau: (t: string) => void;
   /** The card has no neighbour in its row, so it takes the whole row. */
   alone?: boolean;
-}) {
-  const [pressed, setScope] = useState<string | null>(null);
+}
+
+/** One card, whose controls the page keeps for it while the same board comes back. */
+function BoardCard(props: CardProps) {
+  return <ChoiceCard id={props.card.id}><CardBody {...props} /></ChoiceCard>;
+}
+
+/** One card's title, controls, and its chart or table. */
+function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = false }: CardProps) {
+  const [pressed, setScope] = useCardChoice<string | null>("scope", null);
   // A chart follows the lineup until the viewer presses All or Lineup on it; an empty or full lineup draws every run group.
   const scope = pressed ?? (board.lineup.length && board.lineup.length < board.m.ids.length ? "lineup" : "all");
   // A card that draws only the lineup draws every run group as its lineup under All.
@@ -85,12 +94,14 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   const v = useMemo<View>(() => {
     if (card.scope && scope === "lineup") return { ...board, showAll: () => setScope("all") };
     return card.widens ? widened(board) : board;
-  }, [card, scope, board]);
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [view, setView] = useState<"chart" | "table">("chart");
+  }, [card, scope, board, setScope]);
+  const [chosen, setChosen] = useCardChoice<string | null>("metric", null);
+  const [view, setView] = useCardChoice<"chart" | "table">("view", "chart");
   const tabled = !!card.table && (!card.views || view === "table");
   const list = card.list?.(v, judge) ?? [];
   const flat = card.flat?.(v) ?? [];
+  // Review finding (PR 4034, clear a kept measure the card stops offering) does not hold: ADR-0052 keeps it while away, so a
+  // same-board refresh that offers it again shows it again; the fallback writes nothing, and only a measure chip replaces it.
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const showMetrics = list.length > 1 || (card.showSingleMetric && list.length === 1);
   const state = useMemo(() => ({ scope, metric, tau }), [scope, metric, tau]);
@@ -169,7 +180,7 @@ export function alone(cards: readonly Card[], i: number): boolean {
 /** A failed read's HTTP status from either source's client, or null for any other error. */
 const failedStatus = (error: unknown) => (error instanceof CustomBenchmarkRequestError || error instanceof DatasetRequestError ? error.status : null);
 /** A refusal (signed out, access lost, board gone) rather than a failure a later read may clear. */
-const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error) ?? 0);
+export const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error) ?? 0);
 
 /** The key every read of one board starts with. */
 const boardKey = (userId: string, source: BoardSource) => [...analyzeBoardKey(userId, source.id), ...boardSourceKey(source)];
@@ -302,6 +313,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   if (boardRefused && kept !== undefined) setKept(undefined);
   else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
   const shown = boardRefused ? undefined : (fresh ?? (kept?.key === keptKey ? kept.read : undefined));
+  // Bound to the drawn document, not the status, so kept controls only reopen beside the labels they were chosen on.
+  const choices = useHeldBoard(shown ? JSON.stringify([...board, shown.board_id]) : null, boardRefused);
   // The status read is the fresher of the two for the flags, the calculation time and the viewer's own stats.
   const data = useMemo(() => (shown && ids
     ? { ...shown, ...ids, board: { ...shown.board, stats: { ...shown.board.stats, ...viewerStats(ids) } } } : shown), [shown, ids]);
@@ -406,7 +419,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const foldedSectorIds = new Set(detailedSectors.map(({ sector }) => sector.id));
   const foldedCards = CARDS.filter((c) => !foldedSectorIds.has(c.sector) && c.detailed && hasCard(c));
   const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>;
-  return <div className="space-y-5">
+  return <HeldChoices place={choices}><div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>
       <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
@@ -484,5 +497,5 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
         <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
       </section>)}
     </details> : null}
-  </div>;
+  </div></HeldChoices>;
 }

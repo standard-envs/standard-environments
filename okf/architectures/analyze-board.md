@@ -1700,6 +1700,60 @@ held refusal, so a viewer given access sees the board. This holds for custom ben
 dataset and model setup boards (2026-12-13, STA-932: Terra's refused board went back to Loading
 at each re-read).
 
+Since 2026-12-15 (STA-977) each card's display choices outlive a board that leaves and comes back. A
+definition mark drops the shown page's Zero key, so `useOwnedZeroLeaderboardPage` reports the row
+gone and Metrics unmounts `AnalyzeBoard` until REST answers; before this, every card came back on
+its defaults. `BenchmarkAnalyze` now keeps, in memory only (`analyze-board/card-choices.tsx`), fixed
+display choices: Chart or Table, All or Lineup, the measure (p50 or p90 included), a task, tool or
+server table's order and a Show all the viewer pressed, and Tools called's kind. Agreement with a
+reference judge keeps neither its reference judge nor its ROC-AUC, Precision or Recall measure
+(`ReferenceJudgeBars` state): a rerender keeps a pick the board still offers, and each mount opens
+on the first reference judge offered and ROC-AUC. It keeps the display choices for
+one scope (the viewer, role, Zero permission-list generation and revocation time, source, the
+Metrics workspace, and the Standard group and requested partition or the model setup and audience)
+and one drawn board: the board key (viewer, source, effective partition) and that document's
+`board_id`, not the status's. A card reads them as it mounts, and a mounted card looks them up again
+in the first render on another scope or board, so it opens there on its defaults. Searches and By
+task's picked task are never kept (`useCardInput`): REST can name a task the viewer may no longer
+see "hidden task N" under the same `board_id` (see "Rules that hide"), and no field the page reads
+says the aliases are unchanged. A mounted card also clears one in the first render on another scope
+or board, or once any name it searches or picks from is gone, even one its value does not match, so
+a still-valid search or pick can clear: By task's search and pick and the task tables'
+searches compare each task's key, full and short name as one tuple, and each stored task row by its
+key alone (`taskNames`), so a task whose row is gone clears them even when its names read the same,
+as twins named by their keys do; a row that comes back is an addition. Adding a task keeps them if
+the full and short labels of the existing tasks stay the same; a duplicate name can change an
+existing label, which clears them. Tools called's search compares the names of the kind it shows.
+Reordered rows, a name repeated under another configuration, value-only changes and changes the
+input cannot name keep it; each input holds the last names it saw only while mounted. The
+permission-list generation in the scope is account-wide, so a permission change resets
+mounted cards while the board stays open. A 401, 403 or 404 on the drawn board's own reads (the
+groups summary, the page and the group read for a Standard board; the model summary and model rows
+for a model setup's board), the board's own refusal, or a model setup's rows read settling on 409
+because its saved tasks are unavailable (`unavailableRows`), drops the kept choices, so a later
+answer opens every card on its defaults; this holds for custom benchmark, public dataset and model
+setup boards. Any other failed read keeps them, a rows 409 a retry answers included; a Standard
+page answers unavailable saved tasks with 404, which already drops them. A store over a group's
+or setup's row keeps its
+`board_id`; a dataset group or model setup whose page is gone loses its row, and the row built
+later has a new `board_id`, so its choices reset. While a card does not offer a kept measure, as
+when a same-board refresh drops it for a while, it shows the first listed one, as before; a task
+table does the same for a kept order its measure does not offer (`PagedTable`). That fallback
+alone writes nothing, so once the same card, scope and board offer it again it shows again.
+Pressing a measure, the shown one included, replaces the kept measure, and pressing an order
+replaces only the kept order. Other controls are not among these choices.
+The lineup lives in the address (`lineup` on a public dataset board and `model_lineup` on a model
+setup's, through `selectLineup`; `compare` on a custom benchmark board, through `select`) and in
+the viewer's remembered selection for the benchmark (`rememberSelection`, browser storage), which
+fills an address that names none; whether the lineup is collapsed is kept in browser storage per
+viewer. The pass line, Show detailed statistics and the Add run group panel are `AnalyzeBoard`
+state: they last while Metrics keeps it mounted and open on 0.5 and closed when it mounts again.
+The sector axis and term, coverage's line, pass@k's k and switch, and the reference judge and its
+measure (defaults: the first reference judge offered and ROC-AUC) are each card's own state: a pick
+lasts while the card is mounted, gives way to the board's default while the board does not offer
+it, and opens on that default when the card mounts again, as it does after the board's loading,
+building or error state.
+
 ## New trials
 
 `GET .../analyze/new-trials` (custom benchmark or dataset, same parameters and read rule as
