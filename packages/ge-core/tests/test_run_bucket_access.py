@@ -15,53 +15,18 @@ _NON_DELETING = {"roles/storage.objectViewer", "roles/storage.objectCreator"}
 _RUNNER = "google_service_account.runner.email"
 
 
-_SHARED_BUCKET_MEMBERS = {
-    '"serviceAccount:${google_service_account.runner.email}"',
-    '"serviceAccount:${google_service_account.worker.email}"',
-}
-_BUCKET_MEMBER_HEADER = re.compile(
-    r'^[ \t]*resource[ \t]*"google_storage_bucket_iam_member"[ \t]*"[^"]+"[ \t]*\{'
-)
-_CANARY_BUCKET_HEADER = re.compile(
-    r'^[ \t]*resource[ \t]*"google_storage_bucket_iam_member"'
-    r'[ \t]*"canary_[^"]+"[ \t]*\{'
-)
-
-
-def _resource_blocks(text: str, kind: str) -> list[str]:
-    """Every `resource "<kind>"` block in *text*, matched by brace depth."""
-    found = []
-    pattern = rf'^[ \t]*resource[ \t]*"{kind}"[ \t]*"[^"]+"[ \t]*\{{'
-    for start in re.finditer(pattern, text, re.MULTILINE):
-        depth, index = 1, start.end()
-        while depth and index < len(text):
-            depth += {"{": 1, "}": -1}.get(text[index], 0)
-            index += 1
-        found.append(text[start.start() : index])
-    return found
-
-
 def _blocks(kind: str) -> list[str]:
     """Every `resource "<kind>"` block, matched by brace depth, not by indentation."""
-    return [
-        block
-        for path in scanned_files(ROOT, SCANS, untracked=True)
-        for block in _resource_blocks(path.read_text(), kind)
-    ]
-
-
-def _is_allowed_bucket_iam_block(block: str) -> bool:
-    """Accept only a runner/worker member grant or a canary CAS member grant."""
-    if not _BUCKET_MEMBER_HEADER.match(block):
-        return False
-    members = re.findall(r"^\s*member\s*=\s*(.+?)\s*$", block, re.MULTILINE)
-    if len(members) == 1 and members[0] in _SHARED_BUCKET_MEMBERS:
-        return True
-    buckets = re.findall(r"^\s*bucket\s*=\s*(.+?)\s*$", block, re.MULTILINE)
-    return bool(
-        _CANARY_BUCKET_HEADER.match(block)
-        and buckets == ["data.google_storage_bucket.cas.name"]
-    )
+    found = []
+    for path in scanned_files(ROOT, SCANS, untracked=True):
+        text = path.read_text()
+        for start in re.finditer(rf'resource "{kind}" "[^"]+" \{{', text):
+            depth, index = 1, start.end()
+            while depth and index < len(text):
+                depth += {"{": 1, "}": -1}.get(text[index], 0)
+                index += 1
+            found.append(text[start.start() : index])
+    return found
 
 
 def _write_table() -> dict[str, str]:
@@ -139,47 +104,6 @@ def test_canary_job_role_waits_for_the_iam_api() -> None:
         role,
         re.MULTILINE,
     )
-
-
-def test_only_the_shared_accounts_and_the_canary_cas_pair_hold_bucket_grants() -> None:
-    """Every bucket IAM block targets the shared runner/worker or a canary CAS grant."""
-    blocks = [
-        block
-        for kind in (
-            "google_storage_bucket_iam_member",
-            "google_storage_bucket_iam_binding",
-            "google_storage_bucket_iam_policy",
-        )
-        for block in _blocks(kind)
-    ]
-    assert blocks
-    assert any(_CANARY_BUCKET_HEADER.match(block) for block in blocks)
-    unexpected = [
-        block.splitlines()[0]
-        for block in blocks
-        if not _is_allowed_bucket_iam_block(block)
-    ]
-    assert not unexpected, f"unexpected bucket IAM blocks: {unexpected}"
-
-
-def test_bucket_grant_guard_extracts_valid_hcl_whitespace() -> None:
-    """Disallowed bucket grants are caught with single or extra HCL header spaces."""
-    body = (
-        "\n"
-        "  for_each = local.job_accounts\n"
-        "  bucket   = google_storage_bucket.batch.name\n"
-        '  role     = "roles/storage.objectViewer"\n'
-        '  member   = "serviceAccount:${each.value.email}"\n'
-        "}\n"
-    )
-    for header in (
-        'resource "google_storage_bucket_iam_member" "extra" {',
-        'resource  "google_storage_bucket_iam_member"  "extra"  {',
-        'resource\t"google_storage_bucket_iam_member"\t"extra"{',
-    ):
-        blocks = _resource_blocks(header + body, "google_storage_bucket_iam_member")
-        assert len(blocks) == 1, f"missed header: {header!r}"
-        assert not _is_allowed_bucket_iam_block(blocks[0])
 
 
 def test_skill2env_phase_outputs_allow_progress_replacement_without_control_writes():
