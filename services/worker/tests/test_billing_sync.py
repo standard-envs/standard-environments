@@ -11,7 +11,7 @@ from sqlalchemy.dialects import postgresql
 
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.cost_classes import CostClass
-from ge_worker.billing_sync import import_window
+from ge_worker.billing_sync import import_window, line_key
 
 PG = postgresql.dialect()
 
@@ -24,6 +24,7 @@ class _FakeSession:
     seen_keys: list[str] = field(default_factory=list)
     bulk_inserts: list[tuple[str, list[dict[str, Any]]]] = field(default_factory=list)
     added: list[Any] = field(default_factory=list)
+    other_statements: list[str] = field(default_factory=list)
 
     async def scalars(self, stmt: Any) -> list[Any]:
         """Return closed months or already-imported keys based on the queried table."""
@@ -56,6 +57,8 @@ class _FakeSession:
             table = sql.split()[2]
             rows = list(params) if isinstance(params, list) else []
             self.bulk_inserts.append((table, rows))
+        else:
+            self.other_statements.append(sql)
 
 
 def _export_line(
@@ -110,12 +113,56 @@ async def test_import_window_classes_review_runner_external_ip_as_platform() -> 
         by_job["review-runner-1381"]["cost_class"],
         by_job["review-runner-1381"]["cost_class_row"],
         by_job["review-runner-1381"]["cost_class_version"],
-    ) == (CostClass.PLATFORM, "review-runners", "2026-12-12.1")
+    ) == (CostClass.PLATFORM, "review-runners", "2026-12-15.1")
     assert (
         by_job["ge-1d3c-agent"]["cost_class"],
         by_job["ge-1d3c-agent"]["cost_class_row"],
         by_job["ge-1d3c-agent"]["cost_class_version"],
-    ) == (CostClass.RUN_COMPUTE, "batch-vm", "2026-12-12.1")
+    ) == (CostClass.RUN_COMPUTE, "batch-vm", "2026-12-15.1")
+
+
+async def test_import_window_classes_zero_pilot_address_lines_as_always_on() -> None:
+    """The Zero VM's External IP line is always-on under the current version; a
+    lookalike name stays unattributed."""
+    session = _FakeSession()
+    lines = [
+        _export_line(resource_name="ge-dev-zero", batch_job_id=None),
+        _export_line(resource_name="ge-dev-zero-scratch", batch_job_id=None),
+    ]
+
+    written = await import_window(session, lines)  # type: ignore[arg-type]
+
+    assert written == 2
+    _, rows = session.bulk_inserts[0]
+    by_name = {row["resource_name"]: row for row in rows}
+    assert (
+        by_name["ge-dev-zero"]["cost_class"],
+        by_name["ge-dev-zero"]["cost_class_row"],
+        by_name["ge-dev-zero"]["cost_class_version"],
+    ) == (CostClass.ALWAYS_ON, "zero-pilot", "2026-12-15.1")
+    assert (
+        by_name["ge-dev-zero-scratch"]["cost_class"],
+        by_name["ge-dev-zero-scratch"]["cost_class_row"],
+        by_name["ge-dev-zero-scratch"]["cost_class_version"],
+    ) == (CostClass.UNATTRIBUTED, None, "2026-12-15.1")
+
+
+async def test_import_window_restates_a_held_zero_pilot_key_under_the_new_row() -> None:
+    """A later line for a held key is classed by the current row and the import
+    writes no statement but the insert, so stored rows keep their class."""
+    line = _export_line(resource_name="ge-dev-zero", batch_job_id=None)
+    session = _FakeSession(seen_keys=[line_key(line)])
+
+    await import_window(session, [line])  # type: ignore[arg-type]
+
+    _, rows = session.bulk_inserts[0]
+    assert rows[0]["is_restatement"] is True
+    assert (
+        rows[0]["cost_class"],
+        rows[0]["cost_class_row"],
+        rows[0]["cost_class_version"],
+    ) == (CostClass.ALWAYS_ON, "zero-pilot", "2026-12-15.1")
+    assert session.other_statements == []
 
 
 async def test_import_window_learns_transfer_sku_prices_as_bill_export_fallback() -> (

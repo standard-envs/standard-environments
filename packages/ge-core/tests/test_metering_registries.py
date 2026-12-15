@@ -143,6 +143,72 @@ def test_cost_classes(facts, expected):
     assert classify(facts)[0] is expected
 
 
+@pytest.mark.parametrize(
+    ("sku", "resource"),
+    [
+        ("E2 Instance Core running in Americas", "ge-dev-zero"),
+        (
+            "E2 Instance Core running in Americas",
+            "projects/453345977606/instances/ge-dev-zero",
+        ),
+        ("External IP Charge on a Standard VM", "ge-dev-zero"),
+        ("Balanced PD Capacity", "ge-dev-zero"),
+        ("SSD backed PD Capacity", "ge-dev-zero-data"),
+        ("SSD backed PD Capacity", "projects/453345977606/disks/ge-dev-zero-data"),
+    ],
+)
+def test_zero_pilot_vm_and_data_disk_are_always_on(sku, resource):
+    """The Zero VM's and its data disk's Compute Engine lines are always-on cost."""
+    facts = BillLineFacts("Compute Engine", sku, resource, False)
+
+    assert classify(facts) == (CostClass.ALWAYS_ON, "zero-pilot")
+
+
+@pytest.mark.parametrize(
+    "resource",
+    [
+        None,
+        "ge-dev-zero-scratch",
+        "ge-dev-zero2",
+        "ge-dev-zero-data-old",
+        "xge-dev-zero",
+        "projects/453345977606/instances/ge-dev-zero-extra",
+    ],
+)
+def test_zero_pilot_row_leaves_near_misses_unattributed(resource):
+    """A name that only starts like the pilot's, or no name at all, is not claimed."""
+    facts = BillLineFacts(
+        "Compute Engine", "E2 Instance Core running in Americas", resource, False
+    )
+
+    assert classify(facts) == (CostClass.UNATTRIBUTED, None)
+
+
+def test_zero_pilot_row_claims_only_compute_engine_lines():
+    """The pilot's name under another service keeps that service's row, or none."""
+    other = BillLineFacts("Vertex AI", "Training", "ge-dev-zero", False)
+    storage = BillLineFacts("Cloud Storage", "Standard Storage", "ge-dev-zero", False)
+
+    assert classify(other) == (CostClass.UNATTRIBUTED, None)
+    assert classify(storage) == (CostClass.ALWAYS_ON, "cloud-storage")
+
+
+def test_zero_pilot_row_comes_after_the_job_review_and_reservation_rows():
+    """A job label, a review-runner job id or a reservation name wins over the name."""
+    sku = "E2 Instance Core running in Americas"
+    job = BillLineFacts("Compute Engine", sku, "ge-dev-zero", True)
+    review = BillLineFacts(
+        "Compute Engine", sku, "ge-dev-zero", True, batch_job_id="review-runner-1381"
+    )
+    reservation = BillLineFacts("Compute Engine", sku, "ge-dev-zero-res", False)
+    main = BillLineFacts("Compute Engine", sku, "ge-dev-main", False)
+
+    assert classify(job) == (CostClass.RUN_COMPUTE, "batch-vm")
+    assert classify(review) == (CostClass.PLATFORM, "review-runners")
+    assert classify(reservation) == (CostClass.PLATFORM, "reservation-hold")
+    assert classify(main) == (CostClass.ALWAYS_ON, "control-plane-vms")
+
+
 def test_review_runner_external_ip_matches_by_batch_job_id():
     """Review-runner lines without a resource name classify as platform via job id."""
     ext_ip_review = BillLineFacts(
@@ -173,7 +239,7 @@ def test_review_runner_external_ip_matches_by_batch_job_id():
         True,
     )
 
-    assert COST_CLASS_VERSION == "2026-12-12.1"
+    assert COST_CLASS_VERSION == "2026-12-15.1"
     assert classify(ext_ip_review) == (CostClass.PLATFORM, "review-runners")
     assert classify(ext_ip_user) == (CostClass.RUN_COMPUTE, "batch-vm")
     assert classify(ext_ip_user_substring) == (CostClass.RUN_COMPUTE, "batch-vm")

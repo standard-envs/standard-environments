@@ -21,7 +21,7 @@ class CostClass(StrEnum):
 
 
 #: Bumped whenever a row below changes; every imported bill line stores the version.
-COST_CLASS_VERSION = "2026-12-12.1"
+COST_CLASS_VERSION = "2026-12-15.1"
 
 #: Export labels that tie a Compute Engine line to one platform run.
 JOB_LABELS = frozenset({"batch-job-id", "ge-job-id"})
@@ -97,6 +97,13 @@ COST_CLASS_ROWS: tuple[CostClassRow, ...] = (
         "Compute Engine",
         CostClass.ALWAYS_ON,
         resource=r"(^|/)ge-dev-(main|temporal)(-scratch)?$",
+    ),
+    # The Zero pilot VM and its 50 GiB data disk, both declared in `zero.tf`.
+    CostClassRow(
+        "zero-pilot",
+        "Compute Engine",
+        CostClass.ALWAYS_ON,
+        resource=r"(^|/)ge-dev-zero(-data)?$",
     ),
     CostClassRow(
         "batch-base-images",

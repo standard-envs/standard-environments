@@ -320,8 +320,15 @@ holds, Cloud Build and review runners are platform lines. A review runner is a B
 `review-runners` row claims a review runner's lines by resource name before `batch-vm` does,
 and since `2026-12-12.1` (STA-842) a second `review-runners` row also claims Compute Engine
 lines whose `batch_job_id` starts with `review-runner-` (such as External IP lines, which omit
-`resource_name`), so allocation no longer splits their cost over users' attempts. Lines imported
-before each rule keep their class. `failure_class` applies the same reasons to evaluation
+`resource_name`), so allocation no longer splits their cost over users' attempts. Since
+`2026-12-15.1` (STA-1000) a `zero-pilot` row, after `control-plane-vms`, claims Compute Engine
+lines whose resource is `ge-dev-zero` (the Zero VM) or `ge-dev-zero-data` (its data disk), bare or
+as a path, as always-on, once the job and review-runner rows have passed on them; these lines were
+unattributed. The owner's month view now counts them under always-on Compute Engine. Allocation
+reads only `run_compute` lines and charges read none, so both are unmoved. `is_transfer_bill_line`
+keeps its own control-plane regex, so Zero's egress stays out of owner transfer billed cents. Lines
+imported before each rule keep their class, so a key restated after a release can sit in both
+classes. `failure_class` applies the same reasons to evaluation
 statistics: a system error kind or platform reason is `system` and stays out of a
 model's rates (GE Analyze's export and Compare runs), anything else is `agent`;
 `USER_PAID_REASONS` changes only the payer, so `artifact_collection_failed` stays `system`.
