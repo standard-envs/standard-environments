@@ -57,8 +57,10 @@ scope or board. Other failures keep them. A store over a group's or setup's row 
 (`analyze_stats.py`), and the row built later has a new `board_id`, so its choices reset.
 
 Nothing goes to storage, no read or timer is added, and the board's rows and documents are
-not kept. The pass line, lineup, detailed statistics and sector, coverage, pass and
-reference-judge pickers keep their own state.
+not kept. Other controls keep their existing homes: the lineup in the address and the
+remembered selection, its collapse in browser storage, and the pass line, detailed statistics and
+the sector, coverage, pass and reference-judge pickers in component state, which opens on its
+defaults when it mounts again (`analyze-board.md` lists each).
 
 ## Consequences
 

@@ -21,8 +21,8 @@ function PagedTable({ v, noun, headers, rows, names, sorts, empty, matchesAll }:
   sorts: [key: string, label: string][]; empty: string; matchesAll?: (query: string) => boolean;
 }) {
   const tasks = useMemo(() => taskNames(v.m), [v.m]);
-  // Review finding (PR 4034, clear the search when this table loses a searched row) does not hold: the input ruling clears a task
-  // search when a task's key, label, alias or details change, and keeps it through value-only changes such as a lost cell.
+  // Review finding (PR 4034, clear the search when this table loses a searched row) does not hold: `useCardInput` over `taskNames`
+  // clears a task search when a task's key, full or short name changes or its stored row disappears, and keeps it through value-only changes such as a lost cell.
   const [query, setQuery] = useCardInput("", names ?? tasks);
   const [all, setAll] = useCardChoice(`${noun}:all`, false);
   const [picked, setOrder] = useCardChoice(`${noun}:order`, sorts[0]?.[0] ?? "");

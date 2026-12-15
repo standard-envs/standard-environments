@@ -1711,9 +1711,17 @@ opens every card on its defaults; this holds for custom benchmark, public datase
 boards. Any other failed read keeps them. A store over a group's or setup's row keeps its
 `board_id`; a dataset group or model setup whose page is gone loses its row, and the row built
 later has a new `board_id`, so its choices reset. A kept choice the board no longer offers falls
-back as before: the first listed measure or order. The pass line, the lineup, detailed statistics
-and the sector, coverage, pass and reference-judge pickers are not among these choices and keep
-their own state; the lineup stays in the address and the remembered selection (`selectLineup`).
+back as before: the first listed measure or order. Other controls are not among these choices.
+The lineup lives in the address (`lineup` on a public dataset board and `model_lineup` on a model
+setup's, through `selectLineup`; `compare` on a custom benchmark board, through `select`) and in
+the viewer's remembered selection for the benchmark (`rememberSelection`, browser storage), which
+fills an address that names none; whether the lineup is collapsed is kept in browser storage per
+viewer. The pass line, Show detailed statistics and the Add run group panel are `AnalyzeBoard`
+state: they last while Metrics keeps it mounted and open on 0.5 and closed when it mounts again.
+The sector axis and term, coverage's line, pass@k's k and switch, and the reference judge and its
+measure are each card's own state: a pick lasts while the card is mounted, gives way to the
+board's default while the board does not offer it, and opens on that default when the card mounts
+again, as it does after the board's loading, building or error state.
 
 ## New trials
 

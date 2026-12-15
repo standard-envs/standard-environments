@@ -100,6 +100,20 @@
   by: "claude/sta-977-card-choices"
   at: "2026-12-15T20:02:50.069815Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the STA-977 paragraph (lines 1684-1716) after rewording its last sentence, against benchmark-analyze.tsx selectLineup (865-872: URL and rememberSelection), analyze-board.tsx local state (323-325: tau, picking, detailed) and a grep of every useCardChoice/useCardInput use in web/src non-test tsx; sector, coverage, pass and reference-judge picker code not read; other sections not reread."
-  details: "The pass line, lineup, detailed statistics and pickers are not among the kept card choices and keep their own state; the lineup stays in the address and remembered selection (cubic finding on PR 4034)."
+  details: "The pass line, lineup, detailed statistics and pickers are not among the kept card choices and keep their own state; the lineup stays in the address and remembered selection (cubic finding on PR 4034).\nRetraction: Retracts the 20:02:50Z reread: its details stamped the sector, coverage, pass and reference-judge pickers as keeping their own state while its method says their code was not read (cubic finding on PR 4034)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T20:35:49.572052Z"
+  kind: reread
+  status: pass
+  method: "Reread the STA-977 paragraph (lines 1684-1724) after rewriting its last sentences from a control inventory, against: benchmark-analyze.tsx 520-575 (copySelection, rememberSelection, restore into the address), 676-684, 848-873 (select writes compare, selectLineup writes lineup/model_lineup) and 985-1010 (AnalyzeBoard mounts, no key); leaderboard-grouping.ts:13-15; analyze-board.tsx collapse storage (grep 35-51), 286-330 (tau 0.5, picking, detailed useState), 365-380, card keys (480, 491, 495) and early returns (381-386); board-sectors.tsx 27-42 and 92-112; board-bars.tsx 78-112 and 128-140; card-choices.tsx 80-111; a grep of useState, storage, history and router calls over web/src/components/analyze-board. Not run in a browser; other sections not reread."
+  details: "Corrects the retracted 20:02:50Z stamp. The lineup lives in the address (lineup, model_lineup or compare) and the remembered selection; its collapse in browser storage per viewer; the pass line, detailed statistics and Add run group in AnalyzeBoard state; each card's pickers in the card's own state, falling back to the board's default and opening on it when the card mounts again."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "claude/sta-977-card-choices"
+  at: "2026-12-15T20:35:54.843020Z"
+  kind: reread
+  status: pass
+  method: "Reread the Decision paragraph on other controls (lines 57-63) after its edit, against the same control inventory as the analyze-board.md reread of this commit (benchmark-analyze.tsx select, selectLineup, rememberSelection; analyze-board.tsx state and collapse storage; board-sectors.tsx and board-bars.tsx picker state). Other ADR lines not reread after this edit."
+  details: "Other controls keep their existing homes: the lineup in the address and remembered selection, its collapse in browser storage, the pass line, detailed statistics and pickers in component state that opens on defaults when it mounts again."
