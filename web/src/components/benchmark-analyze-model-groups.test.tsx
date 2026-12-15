@@ -898,8 +898,8 @@ async function setupBoardOnTable(kind: "custom" | "dataset", client = new QueryC
       if (status) throw new CustomBenchmarkRequestError(status === 409 ? UNAVAILABLE : "Service unavailable", status);
       return modelPage();
     }
-    // The Standard group behind the setup's board refuses its page in the background throughout.
-    if (standardPage(path)) { server.standardReads += 1; throw new CustomBenchmarkRequestError("saved tasks or runs are unavailable; edit the group to choose evidence", 409); }
+    // The Standard group behind the setup's board refuses its page in the background throughout, with 404 as the API does.
+    if (standardPage(path)) { server.standardReads += 1; throw new CustomBenchmarkRequestError("saved tasks or runs are unavailable; edit the group to choose evidence", 404); }
     return groupsResponse(path);
   });
   installFakeEventSource();
@@ -934,7 +934,7 @@ it.each(["custom", "dataset"] as const)("opens a %s setup board's cards on their
   expect(back, "MODEL_ROWS_409_RESETS_CHOICES").toHaveAttribute("aria-pressed", "false");
 });
 
-it.each(["custom", "dataset"] as const)("keeps a %s setup board's choices through a rows 503 and the Standard group's background 409", async (kind) => {
+it.each(["custom", "dataset"] as const)("keeps a %s setup board's choices through a rows 503 and the Standard group's background 404", async (kind) => {
   const server = await setupBoardOnTable(kind);
   await waitFor(() => expect(server.standardReads).toBeGreaterThan(0));
   server.rows.push(503);
