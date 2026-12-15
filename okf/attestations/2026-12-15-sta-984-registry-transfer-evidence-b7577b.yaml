@@ -124,3 +124,17 @@
   status: pass
   method: "Read the corrected Decision 8 (line 79) against the size and found loops of observed_layer_bytes in gcp_batch/registry.py, shown in the same command. Decisions 1-7 and Consequences were not reverified."
   details: "Review round 1 of PR 4022, orchestrator correction: only a reported ID that matches exactly one layer of its pull's eligible manifest claims that layer's size, even when a different ID withholds the pull; unreported descriptors claim none."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:19:27.875046Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because covers lists control_plane_allowlist.toml. Searched the 137-line body (after frontmatter), shown in the same command, for allowlist, SCRATCH, DERIVED, download_to_filename, gcs_storage, GcsStorage, extract_dir, put_file, catalog, TMPDIR, /run/ge, tempfile and staging: zero occurrences of each. The note is a deprecated Skill2Env tombstone; its full body was not re-read."
+  details: "Dependency-only: the control-plane allowlist gains one SCRATCH row for GcsStorage._download_to calling download_to_filename. Skill2Env entries and nothing this tombstone describes changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:19:37.496648Z"
+  kind: reread
+  status: pass
+  method: "Read the edited SCRATCH writers sentence (lines 1291-1297) against the SCRATCH rows in control_plane_allowlist.toml, TMPDIR=/run/ge in infra/main-vm/compose.yaml, CatalogSearchHolder._load_newest's extract_dir call, docs_seed's put_file call, and GcsStorage._extract_dir and the _upload_file duplicate fallback (mkstemp, _download_file, unlink in finally), all shown in the same command; test_control_plane_stores_nothing passes. The rest of the runbook was not re-read."
+  details: "STA-984: the SCRATCH writers sentence adds the GCS adapter's staged download, the archive the API extracts the catalog search index from or a guide seed's duplicate upload it verifies, removed before the call returns."
