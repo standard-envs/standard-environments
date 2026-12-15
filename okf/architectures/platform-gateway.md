@@ -1775,7 +1775,8 @@ subtracts its old contribution and adds the new one. Each summary upsert locks i
 order. After a removal, one `UPDATE` recomputes start and end from the run's remaining calls, and
 a run with no calls left is deleted. No page reads these rows yet, and Zero does not publish them.
 
-After the new worker has replaced the old one, run the existing `call_record_backfill --apply`.
+Once the new worker has replaced the old one and the jobs in flight at the callback rollout have
+finished, as above, run the existing `call_record_backfill --apply`.
 It also counts every unmarked SE row into its run in keyset batches, without downloading objects.
 Each batch locks its source rows and writes their markers and summaries in one transaction. A
 rerun does not count marked rows again, and a dry run commits nothing. The migration changes no

@@ -93,7 +93,20 @@ async def test_record_deletes_update_only_returned_run_contributions(
         await records.backfill_creation_times(session, bucket)
 
     deletion = next(s for s in statements if isinstance(s, sa.sql.dml.Delete))
-    assert set(deletion._returning) == set(GatewayCallRecord.__table__.c)
+    # Only the fields apply_call_changes reads come back, not the whole row.
+    assert {column.name for column in deletion._returning} == {
+        "user_id",
+        "se_key_prefix",
+        "run_summary_id",
+        "session",
+        "prompt_tokens",
+        "completion_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "cost_usd",
+        "started_at",
+        "ended_at",
+    }
     changes.assert_awaited_once_with(session, returned, [])
     start = steps.index("delete")
     assert steps[start : start + 2] == ["delete", "apply"]

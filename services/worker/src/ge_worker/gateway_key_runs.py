@@ -23,6 +23,19 @@ METRICS = (
 )
 COUNTERS = ("call_count", *METRICS, *(f"{name}_known" for name in METRICS))
 KEYS = ("user_id", "se_key_prefix", "run_id")
+# The call columns apply_call_changes reads; a writer returns these and no others.
+COUNTED_COLUMNS = tuple(
+    GatewayCallRecord.__table__.c[name]
+    for name in (
+        "user_id",
+        "se_key_prefix",
+        "run_summary_id",
+        "session",
+        *METRICS,
+        "started_at",
+        "ended_at",
+    )
+)
 # 2026-12-15 scratch run: removing 3,964 runs in one statement failed on asyncpg's
 # 32,767-parameter limit (17 a run); every run is still written, 500 at a time.
 WRITE_BATCH = 500

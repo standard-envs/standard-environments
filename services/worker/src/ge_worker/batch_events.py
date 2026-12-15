@@ -47,7 +47,11 @@ from ge_worker.activities import (
     TRACE_CONVERSIONS,
     WakeTable,
 )
-from ge_worker.gateway_key_runs import apply_call_changes, run_summary_id
+from ge_worker.gateway_key_runs import (
+    COUNTED_COLUMNS,
+    apply_call_changes,
+    run_summary_id,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -366,7 +370,7 @@ def call_record_insert(rows: list[dict[str, Any]]) -> Any:
             ).where(~tombstoned(source.c.user_id), ~deleted),
         )
         .on_conflict_do_nothing(index_elements=["object_name"])
-        .returning(*table.c)
+        .returning(*COUNTED_COLUMNS)
     )
 
 

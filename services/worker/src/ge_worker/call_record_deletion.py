@@ -31,7 +31,7 @@ from ge_api.services.se_key_access import (
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_cli_core.scrubber import scrub
 from ge_worker.call_record_config import bucket_name_for_subscription
-from ge_worker.gateway_key_runs import apply_call_changes
+from ge_worker.gateway_key_runs import COUNTED_COLUMNS, apply_call_changes
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +120,7 @@ def missing_rows_delete(user_id: str, names: list[str]) -> Any:
             GatewayCallRecord.object_name
             == sa.any_(sa.literal(names, sa.ARRAY(sa.Text))),
         )
-        .returning(*GatewayCallRecord.__table__.c)
+        .returning(*COUNTED_COLUMNS)
     )
 
 
@@ -162,6 +162,8 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
         # An index row whose object is gone is stale under any request, so a newer
         # request arriving mid-pass does not undo this pass's cleanup.
         removed = await session.execute(missing_rows_delete(user_id, missing))
+        # Review (#4014), shown invalid: batching is a cap no measured incident needs
+        # (Code rule 12); the rows carry only the counted columns, for this pass only.
         await apply_call_changes(
             session, [dict(row) for row in removed.mappings().all()], []
         )
@@ -269,7 +271,7 @@ async def backfill_creation_times(session: AsyncSession, bucket: Any) -> None:
                 removed = await session.execute(
                     sa.delete(GatewayCallRecord)
                     .where(predicate)
-                    .returning(*GatewayCallRecord.__table__.c)
+                    .returning(*COUNTED_COLUMNS)
                 )
                 await apply_call_changes(
                     session, [dict(row) for row in removed.mappings().all()], []
@@ -323,7 +325,7 @@ async def settle_expiry(
             GatewayCallRecord.object_name == name,
             GatewayCallRecord.object_created_at == created,
         )
-        .returning(*GatewayCallRecord.__table__.c)
+        .returning(*COUNTED_COLUMNS)
     )
     await apply_call_changes(
         session, [dict(row) for row in removed.mappings().all()], []

@@ -620,7 +620,20 @@ async def test_run_summaries_count_only_inserted_call_records(monkeypatch) -> No
     await batch_events.store_call_records(session, notices)
 
     statement = session.execute.await_args.args[0]
-    assert set(statement._returning) == set(GatewayCallRecord.__table__.c)
+    # Only the fields apply_call_changes reads come back, not the whole row.
+    assert {column.name for column in statement._returning} == {
+        "user_id",
+        "se_key_prefix",
+        "run_summary_id",
+        "session",
+        "prompt_tokens",
+        "completion_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "cost_usd",
+        "started_at",
+        "ended_at",
+    }
     changes.assert_awaited_once_with(session, [], accepted)
     confirmed = confirm.await_args.args[1]
     assert {row["call_id"] for row in confirmed} == {"accepted", "duplicate", "job"}

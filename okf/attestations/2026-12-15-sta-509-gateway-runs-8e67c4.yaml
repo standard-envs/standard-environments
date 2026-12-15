@@ -47,3 +47,17 @@
   status: pass
   method: "Displayed all 69 lines of ADR-0051 (renamed from the branch's ADR-0050 after main's d505ceca4 took that number; only the title and heading changed) on the rebase onto 0994c9eb9, and checked each section against the code in the same command: run_summary_id's SHA-256, WRITE_BATCH = 500, the start/end recompute and call_count = 0 delete in apply_call_changes, store_call_records' ON CONFLICT DO NOTHING and apply_call_changes call, three RETURNING deletes in call_record_deletion, FOR UPDATE in _fill and _seed_runs, and no op.execute data change in the 20261206 migration. Decision 5 (Zero display) describes PR2 and has no code yet. The Context's 2026-12-06 counts were taken from the ticket, not recounted."
   details: "ADR-0051 is new in this PR; its text matches the code, which is patch-identical to 244bb0488."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T05:20:04.052438Z"
+  kind: reread
+  status: pass
+  method: "Displayed platform-gateway.md lines 1744-1786 (the 'Backfill' paragraph and the STA-509 run-summary paragraphs) and worker-loop.md lines 306-331 (the call-record consumer and backfill sentences) after adding the wait for jobs in flight at the callback rollout, and checked them against the uncommitted fix: the three call_record_deletion deletes and call_record_insert return COUNTED_COLUMNS, each delete still subtracts only the rows its RETURNING names, and the backfill text matches _fill/_seed_runs. The rest of both notes was not reread in this step."
+  details: "PR 4014 review: the backfill instruction now names both conditions (new worker in place, callback-rollout jobs finished), matching the existing 'Backfill' rule."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T05:20:04.052438Z"
+  kind: reread
+  status: pass
+  method: "Displayed platform-gateway.md lines 1744-1786 (the 'Backfill' paragraph and the STA-509 run-summary paragraphs) and worker-loop.md lines 306-331 (the call-record consumer and backfill sentences) after adding the wait for jobs in flight at the callback rollout, and checked them against the uncommitted fix: the three call_record_deletion deletes and call_record_insert return COUNTED_COLUMNS, each delete still subtracts only the rows its RETURNING names, and the backfill text matches _fill/_seed_runs. The rest of both notes was not reread in this step."
+  details: "PR 4014 review: the backfill instruction now names both conditions (new worker in place, callback-rollout jobs finished), matching the existing 'Backfill' rule."

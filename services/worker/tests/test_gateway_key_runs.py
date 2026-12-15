@@ -7,7 +7,12 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from ge_worker.gateway_key_runs import apply_call_changes, run_summary_id, summary_rows
+from ge_worker.gateway_key_runs import (
+    COUNTED_COLUMNS,
+    apply_call_changes,
+    run_summary_id,
+    summary_rows,
+)
 
 
 def call(name="first", session="run", **changes):
@@ -29,6 +34,15 @@ def call(name="first", session="run", **changes):
     row.update(changes)
     row["run_summary_id"] = run_summary_id(row)
     return row
+
+
+def test_rows_holding_only_the_returned_columns_give_the_same_deltas():
+    """A writer's RETURNING list still carries every field the deltas read."""
+    full = [call(), call("second", session=None, prompt_tokens=None)]
+    names = {column.name for column in COUNTED_COLUMNS}
+    narrow = [{key: row[key] for key in names} for row in full]
+    assert summary_rows(narrow, []) == summary_rows(full, [])
+    assert summary_rows([], narrow) == summary_rows([], full)
 
 
 def test_run_identity_uses_session_not_call_or_trace():

@@ -324,9 +324,10 @@ the "timeless language" line is a plugin checklist, not a repo rule. -->
 `batch_events.confirm_se_keys`, which the one-shot `ge_worker.call_record_backfill` (2026-11-30)
 also calls after it fills a row's NULL columns from its object; that backfill is run by hand,
 never by the worker loop ([platform gateway](../architectures/platform-gateway.md), "Backfill").
-Run after the new worker replaces its predecessor, that same backfill also counts each unmarked SE
-row into its run, in batches that lock their source rows, without reading objects. A rerun adds
-nothing for calls already marked. The worker's
+Run it once the new worker has replaced its predecessor and the jobs in flight when the new
+callback rolled out have finished: it then also counts each unmarked SE row into its run, in
+batches that lock their source rows, without reading objects. A rerun adds nothing for calls
+already marked. The worker's
 relay pull, its rotation cursor and the stash around `_materialise` are deleted
 (`test_a_batch_lane_job_gets_no_preview_work_from_the_worker`, deleted in STA-107). After the
 terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the
