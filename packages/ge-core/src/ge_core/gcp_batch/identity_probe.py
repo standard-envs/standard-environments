@@ -20,19 +20,17 @@ from ge_core.gcp_batch.credentials import CLOUD_PLATFORM_SCOPE
 from ge_core.gcp_batch.manifest import BatchPhase, done_object, manifest_object
 from ge_core.gcp_batch.objects import GcsNamedObjectStore, NamedObjectStore
 from ge_core.gcs_http import gcs_client
-from ge_core.live_relay import LiveRelayPush, live_prefix
+from ge_core.live_relay import _TRIAL_NAME, LiveRelayPush, live_prefix
 from ge_core.ports.storage import StoredObject
 
-_TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 _SECRET_RESOURCE = re.compile(r"^projects/[^/]+/secrets/[^/]+(?:/versions/[^/]+)?$")
-_CAS_READ_PROBE_BYTES = 64
 
 
 class CasProbeStore(Protocol):
     """Minimal CAS interface needed by the canary identity probe."""
 
-    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
-        """Read up to *max_bytes* of the CAS object at *digest*."""
+    async def get_bytes(self, digest: str) -> bytes:
+        """Read and verify the CAS object at *digest*."""
         ...
 
     async def put_bytes(
@@ -243,9 +241,14 @@ async def _check_own_manifest(
     target = manifest_object(config.job_id, config.phase)
 
     async def _op() -> str:
-        """Read the manifest, optionally seeding a synthetic JSON payload first."""
+        """Read the manifest, optionally seeding one only if absent."""
         seeded: bytes | None = None
         if config.seed_manifest:
+            if await clients.batch_store.exists(target):
+                raise RuntimeError(
+                    "manifest.json already exists; refusing to overwrite "
+                    "with --seed-manifest"
+                )
             seeded = json.dumps(
                 {
                     "probe": "sta-325",
@@ -289,7 +292,7 @@ async def _check_own_live_relay(
         resumed_batch = f"{batches_prefix}{next_seq:08d}.jsonl"
         await clients.batch_store.write(
             resumed_batch,
-            json.dumps({"probe": "sta-325", "seq": next_seq}).encode("utf-8"),
+            (json.dumps({"probe": "sta-325", "seq": next_seq}) + "\n").encode("utf-8"),
         )
         relay_after = LiveRelayPush(
             clients.batch_store, job_id=config.job_id, phase=config.phase.value
@@ -325,6 +328,15 @@ async def _check_own_done(
     return await _run_allow("own_done_create_overwrite", target, _op)
 
 
+async def _cleanup_unexpected_write(store: NamedObjectStore, target: str) -> str:
+    """Attempt best-effort removal of a synthetic object created by a failed deny."""
+    try:
+        removed = await store.delete_prefix(target)
+    except Exception as exc:  # noqa: BLE001 -- report cleanup refusal in FAIL detail
+        return f"write succeeded; cleanup failed ({type(exc).__name__})"
+    return f"write succeeded; cleanup removed {removed} object(s)"
+
+
 async def run_probe(config: ProbeConfig, clients: ProbeClients) -> ProbeReport:
     """Run every configured allow and deny check and return a ProbeReport."""
     checks: list[ProbeCheckResult] = [
@@ -352,8 +364,8 @@ async def run_probe(config: ProbeConfig, clients: ProbeClients) -> ProbeReport:
         digest = config.cas_read_digest
 
         async def _read_cas() -> str:
-            """Read a bounded prefix of the specified CAS digest."""
-            data = await cas_storage.get_prefix(digest, _CAS_READ_PROBE_BYTES)
+            """Read and verify the specified CAS digest."""
+            data = await cas_storage.get_bytes(digest)
             return f"read {len(data)} bytes"
 
         checks.append(await _run_allow("cas_read", digest, _read_cas))
@@ -371,21 +383,24 @@ async def run_probe(config: ProbeConfig, clients: ProbeClients) -> ProbeReport:
             stored = await cas_storage.put_bytes(
                 payload, content_type="application/json"
             )
-            read_back = await cas_storage.get_prefix(stored.digest, len(payload))
+            read_back = await cas_storage.get_bytes(stored.digest)
             if read_back != payload:
                 raise RuntimeError("CAS read-back did not match written bytes")
             return f"created and verified {stored.digest} ({len(payload)} bytes)"
 
         checks.append(await _run_allow("cas_sha256_create", "sha256/*", _write_cas))
 
+    deny_nonce = uuid4().hex
     sibling_write_target = (
-        f"jobs/{config.other_job_id}/{config.phase.value}/probe-deny.json"
+        f"jobs/{config.other_job_id}/{config.phase.value}/probe-deny-{deny_nonce}.json"
     )
 
     async def _sibling_write() -> str:
-        """Attempt to write under a sibling job's prefix."""
+        """Attempt to write under a sibling job's prefix and clean up if allowed."""
         await clients.batch_store.write(sibling_write_target, b'{"probe":"deny-write"}')
-        return "write succeeded"
+        return await _cleanup_unexpected_write(
+            clients.batch_store, sibling_write_target
+        )
 
     checks.append(
         await _run_deny("deny_sibling_write", sibling_write_target, _sibling_write)
@@ -422,12 +437,12 @@ async def run_probe(config: ProbeConfig, clients: ProbeClients) -> ProbeReport:
                 "clients.cas_named_store is required when cas_bucket is set"
             )
         cas_named = clients.cas_named_store
-        outside_target = f"probe-deny/{config.job_id}/outside-sha256.json"
+        outside_target = f"probe-deny/{config.job_id}/outside-sha256-{deny_nonce}.json"
 
         async def _cas_outside_write() -> str:
-            """Attempt to write to the CAS bucket outside sha256/."""
+            """Attempt a CAS write outside sha256/ and clean up if allowed."""
             await cas_named.write(outside_target, b'{"probe":"deny-cas-outside"}')
-            return "write succeeded"
+            return await _cleanup_unexpected_write(cas_named, outside_target)
 
         checks.append(
             await _run_deny(

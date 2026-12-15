@@ -53,9 +53,14 @@ a sibling prefix. Check the actual VM identity, job secret, CAS handoff and
 quota before wider rollout.
 
 Run the standalone canary identity probe inside a Batch VM executing as the
-canary service account (`ge_core.gcp_batch.identity_probe`, or with container
-entrypoint `python /opt/ge/runner_bootstrap.py ge_core.gcp_batch.identity_probe`
-when shipping `ge-core` wheels from CAS):
+canary service account against a dedicated synthetic `<canary-uuid>` (never a
+live GE job, since the probe writes synthetic `done.json` and
+`live/<trial>/batches/` objects under `jobs/<canary-uuid>/<phase>/`). Invoke
+`python -m ge_core.gcp_batch.identity_probe` directly, or override the runner
+container entrypoint to
+`python /opt/ge/runner_bootstrap.py ge_core.gcp_batch.identity_probe` with
+`GE_CODE_STORE` and `GE_CODE_WHEELS` set when shipping `ge-core` wheels from
+CAS:
 
 ```bash
 python -m ge_core.gcp_batch.identity_probe \
@@ -63,6 +68,8 @@ python -m ge_core.gcp_batch.identity_probe \
   --bucket <batch-bucket> \
   --job-id <canary-uuid> \
   --other-job-id <sibling-uuid> \
+  --phase agent \
+  --trial-name probe-trial \
   --seed-manifest \
   --own-secret ge-job-<canary-uuid> \
   --other-secret ge-job-<sibling-uuid> \
@@ -73,14 +80,18 @@ python -m ge_core.gcp_batch.identity_probe \
 ```
 
 Pass `--seed-manifest` when no synthetic `manifest.json` was pre-staged under
-`jobs/<canary-uuid>/<phase>/`. `--own-secret`, `--other-secret`, `--cas-bucket`,
+`jobs/<canary-uuid>/<phase>/` (the probe refuses to overwrite an existing
+`manifest.json`). `--phase` defaults to `agent` and `--trial-name` defaults to
+`probe-trial`. `--own-secret`, `--other-secret`, `--cas-bucket`,
 `--cas-read-digest`, and `--cas-write-probe` are optional; omit
 `--cas-write-probe` to avoid creating an immutable synthetic object under
 `sha256/`. The probe prints one `PASS`/`FAIL` verdict per check (plain or JSON)
 and exits `0` only when every allow check succeeds (including
 `LiveRelayPush._highest_sequence` prefix listing and `done.json` overwrite) and
 every deny check (sibling write/read/list, CAS write outside `sha256/`, sibling
-secret read) is refused with HTTP `403` / `PermissionDenied`.
+secret read) is refused with HTTP `403` / `PermissionDenied`. If a deny write
+unexpectedly succeeds, the probe attempts best-effort cleanup of the synthetic
+object it wrote and reports the cleanup outcome in the `FAIL` detail.
 
 Finish the canaries before removing their
 Terraform entries or downgrading the worker. Keep `retain_canary_job_objects_role`

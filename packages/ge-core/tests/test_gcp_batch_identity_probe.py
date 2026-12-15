@@ -100,7 +100,7 @@ class PolicyNamedStore:
 
 
 class PolicyCasStorage:
-    """In-memory CAS stub implementing get_prefix and put_bytes."""
+    """In-memory CAS stub implementing get_bytes and put_bytes."""
 
     def __init__(
         self,
@@ -114,13 +114,13 @@ class PolicyCasStorage:
         self._read_error = read_error
         self._write_error = write_error
 
-    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
-        """Return up to *max_bytes* for *digest* or raise the configured error."""
+    async def get_bytes(self, digest: str) -> bytes:
+        """Return stored bytes for *digest* or raise the configured error."""
         if self._read_error is not None:
             raise self._read_error
         if digest not in self.blobs:
             raise FileNotFoundError(digest)
-        return self.blobs[digest][:max_bytes]
+        return self.blobs[digest]
 
     async def put_bytes(
         self, data: bytes, *, content_type: str | None = None
@@ -250,13 +250,65 @@ async def test_optional_checks_are_omitted_when_flags_unset() -> None:
 
 
 async def test_seed_manifest_creates_and_reads_own_manifest() -> None:
-    """Enabling seed_manifest writes a synthetic manifest before reading it."""
+    """Enabling seed_manifest writes a synthetic manifest when absent."""
     batch_store, _, _, clients = _canary_clients()
     batch_store.objects.clear()
     report = await run_probe(_full_config(seed_manifest=True), clients)
 
     assert report.passed is True
     assert manifest_object(JOB_ID, BatchPhase.AGENT) in batch_store.objects
+
+
+async def test_seed_manifest_refuses_to_overwrite_existing_manifest() -> None:
+    """Enabling seed_manifest fails rather than clobbering an existing manifest."""
+    batch_store, _, _, clients = _canary_clients()
+    original = batch_store.objects[manifest_object(JOB_ID, BatchPhase.AGENT)]
+    report = await run_probe(_full_config(seed_manifest=True), clients)
+    by_name = {check.name: check for check in report.checks}
+
+    assert report.passed is False
+    assert by_name["own_manifest_read"].passed is False
+    assert "refusing to overwrite" in by_name["own_manifest_read"].detail
+    assert batch_store.objects[manifest_object(JOB_ID, BatchPhase.AGENT)] == original
+
+
+async def test_deny_write_failure_attempts_cleanup_and_reports_outcome() -> None:
+    """Unexpectedly allowed deny writes clean up stray objects and report status."""
+
+    class NoDeleteNamedStore(PolicyNamedStore):
+        """Permissive write store whose delete_prefix raises Forbidden."""
+
+        async def delete_prefix(self, prefix: str) -> int:
+            """Simulate a CAS SA without delete permission during cleanup."""
+            raise Forbidden(f"cannot delete {prefix}")
+
+    batch_store = PolicyNamedStore(
+        initial={manifest_object(JOB_ID, BatchPhase.AGENT): b'{"schema_version":1}'}
+    )
+    cas_named = NoDeleteNamedStore()
+    clients = ProbeClients(batch_store=batch_store, cas_named_store=cas_named)
+    report = await run_probe(
+        ProbeConfig(
+            project="test-project",
+            bucket="test-batch-bucket",
+            job_id=JOB_ID,
+            other_job_id=OTHER_JOB_ID,
+            cas_bucket="test-cas-bucket",
+        ),
+        clients,
+    )
+    by_name = {check.name: check for check in report.checks}
+
+    assert report.passed is False
+    assert by_name["deny_sibling_write"].passed is False
+    assert "cleanup removed 1 object(s)" in by_name["deny_sibling_write"].detail
+    assert not any(
+        key.startswith(f"jobs/{OTHER_JOB_ID}/") for key in batch_store.objects
+    )
+    assert by_name["deny_cas_outside_sha256_write"].passed is False
+    assert (
+        "cleanup failed (Forbidden)" in by_name["deny_cas_outside_sha256_write"].detail
+    )
 
 
 @pytest.mark.parametrize(
