@@ -263,7 +263,8 @@ Seen in the STA-900 replays (synthetic data on a local database):
   prepare again" because the deletion changed its inventory.
 - A preparation whose group lost the task refused with 409 "this launch has no captured
   human-review contract".
-- An open whose round went refused with 409 "this comparison is still being prepared".
+- An open that found no ready round returned 409 "this comparison is still being
+  prepared".
 - An open whose event bump met another family's deletion holding the same group waited
   for that deletion, then committed.
 
@@ -272,22 +273,20 @@ Read from the code and not replayed:
 - A preparation compares its whole inventory across the scope, so it refuses with that
   "prepare again" 409 even when its own group, task and round remain.
 - A save with no round left refuses with 409 "no prepared comparison". With only an
-  older round left, its presentation checks refuse with 409, for example "display
-  presentation changed; reload before saving".
-- A save that repeats an earlier request (same idempotency key) on a round that is left
-  returns through the final read below.
+  older round left, a save that targets the removed round's presentation can refuse
+  with 409, for example "display presentation changed; reload before saving".
+- A save replay, with the same presentation, idempotency key and request digest, on a
+  round that is left returns through the final read below.
 - Open, save and that repeat all end in `read_human_review`, which runs `_authorize`
   again. If the deletion removed the writer's group, or the task from that group, it
   refuses with 404 "no human review group", even when a ready round of the family is
   left.
 - That read, and the open and save paths before it, run `_samples_allowed`, which
   refuses with 404 "review evidence is unavailable" when any sample's run is purged or
-  hidden from the caller. Neither deletion leaves a round holding a run it purged:
-  version removal refuses a run that also ran another task, and a benchmark's rounds
-  all go with it.
-- An open that creates a presentation, and a save, bump review events
-  (`_touch_review_events`) after the wait; that bump's foreign-key check can wait as
-  [Events](#events) says.
+  hidden from the caller.
+- An open that creates a presentation, and a save that records a new decision (not a
+  replay), bump review events (`_touch_review_events`) after the wait; that bump's
+  foreign-key check can wait as [Events](#events) says.
 
 Without the deletion the same preparation commits, and a request that starts after the
 deletion committed gets 404 for a group it removed. This holds for groups on every
