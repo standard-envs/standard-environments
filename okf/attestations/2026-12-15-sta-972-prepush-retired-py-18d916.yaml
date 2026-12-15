@@ -47,3 +47,17 @@
   status: pass
   method: "Reread the Python rename and deletion paragraphs of each note against _gone_unread, _named_by, _retired_readers, RETIRED_SCRIPT_ROOTS and rename_admitted in scripts/run_touched_tests.py. Other sections were not reverified."
   details: "PR 4025 narrows retired-script moves to the catalog/mcp folder listed in RETIRED_SCRIPT_ROOTS: nothing outside test roots may name the folder or the file with its folder (slash or quoted pathlib parts), nothing left in the folder may name the file or its stem, and other unmapped moves stay blocked. The deletion rule is unchanged from main apart from also covering modules outside known surfaces."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T14:51:37.941298Z"
+  kind: reread
+  status: pass
+  method: "Reread the retired-move paragraphs of each note against _named_by and _retired_readers in scripts/run_touched_tests.py and a real git grep probe of four spellings. Other sections were not reverified."
+  details: "The limit now names the two spellings the move check sees (slash-joined, quoted parts joined by ' / ') and lists Path(\"catalog\") / \"mcp\" and os.path.join among the ones it misses."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T14:51:37.941298Z"
+  kind: reread
+  status: pass
+  method: "Reread the retired-move paragraphs of each note against _named_by and _retired_readers in scripts/run_touched_tests.py and a real git grep probe of four spellings. Other sections were not reverified."
+  details: "The limit now names the two spellings the move check sees (slash-joined, quoted parts joined by ' / ') and lists Path(\"catalog\") / \"mcp\" and os.path.join among the ones it misses."

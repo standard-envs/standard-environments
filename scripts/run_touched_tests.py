@@ -94,6 +94,8 @@ PYTHON_RUNTIME_INPUTS = frozenset({"pyproject.toml", "uv.lock", ".python-version
 ZERO_SHA = "0" * 40
 CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 #: Folders of retired scripts that may move into a registered test root as test data.
+#: Review (Code rule 9) does not hold: the principal scoped these moves to listed
+#: folders on 2026-12-15 (PR 4025), so another folder is one more row.
 RETIRED_SCRIPT_ROOTS = ("catalog/mcp",)
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.

@@ -654,16 +654,17 @@ A script in a retired folder that `RETIRED_SCRIPT_ROOTS` in
 registered test root as a helper or test data. Git must record a rename, the old file
 must be gone from disk, and the new file needs readers in that root, else the root's
 runnable tests. No tracked file outside a registered test root may name the folder,
-or the file with its own folder, as a whole word, written with slashes or as quoted
-pathlib parts (`catalog/mcp`, `"catalog" / "mcp"`, `clock/server.py`,
-`"clock" / "server.py"`). No file left in the folder may name the file or its stem
+or the file with its own folder, as a whole word in one of two spellings: joined by
+slashes or as quoted parts joined by ` / ` (`catalog/mcp`, `"catalog" / "mcp"`,
+`clock/server.py`, `"clock" / "server.py"`). No file left in the folder may name the file or its stem
 (`server.py`, `server`), which covers that folder's own launchers however they write
 the path. Both searches skip Markdown and `okf/attestations/`, and a search error
 blocks the move. A file the first search finds in a registered test root selects itself when
 it is a runnable test, the tests reaching it when it is a helper, and its readers or
 its root's tests when it is test data. A helper no test reaches blocks the move.
-Tests naming the old path also run. A path assembled one folder at a time
-(`cd catalog && cd mcp`, `Path("catalog", "mcp")`) or built at run time is not seen.
+Tests naming the old path also run. Any other spelling of the folder is not seen,
+such as `cd catalog && cd mcp`, `Path("catalog") / "mcp"`, `Path("catalog", "mcp")` or
+`os.path.join("catalog", "mcp")`, and neither is a path built at run time.
 A Python file moved from any other unmapped place stays blocked, and copies,
 documents, runnable test destinations and unmapped replacements cannot justify a
 rename.
