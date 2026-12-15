@@ -25,6 +25,7 @@ it("starts collapsed, subscribes only for the selected key, and unmounts on coll
   render(<ApiKeys />);
   const button = screen.getByRole("button", { name: "Runs for one" });
   expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(button).not.toHaveAttribute("aria-controls");
   expect(mock.subscribe).not.toHaveBeenCalled();
   fireEvent.click(button);
   expect(button).toHaveAttribute("aria-expanded", "true");
@@ -32,6 +33,7 @@ it("starts collapsed, subscribes only for the selected key, and unmounts on coll
   expect(mock.subscribe).toHaveBeenCalledExactlyOnceWith("one");
   expect(screen.queryByText("two private rows")).not.toBeInTheDocument();
   fireEvent.click(button);
+  expect(button).not.toHaveAttribute("aria-controls");
   expect(screen.queryByText("one private rows")).not.toBeInTheDocument();
   expect(mock.destroy).toHaveBeenCalledExactlyOnceWith("one");
 });

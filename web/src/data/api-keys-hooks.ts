@@ -240,15 +240,19 @@ export function useRequestGatewayCallDeletion(userId: string) {
       if (isQueryAccessRefused(client.getQueryCache().find({ queryKey, exact: true }))) return;
       client.setQueryData<GatewayCallDeletionStatus>(queryKey, /** Keep the newest committed generation. */ held => newestGatewayCallDeletion(held, response));
       void client.invalidateQueries({ queryKey });
+      void client.invalidateQueries({ queryKey: ["gateway-run-calls", context.userId] });
     },
   });
 }
 
-/** One expanded run's ordered calls from `/settings/gateway-calls/records`, kept live via `gateway_calls`. */
+/** One expanded run's ordered calls from `/settings/gateway-calls/records`, kept live via `gateway_calls` and deletion wakes. */
 export function useApiKeyRunCalls(userId: string, prefix: string, runId: string, enabled = true) {
   const active = enabled && !!userId && !!prefix && !!runId;
   const queryKey = apiKeyKeys.runCalls(userId, prefix, runId);
-  useLiveSubjects([active && liveSubject.gatewayCalls(userId)], queryKey);
+  useLiveSubjects(
+    [active && liveSubject.gatewayCalls(userId), active && liveSubject.gatewayCallDeletion(userId)],
+    queryKey,
+  );
   return useInfiniteQuery({
     queryKey,
     initialPageParam: undefined as string | undefined,

@@ -33,12 +33,11 @@ function formatTokens(value: number | null): string {
 export function ApiKeyRunCalls({ userId, prefix, runId }: { userId: string; prefix: string; runId: string }) {
   const query = useApiKeyRunCalls(userId, prefix, runId, true);
   if (query.isLoading) return <p role="status" className="text-muted">Loading calls…</p>;
-  if (query.error) {
-    return (
-      <p role="alert" className="font-mono text-[11px] text-err">
-        {query.error instanceof Error ? query.error.message : "Failed to load calls."}
-      </p>
-    );
+  const errorMessage = query.error
+    ? (query.error instanceof Error ? query.error.message : "Failed to load calls.")
+    : null;
+  if (errorMessage && !query.data) {
+    return <p role="alert" className="font-mono text-[11px] text-err">{errorMessage}</p>;
   }
   const seen = new Set<string>();
   const calls: GatewayCallRecord[] = [];
@@ -79,6 +78,7 @@ export function ApiKeyRunCalls({ userId, prefix, runId }: { userId: string; pref
           </tbody>
         </table>
       </div>
+      {errorMessage ? <p role="alert" className="font-mono text-[11px] text-err">{errorMessage}</p> : null}
       {query.hasNextPage ? (
         <div className="flex justify-end">
           <Button size="sm" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>

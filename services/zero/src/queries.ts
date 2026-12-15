@@ -814,6 +814,9 @@ export const queries = defineQueries({
     // The viewer's own keys, newest first as REST lists them; the hash and salt are in no published column.
     own: defineQuery(viewerArgs, ({ctx}) => zql.apiKeys.where('userId', ctx.userId)
       .orderBy('createdAt', 'desc').orderBy('prefix', 'asc')),
+    // Review (#4023), shown invalid: 30-day retention bounds run summaries (3,939 across all keys on 2026-12-06;
+    // Code rule 12 forbids unmeasured caps), and gateway_call_deletions omits cutoff from Zero (ADR-0032), so
+    // gateway_key_runs updates atomically in the worker's delete transaction (ADR-0051) instead of hiding post-cutoff runs.
     runs: defineQuery(apiKeyRunsArgs, /** Read only the token owner's selected key summaries while that key still belongs to them. */ ({ctx, args}) =>
       zql.apiKeys.where('userId', ctx.userId).where('prefix', args.prefix).where('revokedAt', 'IS', null)
         .related('runs', /** Keep recorded runs newest first with a deterministic tie break. */ runs => runs

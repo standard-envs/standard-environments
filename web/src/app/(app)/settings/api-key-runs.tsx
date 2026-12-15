@@ -54,7 +54,7 @@ export function ApiKeyRuns({ prefix }: { prefix: string }) {
                       <button
                         type="button"
                         aria-expanded={open}
-                        aria-controls={panelId}
+                        aria-controls={open ? panelId : undefined}
                         title={run.hasSession ? run.runId : undefined}
                         onClick={() => toggleRun(run.runId)}
                         className="block max-w-64 truncate text-left text-accent hover:underline"

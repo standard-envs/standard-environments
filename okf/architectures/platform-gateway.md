@@ -1829,7 +1829,7 @@ immediately excluding rows covered by a caller's pending `gateway_call_deletions
 account tombstone, and omitting raw GCS `object_name` paths). The Runs panel lists stored
 summary rows from Zero, and opening a run reads its indexed call metadata from
 `GET /settings/gateway-calls/records` filtered by `se_key_prefix` and `run_summary_id`
-(woken by `gateway_calls:<user_id>`); no page reads request or response bodies yet.
+(woken by `gateway_calls:<user_id>` and `gateway_call_deletion:<user_id>`); no page reads request or response bodies yet.
 Settings → Call records offers Delete saved call records, with a confirmation, disabled action
 while pending, a completion status and request errors.
 `POST /settings/gateway-calls/deletion` asks to remove the caller's objects created through the

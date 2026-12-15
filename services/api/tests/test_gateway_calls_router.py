@@ -1565,3 +1565,30 @@ async def test_records_run_summary_id_filter_orders_pages_and_deletion() -> None
         order="asc",
     )
     assert tomb_page.items == []
+
+
+def test_record_filter_fingerprint_keeps_legacy_hash_when_unfiltered() -> None:
+    """Omitting `run_summary_id` keeps the legacy 8-key cursor fingerprint."""
+    legacy = svc._filter_fingerprint(
+        {
+            "se_key_prefix": None,
+            "key_kind": None,
+            "session_id": None,
+            "saved_key": None,
+            "model": None,
+            "status": None,
+            "started_after": None,
+            "created_after": None,
+        }
+    )
+    assert svc._record_filter_fingerprint(svc.GatewayCallRecordFilters()) == legacy
+    assert (
+        svc._record_filter_fingerprint(svc.GatewayCallRecordFilters(run_summary_id=""))
+        != legacy
+    )
+    assert (
+        svc._record_filter_fingerprint(
+            svc.GatewayCallRecordFilters(run_summary_id="a" * 64)
+        )
+        != legacy
+    )

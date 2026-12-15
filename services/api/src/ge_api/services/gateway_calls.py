@@ -144,27 +144,27 @@ def _filter_fingerprint(payload: dict[str, Any]) -> str:
 
 def _record_filter_fingerprint(filters: GatewayCallRecordFilters) -> str:
     """Return a deterministic fingerprint of normalized `/records` query filters."""
-    return _filter_fingerprint(
-        {
-            "se_key_prefix": filters.se_key_prefix,
-            "key_kind": filters.key_kind,
-            "session_id": filters.session_id,
-            "run_summary_id": filters.run_summary_id,
-            "saved_key": filters.saved_key,
-            "model": filters.model,
-            "status": filters.status,
-            "started_after": (
-                _utc(filters.started_after).isoformat()
-                if filters.started_after is not None
-                else None
-            ),
-            "created_after": (
-                _utc(filters.created_after).isoformat()
-                if filters.created_after is not None
-                else None
-            ),
-        }
-    )
+    payload: dict[str, Any] = {
+        "se_key_prefix": filters.se_key_prefix,
+        "key_kind": filters.key_kind,
+        "session_id": filters.session_id,
+        "saved_key": filters.saved_key,
+        "model": filters.model,
+        "status": filters.status,
+        "started_after": (
+            _utc(filters.started_after).isoformat()
+            if filters.started_after is not None
+            else None
+        ),
+        "created_after": (
+            _utc(filters.created_after).isoformat()
+            if filters.created_after is not None
+            else None
+        ),
+    }
+    if filters.run_summary_id is not None:
+        payload["run_summary_id"] = filters.run_summary_id
+    return _filter_fingerprint(payload)
 
 
 def _session_filter_fingerprint(

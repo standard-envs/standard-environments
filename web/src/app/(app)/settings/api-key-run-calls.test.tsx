@@ -60,7 +60,7 @@ it("loads a run's calls in order, updates on gateway_calls live wakes, and pages
     if (url.searchParams.get("cursor") === "cur-2") {
       return wirePage([wireRecord({ call_id: "c3", model: "gemini-4", status: "client_disconnected", duration_ms: 450, cost_usd: 0.015 })]);
     }
-    return wirePage(pageOneItems, "cur-2");
+    return wirePage(pageOneItems, pageOneItems.length > 0 ? "cur-2" : null);
   });
   vi.stubGlobal("fetch", fetchMock);
   const { Wrapper } = liveWrapper();
@@ -74,7 +74,7 @@ it("loads a run's calls in order, updates on gateway_calls live wakes, and pages
   expect(firstUrl.searchParams.get("run_summary_id")).toBe("run-abc");
   expect(firstUrl.searchParams.get("order")).toBe("asc");
   expect(firstUrl.searchParams.get("limit")).toBe("50");
-  await waitFor(() => expect(streamSubjects()).toEqual(["gateway_calls:alice"]));
+  await waitFor(() => expect(streamSubjects()).toEqual(["gateway_call_deletion:alice", "gateway_calls:alice"]));
 
   const bodyRows = screen.getAllByRole("row").slice(1);
   expect(bodyRows).toHaveLength(2);
@@ -108,7 +108,78 @@ it("loads a run's calls in order, updates on gateway_calls live wakes, and pages
   fireEvent.click(screen.getByRole("button", { name: "Load more calls" }));
   await waitFor(() => expect(screen.getByText("gemini-4")).toBeInTheDocument());
   expect(screen.getByText("client_disconnected")).toHaveClass("text-warn");
-  expect(screen.queryByRole("button", { name: "Load more calls" })).not.toBeInTheDocument();
+  // Deletion cutoff wake immediately clears rows before worker cleanup runs.
+  pageOneItems = [];
+  act(() => emitChange(["gateway_call_deletion:alice"]));
+  await waitFor(() => expect(screen.getByText("No calls recorded.")).toBeInTheDocument());
+});
+
+it("keeps loaded calls and allows retrying when loading the next page fails", async () => {
+  installFakeEventSource();
+  let nextPageAttempt = 0;
+  const fetchMock = vi.fn(async (input: string | URL | Request) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.searchParams.get("cursor") === "cur-2") {
+      nextPageAttempt += 1;
+      if (nextPageAttempt === 1) return Response.json({ detail: "temporary timeout" }, { status: 503 });
+      return wirePage([wireRecord({ call_id: "c2", model: "gemini-4" })], null);
+    }
+    return wirePage([wireRecord({ call_id: "c1", model: "claude-sonnet-5-5" })], "cur-2");
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const { Wrapper } = liveWrapper();
+
+  render(<ApiKeyRunCalls userId="alice" prefix="one" runId="run-retry" />, { wrapper: Wrapper });
+  await waitFor(() => expect(screen.getByText("claude-sonnet-5-5")).toBeInTheDocument());
+
+  fireEvent.click(screen.getByRole("button", { name: "Load more calls" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("temporary timeout"));
+  expect(screen.getByText("claude-sonnet-5-5")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Load more calls" }));
+  await waitFor(() => expect(screen.getByText("gemini-4")).toBeInTheDocument());
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("serializes concurrent /records reads across 3 expanded run panels", async () => {
+  installFakeEventSource();
+  let active = 0;
+  let peak = 0;
+  const releases: Array<() => void> = [];
+  const fetchMock = vi.fn((input: string | URL | Request) => {
+    const url = new URL(String(input), "http://localhost");
+    const runId = url.searchParams.get("run_summary_id") ?? "unknown";
+    active += 1;
+    peak = Math.max(peak, active);
+    return new Promise<Response>((resolve) => {
+      releases.push(() => {
+        active -= 1;
+        resolve(wirePage([wireRecord({ call_id: `call-${runId}`, model: `model-${runId}` })]));
+      });
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const { Wrapper } = liveWrapper();
+
+  render(
+    <>
+      <ApiKeyRunCalls userId="alice" prefix="one" runId="r1" />
+      <ApiKeyRunCalls userId="alice" prefix="one" runId="r2" />
+      <ApiKeyRunCalls userId="alice" prefix="one" runId="r3" />
+    </>,
+    { wrapper: Wrapper },
+  );
+
+  await waitFor(() => expect(releases).toHaveLength(1));
+  expect(peak).toBe(1);
+  act(() => releases[0]());
+  await waitFor(() => expect(releases).toHaveLength(2));
+  expect(peak).toBe(1);
+  act(() => releases[1]());
+  await waitFor(() => expect(releases).toHaveLength(3));
+  expect(peak).toBe(1);
+  act(() => releases[2]());
+  await waitFor(() => expect(screen.getByText("model-r3")).toBeInTheDocument());
 });
 
 it("shows empty and error states", async () => {

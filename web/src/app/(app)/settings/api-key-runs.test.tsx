@@ -103,18 +103,23 @@ it("opens and closes a session run or a no-session run to show its calls", () =>
 
   const sessionBtn = screen.getByRole("button", { name: /sess-hash/ });
   expect(sessionBtn).toHaveAttribute("aria-expanded", "false");
+  expect(sessionBtn).not.toHaveAttribute("aria-controls");
   expect(screen.queryByText("calls:alice:one:sess-hash")).not.toBeInTheDocument();
 
   fireEvent.click(sessionBtn);
   expect(sessionBtn).toHaveAttribute("aria-expanded", "true");
+  expect(sessionBtn).toHaveAttribute("aria-controls", "run-calls-one-sess-hash");
   expect(screen.getByText("calls:alice:one:sess-hash")).toBeInTheDocument();
 
   const noSessionBtn = screen.getByRole("button", { name: /No session/ });
+  expect(noSessionBtn).not.toHaveAttribute("aria-controls");
   fireEvent.click(noSessionBtn);
   expect(noSessionBtn).toHaveAttribute("aria-expanded", "true");
+  expect(noSessionBtn).toHaveAttribute("aria-controls", "run-calls-one-nosess-hash");
   expect(screen.getByText("calls:alice:one:nosess-hash")).toBeInTheDocument();
 
   fireEvent.click(sessionBtn);
   expect(sessionBtn).toHaveAttribute("aria-expanded", "false");
+  expect(sessionBtn).not.toHaveAttribute("aria-controls");
   expect(screen.queryByText("calls:alice:one:sess-hash")).not.toBeInTheDocument();
 });

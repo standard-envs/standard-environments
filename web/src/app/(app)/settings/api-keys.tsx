@@ -145,7 +145,7 @@ export function ApiKeys() {
                 size="sm"
                 aria-label={`Runs for ${key.label ?? key.prefix}`}
                 aria-expanded={expandedRuns.has(`${identity.userId}:${key.prefix}`)}
-                aria-controls={`key-runs-${key.prefix}`}
+                aria-controls={expandedRuns.has(`${identity.userId}:${key.prefix}`) ? `key-runs-${key.prefix}` : undefined}
                 onClick={() => setExpandedRuns((current) => {
                   const next = new Set(current);
                   const id = `${identity.userId}:${key.prefix}`;
