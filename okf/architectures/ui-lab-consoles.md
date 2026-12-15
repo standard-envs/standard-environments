@@ -528,6 +528,11 @@ Shared theme tokens use lighter charcoal surfaces in dark mode and darker primar
 Open task on a standalone trial uses the current viewer's task target from trial
 detail when that read is settled. The trial, grades and transcript follow their own
 access rules. Open task rechecks trial detail before opening the workbench (STA-885).
+Trial-page SE analyze (`TrialRunAnalyze`) and Human preference (`TrialHumanPreference`)
+call `GET /jobs/{job_id}` only when the server projects a non-null `readable_job_id`
+(STA-997): owners and non-private admins keep report links and launch, authorized shared
+readers keep already-shared report links without launch, and public-task or withdrawn
+readers make no speculative job-detail requests while keeping trial evidence.
 Recorded trials use the verifier module. The Rubric tab belongs to preview trials.
 
 Once the trial page has loaded, a failed re-read of which task the trial belongs to leaves the page as it is, unless the server answered 403 or 404: then the page shows "Failed to load trial" (2026-12-08, STA-598). Trial headers display the task name retained by the trial API, with a secondary copyable trial ID and a wrapping toolbar. Missing task context falls back to Trial. The trajectory download is labeled Download trajectory and retains its ATIF JSON content. Ground-truth annotation controls explain reviewer access where those controls appear; the header no longer implies that visible trial evidence is locked. These presentation rules apply to both Docker and GCP Batch trial pages.

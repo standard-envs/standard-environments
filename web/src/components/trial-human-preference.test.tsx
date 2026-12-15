@@ -31,7 +31,7 @@ const PICKED = { trial_id: TRIAL, agent: "grok-build", agent_version: "1.0.70", 
 /** `GET /trials/{id}/human-review` as routers/trials.py `get_trial_human_review` writes it. */
 function read(overrides: Partial<TrialHumanReview> = {}): TrialHumanReview {
   return {
-    trial_id: TRIAL, job_id: JOB,
+    trial_id: TRIAL, job_id: JOB, readable_job_id: JOB,
     human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 2, leading: true },
     decisions: [
       { reviewer_id: "dev-admin", round_number: 1, label: "C", outcome: "favorite", chosen: true, saved_at: "2026-11-02T22:58:51.259917Z", chosen_runs: [PICKED] },
@@ -121,4 +121,46 @@ it("adds nothing to a task-score trial, and asks the API nothing for it", async 
   expect(screen.queryByRole("alert")).toBeNull();
   expect(fetchTrialHumanReview).not.toHaveBeenCalled();
   expect(fetchJob).not.toHaveBeenCalled();
+});
+
+it.each([null, undefined])(
+  "keeps saved decisions without calling fetchJob when readable_job_id is %s",
+  async (readableJobId) => {
+    const regradeJob = "8eb226c1-6686-4e9b-b702-ee3592099dfc";
+    const payload = read({ job_id: regradeJob, readable_job_id: readableJobId });
+    if (readableJobId === undefined) delete payload.readable_job_id;
+    vi.mocked(fetchTrialHumanReview).mockResolvedValue(payload);
+    const { createQueryClient } = await import("@/lib/query-client");
+    const client = createQueryClient();
+    mount("execution_integrity", client);
+    const section = await screen.findByRole("region", { name: "Human preference" });
+    expect(within(section).getByText("Preferred 1 of 2 · Leading")).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Review task outputs" })).toBeNull();
+    expect(fetchJob).not.toHaveBeenCalled();
+  },
+);
+
+it("opens regrade review when readable_job_id grants the graded run job and retires on withdrawal", async () => {
+  const regradeJob = "8eb226c1-6686-4e9b-b702-ee3592099dfc";
+  vi.mocked(fetchTrialHumanReview).mockResolvedValue(
+    read({ job_id: regradeJob, readable_job_id: regradeJob } as Partial<TrialHumanReview>),
+  );
+  vi.mocked(fetchJob).mockResolvedValue({ jobId: regradeJob, status: "succeeded" } as unknown as Awaited<ReturnType<typeof fetchJob>>);
+  const { createQueryClient } = await import("@/lib/query-client");
+  const client = createQueryClient();
+  mount("execution_integrity", client);
+  const section = await screen.findByRole("region", { name: "Human preference" });
+  expect(await within(section).findByRole("button", { name: "Review task outputs" })).toBeInTheDocument();
+  expect(fetchJob).toHaveBeenCalledWith(regradeJob);
+
+  vi.mocked(fetchTrialHumanReview).mockResolvedValue(
+    read({ job_id: regradeJob, readable_job_id: null } as Partial<TrialHumanReview>),
+  );
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: humanReviewKeys.trial("reviewer", TRIAL), exact: true });
+  });
+  await vi.waitFor(() => {
+    expect(within(section).queryByRole("button", { name: "Review task outputs" })).toBeNull();
+  });
+  expect(within(section).getByText("Preferred 1 of 2 · Leading")).toBeInTheDocument();
 });

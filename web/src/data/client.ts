@@ -256,6 +256,7 @@ export const trialWireSchema = z.object({
   job_id: z.string().uuid().nullable().optional().default(null),
   task_id: z.string().uuid().nullable(),
   navigation_task_id: z.string().uuid().nullable().optional(),
+  readable_job_id: z.string().uuid().nullable().optional(),
   /* The task version the trial ran on; the trial list fills it and the single-trial read leaves it null. */
   task_version: z.number().int().positive().nullable().optional().default(null),
   agent_name: z.string().min(1),
@@ -1727,10 +1728,10 @@ export async function fetchTrialLinks(
   trialId: string,
   devUserId: string,
   detail?: Awaited<ReturnType<typeof fetchApiTrial>>,
-): Promise<{ taskId: string | null; jobId: string | null }> {
-  if (!isApiTrialId(trialId)) return { taskId: fixtures.TASK_ID, jobId: null };
+): Promise<{ taskId: string | null; jobId: string | null; readableJobId: string | null }> {
+  if (!isApiTrialId(trialId)) return { taskId: fixtures.TASK_ID, jobId: null, readableJobId: null };
   const trial = detail ?? await fetchApiTrial(trialId, devUserId);
-  return { taskId: trial.task_id, jobId: trial.job_id };
+  return { taskId: trial.task_id, jobId: trial.job_id, readableJobId: trial.readable_job_id ?? null };
 }
 
 /* ── mutations ────────────────────────────────────────────────────────── */

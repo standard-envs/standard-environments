@@ -312,6 +312,16 @@ def job_detail_granted_to(
     return sa.and_(job_evidence_allowed(principal), sa.or_(*grants))
 
 
+def job_readable_to(
+    principal: Principal, job_ids: Collection[UUID], *, board: bool
+) -> sa.ColumnElement[bool]:
+    """Authorize job detail by ownership, share, organization or campaign board."""
+    return sa.or_(
+        job_owned(principal),
+        job_detail_granted_to(principal, job_ids, board=board),
+    )
+
+
 async def workbench_targets(
     session: AsyncSession, principal: Principal, task_ids: set[UUID], job_ids: set[UUID]
 ) -> WorkbenchTargets:
@@ -330,10 +340,7 @@ async def workbench_targets(
             .where(
                 JobSubmission.job_id.in_(job_ids),
                 visible_to(principal),
-                sa.or_(
-                    job_owned(principal),
-                    job_detail_granted_to(principal, job_ids, board=True),
-                ),
+                job_readable_to(principal, job_ids, board=True),
             )
         )
     rows = (await session.execute(sa.union_all(*queries))).all() if queries else ()

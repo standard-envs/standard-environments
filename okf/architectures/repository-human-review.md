@@ -319,7 +319,11 @@ apply the rule above on top, and a stored run row applies it per reader key
   Each decision also names the runs it chose (`chosen_runs`: trial, harness, version,
   model), and the read names the review's winner so far (`leaders`, with their counts),
   both among runs the reader can open (`trial_visible_to`); naming the model each
-  reviewer preferred was approved on 2026-11-03.
+  reviewer preferred was approved on 2026-11-03. When `review_enabled` is true, the
+  response also projects `readable_job_id` for the graded run's job via
+  `job_readable_to(..., board=True)` (STA-997); `TrialHumanPreference` calls
+  `GET /jobs/{job_id}` and shows Review task outputs only when `readable_job_id` is
+  non-null, while keeping saved decisions visible for every trial reader.
 
 For an `execution_integrity` launch the web relabels what a user expects to be a score:
 

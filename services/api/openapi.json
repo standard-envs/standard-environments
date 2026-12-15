@@ -34580,6 +34580,18 @@
             "title": "No Answer Counts",
             "type": "boolean"
           },
+          "readable_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable Job Id"
+          },
           "reasoning_effort": {
             "anyOf": [
               {
@@ -35163,6 +35175,18 @@
             },
             "title": "Leaders",
             "type": "array"
+          },
+          "readable_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable Job Id"
           },
           "trial_id": {
             "format": "uuid",
@@ -64442,7 +64466,7 @@
     },
     "/trials/{trial_id}": {
       "get": {
-        "description": "Return shared trial evidence and its readable task target.",
+        "description": "Return shared trial evidence and its readable task and job targets.",
         "operationId": "getTrial",
         "parameters": [
           {

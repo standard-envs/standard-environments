@@ -96,7 +96,7 @@ export function shouldOfferTrialAnalysis(
 export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUserId: string }) {
   const { capabilities } = useIdentity();
   const links = useTrialAssociation(trialId, devUserId, true);
-  const jobId = links.data?.jobId;
+  const jobId = links.data?.readableJobId ?? null;
   const runKey = queryKeys.job(jobId ?? "", devUserId);
   const run = useQuery({
     queryKey: runKey,

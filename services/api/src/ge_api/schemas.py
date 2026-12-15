@@ -3432,6 +3432,8 @@ class TrialHumanReviewRead(BaseModel):
     #: The run the task's review opens from (`/runs/{job_id}/human-review`); for a
     #: regrade, the run it grades.
     job_id: UUID | None = None
+    #: Null when the viewer cannot read `GET /jobs/{job_id}`.
+    readable_job_id: UUID | None = None
     #: The counts `TrialRead.human_preference` carries; null when no run group
     #: launched the trial's run.
     human_preference: HumanPreferenceRead | None = None
@@ -3584,6 +3586,8 @@ class TrialDetail(TrialRead):
     harbor_payload: dict = Field(default_factory=dict)
     #: Standalone trial detail only. Null means the viewer cannot open the task.
     navigation_task_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
+    #: Standalone trial detail only. Null means the viewer cannot read job detail.
+    readable_job_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
 
 
 # --------------------------------------------------------------------------
