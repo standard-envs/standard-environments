@@ -86,6 +86,14 @@ BASE_DIGEST = "sha256:" + "ab" * 32
 OTHER_BASE_DIGEST = "sha256:" + "cd" * 32
 
 
+@pytest.mark.parametrize(
+    "path", ["catalog/mcp/clock/server.py", "catalog/mcp/notes/server.py"]
+)
+def test_retired_catalog_servers_are_absent(path: str) -> None:
+    """The source-checkout MCP catalog stays retired."""
+    assert not (Path(__file__).resolve().parents[3] / path).exists()
+
+
 def _image_present(reference: str) -> bool:
     if shutil.which("docker") is None:
         return False
