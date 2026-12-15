@@ -235,7 +235,14 @@ export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Reco
   for (const { part, content } of documentParts(parts)) {
     const [section, ...keys] = JSON.parse(part) as string[];
     if (section === "board") Object.assign(document, content);
-    else if (keys.length) runs.set(section, [...(runs.get(section) ?? []), [part, content as unknown[]]]);
+    else if (keys.length) {
+      let bucket = runs.get(section);
+      if (!bucket) {
+        bucket = [];
+        runs.set(section, bucket);
+      }
+      bucket.push([part, content as unknown[]]);
+    }
     else document[section] = content;
   }
   // Rows join by key, so a split section's order is only made the same as the API's.

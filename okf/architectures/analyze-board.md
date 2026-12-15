@@ -1446,10 +1446,15 @@ and deletes the parts the new document no longer has. A statement-level delete t
 each board table removes a deleted row's parts, including rows that a benchmark or
 publication delete cascades to. The parts are:
 
-- `["cells", <run group>, <task>]` and `["task_field", <task>]`: the rows one scored
-  trial can change. The board-wide part keeps an empty list for each, so a section with
-  no rows still assembles as one.
-- `["tasks"]`, the task list. Until 2026-11-30 (STA-110) a `["stats", "task_corr"]` part held
+- `["cells", <config>, <task>]`, `["task_field", <task>]` and `["tool_names", <config>]`
+  hold the rows one scored trial can change (`SPLIT` in `analyze_parts.py`). When one of
+  those sections is absent from the input document, `split` writes no keyed parts and omits
+  the key from `["board"]`, so assembly leaves it absent. When the section is present with
+  no rows, `split` writes no keyed parts and stores `[]` in `["board"]`, so assembly keeps
+  `[]`. When it is present with rows, `split` writes keyed parts and stores `[]` in
+  `["board"]`, and assembly replaces `[]` with the flattened rows from those parts (in
+  `assemble_text`, by dropping that key from `["board"]` before splicing).
+- `["tasks"]`, the task list when `"tasks"` is present in the document. Until 2026-11-30 (STA-110) a `["stats", "task_corr"]` part held
   the task correlation matrix. The STA-110 migration deleted every such part, so
   `assemble` (`analyze_parts.py`) and the web's `assembleBoard` read no `["stats", …]` part.
 - `["board"]`: everything else, configurations, statistics and pairs included.
@@ -1462,8 +1467,13 @@ viewer can read, and a changed page id cannot reuse its former grant. Each page 
 carries the existing part digest: REST reads the page and parts in one database
 statement and rejects a mismatched digest; a pre-digest page keeps the old count check.
 
-Assembly puts a split section's rows in part-name order, and every reader joins them by
-key. A run group's key is the shortest prefix of its configuration digest that is unique
+Assembly puts each split section's rows in part-name order, and every reader joins them
+by key. For each board or judge pairing, the web client (`assembleBoard`) merges
+`["board"]`, appends each non-`board` keyed part (`keys.length > 0`) to one call-local
+array per section without replacing earlier entries, and assigns any other document part
+directly. It then sorts each keyed section by full part name, keeping arrival order for
+ties, and flattens its rows into that section.
+A run group's key is the shortest prefix of its configuration digest that is unique
 on the board, at least eight hex characters (`c7e389498`). A rank change or a new run
 group therefore renames no part. The longer keys make APEX's REST read 2.3% larger
 (17.39 to 17.79 MB).
