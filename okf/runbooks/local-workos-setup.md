@@ -240,6 +240,8 @@ refresh with the installed Node SDK, verifies neither request sends
 rejected before any HTTP request when no API key is available. Since the move to
 AuthKit 4.5.0 on 2026-11-06, both steps check the access token's signature against
 the client's JWKS, so the regression signs a real RS256 token and serves its key on loopback.
+AuthKit 4.6.4 (pinned 2026-12-15) also requires a string `sid` and a numeric `auth_time` on
+that token, so both synthetic tokens carry a fixed `auth_time`.
 The Next dotenv regression confirms that a quoted interpolation placeholder
 expands to an empty password and that supported base64/URL-safe passwords
 retain their exact bytes. Setup refuses that placeholder before either env

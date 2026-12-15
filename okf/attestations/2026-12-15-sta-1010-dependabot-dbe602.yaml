@@ -1,0 +1,33 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1010-dependabot"
+  at: "2026-12-15T21:02:42.657536Z"
+  kind: reread
+  status: pass
+  method: "Read the WORKOS_COOKIE_MAX_AGE row and the callback/session paragraph against AuthKit 4.6.4's installed dist: cookie.js DEFAULT_COOKIE_MAX_AGE is 400 days; session.js isUserAccessTokenPayload requires string sid, numeric auth_time, no sub_type; invalid clears the cookie without refresh, ERR_JWT_EXPIRED takes the refresh path. The rest of the note was not re-read."
+  details: "Pins AuthKit 4.6.4 and states its user-token claim check and the re-sign-in it causes for a cookie lacking auth_time."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-1010-dependabot"
+  at: "2026-12-15T21:02:44.019965Z"
+  kind: reread
+  status: pass
+  method: "Read the AuthKit transport regression paragraph against web/src/lib/workos-public-client.test.ts: with AuthKit 4.6.4 the unchanged fixture failed 2 of 6 (saveSession at :71, callback 500 vs 307 at :201) and passes 6 of 6 with auth_time in both synthetic tokens. The rest of the note was not re-read."
+  details: "Records why both synthetic tokens now carry a fixed auth_time."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/sta-1010-dependabot"
+  at: "2026-12-15T21:02:45.340851Z"
+  kind: reread
+  status: pass
+  method: "Read the miniflare/sharp paragraph against landing/pnpm-lock.yaml and the installed manifest: wrangler 4.170.0 resolves miniflare 5.20261129.0-beta, which declares sharp 0.35.5; landing's sharp override is unchanged and the floors test passes (126 passed). The rest of the note was not re-read."
+  details: "Adds wrangler 4.170.0's miniflare to the chain that already declares sharp 0.35.5."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1010-dependabot"
+  at: "2026-12-15T21:02:46.825865Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because web's and landing's package.json changed for Dependabot's version bumps. Searched each note for authkit, @workos-inc/node, mermaid, tailwind-merge, lucide, astro, @astrojs, wrangler, miniflare, workerd, rolldown, emnapi, rss and sitemap: no hit names a moved version. main-vm's landing paragraph (sitemap.xml as a copy of the index, sitemap-0 without drafts, RSS feed) matches this branch's build output. The notes were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1010-dependabot"
+  at: "2026-12-15T21:02:46.825865Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because web's and landing's package.json changed for Dependabot's version bumps. Searched each note for authkit, @workos-inc/node, mermaid, tailwind-merge, lucide, astro, @astrojs, wrangler, miniflare, workerd, rolldown, emnapi, rss and sitemap: no hit names a moved version. main-vm's landing paragraph (sitemap.xml as a copy of the index, sitemap-0 without drafts, RSS feed) matches this branch's build output. The notes were not otherwise re-read."
