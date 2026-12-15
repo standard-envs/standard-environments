@@ -40,3 +40,10 @@
   status: pass
   method: "After string formatting, read pricing.py 79-290 and 625-671, price_catalog.py 1-95 and 147-203, and note lines 160-175 and 328-350; remainder not reread in this pass."
   details: "Changed pricing passages still match the registry and Catalog adapter."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "codex/sta-982"
+  at: "2026-12-15T04:38:45.711729Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0019 and pricing.py address constants, part classification and shape pricing, plus the complete pricing diff."
+  details: "Transfer registry changes do not change the public address decision or its compute pricing."
