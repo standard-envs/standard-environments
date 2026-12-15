@@ -866,32 +866,103 @@ it("names the counts and thresholds of a judge criterion too small for either ag
 
 it("names what a model board's statistics compare, and leaves Standard's wording", async () => {
   // A model board names each row by its saved group, as the builder writes it.
-  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) } });
   mount([row(A)]);
   fireEvent.click(await screen.findByText("Show detailed statistics"));
-  expect(await screen.findByText("Needs three or more model groups with attempts sharing two or more tasks.")).toBeTruthy();
+  expect(await screen.findByText("Needs three or more complete model groups sharing two or more tasks.")).toBeTruthy();
   cleanup();
   serve();
   mount([row(A)]);
   fireEvent.click(await screen.findByText("Show detailed statistics"));
   expect(await screen.findByText("Needs three or more run groups sharing two or more tasks.")).toBeTruthy();
-  expect(screen.queryByText(/model groups? with attempts/)).toBeNull();
+  expect(screen.queryByText(/complete model groups?/)).toBeNull();
 });
 
-it("picks a model board's presets from the groups it compares, though none ran every task", async () => {
+it("picks a model board's presets from its complete groups", async () => {
   // A model board names each row by its saved group, as the builder writes it.
-  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) } });
   const select = mount([]);
   fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
   const every = stored.configurations.map((c) => `group:${c.key}`);
   fireEvent.click(screen.getByRole("button", { name: "Top 3 by reward" }));
   expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
-  fireEvent.click(screen.getByRole("button", { name: `All compared (${every.length})` }));
+  fireEvent.click(screen.getByRole("button", { name: `All complete (${every.length})` }));
   expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
 });
 
 /** The stored board as a model board, each row a saved model group as #1382's builder writes it. */
-const MODEL_BOARD = { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) };
+const MODEL_BOARD = { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) };
+
+it("shows 'No complete round yet.' only for known new empty statistics and never on legacy, held, stale, or filtered states", async () => {
+  const emptyStats = {
+    ...stored,
+    full_rounds: true,
+    configurations: [],
+    tasks: [],
+    cells: [],
+    configs: [],
+    pairs: [],
+    outcomes: [],
+    task_field: [],
+    frontier: [],
+    metric_field: [],
+    compared: { configs: [], tasks: 0 },
+    usage: { rounds: [] },
+    tool_names: [],
+    sectors: { gate: { ok: false, tasks: 0, labelled: 0, sectors: 0, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [], cross: [] },
+    stats: { ...stored.stats, config: {}, pairs: [], omnibus: null, ranks: {}, tiers: {}, tasks: [], irt_ability: {}, irt_difficulty: {} },
+  };
+  serve({ board: emptyStats });
+  const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} />
+  </QueryClientProvider>);
+  expect(await screen.findByText("No complete round yet.")).toBeInTheDocument();
+  expect(view.container.querySelector("section#analyze-sectors[data-docs-target='analyze-sectors']")).toBeTruthy();
+  cleanup();
+
+  // Legacy board without full_rounds marker (empty or partial) must not show the empty-complete notice.
+  const legacyEmpty = { ...emptyStats, full_rounds: undefined };
+  serve({ board: legacyEmpty });
+  mount([]);
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  const legacyPartial = {
+    ...stored,
+    configurations: stored.configurations.map((c) => ({ ...c, complete: false, tasks: 2, task_count: 3 })),
+  };
+  serve({ board: legacyPartial });
+  mount([]);
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // Held/updating/stale unknown state must not show the empty-complete notice.
+  serve({ board: emptyStats, scores_updating: true });
+  mount([]);
+  await screen.findByText(/Scores are being recalculated/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  serve({ board: emptyStats, scores_updating: true, run_in_progress: true });
+  mount([]);
+  await screen.findByText(/A run is in progress/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  serve({ board: emptyStats, scores_stale: true });
+  mount([]);
+  await screen.findByText(/Some scores are out of date/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // Non-empty board with empty lineup selection must not show the empty-complete notice.
+  serve({ board: { ...stored, full_rounds: true } });
+  mount([]);
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+});
 
 it("names a model board's rows by their model, and calls them model groups", async () => {
   serve({ board: MODEL_BOARD });

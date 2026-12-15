@@ -885,7 +885,7 @@ it("says a complete run group's measure was recorded on fewer tasks than it ran"
   expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
 });
 
-it("reads the verdict's held pairs from the compared set when no run group is complete", () => {
+it("reads the verdict's held pairs from the compared set on a legacy board with incomplete rows", () => {
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
   const d = threeGroups(omnibus, 2).m.d;
   const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 3 } });
@@ -893,11 +893,12 @@ it("reads the verdict's held pairs from the compared set when no run group is co
   expect(screen.getByText((text) => text.includes(`2 of the 3 pairs hold after the Holm adjustment: ${v.m.label.c0} over ${v.m.label.c1}`))).toBeTruthy();
 });
 
-it("names the compared set in the significance (i) details, and takes the complete run groups for a board stored before it", () => {
+it("names the compared set in the significance (i) details without the removed fallback clause", () => {
   const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
-  const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  const v = patched({ ...d, compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
   expect(v.m.compared).toEqual(["c0", "c1", "c2"]);
-  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task; the lineup does not change it\./);
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks; the lineup does not change it\./);
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(v, "", "0.5")).not.toMatch(/fewer than three/);
   expect(CARDS.find((c) => c.id === "k-diff")!.detail!(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks/);
   expect(patched({}).m.compared).toEqual(patched({}).m.complete);
 });
@@ -908,22 +909,22 @@ it("names a rank in its hover as taken on the shared tasks", () => {
   expect((opt.tooltip as { formatter: (p: unknown) => string }).formatter({ dataIndex: 0 })).toMatch(/Rank on the shared tasks/);
 });
 
-it("names a model board's compared set as its groups with attempts in the help, and keeps Standard's rule", () => {
+it("names complete groups in omnibus help for both model and Standard boards", () => {
   const modelBoard = patched({ group: { ...stored.group, kind: "model" } }).m, standard = patched({}).m;
-  expect(whatWhy(modelBoard, "omnibus").what).toMatch(/model groups with attempts/);
-  expect(whatWhy(modelBoard, "omnibus").what).not.toMatch(/compared run groups|leading ones by tasks covered/);
-  expect(whatWhy(standard, "omnibus").what).toMatch(/compared run groups/);
-  expect(whatWhy(standard, "omnibus").what).toMatch(/: the complete ones, or with fewer than three, the leading ones by tasks covered\./);
+  expect(whatWhy(modelBoard, "omnibus").what).toMatch(/complete model groups/);
+  expect(whatWhy(modelBoard, "omnibus").what).not.toMatch(/with attempts|leading ones by tasks covered/);
+  expect(whatWhy(standard, "omnibus").what).toMatch(/complete run groups/);
+  expect(whatWhy(standard, "omnibus").what).not.toMatch(/leading ones by tasks covered/);
 });
 
-it("names a model board's compared set in the significance (i) details, with no Standard fallback", () => {
+it("names a model board's complete compared set in the significance (i) details", () => {
   const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
-  const v = patched({ ...d, group: { ...d.group, kind: "model" }, configurations: d.configurations.map((c) => ({ ...c, complete: false, compared: true })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
-  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(v, "", "0.5")).toMatch(/^Over 3 model groups with attempts on 2 shared tasks; the lineup does not change it\./);
+  const v = patched({ ...d, group: { ...d.group, kind: "model" }, configurations: d.configurations.map((c) => ({ ...c, complete: true, compared: true })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.detail!(v, "", "0.5")).toMatch(/^Over 3 complete model groups on 2 shared tasks; the lineup does not change it\./);
 });
 
 /** The stored board as a model board: each row a saved model group, as #1382's builder writes it. */
-const modelBoard = (configurations: Record<string, unknown>[] = stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true }))) =>
+const modelBoard = (configurations: Record<string, unknown>[] = stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true }))) =>
   patched({ group: { ...stored.group, kind: "model" }, configurations });
 
 it("names a model board's rows by model and effort, and by saved name only between groups of one model", () => {

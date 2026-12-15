@@ -156,28 +156,28 @@ def test_three_complete_run_groups_are_the_compared_set_on_every_task():
 
 
 def test_a_sampled_board_compares_the_leading_run_groups_on_the_tasks_they_share():
-    """No run group ran every task (RandomBench, production 2026-11-01: 227, 226, 225,
-    then four near 25): three on 98 shared tasks beat six on the nine all six share."""
+    """Incomplete run groups never enter the compared set when none are complete."""
     cover = {
         "a": _covering(0, 99),
         "b": _covering(0, 98),
         "c": _covering(1, 99),
         **{k: _covering(0, 9) for k in ("d", "e", "f")},
     }
-    assert compared_set(cover, []) == (["a", "b", "c"], sorted(_covering(1, 98)))
+    assert compared_set(cover, []) == ([], [])
+    assert compared_set(cover, ["a"]) == (["a"], sorted(cover["a"]))
 
 
 def test_no_three_run_groups_on_two_shared_tasks_keeps_the_complete_set():
-    """When no leading three share two tasks, the complete run groups stay the set, so
-    two of them keep their Holm-adjusted pair."""
+    """Two complete run groups stay the compared set while partials stay out."""
     cover = {"a": _covering(0, 2), "b": _covering(0, 2), "c": _covering(2, 2)}
     assert compared_set(cover, ["a", "b"]) == (["a", "b"], sorted(_covering(0, 2)))
 
 
 def test_a_tie_keeps_fewer_run_groups_on_more_shared_tasks():
-    """Three on four tasks and four on three both score twelve; more tasks win."""
+    """Tied partial coverages never replace an empty or small complete set."""
     cover = {k: _covering(0, 3) for k in ("a", "b", "c")} | {"d": _covering(0, 2)}
-    assert compared_set(cover, []) == (["a", "b", "c"], sorted(_covering(0, 3)))
+    assert compared_set(cover, []) == ([], [])
+    assert compared_set(cover, ["a", "b"]) == (["a", "b"], sorted(_covering(0, 3)))
 
 
 def _document(configs, cells, cases, identity=None):

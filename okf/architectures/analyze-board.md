@@ -921,14 +921,14 @@ $525.19 (the leaderboard no longer adds them); the query takes 85 to 334 ms on i
 `compared` has none until it is rebuilt, and the web drops a `usage` whose rounds lack
 `retried` the same way (`analyze-board.ts`), as their totals summed retries in. The
 worker's start-up pass (`project_queued`) marks every stored board whose `board` part lacks
-a section `BOARD_SECTIONS` names, holds a usage round without a field
+a section `BOARD_SECTIONS` names (`usage`, `compared`, `tool_names`, `full_rounds` -- `full_rounds` added 2026-12-15 for STA-867 complete-rounds-only eligibility, kept in `BOARD_PART` by `analyze_parts.split`), holds a usage round without a field
 `USAGE_ROUND_FIELDS` names, or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
 pages on production, scanned in 1.6 ms), or is a custom or dataset group board whose
 stored page lacks `saved_order` (added 2026-11-27; no earlier build wrote it, so each is
 rebuilt once), and asks its owner's rebuild, in one commit
 (`backfill_board_sections`). The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
-listing missing a part's digest or stored under an older shape of the public models or figure precision
+listing missing a part's digest or stored under an older shape of the public models, figure precision, or complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`)
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
 control worker still serving during a deployment can run that pass. On
 production (read-only, 2026-11-03) the statistics check matches 17 boards in 50 to 89 ms. It reads group and dataset boards (`analyze_group_stats`,
@@ -2920,16 +2920,23 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   (`okf/architectures/docs-rendering.md`). A test mounts the stored board and checks that each `SECTORS` entry draws a section with `id="analyze-<id>"`,
   its `data-docs-target` and `tabindex="-1"`.
 
+- **Only complete rounds enter Analyze statistics, sectors, and model board counts (2026-12-15, STA-867).**
+  Across every execution lane (local, Docker, GCP Batch, Modal, Daytona, and CLI imports) and every board surface (Standard Benchmark, Standard Dataset, Model Benchmark, Model Dataset, and Public listings):
+  `_selection` admits only complete rows (`completed_rounds > 0`, omitting `incomplete` rows from `document["configurations"]` and `analyze_board_configs` while keeping full partial progress on the stored `row.page` and `page_trial_ids`), and `compared_set` returns only complete configurations with no leading-incomplete fallback.
+  Public listings preserve positional alignment with leaderboard `items` by returning `None` from `_item_keys` for omitted incomplete rows, yielding `None` means and null measures in `analysis`, `measures`, and `bytask` parts while keeping `STRANGER` scope free of owner state.
+  After a complete round, `_selection` collects digests, tasks, board-wide sampled `(task_id, task_version)` pairs, runs, and per-row `row_runs` only from `included=True` evidence, and derives `meta["harness"]`, `meta["harness_version"]`, and single/uniform `meta["effort_label"]` from included `original_configurations` without parsing formatted `Mixed (...)` strings or treating `default effort` as a logged level (when multiple included `PROVIDER_DEFAULT` originals disagree, `meta["effort_label"]` keeps `row.configuration.effective_reasoning_effort`).
+  Upstream graded representative selection (`eligible_round_trials(ungraded=False)`, including replacement regrades and Dataset cross-version highest-version replacement for an existing ordinal) is unchanged; new evidence for an existing ordinal updates the round whereas a partial next ordinal (`included=False`) does not.
+  The web Analyze board renders `No complete round yet.` only when `document["full_rounds"] === true`, zero configurations exist, and no run hold, recalculation, stale, or refetch-error status is active.
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
-  attempts, so the board adds each counted configuration's errored attempts (the failed
+  attempts, so the board adds each complete configuration's errored attempts (the failed
   or void ones of the run scores' `ungraded` set; a failed job's scored sibling is no
-  error and adds nothing) in the runs and on the task versions the board's samples come
-  from; a version the group's range or members leave out adds none, and nor does an
-  admitted version no configuration has a graded attempt on. On a model setup's board each
-  model group's range is its own saved window, so a group's error on a version its window
-  admits counts once any group sampled that version, though none of its own samples did
-  (2026-11-02). The version is the one the attempt ran (`Task.version` of its task), since
-  a dataset names every version by the task it pins. Only a failed attempt takes a failure
+  error and adds nothing) in that configuration's included runs (`row_runs` when `source.runs=True`; never compared when `source.runs=False`) and on the board-wide included complete-round task versions its row admits.
+  Standard boards with known `executed_version` (Saved Standard Benchmarks and Standard Datasets) filter by board-wide included `(task_id, version)` pairs, while Legacy Standard Benchmarks (`custom_benchmark_leaderboard.py`, which drops `executed_version`) preserve versionless `(task_id, None)` admission without widening Model windows.
+  On a model setup's board each model group's range is its own saved window, so a complete group's error on a version its window admits counts once any complete group sampled that version, though none of its own samples did (2026-11-02).
+  On Dataset scopes (`source.runs=False`), `_failed_attempts` filters `numbered_stored_trials(source.scope, ungraded=True)` to admitted `(task_id, Task.version)` pairs (and any versionless tasks) plus `config_digest` before passing `numbered=` into `eligible_round_trials`, so an inapplicable partial-round `v2` error does not evict an admitted `v1` error while preserving one highest-version representative per `(config_digest, round_pool, task_id, ordinal)` when two versions both qualify (including disjoint windows sharing one digest).
+  The version is the one the attempt ran (`Task.version` of its task), since a dataset names every version by the task it pins.
+  **Same-pool unpositioned boundary:** because `trial_outcomes.ungraded` carries no round identity and `trials` carries no attempt-slot column, a late partial-round failed or void attempt sharing the exact same `round_pool` (a multi-attempt Benchmark `RunGroup` or Dataset `'community'` pool), `config_digest`, and already-sampled admitted `(task_id, version)` remains unpositioned and still counts in `outcomes`, `meta["trial_ids"]`, `analyze_board_trials`, and `agent_failure` (never in reward, cost, tokens, wall time, sectors, or public `measures`/`bytask`).
+  Only a failed attempt takes a failure
   class from its job's reason, so a scored attempt in a job with a reason stays plain
   scored. An agent failure, including a failed
   attempt with no job reason, counts in the outcome breakdown (class `agent`) and the
