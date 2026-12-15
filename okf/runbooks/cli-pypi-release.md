@@ -23,8 +23,8 @@ links:
 
 Publish the `standardenvs-core` and `standardenvs` distributions together. The workflow builds
 a wheel and source distribution for each package, uploads the four files as one
-artifact, and publishes those files to TestPyPI. After approval, PyPI gets the
-same artifact. **Run workflow** in GitHub Actions builds and saves the artifact
+artifact, and publishes those files to TestPyPI. Both indexes publish core
+before the CLI. PyPI uses the same files after approval. **Run workflow** in GitHub Actions builds and saves the artifact
 for inspection. A `cli-v*` tag push starts publication.
 GitHub groups runs by event and ref. A newer run can replace a queued run in
 its group while the active run finishes.
@@ -86,10 +86,10 @@ workflow and environment.
    ```
 
 3. After the TestPyPI installation succeeds, select **Review deployments** on
-   the same Actions run. Approve **only `pypi`** first. Confirm the wheel and
-   source distribution for `standardenvs-core` at `$VERSION` appear on PyPI.
-   Then approve `pypi-cli`. Approving both at once can publish the CLI while
-   its pinned dependency is unavailable. Once both files for `standardenvs`
+   the same Actions run and approve `pypi`. GitHub offers the `pypi-cli` approval
+   after `publish-pypi-core` succeeds. Confirm the wheel and source distribution
+   for `standardenvs-core` at `$VERSION` appear on PyPI, then approve
+   `pypi-cli`. Once both files for `standardenvs`
    appear on PyPI, run the smoke command with `VERSION` from step 1.
 
    ```bash

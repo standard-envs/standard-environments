@@ -91,3 +91,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for ge-cli, standardenvs-core, CLI reference, cli.json and PyPI release. Checked the lock for changed names and versions, verifier metadata and landing test. No changes to Harbor, dependency versions, landing links or security pins. Did not reread the full notes."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:51:39.144225Z"
+  kind: reread
+  status: pass
+  method: "Checked the dated update and release steps against all four workflow jobs and the pending publisher rows on both sites. Reproduced the missing core resolution failure. All four ordering cases failed against the matrix and pass with the ordered jobs."
+  details: "Both indexes publish core first. The existing CLI approval follows the core upload."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-790-package-publishers"
+  at: "2026-12-15T23:51:39.144225Z"
+  kind: reread
+  status: pass
+  method: "Checked the dated update and release steps against all four workflow jobs and the pending publisher rows on both sites. Reproduced the missing core resolution failure. All four ordering cases failed against the matrix and pass with the ordered jobs."
+  details: "Both indexes publish core first. The existing CLI approval follows the core upload."

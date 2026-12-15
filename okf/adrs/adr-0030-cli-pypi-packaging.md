@@ -267,7 +267,9 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   and its build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
   GitHub serializes runs by event and ref, so manual builds queue separately
   from tag pushes. TestPyPI receives the artifact first.
-  Approval in the `pypi` environment releases that same artifact to PyPI.
+  The original workflow used a single `pypi` approval. Since 2026-12-15,
+  `pypi` publishes `standardenvs-core` and `pypi-cli` publishes `standardenvs`.
+  Approve core first, then approve the CLI once its dependency is available.
   Manual dispatch builds only.
   The repository is public as `standard-envs/standard-environments`, so its
   plan supports required reviewers on `pypi`. The
@@ -276,8 +278,10 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
 
 ## Release setup
 
-Register `ge-cli-core` and `ge-cli` on both indexes and confirm the protected PyPI
-environment before the first tagged release (D6).
+The 2026-12-15 update to D6 requires registering `standardenvs-core` and
+`standardenvs` on both indexes. Confirm the tag rules on all four environments
+and required reviewers on both production environments before tagging.
+See the [publisher table](../runbooks/cli-pypi-release.md#one-time-setup).
 
 ## Alternatives considered
 

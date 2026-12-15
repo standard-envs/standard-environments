@@ -59,26 +59,30 @@ def test_both_cli_builds_require_hashes_for_the_shared_backend_lock(
         assert constraint == "images/batch-runner/build-backends/hatchling.txt"
 
 
-@pytest.mark.parametrize("index", ["testpypi", "pypi"])
-def test_each_package_has_its_own_trusted_publisher(index: str) -> None:
-    """Each publisher can upload only the files in its package directory."""
-    jobs = _workflow()["jobs"]
-    job = jobs[f"publish-{index}"]
-    assert job["needs"] == ("build" if index == "testpypi" else "publish-testpypi")
+@pytest.mark.parametrize(
+    ("name", "needs", "environment", "package"),
+    [
+        ("publish-testpypi-core", "build", "testpypi", "standardenvs-core"),
+        ("publish-testpypi", "publish-testpypi-core", "testpypi-cli", "standardenvs"),
+        ("publish-pypi-core", "publish-testpypi", "pypi", "standardenvs-core"),
+        ("publish-pypi", "publish-pypi-core", "pypi-cli", "standardenvs"),
+    ],
+)
+def test_each_package_has_its_own_trusted_publisher(
+    name: str, needs: str, environment: str, package: str
+) -> None:
+    """Both indexes publish core before the CLI and use distinct publishers."""
+    job = _workflow()["jobs"][name]
+    assert job["needs"] == needs
     assert "github.event_name == 'push'" in job["if"]
-    rows = job["strategy"]["matrix"]["include"]
-    assert job["environment"] == "${{ matrix." + index + " }}"
-    assert sorted((row["package"], row[index]) for row in rows) == [
-        ("standardenvs", f"{index}-cli"),
-        ("standardenvs-core", index),
-    ]
-    publish = next(
-        step
-        for step in job["steps"]
-        if step["uses"].startswith("pypa/gh-action-pypi-publish@")
-    )
-    assert publish["with"]["packages-dir"] == "dist/${{ matrix.package }}/"
-    if index == "testpypi":
+    assert "always()" not in job["if"]
+    assert job["environment"] == environment
+    assert job["env"]["PACKAGE"] == package
+    download, publish = job["steps"]
+    assert download["with"] == {"name": "cli-distributions", "path": "dist/"}
+    assert publish["uses"].startswith("pypa/gh-action-pypi-publish@")
+    assert publish["with"]["packages-dir"] == "dist/${{ env.PACKAGE }}/"
+    if environment.startswith("testpypi"):
         assert publish["with"]["repository-url"] == "https://test.pypi.org/legacy/"
     else:
         assert "repository-url" not in publish["with"]

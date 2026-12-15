@@ -55,45 +55,61 @@ jobs:
           name: cli-distributions
           path: dist/
 
-  publish-testpypi:
+  publish-testpypi-core:
     needs: build
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    strategy: &publish-packages
-      matrix:
-        include:
-          - package: standardenvs-core
-            testpypi: testpypi
-            pypi: pypi
-          - package: standardenvs
-            testpypi: testpypi-cli
-            pypi: pypi-cli
-    environment: ${{ matrix.testpypi }}
+    environment: testpypi
+    env:
+      PACKAGE: standardenvs-core
     permissions:
       id-token: write
-    steps:
+    steps: &testpypi-steps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cli-distributions
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          packages-dir: dist/${{ matrix.package }}/
+          packages-dir: dist/${{ env.PACKAGE }}/
           repository-url: https://test.pypi.org/legacy/
 
-  publish-pypi:
+  publish-testpypi:
+    needs: publish-testpypi-core
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: testpypi-cli
+    env:
+      PACKAGE: standardenvs
+    permissions:
+      id-token: write
+    steps: *testpypi-steps
+
+  publish-pypi-core:
     needs: publish-testpypi
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
     runs-on: ubuntu-latest
-    strategy: *publish-packages
-    environment: ${{ matrix.pypi }}
+    environment: pypi
+    env:
+      PACKAGE: standardenvs-core
     permissions:
       id-token: write
-    steps:
+    steps: &pypi-steps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cli-distributions
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          packages-dir: dist/${{ matrix.package }}/
+          packages-dir: dist/${{ env.PACKAGE }}/
+
+  publish-pypi:
+    needs: publish-pypi-core
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+    runs-on: ubuntu-latest
+    environment: pypi-cli
+    env:
+      PACKAGE: standardenvs
+    permissions:
+      id-token: write
+    steps: *pypi-steps
