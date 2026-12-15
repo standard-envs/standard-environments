@@ -325,6 +325,74 @@ async function mountOwnerSummary(response?: Promise<Response>) {
   return { ...hook, row, starts, url: `/api/ge/custom-benchmarks/${benchmarkId}/behind-forks/summary` };
 }
 
+it("does not show the earlier true when the same benchmark becomes editable again", async () => {
+  const { row, result, starts, rerender } = await mountOwnerSummary();
+  const id = row.benchmarkId;
+  act(() => sync.listeners[0](row, "complete"));
+  expect(result.current.summary.data).toBe(true);
+  rerender({ id, enabled: false });
+  expect(sync.destroy).toHaveBeenCalledOnce();
+  rerender({ id, enabled: true });
+  await awaitListenerCount(2);
+  const beforeDelivery = result.current.summary.data === true;
+  act(() => sync.listeners[1]({ ...row, behindForks: undefined }, "unknown"));
+  const duringPartial = result.current.summary.data === true;
+  act(() => sync.listeners[1]({ ...row, behindForks: { ownerId: sync.userId, hasUpdates: false } }, "complete"));
+  expect(result.current.summary.data).toBe(false);
+  expect({ beforeDelivery, duringPartial, starts: starts.length }).toEqual({ beforeDelivery: false, duringPartial: false, starts: 0 });
+});
+
+it("does not repeat the earlier missing-child GET when the same benchmark becomes editable again", async () => {
+  const { row, result, starts, rerender, url } = await mountOwnerSummary();
+  const id = row.benchmarkId;
+  const missing = { ...row, behindForks: undefined };
+  await act(async () => { sync.listeners[0](missing, "complete"); });
+  expect(starts).toEqual([url]);
+  rerender({ id, enabled: false });
+  expect(sync.destroy).toHaveBeenCalledOnce();
+  rerender({ id, enabled: true });
+  await awaitListenerCount(2);
+  const beforeDelivery = result.current.summary.isPending;
+  await act(async () => { sync.listeners[1]({ ...missing }, "unknown"); });
+  const duringPartial = result.current.summary.isPending;
+  act(() => sync.listeners[1](row, "complete"));
+  expect(result.current.summary.data).toBe(true);
+  expect(starts).toEqual([url]);
+  expect({ beforeDelivery, duringPartial }).toEqual({ beforeDelivery: true, duringPartial: true });
+});
+
+it.each(["withdrawal", "provider revocation"])("keeps a benchmark %s across a summary toggle until a new complete answer", async (reason) => {
+  vi.useFakeTimers();
+  try {
+    const { wrapper } = benchmarkSummaryReader();
+    const ownerId = sync.userId;
+    const row = zeroCustomBenchmark({ ownerId, behindForks: { ownerId, hasUpdates: true } });
+    const { result, rerender } = renderHook(/** Observe the revocation marker before REST fallback. */ (enabled: boolean) => ({
+      answer: useZeroCustomBenchmark(row.benchmarkId, enabled, "behind-forks"),
+      client: useZeroReadClient(),
+      invalidate: useInvalidateZeroReadClient(),
+    }), { wrapper, initialProps: true });
+    await awaitListenerCount(1);
+    act(() => sync.listeners[0](row, "complete"));
+    expect(result.current.answer).toBe(row);
+    if (reason === "withdrawal") act(() => sync.listeners[0](undefined, "complete"));
+    else act(() => result.current.invalidate(result.current.client!));
+    const revoked = result.current.answer;
+    expect(revoked).toEqual({ zeroReadRevokedAt: expect.any(Number) });
+    rerender(false);
+    rerender(true);
+    expect(result.current.answer).toEqual(revoked);
+    if (reason === "provider revocation") await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    await awaitListenerCount(2);
+    act(() => sync.listeners[1](row, "cached"));
+    expect(result.current.answer).toEqual(revoked);
+    act(() => sync.listeners[1](row, "complete"));
+    expect(result.current.answer).toBe(row);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each(["missing", "null", "mismatch", "no parent"])("uses REST for the owner's complete benchmark answer with %s", async (kind) => {
   const { row, starts, url } = await mountOwnerSummary();
   const behindForks = kind === "mismatch" ? { ownerId: "other", hasUpdates: true } : kind === "null" ? null : undefined;

@@ -275,13 +275,13 @@ function useRestUntilZero<Answer>(key: string, { answer, reason }: { answer: Ans
 }
 
 /** A display read that REST answers once its replica has been silent past the deadline. */
-function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false) {
+function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, clearOnDisable = false) {
   const key = useDeadlineKey(resourceKey);
-  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read, fallbackOnDisconnect), key, false, read);
+  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read, fallbackOnDisconnect, clearOnDisable), key, false, read);
 }
 
 /** Bind display snapshots and revocation markers to one viewer-and-resource key and replica lifecycle. */
-function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false) {
+function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, clearOnDisable = false) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch, hidden } = useZeroConnectionWait(zero);
@@ -290,6 +290,8 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
   const resync = fallbackOnDisconnect ? epoch : 0;
   const open = !fallbackOnDisconnect || connected;
   const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; epoch: number; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
+  // A new listener can open for the same viewer and resource. Keep withdrawals, but let that listener supply its own answer.
+  if (clearOnDisable && !enabled && snapshot && snapshot.revokedAt === undefined) setSnapshot(undefined);
   useEffect(() => {
     if (!zero || !enabled || !resourceKey || !open) return;
     const view = materialize(zero);
@@ -478,7 +480,7 @@ export function useZeroCustomBenchmark(
     },
     [valid, consumer],
   );
-  return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "customBenchmarks.get") as
+  return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "customBenchmarks.get", false, consumer === "behind-forks") as
     | ZeroCustomBenchmark
     | { zeroReadRevokedAt: number }
     | typeof ZERO_PENDING
