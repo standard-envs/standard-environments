@@ -19,15 +19,15 @@
   status: pass
   method: "Read the miniflare/sharp paragraph against landing/pnpm-lock.yaml and the installed manifest: wrangler 4.170.0 resolves miniflare 5.20261129.0-beta, which declares sharp 0.35.5; landing's sharp override is unchanged and the floors test passes (126 passed). The rest of the note was not re-read."
   details: "Adds wrangler 4.170.0's miniflare to the chain that already declares sharp 0.35.5."
-- note: "okf/runbooks/main-vm.md"
-  by: "claude/sta-1010-dependabot"
-  at: "2026-12-15T21:02:46.825865Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named only because web's and landing's package.json changed for Dependabot's version bumps. Searched each note for authkit, @workos-inc/node, mermaid, tailwind-merge, lucide, astro, @astrojs, wrangler, miniflare, workerd, rolldown, emnapi, rss and sitemap: no hit names a moved version. main-vm's landing paragraph (sitemap.xml as a copy of the index, sitemap-0 without drafts, RSS feed) matches this branch's build output. The notes were not otherwise re-read."
 - note: "okf/architectures/task-qa.md"
   by: "claude/sta-1010-dependabot"
-  at: "2026-12-15T21:02:46.825865Z"
+  at: "2026-12-15T21:06:18.640559Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named only because web's and landing's package.json changed for Dependabot's version bumps. Searched each note for authkit, @workos-inc/node, mermaid, tailwind-merge, lucide, astro, @astrojs, wrangler, miniflare, workerd, rolldown, emnapi, rss and sitemap: no hit names a moved version. main-vm's landing paragraph (sitemap.xml as a copy of the index, sitemap-0 without drafts, RSS feed) matches this branch's build output. The notes were not otherwise re-read."
+  method: "Dependency-only: named only because web/package.json changed for Dependabot's version bumps. Searched task-qa.md (case-insensitive) for authkit, auth_time, workos-public-client, @workos-inc/node, mermaid, tailwind-merge, lucide, astro, @astrojs, wrangler, miniflare, workerd, rolldown, emnapi, rss and sitemap: 0 matching lines. The note was not otherwise re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1010-dependabot"
+  at: "2026-12-15T21:06:20.175276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/package.json changed for Dependabot's version bumps. Searched main-vm.md (case-insensitive) for authkit, auth_time, workos-public-client, @workos-inc/node, mermaid, tailwind-merge, lucide, astro, @astrojs, wrangler, miniflare, workerd, rolldown, emnapi, rss and sitemap: 11 matching lines, none naming a version this PR moves. Its landing paragraph (sitemap.xml as a copy of the index, sitemap-0 without drafts, an RSS feed) matches this branch's build output. The note was not otherwise re-read."
