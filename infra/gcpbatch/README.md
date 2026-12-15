@@ -42,10 +42,11 @@ laptop's `gcloud auth application-default login`, granted by
 
 For an authorized canary, set `retain_canary_job_objects_role = true`, reserve
 fresh GE job UUIDs in `job_identity_canaries`, and provision them through the
-release's Terraform job. Put the `canary_runner_service_accounts` output JSON in
-the worker setting above. Submit the controlled run with the reserved
-`JobSpec.job_id` through the Batch runner. The ordinary API allocates its own
-UUID. Keep the map stable through submission.
+release's Terraform job. The principal chose a probe job that runs as the
+canary account over a GE submission (2026-12-15, ADR-0036 rollout step 2), so
+the worker setting above stays empty. A GE submission would instead need the
+`canary_runner_service_accounts` output JSON in that setting and the reserved
+`JobSpec.job_id`; the ordinary API allocates its own UUID.
 
 Use disposable objects to check that each VM can read its manifest, append and
 resume live output, overwrite its completion marker, and is denied writes to

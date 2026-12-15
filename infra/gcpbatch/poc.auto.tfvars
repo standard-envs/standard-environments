@@ -30,3 +30,7 @@ regions = {
   us-west3    = { subnet_cidr = "10.121.112.0/20" }
   us-west4    = { subnet_cidr = "10.121.128.0/20" }
 }
+
+# STA-325 step-2 canary (ADR-0036; principal, 2026-12-15): one job account and its jobs/<uuid>/ folder.
+job_identity_canaries          = ["a6a6ce6d-d048-4194-a982-06a48f9a3c8a"]
+retain_canary_job_objects_role = true

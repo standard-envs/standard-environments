@@ -495,7 +495,8 @@ A read-only audit of deployed IAM on 2026-12-15 found:
 - No canary has been provisioned: there is no `ge-bj-*` account, no managed
   folder in the Batch bucket and no `geBatchJobObjects` role. The shared runner
   still holds `objectAdmin` on `jobs/`, so any of its VMs can rewrite any job's
-  run files.
+  run files. ADR-0036 rollout step 1 records the step-2 canary reserved later
+  that day.
 - The shared runner also holds unconditional `objectViewer` on the Batch
   bucket, and the worker binds each in-flight job's secret to it. A service
   that controls its VM (a task's `privileged_environment`, or a privileged
