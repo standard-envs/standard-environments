@@ -60,6 +60,7 @@ covers:
   - "web/src/data/analyze-board.test.ts"
   - "services/api/src/ge_api/services/dataset_groups.py"
   - "services/api/tests/test_dataset_groups_large.py"
+  - "services/api/tests/test_analyze_checked_group.py"
   - "services/api/src/ge_api/services/stored_leaderboard.py"
   - "services/api/src/ge_api/services/leaderboard_totals.py"
   - "services/api/src/ge_api/db/tables/leaderboard_totals.py"
@@ -1569,7 +1570,14 @@ calculates nothing but the viewer's `stats` (`regrades`, `judging`, `invented_cl
 first two come from the one `visible_grades` read, which holds only the grades the viewer
 may read (`job_visible_to`, `trial_visible_to`), as the leaderboard's grade counts do, so
 another user's private grade of a run is neither shown nor counted. A group the benchmark no
-longer saves is a 404. With no `partition_id` it returns the `group.default` partition.
+longer saves is a 404. The read, its `/status` and `/new-trials` select one partition the
+same way (`_checked_group`): the group's built rows for the named partition, or for every
+partition with no `partition_id`; with none built, every marked row of the group, even on a
+named miss, and that selection is pending. One candidate is selected without a default
+lookup (STA-863, 2026-12-15); several read each one's board-wide part and select the
+`group.default` one, else the first by partition id. Selected is not served: a viewer who
+fails `viewer_reads_all` over its and the judge's trials and runs gets the 404, and a pending
+or unbuilt selection is `building` on status and a 404 on the board and new trials.
 The two flags cover the board's and the judge's trials and every current member's task the
 group compares, trial or not, as the leaderboard's flags cover its member tasks.
 

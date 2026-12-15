@@ -3972,7 +3972,10 @@ async def _checked_group(
         group_id,
         partition_id,
     )
-    groups = await read_groups(session, [r.board_id for r in rows])
+    # One partition needs no default lookup.
+    groups = (
+        {} if len(rows) == 1 else await read_groups(session, [r.board_id for r in rows])
+    )
     stored = next(
         (r for r in rows if groups.get(r.board_id, {}).get("default")), rows[0]
     )
