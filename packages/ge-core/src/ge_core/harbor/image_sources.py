@@ -403,12 +403,22 @@ def _resolve_from_template(
 
 
 def _platform_parts(platform: str) -> tuple[str, str, str]:
-    """Split `os/arch[/variant]` into the three parts a platform names."""
-    parts = [part.strip() for part in platform.split("/") if part.strip()]
-    os_name = parts[0] if parts else ""
-    arch = parts[1] if len(parts) > 1 else ""
-    variant = parts[2] if len(parts) > 2 else ""
-    return os_name, arch, variant
+    """Split `os/arch[/variant]`, keeping an empty part where it was written."""
+    parts = [part.strip() for part in platform.split("/")]
+    return (
+        parts[0] if parts else "",
+        parts[1] if len(parts) > 1 else "",
+        parts[2] if len(parts) > 2 else "",
+    )
+
+
+def _resolved_platform(expanded: str) -> str | None:
+    """A platform whose parts are all present, or none when one is missing."""
+    if "$" in expanded or expanded[:1] in "\"'" or expanded[-1:] in "\"'/":
+        return None
+    if any(not part.strip() for part in expanded.split("/")):
+        return None
+    return expanded
 
 
 def _automatic_platform_args(
@@ -491,8 +501,7 @@ def dockerfile_stage_platforms(
                     declared_at=declared_at,
                     budget=budget,
                 ).strip()
-                if expanded and "$" not in expanded and raw[:1] not in "\"'":
-                    platform = expanded
+                platform = _resolved_platform(expanded)
             budget.candidate(match.group(1))
             alias = match.group(2)
             alias = alias.strip() if alias and alias.strip() else None

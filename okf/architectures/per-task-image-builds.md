@@ -151,7 +151,8 @@ source and the platform the stage states. The eight global platform arguments
 (`BUILDPLATFORM`, `BUILDOS`, `BUILDARCH`, `BUILDVARIANT` and the four `TARGET`
 counterparts) resolve only from the build or target value the caller gives, an
 explicit argument overrides the Dockerfile's own default, and a stage that states
-no platform or one whose argument is still unresolved records no platform. The
+no platform or one whose argument is still unresolved records no platform. A value that expands to a quote or to an
+empty component, in the middle or at the end, records no platform either. The
 parser reads the platform from the text before the image in the existing FROM scan
 and shares the argument expansion that `dockerfile_dependencies` uses, and it
 changes no build, execution or charge.

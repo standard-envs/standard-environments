@@ -876,7 +876,7 @@ def test_build_and_target_arguments_resolve_only_what_is_given() -> None:
         None,
         "linux/amd64",
         None,
-        "linux/amd64/",
+        None,
     ]
     both = dockerfile_stage_platforms(
         text, build_platform="linux/amd64", target_platform="linux/arm64/v8"
@@ -920,6 +920,16 @@ def test_an_unresolved_argument_stays_unresolved() -> None:
     """A variable with no declaration and no caller value is not guessed."""
     text = "ARG BASE\nFROM --platform=${MISSING} ${BASE} AS open\n"
     assert dockerfile_stage_platforms(text) == [(0, "open", "${BASE}", None)]
+
+
+def test_a_platform_that_expands_to_a_quote_or_an_empty_part_stays_unresolved() -> None:
+    """A quote or an empty component after expansion is not a resolved platform."""
+    quoted = "ARG P\nFROM --platform=$P app:1\n"
+    assert dockerfile_stage_platforms(quoted, {"P": '"linux/arm64"'}) == [
+        (0, None, "app:1", None)
+    ]
+    gapped = "FROM --platform=linux//amd64 gap:1\nFROM --platform=linux/amd64/ tail:1\n"
+    assert [stage[3] for stage in dockerfile_stage_platforms(gapped)] == [None, None]
 
 
 def test_a_quoted_platform_is_kept_unresolved() -> None:
