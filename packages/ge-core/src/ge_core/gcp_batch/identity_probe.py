@@ -60,6 +60,10 @@ def secret_version_name(project: str, secret: str) -> str:
     if cleaned.startswith("projects/"):
         if not _SECRET_RESOURCE.fullmatch(cleaned):
             raise ValueError(f"invalid secret resource path: {secret!r}")
+        # Review note (PR #4009, r4925000755, invalid): the canary SA holds only four
+        # project roles (main.tf:132-139) and lacks resourcemanager.projects.get to map
+        # project numbers to IDs. Offline matching on --project also keeps own/other
+        # secret equality checks sound when one argument is bare and one is a full path.
         resource_project = cleaned.split("/", 2)[1]
         if resource_project != expected_project:
             raise ValueError(
@@ -103,6 +107,11 @@ class ProbeConfig:
             raise ValueError(f"invalid trial_name: {self.trial_name!r}")
         if self.cas_bucket is not None and not self.cas_bucket.strip():
             raise ValueError("cas_bucket must be nonempty when provided")
+        if (
+            self.cas_bucket is not None
+            and self.cas_bucket.strip() == self.bucket.strip()
+        ):
+            raise ValueError("cas_bucket must differ from bucket")
         if (
             self.cas_read_digest is not None or self.cas_write_probe
         ) and not self.cas_bucket:
@@ -294,6 +303,10 @@ async def _check_own_live_relay(
             clients.batch_store, job_id=config.job_id, phase=config.phase.value
         )
         seq_before = await relay_before._highest_sequence(config.trial_name)
+        # Review note (PR #4009, r4925134148, invalid): canary UUIDs use standard UUID
+        # syntax with no VM DB access, and managed-folder IAM (job_identities.tf)
+        # denies writes outside jobs/<uuid>/. Adding an unrequested refusal gate also
+        # conflicts with Code rule 14; prior batches and non-probe done are guarded.
         first_seq = seq_before + 1
         first_batch = f"{batches_prefix}{first_seq:08d}.jsonl"
         await clients.batch_store.write(

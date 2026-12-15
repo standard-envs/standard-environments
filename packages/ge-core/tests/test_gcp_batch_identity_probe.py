@@ -607,6 +607,14 @@ def test_config_validation_rejects_invalid_combinations() -> None:
             other_job_id=OTHER_JOB_ID,
             cas_bucket="   ",
         )
+    with pytest.raises(ValueError, match="cas_bucket"):
+        ProbeConfig(
+            project="p",
+            bucket="b",
+            job_id=JOB_ID,
+            other_job_id=OTHER_JOB_ID,
+            cas_bucket=" b ",
+        )
     with pytest.raises(ValueError, match="invalid secret"):
         secret_version_name("p", "projects/p/secrets/foo/extra/bar")
 
