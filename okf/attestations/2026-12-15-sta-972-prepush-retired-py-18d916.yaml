@@ -19,3 +19,17 @@
   status: pass
   method: "Reread the rename rule against _gone_unread and its directory-scoped Git searches. Other sections were not reverified."
   details: "STA-972 also checks relative paths in launchers left beside or above a moved Python file."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-972-prepush-retired-py"
+  at: "2026-12-15T08:25:28.495048Z"
+  kind: reread
+  status: pass
+  method: "Reread the rename and deletion paragraphs against _importers_of_deleted, _names_moved_file, _retired_readers and rename_admitted. Other sections were not reverified."
+  details: "PR 4025 checks bare import aliases, resolves literal paths against the referring directory and repository root, and selects matching test readers. Both notes explain the limits of static detection."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/sta-972-prepush-retired-py"
+  at: "2026-12-15T08:25:28.495048Z"
+  kind: reread
+  status: pass
+  method: "Reread the rename and deletion paragraphs against _importers_of_deleted, _names_moved_file, _retired_readers and rename_admitted. Other sections were not reverified."
+  details: "PR 4025 checks bare import aliases, resolves literal paths against the referring directory and repository root, and selects matching test readers. Both notes explain the limits of static detection."

@@ -650,13 +650,19 @@ tracked destination. Exact Git paths preserve case-only renames on case-insensit
 filesystems and keep tests that import the old name.
 
 For a Python file outside those surfaces, Git must record a rename and the old
-file must be gone from disk. The hook checks for surviving imports and searches
-tracked files for the full old path and any dotted module name. In each directory
-above the old file it also searches the files directly there for the relative path.
-That catches a launcher naming `server.py` beside the old script or `clock/server.py`
-one directory up. The search skips Markdown, OKF attestations and Python files in
-registered test roots. A match or a search error blocks the move. The hook runs
-the tests that name the old path, including checks that the file is gone.
+file must be gone from disk. A surviving static import blocks the move, including
+a bare import of a module at the repository root or directly under `src/`.
+The hook searches tracked text for the file name and dotted names as whole words,
+skipping Markdown and `okf/attestations/`. A search error blocks the move.
+It checks the full old path and resolves literal paths against both the repository
+root and the referring file's directory. That catches a sibling launcher naming
+`../clock/server.py` without counting an unrelated `server.py` in its own directory.
+Names or paths built at runtime can evade these checks.
+
+A literal reference in a non-Python file or outside a registered Python test
+root blocks the move. Inside a registered test root the hook selects the
+matching Python tests, including a test launching `python -m pkg.helper`. A
+matching helper or `conftest.py` must lead to runnable tests, which also run.
 The new Python file must have a confirmed reader or serve as a fixture or helper
 in a registered test root. In the latter case the hook runs its readers or, if
 none name it, the root's runnable tests.

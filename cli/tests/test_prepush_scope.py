@@ -182,7 +182,9 @@ def _name_search(monkeypatch: pytest.MonkeyPatch, files: dict[str, str]) -> None
         return subprocess.CompletedProcess(
             argv,
             0 if hits else 1,
-            b"".join(os.fsencode(f"{hit}\n") for hit in hits),
+            b"".join(
+                os.fsencode(hit) + (b"\0" if "-z" in argv else b"\n") for hit in hits
+            ),
             b"",
         )
 
@@ -4012,6 +4014,11 @@ def test_retired_non_surface_rename_still_refused(
     [
         ("catalog/mcp/clock/component.toml", "python3 -u server.py", True),
         ("catalog/mcp/run.sh", "python3 clock/server.py", True),
+        ("catalog/mcp/other/run.sh", "python3 ../clock/server.py", True),
+        ("catalog/mcp/other/run.sh", 'python3 "../clock/server.py"', True),
+        ("catalog/mcp/other/run.sh", "run --script=../clock/server.py", True),
+        ("infra/run.sh", "run --script=./catalog/mcp/other/../clock/server.py", True),
+        ("catalog/mcp/other/run.sh", "run --script=../notes/server.py", False),
         ("catalog/mcp/clock/other/component.toml", "python3 -u server.py", False),
     ],
 )
@@ -4041,3 +4048,80 @@ def test_retired_non_surface_move_checks_relative_launchers(
     assert unknown == ([old] if blocked else [])
     if not blocked:
         assert reader in roots
+
+
+@pytest.mark.parametrize(
+    "old,consumer,source",
+    [
+        ("extra/src/server.py", "extra/src/consumer.py", "import server\n"),
+        ("foo.py", "cli/tests/test_legacy.py", "import foo\n"),
+    ],
+)
+def test_retired_non_surface_move_refuses_bare_imports(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    old: str,
+    consumer: str,
+    source: str,
+) -> None:
+    """A surviving bare import under src or at the repository root blocks a move."""
+    new = "services/api/tests/data/retired.py"
+    files = {
+        new: "VALUE = 1\n",
+        "services/api/tests/test_fixture.py": (
+            "from pathlib import Path\n\n"
+            f'def test_fixture(): assert Path("{new}").is_file()\n'
+        ),
+        consumer: source,
+    }
+    _fixture(monkeypatch, tmp_path, files, before={old: files[new]})
+    _name_search(monkeypatch, files)
+    _, _, unknown = gate.touched_surfaces(
+        [old, new], changes=(("R100", old, new),), base="base"
+    )
+    assert unknown == [old]
+
+
+@pytest.mark.parametrize(
+    "launcher,expected",
+    [
+        ("test_legacy.py", "cli/tests/test_legacy.py"),
+        ("legacy_helper.py", "cli/tests/test_consumer.py"),
+        ("conftest.py", "cli/tests"),
+        ("orphan.py", None),
+    ],
+)
+def test_retired_non_surface_move_keeps_dotted_test_launchers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launcher: str, expected: str | None
+) -> None:
+    """A literal module launch selects its runnable readers or blocks the move."""
+    old = "extra/src/pkg/helper.py"
+    new = "services/api/tests/data/retired.py"
+    reader = "services/api/tests/test_fixture.py"
+    files = {
+        new: "VALUE = 1\n",
+        reader: (
+            "from pathlib import Path\n\n"
+            f'def test_fixture(): assert Path("{new}").is_file()\n'
+        ),
+        f"cli/tests/{launcher}": (
+            "import subprocess, sys\n\n"
+            'subprocess.run([sys.executable, "-m", "pkg.helper"], cwd="extra/src")\n'
+        ),
+        "cli/tests/test_consumer.py": (
+            "def test_consumer(): import legacy_helper\n"
+            if launcher == "legacy_helper.py"
+            else "def test_unrelated(): pass\n"
+        ),
+    }
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _fixture(monkeypatch, tmp_path, files, before={old: files[new]})
+    subprocess.run(["git", "add", "--", *files], check=True)
+    roots, _, unknown = gate.touched_surfaces(
+        [old, new], changes=(("R100", old, new),), base="base"
+    )
+    if expected is None:
+        assert unknown == [old]
+    else:
+        assert not unknown
+        assert {expected, reader} <= set(roots)

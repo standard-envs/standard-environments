@@ -814,7 +814,7 @@ def _suites_naming(path: str) -> list[str]:
 
 def _dotted_names(path: str, tree: str | None = None) -> list[str]:
     """Resolve src modules and scripts packages in *tree* (its plugin includes too),
-    else this script's checkout; only direct scripts have bare names."""
+    else this script's checkout. Direct scripts and top-level modules can be bare."""
     with surface_map.mapping(Path(tree) if tree else surface_map.REPO):
         return surface_map.dotted_names(path)
 
@@ -1383,12 +1383,16 @@ def _importers_of_deleted(tree: str, path: str, *, stray: bool = False) -> set[s
     """The files still importing a module *path* deleted, by the name it had; *stray*
     also reads the tracked Python outside the test roots and `scripts/`."""
     gone = _dotted_names(path, tree)
+    if stray and "/" not in path:
+        gone.append(Path(path).stem)
     local: tuple[str, ...] = ()
     root = None
     if python_test_role(path) == "runnable":
         *names, qualified = _test_import_names(path)
         local, gone = tuple(names), [*gone, qualified]
         root = python_test_root(path)
+    if not gone:
+        return set()
     imports = _import_names(tree) | (_stray_import_names(tree) if stray else {})
     return {
         file
@@ -1404,47 +1408,63 @@ def _importers_of_deleted(tree: str, path: str, *, stray: bool = False) -> set[s
     }
 
 
-def _gone_unread(tree: str, path: str, *, moved: bool = False) -> bool:
-    """Check for surviving imports and references. On a move, the caller runs
-    the tests naming the old path and the destination can keep its file name."""
-    if not path.endswith(".py") or Path(tree, path).exists():
-        return False
-    names = [name for name in _dotted_names(path, tree) if "." in name]
-    if names and _importers_of_deleted(tree, path, stray=True):
-        return False
-    # A bare name alone cannot establish that a deleted module has no readers.
-    if not names and not moved:
-        return False
-    target = Path(path)
-    roots = test_roots(Path(tree)) if moved else []
-
-    def unmentioned(*needles: str, folder: Path | None = None) -> bool:
-        """Search the repository or just the files directly in a launcher's folder."""
-        named = subprocess.run(
-            [
-                *("git", "-C", tree, "grep", "-l", "-I", "-F", "-w"),
-                *(["--max-depth=0"] if folder else []),
-                *(part for needle in needles for part in ("-e", needle)),
-                "--",
-                str(folder or "."),
-                ":(exclude)*.md",
-                ":(exclude)okf/attestations",
-                *(f":(exclude){root.relative_to(tree)}/*.py" for root in roots),
-            ],
-            check=False,
-            capture_output=True,
-        )
-        # Only exit 1 means no match. A failed search keeps the path blocked.
-        return named.returncode == 1
-
-    if not moved:
-        return unmentioned(target.name, *names)
-    # A launcher beside the old file can name it by basename, one level up by dir/name.
-    return unmentioned(path, *names) and all(
-        unmentioned(str(target.relative_to(parent)), folder=parent)
-        for parent in target.parents[:-1]
-        if (Path(tree) / parent).is_dir()
+def _names_moved_file(file: str, text: str, target: Path, names: list[str]) -> bool:
+    """Match a dotted module or a literal path relative to the reader or repo root."""
+    literals = [*names, str(target)] if target.parent != Path(".") else names
+    if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) for name in literals):
+        return True
+    # Quotes, shell operators and the equals in --script= separate path tokens.
+    return any(
+        os.path.normpath(base / token) == str(target)
+        for token in re.findall(r"[\w./+-]+", text)
+        if token.endswith(target.name)
+        for base in (Path(file).parent, Path("."))
     )
+
+
+def _retired_readers(tree: str, path: str, *, moved: bool) -> list[str] | None:
+    """Return tests that must run for a retired file, or None if it stays unmapped."""
+    if not path.endswith(".py") or Path(tree, path).exists():
+        return None
+    names = [name for name in _dotted_names(path, tree) if "." in name]
+    # Bare names are useful in parsed imports, but too broad for a text search.
+    if not moved and not names:
+        return None
+    if _importers_of_deleted(tree, path, stray=True):
+        return None
+    target = Path(path)
+    named = subprocess.run(
+        [
+            *("git", "-C", tree, "grep", "-l", "-z", "-I", "-F", "-w"),
+            *(part for needle in (target.name, *names) for part in ("-e", needle)),
+            *("--", ".", ":(exclude)*.md", ":(exclude)okf/attestations"),
+        ],
+        check=False,
+        capture_output=True,
+    )
+    if named.returncode == 1:
+        return []
+    if named.returncode or not moved:
+        return None
+
+    readers: list[str] = []
+    for file in map(os.fsdecode, filter(None, named.stdout.split(b"\0"))):
+        text = Path(tree, file).read_text(errors="ignore")
+        if not _names_moved_file(file, text, target, names):
+            continue
+        role = python_test_role(file)
+        if role is None or not in_registered_test_root(file):
+            return None
+        selected = [file] if role == "runnable" else helper_readers(file)
+        if not selected:
+            return None
+        readers.extend(selected)
+    return readers
+
+
+def _gone_unread(tree: str, path: str) -> bool:
+    """An outright deletion requires a packaged module with no remaining readers."""
+    return _retired_readers(tree, path, moved=False) == []
 
 
 def import_readers(path: str) -> list[str]:
@@ -1929,8 +1949,10 @@ def _touched_surfaces(
         """Check the destination and select readers of a retired script's old path."""
         if python_surface(old):
             return test_kind(new) is None and admitted(new)
-        if not _gone_unread(str(Path.cwd()), old, moved=True):
+        surviving = _retired_readers(str(Path.cwd()), old, moved=True)
+        if surviving is None:
             return False
+        python_roots.extend(surviving)
         python_roots.extend(_suites_naming(old))
         if test_kind(new) is None:
             return admitted(new)
