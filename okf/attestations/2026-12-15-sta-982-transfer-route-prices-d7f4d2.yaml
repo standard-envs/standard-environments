@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "codex/sta-982"
+  at: "2026-12-15T04:27:59.408387Z"
+  kind: reread
+  status: pass
+  method: "Read ADR and pricing registry, rate lookup and Catalog adapter against the changes."
+  details: "Document verified Cloud Storage and Artifact Registry transfer routes and Catalog service."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-982"
+  at: "2026-12-15T04:28:10.672016Z"
+  kind: reread
+  status: unknown
+  method: "Read architecture note and changed pricing registry, rate lookup and Catalog adapter against the changes."
+  details: "Document route-specific transfer pricing and Artifact Registry Catalog sync.\nRetraction: Output truncated before the entire note could be read.\nRetract incomplete reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-982"
+  at: "2026-12-15T04:28:49.013779Z"
+  kind: reread
+  status: unknown
+  method: "Read full architecture note against the changed registry, rate lookup and Catalog adapter."
+  details: "Document route-specific transfer pricing and Artifact Registry Catalog sync.\nRetraction: The output was truncated again; reread in smaller slices.\nRetract incomplete reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-982"
+  at: "2026-12-15T04:29:36.262547Z"
+  kind: reread
+  status: unknown
+  method: "Read note in visible slices 1-150, 151-300, 301-450, 451-575, 576-701 against changed registry, rate lookup and Catalog adapter."
+  details: "Document route-specific transfer pricing and Artifact Registry Catalog sync.\nRetraction: Final slice was attested before it was displayed.\nReplace with record after reading all slices."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-982"
+  at: "2026-12-15T04:30:27.617316Z"
+  kind: reread
+  status: pass
+  method: "Read visible slices 1-150, 151-300, 301-450, 451-575 and 576-701 and checked changed pricing and Catalog passages against code."
+  details: "Document route-specific transfer pricing and Artifact Registry Catalog sync."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-982"
+  at: "2026-12-15T04:36:15.615785Z"
+  kind: reread
+  status: pass
+  method: "After string formatting, read pricing.py 79-290 and 625-671, price_catalog.py 1-95 and 147-203, and note lines 160-175 and 328-350; remainder not reread in this pass."
+  details: "Changed pricing passages still match the registry and Catalog adapter."
