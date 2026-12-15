@@ -514,10 +514,8 @@ class GatewayCallRecord(Base):
 
 
 class GatewayKeyRun(Base):
-    """One SE key's aggregate for a run; call records govern retention.
-
-    Readers must check the owner before using it.
-    """
+    """One SE key's aggregate for a run; call records govern retention, and a reader
+    must check the owner before using it."""
 
     __tablename__ = "gateway_key_runs"
     __table_args__ = (

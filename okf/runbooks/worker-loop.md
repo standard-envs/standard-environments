@@ -305,16 +305,16 @@ from the notice's metadata and size for each eligible object (including optional
 `cache_write_tokens`, stored as NULL on pre-rollout notices lacking them), and in the same commit
 stamps `se_key_access.minted_at` for unconfirmed SE keys in the batch with one `minted_at IS NULL`-guarded
 `UPDATE` (no extra reads, zero rows updated for already-confirmed keys), before its
-ack; it never reads the object, and a redelivered notice adds nothing.
-The consumer writes each SE row with its run's id and, in the same transaction, adds the rows it
-inserted to their runs in `gateway_key_runs`. A call with no session is a run of its own.
-Deletion and expiry subtract only the counted rows they delete, and no new wake or recurring task
-is needed. Tombstoned owners
+ack; it never reads the object, and a redelivered notice adds nothing. Tombstoned owners
 and records through a requested deletion cutoff are excluded. A notice without a usable creation
 time is indexed without one and queues backfill, including under a deletion cutoff. A notice past the
 retention cutoff is indexed and queues its expiry in the same transaction. The days come from
 `ge_worker/call_record_retention.json`, which the bucket's lifecycle rule also reads (no environment variable sets them). A post-commit check requeues a deletion that raced the insert; the existing local
 reconcile recovers tombstoned owners missing a request or retaining index rows and queues expired indexed records by object creation time, without scanning the bucket.
+The consumer writes each SE row with its run's id and, in the same transaction, adds the rows it
+inserted to their runs in `gateway_key_runs`. A call with no session is a run of its own.
+Deletion and expiry subtract only the counted rows they delete, and no new wake or recurring task
+is needed.
 The separate call-record consumer shares the gateway wake but never delays key revocation; legacy
 NULL timestamps are backfilled once from exact-name object listings with failure-only retries. The storage
 worker keeps failed requests pending ([platform gateway](../architectures/platform-gateway.md)).

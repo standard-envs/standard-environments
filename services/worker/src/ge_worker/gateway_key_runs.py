@@ -23,8 +23,8 @@ METRICS = (
 )
 COUNTERS = ("call_count", *METRICS, *(f"{name}_known" for name in METRICS))
 KEYS = ("user_id", "se_key_prefix", "run_id")
-# Not a cap, as every run is written: asyncpg sends 32,767 parameters a statement, and
-# one owner's deletion can touch thousands of runs at 17 parameters each.
+# 2026-12-15 scratch run: removing 3,964 runs in one statement failed on asyncpg's
+# 32,767-parameter limit (17 a run); every run is still written, 500 at a time.
 WRITE_BATCH = 500
 
 Call = Mapping[str, Any]
