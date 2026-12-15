@@ -18,7 +18,11 @@ from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.gcp_batch.client import read_secret_version
 from ge_core.gcp_batch.credentials import CLOUD_PLATFORM_SCOPE
 from ge_core.gcp_batch.manifest import BatchPhase, done_object, manifest_object
-from ge_core.gcp_batch.objects import GcsNamedObjectStore, NamedObjectStore
+from ge_core.gcp_batch.objects import (
+    GcsNamedObjectStore,
+    NamedObjectMissing,
+    NamedObjectStore,
+)
 from ge_core.gcs_http import gcs_client
 from ge_core.live_relay import _TRIAL_NAME, LiveRelayPush, live_prefix
 from ge_core.ports.storage import StoredObject
@@ -276,34 +280,44 @@ async def _check_own_live_relay(
     )
 
     async def _op() -> str:
-        """Write a batch, list via LiveRelayPush._highest_sequence, and resume."""
-        seed_batch = f"{batches_prefix}00000001.jsonl"
-        await clients.batch_store.write(seed_batch, b'{"probe":"sta-325","seq":1}\n')
+        """Query highest sequence first, then append two batches and verify resume."""
         relay_before = LiveRelayPush(
             clients.batch_store, job_id=config.job_id, phase=config.phase.value
         )
         seq_before = await relay_before._highest_sequence(config.trial_name)
-        if seq_before < 1:
+        first_seq = seq_before + 1
+        first_batch = f"{batches_prefix}{first_seq:08d}.jsonl"
+        await clients.batch_store.write(
+            first_batch,
+            (json.dumps({"probe": "sta-325", "seq": first_seq}) + "\n").encode("utf-8"),
+        )
+        relay_mid = LiveRelayPush(
+            clients.batch_store, job_id=config.job_id, phase=config.phase.value
+        )
+        seq_mid = await relay_mid._highest_sequence(config.trial_name)
+        if seq_mid != first_seq:
             raise RuntimeError(
-                f"LiveRelayPush._highest_sequence returned {seq_before} "
-                "after writing batch 1"
+                f"LiveRelayPush._highest_sequence returned {seq_mid}, "
+                f"expected {first_seq}"
             )
-        next_seq = seq_before + 1
-        resumed_batch = f"{batches_prefix}{next_seq:08d}.jsonl"
+        second_seq = first_seq + 1
+        resumed_batch = f"{batches_prefix}{second_seq:08d}.jsonl"
         await clients.batch_store.write(
             resumed_batch,
-            (json.dumps({"probe": "sta-325", "seq": next_seq}) + "\n").encode("utf-8"),
+            (json.dumps({"probe": "sta-325", "seq": second_seq}) + "\n").encode(
+                "utf-8"
+            ),
         )
         relay_after = LiveRelayPush(
             clients.batch_store, job_id=config.job_id, phase=config.phase.value
         )
         seq_after = await relay_after._highest_sequence(config.trial_name)
-        if seq_after != next_seq:
+        if seq_after != second_seq:
             raise RuntimeError(
                 f"LiveRelayPush._highest_sequence returned {seq_after}, "
-                f"expected {next_seq}"
+                f"expected {second_seq}"
             )
-        return f"resumed sequence {seq_before} -> {seq_after}"
+        return f"resumed sequence {seq_before} -> {seq_mid} -> {seq_after}"
 
     return await _run_allow("own_live_relay_resume", batches_prefix, _op)
 
@@ -315,7 +329,21 @@ async def _check_own_done(
     target = done_object(config.job_id, config.phase)
 
     async def _op() -> str:
-        """Write done.json twice and confirm the overwrite persists."""
+        """Guard non-probe done.json, then write twice and verify overwrite."""
+        try:
+            existing = await clients.batch_store.read(target)
+        except NamedObjectMissing:
+            existing = None
+        if existing is not None:
+            try:
+                parsed = json.loads(existing)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                parsed = None
+            if not isinstance(parsed, dict) or parsed.get("probe") != "sta-325":
+                raise RuntimeError(
+                    "done.json already exists and is not a sta-325 probe marker; "
+                    "refusing to overwrite"
+                )
         first = json.dumps({"probe": "sta-325", "step": "create"}).encode("utf-8")
         second = json.dumps({"probe": "sta-325", "step": "overwrite"}).encode("utf-8")
         await clients.batch_store.write(target, first)
@@ -406,6 +434,10 @@ async def run_probe(config: ProbeConfig, clients: ProbeClients) -> ProbeReport:
         await _run_deny("deny_sibling_write", sibling_write_target, _sibling_write)
     )
 
+    # Review note (PR #4009, r4924651475, invalid): GcsNamedObjectStore.read calls
+    # blob.download_as_bytes() directly. GCS checks storage.objects.get IAM before
+    # object existence and returns 403 even when no sibling object is staged;
+    # 404/NamedObjectMissing proves unauthorized read access and must fail.
     sibling_read_target = manifest_object(config.other_job_id, config.phase)
 
     async def _sibling_read() -> str:

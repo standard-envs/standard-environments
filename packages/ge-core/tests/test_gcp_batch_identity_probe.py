@@ -272,6 +272,62 @@ async def test_seed_manifest_refuses_to_overwrite_existing_manifest() -> None:
     assert batch_store.objects[manifest_object(JOB_ID, BatchPhase.AGENT)] == original
 
 
+async def test_live_relay_rerun_preserves_existing_batches_and_appends() -> None:
+    """Rerunning live relay resume keeps existing batches and appends next sequences."""
+    batch_store, _, _, clients = _canary_clients()
+    prefix = f"jobs/{JOB_ID}/agent/live/probe-trial/batches/"
+    batch1 = f"{prefix}00000001.jsonl"
+    batch2 = f"{prefix}00000002.jsonl"
+    sentinel1 = b'{"existing":true,"seq":1}\n'
+    sentinel2 = b'{"existing":true,"seq":2}\n'
+    batch_store.objects[batch1] = sentinel1
+    batch_store.objects[batch2] = sentinel2
+
+    report = await run_probe(_full_config(), clients)
+    by_name = {check.name: check for check in report.checks}
+
+    assert report.passed is True
+    assert by_name["own_live_relay_resume"].passed is True
+    assert batch_store.objects[batch1] == sentinel1
+    assert batch_store.objects[batch2] == sentinel2
+    assert f"{prefix}00000003.jsonl" in batch_store.objects
+    assert f"{prefix}00000004.jsonl" in batch_store.objects
+
+
+@pytest.mark.parametrize(
+    "existing_done",
+    [b'{"status":"succeeded"}', b"not-json"],
+)
+async def test_done_check_refuses_to_overwrite_non_probe_done(
+    existing_done: bytes,
+) -> None:
+    """Existing non-probe done.json objects are never overwritten by the probe."""
+    batch_store, _, _, clients = _canary_clients()
+    done_path = done_object(JOB_ID, BatchPhase.AGENT)
+    batch_store.objects[done_path] = existing_done
+
+    report = await run_probe(_full_config(), clients)
+    by_name = {check.name: check for check in report.checks}
+
+    assert report.passed is False
+    assert by_name["own_done_create_overwrite"].passed is False
+    assert "refusing to overwrite" in by_name["own_done_create_overwrite"].detail
+    assert batch_store.objects[done_path] == existing_done
+
+
+async def test_done_check_allows_rerun_over_prior_probe_marker() -> None:
+    """A prior sta-325 synthetic done.json marker can be overwritten on rerun."""
+    batch_store, _, _, clients = _canary_clients()
+    done_path = done_object(JOB_ID, BatchPhase.AGENT)
+    batch_store.objects[done_path] = b'{"probe":"sta-325","step":"overwrite"}'
+
+    report = await run_probe(_full_config(), clients)
+    by_name = {check.name: check for check in report.checks}
+
+    assert report.passed is True
+    assert by_name["own_done_create_overwrite"].passed is True
+
+
 async def test_deny_write_failure_attempts_cleanup_and_reports_outcome() -> None:
     """Unexpectedly allowed deny writes clean up stray objects and report status."""
 

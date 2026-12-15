@@ -55,15 +55,13 @@ quota before wider rollout.
 Run the standalone canary identity probe inside a Batch VM executing as the
 canary service account against a dedicated synthetic `<canary-uuid>` (never a
 live GE job, since the probe writes synthetic `done.json` and
-`live/<trial>/batches/` objects under `jobs/<canary-uuid>/<phase>/`). Invoke
-`python -m ge_core.gcp_batch.identity_probe` directly, or override the runner
-container entrypoint to
-`python /opt/ge/runner_bootstrap.py ge_core.gcp_batch.identity_probe` with
-`GE_CODE_STORE` and `GE_CODE_WHEELS` set when shipping `ge-core` wheels from
-CAS:
+`live/<trial>/batches/` objects under `jobs/<canary-uuid>/<phase>/`). The stock
+`gcpbatch` runner image does not pre-install `ge-core`, so override the
+container entrypoint to `/opt/ge/runner_bootstrap.py` with `GE_CODE_STORE` and
+`GE_CODE_WHEELS` set to load `ge-core` wheels from CAS:
 
 ```bash
-python -m ge_core.gcp_batch.identity_probe \
+python /opt/ge/runner_bootstrap.py ge_core.gcp_batch.identity_probe \
   --project <project> \
   --bucket <batch-bucket> \
   --job-id <canary-uuid> \
@@ -78,6 +76,9 @@ python -m ge_core.gcp_batch.identity_probe \
   --cas-write-probe \
   --format json
 ```
+
+In environments where `ge-core` is already installed, run
+`python -m ge_core.gcp_batch.identity_probe` with the same flags directly.
 
 Pass `--seed-manifest` when no synthetic `manifest.json` was pre-staged under
 `jobs/<canary-uuid>/<phase>/` (the probe refuses to overwrite an existing
