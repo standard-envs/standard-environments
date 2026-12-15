@@ -9,6 +9,7 @@ import { useCustomBenchmarkMembers } from "@/data/custom-benchmark-members-hooks
 import * as personNamesApi from "@/data/person-names-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { useRunGroups } from "@/data/run-groups-hooks";
+import { createQueryClient } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import type { ZeroCustomMember, ZeroCustomMemberList } from "@/lib/zero-reads";
 
@@ -684,4 +685,480 @@ it("reads run groups only once the tasks show", /** Only a later settle needs th
   zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
   rerenderDetail(rerender, client);
   await waitFor(/** The settle watcher opens once rows show. */ () => expect(runGroupsApi.fetchRunGroups).toHaveBeenCalled());
+});
+
+const BENCH_B = "11111111-1111-4111-8111-111111111112";
+
+/** Drain microtasks, await *key* settling idle via cache event (no polling), and flush notifyManager's batch. */
+async function flushAsync(client?: QueryClient, key?: readonly unknown[]) {
+  await act(/** Flush pending microtasks so newly triggered fetches enter the cache. */ async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  if (client && key) {
+    const query = client.getQueryCache().find({ queryKey: key, exact: true });
+    if (query && query.state.fetchStatus !== "idle") {
+      await new Promise<void>((resolve) => {
+        const stop = client.getQueryCache().subscribe(/** Wake once this query settles idle. */ (event) => {
+          if (event.query === query && query.state.fetchStatus === "idle") {
+            stop();
+            resolve();
+          }
+        });
+      });
+    }
+  }
+  await act(/** Flush notifyManager's single queued zero-delay batch into React. */ async () => {
+    await Promise.resolve();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+/** Create a manually settled deferred promise for held REST member page walks. */
+function deferredPage() {
+  let resolve!: (page: customBenchmarksApi.CustomBenchmarkMemberPage) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<customBenchmarksApi.CustomBenchmarkMemberPage>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+it("keeps prior REST members pending across a partial reconnect handoff back to REST under production defaults (disjoint confirm)", /** Production QueryClient defaults must refetch and keep selection and earlier launcher picks gated until fresh REST settles. */ async () => {
+  const client = createQueryClient();
+  const initial = [restMember(0, TASK_A, "alpha", "Alpha Task"), restMember(1, TASK_B, "beta", "Beta Task")];
+  const confirm = deferredPage();
+  const membersSpy = vi
+    .spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers")
+    .mockResolvedValueOnce({ items: initial, total: 2, limit: 500, offset: 0 })
+    .mockImplementationOnce(/** Hold the post-partial REST confirmation walk open. */ () => confirm.promise);
+  zeroMocks.memberList.mockReturnValue(undefined);
+
+  const { rerender } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
+  await flushAsync();
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled();
+  expect(membersSpy).toHaveBeenCalledTimes(1);
+
+  // Pick a task before reconnect so the launcher mounts and becomes visible.
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Alpha Task" }));
+  expect(screen.getByTestId("launch").closest("[hidden]")).toBeNull();
+  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toMatchObject({ count: "1/2" });
+
+  // Zero reconnects with a partial first page: kept REST list stays editable, while selection and launch wait.
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
+  rerenderDetail(rerender, client);
+  expect(pager().getByText("1–2 of 2")).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+  expect(screen.getByTestId("launch").closest("[hidden]")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Move beta up" })).toBeTruthy();
+  expect(membersSpy).toHaveBeenCalledTimes(1);
+
+  // Zero hands back to REST before delivering a whole list: fresh REST must start under staleTime: 30_000 and stay gated.
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client);
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+  expect(screen.getByTestId("launch").closest("[hidden]")).not.toBeNull();
+
+  // Manual setQueryData must not unlock pending REST rows before the real server response arrives.
+  await act(/** Write manual cache data while the real confirming walk is still in flight. */ async () => {
+    client.setQueryData(customBenchmarkKeys.members("alice", BENCH_ID), initial);
+  });
+  await flushAsync();
+  expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
+  expect(screen.getByTestId("launch").closest("[hidden]")).not.toBeNull();
+
+  // Disjoint confirmation replaces the list, prunes the stale earlier pick, unlocks selection, and makes no extra fetch.
+  confirm.resolve({ items: [restMember(0, TASK_C, "gamma", "Gamma Task")], total: 1, limit: 500, offset: 0 });
+  await flushAsync();
+  expect(screen.getByRole("checkbox", { name: "Select Gamma Task" })).not.toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).not.toBeDisabled();
+  expect(screen.queryByRole("checkbox", { name: "Select Alpha Task" })).toBeNull();
+  expect(screen.getByTestId("launch").closest("[hidden]")).not.toBeNull();
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+});
+
+it("unlocks unchanged confirmation, preserves earlier pick, and gates Task QA across partial handoff without extra fetch", /** Identical confirming rows increment real server success count and unlock launcher and Task QA. */ async () => {
+  const client = createQueryClient();
+  const initial = [restMember(0, TASK_A, "alpha", "Alpha Task"), restMember(1, TASK_B, "beta", "Beta Task")];
+  const confirm = deferredPage();
+  const membersSpy = vi
+    .spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers")
+    .mockResolvedValueOnce({ items: initial, total: 2, limit: 500, offset: 0 })
+    .mockImplementationOnce(/** Hold unchanged confirming walk open. */ () => confirm.promise);
+  zeroMocks.memberList.mockReturnValue(undefined);
+
+  // Tasks view: earlier pick stays hidden until unchanged confirmation arrives, then re-enables launcher.
+  const { rerender } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
+  await flushAsync();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Alpha Task" }));
+  expect(screen.getByTestId("launch").closest("[hidden]")).toBeNull();
+
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
+  rerenderDetail(rerender, client);
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client);
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
+  expect(screen.getByTestId("launch").closest("[hidden]")).not.toBeNull();
+
+  confirm.resolve({ items: [restMember(0, TASK_A, "alpha", "Alpha Task"), restMember(1, TASK_B, "beta", "Beta Task")], total: 2, limit: 500, offset: 0 });
+  await flushAsync(client, customBenchmarkKeys.members("alice", BENCH_ID));
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).not.toBeDisabled();
+  expect(screen.getByTestId("launch").closest("[hidden]")).toBeNull();
+  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toMatchObject({ count: "1/2" });
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+
+  // Task QA view on a fresh production QueryClient stays pending:0 across partial and handoff until confirmed.
+  cleanup();
+  navigation.search = "view=qa";
+  qaMocks.access = { known: true, shown: true, needsPick: false, closed: false, failed: false };
+  const qaClient = createQueryClient();
+  const qaConfirm = deferredPage();
+  membersSpy.mockReset();
+  membersSpy
+    .mockResolvedValueOnce({ items: initial, total: 2, limit: 500, offset: 0 })
+    .mockImplementationOnce(/** Hold Task QA confirming walk open. */ () => qaConfirm.promise);
+  zeroMocks.memberList.mockReturnValue(undefined);
+
+  const qa = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="qa" />, qaClient);
+  await flushAsync();
+  expect(screen.getByTestId("qa-catalog")).toHaveTextContent("ready:2");
+
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
+  rerenderDetail(qa.rerender, qaClient, "qa");
+  expect(screen.getByTestId("qa-catalog")).toHaveTextContent("pending:0");
+
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(qa.rerender, qaClient, "qa");
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+  expect(screen.getByTestId("qa-catalog")).toHaveTextContent("pending:0");
+
+  qaConfirm.resolve({ items: initial, total: 2, limit: 500, offset: 0 });
+  await flushAsync();
+  expect(screen.getByTestId("qa-catalog")).toHaveTextContent("ready:2");
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+});
+
+it("keeps partial-retained REST rows gated and editable on 503 then unlocks on Retry (retry: false)", /** Transient 503 with retry: false preserves edits, gates selection/launch/Task QA, and recovers on Retry. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  const initial = [restMember(0, TASK_A, "alpha", "Alpha Task"), restMember(1, TASK_B, "beta", "Beta Task")];
+  const membersSpy = vi
+    .spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers")
+    .mockResolvedValueOnce({ items: initial, total: 2, limit: 500, offset: 0 })
+    .mockRejectedValueOnce(new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503))
+    .mockResolvedValueOnce({ items: initial, total: 2, limit: 500, offset: 0 });
+  zeroMocks.memberList.mockReturnValue(undefined);
+
+  const { rerender } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
+  await flushAsync();
+  fireEvent.click(screen.getByRole("button", { name: "Move beta up" }));
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
+  rerenderDetail(rerender, client);
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client);
+  await flushAsync();
+
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/temporarily unavailable/i)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+  expect(screen.queryByTestId("launch")).toBeNull();
+
+  const alert = screen.getByText(/temporarily unavailable/i).closest<HTMLElement>("[role='alert']");
+  fireEvent.click(within(alert!).getByRole("button", { name: "Retry" }));
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(3);
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled();
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+
+  // Task QA also surfaces the 503 error while keeping the catalog pending under retry: false.
+  cleanup();
+  navigation.search = "view=qa";
+  qaMocks.access = { known: true, shown: true, needsPick: false, closed: false, failed: false };
+  const qaClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  membersSpy.mockReset();
+  membersSpy
+    .mockResolvedValueOnce({ items: initial, total: 2, limit: 500, offset: 0 })
+    .mockRejectedValueOnce(new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503));
+  zeroMocks.memberList.mockReturnValue(undefined);
+  const qa = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="qa" />, qaClient);
+  await flushAsync();
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
+  rerenderDetail(qa.rerender, qaClient, "qa");
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(qa.rerender, qaClient, "qa");
+  await flushAsync();
+  expect(screen.getByTestId("qa-catalog")).toHaveTextContent("pending:0:temporarily unavailable");
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+});
+
+it("records production default retry attempts on confirming 503 and stays gated until Retry succeeds", /** Production createQueryClient retries 503 once (2 confirming attempts) before surfacing the error while staying gated. */ async () => {
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+  const initial = [restMember(0, TASK_A, "alpha", "Alpha Task")];
+  const membersSpy = vi
+    .spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers")
+    .mockResolvedValueOnce({ items: initial, total: 1, limit: 500, offset: 0 })
+    .mockRejectedValueOnce(new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503))
+    .mockRejectedValueOnce(new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503))
+    .mockResolvedValueOnce({ items: initial, total: 1, limit: 500, offset: 0 });
+  zeroMocks.memberList.mockReturnValue(undefined);
+
+  const { rerender } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
+  await flushAsync();
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
+  rerenderDetail(rerender, client);
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client);
+  await flushAsync(client, customBenchmarkKeys.members("alice", BENCH_ID));
+
+  // 1 initial + 2 confirming attempts (initial + 1 production retry) = 3 calls.
+  expect(membersSpy).toHaveBeenCalledTimes(3);
+  expect(screen.getByText(/temporarily unavailable/i)).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).toBeDisabled();
+
+  const alert = screen.getByText(/temporarily unavailable/i).closest<HTMLElement>("[role='alert']");
+  fireEvent.click(within(alert!).getByRole("button", { name: "Retry" }));
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(4);
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled();
+});
+
+it("fails closed on confirming 403 and keeps rows masked across a subsequent 503 under production createQueryClient", /** A 403 drops cached REST rows without retry, and a later 503 cannot resurrect them. */ async () => {
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+  const initial = [restMember(0, TASK_A, "alpha", "Alpha Task")];
+  const membersSpy = vi
+    .spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers")
+    .mockResolvedValueOnce({ items: initial, total: 1, limit: 500, offset: 0 })
+    .mockRejectedValueOnce(new customBenchmarksApi.CustomBenchmarkRequestError("Forbidden", 403))
+    .mockRejectedValueOnce(new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503))
+    .mockRejectedValueOnce(new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503));
+  zeroMocks.memberList.mockReturnValue(undefined);
+
+  const { rerender } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
+  await flushAsync();
+  expect(screen.getByText("Alpha Task")).toBeTruthy();
+
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
+  rerenderDetail(rerender, client);
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client);
+  await flushAsync();
+
+  // Production retry skips 403 (0 retries -> 2 total calls) and drops cached rows immediately.
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/Forbidden/i)).toBeTruthy();
+  expect(screen.queryByText("Alpha Task")).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Select Alpha Task" })).toBeNull();
+
+  // Retry hits 503 (1 initial + 1 production retry = 2 more calls): rows stay masked.
+  const forbiddenAlert = screen.getByText(/Forbidden/i).closest<HTMLElement>("[role='alert']");
+  fireEvent.click(within(forbiddenAlert!).getByRole("button", { name: "Retry" }));
+  await flushAsync(client, customBenchmarkKeys.members("alice", BENCH_ID));
+  expect(membersSpy).toHaveBeenCalledTimes(4);
+  expect(screen.getByText(/temporarily unavailable/i)).toBeTruthy();
+  expect(screen.queryByText("Alpha Task")).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Select Alpha Task" })).toBeNull();
+});
+
+it("handles zero-before-REST, live whole-Zero takeover during held confirm, and partial-to-whole with no extra fetch", /** Whole Zero replaces held confirming REST immediately and partial-to-whole never refetches REST. */ async () => {
+  const client = createQueryClient();
+  const confirm = deferredPage();
+  const membersSpy = vi
+    .spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers")
+    .mockResolvedValueOnce({ items: [restMember(0, TASK_A, "alpha", "Rest Alpha")], total: 1, limit: 500, offset: 0 })
+    .mockImplementationOnce(/** Hold second REST walk open for live Zero takeover. */ () => confirm.promise);
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Zero Alpha v1")], partial: false });
+
+  const { rerender } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
+  await flushAsync();
+  expect(screen.getByRole("checkbox", { name: "Select Zero Alpha v1" })).not.toBeDisabled();
+  expect(membersSpy).not.toHaveBeenCalled();
+
+  // Disconnect -> REST settles (call #1), clearing retainedZero.
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client);
+  await flushAsync();
+  expect(screen.getByRole("checkbox", { name: "Select Rest Alpha" })).not.toBeDisabled();
+  expect(membersSpy).toHaveBeenCalledTimes(1);
+
+  // Reconnect partial -> handoff back to REST (call #2 held): stays pending.
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Zero Alpha v2")], partial: true });
+  rerenderDetail(rerender, client);
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client);
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("checkbox", { name: "Select Rest Alpha" })).toBeDisabled();
+
+  // Live whole Zero arrives while call #2 is still in flight: immediately unlocks live Zero rows.
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_B, "beta", "Zero Beta Live")], partial: false });
+  rerenderDetail(rerender, client);
+  await flushAsync();
+  expect(screen.getByRole("checkbox", { name: "Select Zero Beta Live" })).not.toBeDisabled();
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+
+  // Resolving the earlier held REST walk afterwards leaves live Zero in place with no extra fetch.
+  confirm.resolve({ items: [restMember(0, TASK_A, "alpha", "Late Rest Alpha")], total: 1, limit: 500, offset: 0 });
+  await flushAsync();
+  expect(screen.getByRole("checkbox", { name: "Select Zero Beta Live" })).not.toBeDisabled();
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+
+  // Separate check: REST -> partial -> whole Zero directly makes 0 extra REST calls.
+  cleanup();
+  const directClient = createQueryClient();
+  membersSpy.mockReset();
+  membersSpy.mockResolvedValueOnce({ items: [restMember(0, TASK_A, "alpha", "Rest Alpha")], total: 1, limit: 500, offset: 0 });
+  zeroMocks.memberList.mockReturnValue(undefined);
+  const direct = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, directClient);
+  await flushAsync();
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Zero Alpha")], partial: true });
+  rerenderDetail(direct.rerender, directClient);
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Zero Alpha")], partial: false });
+  rerenderDetail(direct.rerender, directClient);
+  await flushAsync();
+  expect(screen.getByRole("checkbox", { name: "Select Zero Alpha" })).not.toBeDisabled();
+  expect(membersSpy).toHaveBeenCalledTimes(1);
+});
+
+it("deduplicates an already in-flight REST walk across partial handoff and advances baseline on mid-partial completion", /** In-flight REST dedupes without duplicate fetch, while a pre-handoff completion still requires post-handoff confirmation. */ async () => {
+  const client = createQueryClient();
+  const initial = [restMember(0, TASK_A, "alpha", "Alpha v1")];
+  const inflight = deferredPage();
+  const membersSpy = vi
+    .spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers")
+    .mockResolvedValueOnce({ items: initial, total: 1, limit: 500, offset: 0 })
+    .mockImplementationOnce(/** Hold walk #2 across partial and handoff to verify deduplication. */ () => inflight.promise);
+  zeroMocks.memberList.mockReturnValue(undefined);
+
+  const { result, rerender } = renderHook(/** Observe hook readiness across concurrent walks. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
+    wrapper: /** Supply production QueryClient. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await flushAsync();
+  expect(result.current.restFallbackPending).toBe(false);
+  expect(membersSpy).toHaveBeenCalledTimes(1);
+
+  // Ordinary background refresh via invalidation is NOT gated and starts walk #2.
+  void client.invalidateQueries({ queryKey: customBenchmarkKeys.members("alice", BENCH_ID), exact: true });
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+  expect(result.current.restFallbackPending).toBe(false);
+
+  // Zero emits partial while walk #2 is still in flight, then hands back to REST: dedupes onto walk #2 (no 3rd call).
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Zero")], partial: true });
+  rerender();
+  expect(result.current.restFallbackPending).toBe(true);
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerender();
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+  expect(result.current.restFallbackPending).toBe(true);
+
+  inflight.resolve({ items: [restMember(0, TASK_A, "alpha", "Alpha v2")], total: 1, limit: 500, offset: 0 });
+  await flushAsync();
+  expect(result.current.restFallbackPending).toBe(false);
+  expect(result.current.data?.[0]?.task.title).toBe("Alpha v2");
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+
+  // Now start walk #3 before partial, resolve it DURING partial, then hand back to REST: walk #4 must confirm.
+  const midPartial = deferredPage();
+  const postHandoff = deferredPage();
+  membersSpy
+    .mockImplementationOnce(/** Walk #3 completes mid-partial. */ () => midPartial.promise)
+    .mockImplementationOnce(/** Walk #4 confirms after handoff. */ () => postHandoff.promise);
+  void client.invalidateQueries({ queryKey: customBenchmarkKeys.members("alice", BENCH_ID), exact: true });
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(3);
+
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Zero")], partial: true });
+  rerender();
+  midPartial.resolve({ items: [restMember(0, TASK_A, "alpha", "Alpha v3 mid-partial")], total: 1, limit: 500, offset: 0 });
+  await flushAsync();
+  expect(result.current.restFallbackPending).toBe(true);
+
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerender();
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(4);
+  expect(result.current.restFallbackPending).toBe(true);
+
+  postHandoff.resolve({ items: [restMember(0, TASK_A, "alpha", "Alpha v4 confirmed")], total: 1, limit: 500, offset: 0 });
+  await flushAsync();
+  expect(result.current.restFallbackPending).toBe(false);
+  expect(result.current.data?.[0]?.task.title).toBe("Alpha v4 confirmed");
+  expect(membersSpy).toHaveBeenCalledTimes(4);
+});
+
+it("preserves viewer/benchmark isolation, inactive-tab gating, and empty lists across partial handoff", /** Scope switches clear pendingRest, inactive tabs stay gated without fetching, and empty lists confirm cleanly. */ async () => {
+  const client = createQueryClient();
+  const confirm = deferredPage();
+  const membersSpy = vi
+    .spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers")
+    .mockResolvedValueOnce({ items: [], total: 0, limit: 500, offset: 0 })
+    .mockImplementationOnce(/** Hold confirming walk for empty-to-nonempty transition. */ () => confirm.promise)
+    .mockResolvedValueOnce({ items: [restMember(0, TASK_B, "beta", "Bench B")], total: 1, limit: 500, offset: 0 })
+    .mockResolvedValueOnce({ items: [restMember(0, TASK_C, "gamma", "Bob Bench")], total: 1, limit: 500, offset: 0 });
+  zeroMocks.memberList.mockReturnValue(undefined);
+
+  let viewer = "alice";
+  let benchmarkId = BENCH_ID;
+  let enabled = true;
+  const { result, rerender } = renderHook(/** Drive scope, tab enabled, and empty-list transitions. */ () => useCustomBenchmarkMembers(viewer, benchmarkId, enabled), {
+    wrapper: /** Supply production QueryClient. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await flushAsync();
+  expect(result.current.data).toEqual([]);
+  expect(result.current.restFallbackPending).toBe(false);
+
+  // Empty REST list kept during partial, then tab becomes inactive (enabled: false): 0 fetches while hidden, stays gated.
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha")], partial: true });
+  rerender();
+  expect(result.current.restFallbackPending).toBe(true);
+  enabled = false;
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerender();
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(1);
+  expect(result.current.restFallbackPending).toBe(true);
+
+  // Re-enabling the tab starts confirming REST walk #2 and stays gated until it confirms.
+  enabled = true;
+  rerender();
+  await flushAsync();
+  expect(membersSpy).toHaveBeenCalledTimes(2);
+  expect(result.current.restFallbackPending).toBe(true);
+
+  // Benchmark switch clears pendingRest immediately and never gates the new benchmark.
+  benchmarkId = BENCH_B;
+  rerender();
+  await flushAsync();
+  expect(result.current.restFallbackPending).toBe(false);
+  expect(result.current.data?.[0]?.task.title).toBe("Bench B");
+
+  // Viewer switch clears pendingRest immediately and isolates viewers even on one QueryClient.
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_B, "beta", "Bench B")], partial: true });
+  rerender();
+  expect(result.current.restFallbackPending).toBe(true);
+  viewer = "bob";
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerender();
+  await flushAsync();
+  expect(result.current.restFallbackPending).toBe(false);
+  expect(result.current.data?.[0]?.task.title).toBe("Bob Bench");
+
+  confirm.resolve({ items: [restMember(0, TASK_A, "alpha", "Alpha Confirmed")], total: 1, limit: 500, offset: 0 });
+  await flushAsync();
 });

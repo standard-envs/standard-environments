@@ -1,0 +1,44 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "antigravity/sta-873-member-readiness"
+  at: "2026-12-15T15:00:46.178839Z"
+  kind: reread
+  status: pass
+  method: "Read line 492 (custom benchmark members paragraph) against useCustomBenchmarkMembers and restSuccessCountsOf in web/src/data/custom-benchmark-members-hooks.ts; rest of note not re-read."
+  details: "Documented pendingRest count/scope tracking, staleTime: 0, non-manual REST confirmation guard, and edits staying on while selection, launch and Task QA wait across partial-to-REST handoff."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "antigravity/sta-873-member-readiness"
+  at: "2026-12-15T15:00:48.466269Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1444-1456 (Tasks tab member list paragraph) against custom-benchmark-members-hooks.ts and custom-benchmark-detail.tsx; rest of note not re-read."
+  details: "Clarified that kept whole rows keep edits on while selection, launch and Task QA wait across a partial-to-REST handoff until a fresh whole authorized answer settles."
+- note: "okf/architectures/campaigns.md"
+  by: "antigravity/sta-873-member-readiness"
+  at: "2026-12-15T15:00:50.762513Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both with rg for useCustomBenchmarkMembers|restFallbackPending|readinessPending|partialMembers|pendingRest|custom-benchmark-members-hooks|MemberTable: 0 hits. Neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "antigravity/sta-873-member-readiness"
+  at: "2026-12-15T15:00:50.762513Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both with rg for useCustomBenchmarkMembers|restFallbackPending|readinessPending|partialMembers|pendingRest|custom-benchmark-members-hooks|MemberTable: 0 hits. Neither note was re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-873-member-readiness"
+  at: "2026-12-15T15:00:53.049642Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched all three with rg for useCustomBenchmarkMembers|restFallbackPending|readinessPending|partialMembers|pendingRest|custom-benchmark-members-hooks|MemberTable: 0 hits. None was re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "antigravity/sta-873-member-readiness"
+  at: "2026-12-15T15:00:53.049642Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched all three with rg for useCustomBenchmarkMembers|restFallbackPending|readinessPending|partialMembers|pendingRest|custom-benchmark-members-hooks|MemberTable: 0 hits. None was re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "antigravity/sta-873-member-readiness"
+  at: "2026-12-15T15:00:53.049642Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched all three with rg for useCustomBenchmarkMembers|restFallbackPending|readinessPending|partialMembers|pendingRest|custom-benchmark-members-hooks|MemberTable: 0 hits. None was re-read."
