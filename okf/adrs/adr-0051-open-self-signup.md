@@ -9,6 +9,7 @@ status: stable
 sources:
   - "web/src/app/auth/sign-in/page.tsx"
   - "web/src/app/auth/start/route.ts"
+  - "web/src/lib/auth-config.ts"
   - "services/api/src/ge_api/services/identity.py"
   - "services/api/src/ge_api/services/owner_key_spend.py"
 related:
@@ -69,4 +70,6 @@ sign-in. People invitations and organization invitations remain separate: an
 organization invitation does not grant membership until accepted. The public
 landing site's copy changes in the later cutover PR, because merging `landing/`
 deploys it immediately. Real Production sign-up, provider methods, verified-email
-handling, access restrictions and Radar state need cutover evidence.
+handling, access restrictions and Radar state need cutover evidence. Neither
+prerequisite above covers TM-27, the GCP Batch cross-job secret read (STA-325,
+`okf/architectures/security-threat-model.md`).

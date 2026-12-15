@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: searched each note for ADR-0036 (none) and GE_WEB_OPEN_SIGN_UP (task-qa.md:187, the flag itself, unchanged) and for env.example mentions; the only changed env.example line is the comment at line 117 naming the ADR. Did not reread the rest of any note."
   details: "Named because infra/main-vm/env.example changed: its line 117 comment now says ADR-0051 instead of ADR-0036. No claim in these notes changed."
+- note: "okf/adrs/adr-0051-open-self-signup.md"
+  by: "claude-haiku-5-5/adr-0051-renumber-open-self-signup"
+  at: "2026-12-15T04:28:42.872587Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the review fixes: the frontmatter sources (lines 8-14) and the Consequences paragraph (lines 60-75). Checked the new TM-27 sentence against security-threat-model.md line 467 (the TM-27 row, the GCP Batch cross-job secret read, STA-325) and the two prerequisites as the Decision describes them (organization invitations wait for acceptance; stored emails verified). Not re-read: the rest of the TM-27 row's columns, and the STA-830 and STA-838 issues, which are not in the repo. The earlier reread of the unchanged text (auth-config.ts:37-39, start/route.ts:14, sign-in/page.tsx:19,42-46) still stands."
+  details: "Review fixes on 3cc30494c: added web/src/lib/auth-config.ts to sources (it reads GE_WEB_OPEN_SIGN_UP, so a change to it now asks for this ADR); added one Consequences sentence saying neither prerequisite covers TM-27. Timestamp 2026-12-15 kept per the Stop 1 ruling. okf/attestations/2026-12-12-sta-835-f35096.yaml still names the old path; it is a historical record left as it is, and validate and impact pass with it."
