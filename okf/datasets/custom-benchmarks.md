@@ -275,6 +275,7 @@ covers:
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
   - "web/src/components/fork-dialog.tsx"
   - "web/src/components/custom-benchmark-form.tsx"
+  - "web/src/data/behind-forks-hooks.ts"
   - "web/src/data/custom-benchmarks-client.ts"
   - "web/src/data/custom-benchmarks-hooks.ts"
   - "web/src/components/custom-benchmark-cards.tsx"
@@ -1423,8 +1424,12 @@ the caller's, `editable` (live, and unpublished unless the caller is an admin), 
 summary reports `has_updates: true`. Since 2026-12-01 (STA-139), `useBehindForksSummary` reads the
 owner's stored `custom_benchmark_behind_forks` row over Zero (`customBenchmarks.get`, scoped to
 `owner_id = ctx.userId` matching `fork_updates._fork_candidates`'s `Task.contributor_id == principal.user_id`
-guard) with no REST read on load; when Zero is absent, revoked, or lacks the owner's row, it falls
-back to `GET /custom-benchmarks/{id}/behind-forks/summary`. The stored row is kept current by
+guard). While the header can show a partial row, the summary waits for its first complete answer
+under the existing deadline (STA-857). A matching true or false then answers without REST.
+If Zero is unavailable, revoked, times out or delivers a complete answer without a matching
+owner flag, the summary falls back to `GET /custom-benchmarks/{id}/behind-forks/summary`.
+This also applies when a complete answer loses a previously visible flag. The menu then
+withholds the old action while the fresh read is pending. The stored row is kept current by
 statement-trigger asks (`behind_fork_asks`, `queue:behind-forks`) and the control worker's
 `behind_fork_asks` drain (`services/behind_fork_state.py`), with an `AFTER DELETE` prune trigger
 instead of a foreign key on `custom_benchmarks`. Custom benchmark members are projected into

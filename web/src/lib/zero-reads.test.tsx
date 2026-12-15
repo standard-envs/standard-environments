@@ -1,17 +1,22 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
-import { useEffect, useState } from "react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { type ReactNode, useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { useBehindForksSummary } from "@/data/behind-forks-hooks";
+import { zeroCustomBenchmark } from "@/data/custom-benchmarks.test-support";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaign, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaign, useZeroCustomBenchmark, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
 vi.mock("../../../services/zero/src/queries", /** Name the Vault query alongside the shared mocked query builders. */ async () => {
   const { queriesModule } = await import("./zero-reads.test-support");
-  return { queries: { ...queriesModule.queries, billingOrganizations: {
+  return { queries: { ...queriesModule.queries, customBenchmarks: {
+    ...queriesModule.queries.customBenchmarks,
+    get: vi.fn(/** Identify the benchmark header query. */ (args) => ({ benchmark: args })),
+  }, billingOrganizations: {
     detail: vi.fn(/** Identify the organization detail query. */ (args) => ({ billingDetail: args })),
   }, vault: {
     credentials: vi.fn(/** Identify the owner credential query. */ (args) => ({ vaultCredentials: args })),
@@ -263,6 +268,174 @@ async function awaitListenerCount(count: number): Promise<void> {
     sync.listeners.push = origPush;
   }
 }
+
+/** Record actual HTTP starts, including any later canceled by the query client. */
+function benchmarkSummaryReader(response?: Promise<Response>) {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const starts: string[] = [];
+  vi.stubGlobal("fetch", /** Serve the sync token separately from benchmark reads. */ async (url: string) => {
+    if (url === "/api/ge/sync/token") return Response.json({ token: "sync-jwt", expires_at: 9999999999 });
+    starts.push(url);
+    return response ?? Response.json({ has_updates: false });
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Share the real provider and query cache for the lifetime of one benchmark visit. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}><ZeroReadProvider>{children}</ZeroReadProvider></QueryClientProvider>;
+  }
+  return { starts, wrapper: Wrapper };
+}
+
+it("shows the partial benchmark header without starting an owner summary GET before first complete", async () => {
+  const { wrapper, starts } = benchmarkSummaryReader();
+  const parent = zeroCustomBenchmark({ ownerId: sync.userId, visibility: "public", publishedAt: 1000, behindForks: undefined });
+  const { result } = renderHook(/** Enable the summary only after the owner's header arrives. */ () => {
+    const header = useZeroCustomBenchmark(parent.benchmarkId, true);
+    const owner = typeof header === "object" && "ownerId" in header && header.ownerId === sync.userId;
+    const summary = useBehindForksSummary(sync.userId, parent.benchmarkId, owner);
+    return { name: owner ? header.name : undefined, summary };
+  }, { wrapper });
+  await awaitListenerCount(1);
+  act(() => sync.listeners[0](parent, "unknown"));
+  expect(result.current.name).toBe(parent.name);
+  await awaitListenerCount(2);
+  await act(async () => { sync.listeners[1]({ ...parent }, "unknown"); });
+  expect(starts).toEqual([]);
+  expect(result.current.summary.isPending).toBe(true);
+  const answered = { ...parent, behindForks: { ownerId: sync.userId, hasUpdates: true } };
+  act(() => sync.listeners[1](answered, "unknown"));
+  expect(result.current.summary.data).toBeUndefined();
+  act(() => sync.listeners[1](answered, "complete"));
+  expect(result.current.summary.data).toBe(true);
+  expect(starts).toEqual([]);
+});
+
+/** Mount only the owner's summary against a real provider, with the external view under test control. */
+async function mountOwnerSummary(response?: Promise<Response>) {
+  const { starts, wrapper } = benchmarkSummaryReader(response);
+  const ownerId = sync.userId;
+  const row = zeroCustomBenchmark({ ownerId, behindForks: { ownerId, hasUpdates: true } });
+  const { benchmarkId } = row;
+  const hook = renderHook(/** Expose the client for a real provider revocation. */ ({ id, enabled }) => ({
+    summary: useBehindForksSummary(sync.userId, id, enabled),
+    client: useZeroReadClient(),
+    invalidate: useInvalidateZeroReadClient(),
+  }), { wrapper, initialProps: { id: benchmarkId, enabled: true } });
+  await awaitListenerCount(1);
+  return { ...hook, row, starts, url: `/api/ge/custom-benchmarks/${benchmarkId}/behind-forks/summary` };
+}
+
+it.each(["missing", "null", "mismatch", "no parent"])("uses REST for the owner's complete benchmark answer with %s", async (kind) => {
+  const { row, starts, url } = await mountOwnerSummary();
+  const behindForks = kind === "mismatch" ? { ownerId: "other", hasUpdates: true } : kind === "null" ? null : undefined;
+  act(() => sync.listeners[0]({ ...row, behindForks }, "cached"));
+  expect(starts).toEqual([]);
+  await act(async () => { sync.listeners[0](kind === "no parent" ? undefined : { ...row, behindForks }, "complete"); });
+  expect(starts).toEqual([url]);
+});
+
+it("withdraws the benchmark update action and starts REST on a complete missing child even after a complete true", async () => {
+  const response = Promise.withResolvers<Response>();
+  const { row, result, starts, url } = await mountOwnerSummary(response.promise);
+  act(() => sync.listeners[0](row, "complete"));
+  expect(result.current.summary.data).toBe(true);
+  expect(starts).toEqual([]);
+  await act(async () => { sync.listeners[0]({ ...row, behindForks: undefined }, "complete"); });
+  expect(starts).toEqual([url]);
+  expect(result.current.summary.data).toBeUndefined();
+  act(() => sync.listeners[0](row, "complete"));
+  expect(result.current.summary.data).toBe(true);
+  await act(async () => { response.resolve(Response.json({ has_updates: false })); });
+  expect(result.current.summary.data).toBe(true);
+  expect(starts).toEqual([url]);
+});
+
+it("keeps live benchmark updates across reconnects and uses REST on a complete withdrawal", async () => {
+  const { row, result, starts, url } = await mountOwnerSummary();
+  const clear = { ...row, behindForks: { ownerId: sync.userId, hasUpdates: false } };
+  act(() => sync.listeners[0](clear, "complete"));
+  expect(result.current.summary.data).toBe(false);
+  act(() => sync.listeners[0](row, "complete"));
+  act(() => connectTo("disconnected", "offline"));
+  act(() => connectTo("connected"));
+  act(() => sync.listeners[0](undefined, "unknown"));
+  expect(result.current.summary.data).toBe(true);
+  act(() => sync.listeners[0](clear, "complete"));
+  expect(result.current.summary.data).toBe(false);
+  expect(starts).toEqual([]);
+  await act(async () => { sync.listeners[0](undefined, "complete"); });
+  expect(starts).toEqual([url]);
+  act(() => sync.listeners[0](row, "complete"));
+  expect(result.current.summary.data).toBe(true);
+});
+
+it.each(["error", "disconnect", "revocation"])("lets %s interrupt the benchmark summary wait before first complete", async (reason) => {
+  const { row, result, starts, url } = await mountOwnerSummary();
+  const partial = { ...row, behindForks: undefined };
+  act(() => sync.listeners[0](partial, "unknown"));
+  expect(starts).toEqual([]);
+  await act(async () => {
+    if (reason === "error") sync.listeners[0](partial, "error");
+    else if (reason === "disconnect") connectTo("disconnected", "offline");
+    else result.current.invalidate(result.current.client!);
+  });
+  expect(starts).toEqual([url]);
+  if (reason === "revocation") {
+    act(() => sync.listeners[0](row, "complete"));
+    expect(result.current.summary.data).not.toBe(true);
+    expect(sync.destroy).toHaveBeenCalledOnce();
+  }
+});
+
+it("uses REST without a benchmark replica", async () => {
+  const { starts, wrapper } = benchmarkSummaryReader();
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");
+  const { benchmarkId } = zeroCustomBenchmark();
+  renderHook(/** Read with no sync client configured. */ () => useBehindForksSummary(sync.userId, benchmarkId, true), { wrapper });
+  expect(starts).toEqual([`/api/ge/custom-benchmarks/${benchmarkId}/behind-forks/summary`]);
+});
+
+it("keeps the original benchmark summary deadline through repeated partial answers", async () => {
+  vi.useFakeTimers();
+  try {
+    const { row, result, starts, url } = await mountOwnerSummary();
+    act(() => sync.listeners[0](row, "cached"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS - 1); });
+    act(() => sync.listeners[0]({ ...row, behindForks: undefined }, "unknown"));
+    expect(result.current.summary.isPending).toBe(true);
+    expect(starts).toEqual([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(starts).toEqual([url]);
+    act(() => sync.listeners[0](row, "complete"));
+    expect(result.current.summary.data).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("starts a new benchmark summary wait for each benchmark and viewer and detaches on disable", async () => {
+  const { row, result, starts, rerender } = await mountOwnerSummary();
+  act(() => sync.listeners[0](row, "complete"));
+  expect(result.current.summary.data).toBe(true);
+  const id = "5d0c1e2f-0000-4000-8000-00000000c0df";
+  rerender({ id, enabled: true });
+  await awaitListenerCount(2);
+  const other = { ...row, benchmarkId: id, behindForks: undefined };
+  act(() => sync.listeners[1](other, "unknown"));
+  expect(result.current.summary.isPending).toBe(true);
+  act(() => sync.listeners[1]({ ...row, benchmarkId: id }, "complete"));
+  expect(result.current.summary.data).toBe(true);
+  sync.userId = "bob";
+  rerender({ id, enabled: true });
+  await awaitListenerCount(3);
+  act(() => sync.listeners[2]({ ...other, ownerId: "bob" }, "unknown"));
+  expect(result.current.summary.isPending).toBe(true);
+  rerender({ id, enabled: false });
+  expect(sync.unsubscribe).toHaveBeenCalledTimes(3);
+  expect(sync.destroy).toHaveBeenCalledTimes(3);
+  act(() => sync.listeners[2](other, "complete"));
+  expect(starts).toEqual([]);
+});
 
 it("keeps a campaign detail pending until the replica answers, then returns the row", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");

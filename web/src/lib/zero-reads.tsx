@@ -455,12 +455,28 @@ export function useZeroDataset(
 export function useZeroCustomBenchmark(
   benchmarkId: string | undefined,
   enabled: boolean,
+  consumer: "header" | "behind-forks" = "header",
 ): ZeroCustomBenchmark | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const valid = benchmarkId && UUID_PATTERN.test(benchmarkId) ? benchmarkId.toLowerCase() : undefined;
   const materialize = useCallback(
     /** Open the keyed custom benchmark header query in Zero. */
-    (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.get({ benchmarkId: valid as string }), { ttl: 60 }) as DisplayView,
-    [valid],
+    (zero: Zero<Schema>): DisplayView => {
+      const view = zero.materialize(queries.customBenchmarks.get({ benchmarkId: valid as string }), { ttl: 60 });
+      if (consumer === "header") return view;
+      return {
+        /** Community can supply the parent before the owner's relation arrives. Wait for this view's first complete answer. */
+        addListener(listener) {
+          let completed = false;
+          return view.addListener((row, resultType) => {
+            if (resultType === "complete") completed = true;
+            listener(completed || resultType === "error" ? row : undefined, resultType);
+          });
+        },
+        /** Release the owner's header view. */
+        destroy: () => view.destroy(),
+      };
+    },
+    [valid, consumer],
   );
   return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "customBenchmarks.get") as
     | ZeroCustomBenchmark
