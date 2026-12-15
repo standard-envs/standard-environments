@@ -262,19 +262,30 @@ in that benchmark's private or shared scopes; writers in other scopes do not wai
 it, even writers of the same tasks. A deletion that asks second waits for the writer,
 then its cascade removes whatever of the writer's committed rows it reaches.
 
-A writer checks write access only before it waits: `_authorize(..., write=True)`
-refuses with 403 "this benchmark is read-only" when the benchmark is archived or its
-deletion has started. After the wait the writer runs its other checks against what the
-deletion left, including the final read below, which authorizes again for reading only.
-It commits only if every one passes. So a writer that waited behind a benchmark deletion
-that archived the benchmark, instead of deleting it, can commit. The outcomes below are
-examples, not a complete list of what a waiting writer can get.
+A writer checks write access before it waits: `_authorize(..., write=True)` refuses
+with 403 "this benchmark is read-only" when the benchmark is archived or its deletion has
+started. After all its keys, a writer in a benchmark's scope runs a benchmark state
+recheck (`_recheck_benchmark_state`, at the end of `_lock_scope`). It reads the
+benchmark's `archived_at` and `deletion_started_at` again as columns and refuses with
+the same 403 and text if either is set. A benchmark row that is already deleted passes
+the recheck and is left to the writer's later checks. An owner-scope writer reads
+nothing. The recheck covers only those two flags; it does not check Edit access again.
+After the wait the writer also runs its other checks against what the deletion left,
+including the final read below, which authorizes again for reading only. It commits only
+if every one passes. The outcomes below are examples, not a complete list of what a
+waiting writer can get.
+
+The recheck has limits. A deletion that sets `deletion_started_at` and commits it after
+the writer's recheck does not stop that writer, which can then commit after the deletion
+started. A writer and a deleter on different versions keep the behavior each version
+had.
 
 Seen in the STA-900 replays (synthetic data on a local database):
 
 - An open on a group the deletion kept committed.
-- An open that waited behind a benchmark deletion committed after that deletion archived
-  the benchmark because runs remained. This was an open; no save was replayed there.
+- Before the benchmark state recheck was added, an open that waited behind a benchmark
+  deletion committed after that deletion archived the benchmark because runs remained.
+  This was an open; no save was replayed there.
 - A preparation refused with 409 "execution membership changed during preparation;
   prepare again" because the deletion changed its inventory.
 - A preparation whose group lost the task refused with 409 "this launch has no captured
@@ -286,6 +297,10 @@ Seen in the STA-900 replays (synthetic data on a local database):
 
 Read from the code and not replayed:
 
+- With the benchmark state recheck, that open is expected to be refused with 403 "this
+  benchmark is read-only" after its keys, since the archive has committed by then.
+  A save or a preparation that waits the same way meets the same recheck in
+  `_lock_scope`.
 - A preparation compares its whole inventory across the scope, so it refuses with that
   "prepare again" 409 even when its own group, task and round remain.
 - A save with no round left refuses with 409 "no prepared comparison". With only an

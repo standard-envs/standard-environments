@@ -4,16 +4,26 @@ and its benchmark's shared review keys, then the comparison in one review scope.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from itertools import combinations
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import pytest
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.services.human_review_access import TaskFamily, _lock_scope, _Scope
+from ge_api.services.human_review_access import (
+    HumanReviewReadOnly,
+    TaskFamily,
+    _lock_scope,
+    _Scope,
+)
 
 BENCHMARK = UUID("6f1c2a52-8f0e-4c55-9f3e-2d4b7a1e9c10")
 OTHER_BENCHMARK = UUID("0b7d9e31-4a6c-4f2e-8d15-c3a9e7f20b44")
+NOW = datetime(2026, 12, 15, 6, 0, tzinfo=UTC)
 
 
 def _keyed_scope(benchmark: UUID | None, owner: str | None) -> _Scope:
@@ -41,19 +51,33 @@ COMPARISONS: list[tuple[_Scope, TaskFamily]] = [
 
 
 class _Transaction:
-    """A session recording each advisory lock asked of it as (function, key, seed)."""
+    """A session recording each advisory lock as (function, key, seed) and each table
+    read as SQL, answering it with *state*, as (archived_at, deletion_started_at)."""
 
-    def __init__(self) -> None:
+    def __init__(self, state: tuple[Any, Any] | None = (None, None)) -> None:
         self.locks: list[tuple[str, str, int]] = []
+        self.reads: list[str] = []
+        self.order: list[str] = []
+        self.state = state
 
-    async def execute(self, statement: Any) -> None:
-        """Read the lock function and its `hashtextextended(key, seed)` argument."""
-        assert not statement.get_final_froms()
+    async def execute(self, statement: Any) -> Any:
+        """Record a lock's function and `hashtextextended(key, seed)` argument, or a
+        read, which may only be of `custom_benchmarks`."""
+        froms = statement.get_final_froms()
+        if froms:
+            assert [table.name for table in froms] == ["custom_benchmarks"]
+            compiled = statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+            self.reads.append(" ".join(str(compiled).split()))
+            self.order.append("read")
+            return SimpleNamespace(first=lambda: self.state)
         (lock,) = statement.selected_columns
         (hashed,) = lock.clauses
         assert hashed.name == "hashtextextended"
         key, seed = (clause.value for clause in hashed.clauses)
         self.locks.append((lock.name, key, seed))
+        self.order.append("lock")
 
 
 def _family_key(family: TaskFamily) -> str:
@@ -140,3 +164,57 @@ async def test_benchmark_deletion_holds_its_writers_key_alone_and_exclusively() 
     assert transaction.locks == [
         ("pg_advisory_xact_lock", _benchmark_key(BENCHMARK), 0)
     ]
+    assert transaction.reads == []
+
+
+@pytest.mark.parametrize(
+    "state",
+    [(NOW, None), (None, NOW), (NOW, NOW)],
+    ids=["archived", "deletion-started", "both"],
+)
+async def test_a_benchmark_writer_refuses_once_its_keys_show_the_benchmark_read_only(
+    state: tuple[Any, Any],
+) -> None:
+    """A writer that waited behind an archive or a started deletion is refused as
+    `_authorize` refuses it, from a state read after every key (STA-900)."""
+    for scope in (_keyed_scope(BENCHMARK, "u1"), _keyed_scope(BENCHMARK, None)):
+        transaction = _Transaction(state)
+        with pytest.raises(HumanReviewReadOnly, match=r"^this benchmark is read-only$"):
+            await _lock_scope(cast(AsyncSession, transaction), scope, ("acme", "parse"))
+        assert transaction.order == ["lock", "lock", "lock", "read"]
+
+
+@pytest.mark.parametrize("state", [(None, None), None], ids=["live", "missing"])
+async def test_a_benchmark_writer_goes_on_when_its_benchmark_is_live_or_gone(
+    state: tuple[Any, Any] | None,
+) -> None:
+    """A live benchmark, or a row already deleted, leaves the writer to the checks it
+    runs today."""
+    transaction = _Transaction(state)
+    session = cast(AsyncSession, transaction)
+    await _lock_scope(session, _keyed_scope(BENCHMARK, None), ("acme", "parse"))
+    assert transaction.order == ["lock", "lock", "lock", "read"]
+
+
+async def test_the_state_read_takes_only_the_scopes_benchmark_flags() -> None:
+    """The read is bound to the scope's own benchmark and selects its two flags as
+    columns, so another benchmark's state never answers it."""
+    for benchmark in (BENCHMARK, OTHER_BENCHMARK):
+        transaction = _Transaction()
+        session = cast(AsyncSession, transaction)
+        await _lock_scope(session, _keyed_scope(benchmark, "u1"), ("acme", "parse"))
+        assert transaction.reads == [
+            "SELECT custom_benchmarks.archived_at,"
+            " custom_benchmarks.deletion_started_at FROM custom_benchmarks"
+            f" WHERE custom_benchmarks.benchmark_id = '{benchmark}'"
+        ]
+
+
+async def test_owner_scopes_read_no_benchmark_state() -> None:
+    """A scope with no benchmark takes its two keys and reads nothing, whatever a
+    benchmark read would answer."""
+    for scope, family in COMPARISONS:
+        if scope.benchmark_id is None:
+            transaction = _Transaction((NOW, NOW))
+            await _lock_scope(cast(AsyncSession, transaction), scope, family)
+            assert (transaction.order, transaction.reads) == (["lock", "lock"], [])

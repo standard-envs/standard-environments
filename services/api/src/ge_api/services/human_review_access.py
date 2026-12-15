@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -46,6 +47,7 @@ from ge_core.ports.runner import RunStatus
 
 PRESENTATION_POLICY = "ge-blind-html-v1"
 _TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
+_READ_ONLY = "this benchmark is read-only"
 
 
 class HumanReviewNotFound(LookupError):
@@ -58,6 +60,13 @@ class HumanReviewConflict(ValueError):
 
 class HumanReviewReadOnly(PermissionError):
     """A View recipient may inspect but cannot record a personal outcome."""
+
+
+def _read_only(
+    archived_at: datetime | None, deletion_started_at: datetime | None
+) -> bool:
+    """An archived benchmark, or one whose deletion started, takes no review writes."""
+    return archived_at is not None or deletion_started_at is not None
 
 
 def _digest(value: Any) -> str:
@@ -108,13 +117,10 @@ async def _authorize(
         if found is None:
             raise HumanReviewNotFound("no human review benchmark")
         benchmark, can_write = found
-        if (
-            benchmark.archived_at is not None
-            or benchmark.deletion_started_at is not None
-        ):
+        if _read_only(benchmark.archived_at, benchmark.deletion_started_at):
             can_write = False
             if write:
-                raise HumanReviewReadOnly("this benchmark is read-only")
+                raise HumanReviewReadOnly(_READ_ONLY)
     task_query = (
         sa.select(Task)
         .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
@@ -299,8 +305,8 @@ async def lock_benchmark_reviews(session: AsyncSession, benchmark_id: UUID) -> N
 
 
 async def _lock_scope(session: AsyncSession, scope: _Scope, family: TaskFamily) -> None:
-    """Serialize preparation and opens of one task's comparison until commit, after
-    sharing the family's key, then the scope's benchmark key, with other writers."""
+    """Serialize one task's comparison writes until commit, after sharing the family's
+    key, then the scope's benchmark key, and recheck that benchmark's state last."""
     shared = [review_family_key(family)]
     if scope.benchmark_id is not None:
         shared.append(review_benchmark_key(scope.benchmark_id))
@@ -314,6 +320,22 @@ async def _lock_scope(session: AsyncSession, scope: _Scope, family: TaskFamily) 
     await session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(key, 0)))
     )
+    if scope.benchmark_id is not None:
+        await _recheck_benchmark_state(session, scope.benchmark_id)
+
+
+async def _recheck_benchmark_state(session: AsyncSession, benchmark_id: UUID) -> None:
+    """After the keys, refuse as `_authorize` does if the benchmark is now read-only,
+    from a fresh column read; a deleted row is left to the writer's later checks."""
+    row = (
+        await session.execute(
+            sa.select(
+                CustomBenchmark.archived_at, CustomBenchmark.deletion_started_at
+            ).where(CustomBenchmark.benchmark_id == benchmark_id)
+        )
+    ).first()
+    if row is not None and _read_only(*row):
+        raise HumanReviewReadOnly(_READ_ONLY)
 
 
 async def _touch_review_events(
