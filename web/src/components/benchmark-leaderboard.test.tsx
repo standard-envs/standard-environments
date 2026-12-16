@@ -2077,7 +2077,7 @@ describe("BenchmarkLeaderboard Zero reads", () => {
       datasetId: APEX_AGENTS.id, published: true, publicRows: true, storedAt: 1_790_000_000_000, taskCount: 240,
       completeRoundCount: 1002, scoresUpdating: false, scoresStale: true,
       completedRows: [zeroCompleted("gpt-5", 1), zeroCompleted("gpt-5", 2)],
-      incompleteRows: [zeroIncomplete("inc-1", ROUND_KEY_A, 218, ordinals)],
+      incompleteRows: [zeroIncomplete("inc-1", ROUND_KEY_A, 218, ordinals), zeroIncomplete("inc-2", ROUND_KEY_B, 217, [23])],
     };
     act(() => { boardListener()(baseHeader, "complete"); });
     act(() => {
@@ -2100,9 +2100,13 @@ describe("BenchmarkLeaderboard Zero reads", () => {
     act(() => { boardListener()({ ...baseHeader, completeRoundCount: 2, scoresStale: false, scoresUpdating: false }, "complete"); });
     expect(screen.queryByText(/Scores (may be stale|are still updating)/)).not.toBeInTheDocument();
 
-    // Missing-task paging requests only the next slice of ordinals from Zero.
+    // Missing-task paging keeps the incomplete-round panel and totals mounted while the next slice loads (no stale page-1 tasks).
     await user.click(screen.getByText("22 missing tasks"));
     await user.click(screen.getByRole("button", { name: "Next missing tasks" }));
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next incomplete round" })).toBeEnabled();
+    expect(screen.getByText("Loading round progress…")).toBeInTheDocument();
+    expect(screen.queryByText("bench/task-1")).not.toBeInTheDocument();
     act(() => { membersListener([21, 22])([zeroMember(21), zeroMember(22)], "complete"); });
     expect(screen.getByText("bench/task-21")).toBeInTheDocument();
     expect(screen.getByText("bench/task-22")).toBeInTheDocument();

@@ -2,7 +2,7 @@
 
 import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetRoundMembers, useZeroDatasetRounds, useZeroDatasetSearchWords, useZeroDatasets, useZeroReadRevokedAt, useZeroTaskDisplay, useZeroTaskFacets, type ZeroDatasetRounds } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { zeroDatasetRoundsToPage } from "@/lib/zero-dataset-rounds";
+import { selectZeroIncompleteRow, zeroDatasetRoundsToPage } from "@/lib/zero-dataset-rounds";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
 import { isKeyAccessRefused, isQueryAccessRefused, nextRevocationBoundary, scopeRefusal, useQueryScopeAccessRefused, useZeroFallbackBoundary, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
@@ -871,21 +871,6 @@ const EMPTY_IDS: readonly string[] = [];
 const EMPTY_NAMES: ReadonlyMap<string, string | null> = new Map();
 const zeroLeaderboardServed = new WeakMap<QueryClient, Set<string>>();
 
-/** Select the active incomplete Zero row and visible missing-task ordinals with REST offset clamping. */
-function selectZeroIncomplete(header: ZeroDatasetRounds, query: datasetApi.DatasetLeaderboardQuery) {
-  const requested = query.incompleteOffset ?? 0;
-  const held = query.heldRound;
-  const heldIndex = held ? header.incompleteRows.findIndex((r) => {
-    const k = (r.publicRow as { round_key?: typeof held } | null)?.round_key;
-    return k?.config_digest === held.config_digest && k.round_pool === held.round_pool && k.round_number === held.round_number;
-  }) : -1;
-  const clamped = heldIndex < 0 && requested > 0 && requested >= header.incompleteRows.length;
-  const index = heldIndex >= 0 ? heldIndex : clamped ? Math.max(0, header.incompleteRows.length - 1) : requested;
-  const missingOffset = clamped ? 0 : (query.missingOffset ?? 0);
-  const row = query.section === "completed" ? undefined : header.incompleteRows[index];
-  return { row, incompleteOffset: clamped ? index : requested, missingOffset, ordinals: row?.missingOrdinals ? row.missingOrdinals.slice(missingOffset, missingOffset + (query.missingLimit ?? 20)) : EMPTY_ORDINALS };
-}
-
 /** Collect attributed contributor account ids from the rows currently mapped out of *header*. */
 function collectZeroContributorIds(header: ZeroDatasetRounds, selected: ZeroDatasetRounds["incompleteRows"][number] | undefined, query: datasetApi.DatasetLeaderboardQuery, allCompleted: boolean): readonly string[] {
   const completed = query.section === "progress" ? [] : allCompleted ? header.completedRows : header.completedRows.slice(query.offset ?? 0, query.limit == null ? undefined : (query.offset ?? 0) + query.limit);
@@ -919,9 +904,9 @@ export function useDatasetLeaderboard(
   const zeroHeaderRaw = useZeroDatasetRounds(datasetId, zeroEnabled);
   const headerRevokedAt = isZeroRevoked(zeroHeaderRaw) ? zeroHeaderRaw.zeroReadRevokedAt : undefined;
   const zeroHeader = zeroEnabled && zeroHeaderRaw && zeroHeaderRaw !== ZERO_PENDING && !isZeroRevoked(zeroHeaderRaw) ? zeroHeaderRaw : undefined;
-  const selected = zeroHeader ? selectZeroIncomplete(zeroHeader, query) : undefined;
-  const membersEnabled = Boolean(zeroHeader && selected?.row?.missingOrdinals && selected.ordinals.length > 0);
-  const zeroMembersRaw = useZeroDatasetRoundMembers(datasetId, selected?.row?.rowId, selected?.ordinals ?? EMPTY_ORDINALS, membersEnabled);
+  const selected = zeroHeader ? selectZeroIncompleteRow(zeroHeader.incompleteRows, query) : undefined;
+  const membersEnabled = Boolean(zeroHeader && selected?.row?.missingOrdinals && selected.wanted.length > 0);
+  const zeroMembersRaw = useZeroDatasetRoundMembers(datasetId, selected?.row?.rowId, selected?.wanted ?? EMPTY_ORDINALS, membersEnabled);
   const membersRevokedAt = membersEnabled && isZeroRevoked(zeroMembersRaw) ? zeroMembersRaw.zeroReadRevokedAt : undefined;
   const membersPending = membersEnabled && zeroMembersRaw === ZERO_PENDING;
   const membersReady = Boolean(zeroHeader && !(selected?.row && !selected.row.missingOrdinals) && (!membersEnabled || Array.isArray(zeroMembersRaw)));
@@ -932,16 +917,13 @@ export function useDatasetLeaderboard(
     [zeroHeader, selected?.row, query, allCompleted],
   );
   const personNames = usePersonNames(contributorIds);
-  const zeroData = useMemo(() => {
+  const zeroData = useMemo(/** Map the current Zero header and members (or pending progress shell) into the page contract. */ () => {
     if (!zeroHeader || (!membersReady && !(membersPending && allCompleted))) return undefined;
     const names = contributorIds.length && personNames.isSuccess && personNames.data
-      ? new Map(contributorIds.map((id) => [id, personNames.data!.get(id)?.name ?? null]))
-      : EMPTY_NAMES;
-    const base = { incompleteOffset: selected?.incompleteOffset ?? query.incompleteOffset ?? 0, missingLimit: query.missingLimit ?? 20, missingOffset: selected?.missingOffset ?? query.missingOffset ?? 0 };
-    const zeroQuery = allCompleted ? { ...base, ...(query.heldRound ? { heldRound: query.heldRound } : {}) } : { ...query, ...base };
-    return membersReady
-      ? zeroDatasetRoundsToPage(zeroHeader, { names, members: membersEnabled && Array.isArray(zeroMembersRaw) ? zeroMembersRaw : [], query: zeroQuery })
-      : zeroDatasetRoundsToPage(zeroHeader, { names, members: [], query: { ...zeroQuery, section: "completed" } });
+      ? new Map(contributorIds.map(/** Pair each attributed id with its current display name. */ (id) => [id, personNames.data!.get(id)?.name ?? null])) : EMPTY_NAMES;
+    const paging = { incompleteOffset: selected?.incompleteOffset ?? query.incompleteOffset ?? 0, missingLimit: query.missingLimit ?? 20, missingOffset: selected?.missingOffset ?? query.missingOffset ?? 0 };
+    const zeroQuery = allCompleted ? { ...paging, ...(query.heldRound ? { heldRound: query.heldRound } : {}) } : { ...query, ...paging };
+    return zeroDatasetRoundsToPage(zeroHeader, { names, members: membersReady ? (membersEnabled && Array.isArray(zeroMembersRaw) ? zeroMembersRaw : []) : null, query: zeroQuery });
   }, [zeroHeader, membersReady, membersPending, allCompleted, membersEnabled, zeroMembersRaw, contributorIds, personNames.isSuccess, personNames.data, selected?.incompleteOffset, selected?.missingOffset, query]);
 
   const completedCachedRefused = isKeyAccessRefused(queryClient, completedKey) || isQueryAccessRefused(queryClient.getQueryCache().find({ queryKey: completedKey, exact: true }));
@@ -954,16 +936,15 @@ export function useDatasetLeaderboard(
   const [resetState, setResetState] = useState<{ scopeHash: string; wasZero: boolean; rawRevokedAt?: number; boundary?: number }>({ scopeHash, wasZero: false });
   const baseReset = resetState.scopeHash === scopeHash ? resetState : { scopeHash, wasZero: false };
   let nextReset = baseReset;
-  if (!enabled) {
-    if (baseReset.wasZero || baseReset.rawRevokedAt !== undefined || baseReset.boundary !== undefined) nextReset = { scopeHash, wasZero: false };
-  } else if (zeroLive) {
-    if (!baseReset.wasZero || baseReset.rawRevokedAt !== undefined || baseReset.boundary !== undefined) nextReset = { scopeHash, wasZero: true };
-  } else if (rawRevokedAt !== undefined && (baseReset.wasZero || baseReset.rawRevokedAt !== rawRevokedAt)) {
+  if (!enabled) { if (baseReset.wasZero || baseReset.rawRevokedAt !== undefined || baseReset.boundary !== undefined) nextReset = { scopeHash, wasZero: false }; }
+  else if (zeroLive) { if (!baseReset.wasZero || baseReset.rawRevokedAt !== undefined || baseReset.boundary !== undefined) nextReset = { scopeHash, wasZero: true }; }
+  else if (rawRevokedAt !== undefined && (baseReset.wasZero || baseReset.rawRevokedAt !== rawRevokedAt)) {
     const reuseProvider = !baseReset.wasZero && baseReset.rawRevokedAt === undefined && rawRevokedAt === providerRevokedAt;
     nextReset = { scopeHash, wasZero: false, rawRevokedAt, boundary: reuseProvider ? rawRevokedAt : Math.max(rawRevokedAt, nextRevocationBoundary(queryClient, leaderboardKey)) };
   } else if (restEnabled && rawRevokedAt === undefined) {
     const priorZero = baseReset.wasZero || (Boolean(zeroLeaderboardServed.get(queryClient)?.has(scopeHash))
-      && queryClient.getQueryCache().findAll({ predicate: (item) => matchLeaderboardScope(item.queryKey) }).some((item) => item.state.data !== undefined || item.state.fetchStatus === "fetching"));
+      && queryClient.getQueryCache().findAll({ predicate: /** Match every leaderboard query in this viewer-dataset scope. */ (item) => matchLeaderboardScope(item.queryKey) })
+        .some(/** Check whether the scope still holds cached rows or an in-flight read. */ (item) => item.state.data !== undefined || item.state.fetchStatus === "fetching"));
     if (priorZero && baseReset.boundary === undefined) nextReset = { scopeHash, wasZero: false, boundary: nextRevocationBoundary(queryClient, leaderboardKey) };
     else if (baseReset.wasZero) nextReset = { scopeHash, wasZero: false, boundary: baseReset.boundary };
   }
@@ -973,9 +954,7 @@ export function useDatasetLeaderboard(
   const resetting = useZeroRevocationReset(completedKey, effectiveRevokedAt, { scopeKey: leaderboardKey, match: matchLeaderboardScope });
   useEffect(/** Track live Zero ownership for offline remount resets and cancel pre-Zero REST fetches. */ () => {
     if (!zeroLive) return;
-    const served = zeroLeaderboardServed.get(queryClient) ?? new Set<string>();
-    served.add(scopeHash);
-    zeroLeaderboardServed.set(queryClient, served);
+    (zeroLeaderboardServed.get(queryClient) ?? zeroLeaderboardServed.set(queryClient, new Set()).get(queryClient)!).add(scopeHash);
     void queryClient.cancelQueries({ predicate: (item) => matchLeaderboardScope(item.queryKey) && item.state.fetchStatus === "fetching" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryClient, scopeHash, zeroLive]);
@@ -1052,37 +1031,21 @@ export function useDatasetLeaderboard(
     if (guard.scopeHash !== scopeHash || guard.effectiveRevokedAt !== effectiveRevokedAt || guard.zeroLive !== zeroLive) guard.epoch += 1;
     Object.assign(guard, { scopeHash, effectiveRevokedAt, restEnabled, resetting, zeroLive });
   }, [scopeHash, effectiveRevokedAt, restEnabled, resetting, zeroLive]);
-  useEffect(/** Mark unmounted so awaited Refresh never starts progress for an obsolete mount. */ () => {
-    const guard = guardRef.current;
-    guard.mounted = true;
-    return () => { guard.mounted = false; };
-  }, []);
-
+  useEffect(/** Mark unmounted so awaited Refresh never starts progress for an obsolete mount. */ () => { const g = guardRef.current; g.mounted = true; return () => { g.mounted = false; }; }, []);
   /** Refresh both REST sections when active, skipping continuation if scope or Zero ownership changed. */
   const refetch: typeof completed.refetch = async (options) => {
     if (!restEnabled || resetting) return completed;
     const startEpoch = guardRef.current.epoch;
     const result = await completed.refetch(options);
-    const after = guardRef.current;
-    if (allCompleted && after.mounted && after.epoch === startEpoch && after.scopeHash === scopeHash && after.effectiveRevokedAt === effectiveRevokedAt && after.restEnabled && !after.resetting && !after.zeroLive && result.data && !result.data.building) {
-      await progress.refetch(options);
-    }
+    const a = guardRef.current;
+    if (allCompleted && a.mounted && a.epoch === startEpoch && a.scopeHash === scopeHash && a.effectiveRevokedAt === effectiveRevokedAt && a.restEnabled && !a.resetting && !a.zeroLive && result.data && !result.data.building) await progress.refetch(options);
     return result;
   };
   /** Retry REST progress only while REST fallback is active and not resetting. */
-  const refreshProgress: typeof progress.refetch = async (options) =>
-    !allCompleted || !restEnabled || resetting ? progress : progress.refetch(options);
-
-  if (zeroLive && !accessRefused) {
-    return { ...completed, refetch, refreshProgress, data: zeroData, error: null, isError: false as const, isPending: false as const, isLoading: false as const, isSuccess: true as const, status: "success" as const, isFetching: false, dataUpdatedAt: zeroHeader?.storedAt ?? 0, progressError: null, progressPending: allCompleted && membersPending, progressPlaceholder: false };
-  }
-  if (zeroPending || (restEnabled && (resetting || completedGate.awaitingFreshRest))) {
-    return { ...completed, refetch, refreshProgress, data: undefined, error: null, isError: false as const, isPending: true as const, isLoading: true as const, isSuccess: false as const, status: "pending" as const, isFetching: true, progressError: null, progressPending: false, progressPlaceholder: false };
-  }
-  if (accessRefused) {
-    const error = (completed.error ?? progress.error ?? (refusalError instanceof Error ? refusalError : new Error("Access refused"))) as Error;
-    return { ...completed, refetch, refreshProgress, data: undefined, error, isError: true as const, isPending: false as const, isLoading: false as const, isSuccess: false as const, status: "error" as const, isFetching: completed.isFetching || (allCompleted && progress.isFetching), progressError: allCompleted ? progress.error : null, progressPending: false, progressPlaceholder: false };
-  }
+  const refreshProgress: typeof progress.refetch = async (options) => (!allCompleted || !restEnabled || resetting ? progress : progress.refetch(options));
+  if (zeroLive && !accessRefused) return { ...completed, refetch, refreshProgress, data: zeroData, error: null, isError: false as const, isPending: false as const, isLoading: false as const, isSuccess: true as const, status: "success" as const, isFetching: false, dataUpdatedAt: zeroHeader?.storedAt ?? 0, progressError: null, progressPending: allCompleted && membersPending, progressPlaceholder: false };
+  if (zeroPending || (restEnabled && (resetting || completedGate.awaitingFreshRest))) return { ...completed, refetch, refreshProgress, data: undefined, error: null, isError: false as const, isPending: true as const, isLoading: true as const, isSuccess: false as const, status: "pending" as const, isFetching: true, progressError: null, progressPending: false, progressPlaceholder: false };
+  if (accessRefused) return { ...completed, refetch, refreshProgress, data: undefined, error: (completed.error ?? progress.error ?? (refusalError instanceof Error ? refusalError : new Error("Access refused"))) as Error, isError: true as const, isPending: false as const, isLoading: false as const, isSuccess: false as const, status: "error" as const, isFetching: completed.isFetching || (allCompleted && progress.isFetching), progressError: allCompleted ? progress.error : null, progressPending: false, progressPlaceholder: false };
   return {
     ...completed,
     refetch,

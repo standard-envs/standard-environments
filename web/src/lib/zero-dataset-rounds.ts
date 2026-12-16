@@ -37,7 +37,8 @@ type Member = {
 };
 type Options = {
   readonly names: ReadonlyMap<string, string | null>;
-  readonly members: readonly Member[];
+  /** Current missing-task members, or `null` while the window is still pending on Zero. */
+  readonly members: readonly Member[] | null;
   readonly query?: DatasetLeaderboardQuery;
 };
 
@@ -54,41 +55,49 @@ function publicRow(row: Row, names: Options["names"]) {
 }
 
 /** Compare a held public key with the key already serialized in an incomplete row. */
-function matchesHeld(row: ReturnType<typeof publicRow>, held: DatasetLeaderboardQuery["heldRound"]): boolean {
+function matchesHeld(row: { readonly round_key?: DatasetLeaderboardQuery["heldRound"] }, held: DatasetLeaderboardQuery["heldRound"]): boolean {
   return !!held && !!row.round_key && row.round_key.config_digest === held.config_digest
     && row.round_key.round_pool === held.round_pool && row.round_key.round_number === held.round_number;
 }
 
-// Review: M1 supplies only this pure mapper; X1 owns the subscription and X2 the page wiring.
-// REST remains the reader until those slices are integrated (STA-1020).
+const EMPTY_ORDINALS: readonly number[] = [];
+
+/** Select the active incomplete Zero row and visible missing-task ordinals with REST offset clamping. */
+export function selectZeroIncompleteRow<R extends Row>(rows: readonly R[], query: DatasetLeaderboardQuery = {}) {
+  const requested = query.incompleteOffset ?? 0;
+  const missingLimit = query.missingLimit ?? 20;
+  const heldIndex = query.section === "completed" || !query.heldRound ? -1
+    : rows.findIndex(/** Match the held public key. */ (r) => matchesHeld((r.publicRow ?? {}) as { round_key?: DatasetLeaderboardQuery["heldRound"] }, query.heldRound));
+  const clamped = query.section !== "completed" && heldIndex < 0 && requested > 0 && requested >= rows.length;
+  const index = heldIndex >= 0 ? heldIndex : clamped ? Math.max(0, rows.length - 1) : requested;
+  const missingOffset = clamped ? 0 : (query.missingOffset ?? 0);
+  const row = query.section === "completed" ? undefined : rows[index];
+  return { row, index, incompleteOffset: clamped ? index : requested, missingOffset, missingLimit, wanted: row?.missingOrdinals ? row.missingOrdinals.slice(missingOffset, missingOffset + missingLimit) : EMPTY_ORDINALS };
+}
+
 /** Map a published Zero board and its current missing-task window to the REST client shape. */
 export function zeroDatasetRoundsToPage(header: Header, { names, members, query = {} }: Options): DatasetLeaderboardPage | undefined {
   if (header.taskCount == null) return undefined;
   const showCompleted = query.section !== "progress";
   const showProgress = query.section !== "completed";
   const incomplete = showProgress ? header.incompleteRows.map((row) => publicRow(row, names)) : [];
-  const heldIndex = incomplete.findIndex((row) => matchesHeld(row, query.heldRound));
-  const requestedOffset = query.incompleteOffset ?? 0;
-  const index = heldIndex >= 0 ? heldIndex : requestedOffset;
+  const { index, incompleteOffset, missingLimit, missingOffset, wanted } = selectZeroIncompleteRow(showProgress ? header.incompleteRows : [], query);
   const selected = incomplete[index];
   const source = header.incompleteRows[index];
-  const missingLimit = query.missingLimit ?? 20;
-  const missingOffset = query.missingOffset ?? 0;
   let progress = null;
   if (selected && source) {
     if (!source.missingOrdinals) return undefined;
-    const wanted = source.missingOrdinals.slice(missingOffset, missingOffset + missingLimit);
-    const byOrdinal = new Map(members.map((member) => [member.ordinal, member]));
-    if (byOrdinal.size !== members.length || members.length !== wanted.length || wanted.some((ordinal) => !byOrdinal.has(ordinal))) return undefined;
+    const byOrdinal = members ? new Map(members.map((member) => [member.ordinal, member])) : undefined;
+    if (byOrdinal && (byOrdinal.size !== members!.length || members!.length !== wanted.length || wanted.some((ordinal) => !byOrdinal.has(ordinal)))) return undefined;
     progress = {
       ...selected,
       missing_task_total: source.missingOrdinals.length,
       missing_task_limit: missingLimit,
       missing_task_offset: missingOffset,
-      missing_tasks: wanted.map((ordinal) => {
+      missing_tasks: byOrdinal ? wanted.map((ordinal) => {
         const member = byOrdinal.get(ordinal)!;
         return { task_id: member.taskId, name: `${member.org}/${member.name}`, task_version: member.version };
-      }),
+      }) : [],
     };
   }
   const offset = query.offset ?? 0;
@@ -102,7 +111,7 @@ export function zeroDatasetRoundsToPage(header: Header, { names, members, query 
     offset,
     task_count: header.taskCount,
     incomplete_round_total: incomplete.length,
-    incomplete_round_offset: selected ? index : requestedOffset,
+    incomplete_round_offset: selected ? index : incompleteOffset,
     nearest_incomplete_round: progress,
     scores_updating: header.scoresUpdating,
     scores_stale: header.scoresStale,

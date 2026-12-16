@@ -565,21 +565,23 @@ it("keeps completed rows visible while missing-task members load and falls back 
   const view = renderZeroLeaderboard(client);
   await waitFor(() => expect(sync.views.some((v) => JSON.stringify(v.query) === JSON.stringify({ rounds: { datasetId: DATASET_A } }))).toBe(true));
 
-  // Header arrives with an incomplete row: completed rows render immediately with progressPending, zero REST calls, no stale REST progress joined.
+  // Header arrives with an incomplete row: completed rows and progress shell render with progressPending, empty missingTasks, and zero REST calls.
   act(() => {
     boardOf(DATASET_A)(makeZeroHeader(DATASET_A, "zero-complete", {
       incompleteRows: [makeZeroIncompleteRow("zero-inc", ROUND_ROW_A, [2, 5])],
     }), "complete");
   });
-  expect(screen.getByTestId("state")).toHaveTextContent("rows:zero-complete|prog:none");
+  expect(screen.getByTestId("state")).toHaveTextContent("rows:zero-complete|prog:zero-inc");
+  expect(view.current.data?.nearestIncompleteRound?.missingTasks).toEqual([]);
   expect(view.current.progressPending).toBe(true);
   expect(completedSpy).not.toHaveBeenCalled();
   expect(progressSpy).not.toHaveBeenCalled();
   expect(streamSubjects()).toEqual([]);
 
-  // Delivering the exact requested ordinals renders both completed and progress from Zero.
+  // Delivering the exact requested ordinals populates the missing tasks from Zero.
   act(() => { membersOf(DATASET_A, [2, 5])([makeZeroMember(2), makeZeroMember(5)], "complete"); });
   expect(screen.getByTestId("state")).toHaveTextContent("rows:zero-complete|prog:zero-inc");
+  expect(view.current.data?.nearestIncompleteRound?.missingTasks.map((t) => t.name)).toEqual(["bench/task-2", "bench/task-5"]);
   expect(view.current.progressPending).toBe(false);
   expect(completedSpy).not.toHaveBeenCalled();
 
