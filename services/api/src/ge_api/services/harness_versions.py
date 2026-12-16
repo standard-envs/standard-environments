@@ -69,8 +69,8 @@ async def ingest(
         HarnessReservation.provenance == provenance,
     )
     if source is not None:
-        # Source before owner, the order `approve_proposal` takes them; a source
-        # deleted since the import read it saves nothing and frees the reservation.
+        # Source before owner: `approve_proposal` locks the source, then its
+        # `approved_by` write key-shares the user row; a deleted source saves nothing.
         source_id = source.source_id
         source = await session.get(
             RepoSource,

@@ -119,7 +119,8 @@ export function HarnessSource({
         harnessTreeSchema, { signal },
       );
     },
-    // Let the initial tree read settle before starting the selected view's tree query.
+    // The early tree's view is unknown until it settles and may be this view's, so wait:
+    // a tree read started sooner marks the early tree taken and reads it again.
     enabled: (privateVersion || !catalog.isPending) && browsable && !defaultRead.isFetching,
     retry: false,
     staleTime: Infinity,

@@ -82,3 +82,10 @@
   status: pass
   method: "Read the whole note after its last edit; checked the STA-892 sentences against harnesses.json harnesses-my-harnesses-li-2 and mcp-catalog.json mcp-catalog-browse-source-p; other paragraphs not checked against the guides."
   details: "Names the MCP guide's overlapping-reads sentence and the Harnesses guide's import and disconnect sentences."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T09:29:08.432122Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its last edit; checked the added approval clause against approve_proposal (lock_source_import at task_qa_proposals.py:473, approved_by set at :559) and TaskQaProposal.approved_by's users FK (task_qa.py:151, fk_task_qa_proposals_approved_by); other paragraphs not checked against code."
+  details: "Says how Task QA approval takes the two rows: the source lock, then the approved_by write's key share on the user row."
