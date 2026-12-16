@@ -48,6 +48,7 @@ from ge_core.ports.runner import RunStatus
 PRESENTATION_POLICY = "ge-blind-html-v1"
 _TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
 _READ_ONLY = "this benchmark is read-only"
+_EDIT_REQUIRED = "benchmark Edit access is required to record your review"
 
 
 class HumanReviewNotFound(LookupError):
@@ -143,9 +144,7 @@ async def _authorize(
     if len(visible) != len(tasks):
         raise HumanReviewNotFound("no human review task")
     if write and not can_write:
-        raise HumanReviewReadOnly(
-            "benchmark Edit access is required to record your review"
-        )
+        raise HumanReviewReadOnly(_EDIT_REQUIRED)
     return group, can_write
 
 
@@ -304,9 +303,11 @@ async def lock_benchmark_reviews(session: AsyncSession, benchmark_id: UUID) -> N
     )
 
 
-async def _lock_scope(session: AsyncSession, scope: _Scope, family: TaskFamily) -> None:
+async def _lock_scope(
+    session: AsyncSession, scope: _Scope, family: TaskFamily, principal: Principal
+) -> None:
     """Serialize one task's comparison writes until commit, after sharing the family's
-    key, then the scope's benchmark key, and recheck that benchmark's state last."""
+    key, then the scope's benchmark key, and recheck that benchmark for *principal*."""
     shared = [review_family_key(family)]
     if scope.benchmark_id is not None:
         shared.append(review_benchmark_key(scope.benchmark_id))
@@ -321,21 +322,30 @@ async def _lock_scope(session: AsyncSession, scope: _Scope, family: TaskFamily) 
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(key, 0)))
     )
     if scope.benchmark_id is not None:
-        await _recheck_benchmark_state(session, scope.benchmark_id)
+        await _recheck_benchmark_state(session, scope.benchmark_id, principal)
 
 
-async def _recheck_benchmark_state(session: AsyncSession, benchmark_id: UUID) -> None:
-    """After the keys, refuse as `_authorize` does if the benchmark is now read-only,
-    from a fresh column read; a deleted row is left to the writer's later checks."""
+async def _recheck_benchmark_state(
+    session: AsyncSession, benchmark_id: UUID, principal: Principal
+) -> None:
+    """After the keys, refuse as `_authorize` does if the benchmark is now read-only or
+    *principal* lost Edit, from fresh columns; a deleted row is left to later checks."""
     row = (
         await session.execute(
             sa.select(
-                CustomBenchmark.archived_at, CustomBenchmark.deletion_started_at
+                CustomBenchmark.archived_at,
+                CustomBenchmark.deletion_started_at,
+                benchmark_access(principal, edit=True),
             ).where(CustomBenchmark.benchmark_id == benchmark_id)
         )
     ).first()
-    if row is not None and _read_only(*row):
+    if row is None:
+        return
+    archived_at, deletion_started_at, can_edit = row
+    if _read_only(archived_at, deletion_started_at):
         raise HumanReviewReadOnly(_READ_ONLY)
+    if not can_edit:
+        raise HumanReviewReadOnly(_EDIT_REQUIRED)
 
 
 async def _touch_review_events(
