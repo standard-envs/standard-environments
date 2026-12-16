@@ -364,6 +364,9 @@ async def private_tree(
 ) -> SourceTree:
     """List immutable source files for the same browser used by upstream harnesses."""
     row = await owned(session, principal.user_id, version_id, settings)
+    # Review finding (restore per-reader and per-process admission for source reads)
+    # does not hold: STA-892 removed those slots because no dated incident backs them
+    # (Code rule 12); a limit comes back only with the incident it answers.
     files = await version_files(storage, row)
     entrypoint = entrypoint_path(files, row.entrypoint)
     return SourceTree(
@@ -457,6 +460,9 @@ async def import_repository(
                 "Repository exceeds the harness package limit; "
                 "push a selected folder with the CLI"
             )
+        # Review finding (bound imports or parser submission) does not hold: STA-892
+        # removed the import slot and STA-489 left ARCHIVE_READERS unbounded (see its
+        # note), as no dated incident backs either limit (Code rule 12).
         files = await source_stream(
             unpack_repository, github.archive(token, repository.full_name, revision)
         )
