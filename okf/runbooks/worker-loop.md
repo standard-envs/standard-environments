@@ -1711,7 +1711,11 @@ query when idle and selects at most 25 review tasks:
 one that a job finished on after the task's `review_prepared_at`; one with a slot whose
 automatic retry decision settled after it (`automatic_retry_evaluated_at`);
 one whose group was never prepared while its scope already has a round, which is a
-launch joining that round; or one whose newest round still has `artifacts_pending`.
+launch joining that round; or one whose scope has any round with `artifacts_pending`
+(`publishing` in `services/worker/src/ge_worker/human_reviews.py`; the API's unchanged check
+reads only the latest round via `_collection` in
+`services/api/src/ge_api/services/human_review_access.py` and `_unchanged` in
+`services/api/src/ge_api/services/human_review_preparation.py`).
 Running jobs are never polled. Their own finish event prepares them, the start-time retry
 drain prepares each source it settles once its decisions commit, and a joining launch is
 taken once because preparing stamps its scope. The stamp skips a never-prepared group

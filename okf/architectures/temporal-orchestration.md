@@ -754,7 +754,12 @@ retry evaluation, and `claim_and_launch` commit primary review preparation and t
 progress sealing on the finish event, leaving only residual recovery for the reconcile step.
 `prepare_human_reviews` takes only tasks with a job finished after their `review_prepared_at`, a
 retry decision settled after it, a launch joining a scope that already has a
-round, or a newest round whose outputs are still publishing (`limit=25`), doing one bounded read
+round, or a task whose scope has any round with outputs still publishing
+(`publishing` in `services/worker/src/ge_worker/human_reviews.py`; the API's unchanged check
+reads only the latest round via `_collection` in
+`services/api/src/ge_api/services/human_review_access.py` and `_unchanged` in
+`services/api/src/ge_api/services/human_review_preparation.py`; `limit=25`),
+doing one bounded read
 when idle and never changing a job outcome. A running job is taken at
 most once, when its launch joins a round, and otherwise waits for its finish event, so
 there is no per-item timer.
