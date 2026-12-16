@@ -1047,7 +1047,8 @@ it("a list read holds one subscription to the replica's connection", async () =>
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
   render(<ZeroReadProvider><TilesProbe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  expect(sync.connectionListeners.size).toBe(1);
+  // The read holds one subscription and the provider one, which records a failure no mounted read sees (STA-890).
+  expect(sync.connectionListeners.size).toBe(2);
 });
 
 it("waits while the provider starts its replica, and reads REST once the start fails", async () => {

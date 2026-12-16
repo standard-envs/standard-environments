@@ -3,7 +3,7 @@ import { vi } from "vitest";
 import type { useZeroRows } from "./zero-reads";
 
 /** What the fake replica and the fake identity report, and what a test reads back from them. */
-export const sync = { userId: "alice", identityReads: 0, options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn(), connection: "connected", reason: undefined as string | undefined, connectionListeners: new Set<(state: { name: string; reason?: string }) => void>() };
+export const sync = { userId: "alice", identityReads: 0, options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], views: [] as { query: unknown; listeners: ((...args: unknown[]) => void)[] }[], unsubscribe: vi.fn(), destroy: vi.fn(), connection: "connected", reason: undefined as string | undefined, connectionListeners: new Set<(state: { name: string; reason?: string }) => void>() };
 
 // Review (viewer-key follow-up), shown invalid: both test files that import this reset the counter in `afterEach(resetSync)`, and the one test that reads it takes deltas inside one render.
 /** The mocked `@/lib/identity`: the viewer is whoever `sync.userId` names, with a mixed-case email, and each call adds to `sync.identityReads`. */
@@ -21,7 +21,12 @@ export const zeroModule = {
     /** Record credentials and storage selected by the actual provider. */
     constructor(options: Record<string, unknown>) { sync.options.push(options); }
     /** Register real hook listeners without a network cache. */
-    materialize(query: unknown) { sync.queries.push(query); return { addListener: (listener: (...args: unknown[]) => void) => { sync.listeners.push(listener); return sync.unsubscribe; }, destroy: sync.destroy }; }
+    materialize(query: unknown) {
+      sync.queries.push(query);
+      const view = { query, listeners: [] as ((...args: unknown[]) => void)[] };
+      sync.views.push(view);
+      return { addListener: (listener: (...args: unknown[]) => void) => { sync.listeners.push(listener); view.listeners.push(listener); return sync.unsubscribe; }, destroy: sync.destroy };
+    }
     /** Release the old user's in-memory replica. */
     close() { sync.close(); return Promise.resolve(); }
   },
@@ -34,6 +39,7 @@ export function resetSync() {
   sync.options.length = 0;
   sync.listeners.length = 0;
   sync.queries.length = 0;
+  sync.views.length = 0;
   sync.close.mockClear();
   sync.connect.mockClear();
   sync.unsubscribe.mockClear();
@@ -43,6 +49,13 @@ export function resetSync() {
   sync.connection = "connected";
   sync.reason = undefined;
   sync.connectionListeners.clear();
+}
+
+/** The listener the newest view of *query* attached, so a test feeds one read among the several a page opens. */
+export function listenerOf(query: unknown): (...args: unknown[]) => void {
+  const listener = sync.views.findLast((view) => JSON.stringify(view.query) === JSON.stringify(query))?.listeners.at(-1);
+  if (!listener) throw new Error(`No view of ${JSON.stringify(query)} has a listener.`);
+  return listener;
 }
 
 /** Move the fake replica to a connection state and tell every subscriber. */

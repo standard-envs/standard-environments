@@ -88,16 +88,28 @@ export function zeroWillAnswer(state: ZeroConnectionState): boolean {
   return state.name === "connected" || state.name === "initializing" || (state.name === "connecting" && state.reason === undefined);
 }
 
-// Review findings (only a mounted read records a failure; a module-level set read in render), shown invalid: a read that mounts mid-retry with
-// none recorded waits once, as on a first attempt (3 s at most), and the first failure it sees keeps every read on REST (`zero-connection.test.tsx`);
-// the render read is the pre-subscription fallback, which reads the client's own mutable state the same way, and the mount effect recomputes both.
-// The clients whose connect attempt failed and that have not connected since; an entry is dropped when its client is garbage-collected.
+// Review finding (a module-level set read in render), shown invalid: the render read is the pre-subscription fallback, which reads
+// the client's own mutable state the same way, and the mount effect recomputes both.
+// The clients whose connect attempt failed and that have not connected since, recorded by the provider (`watchConnection`) and each mounted read;
+// an entry is dropped when its client is garbage-collected.
 const failedClients = new WeakSet<ConnectionSource>();
 
 /** The part of a Zero client a connection read uses. */
 export type ConnectionSource = {
   readonly connection: { readonly state: { readonly current: ZeroConnectionState; subscribe(listener: (state: ZeroConnectionState) => void): () => void } };
 };
+
+/** Mark *zero* failed once a state says it will not answer, until it next connects. */
+function recordConnectionState(zero: ConnectionSource, state: ZeroConnectionState): void {
+  if (state.name === "connected") failedClients.delete(zero);
+  else if (!zeroWillAnswer(state)) failedClients.add(zero);
+}
+
+/** Record each state of *zero* for its whole life, so a read that mounts after a failure no mounted read saw still answers from REST; returns the unsubscribe. */
+export function watchConnection(zero: ConnectionSource): () => void {
+  recordConnectionState(zero, zero.connection.state.current);
+  return zero.connection.state.subscribe((state) => recordConnectionState(zero, state));
+}
 
 /** The client's connection: whether it is connected, whether it will answer, and how many times it has connected. */
 export function useZeroConnection(zero: ConnectionSource | undefined): { connected: boolean; answering: boolean; epoch: number } {
@@ -106,10 +118,8 @@ export function useZeroConnection(zero: ConnectionSource | undefined): { connect
     if (!zero) return undefined;
     /** Record a state, counting each move into "connected" as a new connection and marking a failed client until it next connects. */
     const apply = (state: ZeroConnectionState) => {
-      if (state.name === "connected") {
-        markConnected();
-        failedClients.delete(zero);
-      } else if (!zeroWillAnswer(state)) failedClients.add(zero);
+      if (state.name === "connected") markConnected();
+      recordConnectionState(zero, state);
       const answering = zeroWillAnswer(state) && !failedClients.has(zero);
       setSeen((previous) => {
         const same = previous?.zero === zero;

@@ -5,7 +5,7 @@ import type { Row, Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
-import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold } from "./zero-connection";
+import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold, watchConnection } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs, type ChargeRunsArgs } from "../../../services/zero/src/queries";
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
@@ -223,6 +223,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       if (zero) void zero.close();
     };
   }, [cacheURL, userId, email, generation, revokedAt]);
+  // A failure no mounted read saw still keeps the next read on REST, as one a read saw does (STA-890).
+  useEffect(() => (connection.zero ? watchConnection(connection.zero) : undefined), [connection.zero]);
   const mine = connection.userId === userId;
   const starting = !!cacheURL && !!userId && revokedAt === undefined && !(mine && (connection.zero || connection.failed));
   // Why there is no client, beside `starting`: the build has no URL, the client was revoked, or its last start or refresh failed.
@@ -303,26 +305,27 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
     const unsubscribe = view.addListener((row, resultType) => {
       if (!active) return;
       const complete = resultType === "complete";
-      if (row) { hadRow = true; revokedAt = undefined; markFirstRows(); }
+      // Only a complete row ends a withdrawal: a cached one may be the row the withdrawal took away.
+      if (row) { hadRow = true; if (complete) revokedAt = undefined; if (complete || !fallbackOnDisconnect) markFirstRows(); }
       else if (hadRow && complete && revokedAt === undefined) revokedAt = Date.now();
       setSnapshot((previous) => {
         // A re-sync's partial answer keeps the row already shown, as list reads keep theirs.
         if (!row && !complete && previous?.zero === zero && previous.key === key && previous.row) return previous;
-        // A new connection's partial answer leaves the earlier connection's row, which REST outranks, until its complete one.
-        if (!complete && previous?.zero === zero && previous.key === key && previous.row && previous.epoch !== resync) return previous;
-        return { zero, key, row, epoch: resync, scopeToListener, complete, providerRevokedAt, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
+        // An event-backed fallback takes only complete answers, so a row cached before a disconnect or by another client never shows (STA-890).
+        if (!complete && fallbackOnDisconnect) return previous;
+        return { zero, key, row, epoch: resync, scopeToListener, complete, providerRevokedAt, revokedAt: row && complete ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
       });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
-  }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt, open, resync, scopeToListener]);
+  }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt, open, resync, scopeToListener, fallbackOnDisconnect]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: unknown; reason?: FallbackReason } => {
     if (enabled && providerRevokedAt !== undefined && (!zero || !current || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(resourceKey) };
     if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: snapshot.revokedAt }, reason: "withdrawn" };
     if (!enabled || !resourceKey) return { answer: undefined };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: hidden ? "hidden" : noClient };
-    // An event-backed fallback reads REST while disconnected and through the new connection's re-sync, as a list's does.
-    if (fallbackOnDisconnect && current && snapshot.row && (!connected || snapshot.epoch !== resync)) return { answer: undefined, reason: "not-answering" };
+    // An event-backed fallback answers from REST, not a row it showed, while disconnected and until this client's connection answers in full.
+    if (fallbackOnDisconnect && snapshot?.key === key && snapshot.row && (snapshot.zero !== zero || !connected || snapshot.epoch !== resync)) return { answer: undefined, reason: "not-answering" };
     // A row shown stays through a reconnect; with none yet, a replica that will answer is awaited.
     if (current && (snapshot.row || snapshot.complete)) return { answer: snapshot.row, reason: snapshot.row ? undefined : "no-row" };
     return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: hidden ? "hidden" : "not-answering" };
@@ -948,11 +951,11 @@ export function useZeroVaultEndpoints(userId: string) {
   return initial ? display : builtRows;
 }
 
-/** Read the deployment's credential options and display facts through Zero. */
+/** Read the deployment's credential options and display facts through Zero; disconnects fall back to REST. */
 export function useZeroVaultOptions(enabled: boolean) {
   const materialize = useCallback(/** There is one option set per deployment. */ (zero: Zero<Schema>) =>
     zero.materialize(queries.vault.options({}), { ttl: 60 }), []);
-  return useZeroDisplay("vault-options", materialize, enabled, "vault.options") as
+  return useZeroDisplay("vault-options", materialize, enabled, "vault.options", true) as
     ZeroVaultOptions | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
