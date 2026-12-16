@@ -20,10 +20,13 @@ from ge_api.services.human_review_access import (
     _lock_scope,
     _Scope,
 )
+from ge_core.ports.identity import Principal, Role
 
 BENCHMARK = UUID("6f1c2a52-8f0e-4c55-9f3e-2d4b7a1e9c10")
 OTHER_BENCHMARK = UUID("0b7d9e31-4a6c-4f2e-8d15-c3a9e7f20b44")
 NOW = datetime(2026, 12, 15, 6, 0, tzinfo=UTC)
+WRITER = Principal(user_id="u1", role=Role.CONTRIBUTOR)
+EDIT_REFUSAL = r"^benchmark Edit access is required to record your review$"
 
 
 def _keyed_scope(benchmark: UUID | None, owner: str | None) -> _Scope:
@@ -52,9 +55,11 @@ COMPARISONS: list[tuple[_Scope, TaskFamily]] = [
 
 class _Transaction:
     """A session recording each advisory lock as (function, key, seed) and each table
-    read as SQL, answering it with *state*, as (archived_at, deletion_started_at)."""
+    read as SQL, answering it with *state*: (archived_at, deletion_started_at, edit)."""
 
-    def __init__(self, state: tuple[Any, Any] | None = (None, None)) -> None:
+    def __init__(
+        self, state: tuple[Any, Any, bool] | None = (None, None, True)
+    ) -> None:
         self.locks: list[tuple[str, str, int]] = []
         self.reads: list[str] = []
         self.order: list[str] = []
@@ -93,7 +98,7 @@ def _benchmark_key(benchmark: UUID) -> str:
 async def _locks(scope: _Scope, family: TaskFamily) -> list[tuple[str, str, int]]:
     """Every lock a fresh transaction takes for *scope* and *family*, in order."""
     transaction = _Transaction()
-    await _lock_scope(transaction, scope, family)  # type: ignore[arg-type]
+    await _lock_scope(transaction, scope, family, WRITER)  # type: ignore[arg-type]
     return transaction.locks
 
 
@@ -169,52 +174,92 @@ async def test_benchmark_deletion_holds_its_writers_key_alone_and_exclusively() 
 
 @pytest.mark.parametrize(
     "state",
-    [(NOW, None), (None, NOW), (NOW, NOW)],
-    ids=["archived", "deletion-started", "both"],
+    [(NOW, None, True), (None, NOW, True), (NOW, NOW, True), (NOW, None, False)],
+    ids=["archived", "deletion-started", "both", "archived-and-edit-gone"],
 )
 async def test_a_benchmark_writer_refuses_once_its_keys_show_the_benchmark_read_only(
-    state: tuple[Any, Any],
+    state: tuple[Any, Any, bool],
 ) -> None:
     """A writer that waited behind an archive or a started deletion is refused as
-    `_authorize` refuses it, from a state read after every key (STA-900)."""
+    `_authorize` refuses it, flags before Edit, from a read after the keys (STA-900)."""
     for scope in (_keyed_scope(BENCHMARK, "u1"), _keyed_scope(BENCHMARK, None)):
         transaction = _Transaction(state)
+        session = cast(AsyncSession, transaction)
         with pytest.raises(HumanReviewReadOnly, match=r"^this benchmark is read-only$"):
-            await _lock_scope(cast(AsyncSession, transaction), scope, ("acme", "parse"))
+            await _lock_scope(session, scope, ("acme", "parse"), WRITER)
         assert transaction.order == ["lock", "lock", "lock", "read"]
 
 
-@pytest.mark.parametrize("state", [(None, None), None], ids=["live", "missing"])
+async def test_a_benchmark_writer_refuses_once_its_keys_show_its_edit_gone() -> None:
+    """A writer whose Edit share was lowered or removed while it waited on a key is
+    refused with `_authorize`'s Edit 403, from that read after the keys (STA-900)."""
+    for scope in (_keyed_scope(BENCHMARK, "u1"), _keyed_scope(BENCHMARK, None)):
+        transaction = _Transaction((None, None, False))
+        session = cast(AsyncSession, transaction)
+        with pytest.raises(HumanReviewReadOnly, match=EDIT_REFUSAL):
+            await _lock_scope(session, scope, ("acme", "parse"), WRITER)
+        assert transaction.order == ["lock", "lock", "lock", "read"]
+
+
+@pytest.mark.parametrize(
+    "state", [(None, None, True), None], ids=["live-editable", "missing"]
+)
 async def test_a_benchmark_writer_goes_on_when_its_benchmark_is_live_or_gone(
-    state: tuple[Any, Any] | None,
+    state: tuple[Any, Any, bool] | None,
 ) -> None:
-    """A live benchmark, or a row already deleted, leaves the writer to the checks it
-    runs today."""
+    """A live benchmark the writer still edits, or a row already deleted, leaves the
+    writer to the checks it runs today."""
     transaction = _Transaction(state)
     session = cast(AsyncSession, transaction)
-    await _lock_scope(session, _keyed_scope(BENCHMARK, None), ("acme", "parse"))
+    await _lock_scope(session, _keyed_scope(BENCHMARK, None), ("acme", "parse"), WRITER)
     assert transaction.order == ["lock", "lock", "lock", "read"]
 
 
-async def test_the_state_read_takes_only_the_scopes_benchmark_flags() -> None:
-    """The read is bound to the scope's own benchmark and selects its two flags as
-    columns, so another benchmark's state never answers it."""
+async def test_the_state_read_takes_the_scopes_flags_and_the_writers_edit() -> None:
+    """The read is bound to the scope's own benchmark, selects its two flags and this
+    writer's Edit access as columns, and filters on nothing else."""
     for benchmark in (BENCHMARK, OTHER_BENCHMARK):
-        transaction = _Transaction()
-        session = cast(AsyncSession, transaction)
-        await _lock_scope(session, _keyed_scope(benchmark, "u1"), ("acme", "parse"))
-        assert transaction.reads == [
-            "SELECT custom_benchmarks.archived_at,"
-            " custom_benchmarks.deletion_started_at FROM custom_benchmarks"
-            f" WHERE custom_benchmarks.benchmark_id = '{benchmark}'"
-        ]
+        for user_id in ("u1", "u2"):
+            transaction = _Transaction()
+            session = cast(AsyncSession, transaction)
+            writer = Principal(user_id=user_id, role=Role.CONTRIBUTOR)
+            await _lock_scope(
+                session, _keyed_scope(benchmark, "u1"), ("acme", "parse"), writer
+            )
+            assert transaction.reads == [
+                "SELECT custom_benchmarks.archived_at,"
+                " custom_benchmarks.deletion_started_at,"
+                f" custom_benchmarks.owner_id = '{user_id}' OR (EXISTS (SELECT 1"
+                " FROM custom_benchmark_shares"
+                " WHERE custom_benchmark_shares.benchmark_id"
+                " = custom_benchmarks.benchmark_id"
+                f" AND custom_benchmark_shares.user_id = '{user_id}'"
+                " AND custom_benchmark_shares.can_edit IS true)) AS anon_1"
+                " FROM custom_benchmarks"
+                f" WHERE custom_benchmarks.benchmark_id = '{benchmark}'"
+            ]
+
+
+async def test_an_operator_writers_edit_column_is_constant_true() -> None:
+    """An operator keeps Edit whatever the grants say, as `_authorize` reads it."""
+    transaction = _Transaction()
+    operator = Principal(user_id="op", role=Role.ADMIN)
+    session = cast(AsyncSession, transaction)
+    await _lock_scope(
+        session, _keyed_scope(BENCHMARK, None), ("acme", "parse"), operator
+    )
+    assert transaction.reads == [
+        "SELECT custom_benchmarks.archived_at,"
+        " custom_benchmarks.deletion_started_at, true AS anon_1 FROM custom_benchmarks"
+        f" WHERE custom_benchmarks.benchmark_id = '{BENCHMARK}'"
+    ]
 
 
 async def test_owner_scopes_read_no_benchmark_state() -> None:
     """A scope with no benchmark takes its two keys and reads nothing, whatever a
-    benchmark read would answer."""
+    benchmark read would answer, Edit included."""
     for scope, family in COMPARISONS:
         if scope.benchmark_id is None:
-            transaction = _Transaction((NOW, NOW))
-            await _lock_scope(cast(AsyncSession, transaction), scope, family)
+            transaction = _Transaction((NOW, NOW, False))
+            await _lock_scope(cast(AsyncSession, transaction), scope, family, WRITER)
             assert (transaction.order, transaction.reads) == (["lock", "lock"], [])

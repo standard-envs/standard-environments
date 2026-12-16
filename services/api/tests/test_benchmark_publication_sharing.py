@@ -27,6 +27,7 @@ BENCHMARK = UUID("00000000-0000-0000-0000-000000000001")
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 ADMIN = Principal(user_id="operator", role=Role.ADMIN)
 EDITOR = Principal(user_id="editor", role=Role.CONTRIBUTOR)
+STRANGER = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
 
 
 class ShareSession:
@@ -250,7 +251,8 @@ async def test_owner_missing_and_deleted_accounts_cannot_receive_grants(grants):
 
 
 async def test_share_changes_lock_before_owner_check_and_refuse_editors(monkeypatch):
-    """Owners and operators may manage grants; editors cannot re-share."""
+    """Owners and operators may manage grants; editors cannot re-share. A manager is
+    checked unlocked, then takes the review key before the source lock and row share."""
     session = object()
     benchmark = SimpleNamespace(benchmark_id=BENCHMARK, owner_id="owner")
     events: list[object] = []
@@ -262,30 +264,43 @@ async def test_share_changes_lock_before_owner_check_and_refuse_editors(monkeypa
         assert shared is True
         events.append("lock")
 
-    async def load(actual_session, principal, benchmark_id, *, edit, for_share):
-        """Return this benchmark only through the requested share lookup."""
+    async def review_key(actual_session, benchmark_id):
+        """Record the benchmark's exclusive review key, which review writers share."""
         assert actual_session is session
-        assert principal in (OWNER, ADMIN, EDITOR)
+        assert benchmark_id == BENCHMARK
+        events.append("review key")
+
+    async def load(actual_session, principal, benchmark_id, *, edit, for_share):
+        """Return this benchmark through the share lookup, recording if it locked."""
+        assert actual_session is session
+        assert principal in (OWNER, ADMIN, EDITOR, STRANGER)
         assert benchmark_id == BENCHMARK
         assert edit is False
-        assert for_share is True
-        events.append(("load", principal.user_id))
+        events.append(("load", principal.user_id, for_share))
+        if principal is STRANGER:
+            raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
         return benchmark
 
     monkeypatch.setattr(sharing, "lock_source", lock)
+    monkeypatch.setattr(sharing, "lock_benchmark_reviews", review_key)
     monkeypatch.setattr(sharing, "load_owned", load)
 
     assert await sharing.require_grant_change(session, OWNER, BENCHMARK) is benchmark
     assert await sharing.require_grant_change(session, ADMIN, BENCHMARK) is benchmark
-    with pytest.raises(CustomBenchmarkNotFound):
-        await sharing.require_grant_change(session, EDITOR, BENCHMARK)
+    for refused in (EDITOR, STRANGER):
+        with pytest.raises(CustomBenchmarkNotFound):
+            await sharing.require_grant_change(session, refused, BENCHMARK)
     assert events == [
+        ("load", "owner", False),
+        "review key",
         "lock",
-        ("load", "owner"),
+        ("load", "owner", True),
+        ("load", "operator", False),
+        "review key",
         "lock",
-        ("load", "operator"),
-        "lock",
-        ("load", "editor"),
+        ("load", "operator", True),
+        ("load", "editor", False),
+        ("load", "stranger", False),
     ]
 
 

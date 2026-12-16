@@ -43,7 +43,7 @@ async def test_moved_inventory_refuses_after_lock_before_writing(monkeypatch):
     assert tracker.mock_calls == [
         call.close(),
         call.authorize(session, REVIEWER, group_id, task_id, write=True),
-        call.lock(session, scope, family),
+        call.lock(session, scope, family, REVIEWER),
         call.collection(session, scope, family),
         call.inventory(session, group, task_id),
     ]
@@ -96,9 +96,14 @@ class _RecordWorld:
             )
             return self.group, True
 
-        async def lock(session, scope, family):
-            """Accept a lock only on this exact comparison."""
-            assert (session, scope, family) == (self.session, self.scope, self.family)
+        async def lock(session, scope, family, principal):
+            """Accept a lock only on this exact comparison, rechecked for the caller."""
+            assert (session, scope, family, principal) == (
+                self.session,
+                self.scope,
+                self.family,
+                REVIEWER,
+            )
 
         async def collection(session, scope, family):
             """Return only this comparison's latest round."""
@@ -204,7 +209,7 @@ async def test_new_ready_round_writes_samples_then_notifies(monkeypatch):
     assert world.session.flush.await_count == 2
     calls = world.tracker.mock_calls
     assert calls.index(
-        call._lock_scope(world.session, world.scope, world.family)
+        call._lock_scope(world.session, world.scope, world.family, REVIEWER)
     ) < calls.index(call._inventory(world.session, world.group, world.task_id))
     flushes = [index for index, item in enumerate(calls) if item == call.flush()]
     assert len(flushes) == 2
@@ -661,7 +666,9 @@ async def test_settled_round_is_read_without_writes(monkeypatch):
     world = _RecordWorld(monkeypatch, latest, samples=[(collection_id, [])])
     prepared = preparation._Prepared("fresh", "ready", [], [], False, 2)
     assert await world.record(prepared) is world.read_result
-    world._lock_scope.assert_awaited_once_with(world.session, world.scope, world.family)
+    world._lock_scope.assert_awaited_once_with(
+        world.session, world.scope, world.family, REVIEWER
+    )
     world._samples.assert_not_awaited()
     world._new_round.assert_not_called()
     world.session.add.assert_not_called()
