@@ -15,9 +15,11 @@ from custom_benchmarks_unit_support import ADMIN, OWNER
 from selected_reads_support import Reads, asked, bound
 
 from ge_api.db.tables import CustomBenchmark, JobSubmission, RunGroup
+from ge_api.db.tables.run_purges import RunPurge
 from ge_api.db.tables.skill_refinements import SkillActivation
 from ge_api.services import benchmark_deletion as deletion
-from ge_api.services import campaigns, canonical_task_counts
+from ge_api.services import campaigns, canonical_task_counts, owned_run_deletion
+from ge_api.services.run_purge import PreviewExpired
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -300,7 +302,8 @@ def job_row(status: RunStatus) -> Any:
 async def test_preview_freezes_only_finished_runs_and_reports_all_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The preview separates frozen, later, running and held-back jobs."""
+    """The preview separates frozen, later, running and held-back jobs, and takes no
+    review key: writers keep going until a confirm starts the deletion."""
     row = benchmark_row()
     jobs = [
         job_row(status)
@@ -332,6 +335,7 @@ async def test_preview_freezes_only_finished_runs_and_reports_all_counts(
         monkeypatch,
     )
     attach(trace, session, "commit", AsyncMock(wraps=session.commit), monkeypatch)
+    attach(trace, deletion, "lock_benchmark_reviews", AsyncMock(), monkeypatch)
 
     preview = await deletion.preview_benchmark_deletion(
         session, OWNER, row.benchmark_id
@@ -384,8 +388,11 @@ def deletion_case(
     recheck: Exception | None = None,
     gone: bool = False,
     qa_rows: list[tuple[UUID, int, str]] | None = None,
+    owner: bool = True,
+    purge: bool = True,
 ) -> SimpleNamespace:
-    """Mock each external purge boundary; use keyed reads for stored identities."""
+    """Mock each external purge boundary; use keyed reads for stored identities. With
+    *purge* false the actual `delete_owned_runs` runs; *owner* false finds no row."""
     row = benchmark_row(public=public)
     principal = ADMIN if public else OWNER
     finished, failed = uuid4(), uuid4()
@@ -396,7 +403,7 @@ def deletion_case(
     unpurged = [job_row(RunStatus.FAILED)] if remaining else []
     session = DeleteReads(
         {
-            ("owner_id",): [row.owner_id],
+            ("owner_id",): [row.owner_id if owner else None],
             ("submitted_by",): [["editor"]],
             ("job_id",): [[finished, failed]],
             ("RunGroup",): [groups],
@@ -407,7 +414,16 @@ def deletion_case(
     )
     trace = Mock()
     held = {("acme", "alpha")}
-    for name in ("scalar", "scalars", "execute", "delete", "commit", "rollback", "get"):
+    for name in (
+        "scalar",
+        "scalars",
+        "execute",
+        "delete",
+        "flush",
+        "commit",
+        "rollback",
+        "get",
+    ):
         attach(
             trace, session, name, AsyncMock(wraps=getattr(session, name)), monkeypatch
         )
@@ -434,6 +450,8 @@ def deletion_case(
         "request_group_cancel": AsyncMock(),
         "lock_owners": AsyncMock(),
     }
+    if not purge:
+        del mocks["delete_owned_runs"]
     for name, op in mocks.items():
         attach(trace, deletion, name, op, monkeypatch)
     attach(
@@ -527,6 +545,7 @@ async def test_published_deletion_closes_keys_campaigns_then_archives_remaining_
         "scalar",
         "preview_job_ids",
         "lock_job_identities",
+        "lock_benchmark_reviews",
         "_deletable",
         "lock_benchmark_writes",
         "scalars",
@@ -643,21 +662,139 @@ async def test_final_deletion_returns_only_active_qa_workflow_generations(
     case.trace.lock_owners.assert_awaited_once_with(case.session, [bid])
 
 
-async def test_final_deletion_holds_its_review_key_before_the_benchmark_row(
+async def test_both_deletion_transactions_hold_the_review_key_before_the_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The final transaction takes the benchmark's review key first, before its row and
-    groups, as `lock_versions` takes family keys before any row (STA-900)."""
+    """Deletion start and the final transaction each take the benchmark's review key
+    after the task identities and before the benchmark row (STA-900)."""
     case = deletion_case(monkeypatch)
 
     await confirm(case)
 
     calls = [entry[0] for entry in case.trace.mock_calls]
+    assert calls[2:5] == ["lock_job_identities", "lock_benchmark_reviews", "_deletable"]
     fence = calls.index("commit")
     assert calls[fence + 1 : fence + 3] == [
         "lock_benchmark_reviews",
         "_deletable",
     ]
-    case.trace.lock_benchmark_reviews.assert_awaited_once_with(
-        case.session, case.row.benchmark_id
+    key = call(case.session, case.row.benchmark_id)
+    assert case.trace.lock_benchmark_reviews.await_args_list == [key, key]
+
+
+async def test_a_gone_benchmark_takes_the_review_key_before_refusing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no row to read an owner from, deletion locks no identities, still takes the
+    key before its locked check, and that check refuses with nothing committed."""
+    case = deletion_case(monkeypatch, owner=False)
+    case.trace._deletable.side_effect = deletion.CustomBenchmarkNotFound("gone")
+
+    with pytest.raises(deletion.CustomBenchmarkNotFound):
+        await deletion.delete_benchmark(
+            case.session,
+            case.principal,
+            case.row.benchmark_id,
+            "preview",
+            live_relay_store=case.relay,
+            data_root=case.data_root,
+        )
+
+    assert [entry[0] for entry in case.trace.mock_calls] == [
+        "scalar",
+        "lock_benchmark_reviews",
+        "_deletable",
+    ]
+    case.trace.lock_job_identities.assert_not_awaited()
+    assert case.session.log == []
+
+
+def admission_case(
+    monkeypatch: pytest.MonkeyPatch, consume: Exception | None = None
+) -> SimpleNamespace:
+    """A deletion whose actual purge admission runs on a valid, empty preview, or one
+    whose consume raises *consume*; each commit notes the row's deletion start."""
+    case = deletion_case(monkeypatch, purge=False)
+    entry = SimpleNamespace(job_ids=[])
+    purge_mocks = {
+        "preview_job_ids": AsyncMock(return_value=[]),
+        "lock_job_identities": AsyncMock(return_value=set()),
+        "_consume_preview": AsyncMock(side_effect=consume, return_value=entry),
+        "_eligible": AsyncMock(return_value=[]),
+        "_children_first": AsyncMock(return_value=[]),
+    }
+    for name, op in purge_mocks.items():
+        case.trace.attach_mock(op, f"purge_{name}")
+        monkeypatch.setattr(owned_run_deletion, name, op)
+    add = Mock(wraps=case.session.add)
+    case.trace.attach_mock(add, "add")
+    monkeypatch.setattr(case.session, "add", add)
+    case.started_at_commits = []
+    case.trace.commit.side_effect = lambda: case.started_at_commits.append(
+        case.row.deletion_started_at
     )
+    return case
+
+
+async def test_deletion_start_commits_its_flag_under_the_review_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Purge admission's own commit carries the deletion start, with no commit between
+    the review key and it; the final transaction takes the key again after."""
+    case = admission_case(monkeypatch)
+
+    result = await deletion.delete_benchmark(
+        case.session,
+        case.principal,
+        case.row.benchmark_id,
+        "preview",
+        live_relay_store=case.relay,
+        data_root=case.data_root,
+    )
+
+    assert result.outcome == "deleted"
+    calls = [entry[0] for entry in case.trace.mock_calls]
+    key = calls.index("lock_benchmark_reviews")
+    first_commit = calls.index("commit")
+    assert calls[key - 1 : key + 2] == [
+        "lock_job_identities",
+        "lock_benchmark_reviews",
+        "_deletable",
+    ]
+    assert calls[first_commit - 3 : first_commit + 4] == [
+        "purge__children_first",
+        "add",
+        "flush",
+        "commit",
+        "store_benchmark_board_keys",
+        "commit",
+        "lock_benchmark_reviews",
+    ]
+    assert key < first_commit and "commit" not in calls[key:first_commit]
+    (audit,) = [entry.args[0] for entry in case.trace.add.call_args_list]
+    assert isinstance(audit, RunPurge)
+    assert audit.job_ids == []
+    assert case.started_at_commits[0] == NOW
+
+
+async def test_a_refused_admission_commits_nothing_after_taking_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A preview that no longer consumes refuses after the key and the locked check,
+    before any audit or commit, so its deletion start rolls back with it."""
+    case = admission_case(monkeypatch, consume=PreviewExpired("expired"))
+
+    with pytest.raises(ValueError, match="preview again"):
+        await deletion.delete_benchmark(
+            case.session,
+            case.principal,
+            case.row.benchmark_id,
+            "preview",
+            live_relay_store=case.relay,
+            data_root=case.data_root,
+        )
+
+    calls = [entry[0] for entry in case.trace.mock_calls]
+    assert calls.index("lock_benchmark_reviews") < calls.index("_deletable")
+    assert calls[-1] == "purge__consume_preview"
+    assert "commit" not in calls and "add" not in calls

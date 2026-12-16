@@ -34,6 +34,7 @@ from ge_api.services import (
     campaign_cells,
     campaigns,
     comparison_verdicts,
+    human_review_access,
     score_projection,
 )
 from ge_api.services.analyze_rebuild import LISTING
@@ -666,6 +667,46 @@ async def test_archiving_a_published_benchmark_ends_its_campaigns_and_its_pages(
         if published
         else []
     )
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [{}, {"archived_at": LATER}, {"visibility": "public"}],
+    ids=["live", "archived", "published"],
+)
+async def test_archiving_takes_the_benchmark_review_key_before_its_row(
+    monkeypatch: pytest.MonkeyPatch,
+    member_locks: Any,
+    rebuilds: Mock,
+    columns: dict[str, Any],
+) -> None:
+    """Archive takes the benchmark's review key before its locked Edit load, so a review
+    writer holding it commits first or later reads the flag (STA-900)."""
+    held = benchmark(**columns)
+    monkeypatch.setattr(campaigns, "end_benchmark_campaigns", AsyncMock())
+    monkeypatch.setattr(cb, "close_benchmark_pages", AsyncMock())
+    session = Session(scalar=[held], scalars=[[held.benchmark_id]])
+    trace = Mock()
+    for name, op in (
+        ("lock_benchmark_reviews", AsyncMock()),
+        ("scalar", AsyncMock(wraps=session.scalar)),
+        ("flush", AsyncMock(wraps=session.flush)),
+    ):
+        trace.attach_mock(op, name)
+        owner = human_review_access if name == "lock_benchmark_reviews" else session
+        monkeypatch.setattr(owner, name, op)
+    trace.attach_mock(member_locks.benchmark, "lock_benchmark_writes")
+
+    if columns:
+        with pytest.raises(CustomBenchmarkConflict):
+            await cb.archive_custom_benchmark(session, OWNER, held.benchmark_id)
+    else:
+        await cb.archive_custom_benchmark(session, OWNER, held.benchmark_id)
+
+    calls = [entry[0] for entry in trace.mock_calls]
+    assert calls[:2] == ["lock_benchmark_reviews", "scalar"]
+    assert calls[2:] == ([] if columns else ["lock_benchmark_writes", "flush"])
+    trace.lock_benchmark_reviews.assert_awaited_once_with(session, held.benchmark_id)
 
 
 def test_each_family_keeps_its_highest_version_in_first_seen_order() -> None:
