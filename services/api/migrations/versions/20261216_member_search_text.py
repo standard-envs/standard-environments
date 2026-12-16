@@ -16,15 +16,16 @@ def search_text(row: str) -> str:
 
 # Review: the writers' `lower(...)` stays in their INSERT text; this trigger overwrites
 # it, so a writer compiled before this revision commits still stores the pinned value.
+# OR REPLACE: the backfill's autocommit block commits this first, so a rerun finds it.
 _TRIGGER = f"""
-CREATE FUNCTION canonical_member_search_text() RETURNS trigger
+CREATE OR REPLACE FUNCTION canonical_member_search_text() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     NEW.search_text := {search_text("NEW.")};
     RETURN NEW;
 END;
 $$;
-CREATE TRIGGER canonical_member_search_text
+CREATE OR REPLACE TRIGGER canonical_member_search_text
     BEFORE INSERT OR UPDATE OF name, title, search_text
     ON canonical_dataset_task_members
     FOR EACH ROW EXECUTE FUNCTION canonical_member_search_text();

@@ -195,9 +195,12 @@ which `GET /datasets` reads (`dataset_filters._metadata_holds`). The Library pag
 (STA-938-B). Generating the files leaves the stored chunks unchanged.
 Canonical member rows store `search_lower_v1(concat_ws(' ', name, title))` in
 `canonical_dataset_task_members.search_text`, set by a row trigger (migration
-`20261216_member_search_text.py`, `1b6d2fb52966`). `canonicalBenchmarks.tasks` and `taskCount`
-need each query piece as a literal case-sensitive substring of that string (STA-938-C). On
-2026-12-16, on 350,000 synthetic rows, the function took 2.0 s against 0.11 s for `lower`, and
+`20261216_member_search_text.py`, `1b6d2fb52966`). The revision creates the function and trigger
+with `OR REPLACE`: opening its backfill's autocommit block commits them, so a migrate run that
+replays the revision after a failed backfill replaces both, keeping `CREATE TRIGGER`'s
+`SHARE ROW EXCLUSIVE` lock, and resumes the backfill, which skips rows already fixed.
+`canonicalBenchmarks.tasks` and `taskCount` need each query piece as a literal case-sensitive
+substring of that string (STA-938-C). On 2026-12-16, on 350,000 synthetic rows, the function took 2.0 s against 0.11 s for `lower`, and
 the revision's backfill fixed 10,674 rows in 11.3 s. `GET /tasks` still matches a non-benchmark
 task's title and name with PostgreSQL `ILIKE`, which differs from this rule where PostgreSQL's
 `lower` differs from Python 3.13's: on PostgreSQL 18.7 with libc `en_US.UTF-8`, final sigma, İ
