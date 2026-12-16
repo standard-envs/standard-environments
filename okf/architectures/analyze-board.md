@@ -656,7 +656,9 @@ purged answers `building: true` (logged `leaderboard_building`, `reason=missing|
 with empty items on every lane serving the public dataset Standard leaderboard (both REST
 routes, the Benchmarks Library page, which renders `BUILDING_PAGE`, skips the secondary
 progress read and does not persist the Building response in the browser cache, and the SE
-Analyze tab's public dataset candidate list, all waking on `leaderboard:<dataset id>` when
+Analyze tab's public dataset candidate list, which reads signed-in Zero completed rounds via
+`useDatasetLeaderboardSnapshot` with the same scoped REST reset while keeping run groups under
+`analyze-candidates`, all waking on `leaderboard:<dataset id>` on REST fallback when
 the rebuild commits). A `data` or held `score` mark whose dependencies remain public keeps
 serving the stored rows with `scores_updating: true` until the rebuild updates them. A built
 header with neither a mark nor a queue row

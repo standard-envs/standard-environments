@@ -26,7 +26,8 @@ import { PickYourOwnLink } from "@/components/pick-your-own-link";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { analysisCursor, analyzedTarget, benchmarkAnalysesKey, fetchAnalyses, fetchAnalysis, fetchBenchmarkAnalyses, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
-import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
+import type { DatasetLeaderboardPage } from "@/data/dataset-client";
+import { useDatasetLeaderboardSnapshot } from "@/data/hooks";
 import { fetchRunGroups, type RunGroup, type BenchmarkSource } from "@/data/run-groups-client";
 import { analyzeReportKey } from "@/lib/comparison-query-keys";
 import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderboard-group-bar";
@@ -92,10 +93,9 @@ function taskLabel(child: RunGroup["children"][number]): string {
   return `${child.taskName ?? "Task name unavailable"} · ${version}${child.draftRevisionSequence == null ? "" : ` · draft r${child.draftRevisionSequence}`}`;
 }
 
-/** Read completed groups and public rounds with their recorded task and configuration labels. */
-async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: string, isAdmin: boolean): Promise<{ rows: Candidate[]; building: boolean }> {
+/** Read completed run groups with their recorded task and configuration labels. */
+async function runGroupCandidates(source: BenchmarkSource, signal: AbortSignal, userId: string, isAdmin: boolean): Promise<Candidate[]> {
   const rows: Candidate[] = [];
-  let building = false;
   let offset = 0;
   for (;;) {
     const page = await fetchRunGroups(source, { limit: 200, offset }, signal);
@@ -117,19 +117,19 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: 
     offset += page.items.length;
     if (!page.items.length || offset >= page.total) break;
   }
-  if (source.kind === "dataset") {
-    const page = await fetchAllDatasetLeaderboard(source.id, signal);
-    building = !!page?.building;
-    rows.push(...(page?.items ?? []).flatMap((r) => {
-      const label = `${configurationName({ model: r.configuration.modelName, harness: r.configuration.harness, harness_version: r.configuration.harnessVersion, reasoning_effort: effortLabel(r.configuration) })} · Round ${r.roundNumber}`;
-      return r.roundId ? [{
-        id: r.roundId, launchable: true, target: { kind: "round" as const, roundId: r.roundId },
-        label, configurationLabel: label, groupingKey: r.roundId, tasks: [], completion: `${r.taskCount} completed tasks`,
-        date: r.completedAt, configuration: r.configuration,
-      }] : [];
-    }));
-  }
-  return { rows: rows.sort((a, b) => b.date.localeCompare(a.date)), building };
+  return rows;
+}
+
+/** Map published dataset rounds with registry ids into selectable Analyze candidates. */
+function roundCandidates(page: DatasetLeaderboardPage | null | undefined): Candidate[] {
+  return (page?.items ?? []).flatMap((r) => {
+    const label = `${configurationName({ model: r.configuration.modelName, harness: r.configuration.harness, harness_version: r.configuration.harnessVersion, reasoning_effort: effortLabel(r.configuration) })} · Round ${r.roundNumber}`;
+    return r.roundId ? [{
+      id: r.roundId, launchable: true, target: { kind: "round" as const, roundId: r.roundId },
+      label, configurationLabel: label, groupingKey: r.roundId, tasks: [], completion: `${r.taskCount} completed tasks`,
+      date: r.completedAt, configuration: r.configuration,
+    }] : [];
+  });
 }
 
 /** Read a Model groups lineup id saved before rows carried their group's id (`group:c` plus a prefix of
@@ -631,14 +631,27 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.group_id ?? (c.name ? groupIds.get(c.name) : undefined); return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
   const rowsRead = modelRows ? modelPage : group.query;
   const rowsPage = rowsRead.data;
+  const datasetAnalyze = !custom && workspace === "analysis";
   const runListKey = ["analyze-candidates", identity.userId, source, capabilities.isAdmin] as const;
-  const runList = useQuery({ queryKey: runListKey, queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom && workspace === "analysis" });
-  useLiveSubjects([!custom && workspace === "analysis" && source.kind === "dataset" && liveSubject.leaderboard(source.id)], runListKey);
+  const runList = useQuery({ queryKey: runListKey, queryFn: ({ signal }) => runGroupCandidates(source, signal, identity.userId, capabilities.isAdmin), enabled: datasetAnalyze });
+  useLiveSubjects([datasetAnalyze && liveSubject.leaderboard(source.id)], runListKey);
+  const datasetRounds = useDatasetLeaderboardSnapshot(source.id, identity.userId ?? "", datasetAnalyze);
+  const roundsPage = datasetAnalyze ? datasetRounds.data : undefined;
+  const roundsPending = datasetAnalyze && datasetRounds.isPending;
+  const roundsError = datasetAnalyze ? datasetRounds.error : null;
+  const datasetCandidatesIncomplete = !custom && (runList.isPending || roundsPending || Boolean(runList.error) || Boolean(roundsError));
+  const datasetRows = useMemo(/** Compose current run groups and dataset rounds in descending date order without caching them together. */ () => {
+    const roundRows = roundsPage === undefined ? undefined : roundCandidates(roundsPage);
+    if (runList.data === undefined && roundRows === undefined) return undefined;
+    const combined = [...(runList.data ?? []), ...(roundRows ?? [])].sort((a, b) => b.date.localeCompare(a.date));
+    return combined.length === 0 && datasetCandidatesIncomplete ? undefined : combined;
+  }, [runList.data, roundsPage, datasetCandidatesIncomplete]);
   // A Building page's rows are not stored yet, so the list says Building instead of "No graded attempts".
-  const rowsBuilding = custom ? !!rowsPage?.building : !!runList.data?.building;
+  const rowsBuilding = custom ? !!rowsPage?.building : Boolean(roundsPage?.building);
   const groupRows = useMemo(() => modelRows ? modelPage.data && rowCandidates({ grouping: "models", page: modelPage.data })
     : group.query.data && rowCandidates({ grouping: "standard", page: group.query.data }), [modelRows, modelPage.data, group.query.data]);
-  const list = custom ? { data: groupRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch } : { ...runList, data: runList.data?.rows };
+  const list = custom ? { data: groupRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch }
+    : { data: datasetRows, isPending: runList.isPending || roundsPending, error: runList.error ?? roundsError, refetch: /** Refresh run groups and, during REST fallback, the dataset snapshot. */ () => Promise.all([runList.refetch(), datasetRounds.refetch()]) };
   useMarkContent(!modelDeciding && (rowsPage !== undefined || list.data !== undefined));
   const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
@@ -719,7 +732,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   }
   useEffect(() => {
     // Remove unavailable saved selections together with their baseline configuration.
-    if (!list.data || savedSelection === null || unresolvedSelection || modelRows || rowsBuilding) return;
+    if (!list.data || savedSelection === null || unresolvedSelection || modelRows || rowsBuilding || datasetCandidatesIncomplete) return;
     const ids = available.map((c) => c.id);
     // Metrics shows a saved run pick as its row; the pick stays for GE Analyze until the lineup changes.
     const held = (id: string) => ids.includes(customBoard ? id.replace(/\/run:.*$/, "") : id);
@@ -736,7 +749,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     else url.searchParams.delete("baseline");
     replaceUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
-  }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard, modelRows, rowsBuilding]);
+  }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard, modelRows, rowsBuilding, datasetCandidatesIncomplete]);
   const savedLineup = savedRows.join("\n"), readLineup = askedRows.join("\n");
   useEffect(() => {
     // A lineup saved with board keys is rewritten once with the saved groups' ids, in the URL and the remembered selection.

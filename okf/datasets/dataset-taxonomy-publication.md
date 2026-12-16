@@ -1220,8 +1220,9 @@ A registration that numbers a new round sets its stored row's `round_id` in its 
 and the follow ask a newly logged level leaves serializes its configuration's stored rows again.
 The pure `zero-dataset-rounds.ts` mapper converts the published rows, current names and requested
 missing-task window through the REST decoder; `useDatasetLeaderboard` reads it for signed-in
-BenchmarkLeaderboard views with scoped REST cache reset on withdrawal or disconnect (Analyze stays
-on REST until X3).
+BenchmarkLeaderboard views and `useDatasetLeaderboardSnapshot` reads completed rows only for
+`BenchmarkAnalyze` SE Analyze, sharing the scoped REST cache reset on withdrawal or disconnect
+while Analyze keeps run groups under `analyze-candidates`.
 
 ## Round analyses on the benchmark page (2026-10-11)
 
