@@ -18,6 +18,7 @@ depends_on:
   - "okf/architectures/catalog-search-index.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-469"
+  - "https://linear.app/standard-environments/issue/STA-938"
 ---
 
 # ADR-0026: The Library Has One Keyword Search, Read Over Zero From Stored Per-Benchmark Word Sets
@@ -64,6 +65,18 @@ that matched each task's text with `ILIKE` inside zero-cache took 3.4–6.5 s a 
    applies the same rule. The builder's `search_tasks` keeps Tantivy.
 4. **The page sends no `search_tasks`.** A link that carries it searches the same way; the flag stays
    for the builder and API callers.
+5. **Use Python 3.13 and Unicode 15.1 for word matching.** On 2026-12-16
+   [STA-938](https://linear.app/standard-environments/issue/STA-938) adopted
+   `catalog_search.search_tokens` and `split_words` as the definition for stored words, live
+   metadata and queries. Lowercase the whole input before splitting. Generate the TypeScript
+   rule and SQL migration data together as described in the
+   [catalog search index](../architectures/catalog-search-index.md#generated-word-rule).
+   Coordinate Unicode upgrades with the readers, writers and index rebuild.
+
+Node 24.22.1 maps U+A7CE to U+A7CF. Python 3.13 keeps them distinct. With the decimal words
+0 through 18 and both characters, that gives 20 query pieces in Node and 21 in Python.
+The difference can change which publications match and which reader runs. The Library keeps
+the REST route above 20 pieces pending the comparison in STA-889.
 
 ## Alternatives considered
 
