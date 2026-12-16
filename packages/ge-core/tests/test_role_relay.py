@@ -8,6 +8,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -194,7 +195,7 @@ async def test_relay_isolates_prompts_and_retries(
     def hub_exec(command: str, **kwargs: object) -> object:
         """Answer hub commands, recording each boundary commit on main."""
         if "update-ref" in command:
-            events.append(("boundary", "hub"))
+            events.append(("boundary", "reaped" if "reaped " in command else "end"))
         elif " show " in command:
             return SimpleNamespace(return_code=0, stdout=next(verdicts))
         elif command.endswith("rev-parse main"):
@@ -254,8 +255,8 @@ async def test_relay_isolates_prompts_and_retries(
     rounds: list[tuple[str, object]] = []
     for seat, prefix in (("two", "workspace/"), ("three", "submission/")):
         rounds += [("refresh", seat), ("policy", {seat.upper(): [prefix]})]
-        rounds += [("reap as root locked", seat), ("collect", seat)]
-        rounds += [("policy", {}), ("boundary", "hub")]
+        rounds += [("reap as root locked", seat), ("boundary", "reaped")]
+        rounds += [("collect", seat), ("policy", {}), ("boundary", "end")]
     first = [("refresh", "one"), ("policy", {"ONE": []})]
     assert events == [*first, *reaped, *rounds, *rounds]
     refreshes = {
@@ -329,6 +330,8 @@ def test_relay_rejects_a_plan_link_outside_team(
         ('{"passed":null}', None),
         ('{"passed":true,"n":1' + "0" * 5000 + "}", "true"),
         ('{"passed":true,"deep":' + _DEEP + "}", None),
+        ('{"passed":true,"score":1e9999999999999999999}', None),
+        ('{"passed":1e9999999999999999999}', None),
         ('{"other":true}', None),
     ],
 )
@@ -617,6 +620,131 @@ def test_boundary_refuses_a_push_admitted_before_it(
     assert _git(bare, "ls-tree", "main") == ""
 
 
+async def test_collect_survives_a_push_its_role_sent_earlier(
+    role_relay: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A push the role sent before the reap, let on mid-collect, is refused at main."""
+    from ge_core.harbor import role_relay_git_hook
+
+    root = tmp_path.resolve()
+    bare, work, seat, folder = (root / n for n in ("team.git", "work", "seat", "team"))
+    _git(root, "init", "--bare", "--initial-branch=main", str(bare))
+    _git(root, "clone", str(bare), str(work))
+    commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit"]
+    _git(work, *commit, "--allow-empty", "-m", "base")
+    _git(work, "push", "origin", "main")
+    policy = bare / "role-prefixes.json"
+    policy.write_text(json.dumps({"build": ["workspace/"]}))
+    for name in ("held1", "go1", "held2", "go2"):
+        os.mkfifo(root / name)
+    upstream = bare / "hooks" / "pre-receive-upstream"
+    # The first two receives each wait in the hook until the test lets them on.
+    upstream.write_text(
+        f"#!/bin/sh\ncat >/dev/null\nfor n in 1 2; do mkdir {root}/seen$n 2>/dev/null "
+        f"|| continue; echo held > {root}/held$n; read x < {root}/go$n; exit; done\n"
+    )
+    upstream.chmod(0o755)
+    hook = bare / "hooks" / "pre-receive"
+    hook.write_text(
+        f'#!/bin/sh\nexec "{sys.executable}" "{role_relay_git_hook.__file__}" '
+        f'"{policy}" "{upstream}"\n'
+    )
+    hook.chmod(0o755)
+    (work / "workspace").mkdir()
+    (work / "workspace" / "late.txt").write_text("late\n")
+    _git(work, "add", "-A")
+    _git(work, *commit, "-m", "late")
+    (seat / "workspace").mkdir(parents=True)
+    (seat / "workspace" / "a.txt").write_text("a\n")
+    folder.mkdir()
+    roles = [
+        {"name": n, "prompt": "go.md", "time_limit_sec": 5, "writes": [w]}
+        for n, w in (("build", "workspace"), ("judge", "submission"))
+    ]
+    verdict = {"file": "submission/result.json", "key": "verdict", "pass": "pass"}
+    plan = {"roles": roles, "verdict": verdict, "max_fix_rounds": 0}
+    (folder / "team.json").write_text(json.dumps(plan))
+    (folder / "go.md").write_text("Go")
+    include = root / "gitconfig"
+    include.write_text("")
+    monkeypatch.setattr(role_relay, "GIT_INCLUDE", str(include), raising=False)
+    monkeypatch.setattr(role_relay, "GIT_CREDENTIALS", str(root / "credentials"))
+    monkeypatch.setattr(role_relay, "_HUB_GIT", f"git --git-dir={bare}")
+    collect = role_relay._collect_script(str(seat), str(bare), ["workspace"], "build")
+    env = {**os.environ, "REMOTE_USER": "build", "HOME": str(root)}
+    running: list[subprocess.Popen[str]] = []
+
+    def fifo(name: str, text: str = "") -> None:
+        """Wait for a hook's signal, or release a hook, within a one-shot deadline."""
+        step = f"echo {text} > {root / name}" if text else f"cat {root / name}"
+        subprocess.run(["timeout", "10", "sh", "-c", step], check=True)
+
+    def seat_exec(command: str, **kwargs: object) -> object:
+        """Run only the collect; while its push waits, release the earlier push."""
+        if command != collect:
+            return SimpleNamespace(return_code=0)
+        running.append(
+            subprocess.Popen(
+                ["sh", "-c", command], env=env, text=True, start_new_session=True
+            )
+        )
+        fifo("held2")
+        fifo("go1", "go")
+        running[0].wait()
+        fifo("go2", "go")
+        return SimpleNamespace(return_code=running[1].wait())
+
+    def hub_exec(command: str, **kwargs: object) -> object:
+        """Run the boundary commits on the real repository; answer the rest."""
+        if "update-ref" not in command:
+            return SimpleNamespace(return_code=0, stdout="")
+        done = subprocess.run(["sh", "-c", command], capture_output=True, text=True)
+        return SimpleNamespace(return_code=done.returncode, stdout=done.stdout)
+
+    team = SimpleNamespace(
+        _env=SimpleNamespace(
+            environment_dir=root / "environment",
+            team_git_url=str(bare),
+            hub=SimpleNamespace(upload_bytes=AsyncMock()),
+            service_exec=AsyncMock(side_effect=seat_exec),
+            exec=AsyncMock(side_effect=hub_exec),
+        ),
+        workdir=str(seat),
+        agents=["one", "two"],
+        facing=str.upper,
+        launch=Mock(),
+        running=set(),
+        runs={},
+        _ckpt_lock=asyncio.Lock(),
+    )
+    relay = role_relay.RoleRelay()
+    await relay.start(team)
+    relay.prompt(team, "one", "Generic instruction")
+    push = ["git", "-C", str(work), "push", "origin", "main"]
+    running.append(
+        subprocess.Popen(
+            push, env=env, stderr=subprocess.PIPE, text=True, start_new_session=True
+        )
+    )
+    try:
+        fifo("held1")
+        await relay.tick(team)
+    finally:
+        for process in running:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+    assert running[0].returncode != 0
+    assert running[0].stderr and "incorrect old value" in running[0].stderr.read()
+    assert _git(bare, "log", "--format=%s", "main").split("\n") == [
+        "end of build",
+        "build",
+        "reaped build",
+        "base",
+    ]
+    assert _git(bare, "ls-tree", "-r", "--name-only", "main") == "workspace/a.txt"
+
+
 @pytest.mark.parametrize("scope", ["global", "system"])
 def test_collect_ignores_git_settings_the_role_wrote(
     role_relay: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scope: str
@@ -676,6 +804,9 @@ def test_reap_ends_leftovers_and_spares_live_commands(
     go = tmp_path / "go"
     os.mkfifo(go)
     box_script = "setsid sh -c 'sleep 30 & echo ready; exec sleep 30' & "
+    # A leftover that puts a newline in its own process name, as a role can.
+    box_script += 'setsid sh -c \'printf "x\\ny" > /proc/$$/comm; sleep 30 & '
+    box_script += "echo named; wait' & "
     if detached:
         # Like the harness's detached job: sh -c run, a subshell, then the command.
         job = f'read x < {go}; (sh -c {shlex.quote(reap)}); echo "job $?"'
@@ -688,7 +819,8 @@ def test_reap_ends_leftovers_and_spares_live_commands(
     )
     live = None
     try:
-        assert box.stdout and box.stdout.readline() == "ready\n"
+        assert box.stdout
+        assert sorted(box.stdout.readline() for _ in "ab") == ["named\n", "ready\n"]
         children = Path(f"/proc/{box.pid}/task/{box.pid}/children")
         inner = children.read_text().split()[0]
         enter = ["nsenter", "-t", inner, "-U", "-p", "-m", "--preserve-credentials"]
@@ -709,11 +841,15 @@ def test_reap_ends_leftovers_and_spares_live_commands(
                 [*enter, "sh", "-c", reap], capture_output=True, text=True, check=True
             )
             assert ran.stdout == "reaped 0\n", ran.stderr
-        listing = 'for s in /proc/[0-9]*/stat; do read -r l < "$s" && echo "$l"; done'
+        listing = (
+            "for s in /proc/[0-9]*/status; do (while read -r k v; do case $k in "
+            'State:) st=${v%% *};; PPid:) echo "$st $v"; break;; esac; '
+            'done < "$s"); done'
+        )
         table = subprocess.run(
             [*enter, "sh", "-c", listing], capture_output=True, text=True, check=True
         ).stdout
-        rows = [line.split(") ", 1)[1].split()[:2] for line in table.splitlines()]
+        rows = [line.split() for line in table.splitlines()]
         assert sorted(ppid for state, ppid in rows if state != "Z") == ["0", "0", "0"]
         assert live.poll() is None
     finally:

@@ -5549,13 +5549,16 @@ names and refuse filesystem paths. Roles receive their own prompt and use the
 board for handoffs. A push to the trial hub may update main only within a
 role's declared folders, from its launch until the runner collects them. Before
 that collect, the runner kills every process in the role's sandbox whose parent
-chain reaches the sandbox's PID 1, sparing PID 1, its own processes and any
-command in a live exec (whose chain ends outside the sandbox) and holding the
-harness's checkpoint lock meanwhile. The collect runs Git with no system or
-global config, copying only the hub headers from the seat's include file, so no
-Git setting the role wrote runs code. The runner then empties the push policy
-and commits on main from the hub; Git checks a push's old value of main as it
-lands, so that commit refuses any push the hook admitted before. A role that
+chain reaches the sandbox's PID 1 (each parent read from `/proc/<pid>/status`,
+which escapes a newline in a process name), sparing PID 1, its own processes
+and any command in a live exec (whose chain ends outside the sandbox) and
+holding the harness's checkpoint lock meanwhile. It then commits on main from
+the hub; Git checks a push's old value of main as it lands, so that commit
+refuses every push the role sent before it and none lands during the collect.
+The collect runs Git with no system or global config, copying only the hub
+headers from the seat's include file, so no Git setting the role wrote runs
+code. The runner then empties the push policy and commits on main again, which
+refuses any push admitted during the collect. A role that
 runs as root in its sandbox can change what later commands there run (a binary,
 `/etc/ld.so.preload`) and so leave a process running, which can push only as
 the same role during that role's later turns. The task's verifier mode and artifact
@@ -5565,8 +5568,9 @@ On every lane that runs a team trial (local and `gcpbatch`), the checker
 verdict counts only from the top level of a complete JSON object that the
 current checker run wrote (the runner removes the file before each checker run,
 under the same symlink and mount refusals as the clears below), and only as a
-JSON string or `true`/`false` (NaN, Infinity, JSON nested too deeply to read and
-a number, null, array or object at the key all count as missing); anything else
+JSON string or `true`/`false` (NaN, Infinity, JSON nested too deeply to read, a
+number anywhere in the file with an exponent too large to read, and a number,
+null, array or object at the key all count as missing); anything else
 shows as `missing` in `metadata.role_relay.phases` and does not pass. Before
 each role, the runner refuses to clear a workdir or hide path that is a symlink,
 is reached through one, or overlaps a non-root sandbox mount or harness seat folder, and the trial

@@ -46,15 +46,18 @@ _PROTECTED = (SECRETS, HANDOFF, LOGS, CLAUDE_MANAGED_DIR)
 _MOUNTS = "/proc/self/mountinfo"
 # Each process whose parent chain reaches PID 1 and is not this reap's: a live exec's
 # chain ends at PPid 0, so PID 1, harness commands and the reap itself survive.
-_ORPHANS = r"""{ p = $1 + 0; sub(/.*\) /, ""); up[p] = $2 + 0; if (p > top) top = p }
+_ORPHANS = r"""{ p = $1 + 0; up[p] = $2 + 0; if (p > top) top = p }
 END { for (q = me; q > 1 && (q in up); q = up[q]) mine[q] = 1
   for (p = 2; p <= top; p++) {
     if (!(p in up) || (p in mine)) continue
     for (q = p; q > 1 && q != me && (q in up); q = up[q]) ;
     if (q == 1) print p } }"""
+# PR #3941 review: parents come from status, which escapes a newline the role may put
+# in its process name; a subshell per file confines a vanished file's redirect error.
 _REAP = (
-    "last=; while :; do t=$(for s in /proc/[0-9]*/stat; do "
-    'read -r l 2>/dev/null < "$s" && echo "$l"; done | '
+    "last=; while :; do t=$(for s in /proc/[0-9]*/status; do "
+    "(while read -r k v; do case $k in Pid:) p=$v;; "
+    'PPid:) echo "$p $v"; break;; esac; done < "$s") 2>/dev/null; done | '
     f"awk -v me=$$ {shlex.quote(_ORPHANS)}); "
     '[ -n "$t" ] && [ "$t" != "$last" ] || break; '
     "kill -KILL $t 2>/dev/null; last=$t; done"
@@ -247,9 +250,9 @@ def _collect_script(workdir: str, url: str, folders: list[str], role: str) -> st
     )
 
 
-def _boundary_script(role: str) -> str:
-    """Move main past any push still in flight once a role's policy is emptied."""
-    message = shlex.quote(f"end of {role}")
+def _boundary_script(text: str) -> str:
+    """Commit on main from the hub, so every push admitted before it is refused."""
+    message = shlex.quote(text)
     return (
         f"set -e; while :; do m=$({_HUB_GIT} rev-parse main); "
         f'c=$({_HUB_GIT} {_COMMIT_AS} commit-tree "$m^{{tree}}" -p "$m" -m {message}); '
@@ -341,6 +344,9 @@ class RoleRelay(Orchestration):
         async with team._ckpt_lock:
             await self._seat(team, role, _REAP, _admin(team._env))
         if role.writes:
+            # PR #3941 review: git checks a push's old main as it lands, so this commit
+            # refuses each push the role sent before the reap: none lands mid-collect.
+            await self._hub(team, _boundary_script(f"reaped {role.name}"))
             await self._seat(
                 team,
                 role,
@@ -352,9 +358,8 @@ class RoleRelay(Orchestration):
                 ),
             )
             await self._authorize(team, None)
-            # PR #3941 review: git checks a push's old main as it lands, so this commit
-            # refuses any push the hook admitted under the policy just emptied.
-            await self._hub(team, _boundary_script(role.name))
+            # Likewise for any push the role's policy admitted during the collect.
+            await self._hub(team, _boundary_script(f"end of {role.name}"))
         result = {
             "role": role.name,
             "fix": fix,
@@ -465,7 +470,7 @@ class RoleRelay(Orchestration):
             verdict = json.loads(
                 raw, parse_constant=_not_json, parse_float=Decimal, parse_int=Decimal
             )
-        except (ValueError, RecursionError):
+        except (ValueError, RecursionError, ArithmeticError):
             return None
         value = verdict.get(want.key) if isinstance(verdict, dict) else None
         if isinstance(value, bool):

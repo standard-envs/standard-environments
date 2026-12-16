@@ -225,3 +225,60 @@
   status: pass
   method: "Read lines 1340-1354 (item 4, Sequential roles) after the round-6 edit, against _collect_script and _boundary_script. Other sections were not re-read; GCP execution was not exercised."
   details: "Item 4: the collect ignores role Git config, and a hub commit after it refuses a push still in flight."
+- note: "okf/adrs/adr-0053-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:11:46.507251Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0053 in full (lines 1-78) after its round-7 edit, against role_relay.py's _REAP, _boundary_script, tick and _verdict."
+  details: "Round 7: a hub commit before the collect refuses pushes the role sent earlier and a second follows the emptied policy; the cleanup reads parents from /proc/<pid>/status; a number with an exponent too large to read counts as missing."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:11:47.710227Z"
+  kind: reread
+  status: pass
+  method: "Read lines 5534-5571 (Sequential team roles) after the round-7 edit, against role_relay.py's _REAP, _boundary_script, tick and _verdict. Other sections were not re-read."
+  details: "Sequential team roles: hub commit before and after the collect, parents read from status, oversized exponents count as missing."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:11:48.904186Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1340-1355 (item 4, Sequential roles) after the round-7 edit, against tick and _boundary_script. Other sections were not re-read; GCP execution was not exercised."
+  details: "Item 4: a hub commit before the collect refuses a push still in flight, and another follows it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:43.518827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed run-submission.md's Sequential team roles section (hub commits before and after the collect, parents read from /proc/<pid>/status, oversized exponents count as missing). Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's 5 and worker-loop's 1 hits are about control-plane worker child reaping, unrelated to role relay. The notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:43.518827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed run-submission.md's Sequential team roles section (hub commits before and after the collect, parents read from /proc/<pid>/status, oversized exponents count as missing). Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's 5 and worker-loop's 1 hits are about control-plane worker child reaping, unrelated to role relay. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:43.518827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed run-submission.md's Sequential team roles section (hub commits before and after the collect, parents read from /proc/<pid>/status, oversized exponents count as missing). Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's 5 and worker-loop's 1 hits are about control-plane worker child reaping, unrelated to role relay. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:43.518827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed run-submission.md's Sequential team roles section (hub commits before and after the collect, parents read from /proc/<pid>/status, oversized exponents count as missing). Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's 5 and worker-loop's 1 hits are about control-plane worker child reaping, unrelated to role relay. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:43.518827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed run-submission.md's Sequential team roles section (hub commits before and after the collect, parents read from /proc/<pid>/status, oversized exponents count as missing). Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's 5 and worker-loop's 1 hits are about control-plane worker child reaping, unrelated to role relay. The notes were not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:44.709728Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed the wording of task-format.json's role-relay blocks (verdict and push rules) without changing the guide format. Searched docs-authoring.md for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: no hits. The note was not re-read."
