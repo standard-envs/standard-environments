@@ -221,6 +221,18 @@ def _listed_model(
     )
 
 
+_LIST_FAILURES = (
+    httpx.HTTPError,
+    httpx.InvalidURL,
+    EndpointFailure,
+    OSError,
+    KeyError,
+    TypeError,
+    json.JSONDecodeError,
+    UnicodeError,
+)
+
+
 def _proxy_models(response: HttpResponse) -> tuple[bool, list[dict[str, Any]]]:
     """Read either the versioned CLI catalog or the plain ownership listing."""
     if response.status_code in (401, 403):
@@ -291,10 +303,13 @@ async def discover_proxy(
         ):
             return rich, rows
 
-        plain = await fetch(endpoint)
-        if plain.status_code in (400, 404, 405, 422):
+        try:
+            plain = await fetch(endpoint)
+            if plain.status_code != 200:
+                return rich, rows
+            _, ids = _proxy_models(plain)
+        except _LIST_FAILURES:
             return rich, rows
-        _, ids = _proxy_models(plain)
         owners = {
             row["id"]: owner
             for row in ids
@@ -315,16 +330,7 @@ async def discover_proxy(
                 rich, data = await read(HttpxEndpointTransport(uds=socket), host)
         else:
             rich, data = await read(HttpxEndpointTransport(), await public_address(url))
-    except (
-        httpx.HTTPError,
-        httpx.InvalidURL,
-        EndpointFailure,
-        OSError,
-        KeyError,
-        TypeError,
-        json.JSONDecodeError,
-        UnicodeError,
-    ):
+    except _LIST_FAILURES:
         raise CredentialShapeRejected(
             "Could not read the API proxy model list"
         ) from None

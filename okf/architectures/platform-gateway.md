@@ -155,7 +155,8 @@ The vault keeps a secret reference and a separate list of model IDs for that log
 Save, replacement and manual refresh read `/v1/models`. When the versioned
 response omits owners, discovery requests the plain list on the same checked
 address or private socket. It matches IDs exactly and keeps visibility and
-capabilities from the versioned list. A known `owned_by` wins over the
+capabilities from the versioned list. If the plain request fails, the
+versioned list still supplies its own owners and capabilities. A known `owned_by` wins over the
 model family. For example, a Claude ID owned by Antigravity appears on
 the Antigravity proxy alone. Unknown or missing owners use the registered
 family prefixes. Both formats exclude known media endpoints. A refresh that follows a

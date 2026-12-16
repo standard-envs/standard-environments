@@ -1114,3 +1114,30 @@ def test_generic_proxy_client_keeps_explicit_provider_choices():
     """Pi has no fixed upstream and can still use different proxy providers."""
     assert api_proxy.offers_proxy("pi", CredentialProvider.ANTHROPIC)
     assert api_proxy.offers_proxy("pi", CredentialProvider.DEEPSEEK)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        HttpResponse(401, b""),
+        HttpResponse(500, b""),
+        HttpResponse(200, b"invalid"),
+        OSError(),
+    ],
+)
+async def test_optional_owner_failure_keeps_rich_listing(monkeypatch, failure):
+    """A working versioned catalog can be the proxy's only supported format."""
+    models = [
+        {"slug": "claude-opus-5-5", "visibility": "list", "context_window": 200000},
+        {"slug": "claude-other", "owned_by": "antigravity", "visibility": "list"},
+        {"slug": "gpt-6", "visibility": "list"},
+    ]
+    rich = HttpResponse(200, json.dumps({"models": models}).encode())
+    monkeypatch.setattr(api_proxy, "public_address", AsyncMock(return_value="1.1.1.1"))
+    request = AsyncMock(side_effect=[rich, failure])
+    monkeypatch.setattr(api_proxy.HttpxEndpointTransport, "request", request)
+    catalog = await api_proxy.discover_proxy(CredentialProvider.ANTHROPIC, URL, "key")
+    assert [(m.provider_model_id, m.context_length) for m in catalog.models] == [
+        ("claude-opus-5-5", 200000)
+    ]
+    assert request.await_count == 2
