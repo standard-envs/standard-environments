@@ -1,0 +1,44 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:35:05.089052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md, and db/tables/__init__.py changed (STA-868A per-run-group freshness counter and shadow writer, ADR-0058). Searched each of the five notes with rg for stored_benchmark_rounds, run_group_revisions, run_group_freshness, capture_rounds_coverage, coverage_omissions, coverage_group_ids, and ADR-0058 (0 matches in all five); none of the five notes was re-read in full."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:35:05.089052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md, and db/tables/__init__.py changed (STA-868A per-run-group freshness counter and shadow writer, ADR-0058). Searched each of the five notes with rg for stored_benchmark_rounds, run_group_revisions, run_group_freshness, capture_rounds_coverage, coverage_omissions, coverage_group_ids, and ADR-0058 (0 matches in all five); none of the five notes was re-read in full."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:35:05.089052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md, and db/tables/__init__.py changed (STA-868A per-run-group freshness counter and shadow writer, ADR-0058). Searched each of the five notes with rg for stored_benchmark_rounds, run_group_revisions, run_group_freshness, capture_rounds_coverage, coverage_omissions, coverage_group_ids, and ADR-0058 (0 matches in all five); none of the five notes was re-read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:35:05.089052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md, and db/tables/__init__.py changed (STA-868A per-run-group freshness counter and shadow writer, ADR-0058). Searched each of the five notes with rg for stored_benchmark_rounds, run_group_revisions, run_group_freshness, capture_rounds_coverage, coverage_omissions, coverage_group_ids, and ADR-0058 (0 matches in all five); none of the five notes was re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:35:05.089052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md, and db/tables/__init__.py changed (STA-868A per-run-group freshness counter and shadow writer, ADR-0058). Searched each of the five notes with rg for stored_benchmark_rounds, run_group_revisions, run_group_freshness, capture_rounds_coverage, coverage_omissions, coverage_group_ids, and ADR-0058 (0 matches in all five); none of the five notes was re-read in full."
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:53:05.659675Z"
+  kind: reread
+  status: unknown
+  method: "Read okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md lines 1-155 in full against run_group_freshness.py, run_group_membership.py, stored_rounds.py, custom_benchmark_run_scores.py, analyze_stats.py, and 20261216_run_group_freshness_counter.py; all 731 unit/guard tests, ruff, mypy (9 files), and quiet 25-repeat PG 18.7 proof passed."
+  details: "Initial STA-868A ADR-0058 verification for per-run-group freshness counter, pass-3 settle migration 868a9c4e2d1f, and shadow coverage writer.\nRetraction: Retracted: recorded before committing down_revision=859b4c2e1f0a, when git-archive schema-gate test failed on uncommitted edits; replacing with post-commit verification."
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:57:15.221250Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md lines 1-155 in full against run_group_freshness.py, run_group_membership.py, stored_rounds.py, custom_benchmark_run_scores.py, analyze_stats.py, and 20261216_run_group_freshness_counter.py on committed 1ebb4adbf; pytest 732 passed, ruff All checks passed, mypy Success no issues found in 9 source files; quiet 25-repeat PG 18.7 board ran passed on ca06632e8 (only ADR text + down_revision 1b6d2fb52966->859b4c2e1f0a changed since ca06632e8)."
+  details: "Post-commit ADR-0058 verification on 1ebb4adbf (down_revision=859b4c2e1f0a)."

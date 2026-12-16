@@ -658,6 +658,9 @@ __all__ = [
     "RunGroupOperatorRetryReason",
     "RunGroupPlacementDecision",
     "RunGroupReviewEvent",
+    "RunGroupRevision",
+    "RunGroupRevisionMarker",
+    "RunGroupRevisionPending",
     "RunGroupKey",
     "RunGroupSummary",
     "RunGroupSummaryAsk",
@@ -833,6 +836,9 @@ from ge_api.db.tables.skill2env import (
 from ge_api.db.tables.skill_overlays import SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.stored_rounds import (
+    RunGroupRevision,
+    RunGroupRevisionMarker,
+    RunGroupRevisionPending,
     StoredBenchmarkRoundRow,
     StoredBenchmarkRounds,
     StoredDatasetRoundRow,

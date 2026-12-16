@@ -2937,6 +2937,9 @@ async def _write_stored_rounds(
             named_run_group_ids=written.named_run_group_ids,
             task_ids=written.task_ids,
             page_trial_ids=written.page_trial_ids,
+            coverage_group_ids=written.coverage_group_ids,
+            coverage_group_revisions=written.coverage_group_revisions,
+            coverage_omissions=written.coverage_omissions,
         )
     )
     await session.flush()

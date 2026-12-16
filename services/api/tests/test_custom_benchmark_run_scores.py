@@ -15,9 +15,14 @@ import sqlalchemy as sa
 from custom_benchmarks_unit_support import OWNER, Result, Session, benchmark
 
 import ge_api.services.custom_benchmark_run_scores as rs
-from ge_api.db.tables import CustomBenchmark, StoredBenchmarkRounds
+from ge_api.db.tables import (
+    CustomBenchmark,
+    StoredBenchmarkRoundRow,
+    StoredBenchmarkRounds,
+)
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import CustomBenchmarkRoundRead, LeaderboardComparisonGroup
+from ge_api.services import analyze_stats
 from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
 
@@ -392,10 +397,10 @@ async def test_a_store_build_keeps_each_round_its_trials_and_what_it_covered(
         executes=[
             [first, second],
             [(pool, first["config_digest"], 4), (pool, second["config_digest"], 4)],
-            [(str(failing), None, 1)],
+            [(str(failing), None, 1, [ungraded])],
             [],
         ],
-        scalars=[[run], [ungraded], [failing, run], [slot_task], [trial_task]],
+        scalars=[[run], [failing, run], [slot_task], [trial_task]],
     )
 
     written = await rs.rounds_for_store(session, held, OWNER)
@@ -736,9 +741,11 @@ async def test_omitted_graded_ids_are_read_from_the_eligible_trials(
     coverage: tuple[Coverage, dict[str, UUID]],
 ) -> None:
     """With no graded list the graded trials come from the eligible read."""
+    session: Any
     session, ids = coverage
+    scope: Any = SimpleNamespace()
 
-    found = await rs._stored_coverage(session, SimpleNamespace(), OWNER, uuid4())
+    found = await rs._stored_coverage(session, scope, OWNER, uuid4())
 
     assert found[0] == [ids["graded"]]
     assert found[3] == sorted([ids["graded"], ids["ungraded"]], key=str)
@@ -750,12 +757,14 @@ async def test_a_given_graded_list_is_kept_without_reading_the_eligible_trials(
     coverage: tuple[Coverage, dict[str, UUID]],
 ) -> None:
     """A caller's graded ids stand, and only the ungraded trials are read."""
+    session: Any
     session, ids = coverage
+    scope: Any = SimpleNamespace()
     given = [UUID(int=2), UUID(int=1)]
 
     found = await rs._stored_coverage(
         session,
-        SimpleNamespace(),
+        scope,
         OWNER,
         uuid4(),
         given,
@@ -765,3 +774,200 @@ async def test_a_given_graded_list_is_kept_without_reading_the_eligible_trials(
     assert found[3] == sorted([*given, ids["ungraded"]], key=str)
     assert not any("FROM eligible_all" in sql for sql in session.asked)
     assert sum("FROM eligible_ungraded" in sql for sql in session.asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_given_graded_and_ungraded_lists_skip_both_eligible_reads(
+    coverage: tuple[Coverage, dict[str, UUID]],
+) -> None:
+    """When both graded and ungraded lists are supplied, neither eligible read runs."""
+    session: Any
+    session, _ids = coverage
+    scope: Any = SimpleNamespace()
+    given_graded = [UUID(int=2), UUID(int=1)]
+    given_ungraded = [UUID(int=3)]
+
+    found = await rs._stored_coverage(
+        session, scope, OWNER, uuid4(), given_graded, given_ungraded
+    )
+
+    assert found[0] == sorted(given_graded, key=str)
+    assert found[3] == sorted([*given_graded, *given_ungraded], key=str)
+    assert not any("FROM eligible_all" in sql for sql in session.asked)
+    assert not any("FROM eligible_ungraded" in sql for sql in session.asked)
+
+
+@pytest.mark.asyncio
+async def test_shadow_writer_stores_omissions_aligned_revisions_and_notifies_scores(
+    seams: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Shadow capture stores A+B in `page_trial_ids`, only hidden root C as omission,
+    aligned groups with zero revision, and replaces the header with `scores` notify."""
+    held = benchmark()
+    visible_group, hidden_group, empty_group = sorted(
+        [uuid4(), uuid4(), uuid4()], key=str
+    )
+    trial_a, trial_b, trial_c = uuid4(), uuid4(), uuid4()
+    row = stored(round_row(visible_group, config("gpt-5"), covered_tasks=1)) | {
+        "trial_ids": [trial_a]
+    }
+    pool = str(visible_group)
+
+    read_session = RoundSession(
+        scalar=[1],
+        executes=[
+            [row],
+            [(pool, row["config_digest"], 1)],
+            [(pool, row["config_digest"], 1, [trial_b])],
+            [],
+            [
+                # Deliberately unsorted rows and an extra in-page trial to verify
+                # canonical UUID alignment, revision=0 inclusion, and sparse omissions.
+                {
+                    "group_id": hidden_group,
+                    "revision": 4,
+                    "omission_trial_ids": [trial_c, trial_a],
+                },
+                {
+                    "group_id": empty_group,
+                    "revision": 0,
+                    "omission_trial_ids": [],
+                },
+                {
+                    "group_id": visible_group,
+                    "revision": 2,
+                    "omission_trial_ids": [trial_b],
+                },
+            ],
+        ],
+        scalars=[[visible_group], [visible_group], [], []],
+    )
+
+    written = await rs.rounds_for_store(read_session, held, OWNER)
+
+    assert written.page_trial_ids == sorted([trial_a, trial_b], key=str)
+    assert written.coverage_group_ids == [visible_group, hidden_group, empty_group]
+    assert written.coverage_group_revisions == [2, 4, 0]
+    assert written.coverage_omissions == {str(hidden_group): [str(trial_c)]}
+
+    class _WriteRecorder:
+        """Session double recording deletes, added ORM rows, flushes, and notifies."""
+
+        def __init__(self) -> None:
+            """Initialize recorded operations."""
+            self.executed: list[str] = []
+            self.added: list[Any] = []
+            self.flushes = 0
+
+        async def execute(self, statement: Any) -> Any:
+            """Record each executed SQL statement."""
+            self.executed.append(
+                str(statement.compile(compile_kwargs={"literal_binds": True}))
+            )
+            return Result([])
+
+        async def flush(self) -> None:
+            """Count explicit flush boundaries."""
+            self.flushes += 1
+
+        def add(self, obj: Any) -> None:
+            """Record a single ORM header write."""
+            self.added.append(obj)
+
+        def add_all(self, objs: Iterable[Any]) -> None:
+            """Record bulk ORM round-row writes."""
+            self.added.extend(objs)
+
+    async def _share(_session: Any, _benchmark_id: UUID) -> bool:
+        """Pretend the benchmark row exists and is key-shared."""
+        return True
+
+    monkeypatch.setattr(analyze_stats, "_share_benchmark", _share)
+    write_session: Any = _WriteRecorder()
+    await analyze_stats._write_stored_rounds(write_session, held.benchmark_id, written)
+
+    headers = [
+        obj for obj in write_session.added if isinstance(obj, StoredBenchmarkRounds)
+    ]
+    stored_rows = [
+        obj for obj in write_session.added if isinstance(obj, StoredBenchmarkRoundRow)
+    ]
+    assert len(headers) == 1
+    assert len(stored_rows) == 1
+    assert headers[0].page_trial_ids == sorted([trial_a, trial_b], key=str)
+    assert headers[0].coverage_group_ids == [visible_group, hidden_group, empty_group]
+    assert headers[0].coverage_group_revisions == [2, 4, 0]
+    assert headers[0].coverage_omissions == {str(hidden_group): [str(trial_c)]}
+    assert not sa.inspect(headers[0]).attrs.generation.history.has_changes()
+    assert any(
+        "DELETE FROM stored_benchmark_rounds" in sql for sql in write_session.executed
+    )
+    assert any(
+        "pg_notify('ge_live_changes', 'scores')" in sql
+        for sql in write_session.executed
+    )
+
+
+@pytest.mark.asyncio
+async def test_rounds_for_store_excludes_late_ungraded_trial_from_page_trial_ids(
+    seams: SimpleNamespace,
+) -> None:
+    """An ungraded outcome committing after `_target_totals` must not enter
+    `page_trial_ids` and must remain in `coverage_omissions`."""
+    held = benchmark()
+    visible_group = uuid4()
+    trial_a, trial_late = uuid4(), uuid4()
+    row = stored(round_row(visible_group, config("gpt-5"), covered_tasks=1)) | {
+        "trial_ids": [trial_a]
+    }
+    pool = str(visible_group)
+
+    class _RecordingRoundSession(RoundSession):
+        """Track SQL statements and simulate a late ungraded read if re-queried."""
+
+        def __init__(self) -> None:
+            """Seed aggregates before `trial_late` and capture seeing `trial_late`."""
+            super().__init__(
+                scalar=[1],
+                executes=[
+                    [row],
+                    [(pool, row["config_digest"], 1)],
+                    [],
+                    [],
+                    [
+                        {
+                            "group_id": visible_group,
+                            "revision": 2,
+                            "omission_trial_ids": [trial_late],
+                        }
+                    ],
+                ],
+                scalars=[[visible_group], [visible_group], [], []],
+            )
+            self.capture_sql: str | None = None
+
+        async def scalars(self, statement: Any) -> list[Any]:
+            """Return `trial_late` if `_stored_coverage` re-reads ungraded trials."""
+            sql = str(statement)
+            if "trial_outcomes.ungraded" in sql:
+                return [trial_late]
+            return await super().scalars(statement)
+
+        async def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+            """Record the capture statement's bound `page_trial_ids`."""
+            sql = str(statement)
+            if "run_group_revisions" in sql:
+                self.capture_sql = str(
+                    statement.compile(compile_kwargs={"literal_binds": True})
+                )
+            return await super().execute(statement, *args, **kwargs)
+
+    session = _RecordingRoundSession()
+    written = await rs.rounds_for_store(session, held, OWNER)
+
+    assert written.page_trial_ids == [trial_a]
+    assert trial_late not in written.page_trial_ids
+    assert written.coverage_group_revisions == [2]
+    assert written.coverage_omissions == {str(visible_group): [str(trial_late)]}
+    assert session.capture_sql is not None
+    assert str(trial_late) not in session.capture_sql

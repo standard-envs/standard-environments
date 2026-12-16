@@ -164,7 +164,13 @@ A custom benchmark's rounds are stored once, in the owner's principal, at the en
 `rebuild_benchmark` (a definition change is that same function). Header presence is the
 stored signal: no header means the read is still live, and a covered reader
 (`viewer_may_read_stored_page`) is served the stored rows while anyone else gets the live
-build. A completed run outside every saved comparison still asks for that rebuild, so
+build. Since 2026-12-16 (STA-868A, [ADR-0058](../adrs/adr-0058-custom-benchmark-rounds-freshness.md)),
+`stored_benchmark_rounds` also carries a noncycling identity `generation` and deferred private
+coverage columns (`coverage_group_ids`, `coverage_group_revisions`, `coverage_omissions`)
+shadow-written in one statement (`run_group_freshness.capture_rounds_coverage`) from private
+FK-free `run_group_revisions` counters maintained in [ADR-0054](../adrs/adr-0054-deferred-settlement-lock-order.md)
+pass 3; current readers stay unchanged until STA-868B switches them. A completed run outside
+every saved comparison still asks for that rebuild, so
 the next pass refreshes the stored rounds. A pause asks it only while the stored page
 lacks a finished trial the owner reads (`stored_rounds_behind`), as it builds only held
 boards, so a second pause with nothing new asks no rebuild (2026-11-21; #2405 asked one
@@ -517,7 +523,9 @@ Until 2026-11-23 the lock came first and the reads, the
 compute and the write shared one transaction, 90 to 175 s a step on production, so its
 ACCESS SHARE locks on `trial_outcomes` kept a Migrate's `ALTER TABLE` (2 s lock timeout,
 migration `5e7a1c9d2b4f`) from ever getting its lock. The judge pairing, the stored rounds
-(`_read_stored_rounds`, then `_write_stored_rounds`; one workflow runs an owner's passes
+(`_read_stored_rounds`, then `_write_stored_rounds`, which also captures and stores the
+private `coverage_*` freshness proof from `run_group_freshness.capture_rounds_coverage`
+under [ADR-0058](../adrs/adr-0058-custom-benchmark-rounds-freshness.md); one workflow runs an owner's passes
 one at a time, so they need no owner lock or mark check; the write key-shares the benchmark
 row first, as the deleted-benchmark paragraph says), a dataset's rounds header (below) and a
 model setup split the same way.
