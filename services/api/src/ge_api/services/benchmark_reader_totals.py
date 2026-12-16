@@ -20,8 +20,8 @@ from ge_api.services.leaderboard_totals import (
     scope_totals,
 )
 
-#: The `creator` labelling a benchmark's ordinary readers' rows: no dataset creator id
-#: takes it, and it grants no access (ADR-0056).
+#: The `creator` of a benchmark's ordinary readers' rows; user ids are creators only
+#: under `owner_kind = 'dataset'`, and the label grants no access (ADR-0056).
 ORDINARY_AUDIENCE = "audience:ordinary"
 
 #: Columns saying where a row is stored and by which writer, not what it holds.

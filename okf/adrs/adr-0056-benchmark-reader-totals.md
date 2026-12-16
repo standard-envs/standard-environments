@@ -60,8 +60,8 @@ record holds the parts later PRs build on.
    family reuses exactly what it was compared with. `reader_replacement` runs after the
    owner's families are rewritten, in the same transaction.
 5. **The readers' rows are labelled `creator = 'audience:ordinary'`** under
-   `owner_kind = 'benchmark'` (`ORDINARY_AUDIENCE`). No dataset creator id takes that value,
-   and the label grants no access. A benchmark fold will not use the dataset creator rule in
+   `owner_kind = 'benchmark'` (`ORDINARY_AUDIENCE`). A creator's user id is stored only under
+   `owner_kind = 'dataset'`, so the label cannot collide with one, and it grants no access. A benchmark fold will not use the dataset creator rule in
    `folded_evidence`, which keeps the base family whenever no replacement row exists.
 6. **Delivery order.** STA-878a builds and compares, and stores nothing. STA-878b stores the
    replacements with a manifest per benchmark and audience (families compared, replacement
