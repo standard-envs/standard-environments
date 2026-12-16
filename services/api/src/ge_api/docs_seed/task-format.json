@@ -43,5 +43,5 @@
   ],
   "targets": [
   ],
-  "source_refs": ["okf/architectures/task-bundle-downloads.md", "okf/datasets/harbor-task-shape.md", "okf/schemas/task-toml.md", "okf/architectures/run-outcome-classification.md", "okf/architectures/two-vm-gcp-batch.md", "okf/adrs/adr-0053-bundled-team-role-relay.md"]
+  "source_refs": ["okf/architectures/task-bundle-downloads.md", "okf/datasets/harbor-task-shape.md", "okf/schemas/task-toml.md", "okf/architectures/run-outcome-classification.md", "okf/architectures/two-vm-gcp-batch.md", "okf/adrs/adr-0057-bundled-team-role-relay.md"]
 }

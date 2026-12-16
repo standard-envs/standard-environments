@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0053: Sequential team roles use a bundled strategy"
+title: "ADR-0057: Sequential team roles use a bundled strategy"
 description: "GE runs a task's ordered team roles through a bundled, data-driven Harbor orchestration strategy."
 tags: [adr, harbor, team-runner]
 timestamp: "2026-12-13"
@@ -13,7 +13,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-893"
 ---
 
-# ADR-0053: Sequential team roles use a bundled strategy
+# ADR-0057: Sequential team roles use a bundled strategy
 
 ## Decision
 
