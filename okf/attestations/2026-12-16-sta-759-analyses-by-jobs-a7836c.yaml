@@ -28,3 +28,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for /analyses and job_id. The hits are POST /analyses?group_id=, GET /analyses/launch-options, POST /analyses/launch, GET /analyses?comparisons=true and the upload-slot list; dataset-taxonomy-publication.md has none. This PR changes none of those. The notes were not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-759-analyses-by-jobs"
+  at: "2026-12-16T06:07:01.591580Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GET /analyses paragraph (lines 2222-2230) against services/analyses.py resolve_target and list_analyses, whose three job IN lists are now one uuid_array bind each. The rest of the note was not read."
+  details: "The jobs lookups bind the ids as one array; an IN list became one parameter per id at execution."
