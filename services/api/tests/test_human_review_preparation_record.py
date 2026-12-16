@@ -269,6 +269,7 @@ async def test_ready_round_updates_only_moving_fields(monkeypatch):
         coverage=[],
         intended_count=1,
         contract_digest="frozen",
+        renderer_policy_version="html-revision-passive-v1",
         updated_at=None,
     )
     world = _RecordWorld(
@@ -287,6 +288,7 @@ async def test_ready_round_updates_only_moving_fields(monkeypatch):
         latest.intended_count,
     ) == ("fresh", [{"state": "running"}], True, 3)
     assert latest.contract_digest == "frozen" and latest.updated_at is not None
+    assert latest.renderer_policy_version == "html-revision-passive-v1"
     world._new_round.assert_not_called()
     world.session.add_all.assert_not_called()
     world._touch_review_events.assert_awaited_once_with(
@@ -301,6 +303,7 @@ async def test_working_round_updates_contract_and_pending_noop_does_not_notify(
     latest = SimpleNamespace(
         collection_id=uuid4(),
         state="collecting_runs",
+        renderer_policy_version="html-revision-passive-v1",
         inventory_digest="old",
         artifacts_pending=False,
         coverage=[],
@@ -330,6 +333,7 @@ async def test_working_round_updates_contract_and_pending_noop_does_not_notify(
         latest.intended_count,
     ) == ("fresh", [{"state": "waiting"}], True, 2)
     assert latest.membership_digest == preparation._membership([])
+    assert latest.renderer_policy_version == "html-revision-passive-v2"
     world._touch_review_events.assert_awaited_once_with(
         world.session, world.scope, world.family
     )
@@ -338,6 +342,38 @@ async def test_working_round_updates_contract_and_pending_noop_does_not_notify(
     assert await world.record(prepared) is world.read_result
     world.session.flush.assert_not_awaited()
     world._touch_review_events.assert_not_awaited()
+
+
+async def test_working_round_finalized_with_current_renderer_policy(monkeypatch):
+    """A v1 working round records v2 when its prepared documents become ready."""
+    collection_id = uuid4()
+    latest = SimpleNamespace(
+        collection_id=collection_id,
+        state="waiting_for_artifacts",
+        renderer_policy_version="html-revision-passive-v1",
+        inventory_digest="old",
+        artifacts_pending=True,
+        coverage=[],
+        intended_count=2,
+        task_id=None,
+        membership_digest="old",
+        contract_digest="old",
+        contract_snapshot={},
+        task_digest="old",
+        updated_at=None,
+    )
+    world = _RecordWorld(monkeypatch, latest, samples=[(collection_id, [])])
+    monkeypatch.setattr(
+        preparation, "HumanReviewSample", Mock(side_effect=SimpleNamespace)
+    )
+    prepared = preparation._Prepared(
+        "fresh", "ready", [_member(uuid4()), _member(uuid4())], [], False, 2
+    )
+
+    assert await world.record(prepared) is world.read_result
+    assert latest.state == "ready"
+    assert latest.renderer_policy_version == "html-revision-passive-v2"
+    assert world.session.add_all.call_count == 1
 
 
 async def test_preparation_selects_ready_waiting_running_and_refused_states(

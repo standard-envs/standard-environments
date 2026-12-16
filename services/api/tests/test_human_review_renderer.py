@@ -9,6 +9,28 @@ from ge_api.services import human_review_artifacts as review
 from ge_api.services import human_review_renderer as renderer
 
 
+def test_document_csp_uses_supported_directives():
+    """Keep the passive policy without the unsupported navigation directive."""
+    document = renderer._document("<p>Review</p>")
+    content = document.split('http-equiv="Content-Security-Policy" content="', 1)[1]
+    policy = html.unescape(content.split('"', 1)[0])
+    assert "navigate-to" not in policy
+    assert policy.split("; ") == [
+        "default-src 'none'",
+        "script-src 'none'",
+        "style-src 'unsafe-inline'",
+        "img-src data:",
+        "font-src 'none'",
+        "connect-src 'none'",
+        "media-src 'none'",
+        "object-src 'none'",
+        "frame-src 'none'",
+        "child-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+    ]
+
+
 def test_scrubbed_and_sanitized_hashes_bind_actual_display(tmp_path):
     """Secret scrubbing precedes rendering while provenance checks still use
     original bytes."""

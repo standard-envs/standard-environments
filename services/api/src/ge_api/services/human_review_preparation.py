@@ -442,6 +442,7 @@ def _round_fields(task: RunGroupTask, prepared: _Prepared) -> dict[str, Any]:
     assert snapshot is not None
     return {
         "task_id": task.task_id,
+        "renderer_policy_version": POLICY_VERSION,
         "state": prepared.state,
         "membership_digest": _membership(prepared.eligible),
         "contract_digest": snapshot["digest"],
@@ -476,7 +477,6 @@ def _new_round(
         task_org=family[0],
         task_name=family[1],
         round_number=number,
-        renderer_policy_version=POLICY_VERSION,
         **_round_fields(task, prepared),
         **_moving_fields(prepared),
     )

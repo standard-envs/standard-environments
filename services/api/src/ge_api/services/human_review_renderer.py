@@ -42,12 +42,12 @@ class _ReviewEvidence(Protocol):
         ...
 
 
-POLICY_VERSION = "html-revision-passive-v1"
+POLICY_VERSION = "html-revision-passive-v2"
 CSP = (
     "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; "
     "img-src data:; font-src 'none'; connect-src 'none'; media-src 'none'; "
     "object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; "
-    "form-action 'none'; navigate-to 'none'"
+    "form-action 'none'"
 )
 
 _DOCUMENT_HEAD = (

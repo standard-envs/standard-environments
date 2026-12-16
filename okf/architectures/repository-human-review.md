@@ -532,8 +532,10 @@ then the new one highlighted; a shared-word count bounds that first, so a rewrit
 is never diffed word by word. If marking throws, Redline shows the frozen text redline and
 says the page could not be marked. The result keeps the document's CSP meta (its
 `style-src 'unsafe-inline'` allows the marks' style attributes) and shows in the same
-`sandbox=""` iframe. Each mark carries its colours, `display`, `visibility` and `opacity`
-as `!important` declarations on its own `style` attribute, which no page rule can
+`sandbox=""` iframe. New v2 documents omit the unsupported `navigate-to` directive;
+older frozen documents retain their original CSP. Each mark carries its colours,
+`display`, `visibility` and `opacity` as `!important` declarations on its own `style`
+attribute, which no page rule can
 override; a mark inside a part the page hides with `visibility` stays hidden with it. One
 added `<style>` spaces a struck word from its replacement. Marks cover text only: a
 changed image, chart or diagram label (SVG text), link target, style or spacing
