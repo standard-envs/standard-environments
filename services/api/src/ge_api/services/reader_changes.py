@@ -268,10 +268,12 @@ def reader_fresh(benchmark_id: Any) -> sa.ColumnElement[bool]:
         totals.owner_id == manifest.benchmark_id,
         totals.creator == ORDINARY_AUDIENCE,
     )
+    # Two levels down, so only an explicit correlate keeps the outer manifest.
     counted = (
         sa.select(sa.func.count())
         .select_from(totals)
         .where(reader_rows, totals.task_key == expected.c.key)
+        .correlate(manifest, expected)
         .scalar_subquery()
     )
     wanted = (

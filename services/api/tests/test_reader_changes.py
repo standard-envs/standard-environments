@@ -321,6 +321,18 @@ async def test_a_start_pass_asks_each_benchmark_owing_debt(
     assert statement.get_final_froms()[0].name == "reader_change_debts"
 
 
+def test_freshness_counts_the_reader_rows_of_its_own_manifest_only() -> None:
+    """Every clause correlates to the one manifest read, so a family two benchmarks
+    hold is not counted once per manifest (scratch run, 2026-12-16)."""
+    statement = sa.select(reader_changes.reader_fresh(B)).compile(
+        dialect=postgresql.dialect()
+    )
+
+    assert str(statement).count("leaderboard_totals_audiences AS fresh_manifest") == 1
+    # The replaced-key check and the unreplaced-row check each unnest it once.
+    assert str(statement).count("AS fresh_expected(key, rows)") == 2
+
+
 MIGRATION = (
     Path(__file__).resolve().parents[3]
     / "services/api/migrations/versions/20261216_reader_change_asks.py"
