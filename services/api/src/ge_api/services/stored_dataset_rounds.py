@@ -7,7 +7,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -458,7 +458,8 @@ async def _hold_headers(
         .order_by(StoredDatasetRounds.dataset_id)
         .with_for_update(key_share=True)
     )
-    return dict(held.tuples().all())
+    # The query keeps only headers with a task count, so none is null.
+    return cast(dict[UUID, int], dict(held.tuples().all()))
 
 
 async def refresh_round_ids(session: AsyncSession, dataset_id: UUID) -> None:
@@ -491,7 +492,7 @@ async def refresh_public_rows(session: AsyncSession, digest: str) -> None:
         if shown != row.public_row:
             changed.append({"row": row.row_id, "shown": shown})
     if changed:
-        rows = table.__table__
+        rows = cast(sa.Table, table.__table__)
         await session.execute(
             sa.update(rows)
             .where(rows.c.row_id == sa.bindparam("row"))

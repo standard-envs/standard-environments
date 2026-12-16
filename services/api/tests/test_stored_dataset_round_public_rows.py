@@ -300,7 +300,7 @@ async def test_a_header_whose_rows_lack_public_rows_is_owed_and_rebuilt(
     )
     monkeypatch.setattr(analyze_stats, "_lock_header", AsyncMock(return_value=7))
 
-    result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)
+    result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)  # type: ignore[arg-type]
     assert result.failed is False
     assert written == [dataset_id]
 

@@ -74,6 +74,7 @@ async def test_comparison_answers_from_the_stored_row_only(stored, expected_stat
             assert reply.status_code == 202
             assert reply.body == b'{"status":"building"}'
         else:
+            assert not isinstance(reply, JSONResponse)
             assert reply.model_dump() == {"rows": [], "outside_trials": 7}
 
     session.execute.assert_awaited_once()
@@ -109,7 +110,10 @@ async def test_comparison_route_does_not_queue_concurrent_reads(monkeypatch):
         ),
         timeout=5,
     )
-    assert [reply.status_code for reply in replies] == [202] * 5
+    assert [
+        reply.status_code if isinstance(reply, JSONResponse) else None
+        for reply in replies
+    ] == [202] * 5
 
 
 async def test_campaign_inputs_coalesce_and_withdraw_in_the_marking_commit():
