@@ -6397,6 +6397,17 @@ class ObservabilityTrialSetWrite(BaseModel):
     trial_ids: list[UUID] = Field(min_length=1)
 
 
+class AnalysisJobsRead(BaseModel):
+    """The jobs whose analyses a row lists; the same target `GET /analyses?job_id=` names."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    job_ids: list[UUID] = Field(min_length=1)
+    limit: int | None = Field(default=None, ge=1)
+    cursor: str | None = None
+    comparisons: bool = False
+
+
 class ObservabilitySnapshotRead(BaseModel):
     """Authorized indexed records and current numeric trace projections."""
 

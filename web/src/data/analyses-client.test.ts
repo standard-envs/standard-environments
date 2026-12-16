@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
+import { DatasetRequestError } from "./dataset-client";
+
 import {
   AnalysisActionError,
   AnalysisLaunchError,
@@ -91,6 +93,44 @@ it("lists benchmark analyses with dataset_id or custom_benchmark_id, limit and c
   expect(fetch.mock.calls[1][0]).toBe(
     `/api/ge/analyses?dataset_id=${id}&limit=51&cursor=${encodeURIComponent(cursor)}`,
   );
+});
+
+it("reads a jobs target from the request body, with no job id in the URL", async () => {
+  const jobs = Array.from({ length: 362 }, (_, index) => `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`);
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify([wire({
+    target_kind: "jobs", round_id: null, round_revision: null, current_revision: null, job_ids: jobs,
+  })]), { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+
+  const listed = await fetchAnalyses({ kind: "jobs", jobIds: jobs });
+
+  const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
+  expect(url).toBe("/api/ge/analyses/by-jobs");
+  expect(url).not.toContain("job_id");
+  expect(init.method).toBe("POST");
+  expect(JSON.parse(String(init.body))).toEqual({ job_ids: jobs });
+  expect(listed).toHaveLength(1);
+});
+
+it("asks for a run group's comparisons on the list route", async () => {
+  const groupId = "5b1e9d7a-3c42-4f8e-a6d1-2e9b7c4f0a13";
+  const fetch = vi.fn(async () => new Response(JSON.stringify([]), { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+
+  await fetchAnalyses({ kind: "run_group", groupId }, undefined, true);
+
+  expect(String(fetch.mock.calls[0][0])).toBe(`/api/ge/analyses?group_id=${groupId}&comparisons=true`);
+});
+
+it("refuses a jobs target the caller cannot read as a dataset error", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ detail: "no job a1a1a1a1-0000-4000-8000-000000000001" }), { status: 404 }),
+  ));
+
+  const refused = fetchAnalyses({ kind: "jobs", jobIds: ["a1a1a1a1-0000-4000-8000-000000000001"] });
+
+  await expect(refused).rejects.toBeInstanceOf(DatasetRequestError);
+  await expect(refused).rejects.toMatchObject({ status: 404, message: "no job a1a1a1a1-0000-4000-8000-000000000001" });
 });
 
 it("names a jobs target once per job, and a launch posts the target alone", async () => {

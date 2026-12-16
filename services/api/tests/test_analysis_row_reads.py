@@ -1,0 +1,103 @@
+"""Reading a jobs target's analyses from a request body."""
+
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.tables import Analysis
+from ge_api.services.analyses import AnalysisFacts
+from ge_api.deps import get_current_user, get_session
+from ge_api.routers import analyses
+from ge_core.ports.identity import Principal, Role
+
+_ROW_JOBS = 362
+
+
+def _analysis() -> Analysis:
+    """One stored jobs analysis the list returns."""
+    now = datetime(2026, 12, 16, tzinfo=UTC)
+    return Analysis(
+        analysis_id=uuid4(),
+        target_kind="jobs",
+        status=AnalysisStatus.READY,
+        public_inputs=True,
+        owner_only=False,
+        producer="run-analysis@0.4.0",
+        created_at=now,
+    )
+
+
+@pytest.fixture
+def app() -> FastAPI:
+    """Mount the router with a contributor and a mocked session."""
+    application = FastAPI()
+    application.include_router(analyses.router)
+    application.dependency_overrides[get_current_user] = lambda: Principal(
+        user_id="contributor", role=Role.CONTRIBUTOR
+    )
+    application.dependency_overrides[get_session] = lambda: object()
+    return application
+
+
+@pytest.mark.asyncio
+async def test_jobs_target_is_read_from_the_body(monkeypatch, app: FastAPI) -> None:
+    """362 job ids arrive in the body and all reach the list, with none in the URL."""
+    job_ids = [uuid4() for _ in range(_ROW_JOBS)]
+    row = _analysis()
+    listed = AsyncMock(return_value=[(row, "Contributor")])
+    facts = AnalysisFacts(
+        job_ids={row.analysis_id: job_ids},
+        trial_ids={},
+        current_revisions={},
+        readable=frozenset({row.analysis_id}),
+        source_ids={},
+        stale=frozenset(),
+        cancellable=frozenset(),
+        deletable=frozenset(),
+    )
+    monkeypatch.setattr(analyses, "list_analyses", listed)
+    monkeypatch.setattr(analyses, "analysis_facts", AsyncMock(return_value=facts))
+    monkeypatch.setattr(
+        analyses, "_target", AsyncMock(return_value=[object() for _ in job_ids])
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/analyses/by-jobs", json={"job_ids": [str(job_id) for job_id in job_ids]}
+        )
+
+    assert response.status_code == 200
+    assert "job_id" not in str(response.request.url)
+    assert listed.await_args.kwargs["limit"] is None
+    assert listed.await_args.kwargs["comparisons"] is False
+    spec = listed.await_args.args[1]
+    assert spec.job_ids == tuple(job_ids)
+    assert [item["analysis_id"] for item in response.json()] == [str(row.analysis_id)]
+
+
+@pytest.mark.asyncio
+async def test_jobs_target_without_ids_is_refused(app: FastAPI) -> None:
+    """A body naming no jobs names no target."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post("/analyses/by-jobs", json={"job_ids": []})
+
+    assert response.status_code == 422
+
+
+def test_three_hundred_sixty_two_ids_fit_without_a_cap() -> None:
+    """The body bounds the list only by being non-empty, as a row names 362 jobs."""
+    from ge_api.schemas import AnalysisJobsRead
+
+    body = AnalysisJobsRead(
+        job_ids=[UUID(int=index) for index in range(1, _ROW_JOBS + 1)]
+    )
+    assert len(body.job_ids) == _ROW_JOBS
