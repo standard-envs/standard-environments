@@ -233,7 +233,7 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   // The status is read again when the replica shows a part or the mark change, never on a timer; the
   // board itself comes from the replica, or from REST again when its calculation time moves.
   // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
-  // (Code rule 10): that viewer's label says to reload, and a read starts the rebuild.
+  // (Code rule 10): that viewer's label says to reload, and only a write requests a rebuild.
   return holdRefusal(queryClient, board, useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
