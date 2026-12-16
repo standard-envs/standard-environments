@@ -190,8 +190,9 @@ scalar alone and in four sigma contexts (5,560,315 strings). It also matched on 
 mixed strings.
 A 600-character mixed description took 2.3 ms and 1 MiB of non-ASCII text 1.2-1.8 s.
 `datasets.search_text` stores this function's result for name, organization and description,
-which `GET /datasets` reads (`dataset_filters._metadata_holds`). Generating the files leaves the live readers, writers
-and stored chunks unchanged.
+which `GET /datasets` reads (`dataset_filters._metadata_holds`). The Library page and
+`datasets.searchWord` import the TypeScript rule from `services/zero/src/search-words.ts`
+(STA-938-B). Generating the files leaves the stored chunks unchanged.
 
 All range endpoints are inclusive decimal Unicode code points. Each range table is sorted
 by its first endpoint and has no overlaps.
