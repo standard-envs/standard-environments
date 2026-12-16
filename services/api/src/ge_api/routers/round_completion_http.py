@@ -86,27 +86,32 @@ async def round_read[ResultT](
         ) from exc
 
 
+_OUTCOME_TYPES: tuple[tuple[type[BaseException], str], ...] = (
+    (BenchmarkRevisionNotFound, "refused_revision"),
+    (RegradeEligibilityUnavailable, "refused_unavailable"),
+    (TimeoutError, "refused_deadline"),
+)
+
+
+def _typed_outcome(exc: BaseException | None) -> str | None:
+    """The fixed outcome for a typed refusal or failure cause, if one matches."""
+    for kind, label in _OUTCOME_TYPES:
+        if exc is not None and isinstance(exc, kind):
+            return label
+    return None
+
+
 def _refusal_outcome(exc: BaseException) -> str:
     """The fixed class label a completion preview logs for a refusal or error."""
     if isinstance(exc, RoundReadRefusal):
         if exc.__cause__ is None:
             return f"refused_http_{exc.status_code}"
-        return _refusal_outcome(exc.__cause__)
-    if isinstance(exc, HTTPException):
-        if isinstance(exc.__cause__, TimeoutError):
-            return "refused_deadline"
-        if isinstance(exc.__cause__, RegradeEligibilityUnavailable):
-            return "refused_unavailable"
-        return f"refused_http_{exc.status_code}"
+        exc = exc.__cause__
     if isinstance(exc, RoundCompletionRefused):
         return f"refused_{exc.reason}"
-    if isinstance(exc, BenchmarkRevisionNotFound):
-        return "refused_revision"
-    if isinstance(exc, TimeoutError):
-        return "refused_deadline"
-    if isinstance(exc, RegradeEligibilityUnavailable):
-        return "refused_unavailable"
-    return "refused_error"
+    if isinstance(exc, HTTPException):
+        return _typed_outcome(exc.__cause__) or f"refused_http_{exc.status_code}"
+    return _typed_outcome(exc) or "error"
 
 
 async def completion_preview(

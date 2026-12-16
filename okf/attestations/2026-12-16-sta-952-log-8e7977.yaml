@@ -54,3 +54,24 @@
   status: unknown
   method: "Dependency-only: named because listed resource custom-benchmarks.md changed. Searched for completion_outcome, the four completion stage fields and api_request: no hits. Did not reread the full note."
   details: "custom-benchmarks.md added a completion preview logging sentence; this research note's evidence is unchanged by logging."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent10/sta-952-log"
+  at: "2026-12-16T04:30:45.068703Z"
+  kind: reread
+  status: pass
+  method: "Re-read round_completion_http.py 90-170 after the final edit against the new api_request paragraph, and performance.py 115-180 and 625-660: RequestTimings fields, measure_stage completion stages, record_completion_outcome, middleware keys and _refusal_outcome/completion_preview outcome classes. Rest of note not re-read."
+  details: "Since 2026-12-16 completion preview GETs log completion_outcome and four completion stage ms fields on api_request when completion_preview ran; outcome is ready/cancelled/refused_<fixed class>; no ids, query values or secrets; other requests omit the keys."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent10/sta-952-log"
+  at: "2026-12-16T04:32:39.705317Z"
+  kind: reread
+  status: pass
+  method: "Re-read round_completion_http.py 1-130 after the final edit against the new api_request paragraph: _OUTCOME_TYPES table, _typed_outcome, _refusal_outcome and completion_preview outcome recording; checked the paragraph's outcome list and fields against them. Rest of note not re-read."
+  details: "Since 2026-12-16 completion preview GETs log completion_outcome and four completion stage ms fields on api_request when completion_preview ran; outcome is ready/cancelled/error/refused_<fixed class>; no ids, query values or secrets; other requests omit the keys."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent10/sta-952-log"
+  at: "2026-12-16T04:32:42.000596Z"
+  kind: reread
+  status: pass
+  method: "Re-read custom-benchmarks.md 1998-2010 after rewrapping against round_completion.py _gap_page/_model_gap_page/_round_gap stored and gap wrappers, _source_job/_agent_credential wrappers and routers/round_completion_http.py completion_preview; rest not re-read."
+  details: "Complete this round sentence now says each completion GET logs completion_outcome and stored-page, fold/live gap, _source_job and _agent_credential stage times on api_request."

@@ -438,13 +438,13 @@ and the vault-read count `scrubber_secrets`.
 
 Since 2026-12-16 the four completion preview GETs also log `completion_outcome` and four
 stage times, only when the handler reached `completion_preview`: `completion_outcome` is
-`ready`, `cancelled` or `refused_` plus a fixed class (`launch`, `configuration`, `hold`,
-`regrade`, `judge`, `round`, `task`, `source`, `credential`, `revision`, `unavailable`,
-`deadline`, `http_<status>` or `error`), never a message, id, query value or secret;
-`completion_stored_page_ms` is the stored page read and acceptance check,
-`completion_gap_ms` the fold/live fallback read, `completion_source_job_ms` `_source_job`
-and `completion_agent_credential_ms` each `_agent_credential` call. Other requests omit
-those five keys.
+`ready`, `cancelled`, `error`, or `refused_` plus a fixed refusal class (`launch`,
+`configuration`, `hold`, `regrade`, `judge`, `round`, `task`, `source`, `credential`,
+`revision`, `unavailable`, `deadline` or `http_<status>`), never a message, id, query
+value or secret; `completion_stored_page_ms` is the stored page read and acceptance
+check, `completion_gap_ms` the fold/live fallback read, `completion_source_job_ms`
+`_source_job` and `completion_agent_credential_ms` each `_agent_credential` call. Other
+requests omit those five keys.
 
 Stages run by concurrent tasks of one request add up, so a stage can exceed
 `duration_ms`.

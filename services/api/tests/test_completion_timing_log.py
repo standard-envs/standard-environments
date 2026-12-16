@@ -462,7 +462,7 @@ async def test_the_real_source_job_and_credential_stages_land_on_timings(
         (JudgeRouteRefused("x"), "refused_judge"),
         (CampaignHoldsRound(UUID(int=2), "x"), "refused_hold"),
         (TimeoutError(), "refused_deadline"),
-        (RuntimeError("boom"), "refused_error"),
+        (RuntimeError("boom"), "error"),
     ],
     ids=("credential", "judge", "hold", "deadline", "error"),
 )
