@@ -229,10 +229,10 @@ read the viewer's deferred trial or plugin roster through `agentVerdicts.list`. 
 owner marker and ordered verdicts arrive in one query, and an initially dirty marker
 waits for its first build. A missing or dirty marker is pending until the shared
 deadline, then REST answers. Withdrawn access clears the old answer before REST
-reauthorizes it, and explicit HTTP 401/403/404 refusals on the roster key (including its
-authority-handoff key) survive remounts, cache resets and stale complete replica callbacks
-until a fresh REST read succeeds, while an offline remount after Zero answered resets
-earlier cached REST. While the first build waits, credential, endpoint and platform-model
+reauthorizes it, and explicit HTTP 401/403/404 refusals on the viewer's single canonical
+roster key survive remounts, cache resets and stale complete replica callbacks until a
+fresh REST read succeeds, while an offline remount after Zero answered resets earlier
+cached REST. While the first build waits, credential, endpoint and platform-model
 events invalidate any cached REST roster without starting a GET. The first stale trial
 verdict asks once for an endpoint re-probe;
 a newly stale harness asks again, while an unchanged stale flag does not. Failed

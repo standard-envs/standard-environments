@@ -108,9 +108,12 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const heldEndpointData = accessRefused || (endpointRevokedAt !== undefined && gate.maskCachedData) ? undefined : sameOwnerAnswer?.rows;
   const restEndpointData = restEndpoints ? visibleEndpoints ?? heldEndpointData : heldEndpointData;
   const data = replicaRows ?? restEndpointData;
-  const error = accessRefused
-    ? (endpoints.error ?? (gate.refusalError instanceof Error ? gate.refusalError : null))
-    : restEndpoints && !endpointResetting ? endpoints.error : null;
+  let error: Error | null = null;
+  if (accessRefused) {
+    error = endpoints.error ?? (gate.refusalError instanceof Error ? gate.refusalError : null);
+  } else if (restEndpoints && !endpointResetting) {
+    error = endpoints.error;
+  }
   return {
     queryKey: endpointKey,
     data,

@@ -675,7 +675,7 @@ it("scopes options withdrawal without resetting unaffected feeds and preserves e
   }
 });
 
-it("persists an agent roster 403 received on an in-mount disconnect authority key across remount and stale replica callbacks", async () => {
+it("persists an agent roster 403 received on an in-mount disconnect handoff across remount and stale replica callbacks", async () => {
   const client = createQueryClient();
   client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } });
   const forbidden = new api.ApiRequestError("Roster forbidden", 403);
@@ -721,6 +721,176 @@ it("persists an agent roster 403 received on an in-mount disconnect authority ke
       second.unmount();
     }
   } finally {
+    client.clear();
+  }
+});
+
+it("preserves the Zero fallback marker when an older REST request completes while Zero is authoritative (T=100/200/250 race)", async () => {
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } });
+  const credQueue = deferredQueue<readonly Credential[]>();
+  vi.spyOn(api, "fetchCredentials").mockImplementation((signal) => credQueue.enqueue(signal));
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+
+  // T=100: mount offline so an older REST credential request starts.
+  zero.credentials.mockReturnValue(undefined);
+  zero.options.mockReturnValue(zeroOptionsRow("Zero Options"));
+  zero.endpoints.mockReturnValue([]);
+
+  const { Wrapper } = liveWrapper(client);
+  const first = renderHook(/** Mount Vault while offline so a pre-Zero REST request starts. */ () => useVault("alice"), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(credQueue.calls).toHaveLength(1));
+
+    // T=200: Zero becomes authoritative while the T=100 REST request is still in flight.
+    zero.credentials.mockReturnValue([zeroCredentialRow("alice", "Live Zero Cred")]);
+    first.rerender();
+    expect(first.result.current.resources.credentials).toMatchObject([{ label: "Live Zero Cred" }]);
+
+    // T=250: the older T=100 REST request resolves while Zero is still authoritative.
+    await act(async () => { credQueue.calls[0]!.resolve([restCredential("STALE PRE-ZERO REST")]); });
+    expect(first.result.current.resources.credentials).toMatchObject([{ label: "Live Zero Cred" }]);
+    first.unmount();
+
+    // Offline remount within staleTime must still reset the T=250 pre-Zero cache and start a fresh REST read.
+    zero.credentials.mockReturnValue(undefined);
+    const second = renderHook(/** Remount offline within staleTime after the T=100/200/250 race. */ () => useVault("alice"), { wrapper: Wrapper });
+    try {
+      expect(second.result.current.resources.credentials).toBeUndefined();
+      await waitFor(() => expect(credQueue.calls).toHaveLength(2));
+      await act(async () => { credQueue.calls[1]!.resolve([restCredential("FRESH POST-RACE REST")]); });
+      await waitFor(() => {
+        expect(second.result.current.resources.credentials).toMatchObject([{ label: "FRESH POST-RACE REST" }]);
+      });
+    } finally {
+      second.unmount();
+    }
+  } finally {
+    client.clear();
+  }
+});
+
+it("recovers useAgentRoster cleanly after a late base-key 403 and ignores any late pre-refusal 200 on the single canonical key", async () => {
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } });
+  const rosterQueue = deferredQueue<Awaited<ReturnType<typeof api.fetchAgentVerdicts>>>();
+  vi.spyOn(api, "fetchAgentVerdicts").mockImplementation((signal) => rosterQueue.enqueue(signal));
+
+  // Start offline so a base-key REST request is in flight when Zero answers.
+  zero.verdicts.mockReturnValue(undefined);
+  const { Wrapper } = liveWrapper(client);
+  const hook = renderHook(/** Mount useAgentRoster across offline -> Zero -> late 403 -> recovery. */ () => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(rosterQueue.calls).toHaveLength(1));
+
+    // Zero answers while request 0 is still in flight.
+    zero.verdicts.mockReturnValue(zeroVerdictMarker("alice", "zero-agent"));
+    hook.rerender();
+    expect(hook.result.current.data?.verdicts).toMatchObject([{ name: "zero-agent" }]);
+
+    // Request 0 rejects late with 403 -> roster must mask Zero and start a recovery read on the same canonical key.
+    const forbidden = new api.ApiRequestError("Roster forbidden", 403);
+    await act(async () => { rosterQueue.calls[0]!.reject(forbidden); });
+    await waitFor(() => {
+      expect(hook.result.current.error).toBe(forbidden);
+      expect(hook.result.current.data).toBeUndefined();
+      expect(rosterQueue.calls).toHaveLength(2);
+    });
+
+    // Recovery read succeeds -> refusal lifts immediately even while Zero still holds rows (no stale base-key 403 shadow).
+    await act(async () => {
+      rosterQueue.calls[1]!.resolve(api.agentVerdictsFromWire([wireVerdict("recovered-agent", "available")]));
+    });
+    await waitFor(() => {
+      expect(hook.result.current.error).toBeNull();
+      expect(hook.result.current.isError).toBe(false);
+      expect(hook.result.current.data?.verdicts).toMatchObject([{ name: "zero-agent" }]);
+    });
+
+    // Verify only the single canonical key exists in QueryCache (no ephemeral authority child keys).
+    const agentCacheKeys = client.getQueryCache().getAll().map(/** Extract query key. */ (q) => q.queryKey).filter(/** Select agent keys. */ (k) => k[0] === "agents");
+    expect(agentCacheKeys).toEqual([queryKeys.agents("alice")]);
+  } finally {
+    hook.unmount();
+    client.clear();
+  }
+});
+
+it("keeps an active roster 403 refused even when an older sibling/pre-handoff request resolves late with 200", async () => {
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } });
+  const rosterQueue = deferredQueue<Awaited<ReturnType<typeof api.fetchAgentVerdicts>>>();
+  vi.spyOn(api, "fetchAgentVerdicts").mockImplementation((signal) => rosterQueue.enqueue(signal));
+
+  // Mount two readers so request 0 stays observed (not cancelled by unmount) when reader 1 hands off to an authority key.
+  zero.verdicts.mockReturnValue(undefined);
+  const { Wrapper } = liveWrapper(client);
+  const readerA = renderHook(/** Hold an in-flight base-key request. */ () => useAgentRoster("alice"), { wrapper: Wrapper });
+  const readerB = renderHook(/** Transition through Zero to trigger handoff while request 0 is still open. */ () => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(rosterQueue.calls).toHaveLength(1));
+
+    // Reader B transitions through Zero then disconnects; request 0 is still in flight on the base key.
+    zero.verdicts.mockReturnValue(zeroVerdictMarker("alice", "zero-agent"));
+    readerB.rerender();
+    expect(readerB.result.current.data?.verdicts).toMatchObject([{ name: "zero-agent" }]);
+
+    zero.verdicts.mockReturnValue(undefined);
+    readerB.rerender();
+    // Wait for the handoff reset (cancel -> reset -> remove) to finish and open the fresh post-handoff request.
+    await waitFor(() => {
+      expect(rosterQueue.calls[0]!.signal?.aborted).toBe(true);
+      expect(rosterQueue.calls.length).toBeGreaterThanOrEqual(2);
+      expect(rosterQueue.calls.at(-1)!.signal?.aborted).toBe(false);
+    });
+    // Resolve every open post-handoff request (resetQueries starts an interim refetch before removeQueries opens the final one).
+    await act(async () => {
+      for (let i = 1; i < rosterQueue.calls.length; i += 1) {
+        rosterQueue.calls[i]!.resolve(api.agentVerdictsFromWire([wireVerdict("prior-authorized", "available")]));
+      }
+    });
+    await waitFor(() => {
+      for (let i = 1; i < rosterQueue.calls.length; i += 1) {
+        rosterQueue.calls[i]!.resolve(api.agentVerdictsFromWire([wireVerdict("prior-authorized", "available")]));
+      }
+      expect(readerB.result.current.data?.verdicts).toMatchObject([{ name: "prior-authorized" }]);
+    });
+
+    const beforeForbidden = rosterQueue.calls.length;
+    await act(async () => {
+      void client.refetchQueries({ queryKey: queryKeys.agents("alice"), exact: false });
+    });
+    await waitFor(() => expect(rosterQueue.calls.length).toBeGreaterThan(beforeForbidden));
+    const forbidden = new api.ApiRequestError("Roster denied", 403);
+    await act(async () => {
+      for (let i = beforeForbidden; i < rosterQueue.calls.length; i += 1) rosterQueue.calls[i]!.reject(forbidden);
+    });
+    await waitFor(() => expect(readerB.result.current.error).toBe(forbidden));
+
+    // Now the older pre-handoff request 0 resolves late with 200.
+    await act(async () => {
+      rosterQueue.calls[0]!.resolve(api.agentVerdictsFromWire([wireVerdict("stale-sibling-agent", "available")]));
+    });
+
+    // A transient 503 after the late pre-handoff 200 must keep the 403 refusal active and never expose retained rows.
+    const beforeUnavailable = rosterQueue.calls.length;
+    await act(async () => {
+      void client.refetchQueries({ queryKey: queryKeys.agents("alice"), exact: false });
+    });
+    await waitFor(() => expect(rosterQueue.calls.length).toBeGreaterThan(beforeUnavailable));
+    const unavailable = new api.ApiRequestError("Unavailable", 503);
+    await act(async () => {
+      for (let i = beforeUnavailable; i < rosterQueue.calls.length; i += 1) rosterQueue.calls[i]!.reject(unavailable);
+    });
+    await waitFor(() => expect(readerB.result.current.isError).toBe(true));
+    expect(readerB.result.current.data).toBeUndefined();
+    zero.verdicts.mockReturnValue(zeroVerdictMarker("alice", "stale-after-503"));
+    readerB.rerender();
+    expect(readerB.result.current.data).toBeUndefined();
+    expect(readerB.result.current.isError).toBe(true);
+  } finally {
+    readerA.unmount();
+    readerB.unmount();
     client.clear();
   }
 });

@@ -31,48 +31,22 @@ const clearedRevocationByClient = new WeakMap<QueryClient, Map<string, number>>(
 const pendingResetByClient = new WeakMap<QueryClient, Map<string, PendingReset>>();
 const answersByClient = new WeakMap<QueryClient, Answers>();
 const keyListenersByClient = new WeakMap<QueryClient, Map<string, Set<() => void>>>();
-const scopeListenersByClient = new WeakMap<
-  QueryClient,
-  Set<{ readonly match: (candidate: QueryKey) => boolean; readonly wake: () => void }>
->();
 const zeroAnsweredByClient = new WeakMap<QueryClient, Map<string, number>>();
+const activeZeroReadersByClient = new WeakMap<QueryClient, Map<string, number>>();
 /** The refusal each query holds until a REST read of its own is answered. */
 const refusalByQuery = new WeakMap<object, unknown>();
 
-/** Wake only hooks waiting on *queryHash* or a scope predicate matching *queryKey*. */
-function notifyRefusalListeners(client: QueryClient, queryKey: QueryKey, queryHash: string): void {
+/** Wake only hooks waiting on *queryHash*. */
+function notifyRefusalListeners(client: QueryClient, queryHash: string): void {
   const exact = keyListenersByClient.get(client)?.get(queryHash);
   if (exact) {
     for (const wake of [...exact]) wake();
   }
-  const scoped = scopeListenersByClient.get(client);
-  if (scoped) {
-    for (const listener of [...scoped]) {
-      if (listener.match(queryKey)) listener.wake();
-    }
-  }
 }
 
-/** Register *wake* on *client*'s single refusal subscriber for *keyHash* or *match*, returning cleanup. */
-function subscribeRefusal(
-  client: QueryClient,
-  keyHash: string,
-  wake: () => void,
-  match?: (candidate: QueryKey) => boolean,
-): () => void {
+/** Register *wake* on *client*'s single refusal subscriber for *keyHash*, returning cleanup. */
+function subscribeRefusal(client: QueryClient, keyHash: string, wake: () => void): () => void {
   answersOf(client);
-  if (match) {
-    let scoped = scopeListenersByClient.get(client);
-    if (!scoped) {
-      scoped = new Set();
-      scopeListenersByClient.set(client, scoped);
-    }
-    const entry = { match, wake };
-    scoped.add(entry);
-    return /** Unregister this scope refusal listener. */ () => {
-      scoped.delete(entry);
-    };
-  }
   let byKey = keyListenersByClient.get(client);
   if (!byKey) {
     byKey = new Map();
@@ -88,6 +62,26 @@ function subscribeRefusal(
     listeners.delete(wake);
     if (listeners.size === 0) byKey.delete(keyHash);
   };
+}
+
+/** Increment the active Zero-authoritative reader count for `(client, keyHash)` and return cleanup. */
+function retainActiveZeroReader(client: QueryClient, keyHash: string): () => void {
+  let counts = activeZeroReadersByClient.get(client);
+  if (!counts) {
+    counts = new Map();
+    activeZeroReadersByClient.set(client, counts);
+  }
+  counts.set(keyHash, (counts.get(keyHash) ?? 0) + 1);
+  return /** Decrement the active Zero-authoritative reader count on unmount or fallback. */ () => {
+    const next = (counts.get(keyHash) ?? 1) - 1;
+    if (next <= 0) counts.delete(keyHash);
+    else counts.set(keyHash, next);
+  };
+}
+
+/** Return true while at least one mounted reader displays Zero as authoritative for `(client, keyHash)`. */
+function hasActiveZeroReader(client: QueryClient, keyHash: string): boolean {
+  return (activeZeroReadersByClient.get(client)?.get(keyHash) ?? 0) > 0;
 }
 
 /** Record a newer boundary timestamp when Zero answers *keyHash* after any prior cleared fallback. */
@@ -118,6 +112,12 @@ export function clearZeroFeedAnswered(client: QueryClient, queryKey: QueryKey): 
 /** Return the newest revocation timestamp already cleared for `(client, keyHash)`. */
 function getClearedRevocation(client: QueryClient, keyHash: string): number | undefined {
   return clearedRevocationByClient.get(client)?.get(keyHash);
+}
+
+/** Return the next strictly-greater boundary above any previously cleared revocation for `(client, queryKey)`. */
+export function nextRevocationBoundary(client: QueryClient, queryKey: QueryKey): number {
+  const cleared = getClearedRevocation(client, hashKey(queryKey)) ?? 0;
+  return Math.max(Date.now(), cleared + 1);
 }
 
 /** Record *revokedAt* as cleared for `(client, keyHash)` so remounts keep newer REST rows. */
@@ -171,11 +171,14 @@ function answersOf(client: QueryClient): Answers {
     const { error } = event.query.state;
     if (accessFailure(error)) {
       recordAnswer(answers, event.query, error);
-      notifyRefusalListeners(client, event.query.queryKey, event.query.queryHash);
+      notifyRefusalListeners(client, event.query.queryHash);
     } else if (isRestSuccess(event)) {
-      zeroAnsweredByClient.get(client)?.delete(event.query.queryHash);
+      // Preserve the Zero fallback marker if a pre-Zero REST request finishes while Zero is authoritative.
+      if (!hasActiveZeroReader(client, event.query.queryHash)) {
+        zeroAnsweredByClient.get(client)?.delete(event.query.queryHash);
+      }
       recordAnswer(answers, event.query);
-      notifyRefusalListeners(client, event.query.queryKey, event.query.queryHash);
+      notifyRefusalListeners(client, event.query.queryHash);
     }
   });
   return answers;
@@ -192,40 +195,20 @@ export function useObserveQueryRefusals(): void {
   useEffect(/** Start recording this client's refusals. */ () => observeQueryCacheRefusals(queryClient), [queryClient]);
 }
 
-/** Return the newest explicit 401/403/404 refusal on *queryKey* (or *match*) until a REST success lifts it, even across cache resets. */
-export function keyRefusal(
-  client: QueryClient,
-  queryKey: QueryKey,
-  match?: (candidate: QueryKey) => boolean,
-): unknown {
+/** Return the newest explicit 401/403/404 refusal on *queryKey* until a REST success lifts it, even across cache resets. */
+export function keyRefusal(client: QueryClient, queryKey: QueryKey): unknown {
+  const keyHash = hashKey(queryKey);
   const answers = answersByClient.get(client);
   if (!answers) {
-    if (!match) {
-      const cached = client.getQueryCache().get(hashKey(queryKey));
-      return cached && isQueryAccessRefused(cached) ? refusalByQuery.get(cached) ?? cached.state.error : undefined;
-    }
-    for (const query of client.getQueryCache().getAll()) {
-      if (match(query.queryKey) && isQueryAccessRefused(query)) {
-        return refusalByQuery.get(query) ?? query.state.error;
-      }
-    }
-    return undefined;
+    const cached = client.getQueryCache().get(keyHash);
+    return cached && isQueryAccessRefused(cached) ? refusalByQuery.get(cached) ?? cached.state.error : undefined;
   }
-  if (!match) return answers.get(hashKey(queryKey))?.refusal;
-  let refusal: unknown;
-  for (const answer of answers.values()) {
-    if (match(answer.queryKey)) refusal = answer.refusal;
-  }
-  return refusal;
+  return answers.get(keyHash)?.refusal;
 }
 
-/** Return true when *queryKey*'s (or *match*'s) newest REST answer was a 401/403/404 refusal, even across cache resets. */
-export function isKeyAccessRefused(
-  client: QueryClient,
-  queryKey: QueryKey,
-  match?: (candidate: QueryKey) => boolean,
-): boolean {
-  return keyRefusal(client, queryKey, match) !== undefined;
+/** Return true when *queryKey*'s newest REST answer was a 401/403/404 refusal, even across cache resets. */
+export function isKeyAccessRefused(client: QueryClient, queryKey: QueryKey): boolean {
+  return keyRefusal(client, queryKey) !== undefined;
 }
 
 /** Return true when *cachedQuery* was refused with 401/403/404 and no REST read of it has succeeded since. */
@@ -472,7 +455,6 @@ export function useZeroRevocationGate({
   resetting,
   enabled,
   rest,
-  match,
 }: {
   queryKey: QueryKey;
   revokedAt: number | undefined;
@@ -484,7 +466,6 @@ export function useZeroRevocationGate({
     readonly isError: boolean;
     readonly isPlaceholderData: boolean;
   };
-  match?: (candidate: QueryKey) => boolean;
 }): ZeroRevocationGate {
   const queryClient = useQueryClient();
   useObserveQueryRefusals();
@@ -492,18 +473,15 @@ export function useZeroRevocationGate({
   const effectiveRevokedAt = effectiveRevocationTimestamp(revokedAt, providerRevokedAt);
   const keyHash = hashKey(queryKey);
   const [, setRefusalTick] = useState(0);
-  useEffect(/** Re-render when this key or scope records or lifts a persistent HTTP refusal. */ () =>
+  useEffect(/** Re-render when this exact key records or lifts a persistent HTTP refusal. */ () =>
     subscribeRefusal(
       queryClient,
       keyHash,
       /** Advance tick to recompute key refusal state. */ () => setRefusalTick((tick) => tick + 1),
-      match,
     ),
-    // `keyHash` tracks the scope identity by value so inline `match` predicates do not resubscribe every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [queryClient, keyHash]);
   const cachedQuery = queryClient.getQueryCache().get(keyHash);
-  const persistedRefusal = keyRefusal(queryClient, queryKey, match);
+  const persistedRefusal = keyRefusal(queryClient, queryKey);
   const refusalError =
     (rest.isError && accessFailure(rest.error) ? rest.error : undefined)
     ?? persistedRefusal
@@ -524,8 +502,10 @@ export function useZeroRevocationGate({
 export function useZeroFallbackBoundary(queryKey: QueryKey, fromZero: boolean, fallbackActive: boolean): number | undefined {
   const queryClient = useQueryClient();
   const keyHash = hashKey(queryKey);
-  useEffect(/** Track when Zero answers this key so a later offline fallback discards earlier REST cache. */ () => {
-    if (fromZero) markZeroFeedAnswered(queryClient, keyHash);
+  useEffect(/** Track active Zero readers and record the fallback marker so later offline mounts discard pre-Zero cache. */ () => {
+    if (!fromZero) return undefined;
+    markZeroFeedAnswered(queryClient, keyHash);
+    return retainActiveZeroReader(queryClient, keyHash);
   }, [queryClient, keyHash, fromZero]);
   if (fromZero || !fallbackActive) return undefined;
   const answeredAt = zeroFeedAnsweredAt(queryClient, keyHash);

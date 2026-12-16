@@ -179,3 +179,46 @@ it("confirms REST access when the replica recovers before the revocation reset c
   expect(hook.result.current.read.isLoading).toBe(false);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
+
+it("keeps REST recovery enabled and blocks mutation cache writes after a 403 query is removed from cache", async () => {
+  installFakeEventSource();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const responses: Array<(value: Response) => void> = [];
+  const fetchMock = vi.fn((_url, init?: RequestInit) => {
+    if (init?.method === "POST") return Promise.resolve(Response.json(status(9, true)));
+    return new Promise<Response>((resolve) => { responses.push(resolve); });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  replica.rows = undefined;
+
+  const { Wrapper } = liveWrapper(client);
+  const first = renderHook(() => useDeletion(), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(responses).toHaveLength(1));
+    await act(async () => responses[0]!(Response.json({ detail: "Forbidden" }, { status: 403 })));
+    await waitFor(() => expect(first.result.current.read.isError).toBe(true));
+    first.unmount();
+
+    // Remove the refused query (as GC or a reset does), then remount with a live Zero row and no provider revocation.
+    client.removeQueries({ queryKey: ["gateway-call-deletion", "alice"] });
+    replica.rows = row(5, false);
+
+    const second = renderHook(() => useDeletion(), { wrapper: Wrapper });
+    try {
+      expect(second.result.current.read.data).toBeUndefined();
+      // A POST mutation must not write to the refused key even after the cached Query object was removed.
+      act(() => second.result.current.write.mutate());
+      await waitFor(() => expect(second.result.current.write.isSuccess).toBe(true));
+      expect(client.getQueryData(["gateway-call-deletion", "alice"])).toBeUndefined();
+
+      // REST recovery must stay enabled so a fresh 200 lifts the persistent refusal.
+      await waitFor(() => expect(responses).toHaveLength(2));
+      await act(async () => responses[1]!(Response.json(status(5, false))));
+      await waitFor(() => expect(second.result.current.read.data).toEqual(status(5, false)));
+    } finally {
+      second.unmount();
+    }
+  } finally {
+    client.clear();
+  }
+});

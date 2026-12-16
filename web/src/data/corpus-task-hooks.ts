@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { isQueryAccessRefused, isQueryScopeAccessRefused, useQueryScopeAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { isKeyAccessRefused, isQueryAccessRefused, isQueryScopeAccessRefused, useQueryScopeAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import * as datasetApi from "./dataset-client";
 
@@ -28,7 +28,9 @@ export function useCorpusTasks(
     candidate[5] === datasetId;
   const datasetScopeRefused = useQueryScopeAccessRefused(["corpus-tasks-scope", devUserId, datasetId], matchScope, datasetId !== "");
   const scopeRefused = datasetId !== "" && datasetScopeRefused;
-  const cachedRefused = datasetId !== "" && isQueryAccessRefused(queryClient.getQueryCache().find({ queryKey, exact: true }));
+  const cachedRefused =
+    isKeyAccessRefused(queryClient, queryKey)
+    || isQueryAccessRefused(queryClient.getQueryCache().find({ queryKey, exact: true }));
   const resetting = useZeroRevocationReset(queryKey, revokedAt, {
     scopeKey: ["corpus-tasks-scope", devUserId, datasetId] as const,
     match: matchScope,

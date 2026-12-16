@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: searched run-outcome-classification.md with rg for useVault, vault-zero, vault-endpoints, useAgentRoster, zero-revocation-gate, keyRefusal, useZeroFallbackBoundary, credentialOptions, and credentialUsage (1 match at line 2843 naming isQueryAccessRefused, read lines 2835-2848; isQueryAccessRefused is unchanged). The rest of the note was not re-read."
   details: "STA-890-VAULT added keyRefusal and useZeroFallbackBoundary to zero-revocation-gate.ts without changing isQueryAccessRefused or leaderboard progress hooks."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "agent9/sta-890-vault"
+  at: "2026-12-16T13:52:56.857016Z"
+  kind: reread
+  status: pass
+  method: "Read all 55 lines of okf/adrs/adr-0032-gateway-call-record-deletion-status.md against web/src/data/api-keys-hooks.ts (useGatewayCallDeletion, useRequestGatewayCallDeletion); switching lines 205 and 240 from isQueryAccessRefused to isKeyAccessRefused preserves generation ordering, live subjects, and provider-revocation recovery while also keeping REST recovery enabled after GC/removal of a 401/403/404 query."
+  details: "Verified ADR-0032 against api-keys-hooks.ts after PR 4078 round-1 parity update."
