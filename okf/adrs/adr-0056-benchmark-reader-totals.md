@@ -197,17 +197,18 @@ record holds the parts later PRs build on.
   releases of 878b's `2af575335cb5`, STA-1024-A's `1024a7c3e9b1` and STA-983's `c4e8a91b2d70`,
   the revision it follows.
   On scratch PostgreSQL 18 (2026-12-16, 172 trials over four benchmarks), creating one table's
-  triggers took 0.6 to 1.8 ms and the whole upgrade 2.19 s, alembic start-up included.
+  function and triggers took 0.9 ms (`score_refresh_queue`) and 2.3 ms (`trial_outcomes`), and
+  the whole upgrade from `c4e8a91b2d70` 2.45 s, alembic start-up included.
 - The start pass rewrites every 878b manifest once. On that scratch database it stored all four
-  version-1 manifests in 229.7 ms after the upgrade, and in 195.4, 194.9 and 199.5 ms on three
+  version-1 manifests in 229.9 ms after the upgrade, and in 186.7, 204.4 and 191.9 ms on three
   later rewrites. Production's benchmark count and time were not measured (no production access).
 - The same scratch run executed `reader_fresh` on PostgreSQL: each of its 14 clauses, made false
   alone in a rolled-back transaction, turned it false, and three controls (an ask, a queue row and
   a debt for another benchmark) left it true. The run found that the replaced-key count, two
   subqueries deep, joined every manifest; `.correlate(manifest, expected)` fixed it.
-- On the same database, a routing pass over one family ask took a median of 6.2 ms, and the
-  reader step on a 20-task, four-configuration benchmark took 42.2 ms narrowed to one family and
-  57.2 ms whole (10 warm runs each).
+- On the same database, a routing pass over one family ask took a median of 7.1 ms, and the
+  reader step on a 20-task, four-configuration benchmark took 44.6 ms narrowed to one family and
+  56.3 ms whole (10 warm runs each).
 - Write cost on that scratch database (2026-12-16): 31 timed pairs per case after 5 warm, each
   pair run with the capture triggers on and off back to back in a shuffled order. Loads are
   `/proc/loadavg`'s 1-minute figure, which refreshes every 5 s, so one short run reads one value.
