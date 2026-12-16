@@ -22,6 +22,12 @@ covers:
   - "services/api/src/ge_api/services/publication_search.py"
   - "services/api/migrations/versions/20261209_benchmark_search_chunks.py"
   - "services/api/tests/test_publication_search.py"
+  - "scripts/generate_search_words.py"
+  - "scripts/search-words.generated.json"
+  - "services/zero/src/search-words.generated.ts"
+  - "web/src/data/__fixtures__/search-words.json"
+  - "services/api/tests/test_generate_search_words.py"
+  - "web/src/data/search-words.generated.test.ts"
 ---
 
 # Catalog search index
@@ -156,6 +162,39 @@ Production's total was not yet measured.
 On 2026-12-11, a single zqlite view with matching chunks preserved the per-word publication IDs
 for three synthetic terms. Its results serialized to 6.51 MB of JSON when those terms matched,
 compared with 29.9 KB for the separate publication views. The Library keeps the per-word views.
+
+### Generated word rule
+
+STA-938 pins the Python 3.13 behavior of `catalog_search.search_tokens` and `split_words`.
+Lowercase the whole input without normalization or case folding. Split on Python whitespace
+and NUL, keeping punctuation and U+FEFF. U+0085 and U+001C through U+001F separate words.
+Cut each query token into consecutive pieces of 100 code points after lowering, then keep
+the first occurrence of each piece. An empty result adds no keyword filter.
+
+Run `uv run python scripts/generate_search_words.py` from the repository root to regenerate
+`services/zero/src/search-words.generated.ts` and `scripts/search-words.generated.json`.
+The TypeScript exports `pinnedLower`, `isSearchSeparator` for one character and `splitSearchWords`.
+The SQL migration should copy the JSON numbers into its own versioned definition so later
+regeneration cannot change an existing migration. Generating the files leaves the live
+readers, writers and stored chunks unchanged.
+
+All range endpoints are inclusive decimal Unicode code points. Each range table is sorted
+by its first endpoint and has no overlaps.
+
+| JSON field | Meaning |
+|---|---|
+| `unicodeVersion` | Python's Unicode database version, `15.1.0`. |
+| `width` | Query piece width from `SEARCH_WORD_CHARACTERS`. |
+| `separators` | Each `[first,last]` separates tokens. |
+| `lower` | For each `[first,last,delta]`, add `delta` to the input code point. |
+| `expansions` | Replace the first code point of each row with all remaining code points in order. U+0130 becomes U+0069 U+0307. |
+| `ignorable` | Skip each `[first,last]` when looking for neighbors of capital sigma. |
+| `cased` | Each `[first,last]` counts as cased after skipping ignorable neighbors. |
+
+For U+03A3, look in both directions in the original input. Use final sigma (U+03C2)
+when the nearest non-ignored predecessor is cased and the next non-ignored character
+is absent or uncased. Otherwise use the ordinary lowercase mapping. Code points with
+no mapping remain unchanged. Python and Vitest share `web/src/data/__fixtures__/search-words.json`.
 
 ## Serving
 

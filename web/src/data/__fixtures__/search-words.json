@@ -1,0 +1,104 @@
+[
+  {
+    "name": "A7 pair with 19 decimal words",
+    "input": "0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 \ua7ce \ua7cf",
+    "lower": "0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 \ua7ce \ua7cf",
+    "words": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "\ua7ce", "\ua7cf"]
+  },
+  {
+    "name": "NEL, file separator and NUL",
+    "input": "a\u0085b\u001cc\u0000d",
+    "lower": "a\u0085b\u001cc\u0000d",
+    "words": ["a", "b", "c", "d"]
+  },
+  {
+    "name": "only separators",
+    "input": "\u0000\u0085\u001c",
+    "lower": "\u0000\u0085\u001c",
+    "words": []
+  },
+  {
+    "name": "BOM alone",
+    "input": "\ufeff",
+    "lower": "\ufeff",
+    "words": ["\ufeff"]
+  },
+  {
+    "name": "BOM edges",
+    "input": "\ufeffdog\ufeff",
+    "lower": "\ufeffdog\ufeff",
+    "words": ["\ufeffdog\ufeff"]
+  },
+  {
+    "name": "duplicates and literal punctuation",
+    "input": "Ab ab AB C++ C_%\\",
+    "lower": "ab ab ab c++ c_%\\",
+    "words": ["ab", "c++", "c_%\\"]
+  },
+  {
+    "name": "expansion after 99 supplementary characters",
+    "input": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀İ",
+    "lower": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀i\u0307",
+    "words": ["😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀i", "\u0307"]
+  },
+  {
+    "name": "deduplicate after slicing",
+    "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "lower": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "words": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+  },
+  {
+    "name": "uncased A7 neighbors",
+    "input": "AΣ\ua7ce \ua7ceΣ AΣ\ua7cfA",
+    "lower": "aς\ua7ce \ua7ceσ aς\ua7cfa",
+    "words": ["aς\ua7ce", "\ua7ceσ", "aς\ua7cfa"]
+  },
+  {
+    "name": "final, medial and isolated sigma",
+    "input": "ΟΣ ΟΣΑ Σ ΣΣΣ",
+    "lower": "ος οσα σ σσς",
+    "words": ["ος", "οσα", "σ", "σσς"]
+  },
+  {
+    "name": "ignore combining marks on both sides",
+    "input": "Α\u0301Σ\u0301 Α\u0301Σ\u0301Α",
+    "lower": "α\u0301ς\u0301 α\u0301σ\u0301α",
+    "words": ["α\u0301ς\u0301", "α\u0301σ\u0301α"]
+  },
+  {
+    "name": "case ignorable even when cased",
+    "input": "AΣ\u0345 \u0345Σ",
+    "lower": "aς\u0345 \u0345σ",
+    "words": ["aς\u0345", "\u0345σ"]
+  },
+  {
+    "name": "context across a piece boundary",
+    "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaΣA",
+    "lower": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaσa",
+    "words": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaσ", "a"]
+  },
+  {
+    "name": "U+10D50 alone stays unchanged in Unicode 15.1",
+    "input": "\ud803\udd50",
+    "lower": "\ud803\udd50",
+    "words": ["\ud803\udd50"]
+  },
+  {
+    "name": "supplementary case and sigma",
+    "input": "𐐀Σ AΣ𐐀",
+    "lower": "𐐨ς aσ𐐨",
+    "words": ["𐐨ς", "aσ𐐨"]
+  },
+  {
+    "name": "no case folding or normalization",
+    "input": "İSTANBUL K É E\u0301 ẞ",
+    "lower": "i\u0307stanbul k é e\u0301 ß",
+    "words": ["i\u0307stanbul", "k", "é", "e\u0301", "ß"]
+  },
+  {
+    "name": "empty",
+    "input": "",
+    "lower": "",
+    "words": []
+  }
+]
