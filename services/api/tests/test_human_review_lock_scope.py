@@ -86,7 +86,7 @@ def _family_key(family: TaskFamily) -> str:
 
 
 def _benchmark_key(benchmark: UUID) -> str:
-    """The benchmark key its writers and its final deletion both take, spelled out."""
+    """The benchmark key its writers, archive and deletion all take, spelled out."""
     return f"human-review-benchmark:{benchmark}"
 
 
@@ -155,8 +155,8 @@ async def test_benchmark_keys_match_within_a_benchmark_and_differ_across() -> No
 
 
 async def test_benchmark_deletion_holds_its_writers_key_alone_and_exclusively() -> None:
-    """A benchmark's final deletion takes, in one statement that reads no table, the key
-    every writer in any of its scopes holds shared."""
+    """A benchmark's archive and each deletion transaction take, in one statement that
+    reads no table, the key every writer in any of its scopes holds shared."""
     from ge_api.services.human_review_access import lock_benchmark_reviews
 
     transaction = _Transaction()
