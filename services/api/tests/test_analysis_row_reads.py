@@ -75,6 +75,10 @@ async def test_jobs_target_is_read_from_the_body(monkeypatch, app: FastAPI) -> N
 
     assert response.status_code == 200
     assert "job_id" not in str(response.request.url)
+    # The target is checked for this caller before anything is listed.
+    target = analyses._target.await_args
+    assert target.args[2].user_id == "contributor"
+    assert target.kwargs == {"shared_read": True}
     assert listed.await_args.kwargs["limit"] is None
     assert listed.await_args.kwargs["comparisons"] is False
     spec = listed.await_args.args[1]
