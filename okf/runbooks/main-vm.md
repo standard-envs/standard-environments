@@ -819,7 +819,7 @@ When `main`'s tip has no successful Build images run once its chain stops, beast
 healer repairs it, so a tick or a release can name the tip. It never dispatches Migrate: the
 hourly schedule, a release or a dispatch does that (ADR-0028), and until 2026-12-10 the
 healer dispatched Migrate whenever the tip was not live, which would deploy every merge 20
-minutes after it landed. Its moving check covers CI and Build runs only and it never dispatches
+minutes after it landed. It dispatches only CI, Build images and the landing deploy, never
 Migrate, so a Migrate run waiting for the `database-migration-dev` reviewer is not repaired by it.
 `ge-release-healer.timer` runs `scripts/release_healer.py` every 5 minutes from
 `~/ge-release`; a tick takes about 8 seconds, and the service stops one at 4 minutes. After
