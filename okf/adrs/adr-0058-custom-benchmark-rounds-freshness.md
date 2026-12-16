@@ -98,32 +98,32 @@ pass 3 and a per-header coverage proof captured atomically with the stored page.
 
 Replayed on an isolated migrated PostgreSQL 18.7 cluster (`1b6d2fb52966` -> `868a9c4e2d1f`,
 `READ COMMITTED`, `deadlock_timeout = 100ms`, quiet interleaved 25-repeat `pg18_quiet_proof.py`
-via `board ran STA-868A`; `uptime` load `3.07` before, `7.36` after):
+via `board ran STA-868A` on commit `ca06632e8`; `uptime` load `3.72` before, `3.91` after):
 
 - **`generation` `ADD COLUMN` lock and table rewrite:** On 500 pre-existing `stored_benchmark_rounds`
   rows, `ALTER TABLE ... ADD COLUMN generation bigint GENERATED ALWAYS AS IDENTITY NOT NULL` took
   `AccessExclusiveLock` (plus `AccessShareLock`, `ShareLock` during the rewrite), **rewrote the
-  table** (`relfilenode` changed), and completed in `3.433 ms` isolated (`2531.13 ms` full Alembic
+  table** (`relfilenode` changed), and completed in `3.874 ms` isolated (`3104.07 ms` full Alembic
   upgrade). Production `stored_benchmark_rounds` holds one row per built custom benchmark, and
   `services/api/migrations/env.py` applies `bound_lock_waits` (2 s `lock_timeout`) to every
   migration transaction.
 - **No-op watched write cost (25 warm interleaved repeats on identical freshly seeded DBs, no
   `TRUNCATE` in loop; target `<= +10%`):**
-  - `trial_outcomes` `projected_at`-only update (200 rows, 0 queued): `4.8053 ms` (min `1.9401`,
-    max `16.5478`, WAL `75,576 B`) -> `4.7468 ms` (min `2.1133`, max `21.4558`, WAL `74,344 B`),
-    **`-1.22%`**, WAL delta `-1,232 B` (within noise; 0 revision bumps).
-  - `run_group_attempt_executions` retry-decision update (100 rows, 0 queued): `2.9603 ms` (min
-    `2.2195`, max `4.6926`, WAL `11,256 B`) -> `3.0416 ms` (min `2.3749`, max `8.7523`, WAL
-    `11,280 B`), **`+2.75%`**, WAL delta `+24 B` (0 revision bumps).
+  - `trial_outcomes` `projected_at`-only update (200 rows, 0 queued): `4.1384 ms` (min `1.4893`,
+    max `7.3653`, WAL `74,168 B`) -> `4.3367 ms` (min `1.6958`, max `6.8470`, WAL `74,544 B`),
+    **`+4.79%`**, WAL delta `+376 B` (0 revision bumps).
+  - `run_group_attempt_executions` retry-decision update (100 rows, 0 queued): `2.0156 ms` (min
+    `1.8623`, max `4.5819`, WAL `11,096 B`) -> `2.0667 ms` (min `1.9280`, max `4.8400`, WAL
+    `11,072 B`), **`+2.54%`**, WAL delta `-24 B` (0 revision bumps).
 - **Queued write cost and pass-3 commit settle (25 warm interleaved repeats):**
-  - `trial_outcomes` 50-row insert into 1 group: `2.6964 ms` (min `2.2225`, max `8.8773`, WAL
-    `35,160 B`) -> `2.9544 ms` (min `2.3429`, max `7.6612`, WAL `35,624 B`; `+0.2580 ms`, `+464 B`
-    WAL per queued group).
-  - `run_group_jobs` 50-row insert into 1 group: `2.4031 ms` (min `2.0152`, max `6.6090`, WAL
-    `47,072 B`) -> `2.6177 ms` (min `2.2383`, max `4.1848`, WAL `45,712 B`; `+0.2146 ms` per queued
-    group).
-  - Standalone pass-3 commit settle (10 queued groups): `0.4816 ms` median (min `0.3046`, max
-    `0.9004`), `4,728 B` WAL (`~0.048 ms` and `~473 B` per settled group).
+  - `trial_outcomes` 50-row insert into 1 group: `1.8756 ms` (min `1.7157`, max `2.1930`, WAL
+    `34,520 B`) -> `2.0797 ms` (min `1.8554`, max `2.5668`, WAL `35,712 B`; `+0.2041 ms`,
+    `+1,192 B` WAL per queued group).
+  - `run_group_jobs` 50-row insert into 1 group: `1.9862 ms` (min `1.7791`, max `2.6007`, WAL
+    `44,208 B`) -> `2.1339 ms` (min `2.0009`, max `2.4803`, WAL `48,496 B`; `+0.1477 ms`,
+    `+4,288 B` WAL per queued group).
+  - Standalone pass-3 commit settle (10 queued groups): `0.3101 ms` median (min `0.2580`, max
+    `0.5796`), `4,728 B` WAL (`~0.031 ms` and `~473 B` per settled group).
 - **Behavior, `asyncpg` array binds, 4-pass lock order, and round-trip:** Passed `asyncpg` binary
   execution of `rounds_coverage_statement` with both empty `[]` and populated `uuid[]` binds, all
   write paths (`INSERT`, `UPDATE`, `ON CONFLICT DO UPDATE` both halves, `COPY`, `DELETE` no-op,
@@ -143,7 +143,7 @@ via `board ran STA-868A`; `uptime` load `3.07` before, `7.36` after):
   rebuilds begin populating `coverage_*` columns immediately while existing headers remain `NULL`
   (`unknown`) until rebuilt.
 - Adding `generation` as `GENERATED ALWAYS AS IDENTITY NOT NULL` rewrites `stored_benchmark_rounds`
-  under `AccessExclusiveLock` once during the migration (measured `3.433 ms` on 500 rows).
+  under `AccessExclusiveLock` once during the migration (measured `3.874 ms` on 500 rows).
 - **Stored dataset rounds parity note:** `stored_dataset_rounds` does not receive this per-run-group
   freshness proof because public dataset rounds already use commit-time withdrawal (`withdrawal_seq`,
   `published`, `scores_updating`, `scores_stale`) under [ADR-0053](adr-0053-stored-dataset-rounds-withdrawal.md)
