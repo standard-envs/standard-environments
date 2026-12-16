@@ -1,0 +1,36 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent4/sta-859c-shadow-review-requests"
+  at: "2026-12-16T18:25:53.488423Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for STA-859, review requests, recipients, capture, prepare_reviews, prepare_human_reviews, human-review-repair, shadow expansion, review_prepared_at and human_reviews.py. Read the matching reconcile sections in temporal-orchestration and worker-loop only. The cadence and claims stay unchanged. Both say newest where the existing selector checks any pending round. No full reread."
+- note: "okf/architectures/campaigns.md"
+  by: "agent4/sta-859c-shadow-review-requests"
+  at: "2026-12-16T18:25:53.488423Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for STA-859, review requests, recipients, capture, prepare_reviews, prepare_human_reviews, human-review-repair, shadow expansion, review_prepared_at and human_reviews.py. Read the matching reconcile sections in temporal-orchestration and worker-loop only. The cadence and claims stay unchanged. Both say newest where the existing selector checks any pending round. No full reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent4/sta-859c-shadow-review-requests"
+  at: "2026-12-16T18:25:53.488423Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for STA-859, review requests, recipients, capture, prepare_reviews, prepare_human_reviews, human-review-repair, shadow expansion, review_prepared_at and human_reviews.py. Read the matching reconcile sections in temporal-orchestration and worker-loop only. The cadence and claims stay unchanged. Both say newest where the existing selector checks any pending round. No full reread."
+- note: "okf/architectures/task-qa.md"
+  by: "agent4/sta-859c-shadow-review-requests"
+  at: "2026-12-16T18:25:53.488423Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for STA-859, review requests, recipients, capture, prepare_reviews, prepare_human_reviews, human-review-repair, shadow expansion, review_prepared_at and human_reviews.py. Read the matching reconcile sections in temporal-orchestration and worker-loop only. The cadence and claims stay unchanged. Both say newest where the existing selector checks any pending round. No full reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent4/sta-859c-shadow-review-requests"
+  at: "2026-12-16T18:25:53.488423Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for STA-859, review requests, recipients, capture, prepare_reviews, prepare_human_reviews, human-review-repair, shadow expansion, review_prepared_at and human_reviews.py. Read the matching reconcile sections in temporal-orchestration and worker-loop only. The cadence and claims stay unchanged. Both say newest where the existing selector checks any pending round. No full reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent4/sta-859c-shadow-review-requests"
+  at: "2026-12-16T18:25:53.488423Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for STA-859, review requests, recipients, capture, prepare_reviews, prepare_human_reviews, human-review-repair, shadow expansion, review_prepared_at and human_reviews.py. Read the matching reconcile sections in temporal-orchestration and worker-loop only. The cadence and claims stay unchanged. Both say newest where the existing selector checks any pending round. No full reread."
