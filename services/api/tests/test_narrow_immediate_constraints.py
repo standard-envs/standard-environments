@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.base import Base
 from ge_api.db.tables import Analysis
 from ge_api.services import analysis_deletion as deletion_service
 from ge_api.services import harbor_dataset_publish as publish_service
@@ -197,7 +198,10 @@ def _patch_publish_tail(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> N
     """Stub post-flush publication helpers so their relative order is recorded."""
 
     def _recorder(label: str) -> AsyncMock:
+        """Build an async stub that records *label* into *events*."""
+
         async def _fn(*_args: object, **_kwargs: object) -> list[object]:
+            """Record invocation order and return an empty list."""
             events.append(label)
             return []
 
@@ -289,6 +293,7 @@ async def test_publish_locked_surfaces_each_canonical_validator_failure_at_flush
     _patch_publish_tail(monkeypatch, events)
 
     def _fail() -> None:
+        """Record failure and raise IntegrityError for *validator_name*."""
         events.append(f"fail:{validator_name}")
         raise IntegrityError("SET CONSTRAINTS", {}, Exception(validator_name))
 
@@ -427,15 +432,59 @@ async def test_delete_analysis_refuses_predecessor_violation_before_file_removal
     assert "deferred:viewer_callback" not in events
 
 
+async def test_delete_analysis_keeps_rows_uncommitted_when_file_deletion_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Failed file deletion aborts before commit so DB rows stay intact for retry."""
+    events: list[str] = []
+    root = _sample_analysis()
+    token = _patch_deletion_helpers(monkeypatch, root)
+    session = _OrderRecordingSession(
+        events=events,
+        deferred_callbacks={},
+        locked_rows=[root],
+    )
+    store = AsyncMock()
+
+    async def _fail_delete(_prefix: str) -> int:
+        """Record file removal attempt and raise an object-store error."""
+        events.append("delete_prefix")
+        raise OSError("storage unavailable")
+
+    store.delete_prefix = AsyncMock(side_effect=_fail_delete)
+
+    with pytest.raises(OSError, match="storage unavailable"):
+        await delete_analysis(
+            session,  # type: ignore[arg-type]
+            root,
+            Principal(user_id="admin-1", role=Role.ADMIN, display_name="Admin"),
+            token,
+            store,
+        )
+
+    assert "delete_prefix" in events
+    assert "commit" not in events
+
+
+def _strip_downgrade(source: str, tree: ast.Module) -> str:
+    """Return *source* with its `downgrade` function body removed."""
+    lines = source.splitlines(keepends=True)
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "downgrade":
+            start = node.lineno - 1
+            end = node.end_lineno or node.lineno
+            return "".join(lines[:start] + lines[end:])
+    return source
+
+
 def _ordered_migration_upgrades() -> list[tuple[Path, str]]:
-    """Return every migration file and its upgrade() source in revision chain order."""
+    """Return every migration file and its non-downgrade source in revision order."""
     by_rev: dict[str, tuple[str | None, Path, str]] = {}
     for path in sorted(_MIGRATIONS_DIR.glob("*.py")):
         source = path.read_text()
         tree = ast.parse(source, filename=str(path))
         rev: str | None = None
         down: str | None = None
-        upgrade_src = ""
         for node in tree.body:
             if isinstance(node, ast.Assign):
                 for target in node.targets:
@@ -452,15 +501,14 @@ def _ordered_migration_upgrades() -> list[tuple[Path, str]]:
                     rev = ast.literal_eval(node.value)
                 elif node.target.id == "down_revision":
                     down = ast.literal_eval(node.value)
-            elif isinstance(node, ast.FunctionDef) and node.name == "upgrade":
-                upgrade_src = ast.get_source_segment(source, node) or ""
         if rev is not None:
-            by_rev[rev] = (down, path, upgrade_src)
+            by_rev[rev] = (down, path, _strip_downgrade(source, tree))
 
     ordered: list[tuple[Path, str]] = []
     visited: set[str] = set()
 
     def visit(rev: str) -> None:
+        """Depth-first walk of migration ancestors before visiting *rev*."""
         if rev in visited or rev not in by_rev:
             return
         down, path, upgrade_src = by_rev[rev]
@@ -475,6 +523,101 @@ def _ordered_migration_upgrades() -> list[tuple[Path, str]]:
     for rev in sorted(by_rev):
         visit(rev)
     return ordered
+
+
+_DELETION_DIRECT_TABLES = frozenset(
+    {"analyses", "deleted_analysis_runs", "deleted_analysis_trees"}
+)
+_DELETION_IMMEDIATE_TRIGGER_TARGETS = frozenset(
+    {
+        "completed_rounds",
+        "plugin_history_runs",
+        "activity_in_flight_deltas",
+        "activity_launch_buckets",
+    }
+)
+
+
+def _deletion_reachable_tables() -> set[str]:
+    """Return direct, FK-cascade, and immediate-trigger tables touched by deletion."""
+    reachable = set(_DELETION_DIRECT_TABLES) | set(_DELETION_IMMEDIATE_TRIGGER_TARGETS)
+    changed = True
+    while changed:
+        changed = False
+        for table in Base.metadata.tables.values():
+            if table.name in reachable:
+                continue
+            if any(fk.column.table.name in reachable for fk in table.foreign_keys):
+                reachable.add(table.name)
+                changed = True
+    return reachable
+
+
+def _call_string_arg(node: ast.expr) -> str | None:
+    """Unwrap a string literal or `op.f("...")` call argument."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "f"
+        and node.args
+    ):
+        return _call_string_arg(node.args[0])
+    return None
+
+
+def _active_deferrable_on_tables(
+    migration_sources: list[tuple[Path, str]],
+    tables: set[str],
+) -> set[tuple[str, str]]:
+    """Return active `(table, name)` deferrable triggers/FKs on *tables*."""
+    active: set[tuple[str, str]] = set()
+    create_trg = re.compile(
+        r"CREATE\s+CONSTRAINT\s+TRIGGER\s+(\w+)\s+.*?\bON\s+(?:public\.)?(\w+)\b",
+        re.IGNORECASE | re.DOTALL,
+    )
+    drop_trg = re.compile(
+        r"DROP\s+TRIGGER\s+(?:IF\s+EXISTS\s+)?(\w+)\s+ON\s+(?:public\.)?(\w+)\b",
+        re.IGNORECASE,
+    )
+
+    for path, src in migration_sources:
+        for match in drop_trg.finditer(src):
+            name, tbl = match.group(1), match.group(2)
+            if tbl in tables:
+                active.discard((tbl, name))
+        for match in create_trg.finditer(src):
+            name, tbl = match.group(1), match.group(2)
+            if tbl in tables:
+                active.add((tbl, name))
+        try:
+            tree = ast.parse(src, filename=str(path))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(
+                node.func, ast.Attribute
+            ):
+                continue
+            attr = node.func.attr
+            if attr == "drop_constraint" and len(node.args) >= 2:
+                cname = _call_string_arg(node.args[0])
+                tbl = _call_string_arg(node.args[1])
+                if cname and tbl and tbl in tables:
+                    active.discard((tbl, cname))
+            elif attr == "create_foreign_key" and len(node.args) >= 2:
+                cname = _call_string_arg(node.args[0])
+                tbl = _call_string_arg(node.args[1])
+                deferrable = any(
+                    kw.arg == "deferrable"
+                    and isinstance(kw.value, ast.Constant)
+                    and kw.value.value is True
+                    for kw in node.keywords
+                )
+                if cname and tbl and tbl in tables and deferrable:
+                    active.add((tbl, cname))
+    return active
 
 
 def test_canonical_validation_constraints_match_migrations() -> None:
@@ -510,3 +653,39 @@ def test_predecessor_constraint_matches_migrations() -> None:
             )
     assert deletion_service.PREDECESSOR_CONSTRAINT == "fk_analyses_previous_analysis_id"
     assert deferrable_state is True
+
+
+def test_analysis_deletion_closure_has_only_predecessor_deferrable() -> None:
+    """Only the predecessor FK is deferrable across all tables touched by deletion."""
+    closure = _deletion_reachable_tables()
+    assert closure >= _DELETION_DIRECT_TABLES
+    assert closure >= _DELETION_IMMEDIATE_TRIGGER_TARGETS
+
+    metadata_deferrable = {
+        (table.name, constraint.name)
+        for name in closure
+        for table in [Base.metadata.tables[name]]
+        for constraint in table.constraints
+        if getattr(constraint, "deferrable", False)
+    }
+    assert metadata_deferrable == {
+        ("analyses", deletion_service.PREDECESSOR_CONSTRAINT)
+    }
+
+    upgrades = _ordered_migration_upgrades()
+    active = _active_deferrable_on_tables(upgrades, closure)
+    assert active == {("analyses", deletion_service.PREDECESSOR_CONSTRAINT)}
+
+    # Negative check: adding a deferrable trigger on any deletion table is caught.
+    synthetic = [
+        *upgrades,
+        (
+            Path("synthetic_future.py"),
+            "CREATE CONSTRAINT TRIGGER trg_future_settle "
+            "AFTER DELETE ON completed_rounds "
+            "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION noop();",
+        ),
+    ]
+    assert ("completed_rounds", "trg_future_settle") in _active_deferrable_on_tables(
+        synthetic, closure
+    )
