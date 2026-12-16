@@ -655,14 +655,25 @@ def test_compute_usage_guide_says_which_months_the_list_holds():
         assert source in text, source
 
 
-def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
-    """Install says se is unpublished, runs from a clone and names the Python floor.
-    The se and ge scripts run the app that has doctor."""
+def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
+    """Check both PyPI install commands and the checkout setup."""
     declared = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text())
     floor = declared["project"]["requires-python"].removeprefix(">=")
     install = _inline(_block("cli", "cli-set-up-p")["content"])
-    assert "not published" in install
-    assert "checkout" in install and "clone" in install
+    assert "not published" not in install
+    assert (
+        _inline(_block("cli", "cli-install-uv")["content"])
+        == "uv tool install standardenvs==0.1.0"
+    )
+    assert (
+        _inline(_block("cli", "cli-install-pip")["content"])
+        == "pip install standardenvs==0.1.0"
+    )
+    check = _inline(_block("cli", "cli-install-check")["content"])
+    assert "se --help" in check
+    assert "se task init" in check and "pip" in check and "Harbor 0.28.0" in check
+    checkout = _inline(_block("cli", "cli-checkout")["content"])
+    assert "checkout" in checkout and "clone" in checkout
     assert f"Python {floor}" in install
     scripts = declared["project"]["scripts"]
     for name in ("se", "ge"):

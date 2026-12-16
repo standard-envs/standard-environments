@@ -99,14 +99,9 @@ workflow and environment.
 4. After both distributions from the approved release are on PyPI and the smoke
    command succeeds, update `landing/src/pages/docs/cli.astro` and the in-app guide
    in `services/api/src/ge_api/docs_seed/cli.json`.
-   For the first release, replace the pending-release text with
-   `uv tool install standardenvs==<version>` and `pip install standardenvs==<version>`,
-   substituting the verified `VERSION`. For a later release, update both existing
-   pins to that version. Update `landing/tests/landing-build.test.mjs` to expect
-   the same version in either case.
-
-Use the repository checkout instructions in the CLI guide until the first
-release is available on PyPI.
+   Pin both `uv tool install standardenvs==<version>` and `pip install standardenvs==<version>`
+   to the verified version. Update the expected commands in
+   `landing/tests/landing-build.test.mjs` and `services/api/tests/test_docs_seed_content.py`.
 
 ## Recover a partial upload
 
