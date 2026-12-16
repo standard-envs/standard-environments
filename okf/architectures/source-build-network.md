@@ -55,9 +55,9 @@ only the task's hosts. Entries are exact lowercase DNS names: no wildcards, IP l
 URLs, custom ports, or implicit subdomains. Only TCP ports 80 and 443 are allowed.
 Private and special IP destinations remain forbidden even for an approved name.
 A host with a reviewed companion row (`ge_core/harbor/host_companions.py`) brings its
-companions into the proxy's matchers, so an installer can follow its first-party redirect
-or download its own binaries. `astral.sh` sends the uv installer to `releases.astral.sh`;
-the script from `sh.rustup.rs` downloads Rust binaries from `static.rust-lang.org`, and the
+companions into the proxy's matchers for redirects, downloads and changes to default
+package hosts. `astral.sh` sends the uv installer to `releases.astral.sh`.
+The script from `sh.rustup.rs` downloads Rust binaries from `static.rust-lang.org`, and the
 cargo it installs reads `index.crates.io` and `static.crates.io`; a task that lists
 `deb.nodesource.com` also reaches `nodejs.org`, where node-gyp fetches headers for a native
 module with no prebuilt;
@@ -65,6 +65,12 @@ the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pyt
 Gradle 8.7 distributions from `services.gradle.org` and `downloads.gradle.org` redirect via
 `github.com` to `release-assets.githubusercontent.com`, so each row carries both hosts. A
 task listing either Gradle host gains host-wide access to both through the proxy's matchers.
+Alpine 3.25 names `cdn.alpinelinux.org` directly in `/etc/apk/repositories`.
+Listing the previous default, `dl-cdn.alpinelinux.org`, grants host-wide access to
+both hosts for the build daemon and `RUN`. Listing the new host alone grants no
+access to the old one. Independently of the build policy, every offered harness's
+setup list includes both because `INSTALLER_HOSTS` includes the old host.
+The runner can withhold that list when the agent CLIs are already in the image.
 `go.dev`'s row holds `proxy.golang.org` and `sum.golang.org`, which the `go` it installs
 reaches on its first build (job 37f0ec2b). `playwright.azureedge.net` (older Playwright's
 browser CDN) and `cdn.playwright.dev` (newer Playwright's FFmpeg path) each 307 to
@@ -113,8 +119,9 @@ what a build in each of the nine gcpbatch placement regions (Cloud Build) and an
 were sent to on 2026-11-05. The
 declared policy, its approval and the bundle digest are unchanged; only the matchers the
 proxy loads (daemon and RUN ports alike) and the agent setup hosts derived in
-`harness_hosts.py` carry the companions. A row needs an observed first-party redirect
-or installer download, or an official package index's first-party distribution link.
+`harness_hosts.py` carry the companions. A row needs an observed first-party redirect,
+installer download, official package index's first-party distribution link, or first-party
+replacement of a default package host.
 `BUILD_PLATFORM_HOSTS` (`dl.google.com`, `deb.nodesource.com`, and the inferred
 `node-precompiled-binaries.grpc.io`) joins the proxy's matchers for every allowlist-mode
 source build and never an agent's setup hosts; `mode = "none"` builds stay offline. Only
