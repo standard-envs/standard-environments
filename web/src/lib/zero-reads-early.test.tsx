@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EARLY_MINT_SCRIPT, viewerScope } from "./early-mint";
 import { useZeroNoClientReason } from "./zero-connection";
 import { ZeroReadProvider, useZeroReadClient } from "./zero-reads";
-import { resetSync, sync } from "./zero-reads.test-support";
+import { resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 const VIEWER = { userId: "alice", role: "contributor", canReview: false, email: "alice@example.test" } as const;
 const mode = vi.hoisted(() => ({ isDevelopment: false }));
@@ -150,6 +150,52 @@ it("replaces an answer from an API older than the scope fields with one ordinary
   posts[1].resolve(answer({ token: "fresh-jwt" }));
   await waitFor(() => expect(screen.getByTestId("client")).toHaveTextContent("mounted"));
   expect(sync.options[0]).toMatchObject({ auth: "fresh-jwt" });
+});
+
+/** An older API's answer: a token and no scope fields. */
+const legacy = (token: string) => Response.json({ token, expires_at: Math.floor(Date.now() / 1000) + 300, permissions_generation: 3 });
+
+it("builds no client when an older API's token names another account, and tells the session", async () => {
+  const changed = vi.fn();
+  window.addEventListener("ge-account-changed", changed);
+  try {
+    await mount();
+    posts[0].resolve(legacy(syncJwt("legacy-jwt", "mallory")));
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    expect(sync.options).toHaveLength(0);
+  } finally {
+    window.removeEventListener("ge-account-changed", changed);
+  }
+});
+
+it("builds no client and blocks nothing when an older API's token names no readable account", async () => {
+  const changed = vi.fn();
+  window.addEventListener("ge-account-changed", changed);
+  try {
+    await mount();
+    posts[0].resolve(legacy("legacy-jwt"));
+    await waitFor(() => expect(screen.getByTestId("client")).toHaveTextContent("mint-failed"));
+    expect(sync.options).toHaveLength(0);
+    expect(changed).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("ge-account-changed", changed);
+  }
+});
+
+it("holds the ordinary mint that replaces an older API's early answer to its token's account", async () => {
+  const changed = vi.fn();
+  window.addEventListener("ge-account-changed", changed);
+  try {
+    runScript();
+    await mount();
+    posts[0].resolve(legacy(syncJwt("early-jwt", "alice")));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    posts[1].resolve(legacy(syncJwt("fresh-jwt", "mallory")));
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    expect(sync.options).toHaveLength(0);
+  } finally {
+    window.removeEventListener("ge-account-changed", changed);
+  }
 });
 
 it("replaces an answer whose request started 240 s before the provider took it with one ordinary mint", async () => {

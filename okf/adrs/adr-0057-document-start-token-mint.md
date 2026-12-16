@@ -44,7 +44,10 @@ verified `(app)` layout.
   ordinary, and refuses a partial triple. Development identity skips the comparison, because the
   bridge sends only `X-Dev-User` and the API's fixture need not match the page's switched role or
   review toggle. An early answer with no triple (an older API), or one whose
-  request started 240 s or more before the provider reads it, gets one ordinary mint.
+  request started 240 s or more before the provider reads it, gets one ordinary mint. A hosted page
+  holds an ordinary answer with no triple to its token's `sub`, read but not verified (`tokenSubject`):
+  a `sub` naming another user id blocks as a triple would, and a token with no readable `sub` is
+  refused as `mint-failed` without blocking.
 - **Another account first.** The script listens on `ge-benchmark-cache-v1` from before it posts. A
   different scope, sign-out's empty one included, aborts the mint and leaves a `changed` mark naming the
   viewer the document was rendered for. `BenchmarkSession` adopts the script's channel and, on a mark

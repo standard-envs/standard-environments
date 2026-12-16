@@ -47,3 +47,10 @@
   status: pass
   method: "Read all lines of okf/adrs/adr-0057-document-start-token-mint.md in full against web/src/app/(app)/layout.tsx:16,34-38 (dev branch renders no script; script under IdentityProvider), web/src/app/layout.tsx (no authenticatedIdentity, so the root renders before verification), web/next.config.ts and web/src/proxy.ts (no CSP or nonce), web/src/lib/early-mint.ts:38-80 (prerender/slot/BroadcastChannel skip, deadline timer and late-JSON check, 240 s expiry, slot reserved before fetch, onmessage set before fetch, changed = scope, pagehide), 115, zero-reads.tsx:138-179 (accept, malformed, dev skip, mint deadline, adopt pagehide/pageshow, legacy or 240 s answer gets one mint), 246, 257-269 (microtask take, prerenderingchange), benchmark-session.tsx:71,105,138,142, app-shell.tsx:29 (notice text) and routers/sync_reads.py:27-29. Two statements were corrected in this PR (the 240 s check runs when the provider reads the answer; the script never runs in a prerendering document). Not checkable against code: the Measurement section (from the 2026-12-16 experiment file) and the beforeInteractive queue claim (from the research verdict's reading of Next 16.4.6)."
   details: "New ADR for STA-463-EARLYMINT; reread after its last edit."
+- note: "okf/adrs/adr-0057-document-start-token-mint.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T16:33:11.262875Z"
+  kind: reread
+  status: pass
+  method: "Read all 94 lines of the ADR in full after its round-2 edit. Checked line 39 against early-mint.ts:11-12 (SYNC_TOKEN_PATH = API_BASE_URL + /sync/token, API_BASE_URL /api/ge) and lines 42-50 against zero-reads.tsx accept (legacy answer held to tokenSubject(token) vs userId on hosted pages, undefined subject throws Invalid credential, mismatch announces and throws) and adopt (a legacy early answer gets one ordinary mint), and early-mint.ts tokenSubject. git diff 24dc41aab on web/src and services shows code changed only in those hunks, so the other statements rest on the 14:41 full check; the Measurement section is not checkable against code."
+  details: "Scope bullet adds the legacy-answer subject check (PR 4080 round 2)."

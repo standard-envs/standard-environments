@@ -9,6 +9,9 @@ export const sync = { userId: "alice", identityReads: 0, options: [] as Record<s
 // Review (viewer-key follow-up), shown invalid: both test files that import this reset the counter in `afterEach(resetSync)`, and the one test that reads it takes deltas inside one render.
 /** The mocked `@/lib/identity`: the viewer is whoever `sync.userId` names, with a mixed-case email, and each call adds to `sync.identityReads`. */
 export const identityModule = { useIdentity: () => { sync.identityReads += 1; return { identity: { userId: sync.userId, email: `${sync.userId}@Example.test` } }; } };
+/** A sync token in the API's JWT shape naming *sub* (the current viewer by default), with *label* as its signature. */
+export const syncJwt = (label: string, sub: string = sync.userId) => [{ alg: "HS256", typ: "JWT" }, { sub, aud: "ge-zero", iss: "ge-api" }]
+  .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).concat(label).join(".");
 /** The mocked Zero schema module. */
 export const schemaModule = { schema: {} };
 /** The mocked Zero queries module: each query builder returns its arguments. */

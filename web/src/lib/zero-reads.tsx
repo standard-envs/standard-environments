@@ -22,7 +22,7 @@ import type { TaskFacetGroup } from "@/data/task-facets-zero";
 import type { Role } from "@/contracts";
 import { useIdentity } from "@/lib/identity";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
-import { announceAccountChange, mintedScope, renewIn, SYNC_TOKEN_PATH, takeEarlyMint, TOKEN_DEADLINE_MS, viewerScope, type EarlyHandoff } from "./early-mint";
+import { announceAccountChange, mintedScope, renewIn, SYNC_TOKEN_PATH, takeEarlyMint, TOKEN_DEADLINE_MS, tokenSubject, viewerScope, type EarlyHandoff } from "./early-mint";
 import {
   openCountedKeysetPage,
   openCustomMemberList,
@@ -138,11 +138,13 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
       const minted = mintedScope(payload);
       if (minted === "malformed") throw new Error("Invalid metadata sync credential.");
-      // Review finding (a scope-less answer skips this check), shown invalid: only an API older than STA-463 sends one, and no mint was checked
-      // before it. ge-release.sh swaps the API before the web, so a new page meets that API only after a new API fails to listen within
-      // HEALTH_TIMEOUT and the web swap runs anyway, until the following `compose up` replaces the old API container.
       // In development X-Dev-User carries only the id, so the API's fixture can differ from the page's switched role or review toggle.
-      if (!isDevelopment && minted !== "legacy" && minted !== scope) { announceAccountChange(scope); throw new Error("Metadata sync credential names another account."); }
+      if (!isDevelopment) {
+        // An API older than STA-463 names no scope fields, so its answer is held to its token's subject instead.
+        const subject = minted === "legacy" ? tokenSubject(payload.token) : undefined;
+        if (minted === "legacy" && subject === undefined) throw new Error("Invalid metadata sync credential.");
+        if (minted === "legacy" ? subject !== userId : minted !== scope) { announceAccountChange(scope); throw new Error("Metadata sync credential names another account."); }
+      }
       markToken(jsonAt);
       return { token: payload.token, startedAt, listGeneration: "permissions_generation" in payload && typeof payload.permissions_generation === "number" ? payload.permissions_generation : undefined,
         keyPrefix: "api_key_prefix" in payload && typeof payload.api_key_prefix === "string" ? payload.api_key_prefix : undefined };

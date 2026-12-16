@@ -8,7 +8,7 @@ import { fallbacks, visitFresh } from "@/test/beacons";
 import { resetVisibility, showDocument } from "@/test/visibility";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { ZeroReadProvider, useZeroBoardParts, useZeroCommunityBenchmarks, useZeroRepoImports, useZeroReplica, useZeroRows, useZeroRunList, useZeroRunsByFamily, useZeroTrialDisplay } from "./zero-reads";
-import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
+import { connectTo, openRows, pickRow, resetSync, runRow, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
@@ -27,7 +27,7 @@ const elapse = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsy
 const slowReplica = () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
 };
 /** Show a read's answer: pending, REST, its rows' ids or paths, or its one row as JSON (which holds a revocation marker's name). */
 const shownRead = (answer: unknown) => (answer === ZERO_PENDING ? "pending" : answer === undefined ? "rest" : Array.isArray(answer) ? answer.map((row) => row.jobId ?? row.path).join(",") || "empty" : JSON.stringify(answer));
@@ -368,7 +368,7 @@ deadlineCaseEach("2", async ({ useRead }) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   let release: () => void = () => undefined;
-  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { release = () => resolve(Response.json({ token: "sync-jwt", expires_at: 9999999999 })); })));
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { release = () => resolve(Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })); })));
   try {
     /** Show what one read returns. */
     function Probe() { return <span data-testid="read">{shownRead(useRead())}</span>; }

@@ -133,6 +133,18 @@ export function mintedScope(payload: object): string | "legacy" | "malformed" {
   return JSON.stringify([fields.user_id, fields.role, fields.can_review]);
 }
 
+/** The `sub` claim a sync token names, read only to compare with the page's viewer: this is not verification.
+ *  Undefined when the token is not a JWT with a string `sub`. */
+export function tokenSubject(token: string): string | undefined {
+  try {
+    const bytes = Uint8Array.from(atob((token.split(".")[1] ?? "").replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
+    const claims: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    return claims && typeof claims === "object" && "sub" in claims && typeof claims.sub === "string" ? claims.sub : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Milliseconds until a token must be renewed, by the page's monotonic clock since its request started.
  *  The server's `expires_at` is not compared with `Date.now()`: a page clock running ahead would fail every mint. */
 export function renewIn(startedAt: number): number {

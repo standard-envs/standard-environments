@@ -6,7 +6,7 @@ import { useVault } from "@/data/hooks";
 import { installFakeEventSource, liveWrapper } from "./live-events.test-support";
 import { ZERO_PENDING } from "./zero-connection";
 import { ZeroReadProvider, useZeroOrganizationBalance, useZeroOrganizationDetail, useZeroTrialDisplay, useZeroVaultOptions } from "./zero-reads";
-import { connectTo, listenerOf, resetSync, sync } from "./zero-reads.test-support";
+import { connectTo, listenerOf, resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
@@ -61,7 +61,7 @@ function mints(...replies: (() => Response)[]) {
   vi.stubGlobal("fetch", vi.fn(async () => replies[Math.min(call++, replies.length - 1)]()));
 }
 /** A mint reply naming the permission-list generation its token was minted under. */
-const minted = (token: string, generation = 4) => () => Response.json({ token, expires_at: 9999999999, permissions_generation: generation });
+const minted = (token: string, generation = 4) => () => Response.json({ token: syncJwt(token), expires_at: 9999999999, permissions_generation: generation });
 
 /** Fail the client's connect attempt with no reader mounted, then start Zero 1.12's retry, which clears the reason. */
 function failUnobserved() {
@@ -215,7 +215,7 @@ it("keeps the client and its rows when the viewer's permission list moves, and w
   await waitFor(() => expect(sync.views).toHaveLength(2));
   act(() => listenerOf(read.query)(read.row("granted"), "complete"));
   act(() => listenerOf({ viewer: {} })({ userId: "alice", displayScrubGeneration: 0, permissionsGeneration: 5 }, "complete"));
-  await waitFor(() => expect(sync.connect).toHaveBeenCalledWith({ auth: "second" }));
+  await waitFor(() => expect(sync.connect).toHaveBeenCalledWith({ auth: syncJwt("second") }));
   expect(sync.options).toHaveLength(1);
   expect(reading()).toBe("granted");
   act(() => listenerOf(read.query)(undefined, "complete"));
@@ -230,7 +230,7 @@ it("keeps the client and its rows through an ordinary refresh under the same lis
   await waitFor(() => expect(sync.views).toHaveLength(2));
   act(() => listenerOf(read.query)(read.row("granted"), "complete"));
   await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
-  await waitFor(() => expect(sync.connect).toHaveBeenCalledWith({ auth: "refreshed" }));
+  await waitFor(() => expect(sync.connect).toHaveBeenCalledWith({ auth: syncJwt("refreshed") }));
   expect(sync.options).toHaveLength(1);
   expect(reading()).toBe("granted");
 });

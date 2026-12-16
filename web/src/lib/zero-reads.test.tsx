@@ -8,7 +8,7 @@ import { zeroCustomBenchmark } from "@/data/custom-benchmarks.test-support";
 import { SYNC_TOKEN_PATH } from "./early-mint";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { zeroPackage, ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaign, useZeroCustomBenchmark, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
-import { connectTo, heldZeroImport, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
+import { connectTo, heldZeroImport, openRows, pickRow, resetSync, runRow, sync, syncJwt } from "./zero-reads.test-support";
 import { useZeroNoClientReason } from "./zero-connection";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -64,7 +64,7 @@ afterEach(() => { zeroPackage.load = gatedLoad; });
 function holdStart() {
   const imported = holdImport();
   let releaseMint: (() => void) | undefined;
-  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { releaseMint = () => resolve(Response.json({ token: "narrow-sync-jwt" })); })));
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { releaseMint = () => resolve(Response.json({ token: syncJwt("narrow-sync-jwt") })); })));
   return { releaseMint: () => releaseMint!(), releaseImport: imported.release, rejectImport: imported.reject };
 }
 
@@ -84,7 +84,7 @@ it("builds one client with the minted token once the mint and the import both re
   await waitFor(() => expect(heldZeroImport.asked).toBeGreaterThan(0));
   await act(async () => { start.releaseMint(); start.releaseImport(); });
   await waitFor(() => expect(sync.options).toHaveLength(1));
-  expect(sync.options[0]).toMatchObject({ userID: "alice", auth: "narrow-sync-jwt", kvStore: "mem" });
+  expect(sync.options[0]).toMatchObject({ userID: "alice", auth: syncJwt("narrow-sync-jwt"), kvStore: "mem" });
   expect(screen.getByTestId("client")).toHaveTextContent("mounted");
 });
 
@@ -145,14 +145,14 @@ it("leaves sync disabled without the explicit URL flag", async () => {
 
 it("uses only a dedicated sync credential and closes the old identity's replica", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  const fetch = vi.fn(async () => Response.json({ token: "narrow-sync-jwt", expires_at: 9999999999 }));
+  const fetch = vi.fn(async () => Response.json({ token: syncJwt("narrow-sync-jwt"), expires_at: 9999999999 }));
   vi.stubGlobal("fetch", fetch);
   const view = render(<ZeroReadProvider>REST content</ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(1));
   // The early script's path, so the two mints cannot drift apart.
   expect(fetch).toHaveBeenCalledWith(SYNC_TOKEN_PATH, expect.objectContaining({ method: "POST", cache: "no-store" }));
   // A hidden tab keeps its replica: the largest delay setTimeout accepts, since a larger one fires at once.
-  expect(sync.options[0]).toMatchObject({ userID: "alice", context: { userId: "alice", email: "alice@example.test" }, auth: "narrow-sync-jwt", kvStore: "mem", hiddenTabDisconnectDelay: 2 ** 31 - 1 });
+  expect(sync.options[0]).toMatchObject({ userID: "alice", context: { userId: "alice", email: "alice@example.test" }, auth: syncJwt("narrow-sync-jwt"), kvStore: "mem", hiddenTabDisconnectDelay: 2 ** 31 - 1 });
   sync.userId = "bob";
   view.rerender(<ZeroReadProvider>REST content</ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(2));
@@ -166,7 +166,7 @@ it.each(["task", "trial"])("retains a %s revocation marker when the sync connect
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ token: "sync-jwt", expires_at: 9999999999 })).mockResolvedValue(new Response(null, { status: 503 })));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })).mockResolvedValue(new Response(null, { status: 503 })));
     /** Observe content-free removal markers through the provider's credential refresh. */
     function Probe() {
       const task = useZeroTaskDisplay("task", true);
@@ -206,7 +206,7 @@ it("asks for the viewer once per read", () => {
 
 it.each(["task", "trial"])("preserves %s subscription cleanup and resource isolation", async (kind) => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Observe one display lane while its subscription identity changes. */
   function Probe({ resourceId, artifactPath, enabled }: { resourceId: string; artifactPath: string; enabled: boolean }) {
     const task = useZeroTaskDisplay(resourceId, enabled && kind === "task");
@@ -261,7 +261,7 @@ it.each(["task", "trial"])("preserves %s subscription cleanup and resource isola
 
 it("keeps a display row through a re-sync's partial answer, and takes a complete empty one as revocation", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show the trial display row the replica serves, or what the hook returns instead. */
   function Probe() { return <span data-testid="trial">{JSON.stringify(useZeroTrialDisplay("trial", "agent/trajectory.json", true))}</span>; }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
@@ -276,7 +276,7 @@ it("keeps a display row through a re-sync's partial answer, and takes a complete
 
 it("reads REST for an organization's members once the replica disconnects, and until the reconnect's re-sync completes", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show the organization row the replica serves, or "rest" when REST is to answer. */
   function Probe() {
     const detail = useZeroOrganizationDetail("acme", true);
@@ -299,7 +299,7 @@ it("reads REST for an organization's members once the replica disconnects, and u
 
 it("returns a board's parts once they arrive complete, and a revocation when they go", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show what the hook returns for one board. */
   function Probe({ id }: { id: string }) {
     const parts = useZeroBoardParts(id, true);
@@ -325,7 +325,7 @@ it("returns a board's parts once they arrive complete, and a revocation when the
 
 it("returns a campaign's tiles once they arrive complete, and a revocation when they go", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show what the hook returns for one campaign. */
   function Probe() {
     const tiles = useZeroCampaignTasks("c1", true);
@@ -378,7 +378,7 @@ function benchmarkSummaryReader(response?: Promise<Response>) {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   const starts: string[] = [];
   vi.stubGlobal("fetch", /** Serve the sync token separately from benchmark reads. */ async (url: string) => {
-    if (url === "/api/ge/sync/token") return Response.json({ token: "sync-jwt", expires_at: 9999999999 });
+    if (url === "/api/ge/sync/token") return Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 });
     starts.push(url);
     return response ?? Response.json({ has_updates: false });
   });
@@ -692,7 +692,7 @@ it("starts a new benchmark summary wait for each benchmark and viewer and detach
 
 it("keeps a campaign detail pending until the replica answers, then returns the row", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show what the detail hook returns: pending, the row, rest, or revoked. */
   function Probe() {
     const detail = useZeroCampaign("c1", true);
@@ -715,7 +715,7 @@ it("reads REST for a campaign detail that stays pending past the deadline", asyn
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
     /** Show whether the detail is still waiting or has gone to REST. */
     function Probe() {
       const detail = useZeroCampaign("c1", true);
@@ -736,7 +736,7 @@ it("reads REST for a campaign detail that stays pending past the deadline", asyn
 
 it("keeps a campaign detail pending across cached unknown rows until first complete, then preserves reconnects and revocations", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show pending, rest, revoked, or campaignId:viewersCount. */
   function Probe({ id }: { id: string }) {
     const detail = useZeroCampaign(id, true);
@@ -794,7 +794,7 @@ it("reads REST for a campaign detail whose cached unknown row stays incomplete p
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
     /** Show whether the detail is still waiting or has gone to REST. */
     function Probe() {
       const detail = useZeroCampaign("c1", true);
@@ -816,7 +816,7 @@ it("reads REST for a campaign detail whose cached unknown row stays incomplete p
 
 it("asks for the campaign cards on screen by id", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show which cards the hook returned. */
   function Probe() {
     const cards = useZeroCampaignCards(["c1", "c2"], true);
@@ -831,7 +831,7 @@ it("asks for the campaign cards on screen by id", async () => {
 
 it("keeps a list's rows through a disconnect and the reconnect's re-sync, until a complete answer replaces them (Q1)", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show which cards the hook returned. */
   function Probe() {
     const cards = useZeroCampaignCards(["c1"], true);
@@ -854,7 +854,7 @@ it("keeps a list's rows through a disconnect and the reconnect's re-sync, until 
 
 it.each([[true, "a1"], [false, "pending"]])("with keepWhilePending %s, a new id reads %s until its own first complete answer", async (keep, between) => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show what the hook returns for one id. */
   function Probe({ id }: { id: string }) {
     const rows = useZeroRows<{ jobId: string }>(id, openRows, pickRow, true, { keepWhilePending: keep });
@@ -876,7 +876,7 @@ it.each([[true, "a1"], [false, "pending"]])("with keepWhilePending %s, a new id 
 
 it.each([[true, "empty", "empty"], [false, "rest", "revoked"]])("with emptyIsAnswer %s, a complete empty answer reads %s first and %s after rows", async (answer, first, after) => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show what the hook returns for one id. */
   function Probe() {
     const rows = useZeroRows<{ jobId: string }>("a", openRows, pickRow, true, { emptyIsAnswer: answer });
@@ -905,7 +905,7 @@ const shownRuns = (rows: unknown) => (rows === ZERO_PENDING ? "pending" : rows =
 
 it("opens the runs list by its args, answers an empty window, and holds the last window until a cursor's first answer", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   const cursor = { jobId: "a2", submittedAt: 1, statusRank: 0, hasReward: false, bestReward: null };
   /** Show what the hook returns for the first window or the one after a cursor. */
   function Probe({ after }: { after?: boolean }) {
@@ -932,7 +932,7 @@ it("opens the runs list by its args, answers an empty window, and holds the last
 it.each([["list", (args: object) => useZeroRunList(args, true)], ["in-flight set", (args: object) => useZeroActiveRuns(args, true)]])(
   "holds the %s's rows through a change that keeps its submitter and shows none while another submitter's first answer loads", async (_name, read) => {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
     /** Show what the hook returns for one set of args. */
     function Probe({ args }: { args: object }) {
       return <span data-testid="runs">{shownRuns(read(args))}</span>;
@@ -960,7 +960,7 @@ it.each([["list", (args: object) => useZeroRunList(args, true)], ["in-flight set
 
 it("answers an empty first window as no runs, where a read of one granted row would wait", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show what the hook returns for a list that holds nothing. */
   function Probe() {
     return <span data-testid="runs">{shownRuns(useZeroRunList({ scope: {}, statuses: ["failed"] }, true))}</span>;
@@ -973,7 +973,7 @@ it("answers an empty first window as no runs, where a read of one granted row wo
 
 it("opens the in-flight runs by their args and leaves REST the answer when it is given none", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show what the hook returns for one scope, or for none a replica can take. */
   function Probe({ args }: { args?: { scope: { taskId: string } } }) {
     return <span data-testid="runs">{shownRuns(useZeroActiveRuns(args, true))}</span>;
@@ -993,7 +993,7 @@ it("opens the in-flight runs by their args and leaves REST the answer when it is
 it.each([["list", (args: object) => useZeroRunList(args, true)], ["in-flight set", (args: object) => useZeroActiveRuns(args, true)]])(
   "reads REST while a mounted replica cannot connect, and keeps the %s it showed through a disconnect", async (_name, read) => {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
     sync.connection = "connecting";
     sync.reason = "ConnectTimeout";
     /** Show what the hook returns while the replica cannot connect. */
@@ -1024,7 +1024,7 @@ it("reads REST for a runs list only where no replica is mounted", async () => {
 
 it("opens the searched runs by id, and opens nothing for none", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show what the hook returns for the ids a search names. */
   function Probe({ ids }: { ids: string[] }) {
     return <span data-testid="runs">{shownRuns(useZeroRunsByIds(ids, true).rows)}</span>;
@@ -1041,7 +1041,7 @@ it("opens the searched runs by id, and opens nothing for none", async () => {
 
 it("says a search's rows are held while new ids wait, and not once the new ids' complete answer lands", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show the rows the hook returns for the ids a search names and whether they are held. */
   function Probe({ ids }: { ids: string[] }) {
     const { rows, held } = useZeroRunsByIds(ids, true);
@@ -1060,7 +1060,7 @@ it("says a search's rows are held while new ids wait, and not once the new ids' 
 
 it("copies a stored run row's reward as null when the column is empty", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show the reward the hook returns for one run. */
   function Probe() {
     const { rows } = useZeroRunsByIds(["r1"], true);
@@ -1078,7 +1078,7 @@ const SKEW_MESSAGE = 'The "analysisFiles" table does not exist or is not one of 
 it.each(["SchemaVersionNotSupported", "VersionNotSupported", "NewClientGroup"])("%s falls back to REST and retries without reloading the page", async (type) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
   const reload = vi.fn();
   vi.stubGlobal("location", { reload });
   /** Show whether the replica answers or REST must. */
@@ -1104,7 +1104,7 @@ it("a token refresh still in flight when skew drops the client waits for the 30-
   vi.stubGlobal("fetch", vi.fn(async () => {
     calls += 1;
     if (calls === 2) await new Promise<void>((resolve) => { release = resolve; });
-    return Response.json({ token: "sync-jwt" });
+    return Response.json({ token: syncJwt("sync-jwt") });
   }));
   render(<ZeroReadProvider><span /></ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(1));
@@ -1120,7 +1120,7 @@ it("a token refresh still in flight when skew drops the client waits for the 30-
 
 it("a skew in the same batch as a revocation keeps the revocation boundary", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
   let invalidateClient: ((client: never) => void) | undefined;
   let client: unknown;
   /** Expose the provider's invalidation and client, and show what a list hook returns. */
@@ -1148,7 +1148,7 @@ function TilesProbe() {
 
 it("a list read holds one subscription to the replica's connection", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   render(<ZeroReadProvider><TilesProbe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   // The read holds one subscription and the provider one, which records a failure no mounted read sees (STA-890).
@@ -1168,7 +1168,7 @@ it("waits while the provider starts its replica, and reads REST once the start f
 
 it("waits for a connected replica's complete answer, and keeps the rows it showed through a reconnect (Q1)", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   const tile = { campaignId: "c1", taskId: "t0", ordinal: 0, state: "open" };
   render(<ZeroReadProvider><TilesProbe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
@@ -1187,7 +1187,7 @@ it("waits for a connected replica's complete answer, and keeps the rows it showe
 
 it("waits through the replica's first connect attempt, and reads REST once an attempt fails", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   sync.connection = "connecting";
   render(<ZeroReadProvider><TilesProbe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(1));
@@ -1198,7 +1198,7 @@ it("waits through the replica's first connect attempt, and reads REST once an at
 
 it("keeps REST's answer when a failed replica connects, until Zero's first answer for the read (STA-313: the switch blanked the page)", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   sync.connection = "connecting";
   /** Show a display read's answer beside the list probe's. */
   function TaskProbe() {
@@ -1230,7 +1230,7 @@ async function renderRecovered(id = "a") {
    *  order every run takes: without the client wait below, these tests fail. */
   async function mint() {
     await new Promise((resolve) => setTimeout(resolve, 0));
-    return Response.json({ token: "sync-jwt", expires_at: 9999999999 });
+    return Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 });
   }
   vi.stubGlobal("fetch", vi.fn(mint));
   sync.connection = "connecting";
@@ -1246,7 +1246,7 @@ async function renderRecovered(id = "a") {
 
 it("still waits for a read that becomes enabled, since a disabled read's undefined is not REST answering", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   const view = render(<ZeroReadProvider><RowsProbe enabled={false} /></ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(1));
   expect(screen.getByTestId("rows")).toHaveTextContent("rest");
@@ -1277,7 +1277,7 @@ it.each([
 
 it("keeps REST through an Analyze board's empty first answer after a failed connect, until its parts land (an `emptyIsPending` read)", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   sync.connection = "connecting";
   /** Show what the board-parts hook returns for one board. */
   function BoardProbe() {
@@ -1299,7 +1299,7 @@ it("keeps REST through an Analyze board's empty first answer after a failed conn
 
 it("reads REST afresh once Zero reconnects under REST's hold, so a grant withdrawn during the outage is checked again", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   sync.connection = "connecting";
   const restBoard = vi.fn(async () => "board");
   /** Read board b1 over REST while its parts read gives REST the board, as the Analyze board does. */
@@ -1326,7 +1326,7 @@ it("backs off a repeated schema skew: the second retry waits 60 s, not 30 s", as
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
     render(<ZeroReadProvider><span /></ZeroReadProvider>);
     await waitFor(() => expect(sync.options).toHaveLength(1));
     /** Report a schema skew on the *index*th client the provider made. */
@@ -1347,7 +1347,7 @@ it("starts the backoff over once a client has run a whole refresh interval unske
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
     render(<ZeroReadProvider><span /></ZeroReadProvider>);
     await waitFor(() => expect(sync.options).toHaveLength(1));
     /** Report a schema skew on the *index*th client the provider made. */
@@ -1369,7 +1369,7 @@ it("caps a long skew backoff at the longest delay a timer takes, so it never fir
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
     render(<ZeroReadProvider><span /></ZeroReadProvider>);
     await waitFor(() => expect(sync.options).toHaveLength(1));
     /** Report a schema skew on the *index*th client the provider made. */
@@ -1391,7 +1391,7 @@ it("caps a long skew backoff at the longest delay a timer takes, so it never fir
 
 it("waits for credential health repair, falls back at the deadline and accepts repaired rows", /** Exercise the real credential hook through committed replica deliveries. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return a token without scheduling renewal in this test. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return a token without scheduling renewal in this test. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Render the hook's pending, REST and ready answers. */
   function Probe() {
     const rows = useZeroVaultCredentials("alice");
@@ -1419,7 +1419,7 @@ it("waits for credential health repair, falls back at the deadline and accepts r
 
 it("bounds the initial live endpoint display wait and follows live updates", /** Exercise the real endpoint hook without a network cache. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Expose each endpoint hook answer. */
   function Probe() {
     const rows = useZeroVaultEndpoints("alice");
@@ -1450,7 +1450,7 @@ it("bounds the initial live endpoint display wait and follows live updates", /**
 
 it.each([false, true])("keeps a ready Vault mounted while a new endpoint display is built; existing=%s", /** A dirty stub must preserve the page's one-time connector state after an authoritative answer. */ async (existing) => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the owner's replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the owner's replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Stand in for the Vault page's one-time relay configuration. */
   function ReadyVault({ answer }: { answer: string }) {
     const [connector, setConnector] = useState<string>();
@@ -1496,7 +1496,7 @@ it.each([false, true])("keeps a ready Vault mounted while a new endpoint display
 
 it("composes a canonical member page from the count and the keyset window", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** One member page, with its total, stored counts, readiness, viewer overrides, and next cursor. */
   function Probe() {
     const page = useZeroCanonicalMemberPage({ datasetId: "11111111-1111-4111-8111-111111111111", limit: 2 }, true);
@@ -1531,7 +1531,7 @@ it("composes a canonical member page from the count and the keyset window", asyn
 
 it("keeps every plugin read's rows through a disconnect, since no live event keeps its REST read current", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
   /** Show how many rows each plugin hook answers, or that REST is to. */
   function Probe() {
     const reads = [useZeroPluginCards(true), useZeroPluginPicks(true), useZeroPluginSettings(true), useZeroPluginRoleSettings(true)];
@@ -1547,7 +1547,7 @@ it("keeps every plugin read's rows through a disconnect, since no live event kee
 
 it("offers REST for an initially missing source snapshot, decodes checks, and withdraws removed rows", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  const request = vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 }));
+  const request = vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 }));
   vi.stubGlobal("fetch", request);
   /** Show a source snapshot without any REST fallback. */
   function Probe() {
