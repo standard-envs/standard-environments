@@ -54,3 +54,10 @@
   status: pass
   method: "Read all 94 lines of the ADR in full after its round-2 edit. Checked line 39 against early-mint.ts:11-12 (SYNC_TOKEN_PATH = API_BASE_URL + /sync/token, API_BASE_URL /api/ge) and lines 42-50 against zero-reads.tsx accept (legacy answer held to tokenSubject(token) vs userId on hosted pages, undefined subject throws Invalid credential, mismatch announces and throws) and adopt (a legacy early answer gets one ordinary mint), and early-mint.ts tokenSubject. git diff 24dc41aab on web/src and services shows code changed only in those hunks, so the other statements rest on the 14:41 full check; the Measurement section is not checkable against code."
   details: "Scope bullet adds the legacy-answer subject check (PR 4080 round 2)."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T16:46:38.891178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/app/(app)/harnesses/source-startup.test.tsx changed (its two mocked /sync/token answers now carry a JWT-shaped token naming the test viewer, alice). Searched the note for sync/token, token mint, mint, jwt, useZeroReadStarting and 'replica is still starting': only line 46 names the starting replica (useZeroReadStarting), the behavior that test drives; the rest of the note was not read."
+  details: "Test fixture only: the replica-start behavior the note describes is unchanged."
