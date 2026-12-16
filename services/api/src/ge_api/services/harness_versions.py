@@ -16,13 +16,14 @@ from ge_api.db.tables.harness_library import HarnessReservation
 from ge_api.services.harness_quota import lock_owner, reserve
 from ge_api.services.harness_workers import source_operation, source_thread
 from ge_api.services.repo_sources import (
+    RepoSourceNotFound,
     SourceUnavailable,
     authorize_source,
     github_app_config,
 )
 from ge_api.settings import ApiSettings
 from ge_cli_core.harness_package import SourceFiles, manifest, pack, scan_source, unpack
-from ge_core.github_app import GithubApp
+from ge_core.github_app import GithubApp, Repository
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -33,11 +34,13 @@ async def ingest(
     files: dict[str, bytes],
     *,
     source: RepoSource | None = None,
+    repository: Repository | None = None,
     revision: str | None = None,
     platform_key_prefix: str | None = None,
     settings: ApiSettings | None = None,
 ) -> HarnessVersion:
-    """Store source once, then index the exact bytes under the caller's ownership."""
+    """Store source once, then index the exact bytes under the caller's ownership;
+    a *source* is renamed to the authorized *repository* in the same commit."""
     provenance = f"{source.source_id}:{revision}" if source else "upload"
     metadata = await source_thread(manifest, files)
     await source_thread(scan_source, files, platform_key_prefix=platform_key_prefix)
@@ -59,6 +62,29 @@ async def ingest(
     )
     if stored.digest != digest or stored.size_bytes != len(archive):
         raise ValueError("Stored harness archive differs from reserved content")
+    release = sa.delete(HarnessReservation).where(
+        HarnessReservation.owner_id == owner,
+        HarnessReservation.name == metadata.name,
+        HarnessReservation.digest == digest,
+        HarnessReservation.provenance == provenance,
+    )
+    if source is not None:
+        # Source before owner, the order `approve_proposal` takes them; a source
+        # deleted since the import read it saves nothing and frees the reservation.
+        source_id = source.source_id
+        source = await session.get(
+            RepoSource,
+            source_id,
+            with_for_update={"key_share": True},
+            populate_existing=True,
+        )
+        if source is None:
+            await session.execute(release)
+            await session.commit()
+            raise RepoSourceNotFound(f"no repository source {source_id}")
+        if repository is not None:
+            source.full_name = repository.full_name
+            source.default_branch = repository.default_branch
     await lock_owner(session, owner)
     await session.execute(
         insert(HarnessVersion)
@@ -88,14 +114,7 @@ async def ingest(
         )
     )
     assert row is not None
-    await session.execute(
-        sa.delete(HarnessReservation).where(
-            HarnessReservation.owner_id == owner,
-            HarnessReservation.name == metadata.name,
-            HarnessReservation.digest == digest,
-            HarnessReservation.provenance == provenance,
-        )
-    )
+    await session.execute(release)
     await session.commit()
     return row
 

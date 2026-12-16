@@ -136,13 +136,15 @@ async def test_source_reads_finish_while_another_read_is_busy(
         return find_row(*args, **kwargs)
 
     session.get.side_effect = lookup
+    # Archive downloads meter first, then close; tree and file reads commit.
+    release = session.close if path.endswith("/archive") else session.commit
 
-    def open_after_commit(*args, **kwargs):
+    def open_after_release(*args, **kwargs):
         """Require the overlapping request to give its connection back before CAS."""
-        session.commit.assert_awaited_once()
+        release.assert_awaited_once()
         return open_reader
 
-    storage.open_reader.side_effect = open_after_commit
+    storage.open_reader.side_effect = open_after_release
     async with client:
         pending = asyncio.create_task(
             client.get("/mcp-catalog/archipelago-calendar/tree", headers=SIGNED_IN)

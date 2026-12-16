@@ -203,11 +203,13 @@ async def test_the_parser_reads_while_the_upload_arrives(app, parser, path):
     assert response.json()["detail"] == "second"
 
 
-@pytest.mark.parametrize("valid_archive", [False, True])
+@pytest.mark.parametrize("outcome", ["invalid", "saved", "disconnected"])
 async def test_the_parser_reads_while_the_repository_archive_arrives(
-    app, monkeypatch, valid_archive
+    app, monkeypatch, outcome
 ):
-    """An import releases its connection and stages a rename after validation."""
+    """An import releases its connection, leaves the loaded source alone and hands
+    the authorized repository to the save, which answers 404 for a removed source."""
+    valid_archive = outcome != "invalid"
     seen = asyncio.Event()
     loop = asyncio.get_running_loop()
     session = SimpleNamespace(commit=AsyncMock(), flush=AsyncMock())
@@ -266,6 +268,8 @@ async def test_the_parser_reads_while_the_repository_archive_arrives(
             created_at=datetime.now(UTC),
         )
     )
+    if outcome == "disconnected":
+        ingest.side_effect = repo_sources.RepoSourceNotFound("no repository source x")
     monkeypatch.setattr(harnesses, "ingest", ingest)
     app.dependency_overrides[deps.get_session] = lambda: session
     app.dependency_overrides[deps.get_github_app] = lambda: github
@@ -276,15 +280,17 @@ async def test_the_parser_reads_while_the_repository_archive_arrives(
             json={"source_id": "00000000-0000-0000-0000-000000000001"},
         )
     if valid_archive:
-        assert response.status_code == 201, response.text
+        assert response.status_code == (201 if outcome == "saved" else 404)
         ingest.assert_awaited_once()
         assert ingest.call_args.kwargs["source"] is source
-        assert (source.full_name, source.default_branch) == ("o/renamed", "trunk")
+        assert ingest.call_args.kwargs["repository"] is repository
     else:
         assert response.status_code == 422, response.text
         assert response.json()["detail"] == "invalid archive"
         ingest.assert_not_awaited()
-        assert (source.full_name, source.default_branch) == ("o/r", "main")
+    if outcome == "disconnected":
+        assert response.json()["detail"] == "no repository source x"
+    assert (source.full_name, source.default_branch) == ("o/r", "main")
     session.commit.assert_awaited_once()
     github.head_commit.assert_awaited_once_with("test-token", "o/renamed", "trunk")
 

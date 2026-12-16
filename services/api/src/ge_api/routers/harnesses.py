@@ -471,14 +471,13 @@ async def import_repository(
                 )
             if (path in files.executables) != (entry.mode == "100755"):
                 raise ValueError("Repository archive mode differs from its commit tree")
-        source.full_name = repository.full_name
-        source.default_branch = repository.default_branch
         return await ingest(
             session,
             storage,
             principal.user_id,
             files,
             source=source,
+            repository=repository,
             revision=revision,
             platform_key_prefix=services.settings.identity.api_key_prefix,
             settings=settings,

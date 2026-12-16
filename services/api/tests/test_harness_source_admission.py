@@ -77,11 +77,15 @@ async def test_uploaded_version_returns_connection_before_cas(
         size_bytes=len(archive),
         provenance="upload",
     )
-    session = SimpleNamespace(get=AsyncMock(return_value=row), commit=AsyncMock())
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=row), commit=AsyncMock(), close=AsyncMock()
+    )
+    # Archive downloads meter first, then close; tree and file reads commit.
+    release = session.close if suffix == "/archive" else session.commit
 
     def open_reader(*args, **kwargs):
         """Require the loaded archive metadata to outlive the read transaction."""
-        session.commit.assert_awaited_once()
+        release.assert_awaited_once()
         return io.BytesIO(archive)
 
     storage = SimpleNamespace(open_reader=Mock(side_effect=open_reader))

@@ -54,3 +54,31 @@
   status: pass
   method: "Read the harness repository import passage against load_repo_source, authorize_source_access and the archive validation and save sequence."
   details: "Release the source lookup before GitHub and stage authorized metadata only after archive validation."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T09:20:15.680472Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its last edit; checked the harness import paragraph against import_repository (load_repo_source, commit, authorize_source_access), ingest's reserve early return and its save (RepoSource FOR NO KEY UPDATE get, reservation delete and RepoSourceNotFound, lock_owner, insert) and RepoSourceNotFound's LookupError base; other paragraphs not checked against code."
+  details: "The version save locks the source row before the user row, writes the authorized name and branch to it, and answers 404 and frees the reservation when the source was disconnected."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T09:20:16.909733Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its last edit; checked the early-read sentence against source.tsx query enablement, the content-read sentences against owned, private_tree, private_file and download (commit or close before CAS), and the import sentences against import_repository and ingest's save; other paragraphs not checked against code."
+  details: "The page, not source admission, sequences early reads; the import save locks source then owner, writes the authorized name and refuses a disconnected source."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T09:20:18.110159Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after the rebase; checked the source-route paragraph against mcp_tree and mcp_file (commit before version_files) and mcp_archive and its HEAD (paid_download, then close before archive_bytes); other paragraphs not checked against code."
+  details: "Catalogue reads take no admission slot and end the transaction before opening CAS."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T09:20:19.305721Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its last edit; checked the STA-892 sentences against harnesses.json harnesses-my-harnesses-li-2 and mcp-catalog.json mcp-catalog-browse-source-p; other paragraphs not checked against the guides."
+  details: "Names the MCP guide's overlapping-reads sentence and the Harnesses guide's import and disconnect sentences."
