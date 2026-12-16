@@ -289,6 +289,9 @@ async def delete_benchmark(
         held = await lock_job_identities(
             session, await preview_job_ids(session, preview_token, owner_id=previewer)
         )
+    # Held until admission commits the start, so a review writer commits first or then
+    # reads it (STA-900); identities stay first, as in `lock_versions`.
+    await lock_benchmark_reviews(session, benchmark_id)
     benchmark, _ = await _deletable(
         session, principal, benchmark_id, for_no_key_update=True
     )
@@ -331,7 +334,7 @@ async def delete_benchmark(
     await session.commit()
     deleted = [UUID(str(job_id)) for job_id in outcome["deleted_job_ids"]]
     failed = [UUID(str(job_id)) for job_id in outcome["failed_job_ids"]]
-    # The review key goes before the benchmark row, as in `lock_versions` (STA-900).
+    # Admission's commit released the review key; taken again before the row (STA-900).
     await lock_benchmark_reviews(session, benchmark_id)
     # Re-locked and re-read: the runs went over many commits, so the benchmark may
     # have gone public or seen new activity since the check above.

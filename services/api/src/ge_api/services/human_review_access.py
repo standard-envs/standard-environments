@@ -287,14 +287,14 @@ async def lock_review_families(
 
 
 def review_benchmark_key(benchmark_id: UUID) -> str:
-    """The key review writers in any of the benchmark's scopes hold shared and its final
-    deletion exclusive: one key however many tasks it has (STA-900)."""
+    """The key review writers in any of the benchmark's scopes hold shared, and its
+    archive and both deletion transactions exclusive: one key for any task count."""
     return f"human-review-benchmark:{benchmark_id}"
 
 
 async def lock_benchmark_reviews(session: AsyncSession, benchmark_id: UUID) -> None:
-    """Hold the benchmark's review key exclusively before its final deletion locks a
-    row, so a writer in its scopes waits here, not on rows the deletion needs."""
+    """Hold the benchmark's review key exclusively before an archive or a deletion locks
+    its row: a writer in its scopes commits first, or waits here and reads the flag."""
     await session.execute(
         sa.select(
             sa.func.pg_advisory_xact_lock(

@@ -618,6 +618,10 @@ async def archive_custom_benchmark(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> CustomBenchmark:
     """Stamps a live benchmark archived; its members and runs are kept."""
+    from ge_api.services.human_review_access import lock_benchmark_reviews
+
+    # Before the row: a review writer commits first, or reads the archive (STA-900).
+    await lock_benchmark_reviews(session, benchmark_id)
     benchmark = await load_owned(
         session, principal, benchmark_id, for_no_key_update=True, edit=True
     )

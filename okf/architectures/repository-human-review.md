@@ -165,8 +165,8 @@ and settle on the first committed row. Before that scope lock, a preparation, an
 and a save each hold the task family's review key (`review_family_key`, the task's org
 and name) shared. In a benchmark's scope, private or shared, they then hold the
 benchmark's review key (`review_benchmark_key`) shared. Writers never wait on each other
-for these keys. A deletion holds one of them exclusively, so it waits for the writers or
-makes them wait (see below).
+for these keys. An archive or a deletion holds one of them exclusively, so it waits for
+the writers or makes them wait (see below).
 
 The database-free preparation tests (`test_human_review_preparation.py`) hold how a slot is matched to its
 output: a first attempt runs the slot's target entry and a retry the first, a regrade with no stored agents
@@ -242,25 +242,33 @@ other declared launches due, and the sweep prepares a new round from what remain
 Deleting a run group with its version or benchmark takes its rounds the same way.
 Unlinking a source leaves copied history intact.
 
-Each deletion holds its review keys exclusively before locking any row its cascade
-reaches (STA-900).
+Each deletion, and an archive, holds its review keys exclusively before it locks any row
+its cascade reaches or sets a read-only flag (STA-900).
 
 - Version removal, for a task or a draft, takes the family key of each version it
   removes, sorted, in `task_deletion.lock_versions` right after the task identities.
   A task removal takes one family key. Every published version of a draft has the
   draft's org and name, so a draft removal takes one family key, or none when the draft
   has no published version.
-- A benchmark's final deletion transaction takes the benchmark's one review key
-  (`lock_benchmark_reviews`) before it re-locks the benchmark, however many tasks the
-  benchmark has. The review rows it reaches belong to the benchmark's groups and rounds,
-  and only writers in the benchmark's own scopes touch those.
+- A benchmark's archive (`custom_benchmarks.archive_custom_benchmark`) takes the
+  benchmark's one review key (`lock_benchmark_reviews`) before it locks the benchmark
+  row, and holds it until `archived_at` commits.
+- A benchmark deletion's start takes that key after its preview's task identities and
+  before it locks the benchmark row (`benchmark_deletion.delete_benchmark`), and holds it
+  until purge admission commits `deletion_started_at`
+  (`owned_run_deletion.delete_owned_runs`). That commit releases the key, so the final
+  deletion transaction takes it again before it re-locks the benchmark.
+- One key covers the benchmark however many tasks it has. The review rows its deletion
+  reaches belong to the benchmark's groups and rounds, and only writers in the
+  benchmark's own scopes touch those.
 
-A writer that asks for a key while a deletion holds it waits for the rest of that
-deletion transaction instead of deadlocking with its cascade. For version removal that
-is any writer of a removed family, in any scope. For a benchmark deletion it is a writer
-in that benchmark's private or shared scopes; writers in other scopes do not wait for
-it, even writers of the same tasks. A deletion that asks second waits for the writer,
-then its cascade removes whatever of the writer's committed rows it reaches.
+A writer that asks for a key while an archive or a deletion holds it waits for the rest
+of that transaction instead of deadlocking with its cascade. For version removal that
+is any writer of a removed family, in any scope. For a benchmark's archive or deletion
+it is a writer in that benchmark's private or shared scopes; writers in other scopes do
+not wait for it, even writers of the same tasks. An archive or a deletion that asks
+second waits for the writer to commit or roll back, so the writer's rows commit before
+the read-only flag does; a later cascade then removes whatever of them it reaches.
 
 A writer checks write access before it waits: `_authorize(..., write=True)` refuses
 with 403 "this benchmark is read-only" when the benchmark is archived or its deletion has
@@ -275,10 +283,11 @@ including the final read below, which authorizes again for reading only. It comm
 if every one passes. The outcomes below are examples, not a complete list of what a
 waiting writer can get.
 
-The recheck has limits. A deletion that sets `deletion_started_at` and commits it after
-the writer's recheck does not stop that writer, which can then commit after the deletion
-started. A writer and a deleter on different versions keep the behavior each version
-had.
+Both flags are set only under that key, so a writer whose recheck passed commits before
+either flag commits, and a writer that waited reads the committed flag. A request that
+`load_owned` or `_deletable` later refuses still takes the key first, and holds off the
+benchmark's writers until it rolls back. A writer and an archive or deletion on
+different versions keep the behavior each version had.
 
 Seen in the STA-900 replays (synthetic data on a local database):
 
@@ -299,8 +308,8 @@ Seen in the STA-900 replays (synthetic data on a local database):
 
 Read from the code and not replayed:
 
-- A save or a preparation that waits behind an archiving benchmark deletion meets the
-  same benchmark state recheck in `_lock_scope`.
+- A save or a preparation that waits behind a benchmark deletion's final archive meets
+  the same benchmark state recheck in `_lock_scope`.
 - A preparation compares its whole inventory across the scope, so it refuses with that
   "prepare again" 409 even when its own group, task and round remain.
 - A save with no round left refuses with 409 "no prepared comparison". With only an
@@ -538,8 +547,9 @@ decision bump it, in one statement, for every in-scope group that has the task, 
 one whose own launch captured no review, since its runs open the same round; the
 first bump creates each row. The bump's foreign-key check may wait on a deletion that
 locks the group. A deletion of the writer's own task holds that family's review key
-before any row, and the final deletion of the writer's benchmark holds that benchmark's
-review key, so neither waits on the writer while holding the group. There are no
+before any row, and both transactions of a deletion of the writer's benchmark hold that
+benchmark's review key before any row, so neither waits on the writer while holding the
+group. There are no
 triggers on core tables, so writes to tasks, trials and jobs do not depend on this
 feature. The `runGroups.reviewEvents` query opens a row by the group's stored keys
 (`run_group_keys`, [zero display sync](zero-display-sync.md)), and the web
