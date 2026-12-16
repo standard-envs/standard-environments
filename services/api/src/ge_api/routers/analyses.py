@@ -36,6 +36,7 @@ from ge_api.schemas import (
     AnalysisDetailRead,
     AnalysisFileRead,
     AnalysisFilesPage,
+    AnalysisJobsRead,
     AnalysisRead,
     DeletionConfirm,
     PluginLaunchOptionsRead,
@@ -465,6 +466,26 @@ async def list_target_analyses(
     spec = _spec(round_id, group_id, job_ids, max_jobs=None)
     return await readable_analyses(
         session, spec, principal, limit, comparisons=comparisons, before=before
+    )
+
+
+@router.post(
+    "/by-jobs",
+    response_model=list[AnalysisRead],
+    summary="A jobs target's analyses, read from the request body",
+)
+async def list_job_analyses(
+    principal: CurrentUser, session: DbSession, body: AnalysisJobsRead
+) -> list[AnalysisRead]:
+    """The jobs analyses the caller may read, the same list `GET /analyses?job_id=`
+    gives, with the jobs named in the body so a long target still arrives."""
+    return await readable_analyses(
+        session,
+        _spec(None, None, body.job_ids, max_jobs=None),
+        principal,
+        body.limit,
+        comparisons=body.comparisons,
+        before=_parse_cursor(body.cursor),
     )
 
 

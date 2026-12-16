@@ -2221,7 +2221,13 @@ analysis is readable, listable and publishable only by the run group's or every 
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
 for one job of a selection that is not theirs, and nothing is recorded. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis
-that read it. `GET /analyses?dataset_id=` or `?custom_benchmark_id=` lists every readable
+that read it. The web lists a jobs target through `POST /analyses/by-jobs` instead, the same
+list with the same authorization, because a model row names more jobs than a URL can carry
+(STA-759, HTTP 431); the body is `job_ids` with no maximum length, and `limit`, `cursor` and
+`comparisons` as the GET takes them. The jobs lookups match those ids with one array bind
+(`uuid_array`), since an `IN` list becomes one parameter per id at execution.
+The GET `job_id` form stays for the callers that use it.
+`GET /analyses?dataset_id=` or `?custom_benchmark_id=` lists every readable
 `round` (dataset only), `run_group` and `jobs` analysis belonging to that benchmark newest
 first (matching runs via `RunGroup`, rounds via `CompletedRound`, and jobs including regrades
 via `run_group_membership.credited_membership`), excluding comparisons, refinements and events;

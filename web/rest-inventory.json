@@ -25,6 +25,7 @@
     {"method":"POST","path":"/agents/reprobe","tag":"agents","summary":"Re-probe the caller's stale public endpoints after the response","kind":"write","files":["src/data/client.ts"]},
     {"method":"GET","path":"/analyses","tag":"datasets","summary":"A target's or benchmark's published analyses, newest first","kind":"page-read","files":["src/data/analyses-client.ts"]},
     {"method":"POST","path":"/analyses","tag":"datasets","summary":"Publish an analysis of a round, a run group or chosen jobs","kind":"write","files":["src/data/analyses-client.ts"]},
+    {"method":"POST","path":"/analyses/by-jobs","tag":"datasets","summary":"A jobs target's analyses, read from the request body","kind":"page-read","files":["src/data/analyses-client.ts"]},
     {"method":"POST","path":"/analyses/launch","tag":"datasets","summary":"Run an in-app plugin over a round, a run group or chosen jobs","kind":"write","files":["src/data/analyses-client.ts"]},
     {"method":"GET","path":"/analyses/launch-options","tag":"datasets","summary":"Whether the caller may run a plugin, and on which targets","kind":"page-read","files":["src/data/analyses-client.ts"]},
     {"method":"GET","path":"/analyses/{analysis_id}","tag":"datasets","summary":"One analysis with its file tree","kind":"page-read","files":["src/data/analyses-client.ts"]},

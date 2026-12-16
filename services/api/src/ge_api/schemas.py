@@ -6397,6 +6397,20 @@ class ObservabilityTrialSetWrite(BaseModel):
     trial_ids: list[UUID] = Field(min_length=1)
 
 
+class AnalysisJobsRead(BaseModel):
+    """The jobs whose analyses a row lists, the target `GET /analyses?job_id=` names."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Review (PR 4058), shown invalid: a cap on how many jobs one read names.
+    # No measured incident needs one (CLAUDE.md Code rule 12, 2026-12-16). The jobs
+    # lookups compile to a fixed parameter count for 1 job and for 362.
+    job_ids: list[UUID] = Field(min_length=1)
+    limit: int | None = Field(default=None, ge=1)
+    cursor: str | None = None
+    comparisons: bool = False
+
+
 class ObservabilitySnapshotRead(BaseModel):
     """Authorized indexed records and current numeric trace projections."""
 

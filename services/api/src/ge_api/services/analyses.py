@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Analysis,
     AnalysisFile,
@@ -262,7 +263,7 @@ async def resolve_target(
     jobs = list(
         await session.scalars(
             sa.select(JobSubmission).where(
-                JobSubmission.job_id.in_(spec.job_ids),
+                JobSubmission.job_id == sa.any_(uuid_array(spec.job_ids)),
                 JobSubmission.kind == HARBOR_RUN_KIND,
                 # An upload reads finished runs; a read keeps finding what was recorded.
                 *((JobSubmission.status.in_(_TERMINAL),) if finished_only else ()),
@@ -273,7 +274,7 @@ async def resolve_target(
         set(
             await session.scalars(
                 sa.select(JobSubmission.job_id).where(
-                    JobSubmission.job_id.in_(spec.job_ids),
+                    JobSubmission.job_id == sa.any_(uuid_array(spec.job_ids)),
                     shared_job(principal, JobSubmission.job_id),
                 )
             )
@@ -907,7 +908,7 @@ async def list_analyses(
         query = query.where(
             Analysis.analysis_id.in_(
                 sa.select(AnalysisJob.analysis_id).where(
-                    AnalysisJob.job_id.in_(spec.job_ids)
+                    AnalysisJob.job_id == sa.any_(uuid_array(spec.job_ids))
                 )
             )
         )

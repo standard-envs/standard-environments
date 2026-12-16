@@ -92,15 +92,19 @@ function errorDetail(payload: unknown, status: number): string {
   return `Dataset request failed with HTTP ${status}`;
 }
 
-/** Read JSON, optionally treating a 204 as an empty answer. */
+/** Read JSON, optionally treating a 204 as an empty answer. *method* and *body* carry a
+ * read whose target is too long for a URL; a refusal is the same `DatasetRequestError`. */
 export async function datasetJson(
   path: string,
   signal?: AbortSignal,
   emptyOn204 = false,
+  method: "GET" | "POST" = "GET",
+  body?: object,
 ): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    method: "GET",
+    method,
     signal,
+    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
   if (emptyOn204 && response.status === 204) return undefined;
   const payload: unknown = await response.json().catch(() => null);
