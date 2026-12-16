@@ -1,7 +1,6 @@
 """A jobs target's lookups bind the ids once, as one array."""
 
 import contextlib
-from collections.abc import Callable
 from uuid import UUID, uuid4
 
 import pytest
@@ -50,8 +49,8 @@ class _RecordingSession:
         return _Rows()
 
 
-def _per_id(statement: sa.Executable) -> int:
-    """Ids the asyncpg driver binds one parameter each, from expanding IN lists."""
+def _ids_in_arrays(statement: sa.Executable) -> int:
+    """Ids bound inside array parameters; an expanding IN list contributes none."""
     compiled = statement.compile(dialect=asyncpg.dialect())
     return sum(
         len(value)
@@ -65,23 +64,21 @@ def _jobs(count: int) -> tuple[UUID, ...]:
     return tuple(uuid4() for _ in range(count))
 
 
-async def _per_id_of(
-    reader: Callable[[_RecordingSession, AnalysisTargetSpec, Principal], object],
-    count: int,
-) -> int:
-    """The per-id parameters *reader* binds for a target of *count* jobs."""
+async def _array_ids(count: int, *, shared_read: bool) -> int:
+    """Ids the job lookup binds in arrays for a target of *count* jobs."""
     session = _RecordingSession()
     spec = AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=_jobs(count))
     caller = Principal(user_id="contributor", role=Role.CONTRIBUTOR)
     with contextlib.suppress(AnalysisTargetMissing):
-        await reader(session, spec, caller)
-    return sum(_per_id(statement) for statement in session.statements)
+        await resolve_target(session, spec, caller, shared_read=shared_read)
+    return sum(_ids_in_arrays(statement) for statement in session.statements)
 
 
 @pytest.mark.asyncio
 async def test_resolving_a_jobs_target_binds_the_ids_once() -> None:
     """The job lookup binds its ids as one array, not one parameter per id."""
-    assert await _per_id_of(resolve_target, _JOBS) == _JOBS
+    # The route reads with shared_read, so the jobs lookup and the shared one both run.
+    assert await _array_ids(_JOBS, shared_read=True) == 2 * _JOBS
 
 
 @pytest.mark.asyncio
@@ -94,4 +91,8 @@ async def test_listing_a_jobs_target_binds_the_ids_once() -> None:
         """List with no limit, as the row read does."""
         await list_analyses(session, spec, caller, limit=None)
 
-    assert await _per_id_of(listed, _JOBS) == _JOBS
+    session = _RecordingSession()
+    spec = AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=_jobs(_JOBS))
+    caller = Principal(user_id="contributor", role=Role.CONTRIBUTOR)
+    await listed(session, spec, caller)
+    assert sum(_ids_in_arrays(statement) for statement in session.statements) == _JOBS
