@@ -1,4 +1,4 @@
-"""Per-run-group freshness counter registry, pass-3 settle DDL, and shadow capture.
+"""Per-run-group freshness counters, stored coverage and reader checks.
 Tracks additions to qualifying outcomes per run group for stored rounds headers."""
 
 from __future__ import annotations
@@ -9,12 +9,21 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import RunGroup, RunGroupRevision, TrialOutcome
-from ge_api.services.run_group_membership import MEMBERSHIP_TABLES
+from ge_api.db.tables import (
+    CustomBenchmark,
+    RunGroup,
+    RunGroupRevision,
+    RunGroupRevisionPending,
+    StoredBenchmarkRounds,
+    TrialOutcome,
+)
+from ge_api.services.leaderboard_groups import visible_run_scope
+from ge_api.services.run_group_membership import MEMBERSHIP_TABLES, group_job_membership
+from ge_core.ports.identity import Principal
 
 _OLD_ROWS = "rgr_old_rows"
 _NEW_ROWS = "rgr_new_rows"
@@ -325,3 +334,170 @@ async def capture_rounds_coverage(
         .all()
     )
     return build_rounds_coverage(rows, held)
+
+
+def _coverage_comparison(
+    benchmark: CustomBenchmark,
+    generation: int,
+    principal: Principal,
+    group_id: UUID | None,
+) -> sa.Select[Any]:
+    """Compare visible revisions including this transaction's pending writes."""
+    header = StoredBenchmarkRounds
+    proof = (
+        sa.select(
+            header.coverage_group_ids.label("groups"),
+            header.coverage_group_revisions.label("revisions"),
+            header.coverage_omissions.label("omissions"),
+        )
+        .where(
+            header.benchmark_id == benchmark.benchmark_id,
+            header.generation == generation,
+        )
+        .cte("held_proof")
+    )
+    groups, revisions, omissions = proof.c
+    captured = sa.select(
+        sa.func.unnest(groups).label("group_id"),
+        sa.func.unnest(revisions).label("revision"),
+    ).cte("captured_groups")
+    invalid = (
+        sa.select(captured.c.group_id)
+        .group_by(captured.c.group_id)
+        .having(
+            sa.or_(
+                captured.c.group_id.is_(None),
+                sa.func.count() != 1,
+                sa.func.count(captured.c.revision) != 1,
+                sa.func.min(captured.c.revision) < 0,
+            )
+        )
+        .exists()
+    )
+    # Never expand a non-object or cast an untrusted key to uuid.
+    is_object = sa.func.jsonb_typeof(omissions) == "object"
+    entries = sa.func.jsonb_each(sa.case((is_object, omissions))).table_valued(
+        sa.column("key", sa.Text), sa.column("value", JSONB)
+    )
+    items = (
+        sa.select(entries.c.key, entries.c.value, captured.c.group_id)
+        .select_from(proof)
+        .join(entries, sa.true())
+        .outerjoin(captured, sa.cast(captured.c.group_id, sa.Text) == entries.c.key)
+        .cte("omitted_trials")
+    )
+    valid = sa.and_(
+        groups.is_not(None),
+        revisions.is_not(None),
+        sa.func.coalesce(sa.func.array_ndims(groups), 0) <= 1,
+        sa.func.coalesce(sa.func.array_ndims(revisions), 0) <= 1,
+        ~invalid,
+        is_object,
+        ~sa.exists().where(
+            sa.or_(
+                items.c.group_id.is_(None),
+                sa.func.jsonb_typeof(items.c.value) != "array",
+            )
+        ),
+    )
+
+    pending = RunGroupRevisionPending
+    dirty = sa.or_(
+        captured.c.group_id.is_(None),
+        captured.c.revision != sa.func.coalesce(RunGroupRevision.revision, 0),
+        pending.group_id.is_not(None),
+    )
+    visible = (
+        sa.select(RunGroup.group_id, dirty.label("dirty"))
+        .select_from(RunGroup)
+        .outerjoin(captured, captured.c.group_id == RunGroup.group_id)
+        .outerjoin(RunGroupRevision, RunGroupRevision.group_id == RunGroup.group_id)
+        .outerjoin(
+            pending,
+            sa.and_(
+                pending.group_id == RunGroup.group_id,
+                pending.txid == sa.func.pg_current_xact_id_if_assigned(),
+            ),
+        )
+        .where(*visible_run_scope(benchmark, principal))
+    )
+    if group_id is not None:
+        visible = visible.where(RunGroup.group_id == group_id)
+    compared = visible.cte("compared_groups")
+    changed = (
+        sa.select(sa.func.array_agg(compared.c.group_id))
+        .where(compared.c.dirty)
+        .scalar_subquery()
+    )
+    clean_omissions = (
+        sa.select(sa.func.jsonb_object_agg(items.c.key, items.c.value))
+        .join(compared, compared.c.group_id == items.c.group_id)
+        .where(~compared.c.dirty)
+        .scalar_subquery()
+    )
+    return sa.select(
+        valid.label("valid"),
+        sa.func.coalesce(changed, array([], type_=sa.Uuid)).label("dirty_ids"),
+        sa.func.coalesce(clean_omissions, sa.literal({}, JSONB)).label("omissions"),
+    ).select_from(proof)
+
+
+def _omitted_ids(omissions: dict[str, Any]) -> set[UUID] | None:
+    """Decode sparse omission lists, leaving malformed proof data for the exact read."""
+    ids: set[UUID] = set()
+    for values in omissions.values():
+        if not isinstance(values, list) or not values:
+            return None
+        for value in values:
+            if not isinstance(value, str):
+                return None
+            try:
+                ids.add(UUID(value))
+            except ValueError:
+                return None
+    return ids
+
+
+async def rounds_candidates(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    generation: int,
+    page_trial_ids: tuple[UUID, ...],
+    principal: Principal,
+    group_id: UUID | None,
+    *,
+    repeatable: bool,
+) -> list[UUID] | None:
+    """Return candidates, [] for proven coverage or None for a full check."""
+    comparison = _coverage_comparison(benchmark, generation, principal, group_id)
+    row = (await session.execute(comparison)).one_or_none()
+    if row is None or not row.valid:
+        return None
+    if not row.dirty_ids and not row.omissions:
+        return []
+    # Pause release writes under READ COMMITTED. A later statement can see new trials.
+    if not repeatable:
+        return None
+    omitted = _omitted_ids(row.omissions)
+    if omitted is None:
+        return None
+    sources = sa.select(sa.func.unnest(uuid_array(omitted)).label("trial_id"))
+    if row.dirty_ids:
+        links = group_job_membership(
+            group_ids=sa.select(sa.func.unnest(uuid_array(row.dirty_ids)))
+        )
+        added = (
+            sa.select(TrialOutcome.trial_id)
+            .join(links, links.c.job_id == TrialOutcome.root_agent_job_id)
+            .where(sa.or_(TrialOutcome.eligible, TrialOutcome.ungraded))
+        )
+        candidates = sources.union(added).subquery()
+    else:
+        candidates = sources.subquery()
+    return list(
+        await session.scalars(
+            sa.select(candidates.c.trial_id).where(
+                candidates.c.trial_id != sa.all_(uuid_array(page_trial_ids))
+            )
+        )
+    )

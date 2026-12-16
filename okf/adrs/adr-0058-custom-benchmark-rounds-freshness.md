@@ -1,7 +1,7 @@
 ---
 type: adr
-title: "ADR-0058: Per-run-group freshness counter and shadow coverage proof for custom benchmark stored rounds"
-description: "Maintain a private FK-free per-run-group freshness revision counter settled in ADR-0054 pass 3 from a single trigger registry over `trial_outcomes` and both `MEMBERSHIP_TABLES` arms, add a noncycling identity `generation` and deferred private coverage columns to `stored_benchmark_rounds`, and shadow-write aligned group revisions and sparse omissions during `rounds_for_store` while keeping current readers unchanged until slice B."
+title: "ADR-0058: Freshness counters and snapshot reads for custom benchmark stored rounds"
+description: "Maintain a private FK-free per-run-group freshness revision counter settled in ADR-0054 pass 3 from a single trigger registry over `trial_outcomes` and both `MEMBERSHIP_TABLES` arms, add a noncycling identity `generation` and deferred private coverage columns to `stored_benchmark_rounds`, and compare the held generation with visible group revisions before checking for missing settled trials on GET and pause release."
 resource: "services/api/src/ge_api/services/run_group_freshness.py"
 tags: [adr, database, postgres, triggers, leaderboard, custom-benchmarks]
 status: stable
@@ -10,6 +10,8 @@ sources:
   - "services/api/src/ge_api/services/run_group_freshness.py"
   - "services/api/src/ge_api/services/run_group_membership.py"
   - "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
+  - "services/api/src/ge_api/routers/custom_benchmarks.py"
+  - "services/api/src/ge_api/services/dataset_leaderboard.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/src/ge_api/db/tables/stored_rounds.py"
   - "services/api/migrations/versions/20261216_run_group_freshness_counter.py"
@@ -22,10 +24,10 @@ links:
   - "https://linear.app/standard-environments/issue/STA-868"
 ---
 
-# ADR-0058: Per-run-group freshness counter and shadow coverage proof for custom benchmark stored rounds
+# ADR-0058: Freshness counters and snapshot reads for custom benchmark stored rounds
 
 [STA-868](https://linear.app/standard-environments/issue/STA-868): `custom_benchmark_run_scores._finished_trial_missing`
-and `stored_rounds_behind` repeatedly scan every eligible graded and ungraded trial across a custom
+and `stored_rounds_behind` previously scanned every eligible graded and ungraded trial across a custom
 benchmark's run groups to detect whether a stored rounds header lacks a newly settled trial, costing
 1,412–2,270 ms on repeated wide owner reads (and ~207–245 ms on synthetic 4.7k–11k pair PG 18.7
 datasets in EXP-868B). Reusing the existing per-group architecture without polling, timers, or caps
@@ -84,17 +86,52 @@ pass 3 and a per-header coverage proof captured atomically with the stored page.
      `coverage_group_revisions`, and sparse `coverage_omissions` alongside the existing delete/insert
      replacement and `pg_notify('ge_live_changes', 'scores')`, leaving `generation` to PostgreSQL
      identity.
-   - **Slice A keeps all readers unchanged** (`stored_rounds_page`, `_finished_trial_missing`,
-     `stored_rounds_behind`, `GET /custom-benchmarks/{id}/rounds`). Reader switchover and both
-     snapshot contracts (`REPEATABLE READ READ ONLY` for GET, `READ COMMITTED` exact fallback for
-     held pause) belong to Slice B (`STA-868B`) after this migration ships in its own release.
+   - **Slice A kept all readers unchanged** (`stored_rounds_page`, `_finished_trial_missing`,
+     `stored_rounds_behind`, `GET /custom-benchmarks/{id}/rounds`).
+     Slice B uses the coverage after the separate migration release.
 4. **Online attachment invariant.**
    Ordinary live writers create grouped jobs and memberships atomically before worker claim. An
    exceptional online attachment of an already-live running root is unsafe without external
    serialization against score projection and requires family-lock serialization or quiesced repair
    with certificate invalidation.
 
-## Real-schema verification
+## Reader contracts (STA-868B)
+
+Revisions and coverage together can rule out missing trials. Access still comes from benchmark,
+group, trial and task checks. A grant change or newly settled retry can make an omitted
+trial count even at the same revision.
+
+Both readers hold the header generation and its graded plus ungraded trial IDs.
+`rounds_candidates` compares the matching header with the viewer's current
+`visible_run_scope` in one statement, restricted to the requested group when supplied.
+A newly visible group absent from the proof, a changed counter (absent means zero)
+or a group pending in this transaction needs a fresh check. With no such group and
+no visible omissions, the probe returns false without binding the page IDs or
+discovering outcomes. Organization access may itself consult jobs and trials.
+
+- The rounds GET starts `REPEATABLE READ READ ONLY` before `owned_detail`. Authorization,
+  totals, the lateral page read and both flags share this snapshot. Both page queries
+  require the authorized generation and timestamp. A commit during the request is
+  visible on a later read. For changed groups, find qualifying outcomes through both
+  membership arms. Combine these IDs with omissions from unchanged visible groups,
+  exclude held IDs with `!= ALL`, and check surviving leaves and their current lineage
+  roots against the full authorized slot set.
+- Pause release keeps its writing session at `READ COMMITTED`. On any uncertainty,
+  including pending writes or a visible omission, each exact statement considers every
+  scoped trial. A candidate list from a previous statement could miss a new commit.
+  A missing header still requires no rebuild on pause.
+- A generation miss, legacy NULL proof, mismatched arrays, duplicate or null keys,
+  invalid revisions or malformed visible omissions require the unrestricted check
+  against the held IDs. Empty arrays are valid. A NULL element in the held IDs
+  preserves PostgreSQL's unknown result for an absent ID under `!= ALL`.
+
+Exact checks ask for a graded match first, then an ungraded one. Both retain live
+visibility, purge, slot, version, lineage, group and settlement rules with
+`paused=False`. Private slots have a constant version rank, so every ordinal in
+a configuration, pool and slot has just one representative. Existence uses
+`_scoped_stored_trials` without the two ranking windows. Page ranking is unchanged.
+
+## Real-schema verification (Slice A)
 
 Replayed on an isolated migrated PostgreSQL 18.7 cluster (`1b6d2fb52966` -> `868a9c4e2d1f`,
 re-chained onto `859b4c2e1f0a` after PR #4082 merged; `READ COMMITTED`, `deadlock_timeout = 100ms`,
@@ -140,8 +177,8 @@ quiet interleaved 25-repeat `pg18_quiet_proof.py` via `board ran STA-868A` on co
 
 ## Consequences
 
-- Ships as one additive migration release ahead of `STA-868B` with zero reader behavior change;
-  rebuilds begin populating `coverage_*` columns immediately while existing headers remain `NULL`
+- Slice A shipped as one additive migration release ahead of `STA-868B` with unchanged readers.
+  Rebuilds populate `coverage_*` columns immediately while existing headers remain `NULL`
   (`unknown`) until rebuilt.
 - Adding `generation` as `GENERATED ALWAYS AS IDENTITY NOT NULL` rewrites `stored_benchmark_rounds`
   under `AccessExclusiveLock` once during the migration (measured `3.874 ms` on 500 rows).
