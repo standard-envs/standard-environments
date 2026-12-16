@@ -137,6 +137,8 @@ only to an iframe `srcdoc` with an empty `sandbox` attribute. Never add
 choices and identity revelation, so authored markup cannot save a decision.
 The v2 CSP omits the unsupported `navigate-to` directive; previously stored documents
 keep their original CSP and can still report it as unrecognized.
+Working rounds record the policy used for their latest preparation; ready rounds retain
+their frozen documents and policy label.
 
 Public activation requires verified browser sandbox and network isolation, remote lane
 publication and complete authorized CLI import, each recorded with the change that
