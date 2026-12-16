@@ -99,6 +99,7 @@ def test_delete_permission_requires_owner_or_idle_admin_unless_published(
     )
 
 
+@pytest.mark.parametrize("lock", [True, False], ids=["locked", "unlocked"])
 @pytest.mark.parametrize(
     ("kind", "principal", "error"),
     [
@@ -112,8 +113,10 @@ async def test_deletable_refusals_do_not_check_pins(
     kind: str,
     principal: Principal,
     error: type[Exception],
+    lock: bool,
 ) -> None:
-    """A missing/refused row stops before checking unrelated pins."""
+    """A missing/refused row stops before checking unrelated pins, and the unlocked
+    check refuses the same callers from a fresh read that locks nothing (STA-900)."""
     row = benchmark_row(public=kind == "public")
     session = Reads(
         {
@@ -126,11 +129,33 @@ async def test_deletable_refusals_do_not_check_pins(
     monkeypatch.setattr(deletion, "_refuse_pinned_reports", reports)
 
     with pytest.raises(error):
-        await deletion._deletable(session, principal, row.benchmark_id)
+        await deletion._deletable(session, principal, row.benchmark_id, lock=lock)
 
     (query,) = session.asked[("CustomBenchmark",)]
     assert bound(query) == [row.benchmark_id]
-    assert query._for_update_arg is not None
+    assert (query._for_update_arg is not None) is lock
+    assert query.get_execution_options()["populate_existing"] is True
+    skills.assert_not_awaited()
+    reports.assert_not_awaited()
+
+
+async def test_unlocked_deletable_allows_from_a_fresh_read_and_locks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The unlocked check passes a caller the rule allows from a fresh, unlocked read,
+    leaving the reference guards, which lock rows, to the locked check (STA-900)."""
+    row = benchmark_row()
+    newest = NOW - timedelta(hours=1)
+    session = Reads({("CustomBenchmark",): [row], ("max",): [newest]})
+    skills, reports = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(deletion, "_refuse_pinned_skills", skills)
+    monkeypatch.setattr(deletion, "_refuse_pinned_reports", reports)
+
+    result = await deletion._deletable(session, OWNER, row.benchmark_id, lock=False)
+
+    assert result == (row, newest)
+    (query,) = session.asked[("CustomBenchmark",)]
+    assert query._for_update_arg is None
     assert query.get_execution_options()["populate_existing"] is True
     skills.assert_not_awaited()
     reports.assert_not_awaited()
@@ -433,6 +458,8 @@ def deletion_case(
         "_deletable": AsyncMock(
             side_effect=[
                 (row, row.updated_at),
+                (row, row.updated_at),
+                (row, row.updated_at),
                 recheck if recheck else (row, row.updated_at),
             ]
         ),
@@ -497,17 +524,18 @@ async def confirm(case: SimpleNamespace) -> deletion.BenchmarkDeletionResult:
     trace.lock_job_identities.assert_awaited_once_with(
         case.session, [case.finished, case.failed]
     )
-    trace._deletable.assert_has_awaits(
-        [
-            call(
-                case.session,
-                case.principal,
-                case.row.benchmark_id,
-                for_no_key_update=True,
-            ),
-            call(case.session, case.principal, case.row.benchmark_id),
-        ]
-    )
+    unlocked = call(case.session, case.principal, case.row.benchmark_id, lock=False)
+    assert trace._deletable.await_args_list == [
+        unlocked,
+        call(
+            case.session,
+            case.principal,
+            case.row.benchmark_id,
+            for_no_key_update=True,
+        ),
+        unlocked,
+        call(case.session, case.principal, case.row.benchmark_id),
+    ]
     trace.delete_owned_runs.assert_awaited_once_with(
         case.session,
         case.row.owner_id,
@@ -545,6 +573,7 @@ async def test_published_deletion_closes_keys_campaigns_then_archives_remaining_
         "scalar",
         "preview_job_ids",
         "lock_job_identities",
+        "_deletable",
         "lock_benchmark_reviews",
         "_deletable",
         "lock_benchmark_writes",
@@ -557,6 +586,7 @@ async def test_published_deletion_closes_keys_campaigns_then_archives_remaining_
         "delete_owned_runs",
         "store_benchmark_board_keys",
         "commit",
+        "_deletable",
         "lock_benchmark_reviews",
         "_deletable",
         "scalars",
@@ -598,8 +628,9 @@ async def test_deletion_rechecks_and_keeps_or_reports_concurrent_removal(
     assert result == deletion.BenchmarkDeletionResult(
         [case.finished], [case.failed], 0 if gone else 1, "deleted" if gone else "kept"
     )
-    assert [entry[0] for entry in case.trace.mock_calls][-6:] == [
+    assert [entry[0] for entry in case.trace.mock_calls][-7:] == [
         "commit",
+        "_deletable",
         "lock_benchmark_reviews",
         "_deletable",
         "rollback",
@@ -610,6 +641,41 @@ async def test_deletion_rechecks_and_keeps_or_reports_concurrent_removal(
     case.trace.request_group_cancel.assert_not_awaited()
     case.trace.delete.assert_not_awaited()
     assert case.row.archived_at is None
+
+
+async def test_a_final_check_refused_unlocked_takes_no_second_review_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A benchmark that went public during the runs refuses its owner at the unlocked
+    check, so the final transaction keeps it without taking the review key again."""
+    case = deletion_case(monkeypatch, remaining=True)
+    allowed = (case.row, case.row.updated_at)
+    published = deletion.CustomBenchmarkConflict(deletion.PUBLISHED_LOCKED)
+    case.trace._deletable.side_effect = [allowed, allowed, published]
+
+    result = await deletion.delete_benchmark(
+        case.session,
+        case.principal,
+        case.row.benchmark_id,
+        "preview",
+        live_relay_store=case.relay,
+        data_root=case.data_root,
+    )
+
+    assert result.outcome == "kept"
+    assert [entry[0] for entry in case.trace.mock_calls][-5:] == [
+        "commit",
+        "_deletable",
+        "rollback",
+        "scalars",
+        "get",
+    ]
+    case.trace.lock_benchmark_reviews.assert_awaited_once_with(
+        case.session, case.row.benchmark_id
+    )
+    assert case.trace._deletable.await_args_list[-1] == call(
+        case.session, case.principal, case.row.benchmark_id, lock=False
+    )
 
 
 async def test_final_deletion_returns_only_active_qa_workflow_generations(
@@ -666,15 +732,21 @@ async def test_both_deletion_transactions_hold_the_review_key_before_the_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Deletion start and the final transaction each take the benchmark's review key
-    after the task identities and before the benchmark row (STA-900)."""
+    between the unlocked delete check and the locked row, after the identities."""
     case = deletion_case(monkeypatch)
 
     await confirm(case)
 
     calls = [entry[0] for entry in case.trace.mock_calls]
-    assert calls[2:5] == ["lock_job_identities", "lock_benchmark_reviews", "_deletable"]
+    assert calls[2:6] == [
+        "lock_job_identities",
+        "_deletable",
+        "lock_benchmark_reviews",
+        "_deletable",
+    ]
     fence = calls.index("commit")
-    assert calls[fence + 1 : fence + 3] == [
+    assert calls[fence + 1 : fence + 4] == [
+        "_deletable",
         "lock_benchmark_reviews",
         "_deletable",
     ]
@@ -682,13 +754,21 @@ async def test_both_deletion_transactions_hold_the_review_key_before_the_row(
     assert case.trace.lock_benchmark_reviews.await_args_list == [key, key]
 
 
-async def test_a_gone_benchmark_takes_the_review_key_before_refusing(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("owner", "before"),
+    [
+        (False, ["scalar"]),
+        (True, ["scalar", "preview_job_ids", "lock_job_identities"]),
+    ],
+    ids=["gone", "forbidden"],
+)
+async def test_a_refused_deletion_never_takes_the_review_key(
+    monkeypatch: pytest.MonkeyPatch, owner: bool, before: list[str]
 ) -> None:
-    """With no row to read an owner from, deletion locks no identities, still takes the
-    key before its locked check, and that check refuses with nothing committed."""
-    case = deletion_case(monkeypatch, owner=False)
-    case.trace._deletable.side_effect = deletion.CustomBenchmarkNotFound("gone")
+    """A gone benchmark, or a caller the delete rule refuses, is refused by the unlocked
+    check before the review key, so it holds off no review writer (STA-900)."""
+    case = deletion_case(monkeypatch, owner=owner)
+    case.trace._deletable.side_effect = deletion.CustomBenchmarkNotFound("refused")
 
     with pytest.raises(deletion.CustomBenchmarkNotFound):
         await deletion.delete_benchmark(
@@ -700,12 +780,11 @@ async def test_a_gone_benchmark_takes_the_review_key_before_refusing(
             data_root=case.data_root,
         )
 
-    assert [entry[0] for entry in case.trace.mock_calls] == [
-        "scalar",
-        "lock_benchmark_reviews",
-        "_deletable",
-    ]
-    case.trace.lock_job_identities.assert_not_awaited()
+    assert [entry[0] for entry in case.trace.mock_calls] == [*before, "_deletable"]
+    case.trace._deletable.assert_awaited_once_with(
+        case.session, case.principal, case.row.benchmark_id, lock=False
+    )
+    case.trace.lock_benchmark_reviews.assert_not_awaited()
     assert case.session.log == []
 
 
@@ -756,18 +835,20 @@ async def test_deletion_start_commits_its_flag_under_the_review_key(
     calls = [entry[0] for entry in case.trace.mock_calls]
     key = calls.index("lock_benchmark_reviews")
     first_commit = calls.index("commit")
-    assert calls[key - 1 : key + 2] == [
+    assert calls[key - 2 : key + 2] == [
         "lock_job_identities",
+        "_deletable",
         "lock_benchmark_reviews",
         "_deletable",
     ]
-    assert calls[first_commit - 3 : first_commit + 4] == [
+    assert calls[first_commit - 3 : first_commit + 5] == [
         "purge__children_first",
         "add",
         "flush",
         "commit",
         "store_benchmark_board_keys",
         "commit",
+        "_deletable",
         "lock_benchmark_reviews",
     ]
     assert key < first_commit and "commit" not in calls[key:first_commit]
@@ -795,6 +876,11 @@ async def test_a_refused_admission_commits_nothing_after_taking_the_key(
         )
 
     calls = [entry[0] for entry in case.trace.mock_calls]
-    assert calls.index("lock_benchmark_reviews") < calls.index("_deletable")
+    key = calls.index("lock_benchmark_reviews")
+    assert calls[key - 1 : key + 2] == [
+        "_deletable",
+        "lock_benchmark_reviews",
+        "_deletable",
+    ]
     assert calls[-1] == "purge__consume_preview"
     assert "commit" not in calls and "add" not in calls
