@@ -1031,20 +1031,20 @@ export function useDatasetLeaderboard(
   // One subscription on their shared key: one per section would invalidate and notify other tabs twice.
   useLiveSubjects([restEnabled && liveSubject.leaderboard(datasetId), restEnabled && !resetting && !accessRefused && (maskedProgress.data?.scoresUpdating || visibleCompleted?.scoresUpdating) && liveSubject.scores], leaderboardKey);
 
-  const guardRef = useRef({ mounted: true, epoch: 0, scopeHash, effectiveRevokedAt, restEnabled, resetting, zeroLive });
-  useLayoutEffect(/** Sync live REST scope and reset flags at commit so awaited Refresh skips obsolete continuations. */ () => {
-    const guard = guardRef.current;
-    if (guard.scopeHash !== scopeHash || guard.effectiveRevokedAt !== effectiveRevokedAt || guard.zeroLive !== zeroLive) guard.epoch += 1;
-    Object.assign(guard, { scopeHash, effectiveRevokedAt, restEnabled, resetting, zeroLive });
-  }, [scopeHash, effectiveRevokedAt, restEnabled, resetting, zeroLive]);
-  useLayoutEffect(/** Mark unmounted at commit so awaited Refresh never starts progress for an obsolete mount. */ () => { const g = guardRef.current; g.mounted = true; return () => { g.mounted = false; }; }, []);
-  /** Refresh both REST sections when active, skipping continuation if scope or Zero ownership changed. */
+  const refreshToken = allCompleted && restEnabled && !resetting && !zeroLive ? hashKey([progressKey, effectiveRevokedAt ?? null]) : null;
+  const refreshRef = useRef<{ token: string | null; epoch: number }>({ token: null, epoch: 0 });
+  useLayoutEffect(/** Invalidate awaited progress continuations on any scope, paging, mode, ownership, or unmount transition. */ () => {
+    refreshRef.current = { token: refreshToken, epoch: refreshRef.current.epoch + 1 };
+    return /** Invalidate in-flight continuations synchronously on unmount or dependency change. */ () => {
+      refreshRef.current = { token: null, epoch: refreshRef.current.epoch + 1 };
+    };
+  }, [refreshToken]);
+  /** Refresh both REST sections when active, skipping continuation if any scope, paging, mode, or ownership state changed. */
   const refetch: typeof completed.refetch = async (options) => {
     if (!restEnabled || resetting) return completed;
-    const startEpoch = guardRef.current.epoch;
+    const started = refreshRef.current;
     const result = await completed.refetch(options);
-    const a = guardRef.current;
-    if (allCompleted && a.mounted && a.epoch === startEpoch && a.scopeHash === scopeHash && a.effectiveRevokedAt === effectiveRevokedAt && a.restEnabled && !a.resetting && !a.zeroLive && result.data && !result.data.building) await progress.refetch(options);
+    if (started.token !== null && refreshRef.current.epoch === started.epoch && result.data && !result.data.building) await progress.refetch(options);
     return result;
   };
   /** Retry REST progress only while REST fallback is active and not resetting. */

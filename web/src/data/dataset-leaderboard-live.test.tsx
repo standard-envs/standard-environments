@@ -1057,3 +1057,41 @@ it("skips progress refetch continuation when Zero takes ownership before passive
   expect(progressSpy).toHaveBeenCalledTimes(1);
   expect(holder.current!.data?.items[0]?.configuration.modelName).toBe("zero-owned");
 });
+
+it.each([
+  { label: "incompleteOffset", next: { query: { incompleteOffset: 1 }, allCompleted: true } },
+  { label: "heldRound", next: { query: { heldRound: HELD_KEY }, allCompleted: true } },
+  { label: "allCompleted", next: { query: {}, allCompleted: false } },
+] as const)("skips obsolete progress refetch continuation when $label changes while completed refetch is pending", async ({ next }) => {
+  enableZeroRuntime();
+  sync.connection = "disconnected";
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000, refetchOnWindowFocus: false } } });
+  const deferredCompleted = Promise.withResolvers<datasetApi.DatasetLeaderboardPage>();
+  let completedCalls = 0;
+  vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(() => {
+    completedCalls += 1;
+    if (completedCalls === 1) return Promise.resolve({ ...page, items: [makeRestRow("rest-v1")], total: 1, taskCount: 4 });
+    return deferredCompleted.promise;
+  });
+  const progressSpy = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({ ...page, taskCount: 4 });
+  /** Count only `section: "progress"` requests so non-snapshot mode (`allCompleted: false`) is distinguished cleanly. */
+  const progressCalls = () => progressSpy.mock.calls.filter(([, , q]) => q?.section === "progress").length;
+
+  const view = renderZeroLeaderboard(client, { query: {}, allCompleted: true });
+  await waitFor(() => expect(progressCalls()).toBe(1));
+
+  // Start an explicit REST refetch, then switch progressKey/allCompleted before completed resolves.
+  const refetchDone = view.current.refetch();
+  await waitFor(() => expect(completedCalls).toBe(2));
+  act(() => { view.update({ query: next.query, allCompleted: next.allCompleted }); });
+  if (next.allCompleted) await waitFor(() => expect(progressCalls()).toBe(2));
+  const callsBeforeResolve = progressCalls();
+
+  await act(async () => {
+    deferredCompleted.resolve({ ...page, items: [makeRestRow("rest-v2")], total: 1, taskCount: 4 });
+    await refetchDone;
+  });
+
+  // Resolving the obsolete completed refetch must not issue a progress refetch for the previous query/mode.
+  expect(progressCalls()).toBe(callsBeforeResolve);
+});
