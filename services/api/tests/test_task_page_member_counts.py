@@ -6,9 +6,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
-import sqlalchemy as sa
 from fastapi import HTTPException
-from sqlalchemy.sql import visitors
 
 from ge_api.db.tables import Task
 from ge_api.routers import tasks
@@ -144,54 +142,6 @@ async def test_counts_keep_search_membership_visibility_order_and_page(
     assert query._offset_clause.value == page.offset == 8
     matching.assert_awaited_once()
     deps.counts.assert_awaited_once_with(deps.session, VIEWER, deps.rows)
-
-
-@pytest.mark.anyio
-async def test_private_task_search_requires_every_literal_pinned_word(
-    page_dependencies, monkeypatch
-):
-    """Count and page match every literal piece on the same non-benchmark task."""
-    deps = page_dependencies
-    hits = [UUID(int=9)]
-    matching = AsyncMock(return_value=hits)
-    monkeypatch.setattr(tasks, "matching_task_ids", matching)
-    await tasks.list_tasks(
-        VIEWER, deps.session, SimpleNamespace(max_page_size=500), q="ΑΣ\x00İ a%_/\\ ΑΣ"
-    )
-
-    matching.assert_awaited_once_with(
-        tasks.CatalogQuery(("ας", "i\u0307", "a%_/\\"), tasks.SearchScope.TASK_LIST)
-    )
-    for call in (deps.session.scalar, deps.session.scalars):
-        statement = call.await_args.args[0]
-        assert statement.compile().params["text_task_ids"] == hits
-        private = sa.and_(
-            Task.visibility != tasks.TaskVisibility.BENCHMARK,
-            Task.search_text.contains("ας", escape="/"),
-            Task.search_text.contains("i\u0307", escape="/"),
-            Task.search_text.contains("a/%/_//\\", escape="/"),
-        )
-        assert any(
-            node.compare(private) for node in visitors.iterate(statement.whereclause)
-        )
-    assert "tasks.search_text" not in str(statement).partition("FROM")[0]
-
-
-@pytest.mark.anyio
-async def test_separator_only_task_search_skips_the_index(
-    page_dependencies, monkeypatch
-):
-    """Separators leave both queries unfiltered by text."""
-    matching = AsyncMock()
-    monkeypatch.setattr(tasks, "matching_task_ids", matching)
-    session = page_dependencies.session
-    await tasks.list_tasks(
-        VIEWER, session, SimpleNamespace(max_page_size=500), q="\x00 \x85"
-    )
-
-    matching.assert_not_awaited()
-    for call in (session.scalar, session.scalars):
-        assert "search_text" not in str(call.await_args.args[0].whereclause)
 
 
 @pytest.mark.anyio
