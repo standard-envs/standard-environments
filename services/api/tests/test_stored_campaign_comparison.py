@@ -74,6 +74,7 @@ async def test_comparison_answers_from_the_stored_row_only(stored, expected_stat
             assert reply.status_code == 202
             assert reply.body == b'{"status":"building"}'
         else:
+            assert not isinstance(reply, JSONResponse)
             assert reply.model_dump() == {"rows": [], "outside_trials": 7}
 
     session.execute.assert_awaited_once()
@@ -109,7 +110,10 @@ async def test_comparison_route_does_not_queue_concurrent_reads(monkeypatch):
         ),
         timeout=5,
     )
-    assert [reply.status_code for reply in replies] == [202] * 5
+    assert [
+        reply.status_code if isinstance(reply, JSONResponse) else None
+        for reply in replies
+    ] == [202] * 5
 
 
 async def test_campaign_inputs_coalesce_and_withdraw_in_the_marking_commit():
@@ -286,10 +290,13 @@ async def test_effort_ask_marks_its_digests_and_is_acknowledged(monkeypatch):
     session.execute.return_value.one_or_none = Mock(return_value=(ask, []))
     mark = AsyncMock()
     monkeypatch.setattr(campaign_follow_asks, "mark_campaign_comparisons", mark)
+    relabel = AsyncMock()
+    monkeypatch.setattr(campaign_follow_asks, "refresh_public_rows", relabel)
 
     assert await campaign_follow_asks.finish_ask(session, 1) == []
 
     mark.assert_awaited_once_with(session, configs=ask.comparison_configs)
+    relabel.assert_awaited_once_with(session, "configured-effort")
     session.delete.assert_awaited_once_with(ask)
 
 
@@ -620,7 +627,7 @@ async def test_join_queues_the_comparison_after_adopting_an_outside_trial(
         setup=setup,
     )
     task, trial = UUID(int=4), UUID(int=5)
-    direct = [
+    direct: list[tuple[object, ...]] = [
         (
             campaign,
             task,
@@ -670,6 +677,7 @@ async def test_join_queues_the_comparison_after_adopting_an_outside_trial(
 
     assert all(write.await_count == 1 for write in writes.values())
     carry.assert_awaited_once()
+    assert carry.await_args is not None
     assert carry.await_args.args[1] == CAMPAIGN_ID
     assert carry.await_args.args[3] == [(task, trial)]
     assert [call[0] for call in operations.mock_calls] == [

@@ -3034,17 +3034,18 @@ async def _refresh_dataset_group_saved(
 async def _rebuild_rounds_header(
     sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
 ) -> RebuildPass:
-    """Score the dataset's rounds when marked or withdrawn, no transaction open, then
-    write them in one commit; skips storing if `withdrawal_seq` moved before commit."""
+    """Score the dataset's rounds when marked, withdrawn or without public rows, no
+    transaction open, then write them in one commit unless `withdrawal_seq` moved."""
     header = sa.select(
         StoredDatasetRounds.dataset_id,
         StoredDatasetRounds.board_id,
         StoredDatasetRounds.published,
+        StoredDatasetRounds.public_rows,
     ).where(StoredDatasetRounds.dataset_id == dataset_id)
     async with sessions() as session:
         rows, marks = await _owner_marks(session, header)
     pass_marks(marks)
-    needs_publish = any(not row.published for row in rows)
+    needs_publish = any(not (row.published and row.public_rows) for row in rows)
     if not marks and not needs_publish:
         return RebuildPass()
 
@@ -3502,9 +3503,13 @@ async def marked_owners(
             owners |= {(kind.kind, owner) for owner in found}
     if board_ids is None:
         if owed:
+            # A header whose rows predate `public_row` is owed as a withdrawn one is.
             withdrawn = await session.scalars(
                 sa.select(StoredDatasetRounds.dataset_id).where(
-                    StoredDatasetRounds.published.is_(False)
+                    sa.or_(
+                        StoredDatasetRounds.published.is_(False),
+                        StoredDatasetRounds.public_rows.is_(False),
+                    )
                 )
             )
             owners |= {("dataset", owner) for owner in withdrawn}

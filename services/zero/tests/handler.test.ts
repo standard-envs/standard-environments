@@ -611,15 +611,17 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'datasets.facetCounts', args: {domainKey: 'finance_accounting', capabilityKey: null}},
     {name: 'datasets.facetState', args: {}},
     {name: 'datasets.viewerOnlyFacetMemberCount', args: {}}, {name: 'datasets.searchWord', args: {word: 'playwright'}},
+    {name: 'datasets.rounds', args: {datasetId: taskId}},
     {name: 'canonicalBenchmarks.tasks', args: {datasetId: taskId, limit: 50}}, {name: 'canonicalBenchmarks.taskCount', args: {datasetId: taskId}},
-    {name: 'canonicalBenchmarks.taskFacets', args: {datasetId: taskId, field: 'domain'}}];
+    {name: 'canonicalBenchmarks.taskFacets', args: {datasetId: taskId, field: 'domain'}},
+    {name: 'canonicalBenchmarks.membersByOrdinals', args: {datasetId: taskId, ordinals: [1]}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People, Activity and compute usage tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'apiKeys.runs', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.sources', 'plugins.cards', 'plugins.picks', 'plugins.settings', 'plugins.roleSettings',
     'plugins.runs', 'plugins.conversations', 'harnesses.catalog', 'datasets.list', 'datasets.get',
-    'datasets.facets', 'datasets.facetSummaries', 'datasets.facetCounts', 'datasets.facetState', 'datasets.searchWord',
+    'datasets.facets', 'datasets.facetSummaries', 'datasets.facetCounts', 'datasets.facetState', 'datasets.searchWord', 'datasets.rounds',
     'organizations.named', 'organizations.github', 'githubOrganizations.own',
     'billingOrganizations.usable', 'billingOrganizations.detail', 'billingOrganizations.received',
     'people.accounts', 'people.invitations', 'people.state',

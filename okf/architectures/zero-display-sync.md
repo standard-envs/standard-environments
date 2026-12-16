@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Zero Display Sync Pilot"
-description: "Read-only task, trial, job, run-group, run-list, campaign and stored leaderboard-page sync, every row authorized by the viewer's stored permission list, bar account names and roles, which every signed-in account reads."
+description: "Read-only task, trial, job, run-group, run-list, campaign and stored leaderboard-page sync, every row authorized by the viewer's stored permission list, bar account names and roles and a public dataset's stored Standard rounds, which every signed-in account reads."
 resource: "services/zero/src/launcher.ts"
 tags:
   - architecture
@@ -47,6 +47,8 @@ covers:
   - "services/api/migrations/versions/20261204_vault_endpoint_label_only.py"
   - "services/api/migrations/versions/20261106_zero_publication_revision.py"
   - "services/api/src/ge_api/services/stored_leaderboard.py"
+  - "services/api/src/ge_api/services/stored_dataset_rounds.py"
+  - "services/api/migrations/versions/20261216_stored_dataset_round_public_rows.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/src/ge_api/services/sync_reads.py"
   - "services/api/src/ge_api/routers/sync_reads.py"
@@ -634,6 +636,12 @@ the field parses with it absent and `effortLabel` (`web/src/lib/effort-label.ts`
 for a REST read. The effort backfill marks every stored page and board that shows a default effort
 (`mark_default_effort_pages`), the owner's rebuild writes the level, and the public listing's
 `leaderboard` part, rebuilt by `refresh_listed` after it, follows.
+
+## Stored dataset rounds
+
+Since STA-1019 (2026-12-16, revision `cbb7dcfb00ba`, ADR-0053 part B) a public dataset's stored Standard board is published for signed-in readers. `datasets.rounds({datasetId})` returns the `stored_dataset_rounds` header (`published`, `public_rows`, `stored_at`, `task_count`, `complete_round_count`, `scores_updating`, `scores_stale`) only while `published AND public_rows`, with its rows as two relations. `completedRows` are the complete rows ordered `score desc, completedAt desc, tieRank`, each with its `completed_rounds` row (`round_id`, `latest_analysis_id`) as `completedRound`. `incompleteRows` are the incomplete rows with `has_public_gap`, ordered `coveredTasks desc, roundNumber, completedAt desc, tieRank`: these are the rounds REST's `incomplete_offset` pages. Like `people.names` and `datasetPipelines`, it matches no key, because REST serves the same board to every reader, the signed-out included; a signed-out request for it is refused with 401.
+
+A row publishes `row_id` (its key and replica identity), `dataset_id`, `complete`, `score`, `completed_at`, `covered_tasks`, `round_number`, `tie_rank`, `round_id`, `has_public_gap`, `missing_ordinals` (an `int4[]`, which arrives as a number array) and `public_row`. `public_row` is the row REST serializes, less the fields REST fills in when read (`contributors`, `round_id`, `latest_analysis_id` and the missing-task window and count), plus `contributor_shares` (a user id only on a credited share, named through `people.names`). An incomplete row's `public_row` carries the judge `credential_source`/`credential_provider` labels and the single shared `credential_source` that REST's progress shows every reader. It also keeps REST's `configuration.digest` and `round_key` (digest, pool and number) as served: the stored `config_digest` when the configuration has no `model_load_settings`, else the public digest REST substitutes, because contributors add runs to that key and REST already gives it to every reader. A complete row carries only the public digest. The `payload` (raw config, judges, credential sources, user ids) and the `config_digest` and `round_pool` columns stay unpublished, and `publication.test.ts` pins that. A rebuild upserts rows on their key and writes a row only when a value moved, so an unchanged round keeps its `row_id` and Zero sends only what changed. Two values REST reads live follow the event that changes them, each after locking the stored header `FOR NO KEY UPDATE` as a rebuild's write does. A registration that numbers a new round sets the complete rows' `round_id` in its own transaction (`refresh_round_ids`, from `_register_dataset`); the build sets it with the same statement (`_stored_round_ids`). A level newly logged for a configuration leaves the follow ask `record_observed_efforts` already writes, and the follow worker serializes that digest's stored rows again in its own transaction, so `effective_reasoning_effort` reads as REST labels it (`refresh_public_rows`, from `finish_ask`): the ingest takes no stored header lock, which its commit-time settle could otherwise take in the opposite order (STA-1019 ruling 6). A credited share's `user_id` is published so the web names it through `people.names`, which REST never sends with a round: a signed-in reader can therefore tell the same contributor apart across rounds and datasets even where REST labels it only `Contributor`, and `people.names` gives that account's role (ruling 1, kept by ruling 6). A header built before this revision has `public_rows = false`, so Zero answers no header and the web reads REST until the start pass rebuilds it. `canonicalBenchmarks.membersByOrdinals({datasetId, ordinals})` returns the members at those ordinals whose task the viewer holds a key to, for a round's missing tasks.
 
 ## Wire size
 

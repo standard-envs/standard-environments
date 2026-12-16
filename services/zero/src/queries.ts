@@ -223,6 +223,8 @@ const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined
   if (args.category) rows = rows.where('category', args.category);
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
 };
+/** The members of one benchmark at these ordinals: the tasks a stored incomplete round lacks. */
+const memberOrdinalArgs = z.object({datasetId: lowerUuid, ordinals: z.array(z.number().int().nonnegative())}).strict();
 /** One custom benchmark's members: keyset by ordinal, sharing `MAX_MEMBER_PAGE_SIZE`. */
 const customMemberArgs = z.object({
   benchmarkId: lowerUuid,
@@ -309,8 +311,9 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
   'datasets.facets': viewerArgs, 'datasets.facetSummaries': viewerArgs,
   'datasets.facetCounts': datasetFacetCountsArgs, 'datasets.facetState': viewerArgs,
-  'datasets.viewerOnlyFacetMemberCount': viewerArgs, 'datasets.searchWord': searchWordArgs,
+  'datasets.viewerOnlyFacetMemberCount': viewerArgs, 'datasets.searchWord': searchWordArgs, 'datasets.rounds': datasetArgs,
   'canonicalBenchmarks.tasks': canonicalTaskArgs, 'canonicalBenchmarks.taskCount': canonicalTaskArgs,
+  'canonicalBenchmarks.membersByOrdinals': memberOrdinalArgs,
   'canonicalBenchmarks.taskFacets': taskFacetArgs,
 };
 // Review note (STA-220): mirrors `ACTIVITY_WINDOW_DAYS = 30` in `ge_api/services/activity.py`
@@ -487,8 +490,8 @@ function keyJoins(driver: string | null | undefined): (key?: string) => KeyJoin 
   return /** The join of one key check, or none to leave the planner to pick. */ key => driver === undefined ? undefined
     : {flip: key !== undefined && key === driver};
 }
-// Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names` and `datasetPipelines`, open to any
-// signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
+// Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, `datasetPipelines` and
+// `datasets.rounds`, open to any signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
 export const queries = defineQueries({
   datasetPipelines: {
     definitions: defineQuery(pipelineDefinitionsArgs, /** Active catalog rows, available to every signed-in account as REST is. */ ({args}) => {
@@ -603,6 +606,8 @@ export const queries = defineQueries({
         countKeys ? counts.where('key', 'IN', countKeys) : counts)
         .related('forkFacts', facts => readyForkFacts(facts, ctx)).orderBy('ordinal', 'asc').limit(args.limit + 1);
     }),
+    membersByOrdinals: defineQuery(memberOrdinalArgs, /** The members at these ordinals that the viewer holds a key to, by ordinal. */ ({args, ctx}) =>
+      canonicalTaskRows({datasetId: args.datasetId}, ctx.keys).where('ordinal', 'IN', args.ordinals).orderBy('ordinal', 'asc')),
     taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
     // Review finding (an empty complete group list should fall back to REST) stands invalid:
     // canonicalTaskRows already filters datasetId, and an empty list is the count when no
@@ -751,6 +756,18 @@ export const queries = defineQueries({
         .related('staleMarks', /** Pending stale marks awaiting facet pair rebuild for each publication. */ marks => marks)
         .related('countStaleMarks', /** Pending stale marks awaiting facet count rebuild for each publication. */ marks => marks)
         .related('viewerOnlyStaleMarks', /** Pending stale marks awaiting viewer-only facet count rebuild for each publication. */ marks => marks)),
+    // The stored Standard board REST serves every reader, sent only while published and built with public rows (ADR-0053); otherwise REST answers.
+    // Review finding (no row window, and `hasPublicGap` stored where REST checks gaps live) stands invalid: REST's limit=1000 has no dated
+    // incident (Code 12, STA-1019 ruling 1), and hiding a gap task unpublishes the header in that commit (ADR-0053 §2), so this sends none.
+    rounds: defineQuery(datasetArgs, /** The header with its complete rows and the incomplete ones REST pages, each in REST's order. */ ({args}) =>
+      zql.storedDatasetRounds.where('datasetId', args.datasetId).where('published', true).where('publicRows', true)
+        .related('completedRows', /** Best score first, then latest, then REST's digest order as `tieRank`. */ rows => rows.where('complete', true)
+          .related('completedRound', /** Its latest shared analysis. */ round => round)
+          .orderBy('score', 'desc').orderBy('completedAt', 'desc').orderBy('tieRank', 'asc'))
+        .related('incompleteRows', /** Rounds lacking a public task, most covered first, as `incomplete_round_order`. */ rows => rows.where('complete', false)
+          .where('hasPublicGap', true)
+          .orderBy('coveredTasks', 'desc').orderBy('roundNumber', 'asc').orderBy('completedAt', 'desc').orderBy('tieRank', 'asc'))
+        .one()),
     // Single-row taxonomy and readiness stamps confirming stored facet tables are built for the bundled taxonomy version.
     facetState: defineQuery(viewerArgs, /** Stored facet taxonomy and readiness stamps from `site_counts`. */ () =>
       zql.siteCounts.one()),

@@ -38,6 +38,7 @@ from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.round_registry_ask import request_round_registry
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_visibility import job_visible_to
+from ge_api.services.stored_dataset_rounds import refresh_round_ids
 from ge_core.ports.identity import Principal
 
 logger = logging.getLogger(__name__)
@@ -319,7 +320,9 @@ async def _register_dataset(
     with pass_lap("flush"):
         await session.flush()
     if numbered:
-        # A page shows a round's Analyze button only once its id exists.
+        # A page shows a round's Analyze button only once its id exists: the stored
+        # row Zero publishes takes it here, and REST tabs read it on the notify.
+        await refresh_round_ids(session, dataset_id)
         await notify_leaderboard_pages(session, datasets=[dataset_id])
     return changed
 

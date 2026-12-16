@@ -98,6 +98,11 @@ class StoredDatasetRounds(Base):
     withdrawal_seq: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, default=0, server_default=sa.text("0")
     )
+    #: Whether the last build wrote each row's `public_row`; false on a header built
+    #: before rows carried one, which the owed start pass rebuilds.
+    public_rows: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
 
 
 class StoredDatasetRoundRow(Base):
@@ -125,6 +130,8 @@ class StoredDatasetRoundRow(Base):
             "round_pool",
             postgresql_where=sa.text("NOT complete"),
         ),
+        # Zero's replica identity: an update or delete replicates by this key alone.
+        sa.Index("uq_stored_dataset_round_rows_row_id", "row_id", unique=True),
     )
 
     dataset_id: Mapped[UUID] = mapped_column(
@@ -144,3 +151,26 @@ class StoredDatasetRoundRow(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     #: The ordinals of the tasks the round lacks; null on a complete round.
     missing_ordinals: Mapped[list[int] | None] = mapped_column(ARRAY(sa.Integer))
+    #: A random key Zero publishes in place of the digest key; an upsert keeps it.
+    row_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        nullable=False,
+        default=uuid4,
+        server_default=sa.text("gen_random_uuid()"),
+    )
+    #: The row as REST serializes it, less what REST resolves when read; a newly
+    #: logged effort level serializes it again.
+    public_row: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: The registered id of a complete round, set by the build and by its registration.
+    round_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    #: Whether the round lacks a task public at its build; ADR-0053 keeps each such task
+    #: public while the header is published, so REST pages these incomplete rows alone.
+    has_public_gap: Mapped[bool] = mapped_column(
+        sa.Boolean,
+        sa.Computed("missing_ordinals IS NOT NULL", persisted=True),
+        nullable=False,
+    )
+    #: Its place among rows REST's visible order keys leave tied.
+    tie_rank: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=0, server_default=sa.text("0")
+    )

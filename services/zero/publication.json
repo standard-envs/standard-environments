@@ -407,6 +407,13 @@
       ]
     },
     {
+      "table": "completed_rounds",
+      "columns": [
+        "latest_analysis_id",
+        "round_id"
+      ]
+    },
+    {
       "table": "compute_charge_totals",
       "columns": [
         "charge_cents",
@@ -1010,6 +1017,36 @@
         "facets_taxonomy_version",
         "id",
         "viewer_only_facet_counts_ready"
+      ]
+    },
+    {
+      "table": "stored_dataset_round_rows",
+      "columns": [
+        "complete",
+        "completed_at",
+        "covered_tasks",
+        "dataset_id",
+        "has_public_gap",
+        "missing_ordinals",
+        "public_row",
+        "round_id",
+        "round_number",
+        "row_id",
+        "score",
+        "tie_rank"
+      ]
+    },
+    {
+      "table": "stored_dataset_rounds",
+      "columns": [
+        "complete_round_count",
+        "dataset_id",
+        "public_rows",
+        "published",
+        "scores_stale",
+        "scores_updating",
+        "stored_at",
+        "task_count"
       ]
     },
     {
