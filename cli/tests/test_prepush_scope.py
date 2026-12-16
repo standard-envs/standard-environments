@@ -3383,6 +3383,26 @@ def test_a_zero_source_selects_the_strip_comments_owner_test(
     assert str(owner.relative_to(tmp_path)) in roots
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "services/zero/src/search-words.generated.ts",
+        "scripts/search-words.generated.json",
+    ],
+)
+def test_each_generated_search_words_output_selects_its_freshness_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """The freshness test rebuilds both generated files, so each edit selects it."""
+    monkeypatch.chdir(tmp_path)
+    owner = tmp_path / "services/api/tests/test_generate_search_words.py"
+    owner.parent.mkdir(parents=True)
+    owner.write_text("")
+    _no_pick(monkeypatch)
+    roots, _, _ = gate.touched_surfaces([path])
+    assert str(owner.relative_to(tmp_path)) in roots
+
+
 def test_motion_sources_are_owned_by_their_node_package() -> None:
     """Motion's Remotion sources select their package, not the unknown-code fallback."""
     paths = ["motion/src/compositions/how-it-starts.tsx", "motion/remotion.config.ts"]
