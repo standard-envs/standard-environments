@@ -1518,6 +1518,18 @@ def round_row(
     )
 
 
+def complete_round_order(rounds: Any) -> tuple[Any, ...]:
+    """The board's order of complete rounds: best score first, then latest."""
+    cols = getattr(rounds, "c", rounds)
+    return (
+        cols.score.desc(),
+        cols.completed_at.desc(),
+        cols.config_digest,
+        cols.round_pool,
+        cols.round_number,
+    )
+
+
 def incomplete_round_order(rounds: Any) -> tuple[Any, ...]:
     """The panel's order of incomplete rounds: most covered first, then earliest."""
     cols = getattr(rounds, "c", rounds)

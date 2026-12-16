@@ -181,6 +181,7 @@ async def test_rebuild_rounds_header_fences_withdrawal_seq(
                     dataset_id=dataset_id,
                     board_id=board_id,
                     published=True,
+                    public_rows=True,
                 )
             ]
             return res
@@ -288,6 +289,7 @@ async def test_marked_owners_and_rebuild_recover_withdrawn_unmarked_header(
                     dataset_id=dataset_id,
                     board_id=board_id,
                     published=False,
+                    public_rows=True,
                 )
             ]
             return res
@@ -325,8 +327,29 @@ async def test_dataset_rounds_for_store_gap_task_ids_and_complete_count() -> Non
     dataset_id = uuid4()
     t1, t2, t3 = uuid4(), uuid4(), uuid4()
     tr1, tr2 = uuid4(), uuid4()
+    # The fields `dataset_rounds` gives every round, which the payload keeps.
+    measured = {
+        "config": {
+            "model_provider": "openai",
+            "model_name": "gpt-5",
+            "harness": "codex",
+            "harness_version": "0.100.0",
+            "reasoning_effort": "high",
+            "agent_options": {},
+            "environment": {"kind": "docker"},
+        },
+        "credential_sources": [],
+        "cost_usd": 0.4,
+        "cost_covered_tasks": 1,
+        "runtime_seconds": 12.5,
+        "runtime_covered_tasks": 1,
+        "attempt_count": 1,
+        "imported_task_count": 0,
+        "older_version_task_count": 0,
+    }
     rows = [
         {
+            **measured,
             "members": 3,
             "member_ids": [t1, t2, t3],
             "member_ordinals": [1, 2, 3],
@@ -343,6 +366,7 @@ async def test_dataset_rounds_for_store_gap_task_ids_and_complete_count() -> Non
             "dependencies": [tr1],
         },
         {
+            **measured,
             "members": 3,
             "member_ids": [t1, t2, t3],
             "member_ordinals": [1, 2, 3],
@@ -371,7 +395,7 @@ async def test_dataset_rounds_for_store_gap_task_ids_and_complete_count() -> Non
 
     board_id = uuid4()
     writer = MagicMock()
-    writer.execute = AsyncMock()
+    writer.execute = AsyncMock(return_value=MagicMock())
     writer.scalars = AsyncMock(return_value=[t1, t2, t3])
     writer.scalar = AsyncMock(return_value=board_id)
     writer.flush = AsyncMock()

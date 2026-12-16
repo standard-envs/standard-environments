@@ -217,3 +217,20 @@ test('repo imports publish only display columns and keep internal scan and revie
   assert.equal(columnsOf('repo_import_trees'), undefined);
   assert.equal(columnsOf('repo_blob_objects'), undefined);
 });
+
+test('stored dataset rounds publish the header gates, the public row by its random key and the latest analysis, and never the payload or digest', /** Pin the stored rounds allowlist (STA-1019). */ () => {
+  assert.deepEqual(columnsOf('stored_dataset_rounds'), [
+    'complete_round_count', 'dataset_id', 'public_rows', 'published', 'scores_stale', 'scores_updating', 'stored_at', 'task_count']);
+  assert.deepEqual(columnsOf('stored_dataset_round_rows'), [
+    'complete', 'completed_at', 'covered_tasks', 'dataset_id', 'has_public_gap', 'missing_ordinals', 'public_row', 'round_id', 'round_number',
+    'row_id', 'score', 'tie_rank']);
+  assert.deepEqual(columnsOf('completed_rounds'), ['latest_analysis_id', 'round_id']);
+  // The raw payload holds the evaluation config, judge routes, credential sources and user ids; the digest is over argument text.
+  for (const withheld of ['payload', 'config_digest', 'round_pool', 'task_ids', 'trial_ids', 'gap_task_ids', 'withdrawal_seq',
+    'member_trial_ids', 'membership_digest', 'board_id', 'computed_at']) {
+    for (const table of ['stored_dataset_rounds', 'stored_dataset_round_rows', 'completed_rounds']) {
+      assert.ok(!(columnsOf(table) ?? []).includes(withheld), `${table}.${withheld}`);
+    }
+  }
+  assert.equal(columnsOf('configuration_observed_efforts'), undefined);
+});
