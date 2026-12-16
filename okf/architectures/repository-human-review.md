@@ -565,7 +565,7 @@ in bounded batches ordered by each pair's last attempt. It reads the tasks that 
 review through `ix_run_group_tasks_reviewed` (`task_id` where `review_snapshot IS NOT
 NULL`), not the whole `run_group_tasks` table. The sweep takes only tasks with a job that finished after their
 `review_prepared_at`, a slot whose automatic retry decision was settled
-after it (`automatic_retry_evaluated_at`, with no new finish), or a newest round with
+after it (`automatic_retry_evaluated_at`, with no new finish), or any matching round with
 `artifacts_pending`. The start-time retry drain prepares each source it settles once its
 decisions commit, as a finish does, so the sweep's check only covers a crash in
 between. The sweep also takes a group whose task was never prepared when its scope
@@ -579,12 +579,30 @@ that submitter's own role; when every selected submitter is refused, the scope's
 submitters are tried, then the benchmark's owner for a shared scope, before the task
 settles. An operator's
 launch of someone else's benchmark therefore prepares. Selection locks task rows with
-`SKIP LOCKED` and commits `review_last_attempted_at` first, so a revoked grant or a
-failing task cannot monopolize the window. `review_prepared_at` moves only after a
-preparation commits, or after a refusal only a new finish can change. A crash or error
+`SKIP LOCKED`, re-reads those locked rows in a fresh statement to drop any whose scope,
+family, submitter or deployment membership changed after the pick snapshot (keeping
+pick order and leaving changed rows pending), and commits `review_last_attempted_at` on
+the kept rows first, so a revoked grant or a failing task cannot monopolize the window.
+The worker calls `prepare_human_review_with_receipt`, which returns an internal
+`HumanReviewPreparationReceipt` carrying the verified `scope_key`, `family`,
+`covered_owners`, `inventory_digest` and per-owner `owner_deployments` on every successful exit
+(empty, fast unchanged, locked unchanged, no-op update and written round), while public
+`prepare_human_review` keeps returning `HumanReviewRead`. Under `_lock_scope`,
+`_record_preparation` verifies that scope, family, covered owners and per-owner deployments match
+alongside `inventory_digest` before writing, rejecting an equal digest in a moved scope
+with `HumanReviewConflict`. Every initial and widened attempt checks its receipt against
+the claimed scope, family, attempted `(group_id, task_id)` owner (rejecting empty reads)
+and that owner's deployments; a mismatched, empty or missing receipt invalidates the whole mark
+including earlier refusals, skips marking and leaves the scope retryable. `review_prepared_at`
+moves only for `covered_owners` belonging to that deployment and still in the fresh scope after
+a matching preparation commits, or on all-refused only for attempted refused `(group_id, task_id)`
+owners still in that fresh scope (never replacing the scope filter with a list). A crash or error
 leaves the task for the next sweep, and a preparation that raises clears the mark on its
 selected groups: another preparation may have stamped past a finish whose transaction had
 not committed when it looked. A preparation failure never changes a run's outcome.
+See [ADR-0055](../adrs/adr-0055-pending-human-review-selection.md) for the receipt and
+refusal semantics and the planned five-slice capture rollout (fresh FK-free requests with
+no deferred settle pass).
 
 ## Events
 

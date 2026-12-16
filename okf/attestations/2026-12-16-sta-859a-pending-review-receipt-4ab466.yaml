@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0055-pending-human-review-selection.md"
+  by: "agy/sta-859a-pending-review-receipt"
+  at: "2026-12-16T12:01:06.002836Z"
+  kind: reread
+  status: pass
+  method: "Read all 157 lines of okf/adrs/adr-0055-pending-human-review-selection.md in full in this command against services/api/src/ge_api/services/human_review_preparation.py, services/worker/src/ge_worker/human_reviews.py, services/api/src/ge_api/services/human_review_access.py, okf/adrs/adr-0054-deferred-settlement-lock-order.md, okf/architectures/repository-human-review.md, and the PG 18.7 (Alembic head 8e0d251960a9) proof run log."

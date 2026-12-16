@@ -236,12 +236,19 @@ async def test_nonempty_prepare_reviews_marks_attempted_commits_and_prepares_sco
     row2 = _CandidateRow(rg2, t2, "owner-2", "scope-b", "org-b", "task-b", stamped_at)
     rows = [row1, row2]
 
+    fresh_rows = [
+        (rg1, t1, "owner-1", "scope-a", "org-a", "task-a"),
+        (rg2, t2, "owner-2", "scope-b", "org-b", "task-b"),
+    ]
+
     async def execute(statement):
-        """Return candidate rows on SELECT and record the batch UPDATE."""
+        """Return candidate rows, matching re-read rows, and record UPDATE."""
         sql = _compile(statement)
         executed.append(sql)
         if len(executed) == 1:
             return SimpleNamespace(all=lambda: rows)
+        if len(executed) == 2:
+            return SimpleNamespace(all=lambda: fresh_rows)
         return SimpleNamespace()
 
     session.execute = execute
@@ -251,18 +258,28 @@ async def test_nonempty_prepare_reviews_marks_attempted_commits_and_prepares_sco
         """Yield the mocked async session."""
         yield session
 
-    prepared_scopes: list[tuple[str, tuple[str, str], list[tuple], object]] = []
+    prepared_scopes: list[
+        tuple[str, tuple[str, str], list[tuple], object, str | None]
+    ] = []
 
     async def fake_prepare_scope(
-        _sessions, _prepare, key, family, candidates, passed_stamped_at
+        _sessions,
+        _prepare,
+        key,
+        family,
+        candidates,
+        passed_stamped_at,
+        *,
+        deployment=None,
     ) -> int:
-        """Record each scope invocation and its stamped timestamp."""
+        """Record each scope invocation, stamped timestamp, and deployment."""
         prepared_scopes.append(
             (
                 key,
                 family,
                 [(c.group_id, c.task_id, c.submitter) for c in candidates],
                 passed_stamped_at,
+                deployment,
             )
         )
         return 1
@@ -277,13 +294,13 @@ async def test_nonempty_prepare_reviews_marks_attempted_commits_and_prepares_sco
     )
 
     assert prepared == 2
-    assert len(executed) == 2
-    assert "UPDATE run_group_tasks" in executed[1]
-    assert "review_last_attempted_at" in executed[1]
+    assert len(executed) == 3
+    assert "UPDATE run_group_tasks" in executed[2]
+    assert "review_last_attempted_at" in executed[2]
     session.commit.assert_awaited_once_with()
     assert prepared_scopes == [
-        ("scope-a", ("org-a", "task-a"), [(rg1, t1, "owner-1")], stamped_at),
-        ("scope-b", ("org-b", "task-b"), [(rg2, t2, "owner-2")], stamped_at),
+        ("scope-a", ("org-a", "task-a"), [(rg1, t1, "owner-1")], stamped_at, "local"),
+        ("scope-b", ("org-b", "task-b"), [(rg2, t2, "owner-2")], stamped_at, "local"),
     ]
 
 
