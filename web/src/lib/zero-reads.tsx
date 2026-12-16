@@ -139,6 +139,9 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
       const minted = mintedScope(payload);
       if (minted === "malformed") throw new Error("Invalid metadata sync credential.");
+      // Review finding (a scope-less answer skips this check), shown invalid: only an API older than STA-463 sends one, and no mint was checked
+      // before it. ge-release.sh swaps the API before the web, so a new page meets that API only after a new API fails to listen within
+      // HEALTH_TIMEOUT and the web swap runs anyway, until the following `compose up` replaces the old API container.
       // In development X-Dev-User carries only the id, so the API's fixture can differ from the page's switched role or review toggle.
       if (!isDevelopment && minted !== "legacy" && minted !== scope) { announceAccountChange(scope); throw new Error("Metadata sync credential names another account."); }
       markToken(jsonAt);

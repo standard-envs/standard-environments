@@ -34,12 +34,13 @@ type EarlyMintSlot = {
  * A static classic script: no token, viewer value or request data is ever part of its text.
  */
 export const EARLY_MINT_SCRIPT = `(function (d, path, deadline, name, renewAfter) {
-  var script = d.currentScript, scope = script && script.getAttribute("data-scope");
+  const script = d.currentScript, scope = script && script.getAttribute("data-scope");
   if (!scope || d.__geEarlyMint || d.prerendering || typeof BroadcastChannel !== "function") return;
-  var channel;
+  let channel;
   try { channel = new BroadcastChannel(name); } catch (e) { return; }
-  var controller = new AbortController(), started = performance.now(), state = "pending", answer, deliver, expiry, slot;
-  var timer = setTimeout(function () { controller.abort(); }, deadline);
+  const controller = new AbortController(), started = performance.now();
+  let state = "pending", answer, deliver, expiry, slot;
+  const timer = setTimeout(function () { controller.abort(); }, deadline);
   function close() { if (channel) channel.close(); channel = undefined; }
   function forget() { answer = undefined; clearTimeout(expiry); removeEventListener("pagehide", hide); }
   function cancel() {
@@ -62,17 +63,17 @@ export const EARLY_MINT_SCRIPT = `(function (d, path, deadline, name, renewAfter
       if (state === "gone") return slot.changed === viewer ? "changed" : undefined;
       if (state === "taken") return undefined;
       if (viewer !== scope) { cancel(); return undefined; }
-      var held = answer, was = state;
+      const held = answer, was = state;
       forget();
       state = "taken";
       return { startedAt: started, abort: function () { controller.abort(); },
         settled: was === "settled" ? Promise.resolve(held) : new Promise(function (resolve) { deliver = resolve; }) };
     },
     cancel: cancel,
-    adopt: function () { var held = channel; channel = undefined; return held; }
+    adopt: function () { const held = channel; channel = undefined; return held; }
   };
   channel.onmessage = function (event) {
-    var data = event.data;
+    const data = event.data;
     if (!data || !data.identity || data.scope === scope) return;
     slot.changed = scope; cancel();
   };
