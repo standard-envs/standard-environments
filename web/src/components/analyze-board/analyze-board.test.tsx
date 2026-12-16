@@ -32,7 +32,10 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => {
   return {
     ...actual,
     /** Override replica parts when a test exercises marked-board notice state. */
-    useZeroBoardParts: (id?: string, enabled?: boolean) => (id && zero.parts ? zero.parts : actual.useZeroBoardParts(id, enabled ?? true)),
+    useZeroBoardParts: (id?: string, enabled?: boolean) => {
+      const real = actual.useZeroBoardParts(id, enabled ?? true);
+      return id && zero.parts ? zero.parts : real;
+    },
   };
 });
 
