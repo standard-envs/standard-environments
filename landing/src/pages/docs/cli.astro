@@ -15,8 +15,12 @@ import "../../styles/blog.css";
     </div>
     <div class="prose">
       <h2>Install</h2>
-      <p>The first PyPI release is pending. Version-pinned install commands will be published here after the official release is verified on PyPI.</p>
-      <p>The CLI requires Python 3.12 or newer and provides the <code>se</code> command and the <code>ge</code> alias.</p>
+      <p>Use Python 3.12 or newer. The <a href="https://pypi.org/project/standardenvs/">standardenvs</a> package installs the <code>se</code> command and its <code>ge</code> alias.</p>
+      <p>Install with <code>uv</code> as a standalone tool.</p>
+      <div class="codeBlock"><pre><code>uv tool install standardenvs==0.1.0</code></pre></div>
+      <p>Or use <code>pip</code> in an active virtual environment.</p>
+      <div class="codeBlock"><pre><code>pip install standardenvs==0.1.0</code></pre></div>
+      <p>Run <code>se --help</code> to check the installation.</p>
       <p>For local Docker runs, install and start Docker and put <a href="https://harborframework.com/docs">Harbor</a> 0.28.0 on your PATH. <code>se task init</code> also needs Harbor in the same Python environment as <code>se</code>. Account and gateway commands work without Harbor or Docker.</p>
 
       <h2>Authenticate</h2>
