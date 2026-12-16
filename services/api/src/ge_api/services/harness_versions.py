@@ -16,14 +16,40 @@ from ge_api.db.tables.harness_library import HarnessReservation
 from ge_api.services.harness_quota import lock_owner, reserve
 from ge_api.services.harness_workers import source_operation, source_thread
 from ge_api.services.repo_sources import (
+    RepoSourceNotFound,
     SourceUnavailable,
     authorize_source,
     github_app_config,
 )
 from ge_api.settings import ApiSettings
 from ge_cli_core.harness_package import SourceFiles, manifest, pack, scan_source, unpack
-from ge_core.github_app import GithubApp
+from ge_core.github_app import GithubApp, Repository
 from ge_core.ports.storage import ObjectStorage
+
+
+async def _authorized_source(
+    session: AsyncSession, source: RepoSource, repository: Repository | None
+) -> RepoSource | None:
+    """Lock the source row and write the authorized name to it unless the row moved
+    since the import loaded *source*; None once deleted."""
+    loaded = (source.full_name, source.default_branch)
+    # Review finding (this takes FOR KEY SHARE) does not hold: without `read`,
+    # SQLAlchemy 2.0.52 renders `key_share` as FOR NO KEY UPDATE on PostgreSQL.
+    locked = await session.get(
+        RepoSource,
+        source.source_id,
+        with_for_update={"key_share": True},
+        populate_existing=True,
+    )
+    # As `revalidate_repo_read` compares, a name another read stored since stays.
+    if (
+        locked is not None
+        and repository is not None
+        and (locked.full_name, locked.default_branch) == loaded
+    ):
+        locked.full_name = repository.full_name
+        locked.default_branch = repository.default_branch
+    return locked
 
 
 async def ingest(
@@ -33,11 +59,13 @@ async def ingest(
     files: dict[str, bytes],
     *,
     source: RepoSource | None = None,
+    repository: Repository | None = None,
     revision: str | None = None,
     platform_key_prefix: str | None = None,
     settings: ApiSettings | None = None,
 ) -> HarnessVersion:
-    """Store source once, then index the exact bytes under the caller's ownership."""
+    """Store source once, then index the exact bytes under the caller's ownership;
+    a *source* is renamed to the authorized *repository* under its row lock."""
     provenance = f"{source.source_id}:{revision}" if source else "upload"
     metadata = await source_thread(manifest, files)
     await source_thread(scan_source, files, platform_key_prefix=platform_key_prefix)
@@ -53,12 +81,34 @@ async def ingest(
         settings or ApiSettings(),
     )
     if existing is not None:
+        if source is not None and repository is not None:
+            await _authorized_source(session, source, repository)
+            await session.commit()
         return existing
     stored = await source_operation(
         storage.put_bytes(archive, content_type="application/gzip")
     )
     if stored.digest != digest or stored.size_bytes != len(archive):
         raise ValueError("Stored harness archive differs from reserved content")
+    release = sa.delete(HarnessReservation).where(
+        HarnessReservation.owner_id == owner,
+        HarnessReservation.name == metadata.name,
+        HarnessReservation.digest == digest,
+        HarnessReservation.provenance == provenance,
+    )
+    if source is not None:
+        # Source before owner: `approve_proposal` locks the source, then its
+        # `approved_by` write key-shares the user row; a deleted source saves nothing.
+        source_id = source.source_id
+        source = await _authorized_source(session, source, repository)
+        if source is None:
+            # The archive is already in CAS, so its reservation stays charged.
+            await session.commit()
+            # Review finding (Code rule 14 bars this refusal) does not hold: rule 14
+            # covers builds, pushes, deploys, merges and runs, not an import; STA-892's
+            # spec asks for this 404, and harness_versions.source_id has no foreign key
+            # that would refuse the version instead.
+            raise RepoSourceNotFound(f"no repository source {source_id}")
     await lock_owner(session, owner)
     await session.execute(
         insert(HarnessVersion)
@@ -88,14 +138,7 @@ async def ingest(
         )
     )
     assert row is not None
-    await session.execute(
-        sa.delete(HarnessReservation).where(
-            HarnessReservation.owner_id == owner,
-            HarnessReservation.name == metadata.name,
-            HarnessReservation.digest == digest,
-            HarnessReservation.provenance == provenance,
-        )
-    )
+    await session.execute(release)
     await session.commit()
     return row
 
@@ -134,6 +177,8 @@ async def owned(
                 raise HTTPException(
                     403, "Source repository access could not be confirmed"
                 ) from exc
+    elif verify_source:
+        await session.commit()
     return row
 
 

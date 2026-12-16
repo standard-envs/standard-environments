@@ -145,8 +145,8 @@ old container is not a requested rollback.
   local pages fall back to `GET /agents/catalog`). Non-Zero local stacks need no seed and write nothing.
 - With Zero off, REST answers as before, with the same two reasons.
 - On a load decision 4's amendment applies to, the two harnesses with nothing to browse send one tree
-  request, answered 200 with the reason, where they sent none; and a tab click made while the early tree
-  read is in flight waits for it, because source admission takes one tree read per reader at a time.
+  request, answered 200 with the reason, where they sent none. When a tab click occurs during the
+  early tree read, the page waits for that read to settle before requesting the selected view's tree.
 - `default_view` reads the API's installed code and the page decides from the stored row, so while the
   rows lag a release (between its swap and its publication step, or after that step skipped or failed)
   they can name different views; the page then discards the early reads and opens the row's view as

@@ -886,7 +886,7 @@ it("reads the file again when the default's file read failed, and shows that ans
   expect([server.trees().length, server.files().length]).toEqual([1, 2]);
 });
 
-it("holds the picked view's tree until the default tree settles, then reads it", /** One tree read per reader at a time, as source admission allows. */ async () => {
+it("holds the picked view's tree until the default tree settles, then reads it", /** Select the adapter while the initial tree read is pending. */ async () => {
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();
@@ -903,7 +903,7 @@ it("holds the picked view's tree until the default tree settles, then reads it",
   expect([server.trees().length, server.files().length]).toEqual([2, 1]);
 });
 
-it("starts the picked view's tree without waiting for the default's file, and its file after it", /** Only the file read shares the file slot. */ async () => {
+it("starts the picked view's tree without waiting for the default's file, and its file after it", /** The tree can load while the initial file read is pending. */ async () => {
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();

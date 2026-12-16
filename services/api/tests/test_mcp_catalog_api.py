@@ -1,5 +1,6 @@
 """MCP catalogue routes: who may call them and the shapes M3 builds against."""
 
+import asyncio
 import io
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from ge_api import deps
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.main import _apply_private_cache_boundary
-from ge_api.routers import harnesses, mcp_catalog, source_admission
+from ge_api.routers import harnesses, mcp_catalog
 from ge_api.services import launch_gate, local_transfer, transfer_metering
 from ge_cli_core.harness_package import pack
 from ge_core.ports.identity import BillingPlan, Principal, Role
@@ -59,6 +60,7 @@ def session():
     session.execute = AsyncMock(return_value=Mock())
     session.execute.return_value.one_or_none.return_value = None
     session.close = AsyncMock()
+    session.commit = AsyncMock()
     return session
 
 
@@ -117,27 +119,47 @@ async def test_reads_need_a_signed_in_caller(client, storage):
     storage.open_reader.assert_not_called()
 
 
-@pytest.fixture
-def busy_sources():
-    """Both shared source slots held, as two archive reads in flight would hold them."""
-    for _ in range(2):
-        assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
-    yield
-    for _ in range(2):
-        source_admission._SOURCE_SLOTS.release()
-
-
 @pytest.mark.parametrize(("method", "path"), SOURCE_READS)
-async def test_source_reads_share_the_harness_source_slots(
-    client, storage, busy_sources, method, path
+async def test_source_reads_finish_while_another_read_is_busy(
+    client, session, storage, method, path
 ):
-    """With the shared slots busy, a source read answers 429 before opening CAS."""
+    """A signed-in caller can complete a source read while its first read waits."""
+    started = asyncio.Event()
+    find_row = session.get.side_effect
+    open_reader = storage.open_reader.return_value
+
+    async def lookup(*args, **kwargs):
+        """Hold the first lookup and let the overlapping request read its row."""
+        if not started.is_set():
+            started.set()
+            await asyncio.Event().wait()
+        return find_row(*args, **kwargs)
+
+    session.get.side_effect = lookup
+    # Archive downloads meter first, then close; tree and file reads commit.
+    release = session.close if path.endswith("/archive") else session.commit
+
+    def open_after_release(*args, **kwargs):
+        """Require the overlapping request to give its connection back before CAS."""
+        release.assert_awaited_once()
+        return open_reader
+
+    storage.open_reader.side_effect = open_after_release
     async with client:
-        response = await client.request(
-            method, f"/mcp-catalog{path}", headers=SIGNED_IN
+        pending = asyncio.create_task(
+            client.get("/mcp-catalog/archipelago-calendar/tree", headers=SIGNED_IN)
         )
-    assert response.status_code == 429
-    storage.open_reader.assert_not_called()
+        try:
+            await asyncio.wait_for(started.wait(), 0.5)
+            response = await client.request(
+                method, f"/mcp-catalog{path}", headers=SIGNED_IN
+            )
+            assert response.status_code == 200, response.text
+            storage.open_reader.assert_called_once()
+            assert not pending.done()
+        finally:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
 
 
 async def test_the_list_is_bare_and_names_the_group_field_group(client):
@@ -202,12 +224,24 @@ async def test_a_file_at_an_unknown_revision_is_not_found(client):
 async def test_a_file_at_a_held_revision_reads_that_archive(client, session, storage):
     """An older digest in the versions table opens its own archive."""
     older = McpCatalogVersion(
-        slug="archipelago-calendar", digest="sha256:" + "b" * 64, size_bytes=9
+        slug="archipelago-calendar",
+        digest="sha256:" + "b" * 64,
+        size_bytes=len(ARCHIVE),
     )
     current = _server()
-    session.get.side_effect = lambda table, key, **_: (
-        current if table is McpCatalogServer else older
-    )
+
+    def lookup(table, key, **_):
+        """End the read transaction after both catalogue lookups finish."""
+        session.commit.assert_not_awaited()
+        return current if table is McpCatalogServer else older
+
+    def open_after_commit(*args, **kwargs):
+        """Require the historical archive read to start after the commit."""
+        session.commit.assert_awaited_once()
+        return io.BytesIO(ARCHIVE)
+
+    session.get.side_effect = lookup
+    storage.open_reader.side_effect = open_after_commit
     async with client:
         response = await client.get(
             "/mcp-catalog/archipelago-calendar/file",
@@ -215,7 +249,9 @@ async def test_a_file_at_a_held_revision_reads_that_archive(client, session, sto
             headers=SIGNED_IN,
         )
     assert response.text == "A server.\n"
-    storage.open_reader.assert_called_once_with(older.digest, expected_size=9)
+    storage.open_reader.assert_called_once_with(
+        older.digest, expected_size=len(ARCHIVE)
+    )
 
 
 async def test_a_raw_file_downloads_its_exact_bytes_as_an_attachment(

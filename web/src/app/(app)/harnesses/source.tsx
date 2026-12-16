@@ -66,8 +66,7 @@ export function HarnessSource({
     queryFn: /** Read the default view's tree, or why it has no source here, with request cancellation. */ ({ signal }) =>
       harnessRequest(`/${encodeURIComponent(name)}/tree?view=default`, harnessDefaultSchema, { signal }),
     enabled: eligible,
-    // Review finding (an early 429 or 502 makes the page's own read fail too) does not hold: that read starts
-    // once this one ends and meets the same upstream and slot it would meet on a page with no early read.
+    // After an early fetch error, the selected view starts its own tree read.
     retry: false,
     staleTime: Infinity,
     gcTime: 0,
@@ -120,9 +119,8 @@ export function HarnessSource({
         harnessTreeSchema, { signal },
       );
     },
-    // Source admission takes one tree read per reader at a time, so the page's own waits for the early one.
-    // Review finding (stop waiting once the early tree is ruled out) does not hold: aborting the fetch leaves
-    // the server's handler holding this reader's slot until it ends, so the page's own read would get a 429.
+    // The early tree's view is unknown until it settles and may be this view's, so wait:
+    // a tree read started sooner marks the early tree taken and reads it again.
     enabled: (privateVersion || !catalog.isPending) && browsable && !defaultRead.isFetching,
     retry: false,
     staleTime: Infinity,
@@ -152,8 +150,7 @@ export function HarnessSource({
       tree.data?.revision,
       path,
     ],
-    // One file read per reader at a time too, so the page's own waits for the early one.
-    // Review finding (stop waiting once the early file is ruled out) does not hold, for the tree's reason above.
+    // Let the initial file read settle so the selected view can reuse it when it matches.
     enabled: !!tree.data && !!path && !earlyFile.isFetching,
     retry: false,
     queryFn: /** Load the selected file with request cancellation; the first read after adoption takes the early file. */ ({ signal }) => {
