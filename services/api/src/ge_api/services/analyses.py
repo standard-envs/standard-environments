@@ -922,13 +922,7 @@ async def list_analyses(
                 .where(
                     AnalysisJob.analysis_id == Analysis.analysis_id,
                     JobSubmission.submitted_by.is_distinct_from(principal.user_id),
-                    # Anchored to the target's jobs, so the sharing walk is built once
-                    # for them rather than once per job.
-                    ~shared_job(
-                        principal,
-                        JobSubmission.job_id,
-                        candidate_job_ids=spec.job_ids,
-                    ),
+                    ~shared_job(principal, JobSubmission.job_id),
                 )
                 .exists()
             )
