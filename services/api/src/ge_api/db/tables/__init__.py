@@ -231,9 +231,12 @@ from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.harness_upstream_trees import HarnessUpstreamTree
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
+    HumanReviewCaptureState,
     HumanReviewCollection,
     HumanReviewDecision,
     HumanReviewPresentation,
+    HumanReviewRecipient,
+    HumanReviewRequest,
     HumanReviewSample,
 )
 from ge_api.db.tables.identity import (
@@ -572,9 +575,12 @@ __all__ = [
     "HarnessReleaseRow",
     "HarnessUpstreamTree",
     "HumanReviewCandidate",
+    "HumanReviewCaptureState",
     "HumanReviewCollection",
     "HumanReviewDecision",
     "HumanReviewPresentation",
+    "HumanReviewRecipient",
+    "HumanReviewRequest",
     "HumanReviewSample",
     "Identity",
     "IdentityDeletion",

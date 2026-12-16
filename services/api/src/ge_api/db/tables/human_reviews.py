@@ -218,3 +218,132 @@ class HumanReviewDecision(Base):
     idempotency_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     request_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()
+
+
+class HumanReviewRequest(Base):
+    """Append-only FK-free review capture request emitted in a source transaction."""
+
+    __tablename__ = "human_review_requests"
+    __table_args__ = (
+        # Slice C transfer batch: order untouched requests ahead of failed attempts.
+        sa.Index(
+            "ix_human_review_requests_attempt_order",
+            sa.text("last_attempted_at NULLS FIRST"),
+            "request_id",
+        ),
+        # Slice E bounded idle probe: routed raw requests for worker deployment D.
+        sa.Index(
+            "ix_human_review_requests_new_deployment",
+            "new_deployment",
+            "request_id",
+            postgresql_where=sa.text("new_deployment IS NOT NULL"),
+        ),
+        # Slice E bounded idle probe: retag moves leaving worker deployment D.
+        sa.Index(
+            "ix_human_review_requests_old_deployment",
+            "old_deployment",
+            "request_id",
+            postgresql_where=sa.text("old_deployment IS NOT NULL"),
+        ),
+        # Slice E bounded idle probe: unrouted/global raw requests any worker expands.
+        sa.Index(
+            "ix_human_review_requests_unrouted",
+            "request_id",
+            postgresql_where=sa.text(
+                "new_deployment IS NULL AND old_deployment IS NULL"
+            ),
+        ),
+    )
+
+    request_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    source_table: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    reason: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    group_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    task_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    slot_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    collection_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    custom_benchmark_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    submitted_by: Mapped[str | None] = mapped_column(sa.Text)
+    owner_only: Mapped[bool | None] = mapped_column(sa.Boolean)
+    launch_deployment: Mapped[str | None] = mapped_column(sa.Text)
+    scope_key: Mapped[str | None] = mapped_column(sa.Text)
+    task_org: Mapped[str | None] = mapped_column(sa.Text)
+    task_name: Mapped[str | None] = mapped_column(sa.Text)
+    old_deployment: Mapped[str | None] = mapped_column(sa.Text)
+    new_deployment: Mapped[str | None] = mapped_column(sa.Text)
+    old_route_token: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    new_route_token: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    attempt_number: Mapped[int | None] = mapped_column(sa.Integer)
+    artifacts_pending: Mapped[bool | None] = mapped_column(sa.Boolean)
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = created_at()
+    last_attempted_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+
+
+class HumanReviewRecipient(Base):
+    """Sparse FK-free pending review work item routed to one deployment and owner."""
+
+    __tablename__ = "human_review_recipients"
+    __table_args__ = (
+        # Slice C/E active candidate lookup and bounded idle probe by deployment D.
+        sa.Index(
+            "ix_human_review_recipients_deployment_owner",
+            "deployment",
+            "group_id",
+            "task_id",
+            "recipient_id",
+        ),
+        # Slice D pre-inventory recipient-ID freeze E and artifacts_pending checks.
+        sa.Index(
+            "ix_human_review_recipients_scope_family",
+            "deployment",
+            "scope_key",
+            "task_org",
+            "task_name",
+            "recipient_id",
+        ),
+        # Slice C retag transfer: readdress outstanding recipients by source_job_id.
+        sa.Index(
+            "ix_human_review_recipients_source_job",
+            "source_job_id",
+            postgresql_where=sa.text("source_job_id IS NOT NULL"),
+        ),
+    )
+
+    recipient_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    source_request_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    scope_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    task_org: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    task_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    deployment: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    reason: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    source_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    source_route_token: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    source_collection_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    created_at: Mapped[datetime] = created_at()
+
+
+class HumanReviewCaptureState(Base):
+    """Single-row private state tracking resumable seeding of pending review work."""
+
+    __tablename__ = "human_review_capture_state"
+    __table_args__ = (sa.CheckConstraint("id", name="one_row"),)
+
+    id: Mapped[bool] = mapped_column(
+        sa.Boolean, primary_key=True, server_default=sa.true()
+    )
+    seed_cursor_group_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    seed_cursor_task_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    seed_completed_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    updated_at: Mapped[datetime] = created_at()

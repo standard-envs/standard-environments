@@ -5483,7 +5483,13 @@ keep a review (`review_snapshot IS NOT NULL`) have their own partial index on `t
 `ix_run_group_tasks_reviewed`. Four statements filter on that predicate: the reconcile's repair
 sweep, a round's other-submitter read (`_other_submitters` in `ge_worker/human_reviews.py`),
 the review inventory (`_inventory_rows` in `services/human_review_access.py`), and a task
-deletion that re-arms the versions left (`services/task_deletion.py`).
+deletion that re-arms the versions left (`services/task_deletion.py`). Migration
+`859b4c2e1f0a` (`STA-859B`, [ADR-0055](../adrs/adr-0055-pending-human-review-selection.md))
+adds nullable private `job_submissions.review_route_token` (rotated `BEFORE UPDATE` on
+deployment retag) and `run_group_tasks.review_claim_token`, private FK-free
+`human_review_requests`, `human_review_recipients`, and `human_review_capture_state` tables
+(all excluded from Zero), and single-table capture triggers with no deferred settle pass;
+the reconcile sweep keeps its full selector until Slice E.
 
 
 ## AGY mailbox notification blocker (2026-11-05)

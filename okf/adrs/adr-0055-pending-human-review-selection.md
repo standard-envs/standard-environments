@@ -10,6 +10,11 @@ sources:
   - "services/worker/src/ge_worker/human_reviews.py"
   - "services/api/src/ge_api/services/human_review_preparation.py"
   - "services/api/src/ge_api/services/human_review_access.py"
+  - "services/api/src/ge_api/services/human_review_capture.py"
+  - "services/api/src/ge_api/db/tables/human_reviews.py"
+  - "services/api/src/ge_api/db/tables/jobs.py"
+  - "services/api/src/ge_api/db/tables/run_groups.py"
+  - "services/api/migrations/versions/20261216_human_review_capture.py"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/architectures/repository-human-review.md"
@@ -108,25 +113,94 @@ HTTP contract (`HumanReviewRead` and `prepare_human_review`) unchanged:
    - Unexpected exceptions (including `HumanReviewConflict`) retain `_mark_due` on the selected
      candidates.
 
-### 3. Five-slice rollout and boundaries deferred past Slice A
+### 3. Slice B (`STA-859B`): private FK-free capture tables, tokens, trigger registry, and additive migration
 
-- **Slice A (`STA-859A`, this ADR):** Receipt, recorder recheck, post-lock re-read, and refusal
+Slice B ships one additive migration (`859b4c2e1f0a`, `20261216_human_review_capture.py`) **in its
+own release** (chained onto `main`'s single Alembic head after PR #4070, PR #4073, and PR #4075)
+with **no reader change** (`prepare_reviews()` keeps the full selector until Slice E) and **no
+deferred settlement trigger pass**:
+
+1. **Private route and claim tokens (nullable UUIDs, instant metadata-only DDL):**
+   - `job_submissions.review_route_token` (`db/tables/jobs.py`): starts `NULL` and is replaced in
+     `NEW` by `hr_cap_job_route_token_before_update` (`BEFORE UPDATE FOR EACH ROW WHEN
+     (OLD.deployment IS DISTINCT FROM NEW.deployment)` using `gen_random_uuid()`), so `A -> B -> A`
+     retags yield distinct generations without a shared counter or overhead on non-retag updates.
+   - `run_group_tasks.review_claim_token` (`db/tables/run_groups.py`): nullable per-attempt claim
+     token prepared for Slice D atomic claim rotation and failure-reset guards.
+2. **Three private FK-free tables (`db/tables/human_reviews.py`, exported in `db/tables/__init__.py`,
+   excluded from `services/zero/publication.json`):**
+   - `human_review_requests` (`request_id bigint GENERATED ALWAYS AS IDENTITY PK`): append-only raw
+     event capture with zero foreign keys, zero conflict target, zero advisory locks, and zero
+     cross-table joins.
+   - `human_review_recipients` (`recipient_id bigint GENERATED ALWAYS AS IDENTITY PK`): sparse
+     independent work items routed per `(deployment, group_id, task_id, scope_key, task_org,
+     task_name)` with `source_job_id` and `source_route_token` for atomic retag readdressing and
+     Slice D's exact observed-ID acknowledgement (`E`).
+   - `human_review_capture_state` (`id boolean PK DEFAULT true CHECK (id)`, `seed_cursor_group_id`,
+     `seed_cursor_task_id`, `seed_completed_at`, `updated_at`): 1-row private state following
+     `RunListState` (`db/tables/run_list_rows.py`) so Slice C's resumable seed and Slice E's
+     readiness check require **zero additional migrations**.
+3. **Secondary indexes, each tied to a named Slice C/D/E reader (`RES-859` §3–4):**
+   - `ix_human_review_requests_attempt_order (last_attempted_at NULLS FIRST, request_id)` — Slice C
+     transfer batch ordering (untouched work ahead of savepoint-deferred failures).
+   - `ix_human_review_requests_new_deployment (new_deployment, request_id) WHERE new_deployment IS NOT NULL`
+     — Slice E bounded idle probe for raw requests routed to deployment `D`.
+   - `ix_human_review_requests_old_deployment (old_deployment, request_id) WHERE old_deployment IS NOT NULL`
+     — Slice E bounded idle probe for retag moves leaving deployment `D`.
+   - `ix_human_review_requests_unrouted (request_id) WHERE new_deployment IS NULL AND old_deployment IS NULL`
+     — Slice E bounded idle probe for global/unrouted raw requests any worker expands.
+   - `ix_human_review_recipients_deployment_owner (deployment, group_id, task_id, recipient_id)` —
+     Slice E bounded idle probe and Slice C/E active candidate selection for deployment `D`.
+   - `ix_human_review_recipients_scope_family (deployment, scope_key, task_org, task_name, recipient_id)`
+     — Slice D pre-inventory recipient-ID freeze `E` and standing `artifacts_pending` checks.
+   - `ix_human_review_recipients_source_job (source_job_id) WHERE source_job_id IS NOT NULL` —
+     Slice C retag transfer readdressing outstanding recipients for a moved job before consuming
+     the raw retag request.
+4. **Single declarative trigger registry (`services/api/src/ge_api/services/human_review_capture.py`):**
+   - One registry renders `capture_sql()` and exact inverse `capture_downgrade_sql()` directly for
+     the migration (`14` PL/pgSQL functions all with `SET jit = off`, `27` triggers, `0`
+     `DEFERRABLE` constraint triggers — taking **no pass** in
+     [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s four-pass commit order).
+   - Covers all nine source tables across `INSERT`, `UPDATE`, `DELETE`, `COPY`, `ON CONFLICT DO
+     UPDATE`, bulk `UPDATE`, and cascades, preserving disappearing parent coordinates from parent
+     `OLD` events (`run_groups` scope fields, `tasks` `(org, name)`, `human_review_collections`
+     scope/family/pending) without cross-table joins inside child triggers:
+     - Hot `UPDATE` paths use `AFTER UPDATE OF <watched columns> FOR EACH ROW WHEN (...)` so
+       non-event writes short-circuit in PostgreSQL without entering PL/pgSQL:
+       `job_submissions` (`finished_at, deployment, job_id` -> `job_finished`, `job_retagged`,
+       `job_removed`; retag never emits `job_finished`), `run_group_tasks`
+       (`group_id, ordinal, task_id, task_digest, review_snapshot` -> `owner_contract_changed` /
+       re-key, plus dedicated `AFTER UPDATE OF review_prepared_at WHEN (NEW.review_snapshot IS NOT
+       NULL AND NEW.review_prepared_at IS NULL)` -> `owner_due_reset` capturing null-watermark
+       resets while ignoring attempt-only and positive compatibility stamps), and
+       `human_review_collections` (`collection_id, artifacts_pending, scope_key, task_org,
+       task_name` -> `round_changed`; ordinary coverage/state/digest/intended/updated_at writes
+       emit zero capture rows).
+     - `INSERT` and `DELETE` on those three tables, plus all events on
+       `run_group_attempt_executions` (including retained-predecessor `retry_evaluated`),
+       `run_group_jobs`, `run_group_attempt_current_executions` (ignoring `updated_at`-only writes),
+       `run_groups` (`UPDATE`/`DELETE`), `run_group_task_revisions` (even on non-reviewed tasks),
+       and `tasks` (`UPDATE` of `org`/`name` and `DELETE`), run as single-table statement triggers.
+
+### 4. Five-slice rollout and boundaries deferred past Slice B
+
+- **Slice A (`STA-859A`, merged #4074):** Receipt, recorder recheck, post-lock re-read, and refusal
   semantics; no migration.
-- **Slice B (`STA-859B`, planned):** Private FK-free request/recipient tables, trigger registry,
-  route/claim tokens, and one additive migration in its own release.
-- **Slice C (`STA-859C`, planned):** Review request resolver, resumable seed, and shadow expansion
-  with full selector retained.
+- **Slice B (`STA-859B`, this update):** Private FK-free request/recipient/state tables, trigger
+  registry, route/claim tokens, and one additive migration in its own release; no reader change.
+- **Slice C (`STA-859C`, planned):** Review request resolver, resumable seed (via
+  `human_review_capture_state`), and shadow expansion with full selector retained; no migration.
 - **Slice D (`STA-859D`, planned):** Terminal lock/route fence (`A -> B -> A`), exact observed-ID
-  acknowledgement, and claim-guarded failure resets.
+  acknowledgement, and claim-guarded failure resets; no migration.
 - **Slice E (`STA-859E`, planned):** Bounded idle probe cutover after old workers drain and shadow
-  parity and idle plans are verified.
+  parity and idle plans are verified; no migration.
 
-Slice A fixes the observed post-claim cross-scope credit, mid-render equal-digest scope write,
-post-lock stale selection, empty-read credit, and refusal-list scope bypass. It does not close
-narrow post-record/pre-mark pin removals, `A -> B -> A` route generation loops, or idle scan loops;
-those belong to Slices B–E.
+Slice B installs capture only and keeps `prepare_reviews()` unchanged; transfer, seeding, route
+fencing, and idle probe cutover belong to Slices C–E.
 
 ## Real-schema verification
+
+### Slice A (`STA-859A`)
 
 Replayed on an isolated migrated PostgreSQL 18.7 cluster (Alembic head `8e0d251960a9`,
 `READ COMMITTED`, real `prepare_reviews`, `_prepare_scope`, `_mark_prepared`,
@@ -144,6 +218,57 @@ Replayed on an isolated migrated PostgreSQL 18.7 cluster (Alembic head `8e0d2519
 - **All-refused scope intersection:** On an archived benchmark (`HumanReviewReadOnly` on both `R1`
   and `R2`), moving `R1` out of `Kp` before `_mark_prepared` left `R1.review_prepared_at` `NULL`
   while stamping in-scope `R2`.
+
+### Slice B (`STA-859B`)
+
+Replayed on an isolated migrated PostgreSQL 18.7 cluster (`READ COMMITTED`, `deadlock_timeout=100ms`,
+Alembic upgrade to `859b4c2e1f0a`, `downgrade` to `cbb7dcfb00ba`, and re-upgrade):
+
+- **Catalog:** `27` triggers, `14` functions (`14/14` with `jit=off`), `0` `DEFERRABLE` triggers.
+- **First-test cases:** retained-predecessor retry (`attempt_number=0` while current is `1`) emitted
+  `1` `retry_evaluated`; two retags (`dep-a -> dep-b -> dep-a`) emitted `2` `job_retagged` with
+  distinct non-null `review_route_token` values (`NULL -> t1 -> t2`, `t1 != t2`) and `0`
+  `job_finished`; unrelated `job_submissions` update (`last_error`, `attempts`) emitted `0` rows
+  and preserved `review_route_token`.
+- **All nine tables (event and non-event counts):**
+  `job_submissions` (`ins_fin=1`, `ins_null=0`, `upd_fin=1`, `upd_noop=0`, `del=1`),
+  `run_group_attempt_executions` (`ins_with_retry=2`, `upd_noop=0`, `upd_move=1`, `del=1`),
+  `run_group_jobs` (`ins=1`, `upd_noop=0`, `upd_move=1`, `del=1`),
+  `run_group_attempt_current_executions` (`ins=1`, `upd_move=1`, `upd_noop=0`, `del=1`),
+  `run_group_tasks` (`ins_rev=1`, `stamp_noop=0`, `contract_upd=1`, `due_reset_nonnull=1`,
+  `due_reset_already_null=1`, `del_rev=1`),
+  `run_groups` (`upd_scope=1`, `upd_noop=0`),
+  `run_group_task_revisions` (`ins_nonreviewed=1`, `upd_noop=0`, `upd_rev=1`, `del=1`),
+  `human_review_collections` (`ins=1`, `coverage_noop=0`, `upd_pending=1`),
+  `tasks` (`upd_name=1`, `upd_noop=0`).
+- **Cascades, bulk paths, concurrency, and rollback:** `run_groups` delete emitted `7` rows
+  (`group_removed`, `owner_removed`, `pin_removed`, `group_job_removed`, `execution_removed`,
+  `current_execution_removed`, `round_removed`, preserving parent `OLD` scope and family fields);
+  `tasks` delete with already-null `review_prepared_at = NULL` reset emitted `3` rows
+  (`owner_removed`, `owner_due_reset`, `task_removed` preserving `task_org`/`task_name`);
+  `COPY` (2 finished, 1 pending) emitted `2` `job_finished`; `ON CONFLICT DO UPDATE` emitted `2`
+  (`job_finished`, `job_retagged` with fresh token); bulk `UPDATE` of 5 retags emitted `5`
+  `job_retagged` with `5` distinct tokens; `#4016` mixed concurrency (keyed writer + unkeyed
+  deleter holding owner `FOR UPDATE`) had `0` `40P01` deadlocks and captured `3` requests
+  (`group_removed`, `owner_removed`, `round_created`); `alembic downgrade cbb7dcfb00ba` left `0`
+  triggers/functions/tables/columns and `alembic upgrade head` restored all `27` triggers.
+- **Write-cost measurements (7 warm repeats after 2 warm-ups, `859b4c2e1f0a` vs `cbb7dcfb00ba`):**
+
+  **Before (initial statement-trigger `UPDATE` design, with `TRUNCATE` in loop — breached +10% on zero-capture paths):**
+
+  | Path | Capture rows | WITHOUT median (min–max) | WITH median (min–max) | Delta | WAL median (WITHOUT -> WITH) |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | `125_finish_batch` | 125 | 8.644 ms (8.490–8.849) | 20.069 ms (18.243–43.848) | +132.18% | 151,504 -> 220,720 B (+69,216 B) |
+  | `rgt_review_stamp` | 0 | 0.355 ms (0.307–0.552) | 0.753 ms (0.737–0.803) | +112.40% | 152 -> 152 B (+0 B) |
+  | `hrc_coverage_write` | 0 | 0.941 ms (0.886–1.089) | 1.401 ms (1.245–1.632) | +48.80% | 456 -> 456 B (+0 B) |
+
+  **After (watched-column `AFTER UPDATE OF ... FOR EACH ROW WHEN (...)` on `job_submissions`, `run_group_tasks`, and `human_review_collections`; fresh batches per repeat, no `TRUNCATE` in loop):**
+
+  | Path | Capture rows | WITHOUT median (min–max) | WITH median (min–max) | Delta / per-row cost | WAL median (WITHOUT -> WITH) |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | `125_finish_batch` | 125 | 10.949 ms (10.520–11.424) | 12.954 ms (12.094–13.340) | +18.32% (`+0.0160 ms/row`) | 173,408 -> 217,664 B (+44,256 B; `354.0 B/row`) |
+  | `rgt_review_stamp` | 0 | 0.351 ms (0.269–0.441) | 0.335 ms (0.298–0.432) | **-4.44%** (<= +10% met) | 152 -> 152 B (+0 B) |
+  | `hrc_coverage_write` | 0 | 1.228 ms (1.077–1.865) | 1.189 ms (0.882–1.498) | **-3.23%** (<= +10% met) | 456 -> 456 B (+0 B) |
 
 ## Consequences
 

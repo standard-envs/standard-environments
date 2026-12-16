@@ -376,6 +376,8 @@ class RunGroupTask(Base):
     review_prepared_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )
+    #: Private per-attempt claim token for atomic review credit/reset (STA-859B).
+    review_claim_token: Mapped[UUID | None] = mapped_column(sa.Uuid)
     machine_result_role: Mapped[MachineResultRole] = mapped_column(
         sa.Text, nullable=False, server_default="task_score", default="task_score"
     )
