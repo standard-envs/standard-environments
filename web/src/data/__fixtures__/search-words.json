@@ -78,6 +78,12 @@
     "words": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaσ", "a"]
   },
   {
+    "name": "U+10D50 alone stays unchanged in Unicode 15.1",
+    "input": "\ud803\udd50",
+    "lower": "\ud803\udd50",
+    "words": ["\ud803\udd50"]
+  },
+  {
     "name": "supplementary case and sigma",
     "input": "𐐀Σ AΣ𐐀",
     "lower": "𐐨ς aσ𐐨",

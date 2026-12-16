@@ -115,6 +115,8 @@ function casedNeighbor(chars: string[], index: number, step: number): boolean {
 
 /** Python's default lowercase, including contextual final sigma. */
 export function pinnedLower(text: string): string {
+  // Without the u flag this tests UTF-16 code units. Either surrogate of
+  // U+10D50 matches, so even a lone supplementary character uses the tables.
   if (!/[\u0080-\uffff]/.test(text)) return text.toLowerCase();
   const chars = Array.from(text);
   let result = '';
