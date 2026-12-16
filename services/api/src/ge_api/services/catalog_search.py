@@ -154,11 +154,12 @@ class CatalogIndexWriter:
         limits: Mapping[str, float | None],
         datasets: Sequence[int],
     ) -> None:
-        """Add one task; *text* is lowered here, so the index and the query agree."""
+        """Add one task; *text* is lowered and split here as `split_words` splits a
+        query, so the whitespace tokenizer gets the same tokens."""
         document = tantivy.Document()
         document.add_integer(_DOC_FIELD, self.count)
         for name, value in text.items():
-            document.add_text(name, value.lower())
+            document.add_text(name, " ".join(search_tokens(value)))
         for term in facets:
             document.add_text(_FACET_FIELD, term)
         for name, bound in limits.items():

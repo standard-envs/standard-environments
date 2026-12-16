@@ -312,7 +312,7 @@ test('canonical member pages are keyset, filtered and task-keyed', /** The query
   requireScalar(ast, 'ordinal', '>', 2);
   requireScalar(ast, 'domain', '=', 'commerce');
   requireScalar(ast, 'category', '=', 'analysis');
-  const searches = conjuncts(ast.where).filter(/** One ILIKE per search word. */ (condition) => condition.type === 'simple' && condition.op === 'ILIKE');
+  const searches = conjuncts(ast.where).filter(/** One LIKE per search word. */ (condition) => condition.type === 'simple' && condition.op === 'LIKE');
   assert.deepEqual(searches.map(/** The word patterns. */ (condition) => condition.right?.value), ['%two%', '%words%']);
   requireExists(ast, 'task_keys', ['task_id'], ['task_id']);
 
@@ -335,6 +335,24 @@ test('canonical member pages are keyset, filtered and task-keyed', /** The query
   const adminViewer = adminAst.related?.find(related => related.subquery.table === 'canonical_task_viewer_counts')?.subquery;
   assert.ok(adminViewer);
   requireScalar(adminViewer, 'key', 'IN', ['audience:evidence', `user:${ACCOUNT}`]);
+});
+
+/** The member search splits and lowers `q` as `catalog_search.split_words` does, keeping punctuation-free U+FEFF. */
+test('canonical member page and count match the pinned words literally, keyed and cursor-free', async () => {
+  const datasetId = '00000000-0000-4000-8000-0000000000cd';
+  const q = 'Ab\u0000ab\u0085﻿';
+  for (const name of ['canonicalBenchmarks.tasks', 'canonicalBenchmarks.taskCount']) {
+    const response = await handleRequest(request(name, {datasetId, after: 4, limit: 3, q}));
+    assert.equal(response.status, 200);
+    const ast: QueryAST = (await response.json()).queries[0].ast;
+    const searches = conjuncts(ast.where).filter(/** Every comparison on the stored search text. */ (condition) =>
+      condition.type === 'simple' && condition.left?.name === 'search_text');
+    assert.deepEqual(searches.map(/** Operator and pattern. */ (condition) => [condition.op, condition.right?.value]),
+      [['LIKE', '%ab%'], ['LIKE', '%﻿%']]);
+    requireExists(ast, 'task_keys', ['task_id'], ['task_id']);
+    const ordinal = conjuncts(ast.where).some(/** The keyset cursor. */ (condition) => condition.left?.name === 'ordinal');
+    assert.equal(ordinal, name === 'canonicalBenchmarks.tasks');
+  }
 });
 
 /** A page past REST's list maximum is not a page of the benchmark task view. */

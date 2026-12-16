@@ -80,6 +80,10 @@ that matched each task's text with `ILIKE` inside zero-cache took 3.4–6.5 s a 
    The Library page lowers that same string with the generated `pinnedLower` and splits the
    query with the generated `splitSearchWords`. `datasets.searchWord` lowers its argument the
    same way (STA-938-B).
+   A canonical benchmark's Tasks page and `GET /tasks` match a member's name and title the same
+   way through `search_lower_v1`, which a row trigger stores in the member row (STA-938-C). The
+   trigger replaces RES-938's plan to rewrite both writer functions: it covers every write path
+   and waits out writers compiled before it, so none stores the old `lower` afterwards.
 
 Node 24.22.1 maps U+A7CE to U+A7CF. Python 3.13 keeps them distinct. With the decimal words
 0 through 18 and both characters, that gives 20 query pieces in Node and 21 in Python.

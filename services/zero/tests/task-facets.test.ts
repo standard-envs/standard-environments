@@ -72,9 +72,8 @@ test('a private member and a member whose key the viewer lacks are both left out
 
 // Review note: CLAUDE.md Tests rule 5 forbids Postgres ge_test_* DBs;
 // Zero tests use @rocicorp/zero/zqlite ':memory:' (like run-paging.test.ts) with no DB server.
-/** In-memory replica of canonical members, keys and task-row relations with the 73-vs-69 shape. */
-function replica(): QueryDelegate {
-  const db = new Database(silent, ':memory:');
+/** The replica tables a canonical member page reads. */
+function memberTables(db: Database): void {
   db.exec(`CREATE TABLE "canonicalDatasetTaskMembers" (
     "datasetId" TEXT, "ordinal" INTEGER, "taskId" TEXT, "taskDigest" TEXT, "org" TEXT, "name" TEXT, "title" TEXT,
     "domain" TEXT, "category" TEXT, "difficulty" TEXT, "tags" TEXT, "appSlugs" TEXT,
@@ -86,6 +85,12 @@ function replica(): QueryDelegate {
   db.exec('CREATE TABLE "canonicalTaskViewerCounts" ("key" TEXT, "taskOrg" TEXT, "taskName" TEXT, "runCount" INTEGER, "gradedTrialCount" INTEGER, PRIMARY KEY ("key", "taskOrg", "taskName"))');
   db.exec('CREATE TABLE "benchmarkMemberForkFacts" ("taskId" TEXT PRIMARY KEY, "sourceBenchmark" TEXT, "ready" INTEGER)');
   db.exec('CREATE TABLE "benchmarkMemberForkOrigins" ("taskId" TEXT, "viewerId" TEXT, "origin" TEXT, "originTaskId" TEXT, "latestTaskId" TEXT, PRIMARY KEY ("taskId", "viewerId"))');
+}
+
+/** In-memory replica of canonical members, keys and task-row relations with the 73-vs-69 shape. */
+function replica(): QueryDelegate {
+  const db = new Database(silent, ':memory:');
+  memberTables(db);
   const insertMember = db.prepare(`INSERT INTO "canonicalDatasetTaskMembers" VALUES (?, ?, ?, 'td', 'org', ?, ?, ?, ?, NULL, '[]', '[]', NULL, NULL, ?, 'benchmark_reference', 'accepted', 1, 'd', NULL, 1, ?, 0, 0, '{"runnable":true}')`);
   const insertKey = db.prepare('INSERT INTO "taskKeys" VALUES (?, ?)');
   let ordinal = 1;
@@ -140,4 +145,38 @@ test('taskFacets narrows each filter option count by the other filter on an in-m
     narrowedDomains.map(g => [g.domain, g.count]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     [['Finance & Accounting', 4], ['Law & Public Policy', 69]],
   );
+});
+
+/** Members whose `searchText` holds what the database trigger stores: `catalog_search.search_tokens`' lowercase of name and title. */
+test('canonical member search matches the pinned lowercase literally, and the count agrees', async () => {
+  const db = new Database(silent, ':memory:');
+  memberTables(db);
+  const insertMember = db.prepare(`INSERT INTO "canonicalDatasetTaskMembers" VALUES (?, ?, ?, 'td', 'org', ?, ?, NULL, NULL, NULL, '[]', '[]', NULL, NULL, 'benchmark', 'benchmark_reference', 'accepted', 1, 'd', NULL, 1, ?, 0, 0, '{"runnable":true}')`);
+  const stored: [string, string, string][] = [
+    ['a7ce', 'x꟎', 'a7ce x꟎'],
+    ['a7cf', 'x꟏', 'a7cf x꟏'],
+    ['sigma', 'ΑΣ꟎', 'sigma ας꟎'],
+    ['bom', '﻿dog', 'bom ﻿dog'],
+    ['dog', 'Dog', 'dog dog'],
+  ];
+  stored.forEach(([name, title, searchText], index) => {
+    const taskId = `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`;
+    insertMember.run(DATASET, index + 1, taskId, name, title, searchText);
+    db.prepare('INSERT INTO "taskKeys" VALUES (?, ?)').run(taskId, 'audience:signed_in');
+  });
+  const delegate = new QueryDelegate(silent, db, schema);
+  const ctx: SyncContext = {userId: 'dev-contributor', keys: ['audience:signed_in']};
+  /** The member names a search for *q* lists, and its count. */
+  const search = async (q: string) => {
+    const args = {datasetId: DATASET, limit: 50, q} as any;
+    const rows = await delegate.run(mustGetQuery(queries, 'canonicalBenchmarks.tasks').fn({args, ctx}) as any) as any[];
+    const count = await delegate.run(mustGetQuery(queries, 'canonicalBenchmarks.taskCount').fn({args, ctx}) as any);
+    return {names: rows.map(row => row.name), count};
+  };
+  assert.deepEqual(await search('꟎'), {names: ['a7ce', 'sigma'], count: 2});
+  assert.deepEqual(await search('X꟏'), {names: ['a7cf'], count: 1});
+  assert.deepEqual(await search('ΑΣ꟎'), {names: ['sigma'], count: 1});
+  assert.deepEqual(await search('﻿DOG'), {names: ['bom'], count: 1});
+  assert.deepEqual(await search('dog'), {names: ['bom', 'dog'], count: 2});
+  assert.deepEqual(await search('\u0000\u0085\u001c'), {names: stored.map(([name]) => name), count: 5});
 });

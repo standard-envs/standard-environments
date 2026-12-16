@@ -7,6 +7,7 @@ from uuid import UUID
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import Task
 from ge_api.routers import tasks
@@ -199,3 +200,25 @@ async def test_empty_dataset_page_reads_no_counts(page_dependencies):
     deps.counts.assert_not_awaited()
     deps.serialize.assert_awaited_once_with(deps.session, [], principal=VIEWER)
     deps.session.execute.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_a_private_task_matches_each_pinned_word_literally(
+    page_dependencies, monkeypatch
+):
+    """Non-benchmark rows hold each `split_words` piece in the pinned lowercase a member
+    row stores, never in PostgreSQL's `lower`, which gives `aσ` for `AΣ` before NUL."""
+    deps = page_dependencies
+    monkeypatch.setattr(tasks, "matching_task_ids", AsyncMock(return_value=[]))
+    await tasks.list_tasks(
+        VIEWER, deps.session, SimpleNamespace(max_page_size=500), q="A\u03a3\x00X%"
+    )
+
+    compiled = deps.session.scalars.await_args.args[0].compile(
+        dialect=postgresql.dialect()
+    )
+    sql = str(compiled)
+    assert "lower(" not in sql and "ILIKE" not in sql
+    assert sql.count("search_lower_v1(concat_ws(") == 2
+    words = {value for value in compiled.params.values() if isinstance(value, str)}
+    assert {"a\u03c2", "x/%"} <= words
