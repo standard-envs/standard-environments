@@ -4,7 +4,7 @@ import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroData
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
-import { isQueryAccessRefused, useQueryScopeAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { isKeyAccessRefused, isQueryAccessRefused, nextRevocationBoundary, useQueryScopeAccessRefused, useZeroFallbackBoundary, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
@@ -1113,31 +1113,82 @@ const REPROBE_ATTEMPTS = 3;
 // resets the request and its event queue with the roster that observed it.
 /** The viewer's verdicts from Zero, or the event-backed REST read when Zero cannot answer. */
 export function useAgentRoster(devUserId: string, pluginPicks = false, enabled = true) {
+  const queryClient = useQueryClient();
   const rows = useZeroAgentVerdicts(devUserId, pluginPicks, enabled);
   // Review finding (PR #3475), shown equivalent: dropping the userId test changes no reachable answer. ZeroReadProvider serves
   // only the current identity's client, whose agentVerdicts.list reads that viewer's own marker, and useZeroRows keys rows by
   // client and id without keepWhilePending, so after a viewer switch this hook sees pending, never the last viewer's marker;
   // every caller's devUserId is identity.userId.
-  const fromZero = Array.isArray(rows) && rows.length === 1 && rows[0]?.userId === devUserId;
-  const pending = rows === ZERO_PENDING;
-  const rest = enabled && !fromZero && !pending;
+  const rosterQuery = agentRosterQuery(devUserId, pluginPicks);
+  const queryKey = rosterQuery.queryKey;
+  const rosterRefused = enabled && isKeyAccessRefused(queryClient, queryKey);
+  const fromZero = !rosterRefused && Array.isArray(rows) && rows.length === 1 && rows[0]?.userId === devUserId;
+  const pending = !rosterRefused && rows === ZERO_PENDING;
+  const revokedAt = isZeroRevoked(rows) ? rows.zeroReadRevokedAt : undefined;
+  const rest = enabled && (rosterRefused || (!fromZero && !pending));
   // Events keep a cached fallback current while Zero waits, without starting a GET.
   const fallbackEvents = enabled && !fromZero;
-  const revokedAt = rows && typeof rows === "object" && "zeroReadRevokedAt" in rows ? rows.zeroReadRevokedAt : undefined;
   const scope = `${devUserId}:${pluginPicks}`;
-  const [authority, setAuthority] = useState<{ scope: string; wasZero: boolean; revokedAt?: number; generation?: string }>({ scope, wasZero: false });
-  const currentAuthority = authority.scope === scope ? authority : { scope, wasZero: false };
-  const boundary = (revokedAt !== undefined && revokedAt !== currentAuthority.revokedAt) || (rest && currentAuthority.wasZero);
-  const nextAuthority = boundary
-    ? { scope, wasZero: false, revokedAt, generation: crypto.randomUUID() }
-    : fromZero && !currentAuthority.wasZero ? { ...currentAuthority, wasZero: true } : currentAuthority;
-  if (nextAuthority !== authority) setAuthority(nextAuthority);
+  const [handoff, setHandoff] = useState<{ scope: string; wasZero: boolean; waitSeq?: number; resetSeq?: number }>({
+    scope,
+    wasZero: false,
+  });
+  const currentHandoff = handoff.scope === scope ? handoff : { scope, wasZero: false };
+  const cachedRoster = queryClient.getQueryCache().find({ queryKey, exact: true });
+  const disconnectHandoff = enabled && rest && currentHandoff.wasZero && revokedAt === undefined;
+  let nextHandoff = currentHandoff;
+  if (!enabled) {
+    if (currentHandoff.wasZero || currentHandoff.waitSeq !== undefined || currentHandoff.resetSeq !== undefined) {
+      nextHandoff = { scope, wasZero: false };
+    }
+  } else if (disconnectHandoff) {
+    if (cachedRoster?.state.fetchStatus === "fetching") {
+      nextHandoff = { scope, wasZero: false, resetSeq: nextRevocationBoundary(queryClient, queryKey) };
+    } else {
+      nextHandoff = { scope, wasZero: false, waitSeq: cachedRoster?.state.dataUpdateCount ?? 0 };
+    }
+  } else if (fromZero && (!currentHandoff.wasZero || currentHandoff.waitSeq !== undefined || currentHandoff.resetSeq !== undefined)) {
+    nextHandoff = { scope, wasZero: true };
+  }
+  if (nextHandoff !== handoff) setHandoff(nextHandoff);
+  const awaitingHandoffFetch =
+    enabled
+    && rest
+    && nextHandoff.waitSeq !== undefined
+    && (cachedRoster?.state.dataUpdateCount ?? 0) <= nextHandoff.waitSeq;
+  const fallbackBoundary = useZeroFallbackBoundary(
+    queryKey,
+    enabled && fromZero,
+    enabled && rows === undefined && nextHandoff.waitSeq === undefined && nextHandoff.resetSeq === undefined,
+  );
+  let effectiveRevokedAt = revokedAt;
+  if (nextHandoff.resetSeq !== undefined) {
+    effectiveRevokedAt = effectiveRevokedAt === undefined ? nextHandoff.resetSeq : Math.max(effectiveRevokedAt, nextHandoff.resetSeq);
+  }
+  if (fallbackBoundary !== undefined) {
+    effectiveRevokedAt = effectiveRevokedAt === undefined ? fallbackBoundary : Math.max(effectiveRevokedAt, fallbackBoundary);
+  }
+  const resetting = useZeroRevocationReset(queryKey, enabled ? effectiveRevokedAt : undefined);
   useLiveSubjects([fallbackEvents && liveSubject.credentials(devUserId), fallbackEvents && liveSubject.endpoints(devUserId),
     fallbackEvents && liveSubject.platformModels], queryKeys.agents(devUserId));
-  const rosterQuery = agentRosterQuery(devUserId, pluginPicks);
-  const queryKey = nextAuthority.generation ? [...rosterQuery.queryKey, "authority", nextAuthority.generation] : rosterQuery.queryKey;
-  const query = useQuery({ ...rosterQuery, queryKey, enabled: rest, staleTime: 60_000 });
-  const marker = fromZero ? rows[0] : undefined;
+  const query = useQuery({
+    ...rosterQuery,
+    queryKey,
+    enabled: rest && !resetting,
+    staleTime: rosterRefused || effectiveRevokedAt !== undefined || awaitingHandoffFetch ? 0 : 60_000,
+  });
+  const gate = useZeroRevocationGate({
+    queryKey,
+    revokedAt: enabled ? effectiveRevokedAt : undefined,
+    resetting,
+    enabled: rest,
+    rest: query,
+  });
+  if (nextHandoff.resetSeq !== undefined && !resetting && query.data !== undefined && !query.isPlaceholderData) {
+    setHandoff({ scope, wasZero: false });
+  }
+  const refused = gate.refusalError !== undefined;
+  const marker = fromZero && !refused ? rows[0] : undefined;
   const data = useMemo(/** Decode the current stored verdicts once per marker. */ () => marker
     ? api.agentVerdictsFromWire(marker.verdicts.map(/** Extract the REST-shaped verdict. */ (row) => row.verdict)) : undefined, [marker]);
   const reprobe = useRef<{ scope: string; enabled: boolean; revokedAt?: number; active: boolean;
@@ -1200,10 +1251,18 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
     const start = () => { state.status = "pending"; state.attempts = 0; state.queued.clear(); attempt(); };
     start();
   }, [marker, pluginPicks, enabled, scope, revokedAt]);
-  if (fromZero) return { ...query, data, error: null, status: "success" as const, isSuccess: true,
+  if (fromZero && !refused) return { ...query, data, error: null, status: "success" as const, isSuccess: true,
     isError: false, isPending: false, isLoading: false, isFetching: false, isFetched: true, fallbackEvents };
-  if (pending) return { ...query, data: undefined, error: null, status: "pending" as const, isSuccess: false,
-    isError: false, isPending: true, isLoading: true, fallbackEvents };
+  if (refused) {
+    const error = query.error ?? (gate.refusalError instanceof Error ? gate.refusalError : null);
+    return { ...query, data: undefined, error, status: "error" as const, isSuccess: false,
+      isPending: false, isLoading: false, isError: true, fallbackEvents };
+  }
+  if (pending || gate.awaitingFreshRest || (awaitingHandoffFetch && query.error === null)) {
+    return { ...query, data: undefined, error: null, status: "pending" as const, isSuccess: false,
+      isError: false, isPending: true, isLoading: true, fallbackEvents };
+  }
+  if (gate.maskCachedData || awaitingHandoffFetch) return { ...query, data: undefined, fallbackEvents };
   return { ...query, fallbackEvents };
 }
 
@@ -2817,6 +2876,47 @@ export interface Vault {
   actions: ActionEnvelope;
 }
 
+/** Gate one Vault feed across Zero withdrawal, offline remount fallback, and persistent HTTP refusal. */
+function useVaultFeed<T>(
+  queryKey: readonly unknown[],
+  replica: readonly T[] | { readonly zeroReadRevokedAt: number } | string | undefined,
+  queryFn: (signal: AbortSignal) => Promise<readonly T[]>,
+  enabled = true,
+) {
+  const queryClient = useQueryClient();
+  const revokedAt = enabled && isZeroRevoked(replica) ? replica.zeroReadRevokedAt : undefined;
+  const refused = enabled && isKeyAccessRefused(queryClient, queryKey);
+  const restEnabled = enabled && (refused || replica === undefined || revokedAt !== undefined);
+  const fallbackAt = useZeroFallbackBoundary(queryKey, enabled && !refused && Array.isArray(replica), enabled && replica === undefined);
+  const boundary = revokedAt !== undefined && fallbackAt !== undefined ? Math.max(revokedAt, fallbackAt) : revokedAt ?? fallbackAt;
+  const resetting = useZeroRevocationReset(queryKey, enabled ? boundary : undefined);
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => queryFn(signal),
+    enabled: restEnabled && !resetting,
+    ...(refused || boundary !== undefined ? { staleTime: 0 } : {}),
+  });
+  const gate = useZeroRevocationGate({ queryKey, revokedAt: enabled ? boundary : undefined, resetting, enabled: restEnabled, rest: query });
+  const accessRefused = gate.refusalError !== undefined;
+  let data: readonly T[] | undefined;
+  if (enabled && !accessRefused) {
+    if (Array.isArray(replica)) data = replica;
+    else if (!gate.maskCachedData) data = query.data;
+  }
+  let error: Error | null = null;
+  if (enabled && accessRefused) {
+    error = query.error ?? (gate.refusalError instanceof Error ? gate.refusalError : null);
+  } else if (restEnabled && !resetting) {
+    error = query.error;
+  }
+  const isLoading = enabled && (
+    (!accessRefused && replica === ZERO_PENDING)
+    || gate.awaitingFreshRest
+    || (restEnabled && query.isPending && query.fetchStatus !== "idle")
+  );
+  return { data, error, isLoading, restEnabled };
+}
+
 /**
  * Everything the settings surface needs, in module-contract shape.
  *
@@ -2839,35 +2939,16 @@ export function useVault(
 ): Vault {
   const queryClient = useQueryClient();
   const replica = useVaultReplica(devUserId, loadCredentialOptions, loadCredentialUsage);
-  const restCredentials = replica.metadata === undefined;
-  const restOptions = loadCredentialOptions && replica.options === undefined;
-  const restUsage = loadCredentialUsage && replica.usage === undefined;
-  const credentialKey = useMemo(
-    () => queryKeys.credentials(devUserId),
-    [devUserId],
-  );
-
-  const credentials = useQuery({
-    queryKey: credentialKey,
-    queryFn: ({ signal }) => api.fetchCredentials(signal),
-    enabled: restCredentials,
-  });
-  useLiveSubjects([(restCredentials || restUsage) && liveSubject.credentials(devUserId)], credentialKey);
-
-  const credentialOptions = useQuery({
-    queryKey: queryKeys.credentialOptions(devUserId),
-    queryFn: ({ signal }) => api.fetchCredentialOptions(signal),
-    enabled: restOptions,
-  });
-
+  const credentialKey = useMemo(() => queryKeys.credentials(devUserId), [devUserId]);
+  const optionsKey = useMemo(() => queryKeys.credentialOptions(devUserId), [devUserId]);
   /** The last Check usage answers the server stored. Review: the key sits under the
    *  credentials prefix, so every credential edit and every click re-reads it. */
   const usageKey = useMemo(() => queryKeys.credentialUsage(devUserId), [devUserId]);
-  const credentialUsage = useQuery({
-    queryKey: usageKey,
-    queryFn: ({ signal }) => api.fetchStoredCredentialUsage(signal),
-    enabled: restUsage,
-  });
+
+  const credentials = useVaultFeed(credentialKey, replica.metadata, api.fetchCredentials);
+  const credentialOptions = useVaultFeed(optionsKey, replica.options, api.fetchCredentialOptions, loadCredentialOptions);
+  const credentialUsage = useVaultFeed(usageKey, replica.usage, api.fetchStoredCredentialUsage, loadCredentialUsage);
+  useLiveSubjects([(credentials.restEnabled || credentialUsage.restEnabled) && liveSubject.credentials(devUserId)], credentialKey);
 
   // The self-hosted module's opt-in roster never gates the Vault.
   const roster = useAgentRoster(devUserId, false, loadAgentRoster);
@@ -3030,21 +3111,18 @@ export function useVault(
     [credentialKey, devUserId, listRevoked, invalidatePrivateMetadata, queryClient],
   );
 
-  const credentialData = Array.isArray(replica.metadata) ? replica.metadata : credentials.data;
-  const optionData = Array.isArray(replica.options) ? replica.options : credentialOptions.data;
-  const usageData = Array.isArray(replica.usage) ? replica.usage : credentialUsage.data;
   const resources: ResourceEnvelope = useMemo(
     () => ({
-      credentials: credentialData,
-      credentialOptions: optionData ?? [],
-      credentialUsage: usageData ?? [],
+      credentials: credentials.data,
+      credentialOptions: credentialOptions.data ?? [],
+      credentialUsage: credentialUsage.data ?? [],
       endpoints: endpointData,
       ...(loadAgentRoster ? { agentRoster: roster.data?.verdicts ?? NO_VERDICTS } : {}),
     }),
     [
-      credentialData,
-      optionData,
-      usageData,
+      credentials.data,
+      credentialOptions.data,
+      credentialUsage.data,
       endpointData,
       loadAgentRoster,
       roster.data,
@@ -3052,16 +3130,11 @@ export function useVault(
   );
 
   return {
-    isLoading: replica.metadata === ZERO_PENDING
-      || replica.options === ZERO_PENDING
-      || replica.usage === ZERO_PENDING
-      || (restCredentials && credentials.isPending && credentials.fetchStatus !== "idle")
-      || (restOptions && credentialOptions.isPending && credentialOptions.fetchStatus !== "idle")
-      || (restUsage && credentialUsage.isPending && credentialUsage.fetchStatus !== "idle"),
-    error: restCredentials ? credentials.error : null,
+    isLoading: credentials.isLoading || credentialOptions.isLoading || credentialUsage.isLoading,
+    error: credentials.error,
     endpointsLoading,
     endpointsError,
-    credentialUsageError: restUsage ? credentialUsage.error : null,
+    credentialUsageError: credentialUsage.error,
     resources,
     actions,
   };

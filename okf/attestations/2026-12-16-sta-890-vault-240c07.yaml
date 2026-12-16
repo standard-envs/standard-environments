@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-890-vault"
+  at: "2026-12-16T12:35:30.068735Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md, zero-comparison-2026-10-20.md, and dataset-taxonomy-publication.md with rg for useVault, vault-zero, vault-endpoints, useAgentRoster, zero-revocation-gate, keyRefusal, useZeroFallbackBoundary, credentialOptions, and credentialUsage (0 matches). None of those three notes were re-read."
+  details: "STA-890-VAULT changed only Vault/endpoints/roster revocation gating in vault-zero.ts, vault-endpoints.ts, hooks.ts, zero-revocation-gate.ts, and zero-display-sync.md."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-890-vault"
+  at: "2026-12-16T12:35:30.068735Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md, zero-comparison-2026-10-20.md, and dataset-taxonomy-publication.md with rg for useVault, vault-zero, vault-endpoints, useAgentRoster, zero-revocation-gate, keyRefusal, useZeroFallbackBoundary, credentialOptions, and credentialUsage (0 matches). None of those three notes were re-read."
+  details: "STA-890-VAULT changed only Vault/endpoints/roster revocation gating in vault-zero.ts, vault-endpoints.ts, hooks.ts, zero-revocation-gate.ts, and zero-display-sync.md."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-890-vault"
+  at: "2026-12-16T12:35:30.068735Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md, zero-comparison-2026-10-20.md, and dataset-taxonomy-publication.md with rg for useVault, vault-zero, vault-endpoints, useAgentRoster, zero-revocation-gate, keyRefusal, useZeroFallbackBoundary, credentialOptions, and credentialUsage (0 matches). None of those three notes were re-read."
+  details: "STA-890-VAULT changed only Vault/endpoints/roster revocation gating in vault-zero.ts, vault-endpoints.ts, hooks.ts, zero-revocation-gate.ts, and zero-display-sync.md."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-890-vault"
+  at: "2026-12-16T12:35:32.380582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched run-outcome-classification.md with rg for useVault, vault-zero, vault-endpoints, useAgentRoster, zero-revocation-gate, keyRefusal, useZeroFallbackBoundary, credentialOptions, and credentialUsage (1 match at line 2843 naming isQueryAccessRefused, read lines 2835-2848; isQueryAccessRefused is unchanged). The rest of the note was not re-read."
+  details: "STA-890-VAULT added keyRefusal and useZeroFallbackBoundary to zero-revocation-gate.ts without changing isQueryAccessRefused or leaderboard progress hooks."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "agent9/sta-890-vault"
+  at: "2026-12-16T13:52:56.857016Z"
+  kind: reread
+  status: pass
+  method: "Read all 55 lines of okf/adrs/adr-0032-gateway-call-record-deletion-status.md against web/src/data/api-keys-hooks.ts (useGatewayCallDeletion, useRequestGatewayCallDeletion); switching lines 205 and 240 from isQueryAccessRefused to isKeyAccessRefused preserves generation ordering, live subjects, and provider-revocation recovery while also keeping REST recovery enabled after GC/removal of a 401/403/404 query."
+  details: "Verified ADR-0032 against api-keys-hooks.ts after PR 4078 round-1 parity update."
