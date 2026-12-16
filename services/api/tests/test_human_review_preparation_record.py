@@ -193,13 +193,13 @@ class _RecordWorld:
             receipt.family,
             receipt.covered_owners,
             receipt.inventory_digest,
-            receipt.deployments,
+            receipt.owner_deployments,
         ) == (
             self.scope.key,
             self.family,
             prepared.covered_owners,
             prepared.identity,
-            prepared.deployments,
+            prepared.owner_deployments,
         )
         return receipt.read
 
@@ -549,13 +549,13 @@ async def test_preparation_selects_ready_waiting_running_and_refused_states(
             prepared.state,
             prepared.intended,
             prepared.covered_owners,
-            prepared.deployments,
+            prepared.owner_deployments,
         ) == (
             "identity",
             expected_state,
             3,
             frozenset({(group_id, task_id)}),
-            frozenset({"local"}),
+            {(group_id, task_id): frozenset({"local"})},
         )
         if isinstance(outcome, Exception):
             assert prepared.eligible == [] and prepared.waiting is False
@@ -615,7 +615,7 @@ async def test_preparation_skips_empty_or_unchanged_inventory(monkeypatch):
         family=family,
         covered_owners=frozenset(),
         inventory_digest="identity",
-        deployments=frozenset(),
+        owner_deployments={},
     )
     row = SimpleNamespace(
         group=SimpleNamespace(group_id=group_id),
@@ -633,7 +633,7 @@ async def test_preparation_skips_empty_or_unchanged_inventory(monkeypatch):
         family=family,
         covered_owners=frozenset({(group_id, task_id)}),
         inventory_digest="identity",
-        deployments=frozenset({"local"}),
+        owner_deployments={(group_id, task_id): frozenset({"local"})},
     )
     read.assert_awaited_with(session, REVIEWER, group_id, task_id)
     authorize.assert_awaited_with(session, REVIEWER, group_id, task_id, write=True)
@@ -706,7 +706,7 @@ async def test_prepare_commits_success_and_rolls_back_errors(monkeypatch):
         family=("org", "task"),
         covered_owners=frozenset({(group_id, task_id)}),
         inventory_digest="identity",
-        deployments=frozenset({"local"}),
+        owner_deployments={(group_id, task_id): frozenset({"local"})},
     )
     inner = AsyncMock(return_value=receipt)
     monkeypatch.setattr(preparation, "_prepare_human_review", inner)
@@ -824,7 +824,7 @@ async def test_equal_digest_with_different_scope_or_family_refuses_before_writin
         False,
         2,
         frozenset({(group_id, task_id)}),
-        frozenset({"prod"}),
+        {(group_id, task_id): frozenset({"prod"})},
     )
     cases = [
         (shared_scope, family, [row_prod]),

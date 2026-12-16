@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -361,16 +362,25 @@ class HumanReviewPreparationReceipt:
     family: TaskFamily
     covered_owners: frozenset[tuple[UUID, UUID]]
     inventory_digest: str
-    deployments: frozenset[str]
+    owner_deployments: Mapping[tuple[UUID, UUID], frozenset[str]]
 
 
 def _inventory_evidence(
     rows: list[_InventoryRow],
-) -> tuple[frozenset[tuple[UUID, UUID]], frozenset[str]]:
-    """Collect covered (group, task) owners and job deployments from *rows*."""
-    owners = frozenset((row.group.group_id, row.task.task_id) for row in rows)
-    deployments = frozenset(row.job.deployment for row in rows)
-    return owners, deployments
+) -> tuple[
+    frozenset[tuple[UUID, UUID]],
+    Mapping[tuple[UUID, UUID], frozenset[str]],
+]:
+    """Collect covered (group, task) owners and each owner's job deployments."""
+    by_owner: dict[tuple[UUID, UUID], set[str]] = {}
+    for row in rows:
+        by_owner.setdefault((row.group.group_id, row.task.task_id), set()).add(
+            row.job.deployment
+        )
+    owner_deployments = MappingProxyType(
+        {owner: frozenset(deps) for owner, deps in by_owner.items()}
+    )
+    return frozenset(owner_deployments), owner_deployments
 
 
 def _build_receipt(
@@ -379,7 +389,7 @@ def _build_receipt(
     family: TaskFamily,
     covered_owners: frozenset[tuple[UUID, UUID]],
     identity: str,
-    deployments: frozenset[str],
+    owner_deployments: Mapping[tuple[UUID, UUID], frozenset[str]],
 ) -> HumanReviewPreparationReceipt:
     """Bundle the public read with the verified scope, family and owner evidence."""
     return HumanReviewPreparationReceipt(
@@ -388,7 +398,7 @@ def _build_receipt(
         family=family,
         covered_owners=covered_owners,
         inventory_digest=identity,
-        deployments=deployments,
+        owner_deployments=owner_deployments,
     )
 
 
@@ -403,7 +413,9 @@ class _Prepared:
     waiting: bool
     intended: int
     covered_owners: frozenset[tuple[UUID, UUID]] = frozenset()
-    deployments: frozenset[str] = frozenset()
+    owner_deployments: Mapping[tuple[UUID, UUID], frozenset[str]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
 
 async def _prepare_human_review(
@@ -421,12 +433,12 @@ async def _prepare_human_review(
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
     family = await _task_family(session, task_id)
     scope, contract_task, rows, identity = await _inventory(session, group, task_id)
-    covered_owners, deployments = _inventory_evidence(rows)
+    covered_owners, owner_deployments = _inventory_evidence(rows)
     latest = await _collection(session, scope, family)
     if not rows or _unchanged(latest, identity):
         read = await read_human_review(session, principal, group_id, task_id)
         return _build_receipt(
-            read, scope, family, covered_owners, identity, deployments
+            read, scope, family, covered_owners, identity, owner_deployments
         )
     final = [row for row in rows if _final(row)]
     trials = list(
@@ -484,7 +496,7 @@ async def _prepare_human_review(
         waiting,
         _intended(rows),
         covered_owners,
-        deployments,
+        owner_deployments,
     )
     return await _record_preparation(
         session, principal, group_id, task_id, scope, family, prepared
@@ -576,13 +588,13 @@ async def _record_preparation(
     current_scope, contract_task, current_rows, identity = await _inventory(
         session, group, task_id
     )
-    covered_owners, deployments = _inventory_evidence(current_rows)
+    covered_owners, owner_deployments = _inventory_evidence(current_rows)
     if (
         current_scope != scope
         or current_family != family
         or identity != prepared.identity
         or covered_owners != prepared.covered_owners
-        or deployments != prepared.deployments
+        or owner_deployments != prepared.owner_deployments
     ):
         raise HumanReviewConflict(
             "execution membership changed during preparation; prepare again"
@@ -590,7 +602,7 @@ async def _record_preparation(
     if _unchanged(latest, identity):
         read = await read_human_review(session, principal, group_id, task_id)
         return _build_receipt(
-            read, scope, family, covered_owners, identity, deployments
+            read, scope, family, covered_owners, identity, owner_deployments
         )
     if latest is None:
         collection = _new_round(scope, family, contract_task, 1, prepared)
@@ -616,7 +628,7 @@ async def _record_preparation(
         if all(getattr(latest, key) == value for key, value in changes.items()):
             read = await read_human_review(session, principal, group_id, task_id)
             return _build_receipt(
-                read, scope, family, covered_owners, identity, deployments
+                read, scope, family, covered_owners, identity, owner_deployments
             )
         for key, value in changes.items():
             setattr(latest, key, value)
@@ -632,7 +644,9 @@ async def _record_preparation(
         await session.flush()
     await _touch_review_events(session, scope, family)
     read = await read_human_review(session, principal, group_id, task_id)
-    return _build_receipt(read, scope, family, covered_owners, identity, deployments)
+    return _build_receipt(
+        read, scope, family, covered_owners, identity, owner_deployments
+    )
 
 
 async def prepare_human_review_with_receipt(

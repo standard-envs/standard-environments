@@ -75,7 +75,7 @@ HTTP contract (`HumanReviewRead` and `prepare_human_review`) unchanged:
    `review_last_attempted_at`. If every locked row changed, `prepare_reviews` returns `0` without
    committing.
 2. **Internal preparation receipt (`human_review_preparation.py`):**
-   `HumanReviewPreparationReceipt(read, scope_key, family, covered_owners, inventory_digest, deployments)`
+   `HumanReviewPreparationReceipt(read, scope_key, family, covered_owners, inventory_digest, owner_deployments)`
    is returned by `prepare_human_review_with_receipt` on every successful exit (empty inventory,
    fast unchanged, locked unchanged, no-op update, and written round). `prepare_human_review`
    delegates to it and returns `.read`, leaving HTTP and existing callers unchanged.
@@ -84,20 +84,21 @@ HTTP contract (`HumanReviewRead` and `prepare_human_review`) unchanged:
    `current_scope, contract_task, current_rows, identity = await _inventory(session, group, task_id)`.
    It raises `HumanReviewConflict` before writing if `current_scope != scope`,
    `current_family != family`, `identity != prepared.identity`,
-   `covered_owners != prepared.covered_owners`, or `deployments != prepared.deployments`. The
-   `inventory_digest` hash formula stays unchanged so existing `human_review_collections` rows do
-   not churn.
+   `covered_owners != prepared.covered_owners`, or
+   `owner_deployments != prepared.owner_deployments`. The `inventory_digest` hash formula stays
+   unchanged so existing `human_review_collections` rows do not churn.
 4. **Receipt validation and refusal semantics (`_prepare_scope`, `_mark_prepared`):**
    - Every attempt — both initial selected candidates and widened `_other_submitters` alternatives —
      validates its receipt through `_valid_receipt`: `isinstance(..., HumanReviewPreparationReceipt)`,
      `receipt.scope_key == key`, `receipt.family == family`, non-empty `receipt.inventory_digest`,
      `(group_id, task_id) in receipt.covered_owners` (rejecting empty reads so absent owners are
-     never credited), and `deployment is None or deployment in receipt.deployments`.
+     never credited), and `deployment is None or deployment in receipt.owner_deployments[owner]`.
    - A mismatched, empty, or missing receipt invalidates the **entire mark** for that scope pass,
      including any earlier refusals: `_prepare_scope` skips both `_mark_prepared` and `_mark_due`
      and returns `False`, leaving the original scope's owners retryable on the next pass.
    - On a valid matching receipt, `_mark_prepared` updates `review_prepared_at` only for
-     `receipt.covered_owners` intersected with fresh `scope_key() == key`, `task_versions(family)`,
+     `receipt.covered_owners` whose `owner_deployments` include `deployment` (when set),
+     intersected with fresh `scope_key() == key`, `task_versions(family)`,
      `review_snapshot IS NOT NULL`, and `(review_prepared_at IS NOT NULL OR group_id IN seen)`.
    - On an all-refused outcome (every selected and widened submitter raised `HumanReviewReadOnly`
      or `HumanReviewNotFound`, with no mismatch or error), `_mark_prepared` intersects the exact

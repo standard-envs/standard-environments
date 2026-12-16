@@ -141,8 +141,8 @@ async def prepare_reviews(
         )
         if not rows:
             return 0
-        # Re-read locked rows in a fresh snapshot; any scope, family or deployment
-        # change while waiting for the row lock stays pending for the next pass.
+        # Re-read locked rows in a fresh READ COMMITTED snapshot; any scope, family
+        # or deployment change committed after the pick snapshot stays pending.
         fresh_rows = (
             await session.execute(
                 sa.select(
@@ -230,15 +230,18 @@ def _valid_receipt(
     owner: tuple[UUID, UUID],
     deployment: str | None,
 ) -> bool:
-    """Require matching scope, family, digest, covered owner and route evidence."""
-    return (
+    """Require matching scope, family, digest, covered owner and per-owner route."""
+    if not (
         isinstance(receipt, HumanReviewPreparationReceipt)
         and receipt.scope_key == key
         and receipt.family == family
         and bool(receipt.inventory_digest)
         and owner in receipt.covered_owners
-        and (deployment is None or deployment in receipt.deployments)
-    )
+    ):
+        return False
+    if deployment is None:
+        return True
+    return deployment in receipt.owner_deployments.get(owner, frozenset())
 
 
 async def _prepare_scope(
@@ -278,7 +281,12 @@ async def _prepare_scope(
                 ready = False
                 break
             ready = receipt.read.state == "ready"
-            owners_to_mark = set(receipt.covered_owners)
+            owners_to_mark = {
+                covered
+                for covered in receipt.covered_owners
+                if deployment is None
+                or deployment in receipt.owner_deployments.get(covered, frozenset())
+            }
             break
         except (HumanReviewReadOnly, HumanReviewNotFound) as exc:
             # A refusal only a new finish can change; the next submitter may pass.

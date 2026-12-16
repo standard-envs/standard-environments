@@ -64,7 +64,7 @@ def _receipt(
         family=family,
         covered_owners=owners,
         inventory_digest=inventory_digest,
-        deployments=deployments,
+        owner_deployments={owner: deployments for owner in owners},
     )
 
 
@@ -594,3 +594,71 @@ async def test_mark_prepared_with_empty_owners_writes_nothing() -> None:
     )
     session.execute.assert_not_awaited()
     session.commit.assert_not_awaited()
+
+
+async def test_mixed_deployment_scope_checks_and_marks_per_owner_deployment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A staging worker rejects an owner whose own jobs are local even when another
+    scope owner ran on staging, and only credits staging-owned pairs on success."""
+    g_local, g_staging = uuid4(), uuid4()
+    t_local, t_staging = uuid4(), uuid4()
+    sessions, _ = _session_factory()
+    mark_prepared = AsyncMock()
+    mark_due = AsyncMock()
+    monkeypatch.setattr(human_reviews, "_mark_prepared", mark_prepared)
+    monkeypatch.setattr(human_reviews, "_mark_due", mark_due)
+    covered = frozenset({(g_local, t_local), (g_staging, t_staging)})
+    per_owner = {
+        (g_local, t_local): frozenset({"local"}),
+        (g_staging, t_staging): frozenset({"staging"}),
+    }
+
+    async def prepare_mixed(_session, group_id, task_id, _owner):
+        """Return a mixed-deployment receipt for the requested owner."""
+        return HumanReviewPreparationReceipt(
+            read=_read(group_id, task_id),
+            scope_key=KP,
+            family=FAMILY,
+            covered_owners=covered,
+            inventory_digest="sha256:" + "a" * 64,
+            owner_deployments=per_owner,
+        )
+
+    # Attempting local-only owner from staging worker must fail route validation.
+    ready = await human_reviews._prepare_scope(
+        sessions,  # type: ignore[arg-type]
+        prepare_mixed,
+        KP,
+        FAMILY,
+        [
+            _Candidate(g_local, t_local, "alice"),
+            _Candidate(g_staging, t_staging, "bob"),
+        ],
+        STAMPED_AT,
+        deployment="staging",
+    )
+    assert ready is False
+    mark_prepared.assert_not_awaited()
+    mark_due.assert_not_awaited()
+
+    # Attempting staging owner from staging worker marks ONLY the staging owner.
+    ready = await human_reviews._prepare_scope(
+        sessions,  # type: ignore[arg-type]
+        prepare_mixed,
+        KP,
+        FAMILY,
+        [
+            _Candidate(g_staging, t_staging, "bob"),
+            _Candidate(g_local, t_local, "alice"),
+        ],
+        STAMPED_AT,
+        deployment="staging",
+    )
+    assert ready is True
+    mark_due.assert_not_awaited()
+    mark_prepared.assert_awaited_once()
+    assert mark_prepared.await_args.kwargs == {
+        "owners": frozenset({(g_staging, t_staging)}),
+        "seen": [g_staging, g_local],
+    }
