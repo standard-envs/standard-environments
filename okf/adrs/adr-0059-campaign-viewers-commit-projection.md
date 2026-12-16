@@ -111,18 +111,19 @@ Slice C reader switchover—lets a complete empty `viewers: []` mean spectator w
 
 ## Real-schema verification
 
-Verified on an isolated migrated PostgreSQL 18.7 cluster (`868a9c4e2d1f -> 1024a7c3e9b1`,
-re-chained onto [ADR-0058](adr-0058-custom-benchmark-rounds-freshness.md) `STA-868A`;
+Verified on an isolated migrated PostgreSQL 18.7 cluster (`2af575335cb5 -> 1024a7c3e9b1`,
+re-chained onto `main`'s post-PR-4085 head `2af575335cb5` above
+[ADR-0058](adr-0058-custom-benchmark-rounds-freshness.md) `STA-868A`;
 `READ COMMITTED`, `deadlock_timeout = 100ms`, `board ran` log
-`STA-1024-A-20261216T183020002701Z.log` on commit `7ff30f9d1`):
+`STA-1024-A-20261216T192627872518Z.log` on rebased commit `f724bd346`):
 
-- **Upgrade, locks, FK drop/restore, and round-trip:** `upgrade 868a9c4e2d1f -> 1024a7c3e9b1`
-  completed in `2,324.7 ms` (12 triggers installed, 0 viewer FKs remaining); lock modes observed:
+- **Upgrade, locks, FK drop/restore, and round-trip:** `upgrade 2af575335cb5 -> 1024a7c3e9b1`
+  completed in `2,178.6 ms` (12 triggers installed, 0 viewer FKs remaining); lock modes observed:
   `AccessExclusiveLock` + `ShareRowExclusiveLock` on `campaign_viewers`, `campaigns`, `users`
   (dropping the two FKs and adding triggers), `ShareRowExclusiveLock` on `run_groups` and
-  `campaign_tasks`. `downgrade 868a9c4e2d1f` (`2,160.4 ms`) restored both
+  `campaign_tasks`. `downgrade 2af575335cb5` (`2,226.2 ms`) restored both
   `fk_campaign_viewers_campaign_id` and `fk_campaign_viewers_user_id`; re-upgrade completed in
-  `2,228.1 ms`. `EXPLAIN` confirmed `Unique -> Sort (Sort Key: hashtext(...))` ahead of
+  `2,512.8 ms`. `EXPLAIN` confirmed `Unique -> Sort (Sort Key: hashtext(...))` ahead of
   `pg_advisory_xact_lock(1528, ordered.lock_key)`.
 - **Sequential lifecycle (20/20 cases, all `(0, 0, 0)` missing/extra/wrong and `0` pending/markers):**
   reservation (`starting`, 0 keys), activation (`filling`, 1 key), unbound claim (`alice` + `carol`),
@@ -132,7 +133,7 @@ re-chained onto [ADR-0058](adr-0058-custom-benchmark-rounds-freshness.md) `STA-8
   (fresh + conflict update), rejected `ON CONFLICT DO NOTHING`, legacy bridge with stale payload
   (participant recomputed, spectator 0 rows), unrelated updates on `campaigns`/`run_groups`/
   `campaign_tasks` queueing 0 pending/0 markers, Unicode `sha256` parity (`üser-α-🚀`,
-  `b7555327744765a3`), multi-row `INSERT` + `COPY FROM STDIN`, savepoint rollback/release + full
+  `0400492c56a900f5`), multi-row `INSERT` + `COPY FROM STDIN`, savepoint rollback/release + full
   rollback, end + benchmark withdraw/republish, `campaigns` delete with pre-repair stored extra
   row, and `users` delete with pre-repair stored extra row.
 - **ADR-0054 4-pass order & concurrency (30/30 races + negative control):**
@@ -169,20 +170,20 @@ re-chained onto [ADR-0058](adr-0058-custom-benchmark-rounds-freshness.md) `STA-8
       `run_groups` attach (20 rows, 10 pairs) `1.4296 -> 2.1746 ms` (`+0.0745 ms/pair`,
       `+782 B/pair` WAL); standalone pass-4 settle (10 pairs) `0.5752 ms` median (`min 0.4797`,
       `max 0.7204`, `3,888 B` WAL / `~0.0575 ms/pair`, `~389 B/pair`).
-  - Final-head `board ran` run on `7ff30f9d1` (`868a9c4e2d1f -> 1024a7c3e9b1`,
-    `STA-1024-A-20261216T183020002701Z.log`, `uptime` load `2.04` before, `2.03` after):
-    - `campaign_tasks` state/reward (200 rows, same contributor): `3.1890 -> 3.4686 ms`
-      (`+8.77%`, `+0 B` WAL)
-    - `run_groups` `cancel_requested_at` (100 rows): `6.0583 -> 6.0108 ms`
-      (`-0.78%`, `+0 B` WAL)
-    - `campaigns` `finished_count`/`updated_at` (50 rows): `0.6108 -> 0.5357 ms`
-      (`-12.30%`, `+16 B` WAL)
-    - Queued writes and pass-4 commit settle (`7ff30f9d1` run): `campaign_tasks` claim (50 rows,
-      10 pairs) `1.2198 -> 1.9077 ms` (`+0.0688 ms/pair`, `+678 B/pair` WAL); `campaign_tasks`
-      reassign (50 rows, 20 pairs) `0.5402 -> 1.3591 ms` (`+0.0409 ms/pair`, `+519 B/pair` WAL);
-      `run_groups` attach (20 rows, 10 pairs) `1.3586 -> 2.1292 ms` (`+0.0771 ms/pair`,
-      `+780 B/pair` WAL); standalone pass-4 settle (10 pairs) `0.4925 ms` median (`min 0.4554`,
-      `max 0.5521`, `3,888 B` WAL / `~0.0492 ms/pair`, `~389 B/pair`).
+  - Rebased-head `board ran` run on `f724bd346` (`2af575335cb5 -> 1024a7c3e9b1`,
+    `STA-1024-A-20261216T192627872518Z.log`, `uptime` load `2.10` before, `2.09` after):
+    - `campaign_tasks` state/reward (200 rows, same contributor): `3.5945 -> 3.6231 ms`
+      (`+0.80%`, `+0 B` WAL)
+    - `run_groups` `cancel_requested_at` (100 rows): `5.7755 -> 5.8821 ms`
+      (`+1.85%`, `-24 B` WAL)
+    - `campaigns` `finished_count`/`updated_at` (50 rows): `0.6089 -> 0.6638 ms`
+      (`+9.02%`, `+16 B` WAL)
+    - Queued writes and pass-4 commit settle (`f724bd346` run): `campaign_tasks` claim (50 rows,
+      10 pairs) `1.1911 -> 1.8042 ms` (`+0.0613 ms/pair`, `+682 B/pair` WAL); `campaign_tasks`
+      reassign (50 rows, 20 pairs) `0.5656 -> 1.2675 ms` (`+0.0351 ms/pair`, `+518 B/pair` WAL);
+      `run_groups` attach (20 rows, 10 pairs) `1.3536 -> 2.0001 ms` (`+0.0647 ms/pair`,
+      `+782 B/pair` WAL); standalone pass-4 settle (10 pairs) `0.5108 ms` median (`min 0.4566`,
+      `max 0.7652`, `3,888 B` WAL / `~0.0511 ms/pair`, `~389 B/pair`).
 
 ## Consequences
 
