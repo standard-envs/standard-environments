@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ZERO_WAIT_DEADLINE_MS } from "@/lib/zero-connection";
 import { ZeroReadProvider } from "@/lib/zero-reads";
 import { useDatasetPipelineDefinitions } from "./dataset-pipeline-hooks";
+import { syncJwt } from "@/lib/zero-reads.test-support";
 
 type Listener = (value: unknown, resultType: string) => void;
 const sync = vi.hoisted(/** Keep the real hook's materialized views under test control. */ () => ({
@@ -53,7 +54,7 @@ it("hands a connected stalled Zero page to REST at the deadline and resumes live
   const definitionId = "00000000-0000-4000-8000-000000000001";
   const fetchMock = vi.fn(/** Serve real token and list HTTP boundaries. */ async (input: RequestInfo | URL) => {
     const path = String(input);
-    if (path === "/api/ge/sync/token") return Response.json({ token: "sync-jwt" });
+    if (path === "/api/ge/sync/token") return Response.json({ token: syncJwt("sync-jwt", "alice") });
     if (path === "/api/ge/dataset-pipelines?limit=50&offset=0") return Response.json({ items: [{
       definition_id: definitionId, catalog_dataset_id: "REST catalog", manifest_path: "dataset.toml", source_id: "fixture/source",
       source_revision: "a".repeat(40), family: "fixture", readiness: "runnable", task_count: 1,

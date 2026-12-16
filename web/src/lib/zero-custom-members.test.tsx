@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { openCustomMemberList, pickCustomMemberList, type ZeroCustomMember } from "./zero-custom-members";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { ZeroReadProvider, useZeroCustomMemberList, useZeroCustomMemberPage } from "./zero-reads";
-import { resetSync, sync } from "./zero-reads.test-support";
+import { resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
@@ -36,7 +36,7 @@ it("detaches member facts from later replica mutations", /** A retained answer m
 
 it("composes a custom benchmark member page from the count and keyset window", /** Combine scalar count and limit+1 keyset window into one page snapshot. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Render one custom member page result. */
   function Probe() {
     const page = useZeroCustomMemberPage({ benchmarkId: BENCH_ID, limit: 2 }, true);
@@ -59,7 +59,7 @@ it("composes a custom benchmark member page from the count and keyset window", /
 
 it("holds page emission when count and keyset window momentarily disagree across replica revisions", /** Hold incomplete or contradictory count/rows revisions as pending. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Render the current page status or total/next pair. */
   function Probe() {
     const page = useZeroCustomMemberPage({ benchmarkId: BENCH_ID, limit: 2 }, true);
@@ -85,7 +85,7 @@ it("holds page emission when count and keyset window momentarily disagree across
 
 it("coalesces same-commit count and later-page row updates so removed members are never emitted", /** Same-commit count/rows updates flush once without emitting removed tasks. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   const seen: string[] = [];
   /** Record every emitted later-page total and length. */
   function Probe() {
@@ -155,7 +155,7 @@ it("coalesces same-commit same-size member swaps in openCustomMemberList so remo
 
 it("holds multi-window custom member list emission when windows temporarily carry duplicate ids across a reorder", /** Reordering across a window boundary must not publish duplicate ids until chained windows agree. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   const firstWindow = Array.from({ length: 101 }, /** Build the 101-row first window. */ (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
   const secondWindow = [
     { ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] },
@@ -199,7 +199,7 @@ it("holds multi-window custom member list emission when windows temporarily carr
 
 it("chains 500-row custom member keyset windows without capping large benchmarks", /** Chain keyset windows after the first page until one comes back short. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   // The server query applies limit + 1 as the lookahead for a next window.
   const row = /** Build one member at *ordinal*. */ (ordinal: number) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] });
   const firstWindow = Array.from({ length: 101 }, (_, ordinal) => row(ordinal));
@@ -227,7 +227,7 @@ it("chains 500-row custom member keyset windows without capping large benchmarks
 
 it("drops trailing keyset windows when a live membership contraction shrinks below 500 members", /** Destroy and unsubscribe trailing windows when membership shrinks. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   const firstWindow = Array.from({ length: 101 }, (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
   const secondWindow = [{ ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] }, { ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] }];
   /** Render the live member list's state, length and last id. */
@@ -257,7 +257,7 @@ it("drops trailing keyset windows when a live membership contraction shrinks bel
 
 it("keeps a complete chained custom member list when the next window fires synchronously from cache", /** Synchronous warm-cache window delivery resolves without losing completeness. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   const firstWindow = Array.from({ length: 101 }, (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
   const secondWindow = [{ ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] }, { ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] }];
   const originalPush = sync.listeners.push.bind(sync.listeners);
@@ -285,7 +285,7 @@ it("keeps a complete chained custom member list when the next window fires synch
 
 it("coalesces a same-count two-window swap delivered synchronously in one poke without emitting the removed member", /** Synchronous sibling-window poke updates flush once via microtask and never publish removed rows. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   const seenSnapshots: string[] = [];
   const firstWindow = Array.from({ length: 101 }, /** Build initial window 0 rows. */ (_, ordinal) => ({
     ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [],
@@ -341,7 +341,7 @@ it("coalesces a same-count two-window swap delivered synchronously in one poke w
 
 it("reads the member list with no count query and reports its first page before the rest arrive", /** The table's first page shows as soon as its window lands. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   const firstWindow = Array.from({ length: 101 }, /** Build the first window and its lookahead row. */ (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
   const rest = Array.from({ length: 50 }, /** Build the rest of the list. */ (_, index) => ({ ordinal: 100 + index, taskId: `t-${100 + index}`, tags: [], appSlugs: [] }));
   /** Render whether the list is partial, its length and its last id. */
@@ -363,7 +363,7 @@ it("reads the member list with no count query and reports its first page before 
 
 it("keeps the whole member list shown while a reopened window catches up", /** A boundary move after the whole list never shrinks it to the first page. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   const firstWindow = Array.from({ length: 101 }, /** Build the first window and its lookahead row. */ (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
   const seen: string[] = [];
   /** Record every list the hook publishes. */
@@ -396,7 +396,7 @@ it("keeps the whole member list shown while a reopened window catches up", /** A
 it("falls back to REST when the rest of a partial member list misses the deadline", /** A first page alone does not end the wait for the whole list. */ async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   const firstWindow = Array.from({ length: 101 }, /** Build the first window and its lookahead row. */ (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
   /** Render whether the list is partial, whole, or left to REST. */
   function Probe() {

@@ -8,6 +8,7 @@ import { installFakeEventSource, liveWrapper } from "./live-events.test-support"
 import { useHumanReviewEvents } from "./use-human-review-events";
 import { useZeroLeaderboardPage } from "./zero-leaderboard-page";
 import * as zeroReads from "./zero-reads";
+import { syncJwt } from "./zero-reads.test-support";
 
 const UUID = "0b7a3c2e-1d4f-4a5b-8c6d-7e8f9a0b1c2d";
 const TTL_UNIT_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000, y: 31_536_000_000 };
@@ -134,7 +135,7 @@ afterEach(() => {
 function stubZeroToken() {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({
-    token: "sync-jwt", expires_at: 9999999999, permissions_generation: 4,
+    token: syncJwt("sync-jwt", "alice"), expires_at: 9999999999, permissions_generation: 4,
   })));
 }
 

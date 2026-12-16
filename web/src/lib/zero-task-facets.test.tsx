@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { ZeroReadProvider, useZeroTaskFacets } from "./zero-reads";
-import { connectTo, resetSync, sync } from "./zero-reads.test-support";
+import { connectTo, resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
@@ -23,7 +23,7 @@ function facetListener(): (...args: unknown[]) => void {
 
 it("keeps an unknown or cached first result pending until a complete group list arrives", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Display the facet reader's pending or complete answer. */
   function Probe() {
     const { rows } = useZeroTaskFacets({ datasetId: DATASET, field: "domain" }, true);
@@ -47,7 +47,7 @@ it("keeps an unknown or cached first result pending until a complete group list 
 
 it("keeps the counts it showed when the replica disconnects", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Display the facet groups, or that the hook has given the read back to REST. */
   function Probe() {
     const { rows } = useZeroTaskFacets({ datasetId: DATASET, field: "domain" }, true);
@@ -65,7 +65,7 @@ it("keeps the counts it showed when the replica disconnects", async () => {
 
 it("asks REST once an errored facet query stays unanswered past the deadline", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Display whether Zero is still pending or asks the caller to use REST. */
   function Probe() {
     const { rows } = useZeroTaskFacets({ datasetId: DATASET, field: "category" }, true);
@@ -85,7 +85,7 @@ it("asks REST once an errored facet query stays unanswered past the deadline", a
 
 it("forwards the other filter and holds the previous counts while the narrowed query loads", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Render the facet reader with an optional domain filter for category counts. */
   function Probe({ domain }: { domain?: string }) {
     const { rows, held } = useZeroTaskFacets({ datasetId: DATASET, field: "category", ...(domain ? { domain } : {}) }, true);

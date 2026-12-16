@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING } from "./zero-connection";
 import { useZeroApiKeyRuns, ZeroReadProvider, type ZeroApiKeyRuns } from "./zero-reads";
-import { connectTo, resetSync, sync } from "./zero-reads.test-support";
+import { connectTo, resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
@@ -30,7 +30,7 @@ function View(props: { prefix?: string; enabled?: boolean }) {
 /** Start a mocked in-memory client whose only request is its sync token. */
 async function mount(props: { prefix?: string; enabled?: boolean } = {}) {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ token: "sync-jwt" }));
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ token: syncJwt("sync-jwt") }));
   vi.stubGlobal("fetch", fetch);
   const view = render(<View {...props} />);
   await waitFor(() => expect(sync.options).toHaveLength(1));
