@@ -1,9 +1,11 @@
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import type { Identity } from "@/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import BenchmarkDetailPage from "@/app/(app)/benchmarks/[id]/page";
+import CustomBenchmarkPage from "@/app/(app)/benchmarks/custom/[id]/page";
 import { installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { useLiveSubjects } from "@/lib/live-events";
 import { ZeroReadProvider } from "@/lib/zero-reads";
@@ -20,10 +22,11 @@ const EXTRA = "5d0c1e2f-0000-4000-8000-000000000005";
 const SOURCE = { kind: "custom", id: BENCHMARK } as const;
 
 type Listener = (rows: unknown, resultType: string) => void;
-type Materialized = { name: string; listener?: Listener; destroy: ReturnType<typeof vi.fn> };
+type Materialized = { name: string; args: unknown; listener?: Listener; destroy: ReturnType<typeof vi.fn> };
 
 const sync = vi.hoisted(() => ({
   views: [] as Materialized[],
+  connection: "connected",
   connectionListeners: new Set<(state: { name: string }) => void>(),
 }));
 
@@ -40,7 +43,7 @@ vi.mock("@rocicorp/zero", async (importOriginal) => ({
     connection = {
       connect: vi.fn(),
       state: {
-        current: { name: "connected" },
+        get current() { return { name: sync.connection }; },
         /** Report each connection-state change until unsubscribed. */
         subscribe: (listener: (state: { name: string }) => void) => {
           sync.connectionListeners.add(listener);
@@ -51,7 +54,8 @@ vi.mock("@rocicorp/zero", async (importOriginal) => ({
     /** Record every materialized view so the test can drive each subscription independently. */
     materialize(query: unknown) {
       const destroy = vi.fn();
-      const entry: Materialized = { name: queryName(query), destroy };
+      const q = query as { query?: { ast?: unknown }; ast?: unknown; customQueryID?: { args?: unknown } } | null;
+      const entry: Materialized = { name: queryName(query), args: q?.customQueryID?.args ?? query, destroy };
       sync.views.push(entry);
       return {
         addListener: (listener: Listener) => {
@@ -136,6 +140,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   sync.views.length = 0;
+  sync.connection = "connected";
   sync.connectionListeners.clear();
 });
 
@@ -308,6 +313,66 @@ it("treats an initial complete empty idsForSource as 0 groups with 0 REST calls,
   expect(fetchSpy).not.toHaveBeenCalled();
   expect(streamSubjects()).toEqual(["other:1"]);
   view.unmount();
+});
+
+it("treats empty after rows -> incomplete -> reconnect as withdrawn, not 0 groups", /** Verify nonempty history survives incomplete and reconnect before an empty withdrawal. */ async () => {
+  const fetchSpy = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [restGroup(SAFE, true)], total: 1, limit: 50, offset: 0 });
+  const view = renderHook(/** Mount the run groups hook under test. */ () => useRunGroups("viewer", SOURCE, { limit: 50, offset: 0 }), { wrapper: wrapper() });
+
+  await waitFor(/** Wait for both views to open. */ () => expect(sync.views).toHaveLength(2));
+  act(/** Deliver one group from Zero. */ () => {
+    deliver("runGroups.forSource", [{ groupId: SAFE, summary: storedSummary(SAFE, true) }], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
+  });
+  await waitFor(/** Confirm Zero answered SAFE. */ () => expect(view.result.current.data?.items.map((g) => g.groupId)).toEqual([SAFE]));
+  expect(fetchSpy).not.toHaveBeenCalled();
+
+  act(/** Emit an incomplete snapshot that clears rows before reconnect. */ () => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: MISSING }, { groupId: SAFE }], "complete");
+  });
+  await waitFor(/** Confirm REST fallback served the incomplete snapshot. */ () => expect(fetchSpy).toHaveBeenCalledTimes(1));
+
+  act(/** Simulate Zero disconnect and reconnect so useZeroRowsAnswer recreates its effect. */ () => {
+    sync.connection = "disconnected";
+    for (const listener of [...sync.connectionListeners]) listener({ name: "disconnected" });
+    sync.connection = "connected";
+    for (const listener of [...sync.connectionListeners]) listener({ name: "connected" });
+  });
+  await waitFor(/** Wait for the reconnected Zero views to open. */ () => expect(sync.views).toHaveLength(4));
+
+  act(/** Deliver an empty complete answer after reconnect, as on withdrawal. */ () => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+
+  await waitFor(/** Confirm withdrawal triggered a fresh REST recheck instead of accepting 0 groups. */ () => expect(fetchSpy).toHaveBeenCalledTimes(2));
+  view.unmount();
+});
+
+it("gives the same Zero run groups for an uppercase benchmark URL id as a lowercase one", /** Verify both route pages lowercase UUIDs so case-sensitive Zero run-group views match. */ async () => {
+  const fetchSpy = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+  const upperBench = BENCHMARK.toUpperCase();
+  const customEl = (await CustomBenchmarkPage({ params: Promise.resolve({ id: upperBench }), searchParams: Promise.resolve({}) })) as ReactElement<{ benchmarkId: string }>;
+  const catalogEl = (await BenchmarkDetailPage({ params: Promise.resolve({ id: upperBench }), searchParams: Promise.resolve({}) })) as ReactElement<{ datasetId: string }>;
+
+  const pairs: ReadonlyArray<readonly [api.BenchmarkSource, string]> = [
+    [{ kind: "custom", id: customEl.props.benchmarkId }, BENCHMARK],
+    [{ kind: "dataset", id: catalogEl.props.datasetId }, BENCHMARK],
+  ];
+  for (const [source, canonical] of pairs) {
+    sync.views.length = 0;
+    const view = renderHook(/** Mount useRunGroups with the route page's normalized id. */ () => useRunGroups("viewer", source, { limit: 50, offset: 0 }), { wrapper: wrapper() });
+    await waitFor(/** Wait for both Zero views to materialize. */ () => expect(sync.views).toHaveLength(2));
+    act(/** Deliver rows only when the Zero query received the lowercase canonical id. */ () => {
+      const matched = sync.views.every((v) => JSON.stringify(v.args).includes(canonical) && !JSON.stringify(v.args).includes(upperBench));
+      deliver("runGroups.forSource", matched ? [{ groupId: SAFE, summary: storedSummary(SAFE, true) }] : [], "complete");
+      deliver("runGroups.idsForSource", matched ? [{ groupId: SAFE }] : [], "complete");
+    });
+    await waitFor(/** Confirm Zero returned SAFE without REST. */ () => expect(view.result.current.data?.items.map((g) => g.groupId)).toEqual([SAFE]));
+    view.unmount();
+  }
+  expect(fetchSpy).not.toHaveBeenCalled();
 });
 
 const VIEWER = { userId: "viewer", role: "contributor", displayName: "Viewer", canReview: false } as const;

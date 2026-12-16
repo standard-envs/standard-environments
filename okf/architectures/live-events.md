@@ -1053,9 +1053,10 @@ server refused on an earlier stream and accepts now re-reads too. When a subscri
 re-reads only if a frame for that subject arrived after its query's read began.
 A subscription can ask for no catch-up (`catchUp` false on `useLiveSubjects` or
 `LiveEvents.add`, including function-callback subscriptions with no `since` such as a
-Zero-backed custom benchmark detail's grant listener). A newly ready stream then re-reads it only for a subject an earlier `ready`
-left out, or when its query's read began before it subscribed, as a cached read does when a panel
-reopens. Frames, a drop, `resync` and failed-read retries treat it like any other subscription.
+Zero-backed custom benchmark detail's grant listener). A newly ready stream re-reads it only
+for a subject an earlier `ready` left out, or when a query read began before subscription,
+as a cached read does when a panel reopens. Frames, a drop and `resync` still rerun it;
+heartbeat failed-read retries cover query-key subscriptions only.
 `RunGroupsTable` asks for this on an expanded row whose Zero row says nothing is running, so the
 panel reads its detail, cohort, lineage and retry state once on expand. A change committed
 between those reads and the stream's `ready` (the stream took 0.26 to 0.77 s to open on dev,

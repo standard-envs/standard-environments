@@ -2,30 +2,30 @@
   by: "agy/sta-1022-remove-rest-reads"
   at: "2026-12-16T04:35:30.363179Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read campaigns.md lines 156-162 against campaign-board.tsx:183-190,216-243, campaigns.py:1118-1120,1716,1744,1843,1969,2014-2017,2131-2132, run_groups.py:1910-1911, and 20261202_campaign_viewers.py:17-43. Rest of note not re-read."
-  details: "STA-1022: explain why viewers=[] keeps the REST fallback (carried/adopted outside-score contributors and mid-launch claims rely on backfill)."
+  details: "STA-1022: explain why viewers=[] keeps the REST fallback (carried/adopted outside-score contributors and mid-launch claims rely on backfill).\nRetraction: Retract partial reread: only lines 156-162 were checked; edited note already satisfies OKF impact."
 - note: "okf/architectures/live-events.md"
   by: "agy/sta-1022-remove-rest-reads"
   at: "2026-12-16T04:35:32.659062Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read live-events.md lines 1049-1064 against web/src/lib/live-events.tsx:81,200-215 and custom-benchmark-detail.tsx:277-278,301-311. Rest of note not re-read."
-  details: "STA-1022: document catchUp=false without since for function callbacks such as Zero-backed custom-benchmark-detail."
+  details: "STA-1022: document catchUp=false without since for function callbacks such as Zero-backed custom-benchmark-detail.\nRetraction: Retract partial reread: only lines 1049-1064 were checked; edited note already satisfies OKF impact."
 - note: "okf/architectures/zero-display-sync.md"
   by: "agy/sta-1022-remove-rest-reads"
   at: "2026-12-16T04:35:34.937295Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read zero-display-sync.md lines 478-480 and 694-696 against custom-benchmark-detail.tsx:306-310 and zero-reads.tsx:1387-1441,1565-1619. Rest of note not re-read."
-  details: "STA-1022: document comparisonDefinition catchUp=false when fromZero and initial empty runGroups.idsForSource returning 0 groups without REST."
+  details: "STA-1022: document comparisonDefinition catchUp=false when fromZero and initial empty runGroups.idsForSource returning 0 groups without REST.\nRetraction: Retract partial reread: only lines 478-480 and 694-696 were checked; edited note already satisfies OKF impact."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "agy/sta-1022-remove-rest-reads"
   at: "2026-12-16T04:35:37.252928Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read custom-benchmarks.md lines 332-335 against zero-reads.tsx:1387-1441,1565-1619 and custom-benchmark-detail.tsx:277-278,306-310. Rest of note not re-read."
-  details: "STA-1022: distinguish initial complete empty runGroups.idsForSource (0 groups, 0 REST) from incomplete or post-rows empty fallback."
+  details: "STA-1022: distinguish initial complete empty runGroups.idsForSource (0 groups, 0 REST) from incomplete or post-rows empty fallback.\nRetraction: Retract partial reread: only lines 332-335 were checked; edited note already satisfies OKF impact."
 - note: "okf/architectures/in-app-docs.md"
   by: "agy/sta-1022-remove-rest-reads"
   at: "2026-12-16T04:35:39.635209Z"
@@ -54,3 +54,31 @@
   status: unknown
   method: "Dependency-only: searched okf/research/randombench-hardening-2026-11/README.md for runGroups.forSource, idsForSource, emptyIsAnswer, catchUp, readBefore, comparisonDefinition, and comparison_definition (no hits); did not re-read the note."
   details: "Dependency-only: custom-benchmarks.md updated for initial empty runGroups.idsForSource."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T05:31:44.145700Z"
+  kind: reread
+  status: unknown
+  method: "Re-read campaigns.md lines 156-162 against campaign-board.tsx:183-190,216-243, campaigns.py:860,1118-1120,1716,1744,1843,1969,2014-2017,2131-2132, run_groups.py:1910-1911, and 20261202_campaign_viewers.py:17-43. Rest of note not re-read."
+  details: "STA-1022 round 1: distinguish carried-tile backfill from temporary mid-launch claim-to-join window.\nRetraction: Retract partial reread: only lines 156-162 were checked; edited note already satisfies OKF impact."
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T05:31:46.538126Z"
+  kind: reread
+  status: unknown
+  method: "Re-read live-events.md lines 1052-1062 against web/src/lib/live-events.tsx:81,200-215,435-439 and custom-benchmark-detail.tsx:277-278,301-311. Rest of note not re-read."
+  details: "STA-1022 round 1: clarify heartbeat failed-read retries cover query-key subscriptions only.\nRetraction: Retract partial reread: only lines 1052-1062 were checked; edited note already satisfies OKF impact."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T05:31:48.955273Z"
+  kind: reread
+  status: unknown
+  method: "Re-read zero-display-sync.md lines 478-480 and 694-696 against zero-reads.tsx:1387-1441,1565-1627, benchmarks/custom/[id]/page.tsx:14-17, benchmarks/[id]/page.tsx:20-26, and run_group_keys.py:90-97. Rest of note not re-read."
+  details: "STA-1022 round 1: mark 2026-11-29 run_group_keys rollout window historical, document lowercase route IDs and persistent seenNonEmpty.\nRetraction: Retract partial reread: only lines 478-480 and 694-696 were checked; edited note already satisfies OKF impact."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T05:31:51.340893Z"
+  kind: reread
+  status: unknown
+  method: "Re-read custom-benchmarks.md lines 332-335 against zero-reads.tsx:1387-1441,1565-1627. Rest of note not re-read."
+  details: "STA-1022 round 1: state both idsForSource and forSource must be complete.\nRetraction: Retract partial reread: only lines 332-335 were checked; edited note already satisfies OKF impact."

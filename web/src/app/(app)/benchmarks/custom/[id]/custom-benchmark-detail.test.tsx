@@ -3370,13 +3370,13 @@ it("keeps SSE ready catch-up on members when partial Zero keeps REST rows, and s
   await act(async () => { markReady(); });
   expect(client.getQueryState(membersKey)?.isInvalidated).toBe(false);
 
-  // Partial Zero window keeping REST rows (`restFallbackPending: true`): new ready marks it invalidated.
+  // Partial Zero window keeping REST rows (`restFallbackPending: true`): a fresh subject-bearing ready invalidates it without first omitting the subject.
+  const partialClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  partialClient.setQueryData(membersKey, [member(1)]);
   synced.members = { items: [partialMember], partial: true };
-  rerender(ui);
-  await act(async () => {
-    const stream = FakeSource.instances.at(-1)!;
-    stream.emit("ready", JSON.stringify([]));
-    stream.emit("ready");
-  });
-  expect(client.getQueryState(membersKey)?.isInvalidated).toBe(true);
+  installFakeEventSource();
+  render(<LiveQueryProvider client={partialClient}><CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="tasks" /></LiveQueryProvider>);
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+  await act(async () => { markReady(); });
+  expect(partialClient.getQueryState(membersKey)?.isInvalidated).toBe(true);
 });

@@ -1390,7 +1390,7 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch, hidden } = useZeroConnectionWait(zero);
   const noClient = useZeroNoClientReason();
-  const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; held?: Row[]; complete?: boolean; revokedAt?: number }>();
+  const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; held?: Row[]; complete?: boolean; revokedAt?: number; seenNonEmpty?: boolean }>();
   useEffect(() => {
     if (!zero || !enabled || !id || !connected) return;
     let active = true;
@@ -1403,8 +1403,10 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
       const incomplete = resultType === "incomplete";
       const complete = resultType === "complete" || incomplete;
       setRead((previous) => {
-        const shown = previous?.zero === zero && previous.id === id && !!previous.rows;
-        const wasNonEmpty = previous?.zero === zero && previous.id === id && (previous.rows?.length ?? 0) > 0;
+        const sameRead = previous?.zero === zero && previous.id === id;
+        const shown = sameRead && !!previous.rows;
+        const priorNonEmpty = sameRead && (Boolean(previous.seenNonEmpty) || (previous.rows?.length ?? 0) > 0);
+        const seenNonEmpty = priorNonEmpty || picked.length > 0;
         // A re-sync's partial answer keeps the rows already shown (Open questions Q1, 2026-11-06).
         if (!complete && shown) return previous;
         // With `keepWhilePending`, the id before's rows are kept until this id's first complete answer.
@@ -1412,11 +1414,11 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
         // where the first would hold; each path shows only the new submitter's rows or loading, never the other setting's.
         const held = heldRowsFor(previous, zero, id, keepWhilePending);
         // An incomplete combined view has listed ids without rows; drop to REST immediately without flagging revoked.
-        if (incomplete) return { zero, id, epoch, complete, held, rows: undefined };
-        if (emptyIsAnswer !== true && (seen || (emptyIsAnswer === "initial" ? wasNonEmpty : shown)) && !picked.length && complete) {
-          return { zero, id, epoch, complete, held, revokedAt: Date.now() };
+        if (incomplete) return { zero, id, epoch, complete, held, seenNonEmpty: priorNonEmpty, rows: undefined };
+        if (emptyIsAnswer !== true && (seen || priorNonEmpty) && !picked.length && complete) {
+          return { zero, id, epoch, complete, held, seenNonEmpty: true, revokedAt: Date.now() };
         }
-        return { zero, id, epoch, complete, held, rows: complete && (Boolean(emptyIsAnswer) || picked.length) ? picked : undefined };
+        return { zero, id, epoch, complete, held, seenNonEmpty, rows: complete && (Boolean(emptyIsAnswer) || picked.length) ? picked : undefined };
       });
     });
     return () => { active = false; view.destroy(); };
