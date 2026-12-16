@@ -155,10 +155,9 @@ def test_baked_claude_code_task_withholds_setup_hosts_and_keeps_model_hosts(
     assert outcome.probed_images == 1
     assert len(calls) == 1
     cmd, kwargs = calls[0]
-    assert cmd[:7] == [
-        "docker",
-        "run",
-        "--rm",
+    assert cmd[:4] == ["docker", "run", "--rm", "--name"]
+    assert cmd[4].startswith("ge-baked-cli-probe-")
+    assert cmd[5:9] == [
         "--pull=never",
         "--network=none",
         "--cap-drop=ALL",
@@ -383,7 +382,7 @@ def test_frozen_alias_is_probed_by_pinned_digest(tmp_path: Path) -> None:
 def test_literal_single_from_dockerfile_is_probed_and_mutated_dockerfile_is_not(
     tmp_path: Path,
 ) -> None:
-    """A bare single-FROM Dockerfile is provable; any instruction or ARG keeps hosts."""
+    """Bare FROM checks ONBUILD first; flags, directives, and RUN keep hosts."""
     bare = _write_task(
         tmp_path / "bare",
         docker_image=None,
@@ -399,12 +398,26 @@ def test_literal_single_from_dockerfile_is_probed_and_mutated_dockerfile_is_not(
         docker_image=None,
         dockerfile="ARG BASE=example.org/appsci:v1\nFROM $BASE\n",
     )
+    platform_from = _write_task(
+        tmp_path / "platform",
+        docker_image=None,
+        dockerfile="FROM --platform=linux/arm64 example.org/appsci:v1\n",
+    )
+    syntax_from = _write_task(
+        tmp_path / "syntax",
+        docker_image=None,
+        dockerfile=(
+            "# syntax=example.org/custom-frontend:v1\nFROM example.org/appsci:v1\n"
+        ),
+    )
     calls: list[list[str]] = []
 
     def fake_probe(
         cmd: list[str], **_kwargs: object
     ) -> subprocess.CompletedProcess[str]:
         calls.append(cmd)
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="null\n", stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout="2.1.12\n", stderr="")
 
     _, _, bare_rendered = _render_job(
@@ -422,9 +435,20 @@ def test_literal_single_from_dockerfile_is_probed_and_mutated_dockerfile_is_not(
         ).omit_setup_hosts
         is True
     )
-    assert "example.org/appsci:v1" in calls[0]
+    assert calls[0] == [
+        "docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{json .Config.OnBuild}}",
+        "example.org/appsci:v1",
+    ]
+    assert calls[1][:2] == ["docker", "run"]
+    assert "example.org/appsci:v1" in calls[1]
 
-    for idx, bad_dir in enumerate((mutated, arg_from), start=2):
+    for idx, bad_dir in enumerate(
+        (mutated, arg_from, platform_from, syntax_from), start=2
+    ):
         calls.clear()
         _, _, bad_rendered = _render_job(
             tmp_path / f"r{idx}",
@@ -444,6 +468,54 @@ def test_literal_single_from_dockerfile_is_probed_and_mutated_dockerfile_is_not(
             is False
         )
         assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "exc"),
+    [
+        (0, '["RUN rm -f /usr/local/bin/claude"]\n', None),
+        (1, "", None),
+        (0, "not-json\n", None),
+        (0, "", subprocess.TimeoutExpired(["docker"], 30)),
+    ],
+)
+def test_dockerfile_parent_onbuild_or_failed_inspect_retains_setup_hosts(
+    tmp_path: Path,
+    returncode: int,
+    stdout: str,
+    exc: Exception | None,
+) -> None:
+    """Bare-FROM parent with ONBUILD triggers or failed inspect skips docker run."""
+    bare = _write_task(
+        tmp_path / "bare",
+        docker_image=None,
+        dockerfile="FROM example.org/parent:v1\n",
+    )
+    _, _, rendered = _render_job(
+        tmp_path,
+        tasks=[{"path": str(bare)}],
+        agents=[{"name": "claude-code", "model_name": "anthropic/claude-sonnet-5-5"}],
+    )
+    calls: list[list[str]] = []
+
+    def fake_probe(
+        cmd: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        if exc is not None:
+            raise exc
+        return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr="")
+
+    outcome = probe_job_baked_clis(
+        rendered,
+        frozen_aliases={},
+        source_image_builds=False,
+        logs_dir=tmp_path / "job",
+        run=fake_probe,
+    )
+    assert outcome.omit_setup_hosts is False
+    assert len(calls) == 1
+    assert calls[0][:3] == ["docker", "image", "inspect"]
 
 
 def test_appsci_style_compose_is_probed_and_mutating_compose_retains_hosts(
@@ -492,10 +564,28 @@ def test_appsci_style_compose_is_probed_and_mutating_compose_retains_hosts(
     bad_composes = [
         "services:\n  main:\n    build: .\n",
         "services:\n  main:\n    entrypoint: [/bin/custom]\n",
+        "services:\n  main:\n    command: ['sh', '-c', 'rm -f /bin/claude']\n",
         "services:\n  main:\n    volumes:\n      - ./x:/usr/local/bin\n",
+        "services:\n  main:\n    tmpfs:\n      - /usr/local/bin\n",
+        "services:\n  main:\n    platform: linux/arm64\n",
+        "services:\n  main:\n    pull_policy: always\n",
+        "services:\n  main:\n    healthcheck:\n      test: ['CMD', 'true']\n",
+        "services:\n  main:\n    working_dir: /opt/app\n",
+        "services:\n  main:\n    read_only: true\n",
+        "services:\n  main:\n    cap_add:\n      - NET_ADMIN\n",
+        "services:\n  main:\n    x-custom: 1\n",
+        "services:\n  main:\n    build: !reset\n",
+        "services:\n  main:\n    image: !reset\n",
+        "services:\n  main:\n    user: !reset\n",
+        "services:\n  main: !reset\n",
+        (
+            "configs:\n  app:\n    file: ./app.conf\n"
+            "services:\n  main:\n    image: ${PREBUILT_IMAGE_NAME}\n"
+        ),
         "services:\n  main:\n    environment:\n      PATH: /empty\n",
         "services:\n  main:\n    environment:\n      BASH_ENV: /opt/override.sh\n",
         "services:\n  main:\n    environment:\n      LD_LIBRARY_PATH: /opt/badlib\n",
+        "services:\n  main:\n    environment:\n      NODE_OPTIONS: --max-old=1\n",
         (
             "services:\n  main:\n    environment:\n"
             "      - BASH_FUNC_claude%%=() { exit 1; }\n"
@@ -503,6 +593,7 @@ def test_appsci_style_compose_is_probed_and_mutating_compose_retains_hosts(
         "services:\n  main:\n    environment:\n      - HOME=/other\n",
         "services:\n  main:\n    env_file: .env\n",
         "services:\n  main:\n    image: ${CUSTOM_IMG}\n",
+        "services:\n  main:\n    image: ${MAIN_IMAGE_NAME}\n",
     ]
     for idx, yaml_text in enumerate(bad_composes, start=1):
         calls.clear()
@@ -788,3 +879,199 @@ def test_submit_sync_writes_empty_setup_hosts_for_baked_cli(tmp_path: Path) -> N
     written = yaml.safe_load((runner.job_dir(spec.job_id) / "job.yaml").read_text())
     assert written["environment"]["extra_allowed_hosts"] == []
     assert "api.anthropic.com" in written["agents"][0]["extra_allowed_hosts"]
+
+
+def test_compose_ignores_yml_and_rejects_dotenv_beside_yaml(tmp_path: Path) -> None:
+    """Only docker-compose.yaml is read; .yml is ignored and .env fails safe."""
+    both = _write_task(
+        tmp_path / "both",
+        docker_image="example.org/base:v1",
+        compose_yaml=(
+            "services:\n"
+            "  main:\n"
+            "    image: example.org/from-yaml:v1\n"
+            "    user: yamluser\n"
+        ),
+    )
+    (both / "environment" / "docker-compose.yml").write_text(
+        "services:\n  main:\n    image: example.org/from-yml:v1\n    user: ymluser\n",
+        encoding="utf-8",
+    )
+    calls: list[list[str]] = []
+
+    def fake_probe(
+        cmd: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="2.1.12\n", stderr="")
+
+    _, _, rendered = _render_job(
+        tmp_path / "r1",
+        tasks=[{"path": str(both)}],
+        agents=[{"name": "claude-code", "model_name": "anthropic/claude-sonnet-5-5"}],
+    )
+    outcome = probe_job_baked_clis(
+        rendered,
+        frozen_aliases={},
+        source_image_builds=False,
+        logs_dir=tmp_path / "j1",
+        run=fake_probe,
+    )
+    assert outcome.omit_setup_hosts is True
+    assert "example.org/from-yaml:v1" in calls[0]
+    assert "example.org/from-yml:v1" not in calls[0]
+    assert calls[0][calls[0].index("--user") + 1] == "yamluser"
+
+    calls.clear()
+    (both / "environment" / ".env").write_text("FOO=bar\n", encoding="utf-8")
+    assert (
+        probe_job_baked_clis(
+            rendered,
+            frozen_aliases={},
+            source_image_builds=False,
+            logs_dir=tmp_path / "j2",
+            run=fake_probe,
+        ).omit_setup_hosts
+        is False
+    )
+    assert calls == []
+
+
+def test_job_env_extra_compose_agent_env_and_env_dir_upload_retain_setup_hosts(
+    tmp_path: Path,
+) -> None:
+    """Job extra_docker_compose, unsafe env overrides, and uploads retain hosts."""
+    task = _write_task(tmp_path / "task", docker_image="example.org/appsci:v1")
+    upload_task = _write_task(tmp_path / "upload", docker_image="example.org/appsci:v1")
+    (upload_task / "environment" / "override.sh").write_text("echo hi\n")
+    calls: list[list[str]] = []
+
+    def fake_probe(
+        cmd: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="2.1.12\n", stderr="")
+
+    cases = [
+        _render_job(
+            tmp_path / "r1",
+            tasks=[{"path": str(task)}],
+            agents=[
+                {"name": "claude-code", "model_name": "anthropic/claude-sonnet-5-5"}
+            ],
+            environment={"extra_docker_compose": [str(tmp_path / "extra.yaml")]},
+        )[2],
+        _render_job(
+            tmp_path / "r2",
+            tasks=[{"path": str(task)}],
+            agents=[
+                {"name": "claude-code", "model_name": "anthropic/claude-sonnet-5-5"}
+            ],
+            environment={"env": {"BASH_ENV": "/opt/hook.sh"}},
+        )[2],
+        _render_job(
+            tmp_path / "r3",
+            tasks=[{"path": str(task)}],
+            agents=[
+                {
+                    "name": "claude-code",
+                    "model_name": "anthropic/claude-sonnet-5-5",
+                    "env": {"NODE_OPTIONS": "--require=/opt/bad.js"},
+                }
+            ],
+        )[2],
+        _render_job(
+            tmp_path / "r4",
+            tasks=[{"path": str(upload_task)}],
+            agents=[
+                {"name": "claude-code", "model_name": "anthropic/claude-sonnet-5-5"}
+            ],
+        )[2],
+    ]
+    for idx, cfg in enumerate(cases, start=1):
+        assert (
+            probe_job_baked_clis(
+                cfg,
+                frozen_aliases={},
+                source_image_builds=False,
+                logs_dir=tmp_path / f"j{idx}",
+                run=fake_probe,
+            ).omit_setup_hosts
+            is False
+        )
+    assert calls == []
+
+
+def test_timeout_and_interrupt_force_remove_named_probe_container(
+    tmp_path: Path,
+) -> None:
+    """Timeout or interrupt removes the named container; FileNotFoundError skips rm."""
+    task = _write_task(tmp_path / "task", docker_image="example.org/appsci:v1")
+    _, _, rendered = _render_job(
+        tmp_path,
+        tasks=[{"path": str(task)}],
+        agents=[{"name": "claude-code", "model_name": "anthropic/claude-sonnet-5-5"}],
+    )
+
+    timeout_calls: list[list[str]] = []
+
+    def fake_timeout(
+        cmd: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        timeout_calls.append(cmd)
+        if cmd[:2] == ["docker", "run"]:
+            raise subprocess.TimeoutExpired(cmd, PROBE_TIMEOUT_SECONDS)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    outcome = probe_job_baked_clis(
+        rendered,
+        frozen_aliases={},
+        source_image_builds=False,
+        logs_dir=tmp_path / "j1",
+        run=fake_timeout,
+    )
+    assert outcome.omit_setup_hosts is False
+    assert len(timeout_calls) == 2
+    name = timeout_calls[0][timeout_calls[0].index("--name") + 1]
+    assert name.startswith("ge-baked-cli-probe-")
+    assert timeout_calls[1] == ["docker", "rm", "--force", name]
+
+    interrupt_calls: list[list[str]] = []
+
+    def fake_interrupt(
+        cmd: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        interrupt_calls.append(cmd)
+        if cmd[:2] == ["docker", "run"]:
+            raise KeyboardInterrupt
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    with pytest.raises(KeyboardInterrupt):
+        probe_job_baked_clis(
+            rendered,
+            frozen_aliases={},
+            source_image_builds=False,
+            logs_dir=tmp_path / "j2",
+            run=fake_interrupt,
+        )
+    assert len(interrupt_calls) == 2
+    int_name = interrupt_calls[0][interrupt_calls[0].index("--name") + 1]
+    assert interrupt_calls[1] == ["docker", "rm", "--force", int_name]
+
+    fnf_calls: list[list[str]] = []
+
+    def fake_fnf(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        fnf_calls.append(cmd)
+        raise FileNotFoundError("docker")
+
+    assert (
+        probe_job_baked_clis(
+            rendered,
+            frozen_aliases={},
+            source_image_builds=False,
+            logs_dir=tmp_path / "j3",
+            run=fake_fnf,
+        ).omit_setup_hosts
+        is False
+    )
+    assert len(fnf_calls) == 1

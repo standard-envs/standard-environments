@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched all three notes via rg for setup host, extra_allowed_hosts, run_hosts, _submit_sync, _render_config, baked, and install host; live-events.md:1384 (signal blocking), platform-gateway.md:1094,1949 (verifier hosts and team-agent), and security-threat-model.md (vendor CLI model listing and build recipe) are unchanged by this diff. The rest of each note was not read."
   details: "LocalHarborRunner._submit_sync baked-CLI setup-host withholding leaves live events, team-agent gateway isolation, and security threat model controls unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/f-setup-hosts-baked-cli"
+  at: "2026-12-16T18:18:05.706768Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1050-1069 ('Agents on every task') after PR 4086 r1 redesign edit against baked_cli.py (strict Compose/Dockerfile/env allowlist, ONBUILD inspect, --name/docker rm --force cleanup) and test_baked_cli_setup_hosts.py; the rest of the note was not re-read."
+  details: "Updated baked-CLI probe description to reflect strict Compose/Dockerfile allowlist, ONBUILD inspect, and forced container removal on timeout or interrupt."

@@ -1057,14 +1057,16 @@ its agent. Until 2026-10-28 every agent install on such a task was refused (the 
 forks). Since 2026-12-16, after staging frozen images on the execution host (the lane VM on GCP
 Batch via `gcp_batch/runner.py`, never the control plane), `LocalHarborRunner._submit_sync`
 runs an offline probe (`baked_cli.probe_job_baked_clis`, `docker run --pull=never --network=none`,
-30 s one-shot deadline, no retry) over every restricted task's pinned prebuilt, bare-`FROM`, or
-non-mutating Compose image when every active agent's pinned Harbor `install()` skips via
-`is_requested_version_installed()`. When every restricted task image carries `stdbuf` and the
-requested CLI version for every active agent, `_render_config(..., omit_setup_hosts=True)` leaves
-`environment.extra_allowed_hosts` empty while keeping `agent.extra_allowed_hosts`. On-demand
-source builds, `team-agent`, `user_agent`, unsupported harnesses, public-only jobs, and mixed
-baked/unbaked jobs conservatively retain setup hosts. An on-demand build refuses a harness with
-no knowable model host before build state exists; a prebuilt task runs it with nothing added.
+named container force-removed on timeout or interrupt, 30 s one-shot deadline, no retry) over
+every restricted task's allowlisted prebuilt, plain bare-`FROM` (verified `ONBUILD`-free via
+`docker image inspect`), or allowlisted `docker-compose.yaml` image when every active agent's
+pinned Harbor `install()` skips via `is_requested_version_installed()`. When every restricted task
+image carries `stdbuf` and the requested CLI version for every active agent,
+`_render_config(..., omit_setup_hosts=True)` leaves `environment.extra_allowed_hosts` empty while
+keeping `agent.extra_allowed_hosts`. On-demand source builds, `team-agent`, `user_agent`,
+unsupported harnesses, public-only jobs, and mixed baked/unbaked jobs conservatively retain setup
+hosts. An on-demand build refuses a harness with no knowable model host before build state exists;
+a prebuilt task runs it with nothing added.
 
 Network initialization, builder creation, and explicit bootstrap failures or
 timeouts produce retryable `task_image_build_setup_failed` outcomes. Scoped client
