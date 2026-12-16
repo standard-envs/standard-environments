@@ -99,9 +99,9 @@
   by: "claude/sta-900-dec15-research"
   at: "2026-12-16T04:11:55.206296Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the version-removal confirm's lock-order sentence (lines 2148-2153) and the draft removal's lock_versions sentence in line 2210 against task_deletion.lock_versions (565-590: lock_task_identities at 573, lock_review_families at 575, then custom benchmarks by id); version saves and launches take no review family key (rg lock_review_families: task_deletion.py only). The rest of the note was not read."
-  details: "Version and draft removal take the removed versions' review family keys between the task identities and the custom benchmarks; a version save and a launch keep the identity-then-benchmark order without them (STA-900)."
+  details: "Version and draft removal take the removed versions' review family keys between the task identities and the custom benchmarks; a version save and a launch keep the identity-then-benchmark order without them (STA-900).\nRetraction: Retracted under the run's 05:36 rule and review thread r4941117864: the method names only the sections read, not the whole note, so a pass overstated it. The note is edited in this PR, which satisfies impact without a reread."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-900-dec15-research"
   at: "2026-12-16T04:13:32.911963Z"
@@ -127,13 +127,25 @@
   by: "claude/sta-900-dec15-research"
   at: "2026-12-16T04:55:59.581286Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read against the code at 472023973 plus this note edit, output shown: the preparation lock paragraph (lines 160-169), the deletion and archive key paragraphs, the waiting-writer, recheck and flag paragraphs (245-294). Checked against archive_custom_benchmark (custom_benchmarks.py:617-651: unlocked load_owned edit=True at 625, key at 626, flag at 636), _deletable (benchmark_deletion.py:126-155, lock keyword, populate_existing on both reads, pins only when locked), delete_benchmark (270-416: unlocked check 298, key 299, flag 310, final unlocked check 347, key 348, archive 377), review_benchmark_key and lock_benchmark_reviews (human_review_access.py:289-304). The replay and code-only lists (296-345) and Events were not re-read this time; their text is unchanged since the 04:10:34 read. The rest of the note was not read."
-  details: "Archive and both deletion transactions check access from an unlocked read before the benchmark review key, so a caller they refuse takes no key; the locked read after the key checks again. Both flags are still set only under the key (STA-900, Ruling 2)."
+  details: "Archive and both deletion transactions check access from an unlocked read before the benchmark review key, so a caller they refuse takes no key; the locked read after the key checks again. Both flags are still set only under the key (STA-900, Ruling 2).\nRetraction: Retracted under the run's 05:36 rule and review thread r4941117864: the method names only the sections read, not the whole note, so a pass overstated it. The note is edited in this PR, which satisfies impact without a reread."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/sta-900-dec15-research"
   at: "2026-12-16T04:56:01.895081Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the edited Locks clause of line 1090 (from the identity-then-benchmark sentence to the final re-lock), the Order bullet's start (1092), the archive paragraph (1104-1107) and the tests paragraph (1109-1112), output shown, against delete_benchmark (benchmark_deletion.py:270-416: identities 291-295, unlocked _deletable 298, key 299, deletion_started_at 310, final unlocked check 347 and key 348), _deletable's lock keyword (126-155) and archive_custom_benchmark (custom_benchmarks.py:617-651: unlocked Edit load 625, key 626), and the order tests in test_benchmark_deletion_decisions.py and test_custom_benchmarks.py at 686f508c1. The rest of the note was not read."
-  details: "The confirm checks the delete rule from an unlocked read before the review key and again after it; archive checks Edit access unlocked before the key; a caller either check refuses takes no review key (STA-900, Ruling 2)."
+  details: "The confirm checks the delete rule from an unlocked read before the review key and again after it; archive checks Edit access unlocked before the key; a caller either check refuses takes no review key (STA-900, Ruling 2).\nRetraction: Retracted under the run's 05:36 rule and review thread r4941117864: the method names only the sections read, not the whole note, so a pass overstated it. The note is edited in this PR, which satisfies impact without a reread."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-900-dec15-research"
+  at: "2026-12-16T05:53:33.998376Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because prompt-workspaces.md, which both list as a dependency, was edited (require_grant_change now takes the benchmark review key before the prompt-source lock). Searched both notes for grant, share, prompt-source, lock_source, require_grant_change, review key and prompt-workspaces: neither describes grant changes or that lock's order; task-qa.md:1456 is Task QA preparation's own source benchmark lock. The rest of either note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-900-dec15-research"
+  at: "2026-12-16T05:53:33.998376Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because prompt-workspaces.md, which both list as a dependency, was edited (require_grant_change now takes the benchmark review key before the prompt-source lock). Searched both notes for grant, share, prompt-source, lock_source, require_grant_change, review key and prompt-workspaces: neither describes grant changes or that lock's order; task-qa.md:1456 is Task QA preparation's own source benchmark lock. The rest of either note was not read."

@@ -275,16 +275,19 @@ the read-only flag does; a later cascade then removes whatever of them it reache
 
 A writer checks write access before it waits: `_authorize(..., write=True)` refuses
 with 403 "this benchmark is read-only" when the benchmark is archived or its deletion has
-started. After all its keys, a writer in a benchmark's scope runs a benchmark state
-recheck (`_recheck_benchmark_state`, at the end of `_lock_scope`). It reads the
-benchmark's `archived_at` and `deletion_started_at` again as columns and refuses with
-the same 403 and text if either is set. A benchmark row that is already deleted passes
-the recheck and is left to the writer's later checks. An owner-scope writer reads
-nothing. The recheck covers only those two flags; it does not check Edit access again.
-After the wait the writer also runs its other checks against what the deletion left,
-including the final read below, which authorizes again for reading only. It commits only
-if every one passes. The outcomes below are examples, not a complete list of what a
-waiting writer can get.
+started, and with 403 "benchmark Edit access is required to record your review" when the
+caller has no Edit access to the benchmark. After all its keys, a writer in a
+benchmark's scope runs a benchmark state recheck (`_recheck_benchmark_state`, at the end
+of `_lock_scope`). In one statement it reads the benchmark's `archived_at` and
+`deletion_started_at` and the caller's Edit access (`benchmark_access(principal,
+edit=True)`) again as columns. It refuses with the read-only 403 if either flag is set,
+and otherwise with the Edit 403 if Edit access is gone, the order `_authorize` checks
+them in. A benchmark row that is already deleted passes the recheck and is left to the
+writer's later checks. An owner-scope writer reads nothing: its write access is that it
+launched the group, which does not change. After the wait the writer also runs its other
+checks against what the deletion left, including the final read below, which authorizes
+again for reading only. It commits only if every one passes. The outcomes below are
+examples, not a complete list of what a waiting writer can get.
 
 Both flags are set only under that key, so a writer whose recheck passed commits before
 either flag commits, and a writer that waited reads the committed flag. A caller the
@@ -292,6 +295,18 @@ unlocked check refuses (no Edit access for an archive, D1/D8 for a deletion, or 
 benchmark) takes no key, so it holds off no writer; the locked read after the key checks
 again. A writer and an archive or deletion on different versions keep the behavior each
 version had.
+
+A benchmark's owner is fixed when it is created, so a caller's Edit access changes only
+through a grant's upsert (`grant_benchmark`, where View lowers an Edit share) or a
+share's removal (`remove_benchmark_share`). Both go through
+`benchmark_sharing.require_grant_change`, which checks the share manager from an
+unlocked read, then takes the benchmark's review key exclusively, then the
+`prompt-source` lock shared and the benchmark row `FOR SHARE`, and checks again. The key
+comes before the row because an archive holds the key while it asks for the row. A
+writer that holds the key first commits before the grant change does; one that asks
+after the change took the key waits, and its recheck refuses it with the Edit 403. A
+caller the unlocked check refuses takes no key. Two grant changes on one benchmark wait
+for each other on the key.
 
 Seen in the STA-900 replays (synthetic data on a local database):
 
@@ -324,11 +339,22 @@ Seen in the STA-900 replays (synthetic data on a local database):
   first benchmark's key.
 - An open that passed its write check before a deletion started, then reached its keys
   while the final transaction held the key, waited and was refused read-only.
+- Before the Edit recheck and the share key, an editor's open waited on the benchmark key
+  behind an archive while the owner lowered the editor's share to View without waiting.
+  The archive rolled back, and the open committed on the Edit access it had before the
+  wait.
+- With them, an editor's open or save that held the key first made the View downgrade
+  wait on the key before any row lock, and its rows committed before the downgrade. One
+  that started while the downgrade held the key waited on it, then raised
+  `HumanReviewReadOnly` "benchmark Edit access is required to record your review" and
+  left no rows.
 
 Read from the code and not replayed:
 
 - A save or a preparation that waits behind a benchmark deletion's final archive meets
   the same benchmark state recheck in `_lock_scope`.
+- A preparation that waits behind a grant change, and a writer that waits behind a
+  share's removal rather than a downgrade, meet the same Edit recheck.
 - A preparation compares its whole inventory across the scope, so it refuses with that
   "prepare again" 409 even when its own group, task and round remain.
 - A save with no round left refuses with 409 "no prepared comparison". With only an
@@ -350,7 +376,7 @@ Read from the code and not replayed:
 Without the deletion the same preparation commits, and a request that starts after the
 deletion committed gets 404 for a group it removed. This holds for groups on every
 lane. No new kind of refusal was added: the benchmark state recheck raises the existing
-read-only 403 again, after the keys.
+read-only or Edit 403 again, after the keys.
 
 ## Opening a review
 
