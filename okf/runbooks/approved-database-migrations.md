@@ -112,8 +112,9 @@ A newer migration on `main` refuses the run and
 is applied by a release that carries it. A release's Deploy waits on
 its migrate run. The `database-migration-dev` environment has a `main` branch policy and one
 required reviewer, davidbzyk (GitHub API, 2026-12-16). A migrate job that applies a migration
-waits for that review, and a release with no pending migration does not reach the job; the owner
-actor and workflow restrictions remain the authorization boundary.
+waits for that review, and a release with no pending migration does not reach the job. Self-review
+is not prevented and admins can bypass the gate, so it adds a pause, not a second approver; the
+owner actor and workflow restrictions remain the authorization boundary.
 
 Deploy reports an unfinished migration's state. An unpaused automatic Deploy
 skips its apply when the unfinished migration's commit is a strict descendant
