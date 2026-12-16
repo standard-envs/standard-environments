@@ -927,7 +927,7 @@ async def list_analyses(
                     ~shared_job(
                         principal,
                         JobSubmission.job_id,
-                        candidate_job_ids=uuid_array(spec.job_ids),
+                        candidate_job_ids=spec.job_ids,
                     ),
                 )
                 .exists()
