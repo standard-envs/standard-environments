@@ -45,3 +45,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes with grep for VIEWS_VERSION, Cloud NAT, Cloud Nat, transfer reconciliation, compute_usage_month_views, and compute_usage_stored (no matches); neither note was re-read."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "agent2/sta-993"
+  at: "2026-12-16T20:31:35.746780Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0019 in full (73 lines) and checked its decisions 1, 2 and 5 (address priced at Catalog list as an optional part, transfer metering amendment) against pricing.py lines 56-57, 398-402 and 514-516 and the PR's single pricing.py hunk (Cloud NAT registry row, lines 289-299), which touches none of them; did not re-read the five other listed sources (ports/runner.py, gcp_batch_runner.py, batch_plugin_jobs.py, cloud_run_jobs.py, worker metering.py) and did not check the dollar figures in Context."
+  details: "pricing.py changed only in the Cloud NAT processing row; address pricing and the transfer amendment text stay accurate; note not edited."
