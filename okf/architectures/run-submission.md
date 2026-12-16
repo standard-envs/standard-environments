@@ -5555,9 +5555,10 @@ and any command in a live exec (whose chain ends outside the sandbox) and
 holding the harness's checkpoint lock meanwhile. It then commits on main from
 the hub; Git checks a push's old value of main as it lands, so that commit
 refuses every push the role sent before it and none lands during the collect.
-The collect runs Git with no system or global config, copying only the hub
-headers from the seat's include file, so no Git setting the role wrote runs
-code. The runner then empties the push policy and commits on main again, which
+For both refresh and collection, the runner uses a fresh Git directory and the
+harness credential store. It ignores system and global Git settings and the
+seat's include file, including on repeat turns. The runner then empties the
+push policy and commits on main again, which
 refuses any push admitted during the collect. A role that
 runs as root in its sandbox can change what later commands there run (a binary,
 `/etc/ld.so.preload`) and so leave a process running, which can push only as
@@ -5573,5 +5574,7 @@ number anywhere in the file with an exponent too large to read, and a number,
 null, array or object at the key all count as missing); anything else
 shows as `missing` in `metadata.role_relay.phases` and does not pass. Before
 each role, the runner refuses to clear a workdir or hide path that is a symlink,
-is reached through one, or overlaps a non-root sandbox mount or harness seat folder, and the trial
-fails with `role-relay sync for <role> failed`.
+is reached through one, or overlaps a non-root sandbox mount or harness seat
+folder. The check covers special files and matches paths using the mount
+table's escapes for whitespace and backslashes. A refusal fails the trial
+with `role-relay sync for <role> failed`.

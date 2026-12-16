@@ -39,8 +39,10 @@ Before a role starts, the runner clears its workdir and declared hide paths in
 that sandbox. It first checks the whole set. A path that is a symlink or is
 reached through one, or that equals, contains or sits inside a non-root mount from the sandbox's
 mount table or a harness seat folder, fails the step before anything is
-cleared. Hide paths are checked again after the clone, which can check out a
-committed symlink.
+cleared. The check covers special files such as FIFOs and sockets. It compares
+paths with the mount table using Linux's octal escapes for spaces, tabs,
+newlines and backslashes. Hide paths are checked again after the clone, which
+can check out a committed symlink.
 
 The trial hub accepts fast-forward Git pushes to main within each role's
 declared folders. The harness's team repository already refuses
@@ -56,9 +58,11 @@ returned by then, and the cleanup holds the harness's checkpoint lock, so no
 checkpoint job is running there. The runner then commits on main from the hub.
 Git checks a push's old value of main when the push lands, so that commit
 refuses every push the role sent before it, and none can land while the
-folders are collected. The collect runs Git with no system or global config
-and copies only the hub headers from the seat's include file, so no Git
-setting the role wrote runs code. The runner then empties the push policy and
+folders are collected. For both refresh and collection the runner starts with
+a fresh Git directory and disables system and global Git settings. It supplies
+the credential store path from the harness. The GE Docker backend exposes the
+hub without extra HTTP headers, so the runner skips the seat's Git include.
+The runner then empties the push policy and
 commits on main again, which refuses any push admitted during the collect. A role's
 pushes therefore reach main only during its own turn, and after the final
 checker's folders are collected no identity can push. A role that runs as root

@@ -282,3 +282,54 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because round 7 changed the wording of task-format.json's role-relay blocks (verdict and push rules) without changing the guide format. Searched docs-authoring.md for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: no hits. The note was not re-read."
+- note: "okf/adrs/adr-0053-bundled-team-role-relay.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:00.371240Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bundled-team-role-relay ADR in full, run-submission lines 5543\u20135580 and two-vm-gcp-batch lines 1340\u20131355 against role_relay.py 38\u201345 and 178\u2013263. Checked GE backend selection and expose_port. Other sections were not reread and GCP was not exercised."
+  details: "R8 isolates refresh and collection from seat Git settings, checks special files before clearing and compares mount paths in the kernel encoding."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:00.371240Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bundled-team-role-relay ADR in full, run-submission lines 5543\u20135580 and two-vm-gcp-batch lines 1340\u20131355 against role_relay.py 38\u201345 and 178\u2013263. Checked GE backend selection and expose_port. Other sections were not reread and GCP was not exercised."
+  details: "R8 isolates refresh and collection from seat Git settings, checks special files before clearing and compares mount paths in the kernel encoding."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:00.371240Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bundled-team-role-relay ADR in full, run-submission lines 5543\u20135580 and two-vm-gcp-batch lines 1340\u20131355 against role_relay.py 38\u201345 and 178\u2013263. Checked GE backend selection and expose_port. Other sections were not reread and GCP was not exercised."
+  details: "R8 isolates refresh and collection from seat Git settings, checks special files before clearing and compares mount paths in the kernel encoding."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:01.638338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The sequential roles section of run-submission changed. Searched these notes for STA-893, role-relay, role relay, GIT_INCLUDE, role_relay.py and verdict.file. No matches. Did not reread the notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:01.638338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The sequential roles section of run-submission changed. Searched these notes for STA-893, role-relay, role relay, GIT_INCLUDE, role_relay.py and verdict.file. No matches. Did not reread the notes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:01.638338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The sequential roles section of run-submission changed. Searched these notes for STA-893, role-relay, role relay, GIT_INCLUDE, role_relay.py and verdict.file. No matches. Did not reread the notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:01.638338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The sequential roles section of run-submission changed. Searched these notes for STA-893, role-relay, role relay, GIT_INCLUDE, role_relay.py and verdict.file. No matches. Did not reread the notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:01.638338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The sequential roles section of run-submission changed. Searched these notes for STA-893, role-relay, role relay, GIT_INCLUDE, role_relay.py and verdict.file. No matches. Did not reread the notes."

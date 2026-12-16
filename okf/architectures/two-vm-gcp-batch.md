@@ -1346,8 +1346,9 @@ Team evaluations (`team-agent`) run on a single GCP Batch VM (`graded_in_place=T
    the incoming commits as well as the final tree. Before that collect, the
    runner kills every process the role left in its `ge-docker` sandbox,
    sparing PID 1 and live execs, and commits on main from the hub, which
-   refuses a push from that role still in flight. The collect ignores any Git
-   config the role wrote, and afterwards the runner commits on main again.
+   refuses a push from that role still in flight. Refresh and collection both
+   use fresh Git directories and the harness credential store, ignoring the
+   seat's Git settings. After collection the runner commits on main again.
    Harbor exports main and
    starts a separate `ge-docker` verifier container when the task declares
    separate mode. That container receives the declared artifacts and runs on

@@ -9,6 +9,7 @@ import os
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -407,7 +408,7 @@ def _refresh(
     monkeypatch: pytest.MonkeyPatch,
     root: Path,
     hide: list[str],
-    mounts: list[Path],
+    mounts: list[Path | str],
     clone: str = "true",
     verdict: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
@@ -483,6 +484,42 @@ def test_refresh_refuses_unsafe_clears(
         assert (root / "team" / "keep.txt").is_file()
 
 
+@pytest.mark.parametrize(
+    ("name", "encoded"),
+    [
+        ("my work", r"my\040work"),
+        ("a\tb", r"a\011b"),
+        ("a\nb", r"a\012b"),
+        (r"a\b", r"a\134b"),
+    ],
+)
+@pytest.mark.parametrize("suffix", ["", "/team", "/team/vol", "/team-other"])
+def test_refresh_compares_escaped_mount_paths(
+    role_relay: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    name: str,
+    encoded: str,
+    suffix: str,
+) -> None:
+    """Mountinfo escapes must protect the workspace without matching its siblings."""
+    parent = tmp_path.resolve()
+    root = parent / name
+    sentinel = root / "team/vol/keep"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("kept")
+    result = _refresh(
+        role_relay, monkeypatch, root, [], [f"{parent}/{encoded}{suffix}"]
+    )
+    if suffix == "/team-other":
+        assert result.returncode == 0, result.stderr
+        assert not sentinel.exists()
+    else:
+        assert result.returncode != 0
+        assert "overlaps" in result.stderr
+        assert sentinel.read_text() == "kept"
+
+
 @pytest.mark.parametrize("link", ["team", "opt/datasets"])
 def test_refresh_refuses_a_symlinked_path(
     role_relay: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, link: str
@@ -500,6 +537,51 @@ def test_refresh_refuses_a_symlinked_path(
     assert "through a symlink" in result.stderr
     assert [path.name for path in (root / "elsewhere").iterdir()] == ["data"]
     assert (root / link).is_symlink()
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_refresh_ignores_previous_turn_git_config(
+    role_relay: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    hidden: bool,
+) -> None:
+    """Seat settings must affect neither the new checkout nor the hidden seat's init."""
+    root = tmp_path.resolve()
+    seed, team = root / "seed", root / "team"
+    _git(root, "init", "--initial-branch=main", str(seed))
+    (seed / "notes.txt").write_bytes(b"notes\n")
+    (seed / "verdict.json").write_text("{}")
+    _git(seed, "-c", "core.autocrlf=false", "add", "-A")
+    _git(seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "seed")
+    clone = (
+        f"cd {shlex.quote(str(team))} && git init -q"
+        f" && git fetch -q {shlex.quote(str(seed))} main"
+        " && git checkout -q -f -B main FETCH_HEAD"
+    )
+    monkeypatch.setenv("HOME", str(root))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    template = root / "template"
+    template.mkdir()
+    (template / "previous-seat").touch()
+    (root / ".gitconfig").write_text(
+        f'[core]\n autocrlf = true\n[init]\n templateDir = "{template}"\n'
+    )
+    hide = [str(root / "absent")] if hidden else []
+    result = _refresh(
+        role_relay,
+        monkeypatch,
+        root,
+        hide,
+        [],
+        clone,
+        None if hidden else "verdict.json",
+    )
+    assert result.returncode == 0, result.stderr
+    if not hidden:
+        assert not (team / "verdict.json").exists()
+        assert (team / "notes.txt").read_bytes() == b"notes\n"
+    assert not (team / ".git/previous-seat").exists()
 
 
 @pytest.mark.parametrize("writes", [False, True])
@@ -539,14 +621,41 @@ def test_checker_counts_only_its_own_verdict(
     assert (shown.returncode == 0) is writes
 
 
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "regular",
+        pytest.param(
+            "fifo",
+            marks=pytest.mark.skipif(
+                not hasattr(os, "mkfifo"), reason="requires FIFOs"
+            ),
+        ),
+        pytest.param(
+            "socket",
+            marks=pytest.mark.skipif(
+                not hasattr(socket, "AF_UNIX"), reason="requires Unix sockets"
+            ),
+        ),
+    ],
+)
 def test_refresh_refuses_a_symlinked_verdict_parent(
-    role_relay: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    role_relay: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:
     """A verdict reached through a symlink in main is refused; its target is kept."""
     root = tmp_path.resolve()
     bare, seed, team = root / "team.git", root / "seed", root / "team"
     (root / "elsewhere").mkdir()
-    (root / "elsewhere" / "result.json").write_text("kept\n")
+    target = root / "elsewhere" / "result.json"
+    if kind == "fifo":
+        os.mkfifo(target)
+    elif kind == "socket":
+        # Bind a short relative name even under a long pytest temp path.
+        monkeypatch.chdir(target.parent)
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(target.name)
+    else:
+        target.write_text("kept\n")
     _git(root, "init", "--bare", "--initial-branch=main", str(bare))
     _git(root, "init", "--initial-branch=main", str(seed))
     (seed / "submission").mkdir()
@@ -559,10 +668,17 @@ def test_refresh_refuses_a_symlinked_verdict_parent(
         " && git checkout -q -f -B main FETCH_HEAD"
     )
     verdict = "submission/out/result.json"
-    result = _refresh(role_relay, monkeypatch, root, [], [], clone, verdict)
+    result = _refresh(
+        role_relay, monkeypatch, root, [], [target.parent], clone, verdict
+    )
     assert result.returncode != 0
     assert "through a symlink" in result.stderr
-    assert (root / "elsewhere" / "result.json").read_text() == "kept\n"
+    if kind == "regular":
+        assert target.read_text() == "kept\n"
+    elif kind == "fifo":
+        assert target.is_fifo()
+    else:
+        assert target.is_socket()
 
 
 def test_boundary_refuses_a_push_admitted_before_it(
@@ -743,6 +859,50 @@ async def test_collect_survives_a_push_its_role_sent_earlier(
         "base",
     ]
     assert _git(bare, "ls-tree", "-r", "--name-only", "main") == "workspace/a.txt"
+
+
+@pytest.mark.parametrize(
+    "include_text",
+    [
+        '[http "http://hub/"]\n extraHeader = "X-Test: one\\nrelay.note two"',
+        '[http "example with spaces"]\n extraHeader = X-Test: two',
+    ],
+)
+def test_collect_ignores_seat_include(
+    role_relay: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    include_text: str,
+) -> None:
+    """A multiline value or spaced subsection must not supply collector settings."""
+    root = tmp_path.resolve()
+    bare, seat = root / "team.git", root / "seat"
+    _git(root, "init", "--bare", "--initial-branch=main", str(bare))
+    _git(root, "clone", str(bare), str(seat))
+    _git(
+        seat,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "seed",
+    )
+    _git(seat, "push", "origin", "main")
+    (seat / "workspace").mkdir()
+    (seat / "workspace/data").write_text("collected")
+    include = root / "gitconfig"
+    include.write_text(include_text + "\n")
+    monkeypatch.setattr(role_relay, "GIT_INCLUDE", str(include), raising=False)
+    collect = role_relay._collect_script(str(seat), str(bare), ["workspace"], "build")
+    # Observe active setting names before the temporary Git directory is removed.
+    names = subprocess.check_output(
+        ["sh", "-c", collect + "; git config --list --name-only"], text=True
+    )
+    assert _git(bare, "show", "main:workspace/data") == "collected"
+    assert not any(key.startswith(("http.", "relay.")) for key in names.splitlines())
 
 
 @pytest.mark.parametrize("scope", ["global", "system"])

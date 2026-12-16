@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from multi_agent_harness.harbor.agent import (
     CLAUDE_MANAGED_DIR,
     GIT_CREDENTIALS,
-    GIT_INCLUDE,
     HANDOFF,
     LOGS,
     SECRETS,
@@ -40,10 +39,10 @@ _CACHE_DIRS = r"\/(__pycache__|\.pytest_cache|node_modules)\/"
 _PATH_PART = re.compile(r"[a-zA-Z0-9_.-]+")
 # Harness paths in each seat that no clear may touch, besides the seat's mounts.
 _PROTECTED = (SECRETS, HANDOFF, LOGS, CLAUDE_MANAGED_DIR)
-# Review note: the kernel writes whitespace and backslash in mount paths as octal
-# escapes. A mount with one below plain path components still clashes; only a cleared
-# path that itself has one (a workdir, as hide paths cannot) is compared escaped.
 _MOUNTS = "/proc/self/mountinfo"
+_MOUNT_ESCAPES = str.maketrans(
+    {" ": r"\040", "\t": r"\011", "\n": r"\012", "\\": r"\134"}
+)
 # Each process whose parent chain reaches PID 1 and is not this reap's: a live exec's
 # chain ends at PPid 0, so PID 1, harness commands and the reap itself survive.
 _ORPHANS = r"""{ p = $1 + 0; up[p] = $2 + 0; if (p > top) top = p }
@@ -176,20 +175,41 @@ def _not_json(constant: str) -> NoReturn:
     raise ValueError(f"not JSON: {constant}")
 
 
+def _seat_git() -> str:
+    """Isolate runner Git from the seat's settings on every turn."""
+    # GE's ge-docker exposes the hub without extra headers. The harness's
+    # credential store path is fixed by the runner, so no seat include is needed.
+    helper = shlex.join(["store", f"--file={GIT_CREDENTIALS}"])
+    return (
+        "unset GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_COMMON_DIR "
+        "GIT_INDEX_FILE GIT_TEMPLATE_DIR; "
+        "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=2 "
+        "GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' "
+        f"GIT_CONFIG_KEY_1=credential.helper GIT_CONFIG_VALUE_1={shlex.quote(helper)}"
+    )
+
+
+def _fence_paths(*paths: str) -> str:
+    """Pair each filesystem path with its spelling in Linux mountinfo."""
+    return shlex.join(
+        part for path in paths for part in (path, path.translate(_MOUNT_ESCAPES))
+    )
+
+
 def _fence() -> str:
     """Define `fence`, which refuses a clear via a symlink or over a protected path."""
     return (
         'clash() { case "$1/" in "$2"/*) ;; *) case "$2/" in "$1"/*) ;; '
         "*) return 1;; esac;; esac; "
         'echo "role-relay: refusing to clear $1, which overlaps $2" >&2; }; '
-        'fence() { for p in "$@"; do '
-        'if [ -f "$p" ]; then d=${p%/*}; elif [ -d "$p" ] || [ -L "$p" ]; then d=$p; '
-        "else continue; fi; d=${d:-/}; "
-        'if [ -L "$p" ] || [ "$(cd -P "$d" && pwd -P)" != "$d" ]; then '
+        'fence() { while [ "$#" -gt 0 ]; do p=$1; encoded=$2; shift 2; '
+        'if [ -d "$p" ] || [ -L "$p" ]; then d=$p; '
+        'elif [ -e "$p" ]; then d=${p%/*}; else continue; fi; d=${d:-/}; '
+        'if [ -L "$p" ] || ! (cd -P "$d" && [ "$PWD" = "$d" ]); then '
         'echo "role-relay: refusing to clear $p through a symlink" >&2; return 1; fi; '
         f"for m in {shlex.join(_PROTECTED)}; do "
         'if clash "$p" "$m"; then return 1; fi; done; '
-        'while read -r _ _ _ _ m _; do if clash "$p" "$m"; then return 1; fi; '
+        'while read -r _ _ _ _ m _; do if clash "$encoded" "$m"; then return 1; fi; '
         f"done < {shlex.quote(_MOUNTS)}; done; }}"
     )
 
@@ -204,17 +224,18 @@ def _refresh_script(
     # the hub seeds from Harbor's environment/ upload; team/ stays on the runner
     # (_load_plan), and each launch sends only that role's own prompt (_text).
     cmd = (
-        f"set -e; {_fence()}; mkdir -p {d}; fence {shlex.join([workdir, *hide])}; "
+        f"set -e; {_fence()}; mkdir -p {d}; fence {_fence_paths(workdir, *hide)}; "
+        f"{_seat_git()}; export GIT_DIR={d}/.git GIT_WORK_TREE={d}; "
         f"find {d} -mindepth 1 -delete; ({clone}); cd {d}"
     )
     if folders:
         cmd += f"; mkdir -p -- {shlex.join(folders)}"
     if verdict:
-        path = shlex.quote(posixpath.join(workdir, verdict))
+        path = _fence_paths(posixpath.join(workdir, verdict))
         cmd += f"; fence {path}; rm -f -- {shlex.quote(verdict)}"
     if hide:
         cmd += (
-            f"; fence {shlex.join(hide)}; for path in {shlex.join(hide)}; do "
+            f"; fence {_fence_paths(*hide)}; for path in {shlex.join(hide)}; do "
             'if [ -f "$path" ]; then rm -f -- "$path"; '
             'elif [ -d "$path" ]; then find "$path" -mindepth 1 -delete; fi; done'
             f"; mkdir -p {d}; cd {d}; if [ -e .git ]; then find .git -delete; fi"
@@ -227,17 +248,10 @@ def _collect_script(workdir: str, url: str, folders: list[str], role: str) -> st
     """Commit declared folders from disk with a fresh index and no role Git config."""
     owned = shlex.join(folders)
     remote = shlex.quote(url)
-    helper = shlex.quote(f"store --file={GIT_CREDENTIALS}")
     return (
         f"set -e; cd {shlex.quote(workdir)}; new=$(mktemp -d); "
-        """trap 'find "$new" -delete' EXIT; export GIT_DIR=$new GIT_WORK_TREE=$PWD """
-        "GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=1 "
-        "GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'; "
-        f"git init -q; git config credential.helper {helper}; "
-        # The role can edit this file, so only its hub headers are copied, as values.
-        f"git config --file {shlex.quote(GIT_INCLUDE)} --get-regexp "
-        """'^http\\..*\\.extraheader$' | while read -r k v; do """
-        """git config --add "$k" "$v"; done; """
+        """trap 'find "$new" -delete' EXIT; export GIT_DIR=$new GIT_WORK_TREE=$PWD; """
+        f"{_seat_git()}; git init -q; "
         f"git fetch -q {remote} main; main=$(git rev-parse FETCH_HEAD); "
         f'git read-tree "$main"; git rm -rfq --cached --ignore-unmatch -- {owned}; '
         f'for d in {owned}; do [ -d "$d" ] || continue; '
