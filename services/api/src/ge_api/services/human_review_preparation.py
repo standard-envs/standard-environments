@@ -435,6 +435,9 @@ async def _prepare_human_review(
     scope, contract_task, rows, identity = await _inventory(session, group, task_id)
     covered_owners, owner_deployments = _inventory_evidence(rows)
     latest = await _collection(session, scope, family)
+    # Review finding shown invalid: job completion commits (service.py:8509/:8569)
+    # take no scope lock, so locking here cannot fence finished_at <= stamped_at;
+    # each finished job prepares its own reviews after commit (service.py:8609/:9334).
     if not rows or _unchanged(latest, identity):
         read = await read_human_review(session, principal, group_id, task_id)
         return _build_receipt(
