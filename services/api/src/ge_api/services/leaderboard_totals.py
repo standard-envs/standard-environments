@@ -519,13 +519,27 @@ async def store_owner_totals(
     scope = await owner_scope(session, owner)
     if scope is None:
         return
-    slots: list[Family | None] = [None] if families is None else [*sorted(families)]
-    for slot in slots:
-        narrowed = scope if slot is None else family_slots(scope, slot)
-        totals = totals_select(keyed_evidence(group_evidence(narrowed)), owner)
+    for totals in scope_totals(scope, owner, families):
         await session.execute(
             sa.insert(LeaderboardTaskTotals).from_select(TOTALS_COLUMNS, totals)
         )
+
+
+def scope_totals(
+    scope: RoundScope, owner: Owner, families: Collection[Family] | None
+) -> list[sa.Select[Any]]:
+    """*owner*'s totals over *scope*: one select per family of *families*, its rounds
+    numbered in that family's slots, or one over every family when it is None."""
+    slots: list[Family | None] = [None] if families is None else [*sorted(families)]
+    return [
+        totals_select(
+            keyed_evidence(
+                group_evidence(scope if slot is None else family_slots(scope, slot))
+            ),
+            owner,
+        )
+        for slot in slots
+    ]
 
 
 async def store_task_totals(
