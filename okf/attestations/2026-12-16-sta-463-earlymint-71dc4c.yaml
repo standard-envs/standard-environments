@@ -2,23 +2,23 @@
   by: "claude/sta-463-earlymint"
   at: "2026-12-16T14:13:21.269857Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the passages that describe the app query cache (docs-rendering.md:88, workos-auth-foundation.md:294-304, run-outcome-classification.md:216-224 and 1736-1744) against web/src/lib/viewer-cache.tsx and its diff from 4858dac57; the rest of each note was not read."
-  details: "viewer-cache.tsx imports viewerScope from early-mint.ts in place of its private viewerCacheScope; the key is the same [userId, role, canReview] triple, so the cache behavior these passages describe is unchanged."
+  details: "viewer-cache.tsx imports viewerScope from early-mint.ts in place of its private viewerCacheScope; the key is the same [userId, role, canReview] triple, so the cache behavior these passages describe is unchanged.\nRetraction: Retracted: only the query-cache passages were read, not each whole note."
 - note: "okf/runbooks/workos-auth-foundation.md"
   by: "claude/sta-463-earlymint"
   at: "2026-12-16T14:13:21.269857Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the passages that describe the app query cache (docs-rendering.md:88, workos-auth-foundation.md:294-304, run-outcome-classification.md:216-224 and 1736-1744) against web/src/lib/viewer-cache.tsx and its diff from 4858dac57; the rest of each note was not read."
-  details: "viewer-cache.tsx imports viewerScope from early-mint.ts in place of its private viewerCacheScope; the key is the same [userId, role, canReview] triple, so the cache behavior these passages describe is unchanged."
+  details: "viewer-cache.tsx imports viewerScope from early-mint.ts in place of its private viewerCacheScope; the key is the same [userId, role, canReview] triple, so the cache behavior these passages describe is unchanged.\nRetraction: Retracted: only the query-cache passages were read, not each whole note."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/sta-463-earlymint"
   at: "2026-12-16T14:13:21.269857Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the passages that describe the app query cache (docs-rendering.md:88, workos-auth-foundation.md:294-304, run-outcome-classification.md:216-224 and 1736-1744) against web/src/lib/viewer-cache.tsx and its diff from 4858dac57; the rest of each note was not read."
-  details: "viewer-cache.tsx imports viewerScope from early-mint.ts in place of its private viewerCacheScope; the key is the same [userId, role, canReview] triple, so the cache behavior these passages describe is unchanged."
+  details: "viewer-cache.tsx imports viewerScope from early-mint.ts in place of its private viewerCacheScope; the key is the same [userId, role, canReview] triple, so the cache behavior these passages describe is unchanged.\nRetraction: Retracted: only the query-cache passages were read, not each whole note."
 - note: "okf/architectures/campaigns.md"
   by: "claude/sta-463-earlymint"
   at: "2026-12-16T14:13:23.567550Z"
