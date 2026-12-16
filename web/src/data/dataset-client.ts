@@ -770,6 +770,11 @@ export async function fetchDatasetLeaderboard(
 async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promise<DatasetLeaderboardPage | undefined> {
   const payload = await proposedJson(path, signal);
   if (payload === undefined) return undefined;
+  return datasetLeaderboardFromWire(payload);
+}
+
+/** Parse a leaderboard wire page for both REST and replicated rows. */
+export function datasetLeaderboardFromWire(payload: unknown): DatasetLeaderboardPage {
   const page = datasetLeaderboardWireSchema.parse(payload);
   return {
     total: page.total,
