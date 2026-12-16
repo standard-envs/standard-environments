@@ -2071,6 +2071,8 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     # Each benchmark's readers' answer not covered is stored whole, after its owner.
     from ge_api.services.benchmark_reader_totals import backfill_reader_totals
 
+    # Review finding (local review, start-pass tests reach this unpatched) does not
+    # hold: both tests that run `_project_queued` patch `backfill_reader_totals`.
     with startup_pass(_drain_line, "backfill_reader_totals"):
         await backfill_reader_totals(sessions)
     return done

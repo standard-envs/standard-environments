@@ -406,6 +406,8 @@ async def backfill_reader_totals(sessions: async_sessionmaker[AsyncSession]) -> 
             for benchmark_id in sorted(ids)
             if not covered(states[benchmark_id])
         ]
+    # Review finding (local review, a private cross-module call) does not hold: mypy
+    # checks this attribute, and the start-pass test runs the real `_sync_pending`.
     done, failed = await leaderboard_totals._sync_pending(
         sessions, pending, "reader_backfill", store=_store_reader_gap
     )

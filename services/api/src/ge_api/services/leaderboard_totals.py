@@ -597,6 +597,9 @@ async def store_task_totals(
         for (kind, owner_id), mine in (*unmarked.items(), *filled.items())
         if kind == "benchmark"
     }
+    # Review finding (local review, leave out unmarked owners with no rows) does not
+    # hold: their readers can hold rows the owner lacks and no owner write moves its
+    # generation, so a skipped narrowed write leaves a covered manifest on stale rows.
     before = await readers.states_before(session, holders)
     rewritten: dict[UUID, bool] = {}
     # Review finding (PR 3077, bound this per-owner loop) stands as decided: the drain
