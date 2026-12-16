@@ -1280,9 +1280,8 @@ a dataset's community pool fills through publishing, which drains its families.
 
 Since STA-878a (2026-12-16) `benchmark_reader_totals` builds a custom benchmark's totals as its
 ordinary readers read them and compares them with the owner's stored rows
-([ADR-0056](../adrs/adr-0056-benchmark-reader-totals.md)). Nothing calls it yet. It stores no
-row, and every GET, Zero publication and permission is unchanged, so a reader other than the
-owner still reads live (above). `leaderboard_groups.reader_group_scope` reads with no account
+([ADR-0056](../adrs/adr-0056-benchmark-reader-totals.md)). No GET, Zero publication or
+permission reads what it builds yet, so a reader other than the owner still reads live (above). `leaderboard_groups.reader_group_scope` reads with no account
 and passes the benchmark to `shared_group` at every group join and to `task_access.visible_to`
 for newer task versions, so a private benchmark's committed, approved groups are open to it.
 The campaign comparison keeps `shared_group_scope`, which opens a published benchmark's groups
@@ -1293,6 +1292,37 @@ per-family build `store_owner_totals` runs, and its rows carry `creator = 'audie
 either side holds, on every column but `owner_kind`, `owner_id`, `creator` and
 `writer_version`, each value with its type. A family that differs in any row is replaced whole
 by the readers' rows, by none when they hold none; an equal one keeps the owner's rows.
+
+Since STA-878b (2026-12-16) the score drain and the start pass store those replacements.
+`leaderboard_totals_audiences` has one row per `benchmark_id` and `audience`.
+
+- **The owner's generation.** Audience `''` holds it. Statement triggers on
+  `leaderboard_task_totals` (`raise_benchmark_owner_generation`) add 1 for each INSERT, UPDATE
+  or DELETE that touches a benchmark's `creator = ''` rows, whichever pod wrote it. A TRUNCATE
+  deletes every audience row (`drop_truncated_totals_audiences`).
+- **The manifest.** The `audience:ordinary` row holds its own generation, the owner generation
+  it was built on, the families compared, the replaced keys with their row counts, and
+  `writer_version`.
+- **The drain.** `store_task_totals` reads each benchmark holder's state before its owner rows
+  move. After them, it writes the readers in one savepoint per benchmark: whole when the owner
+  was rewritten whole, or when the readers were uncovered and the owner was rewritten; only the
+  drain's families when the readers were covered; and not at all for a holder that was neither
+  covered nor rewritten.
+- **One write.** `store_reader_totals` deletes the readers' rows for the compared keys (all of
+  them when whole), inserts the differing families' rows, and upserts the manifest on the
+  owner's current generation. A benchmark that is gone keeps no reader row and no audience row.
+- **A failed write.** It is logged `leaderboard reader totals failed benchmark=<id>
+  type=<exception> error=<message>`, and the owner's writes commit. The drain stamps that
+  manifest on generation -1, which no owner generation equals, so the readers read as uncovered.
+  It does the same for a holder it left unwritten because its state could not be read. The next
+  drain that rewrites the owner, or the start pass, repairs it.
+- **The start pass.** `backfill_reader_totals` runs after `backfill_task_totals`. It stores each
+  uncovered benchmark whole, under its owner lock and in its own commit, and logs
+  `leaderboard reader totals backfill benchmarks=<n> stored=<n> ms=<n>`.
+- **Deletion.** Deleting a benchmark deletes its audience rows right after its totals, both in
+  the deletion transaction and in the post-commit re-drop.
+
+Nothing reads the reader rows yet.
 
 ## Tool names, judges and sectors (2026-11-04)
 
