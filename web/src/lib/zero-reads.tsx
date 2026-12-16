@@ -1331,9 +1331,21 @@ export function useZeroCustomMemberList(
     emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.members",
   });
   const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
-  // A first page still waits for the rest, so the deadline that hands the list to REST keeps running.
+  // A first page still waits for the rest; the first wait under a key restarts its deadline once at that page,
+  // unless the deadline fired first or the wait ended without a page. Later pages and same-key waits keep the running deadline.
   const partial = typeof result === "object" && "partial" in result && result.partial;
-  return useZeroPendingDeadline(result, deadlineKey, partial, "customBenchmarks.members");
+  const [first, setFirst] = useState<{ key: string; restarted: boolean }>();
+  const decided = first?.key === deadlineKey ? first : undefined;
+  const clockKey = decided?.restarted ? JSON.stringify([deadlineKey, "first page"]) : deadlineKey;
+  const shown = useZeroPendingDeadline(result, clockKey, partial, "customBenchmarks.members");
+  const firstWaitEnded = result !== undefined && (shown === undefined || result !== ZERO_PENDING); // Zero answered or the deadline fired
+  const pageInTime = partial && shown !== undefined;
+  // Review finding (a same-key disable and enable keeps the decision) stands as the contract: only the first wait under a viewer and
+  // benchmark restarts, so Tasks reopened after that wait timed out keeps the enable's clock and a page 2 s in goes to REST 1 s later (T15).
+  // Review finding (other deadline reads lack the restart) stands invalid: no other read sends a partial window.
+  if (!decided && firstWaitEnded) setFirst({ key: deadlineKey, restarted: pageInTime });
+  else if (first && !decided) setFirst(undefined); // a switch to another key discards the last key's decision
+  return shown;
 }
 /** Open the shared published benchmark list in the replica. */
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;

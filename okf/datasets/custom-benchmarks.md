@@ -1446,7 +1446,9 @@ with a taxonomy write's `a_` trigger locking `tasks` first and its `z_` trigger 
 readiness and viewer-specific fork facts from Zero. It uses user-specific count
 overrides before evidence overrides before the signed-in baseline and selects only
 runnable members, including off-page rows. The table shows its first page (100 rows) as soon as
-Zero's first window arrives, before the rest of the list. While the list is partial, selection, launch, reorder,
+Zero's first window arrives, before the rest of the list. When that first page lands within the first wait's 3 seconds, the rest
+gets 3 seconds from the page before the table reads the whole list from the server instead (STA-873). Only the first wait
+for a viewer and benchmark restarts: Tasks reopened after that wait timed out counts its 3 seconds from the reopening. While the list is partial, selection, launch, reorder,
 remove, delete and Save order are all off, and the pager names the rows shown with no total
 ("1–100"). The Task QA start picker counts the list as still loading whenever selection waits (while partial, and while a kept whole list awaits a fresh read), and shows that read's error if it fails. Once the whole list is in, all of
 these come back and the pager shows the true total. A reconnect keeps the whole list on screen with edits still on, so the table never shrinks back
