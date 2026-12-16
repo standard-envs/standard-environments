@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql import operators, visitors
+from sqlalchemy.sql.elements import BinaryExpression
 
 from ge_api.human_review_schemas import HumanReviewRead
 from ge_api.services.human_review_access import (
@@ -117,7 +118,7 @@ async def test_scope_mismatch_receipt_credits_neither_h_nor_prior_refusal(
         )
 
     ready = await human_reviews._prepare_scope(
-        sessions,  # type: ignore[arg-type]
+        sessions,
         prepare_ks,
         KP,
         FAMILY,
@@ -143,7 +144,7 @@ async def test_scope_mismatch_receipt_credits_neither_h_nor_prior_refusal(
         )
 
     ready = await human_reviews._prepare_scope(
-        sessions,  # type: ignore[arg-type]
+        sessions,
         refuse_then_ks,
         KP,
         FAMILY,
@@ -169,7 +170,7 @@ async def test_scope_mismatch_receipt_credits_neither_h_nor_prior_refusal(
         return _receipt(group_id, task_id, scope_key=KP, covered_owners=covered)
 
     ready = await human_reviews._prepare_scope(
-        sessions,  # type: ignore[arg-type]
+        sessions,
         prepare_kp,
         KP,
         FAMILY,
@@ -181,6 +182,7 @@ async def test_scope_mismatch_receipt_credits_neither_h_nor_prior_refusal(
     assert ready is True
     mark_due.assert_not_awaited()
     mark_prepared.assert_awaited_once()
+    assert mark_prepared.await_args is not None
     args = mark_prepared.await_args.args
     assert args[1:4] == (KP, FAMILY, STAMPED_AT)
     assert mark_prepared.await_args.kwargs == {
@@ -214,7 +216,7 @@ async def test_widened_alternative_mismatch_invalidates_prior_refusal(
         )
 
     ready = await human_reviews._prepare_scope(
-        sessions,  # type: ignore[arg-type]
+        sessions,
         refuse_then_widened_ks,
         KP,
         FAMILY,
@@ -277,7 +279,7 @@ async def test_invalid_or_empty_receipt_never_credits_owners(
         return payloads[case]
 
     ready = await human_reviews._prepare_scope(
-        sessions,  # type: ignore[arg-type]
+        sessions,
         prepare,
         KP,
         FAMILY,
@@ -326,7 +328,7 @@ async def test_all_refused_and_success_marks_keep_scope_and_owner_filters(
         raise HumanReviewReadOnly("this benchmark is read-only")
 
     ready = await human_reviews._prepare_scope(
-        sessions,  # type: ignore[arg-type]
+        sessions,
         always_refuse,
         KP,
         FAMILY,
@@ -370,7 +372,7 @@ async def test_all_refused_and_success_marks_keep_scope_and_owner_filters(
         )
 
     ready = await human_reviews._prepare_scope(
-        sessions,  # type: ignore[arg-type]
+        sessions,
         prepare_only_g,
         KP,
         FAMILY,
@@ -403,7 +405,7 @@ async def test_conflict_or_error_marks_selected_candidates_due(
         raise HumanReviewConflict("execution membership changed during preparation")
 
     ready = await human_reviews._prepare_scope(
-        sessions,  # type: ignore[arg-type]
+        sessions,
         raise_conflict,
         KP,
         FAMILY,
@@ -415,6 +417,7 @@ async def test_conflict_or_error_marks_selected_candidates_due(
     assert ready is False
     mark_prepared.assert_not_awaited()
     mark_due.assert_awaited_once()
+    assert mark_due.await_args is not None
     assert mark_due.await_args.args[1:] == ([(g_id, t_g), (h_id, t_h)], TOKEN)
 
 
@@ -473,9 +476,9 @@ async def test_prepare_reviews_post_lock_reread_drops_changed_rows_keeping_order
     monkeypatch.setattr(human_reviews, "_prepare_scope", fake_prepare_scope)
 
     prepared = await human_reviews.prepare_reviews(
-        sessions,  # type: ignore[arg-type]
-        SimpleNamespace(),  # type: ignore[arg-type]
-        SimpleNamespace(),  # type: ignore[arg-type]
+        sessions,
+        AsyncMock(),
+        AsyncMock(),
         deployment="prod",
     )
 
@@ -515,9 +518,9 @@ async def test_prepare_reviews_returns_zero_without_commit_when_all_locked_rows_
     monkeypatch.setattr(human_reviews, "_prepare_scope", prepare_scope)
 
     prepared = await human_reviews.prepare_reviews(
-        sessions,  # type: ignore[arg-type]
-        SimpleNamespace(),  # type: ignore[arg-type]
-        SimpleNamespace(),  # type: ignore[arg-type]
+        sessions,
+        AsyncMock(),
+        AsyncMock(),
         deployment="prod",
     )
 
@@ -558,7 +561,7 @@ async def test_widened_alternative_valid_receipt_marks_covered_owners(
         return _receipt(w_id, t_w, scope_key=KP, covered_owners=covered)
 
     ready = await human_reviews._prepare_scope(
-        sessions,  # type: ignore[arg-type]
+        sessions,
         refuse_then_widened_kp,
         KP,
         FAMILY,
@@ -570,6 +573,7 @@ async def test_widened_alternative_valid_receipt_marks_covered_owners(
     assert ready is True
     mark_due.assert_not_awaited()
     mark_prepared.assert_awaited_once()
+    assert mark_prepared.await_args is not None
     assert mark_prepared.await_args.kwargs == {
         "owners": covered,
         "seen": [(g_id, t_g), (w_id, t_w)],
@@ -606,9 +610,9 @@ async def test_prepare_reviews_reread_rejects_family_or_submitter_change(
     monkeypatch.setattr(human_reviews, "_prepare_scope", prepare_scope)
 
     prepared = await human_reviews.prepare_reviews(
-        sessions,  # type: ignore[arg-type]
-        SimpleNamespace(),  # type: ignore[arg-type]
-        SimpleNamespace(),  # type: ignore[arg-type]
+        sessions,
+        AsyncMock(),
+        AsyncMock(),
         deployment="prod",
     )
     assert prepared == 0
@@ -664,7 +668,7 @@ async def test_mixed_deployment_scope_checks_and_marks_per_owner_deployment(
 
     # Attempting local-only owner from staging worker must fail route validation.
     ready = await human_reviews._prepare_scope(
-        sessions,  # type: ignore[arg-type]
+        sessions,
         prepare_mixed,
         KP,
         FAMILY,
@@ -682,7 +686,7 @@ async def test_mixed_deployment_scope_checks_and_marks_per_owner_deployment(
 
     # Attempting staging owner from staging worker marks ONLY the staging owner.
     ready = await human_reviews._prepare_scope(
-        sessions,  # type: ignore[arg-type]
+        sessions,
         prepare_mixed,
         KP,
         FAMILY,
@@ -697,6 +701,7 @@ async def test_mixed_deployment_scope_checks_and_marks_per_owner_deployment(
     assert ready is True
     mark_due.assert_not_awaited()
     mark_prepared.assert_awaited_once()
+    assert mark_prepared.await_args is not None
     assert mark_prepared.await_args.kwargs == {
         "owners": frozenset({(g_staging, t_staging)}),
         "seen": [(g_staging, t_staging), (g_local, t_local)],
@@ -712,7 +717,8 @@ async def test_failure_reset_requires_the_attempt_token() -> None:
     comparisons = [
         node
         for node in visitors.iterate(statement.whereclause)
-        if getattr(getattr(node, "left", None), "name", None) == "review_claim_token"
+        if isinstance(node, BinaryExpression)
+        and getattr(node.left, "name", None) == "review_claim_token"
         and getattr(node, "operator", None) is operators.eq
     ]
     assert len(comparisons) == 1 and comparisons[0].right.value == token

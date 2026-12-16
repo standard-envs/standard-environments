@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from typing import Any, NamedTuple
 from uuid import UUID, uuid4
@@ -404,7 +404,7 @@ class _Credit(NamedTuple):
     token: UUID
     claimed: frozenset[ReviewOwner]
     deployment: str
-    states: dict[ReviewOwner, tuple[UUID | None, datetime | None, datetime | None]]
+    states: Mapping[ReviewOwner, tuple[UUID | None, datetime | None, datetime | None]]
     routes: frozenset[ReviewRoute]
     ids: dict[int, ReviewOwner]
 

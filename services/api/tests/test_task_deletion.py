@@ -219,7 +219,7 @@ async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch
         call.args[0]
         for call in session.execute.await_args_list
         if isinstance(call.args[0], sa.Update)
-        and call.args[0].table.name == "run_group_tasks"
+        and getattr(call.args[0].table, "name", None) == "run_group_tasks"
     ]
     values = reset.compile().params
     assert values["review_prepared_at"] is None

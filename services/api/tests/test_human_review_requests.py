@@ -454,5 +454,6 @@ async def test_transfer_reconciles_preexisting_recipients_after_pin_loss(monkeyp
         if isinstance(c.args[0], Update)
     ]
     assert len(repairs) == 1
-    assert repairs[0].table.name == "human_review_recipients"
-    assert "scope_key" in {col.name for col in repairs[0]._values}
+    assignment, _, _ = str(repairs[0]).partition(" FROM ")
+    assert assignment.startswith("UPDATE human_review_recipients SET ")
+    assert "scope_key=" in assignment

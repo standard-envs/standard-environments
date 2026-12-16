@@ -190,6 +190,7 @@ async def test_sweep_locks_delivered_work_before_applying_limit() -> None:
         for node in visitors.iterate(statement)
         if isinstance(node, sa.CTE) and node.name == "review_pick"
     )
+    assert isinstance(pick, sa.Select) and pick.whereclause is not None
     tables = {getattr(n, "name", None) for n in visitors.iterate(pick.whereclause)}
     assert {
         "human_review_recipients",
