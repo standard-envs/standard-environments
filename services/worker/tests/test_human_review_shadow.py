@@ -121,3 +121,40 @@ async def test_direct_job_never_enters_shadow() -> None:
         & tables
     )
     assert [job_id] in statement.compile().params.values()
+
+
+async def test_shadow_read_failure_preserves_full_selection(monkeypatch: Any) -> None:
+    """A failed comparison statement must not take the full selector down with it."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    import sqlalchemy as sa
+
+    from ge_worker import human_reviews
+
+    owner = (uuid4(), uuid4(), "alice", "k", "acme", "report")
+    stamp = datetime(2026, 12, 16, tzinfo=UTC)
+    sessions = MagicMock()
+    session = sessions.return_value.__aenter__.return_value
+    session.execute = AsyncMock(
+        side_effect=[
+            sa.exc.SQLAlchemyError("shadow read unavailable"),
+            [(*owner, stamp)],
+            SimpleNamespace(all=lambda: [owner]),
+            None,
+        ]
+    )
+    prepare = AsyncMock(return_value=True)
+    monkeypatch.setattr(human_reviews, "_prepare_scope", prepare)
+    assert (
+        await prepare_reviews(sessions, MagicMock(), MagicMock(), deployment="prod")
+        == 1
+    )
+    session.rollback.assert_awaited_once()
+    (call,) = prepare.await_args_list
+    assert call.args[4] == [owner[:3]]
+    recovered = session.execute.await_args_list[1].args[0]
+    tables = {getattr(node, "name", None) for node in visitors.iterate(recovered)}
+    assert "human_review_collections" in tables
+    assert "human_review_recipients" not in tables

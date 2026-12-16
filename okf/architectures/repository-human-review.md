@@ -9,6 +9,7 @@ sources:
   - resource: "services/api/src/ge_api/services/human_reviews.py"
   - resource: "services/api/src/ge_api/services/human_review_access.py"
   - resource: "services/api/src/ge_api/services/human_review_capture.py"
+  - resource: "services/api/src/ge_api/services/human_review_requests.py"
   - resource: "services/api/src/ge_api/services/human_review_reads.py"
   - resource: "services/api/src/ge_api/routers/human_reviews.py"
   - resource: "services/api/src/ge_api/db/tables/human_reviews.py"
@@ -124,8 +125,9 @@ scope or changes its review settings moves it, while a running slot's own progre
 does not. A
 pass whose inventory has not moved writes nothing and bumps no event. Besides a finish,
 the inventory moves when a retry decision settles a slot or a launch joins the scope.
-The exception is a newest round with `artifacts_pending` set: its files can land without
-any row changing, so it is prepared again (see Readiness for what the sweep selects).
+Files can arrive without a row changing. The sweep selects a comparison when any
+round has `artifacts_pending`. The recorder checks the newest round for an unchanged
+inventory and skips rendering when that round has no pending files.
 
 Before a task's first ready round there is one working row whose state, coverage and
 digests move in place. Once a round is ready, a different set of eligible runs becomes
@@ -603,8 +605,14 @@ leaves the task for the next sweep, and a preparation that raises clears the mar
 selected groups: another preparation may have stamped past a finish whose transaction had
 not committed when it looked. A preparation failure never changes a run's outcome.
 See [ADR-0055](../adrs/adr-0055-pending-human-review-selection.md) for the receipt and
-refusal semantics and the planned five-slice capture rollout (fresh FK-free requests with
-no deferred settle pass).
+refusal semantics and the five-slice rollout.
+
+The reconcile also compares the ordered pick with owners that have received private
+review work (STA-859C). It logs differences without changing who prepares a review.
+After releasing claim locks, it transfers captured changes in a separate transaction.
+Seed pages cover existing reviewed owners. A transfer failure leaves its request for
+a later reconcile. Only a cleared or vanished pending round loses its standing file
+retry in that comparison. Legacy preparation stamps never acknowledge recipients.
 
 ## Events
 

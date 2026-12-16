@@ -169,12 +169,20 @@ async def _claim_reviews(
     )
     async with sessions() as session:
         expand = False
-        if job_id:
+        result = None
+        if job_id is None:
+            try:
+                result = (
+                    await session.execute(_sweep(base, pick, deployment, deployed))
+                ).all()
+            except sa.exc.SQLAlchemyError as exc:
+                await session.rollback()
+                logger.warning(
+                    "human review shadow read failed (%s)", type(exc).__name__
+                )
+        if result is None:
             rows = [(*row[:6], row[-1]) for row in await session.execute(pick)]
         else:
-            result = (
-                await session.execute(_sweep(base, pick, deployment, deployed))
-            ).all()
             rows = [tuple(row) for row in result if row[-1] is not None]
             expand = any(row[0] is None for row in result)
             shadow = [

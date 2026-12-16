@@ -1464,7 +1464,11 @@ authorization and durable evidence rules.
   `human-review-repair` via `prepare_human_reviews` as isolated steps so tenant-amplifiable
   local recovery or review storage I/O cannot delay revocation wakes; at
   `reconcile_interval_seconds=0` it still runs those local recovery and
-  repair steps every 300 s while skipping remote provider scans. Control workers also run one
+  repair steps every 300 s while skipping remote provider scans. Human review uses the
+  same sweep to compare delivered work with the full pick, seed existing owners and
+  expand captured requests (STA-859C). The idle statement reports whether transfer
+  work exists even when it selects no owners. Direct job events bypass expansion.
+  Control workers also run one
   full `reconcile_campaigns`, `sync_workos_identities` and harness release sync passes asynchronously
   at startup (with failure-only backoff), and supervise `invitation_expiries` to delete expired
   `people_invitations` at their stored `expires_at` via `pg_notify('ge_worker_queues', 'queue:invitation-expiry')`.
