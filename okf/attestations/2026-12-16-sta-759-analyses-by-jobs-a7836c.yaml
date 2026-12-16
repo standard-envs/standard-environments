@@ -1,0 +1,30 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent8/sta-759-analyses-by-jobs"
+  at: "2026-12-16T04:46:17.373961Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /analyses and job_id. The hits are POST /analyses?group_id=, GET /analyses/launch-options, POST /analyses/launch, GET /analyses?comparisons=true and the upload-slot list; dataset-taxonomy-publication.md has none. This PR changes none of those. The notes were not read."
+- note: "okf/architectures/run-submission.md"
+  by: "agent8/sta-759-analyses-by-jobs"
+  at: "2026-12-16T04:46:17.373961Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /analyses and job_id. The hits are POST /analyses?group_id=, GET /analyses/launch-options, POST /analyses/launch, GET /analyses?comparisons=true and the upload-slot list; dataset-taxonomy-publication.md has none. This PR changes none of those. The notes were not read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent8/sta-759-analyses-by-jobs"
+  at: "2026-12-16T04:46:17.373961Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /analyses and job_id. The hits are POST /analyses?group_id=, GET /analyses/launch-options, POST /analyses/launch, GET /analyses?comparisons=true and the upload-slot list; dataset-taxonomy-publication.md has none. This PR changes none of those. The notes were not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent8/sta-759-analyses-by-jobs"
+  at: "2026-12-16T04:46:17.373961Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /analyses and job_id. The hits are POST /analyses?group_id=, GET /analyses/launch-options, POST /analyses/launch, GET /analyses?comparisons=true and the upload-slot list; dataset-taxonomy-publication.md has none. This PR changes none of those. The notes were not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent8/sta-759-analyses-by-jobs"
+  at: "2026-12-16T04:46:17.373961Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for /analyses and job_id. The hits are POST /analyses?group_id=, GET /analyses/launch-options, POST /analyses/launch, GET /analyses?comparisons=true and the upload-slot list; dataset-taxonomy-publication.md has none. This PR changes none of those. The notes were not read."
