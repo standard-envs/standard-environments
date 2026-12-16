@@ -176,7 +176,8 @@ record holds the parts later PRs build on.
   to an owner rewrite (median 4,236 against 4,217 ms), and the readers' narrowed write added 67.2 ms
   (10.3 %) to the drain's one-family totals lap (median 720.1 against 652.9 ms).
 - STA-878c's migration (`0f5f56b23476`) creates 67 capture triggers on 19 tables, holding a SHARE
-  ROW EXCLUSIVE lock on each until it commits, so it ships in a release of its own after 878b's.
+  ROW EXCLUSIVE lock on each until it commits, so it ships in a release of its own, after the
+  releases of 878b's `2af575335cb5` and STA-1024-A's `1024a7c3e9b1`, the revision it follows.
   On scratch PostgreSQL 18 (2026-12-16, 172 trials over four benchmarks), creating one table's
   triggers took 0.6 to 1.8 ms and the whole upgrade 2.19 s, alembic start-up included.
 - The start pass rewrites every 878b manifest once. On that scratch database it stored all four
