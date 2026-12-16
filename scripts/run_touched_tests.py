@@ -1552,10 +1552,17 @@ GENERATED_TREES = {
     "packages/plugins/run-analysis/evals/tasks/": (
         "packages/plugins/run-analysis/tests/test_eval_generator.py"
     ),
+    "services/zero/src/search-words.generated.ts": (
+        "services/api/tests/test_generate_search_words.py"
+    ),
+    "scripts/search-words.generated.json": (
+        "services/api/tests/test_generate_search_words.py"
+    ),
 }
 OWNED_TREES = {
     **GENERATED_TREES,
     "services/api/migrations/": "services/api/tests/test_migrations.py",
+    "services/zero/src/": ("packages/ge-core/tests/test_build_hosted_image_script.py"),
 }
 
 

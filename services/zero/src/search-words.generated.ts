@@ -106,7 +106,7 @@ function lookup(rows: number[][], point: number): number[] | undefined {
   let left = 0;
   let right = rows.length;
   while (left < right) {
-    const mid = Math.floor((left + right) / 2);
+    const mid = (left + right) >>> 1;
     const row = rows[mid];
     if (point < row[0]) right = mid;
     else if (point > row[1]) left = mid + 1;

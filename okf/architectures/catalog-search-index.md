@@ -176,6 +176,9 @@ the first occurrence of each piece. An empty result adds no keyword filter.
 Run `uv run python scripts/generate_search_words.py` from the repository root to regenerate
 `services/zero/src/search-words.generated.ts` and `scripts/search-words.generated.json`.
 The TypeScript exports `pinnedLower`, `isSearchSeparator` for one character and `splitSearchWords`.
+Its `lookup` binary search takes its midpoint as `(left + right) >>> 1`, not `/ 2`, so
+`scripts/zero_runtime_inputs.py` strips the generated TypeScript instead of falling back to raw
+bytes (2026-12-16, FIX-STRIP-938).
 Migration `20261216_library_search_metadata.py` (`8e0d251960a9`) copies the JSON numbers
 into its own `search_lower_v1(text)`, an immutable SQL function, so a later regeneration
 cannot change it. `test_library_search_metadata_migration.py` checks the copy. ASCII input
