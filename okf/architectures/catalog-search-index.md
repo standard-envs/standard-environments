@@ -28,6 +28,8 @@ covers:
   - "web/src/data/__fixtures__/search-words.json"
   - "services/api/tests/test_generate_search_words.py"
   - "web/src/data/search-words.generated.test.ts"
+  - "services/api/migrations/versions/20261216_library_search_metadata.py"
+  - "services/api/tests/test_library_search_metadata_migration.py"
 ---
 
 # Catalog search index
@@ -174,9 +176,18 @@ the first occurrence of each piece. An empty result adds no keyword filter.
 Run `uv run python scripts/generate_search_words.py` from the repository root to regenerate
 `services/zero/src/search-words.generated.ts` and `scripts/search-words.generated.json`.
 The TypeScript exports `pinnedLower`, `isSearchSeparator` for one character and `splitSearchWords`.
-The SQL migration should copy the JSON numbers into its own versioned definition so later
-regeneration cannot change an existing migration. Generating the files leaves the live
-readers, writers and stored chunks unchanged.
+Migration `20261216_library_search_metadata.py` (`8e0d251960a9`) copies the JSON numbers
+into its own `search_lower_v1(text)`, an immutable SQL function, so a later regeneration
+cannot change it; `test_library_search_metadata_migration.py` checks the copy. ASCII input
+uses `translate` over A-Z. Other input first turns each final capital sigma, read from the
+original text, into U+03C2, then expands U+0130 and translates the 1,432 one-to-one mappings.
+Its classes are code point ranges, so the collation does not change them. On 2026-12-16 on
+PostgreSQL 18.7 it matched Python 3.13.12 on every non-NUL scalar alone and in four sigma
+contexts (5,560,315 strings) and on 300,016 mixed strings, under en_US.UTF-8 and C.
+A 600-character mixed description took 2.3 ms and 1 MiB of non-ASCII text 1.2-1.8 s.
+`datasets.search_text` holds it over name, organization and description for `GET /datasets`
+(`dataset_filters._metadata_holds`). Generating the files leaves the live readers, writers
+and stored chunks unchanged.
 
 All range endpoints are inclusive decimal Unicode code points. Each range table is sorted
 by its first endpoint and has no overlaps.

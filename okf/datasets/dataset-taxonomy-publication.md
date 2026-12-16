@@ -556,8 +556,11 @@ classification is applied.
 
 `GET /datasets` accepts `q`, repeated `domain`, repeated `capability`, the
 deprecated `category` alias, and `search_tasks` (false by default for API callers).
-Without task search, each word of a keyword search must be a case-insensitive literal
-substring of the benchmark name, organization, or description, or lie inside a token of
+`q` is split by `split_words` and is not trimmed first; a `q` with no words, such as only
+spaces, NUL or U+0085, adds no keyword filter and starts no task search (STA-938).
+Without task search, each word of a keyword search must be a literal substring of the
+benchmark's name, organization and description as `datasets.search_text` stores them,
+lowercased by the same Python 3.13 rule (ADR-0026 decision 5), or lie inside a token of
 the benchmark's stored word set (`okf/architectures/catalog-search-index.md`, Library word
 sets): its benchmark members' names, titles, summaries, domains, categories, tags,
 taxonomy labels and generated metadata, MCP server names included (2026-12-09, STA-469).

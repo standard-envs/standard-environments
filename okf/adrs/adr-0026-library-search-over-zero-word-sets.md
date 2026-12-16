@@ -72,6 +72,11 @@ that matched each task's text with `ILIKE` inside zero-cache took 3.4–6.5 s a 
    rule and SQL migration data together as described in the
    [catalog search index](../architectures/catalog-search-index.md#generated-word-rule).
    Coordinate Unicode upgrades with the readers, writers and index rebuild.
+   `GET /datasets` reads live metadata from `datasets.search_text`, a generated column holding
+   `search_lower_v1(name || ' ' || org || ' ' || coalesce(description, ''))`. Migration
+   `8e0d251960a9` freezes that SQL function from the generated tables. Each word must appear
+   there, or in a word set, as a literal case-sensitive substring. A query with no words adds
+   no keyword filter and starts no task search. Zero does not publish the column.
 
 Node 24.22.1 maps U+A7CE to U+A7CF. Python 3.13 keeps them distinct. With the decimal words
 0 through 18 and both characters, that gives 20 query pieces in Node and 21 in Python.
