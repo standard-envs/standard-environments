@@ -924,3 +924,55 @@ it("keeps over 1,000 Zero completed rows unclipped when allCompleted is true eve
   expect(view.current.data?.total).toBe(1002);
   expect(completedSpy).not.toHaveBeenCalled();
 });
+
+it("keeps REST enabled across completed retry after a progress 403 until progress succeeds and Zero takes over", async () => {
+  enableZeroRuntime();
+  sync.connection = "disconnected";
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000, refetchOnWindowFocus: false } } });
+  const denied = Object.assign(new Error("Progress forbidden"), { status: 403 });
+  let progressCalls = 0;
+  let progressAborted = false;
+  const completedRetry = Promise.withResolvers<datasetApi.DatasetLeaderboardPage>();
+  const progressRetry = Promise.withResolvers<datasetApi.DatasetLeaderboardPage>();
+  let completedCalls = 0;
+  const completedSpy = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(() => {
+    completedCalls += 1;
+    if (completedCalls === 1) return Promise.resolve({ ...page, items: [makeRestRow("rest-v1")], total: 1, taskCount: 4 });
+    return completedRetry.promise;
+  });
+  const progressSpy = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockImplementation((_id, signal) => {
+    progressCalls += 1;
+    if (progressCalls === 1) return Promise.reject(denied);
+    signal?.addEventListener("abort", () => { progressAborted = true; });
+    return progressRetry.promise;
+  });
+
+  const view = renderZeroLeaderboard(client, { allCompleted: true });
+  await waitFor(() => expect(view.current.isError).toBe(true));
+  expect(view.current.error?.message).toBe("Progress forbidden");
+  expect(completedSpy).toHaveBeenCalledTimes(1);
+  expect(progressSpy).toHaveBeenCalledTimes(1);
+
+  // Zero connects with a valid header while progress still holds its persistent 403 refusal.
+  act(() => { connectTo("connected"); });
+  await waitFor(() => expect(sync.views.some((v) => JSON.stringify(v.query) === JSON.stringify({ rounds: { datasetId: DATASET_A } }))).toBe(true));
+  act(() => { boardOf(DATASET_A)(makeZeroHeader(DATASET_A, "zero-after-recovery"), "complete"); });
+  expect(view.current.isError).toBe(true);
+  expect(view.current.data).toBeUndefined();
+
+  // Completed retry succeeds BEFORE progress retry settles: REST must stay enabled so progress is not cancelled and can clear its 403.
+  const refetchDone = view.current.refetch();
+  await act(async () => {
+    completedRetry.resolve({ ...page, items: [makeRestRow("rest-v2")], total: 1, taskCount: 4 });
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(progressSpy).toHaveBeenCalledTimes(2));
+  expect(progressAborted).toBe(false);
+
+  await act(async () => {
+    progressRetry.resolve({ ...page, nearestIncompleteRound: makeRestProgress("rest-prog"), incompleteRoundTotal: 1, taskCount: 4 });
+    await refetchDone;
+  });
+  await waitFor(() => expect(view.current.isError).toBe(false));
+  expect(view.current.data?.items[0]?.configuration.modelName).toBe("zero-after-recovery");
+});

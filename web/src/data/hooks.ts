@@ -929,8 +929,11 @@ export function useDatasetLeaderboard(
     return zeroDatasetRoundsToPage(zeroHeader, { names, members: membersReady ? (membersEnabled && Array.isArray(zeroMembersRaw) ? zeroMembersRaw : []) : null, query: zeroQuery });
   }, [zeroHeader, membersReady, membersPending, allCompleted, membersEnabled, zeroMembersRaw, contributorIds, personNames.isSuccess, personNames.data, selected?.incompleteOffset, selected?.missingOffset, query]);
 
+  const progressPage = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
+  const progressKey = [...progressPage, query.heldRound ?? null];
   const completedCachedRefused = isKeyAccessRefused(queryClient, completedKey) || isQueryAccessRefused(queryClient.getQueryCache().find({ queryKey: completedKey, exact: true }));
-  const initialRefusal = scopeRefused || completedCachedRefused;
+  const progressCachedRefused = allCompleted && (isKeyAccessRefused(queryClient, progressKey) || isQueryAccessRefused(queryClient.getQueryCache().find({ queryKey: progressKey, exact: true })));
+  const initialRefusal = scopeRefused || completedCachedRefused || progressCachedRefused;
   const zeroLive = enabled && !initialRefusal && zeroData !== undefined;
   const zeroPending = enabled && !initialRefusal && !zeroLive && ((zeroEnabled && zeroHeaderRaw === ZERO_PENDING) || (membersPending && !allCompleted));
   const restEnabled = enabled && !zeroLive && !zeroPending;
@@ -980,9 +983,7 @@ export function useDatasetLeaderboard(
   });
   const completedGate = useZeroRevocationGate({ queryKey: completedKey, revokedAt: effectiveRevokedAt, resetting, enabled: restEnabled, rest: completed });
   const visibleCompleted = completedGate.maskCachedData || scopeRefused ? undefined : completed.data;
-  const progressPage = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
   const progressScopeRefused = useQueryScopeAccessRefused(progressPage);
-  const progressKey = [...progressPage, query.heldRound ?? null];
   const progressEnabled = restEnabled && !resetting && allCompleted && !completedGate.maskCachedData && !!completed.data && !completed.data.building;
   const progress = useBenchmarkQuery<datasetApi.DatasetLeaderboardPage | null>({
     queryKey: progressKey,
@@ -1009,7 +1010,7 @@ export function useDatasetLeaderboard(
       return page ?? null;
     },
     enabled: progressEnabled,
-    ...(effectiveRevokedAt !== undefined || scopeRefused || zeroHeader !== undefined ? { staleTime: 0 } : {}),
+    ...(effectiveRevokedAt !== undefined || scopeRefused || progressCachedRefused || zeroHeader !== undefined ? { staleTime: 0 } : {}),
     structuralSharing: false,
     refetchOnWindowFocus: false,
     retry: (failures, error) => firstLoadRetries(queryClient, progressKey, failures, error),
