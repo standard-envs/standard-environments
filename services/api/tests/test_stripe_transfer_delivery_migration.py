@@ -69,11 +69,11 @@ def test_stripe_usage_delivery_model_has_xor_source_and_no_source_fks() -> None:
     assert uq_name == "uq_stripe_usage_deliveries_transfer_event_id"
 
 
-def test_migration_revision_chains_on_de5987a61b42() -> None:
+def test_migration_revision_chains_on_1024a7c3e9b1() -> None:
     """Migration pins its own revision and parent so later HEAD advances stay valid."""
     module = _load_migration()
     assert module.revision == "c4e8a91b2d70"
-    assert module.down_revision == "de5987a61b42"
+    assert module.down_revision == "1024a7c3e9b1"
 
 
 def test_upgrade_and_downgrade_phase_order_model_names_and_data_guard(
