@@ -1330,12 +1330,13 @@ Since STA-878b (2026-12-16) the score drain and the start pass store those repla
 Since STA-878c (2026-12-16) a change the drain never sees still reaches the readers, as debt
 (`services/reader_changes.py`, ADR-0056 decision 9).
 
-- **Capture.** `capture_reader_change()` statement triggers on each table the readers' scope
-  reads append one `reader_change_asks` row per statement that changes a read column. The row
-  names the statement's benchmarks, run groups, task families and configuration digests, and
-  the trigger sends `queue:reader-changes`. A TRUNCATE appends an `everything` ask. A score
-  queue row's insert, dequeue or failure asks for its family, so the drain's own writes arrive
-  through the queue.
+- **Capture.** Each table the readers' scope reads has its own `capture_reader_change_<table>()`
+  trigger function, with no dynamic SQL. An update runs it per row, only when a compared column
+  changed; an insert or a delete runs it per statement and returns on no rows. Each call
+  appends one `reader_change_asks` row naming its rows' benchmarks, run groups, task families
+  and configuration digests, and sends `queue:reader-changes`. A TRUNCATE appends an
+  `everything` ask. A score queue row's insert, dequeue or failure asks for its family, so the
+  drain's own writes arrive through the queue.
 - **Routing.** The control worker's `reader_change_asks` consumer reads every ask and inserts a
   `reader_change_debts` row for each benchmark the ask can move. In the same commit it deletes
   exactly the asks it read and asks those benchmarks' rebuilds. A group reaches its benchmark now

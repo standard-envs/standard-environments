@@ -107,12 +107,18 @@ record holds the parts later PRs build on.
    id with an audience row, logs `leaderboard reader totals backfill benchmarks=<n> stored=<n>
    ms=<n>`, and fails the pass after the rest are stored, so the pass is retried.
 9. **A change the drain never sees is routed as debt (STA-878c).**
-   - *Capture.* `capture_reader_change()` statement triggers (revision `0f5f56b23476`) run in
-     the writer's statement on each table in the table below. Each statement that changes a read
-     column appends one `reader_change_asks` row naming the benchmarks, run groups, task
-     families and configuration digests of both its old and new rows, and sends
-     `queue:reader-changes`. A TRUNCATE appends an `everything` ask. The triggers are immediate,
-     so ADR-0054's deferred lock order gains no pass.
+   - *Capture.* Each table in the table below has its own `capture_reader_change_<table>()`
+     function (revision `0f5f56b23476`), rendered with no dynamic SQL from
+     `reader_changes.CAPTURE_SOURCES`, of which the migration keeps a frozen copy. Its triggers
+     run in the writer's statement. An update fires the function once per row, and only when the
+     row's compared columns are `IS DISTINCT FROM` their old values, so an update that changes
+     none calls no function. An insert or a delete fires it once per statement, and a statement
+     with no rows returns at once. Each call appends one `reader_change_asks` row naming the
+     benchmarks, run groups, task families and configuration digests of its old and new rows,
+     and sends `queue:reader-changes`; a multi-row update appends one ask per changed row. A
+     TRUNCATE appends an `everything` ask. The triggers are immediate, so ADR-0054's deferred
+     lock order gains no pass. Updates moved to row triggers after statement triggers with a
+     dynamic compare added 26 % to 325 % (median) to updates that changed nothing.
    - *Routing.* The control worker's `reader_change_asks` consumer reads every visible ask
      `FOR UPDATE`. For each benchmark an ask can move it inserts `reader_change_debts
      (benchmark_id, ask_id, families)`, deletes exactly the ask ids it read (no watermark) and
