@@ -1,6 +1,5 @@
 """A benchmark's ordinary readers get its committed groups through its own read context,
-and each family where their totals differ from the owner's is replaced whole
-(STA-878a); no database."""
+and each family whose totals differ from the owner's is replaced whole (STA-878a)."""
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -124,6 +123,25 @@ class _Session:
         return SimpleNamespace(mappings=lambda: iter(rows))
 
 
+#: The owner's stored rows: each criterion's SQL beside the value it binds.
+OWNER_ROWS = [
+    ("leaderboard_task_totals.owner_kind = %(owner_kind_1)s", "benchmark"),
+    ("leaderboard_task_totals.owner_id = %(owner_id_1)s::UUID", BENCHMARK),
+    ("leaderboard_task_totals.creator = %(creator_1)s", ""),
+]
+F_G_H = ["org/f", "org/g", "org/h"]
+
+
+def _criteria(statement: Any) -> list[tuple[str, Any]]:
+    """Each WHERE criterion of *statement* as its SQL beside the one value it binds."""
+    found = []
+    for criterion in statement.whereclause.clauses:
+        compiled = criterion.compile(dialect=postgresql.dialect())
+        (value,) = compiled.params.values()
+        found.append((str(compiled), value))
+    return found
+
+
 def _projection(monkeypatch) -> tuple[list[tuple], object]:
     """Record the readers' scope and totals build; the build is one select."""
     built: list[tuple] = []
@@ -160,10 +178,8 @@ async def test_the_reader_loses_f_and_gains_h(monkeypatch):
     assert found.compared == {"org/f", "org/g", "org/h"}
     assert found.families == {"org/f": (), "org/h": (reader[1],)}
     assert built == [("scope", BENCHMARK), ("totals", scope, READER, {F, G, H})]
-    stored = session.statements[0].compile(dialect=postgresql.dialect())
-    values = list(stored.params.values())
-    assert "benchmark" in values and BENCHMARK in values and "" in values
-    assert ["org/f", "org/g", "org/h"] in values
+    named = ("leaderboard_task_totals.task_key = ANY (%(param_1)s::TEXT[])", F_G_H)
+    assert _criteria(session.statements[0]) == [*OWNER_ROWS, named]
 
 
 async def test_a_whole_benchmark_compares_every_family_either_side_holds(monkeypatch):
@@ -177,7 +193,7 @@ async def test_a_whole_benchmark_compares_every_family_either_side_holds(monkeyp
     assert found.compared == {"org/f", "org/h"}
     assert set(found.families) == {"org/f", "org/h"}
     assert built[1] == ("totals", scope, READER, None)
-    assert "task_key" not in str(session.statements[0].whereclause)
+    assert _criteria(session.statements[0]) == OWNER_ROWS
 
 
 def test_a_different_retained_root_replaces_a_family_whose_totals_agree():

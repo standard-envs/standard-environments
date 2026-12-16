@@ -46,6 +46,9 @@ def _typed(value: Any) -> Any:
         return tuple(sorted((key, _typed(item)) for key, item in value.items()))
     if isinstance(value, list | tuple):
         return tuple(_typed(item) for item in value)
+    # Review (STA-878a local): no NaN reaches a totals row, so float `==` holds: ingest
+    # refuses a non-finite reward (`collect_reward_dimensions`), and the timeout and
+    # refusal backfills write only 0.
     return type(value).__name__, value
 
 
