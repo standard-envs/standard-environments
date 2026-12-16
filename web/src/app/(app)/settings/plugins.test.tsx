@@ -59,6 +59,7 @@ vi.mock("@/lib/zero-reads", async (original) => {
 import { Plugins } from "./plugins";
 
 afterEach(() => {
+  vi.useRealTimers();
   clearPendingWrites();
   vi.restoreAllMocks();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
@@ -897,13 +898,13 @@ it("opens two roles on a card's whole key list with no listing read", async () =
   expect(roster.models).not.toHaveBeenCalled();
 });
 
-/** A saved model past the embedded page does not start a search until the user types. */
-it("searches only on demand for a saved plugin model past the embedded page", async () => {
+/** In-app and external cards confirm a saved model at different times. */
+it.each([false, true])("loads a saved plugin model with external=%s", async (external) => {
   const openRouterKeyId = "0e6f4b52-1f9d-4a38-8c1e-7d2a9b5c3e14";
   const openRouterKey: Credential = { ...ANTHROPIC_KEY, id: openRouterKeyId, provider: "openrouter", label: "openrouter_main" };
-  const aider: AgentRosterEntry = {
+  const codex: AgentRosterEntry = {
     ...LANGGRAPH_ROSTER,
-    name: "aider",
+    name: "codex",
     credentialProvider: "openrouter",
     credentialKinds: ["api_key"],
     satisfyingCredentialId: openRouterKeyId,
@@ -917,23 +918,33 @@ it("searches only on demand for a saved plugin model past the embedded page", as
     },
     modelRoutes: [],
   };
-  const gone = { agent: "aider", model: "acme/gone", credentialId: openRouterKeyId, agentOptions: {}, pickedModel: "acme/gone" };
-  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{ ...UNSET, clis: ["aider"], ...gone }]);
+  const gone = { agent: "codex", model: "acme/gone", credentialId: openRouterKeyId, agentOptions: {}, pickedModel: "acme/gone" };
+  const settings = external
+    ? { ...UNSET, plugin: "code-review", title: "Code review", external: true, clis: ["codex"], roles: [{ role: "reviewer", clis: ["codex"], ...gone }] }
+    : { ...UNSET, clis: ["codex"], ...gone };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([settings]);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([openRouterKey]);
   const search = vi
     .spyOn(api, "fetchOpenRouterModelSearch")
     .mockResolvedValue({ items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh" });
-  stubAgentRoster({ items: [aider] });
+  stubAgentRoster({ items: [codex] });
+  nav.go(`/settings?section=plugins&plugin=${settings.plugin}`);
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <Plugins />
     </QueryClientProvider>,
   );
 
-  const input = await screen.findByRole("combobox", { name: "aider model" });
+  const input = await screen.findByRole("combobox", { name: "codex model" });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  if (external) {
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(search).toHaveBeenCalledWith({ q: "acme/gone", limit: 1 });
+    return;
+  }
   expect(search).not.toHaveBeenCalled();
 
-  vi.useFakeTimers();
   fireEvent.change(input, { target: { value: "acme" } });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   expect(search).toHaveBeenCalledTimes(1);
@@ -941,7 +952,6 @@ it("searches only on demand for a saved plugin model past the embedded page", as
     { q: "acme", freeOnly: false, limit: 20, offset: 0 },
     expect.anything(),
   );
-  vi.useRealTimers();
 });
 
 /** Alert triage saved on the anthropic key, switched onto a spare key whose own-key route is unread

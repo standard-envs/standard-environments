@@ -358,9 +358,9 @@ key's models are read when the viewer picks its route (the row read naming it, t
 listing of the key the card is then on). The combobox (`searchOnDemand`) opens on the embedded
 list and starts the live search at the first query, Free only change or Show more; while the
 embedded `modelCatalog` or `gatewayModels` is `truncated` it offers Show more before any
-search, and pressing it runs the first page (offset 0). Plugin settings skip the saved-pick
+search, and pressing it runs the first page (offset 0). In-app plugin settings skip the saved-pick
 delisting lookup; plugin run admission validates the model against the selected credential and
-refuses an unavailable gateway model. The launchers still use `useDelistedTargetConfirmation`:
+refuses an unavailable gateway model. External plugin cards and the launchers still use `useDelistedTargetConfirmation`:
 a saved pick past the embedded page gets one `limit=1` lookup, and a confirmed-delisted platform
 pick is refused as "no longer offered". Since STA-872 a stored plugin
 card's route on each own key its picks name holds that key's whole fresh stored list, each model
