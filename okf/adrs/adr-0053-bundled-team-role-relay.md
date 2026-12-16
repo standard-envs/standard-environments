@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0042: Sequential team roles use a bundled strategy"
+title: "ADR-0053: Sequential team roles use a bundled strategy"
 description: "GE runs a task's ordered team roles through a bundled, data-driven Harbor orchestration strategy."
 tags: [adr, harbor, team-runner]
 timestamp: "2026-12-13"
@@ -13,7 +13,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-893"
 ---
 
-# ADR-0042: Sequential team roles use a bundled strategy
+# ADR-0053: Sequential team roles use a bundled strategy
 
 ## Decision
 
@@ -21,7 +21,19 @@ A team launch selects the GE-owned `role-relay` strategy by name. A task supplie
 ordered roles, prompt files, writable folders, durations, a verdict and fix
 rounds in `team/team.json`. GE loads the strategy from its own installed package.
 The runner sends each role its own prompt, and the roles exchange plans and
-feedback on the existing team board.
+feedback on the existing team board. `team/` stays on the runner: a role's
+sandbox gets main, which the hub seeds from Harbor's `environment/` upload.
+
+The checker verdict counts only from the top level of a complete JSON object.
+A missing file, invalid or unfinished JSON or a missing key is recorded as
+missing and does not pass, so a fix round runs when one is left.
+
+Before a role starts, the runner clears its workdir and declared hide paths in
+that sandbox. It first checks the whole set. A path reached through a symlink,
+or one that equals, contains or sits inside a non-root mount from the sandbox's
+mount table or a harness seat folder, fails the step before anything is
+cleared. Hide paths are checked again after the clone, which can check out a
+committed symlink.
 
 The trial hub accepts fast-forward Git pushes to main within each role's
 declared folders. The hook checks both the resulting tree and the new commits.

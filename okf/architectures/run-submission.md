@@ -5549,3 +5549,10 @@ names and refuse filesystem paths. Roles receive their own prompt and use the
 board for handoffs. A push to the trial hub may update main only within the
 authenticated role's declared folders. The task's verifier mode and artifact
 declarations determine how Harbor runs the grader.
+
+On every lane that runs a team trial (local and `gcpbatch`), the checker
+verdict counts only from the top level of a complete JSON object; anything else
+shows as `missing` in `metadata.role_relay.phases` and does not pass. Before
+each role, the runner refuses to clear a workdir or hide path reached through a
+symlink or overlapping a sandbox mount or harness seat folder, and the trial
+fails with `role-relay sync for <role> failed`.

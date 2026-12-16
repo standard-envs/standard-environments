@@ -1,4 +1,4 @@
-- note: "okf/adrs/adr-0042-bundled-team-role-relay.md"
+- note: "okf/adrs/adr-0053-bundled-team-role-relay.md"
   by: "codex/sta-893-role-relay"
   at: "2026-12-13T14:57:56.940961Z"
   kind: reread
@@ -70,3 +70,17 @@
   kind: reread
   status: pass
   method: "Read the updated Sequential roles paragraph against GCP phase resolve_job_config, materialise_bundle, and Harbor verifier dispatch. The runner materializes the full bundle and resolves the trial path to that root. GCP execution was not exercised."
+- note: "okf/adrs/adr-0053-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T03:47:00.324785Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0053 in full and run-submission.md's Sequential team roles section against RoleRelay._verdict, _fence and _refresh_script after the round-1 redesign, plus Harbor's environment/ upload (environments/base.py) for the staging sentence. Other run-submission sections were not re-read."
+  details: "Verdict only from a complete top-level JSON object; workdir and hide clears refused through symlinks or over mounts and harness seat folders; team/ stays on the runner; ADR renumbered 0042 to 0053."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T03:47:00.324785Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0053 in full and run-submission.md's Sequential team roles section against RoleRelay._verdict, _fence and _refresh_script after the round-1 redesign, plus Harbor's environment/ upload (environments/base.py) for the staging sentence. Other run-submission sections were not re-read."
+  details: "Verdict only from a complete top-level JSON object; workdir and hide clears refused through symlinks or over mounts and harness seat folders; team/ stays on the runner; ADR renumbered 0042 to 0053."

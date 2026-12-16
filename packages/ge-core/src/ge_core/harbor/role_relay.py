@@ -10,7 +10,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from multi_agent_harness.harbor.agent import GIT_CREDENTIALS, clone_script
+from multi_agent_harness.harbor.agent import (
+    CLAUDE_MANAGED_DIR,
+    GIT_CREDENTIALS,
+    HANDOFF,
+    LOGS,
+    SECRETS,
+    clone_script,
+)
 from multi_agent_harness.harbor.hubruntime import TEAM_GIT, VENV_BIN
 from multi_agent_harness.harbor.orchestration import PEER, Orchestration
 from pydantic import BaseModel, Field, FiniteFloat
@@ -24,6 +31,9 @@ _HUB_GIT = f"git -c safe.directory='*' --git-dir={TEAM_GIT}"
 _COMMIT_AS = "-c user.name=team-hub -c user.email=hub@team.local"
 _CACHE_DIRS = r"\/(__pycache__|\.pytest_cache|node_modules)\/"
 _PATH_PART = re.compile(r"[a-zA-Z0-9_.-]+")
+# Harness paths in each seat that no clear may touch, besides the seat's mounts.
+_PROTECTED = (SECRETS, HANDOFF, LOGS, CLAUDE_MANAGED_DIR)
+_MOUNTS = "/proc/self/mountinfo"
 
 
 class Role(BaseModel):
@@ -133,16 +143,40 @@ def _load_plan(root: Path, seats: list[str]) -> tuple[Plan, dict[str, str]]:
     return plan, prompts
 
 
+def _fence() -> str:
+    """Define `fence`, which refuses a clear via a symlink or over a protected path."""
+    return (
+        'clash() { case "$1/" in "$2"/*) ;; *) case "$2/" in "$1"/*) ;; '
+        "*) return 1;; esac;; esac; "
+        'echo "role-relay: refusing to clear $1, which overlaps $2" >&2; }; '
+        'fence() { for p in "$@"; do '
+        'if [ -L "$p" ] || [ -f "$p" ]; then d=${p%/*}; '
+        'elif [ -d "$p" ]; then d=$p; else continue; fi; d=${d:-/}; '
+        'if [ "$(cd -P "$d" && pwd -P)" != "$d" ]; then '
+        'echo "role-relay: refusing to clear $p through a symlink" >&2; return 1; fi; '
+        f"for m in {shlex.join(_PROTECTED)}; do "
+        'if clash "$p" "$m"; then return 1; fi; done; '
+        'while read -r _ _ _ _ m _; do if clash "$p" "$m"; then return 1; fi; '
+        f"done < {shlex.quote(_MOUNTS)}; done; }}"
+    )
+
+
 def _refresh_script(workdir: str, url: str, folders: list[str], hide: list[str]) -> str:
     """Give a seat the current main, with any hidden paths and Git login removed."""
     d = shlex.quote(workdir)
     clone = clone_script(workdir, url)
-    cmd = f"set -e; mkdir -p {d}; find {d} -mindepth 1 -delete; ({clone}); cd {d}"
+    # PR #3941 review: peer prompts never reach a seat. The clone holds only main, which
+    # the hub seeds from Harbor's environment/ upload; team/ stays on the runner
+    # (_load_plan), and each launch sends only that role's own prompt (_text).
+    cmd = (
+        f"set -e; {_fence()}; mkdir -p {d}; fence {shlex.join([workdir, *hide])}; "
+        f"find {d} -mindepth 1 -delete; ({clone}); cd {d}"
+    )
     if folders:
         cmd += f"; mkdir -p -- {shlex.join(folders)}"
     if hide:
         cmd += (
-            f"; for path in {shlex.join(hide)}; do "
+            f"; fence {shlex.join(hide)}; for path in {shlex.join(hide)}; do "
             'if [ -L "$path" ] || [ -f "$path" ]; then rm -f -- "$path"; '
             'elif [ -d "$path" ]; then find "$path" -mindepth 1 -delete; fi; done'
             f"; mkdir -p {d}; cd {d}; if [ -e .git ]; then find .git -delete; fi"
@@ -357,20 +391,8 @@ class RoleRelay(Orchestration):
         try:
             verdict = json.loads(raw)
         except ValueError:
-            # Recover a complete scalar when the checker left trailing JSON unfinished.
-            key = re.escape(json.dumps(want.key))
-            found = re.search(rf"{key}\s*:\s*", raw)
-            if not found:
-                return None
-            try:
-                value, end = json.JSONDecoder().raw_decode(raw, found.end())
-            except ValueError:
-                return None
-            suffix = raw[end:].lstrip()
-            if suffix and not suffix.startswith((",", "}")):
-                return None
-        else:
-            value = verdict.get(want.key) if isinstance(verdict, dict) else None
+            return None
+        value = verdict.get(want.key) if isinstance(verdict, dict) else None
         if isinstance(value, str):
             return value
         if isinstance(value, (bool, int, float)):

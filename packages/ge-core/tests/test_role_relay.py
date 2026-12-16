@@ -92,7 +92,11 @@ def role_relay(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     package = "multi_agent_harness.harbor"
     modules = {
         "agent": {
+            "CLAUDE_MANAGED_DIR": "/etc/claude-code",
             "GIT_CREDENTIALS": "/credentials",
+            "HANDOFF": "/run/handoff",
+            "LOGS": "/logs/agent",
+            "SECRETS": "/run/secrets",
             "clone_script": Mock(return_value="clone"),
         },
         "hubruntime": {"TEAM_GIT": "/srv/git/team.git", "VENV_BIN": "/opt/harness/bin"},
@@ -111,9 +115,13 @@ def role_relay(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     return strategy
 
 
+@pytest.mark.parametrize(
+    "first_verdict",
+    ['{"verdict":"fail"}', '{"checks":[{"verdict":"pass"}],"verdict":"fail",'],
+)
 @pytest.mark.parametrize("planner_times_out", [False, True])
 async def test_relay_isolates_prompts_and_retries(
-    role_relay: ModuleType, tmp_path: Path, planner_times_out: bool
+    role_relay: ModuleType, tmp_path: Path, planner_times_out: bool, first_verdict: str
 ) -> None:
     """Start roles sequentially and stop after the checker passes a targeted fix."""
     folder = tmp_path / "team"
@@ -161,7 +169,7 @@ async def test_relay_isolates_prompts_and_retries(
         exec=AsyncMock(
             side_effect=[
                 ok,
-                SimpleNamespace(return_code=0, stdout='{"verdict":"fail"}'),
+                SimpleNamespace(return_code=0, stdout=first_verdict),
                 SimpleNamespace(return_code=0, stdout="saved"),
                 SimpleNamespace(return_code=0, stdout='{"verdict":"pass"}'),
             ]
@@ -201,6 +209,10 @@ async def test_relay_isolates_prompts_and_retries(
         ("three", "Check the full spec"),
     ]
     assert relay.end_reason(team) == "verdict_pass"
+    assert [phase["verdict"] for phase in relay.finished if "verdict" in phase] == [
+        "fail" if first_verdict.endswith("}") else "missing",
+        "pass",
+    ]
     assert relay.finished[0]["timed_out"] is planner_times_out
     assert [phase["fix"] for phase in relay.finished] == [
         False,
@@ -229,8 +241,11 @@ def test_relay_rejects_a_plan_link_outside_team(
     [
         ('{"passed":true}', "true"),
         ('{"passed":"pass"}', "pass"),
-        ('{"passed":"pass",', "pass"),
-        ('{"passed":true,', "true"),
+        ('{"passed":"pass",', None),
+        ('{"passed":true,', None),
+        ('{"checks":[{"passed":true}],"passed":false,', None),
+        ('{"checks":[{"passed":true}],"passed":false}', "false"),
+        ('{"checks":[{"passed":false}],"passed":true}', "true"),
         ('{"passed":truex', None),
         ('{"other":true}', None),
     ],
@@ -282,3 +297,101 @@ def test_shrink_recovery_keeps_sibling_paths(
         "saved version of the project"
     )
     assert _git(tmp_path, "show", "main:submission/result.json") == "current"
+
+
+def _refresh(
+    role_relay: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    root: Path,
+    hide: list[str],
+    mounts: list[Path],
+    clone: str = "true",
+) -> subprocess.CompletedProcess[str]:
+    """Run a seat refresh on disposable directories with modeled mount metadata."""
+    table = root / "mountinfo"
+    table.write_text(
+        "".join(
+            f"{n} 1 8:1 / {m} rw - ext4 /dev/sda1 rw\n"
+            for n, m in enumerate(["/", *mounts], 20)
+        )
+    )
+    monkeypatch.setattr(role_relay, "_MOUNTS", str(table), raising=False)
+    protected = (str(root / "run" / "harness"),)
+    monkeypatch.setattr(role_relay, "_PROTECTED", protected, raising=False)
+    monkeypatch.setattr(role_relay, "GIT_CREDENTIALS", str(root / "credentials"))
+    monkeypatch.setattr(role_relay, "clone_script", lambda workdir, url: clone)
+    script = role_relay._refresh_script(str(root / "team"), "unused", [], hide)
+    return subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(
+    ("hide", "mount", "link", "kept"),
+    [
+        pytest.param([], "team/vol", None, "team/vol/data", id="mount-below-workdir"),
+        pytest.param(
+            ["opt/datasets"],
+            "opt/datasets/vol",
+            None,
+            "opt/datasets/vol/data",
+            id="mount-below-hide",
+        ),
+        pytest.param(
+            ["run/mnt/sub"], "run/mnt", None, "run/mnt/sub/data", id="hide-in-mount"
+        ),
+        pytest.param(["run"], None, None, "run/harness/data", id="harness-path"),
+        pytest.param(["link/sub"], None, "link", "elsewhere/sub/data", id="symlink"),
+        pytest.param(
+            ["team/ws/sub"], None, "team/ws", "elsewhere/sub/data", id="cloned-symlink"
+        ),
+    ],
+)
+def test_refresh_refuses_unsafe_clears(
+    role_relay: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    hide: list[str],
+    mount: str | None,
+    link: str | None,
+    kept: str,
+) -> None:
+    """No clear reaches a mount, a harness path or a symlink target."""
+    root = tmp_path.resolve()
+    for file in ("team/keep.txt", kept):
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        (root / file).write_text("kept\n")
+    clone = "true"
+    if link == "team/ws":
+        clone = f"ln -s {root / 'elsewhere'} {root / link}"
+    elif link:
+        (root / link).symlink_to(root / "elsewhere")
+    result = _refresh(
+        role_relay,
+        monkeypatch,
+        root,
+        [str(root / path) for path in hide],
+        [root / mount] if mount else [],
+        clone,
+    )
+    assert result.returncode != 0
+    assert "role-relay: refusing" in result.stderr
+    assert (root / kept).read_text() == "kept\n"
+    if link != "team/ws":
+        assert (root / "team" / "keep.txt").is_file()
+
+
+def test_refresh_clears_workspace_and_hidden_data(
+    role_relay: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The workdir and ordinary hidden folders clear; a missing one is skipped."""
+    root = tmp_path.resolve()
+    for file in ("team/old.txt", "opt/datasets/spec/b.txt", "run/mnt/token"):
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        (root / file).write_text("data\n")
+    hide = [str(root / path) for path in ("team", "opt/datasets", "missing")]
+    clone = f"echo main > {root / 'team' / 'main.txt'}"
+    result = _refresh(role_relay, monkeypatch, root, hide, [root / "run/mnt"], clone)
+    assert result.returncode == 0, result.stderr
+    assert [path.name for path in (root / "team").iterdir()] == [".git"]
+    assert list((root / "opt" / "datasets").iterdir()) == []
+    assert not (root / "missing").exists()
+    assert (root / "run" / "mnt" / "token").is_file()
