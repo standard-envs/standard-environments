@@ -252,7 +252,7 @@ async def test_owner_missing_and_deleted_accounts_cannot_receive_grants(grants):
 
 async def test_share_changes_lock_before_owner_check_and_refuse_editors(monkeypatch):
     """Owners and operators may manage grants; editors cannot re-share. A manager is
-    checked unlocked, then takes the review key before the source lock and row share."""
+    checked unlocked, then takes the review key before prompt-source and `FOR SHARE`."""
     session = object()
     benchmark = SimpleNamespace(benchmark_id=BENCHMARK, owner_id="owner")
     events: list[object] = []

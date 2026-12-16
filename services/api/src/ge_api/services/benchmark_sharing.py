@@ -48,8 +48,8 @@ async def require_grant_change(
 ) -> CustomBenchmark:
     """A share manager about to change a grant, once any Prompts write has committed: a
     write holds this lock through commit and reads the grant under it."""
-    # Checked unlocked so a refused caller takes no key; the review key, before the row
-    # as archive takes it, makes a review writer commit first or see this (STA-900).
+    # Unlocked first, so a refused caller takes no key. The key precedes the row, as in
+    # archive, so a review writer commits first or rechecks Edit after this (STA-900).
     await require_share_manager(session, principal, benchmark_id, lock=False)
     await lock_benchmark_reviews(session, benchmark_id)
     await lock_source(session, benchmark_id, shared=True)
