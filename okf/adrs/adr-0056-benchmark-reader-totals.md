@@ -40,21 +40,22 @@ record holds the parts later PRs build on.
    `leaderboard_groups.reader_group_scope` passes the benchmark to
    `shared_group(None, group, benchmark_id=B)` at every group join and to
    `task_access.visible_to(None, benchmark_id=B)` for newer task versions, and keeps
-   `trial_evidence_allowed(None)`. It therefore reads the benchmark's committed groups (no
-   owner-only credentials, no draft revision) holding no generated task whose security review
-   has not passed, and newer task versions that are public or, on an unpublished benchmark,
-   its own members with an approved origin. Building this answer grants nothing:
-   a read still needs the reader's own current grant or publication. The campaign comparison
-   keeps `shared_group_scope`, which opens a published benchmark's groups only.
+   `trial_evidence_allowed(None)`. It therefore reads the benchmark's committed groups: no
+   owner-only credentials, no draft revision, and no generated task whose security review
+   has not passed. Of newer task versions it reads those that are public or, on an
+   unpublished benchmark, its own members with an approved origin. Building this answer
+   grants no access. A read still needs the reader's own current grant or publication. The
+   campaign comparison keeps `shared_group_scope`, which opens a published benchmark's
+   groups only.
 3. **A differing family is replaced whole.** The readers' totals are compared with the
    owner's stored rows per task family (`task_key`), over the families a caller names and
    every family either side holds (`benchmark_reader_totals.family_replacement`). Every
    column except `owner_kind`, `owner_id`, `creator` and `writer_version` is compared with
    each value's type: pool, configuration, judges, roots, executions, slot tasks, scores,
    times, order and multiplicity. A family that differs in any row, in either direction, is
-   replaced whole: all the owner's rows for that key are left out and the readers' rows used
-   instead, which is no rows when the readers hold none. An equal family keeps the owner's
-   rows. A tie that keeps another root differs even when the totals agree.
+   replaced whole. All the owner's rows for that key are left out and the readers' rows are
+   used instead, which is no rows when the readers hold none. An equal family keeps the
+   owner's rows. A tie that keeps another root differs even when the totals agree.
 4. **The comparison base is the owner's stored rows**, the rows a fold reads, so an equal
    family reuses exactly what it was compared with. `reader_replacement` runs after the
    owner's families are rewritten, in the same transaction.

@@ -123,7 +123,7 @@ class _Session:
         return SimpleNamespace(mappings=lambda: iter(rows))
 
 
-#: The owner's stored rows: each criterion's SQL beside the value it binds.
+#: The criteria selecting the owner's stored rows, each SQL beside the value it binds.
 OWNER_ROWS = [
     ("leaderboard_task_totals.owner_kind = %(owner_kind_1)s", "benchmark"),
     ("leaderboard_task_totals.owner_id = %(owner_id_1)s::UUID", BENCHMARK),

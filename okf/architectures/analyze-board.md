@@ -1269,14 +1269,14 @@ a dataset's community pool fills through publishing, which drains its families.
 
 Since STA-878a (2026-12-16) `benchmark_reader_totals` builds a custom benchmark's totals as its
 ordinary readers read them and compares them with the owner's stored rows
-([ADR-0056](../adrs/adr-0056-benchmark-reader-totals.md)). Nothing calls it yet: it stores no
+([ADR-0056](../adrs/adr-0056-benchmark-reader-totals.md)). Nothing calls it yet. It stores no
 row, and every GET, Zero publication and permission is unchanged, so a reader other than the
 owner still reads live (above). `leaderboard_groups.reader_group_scope` reads with no account
 and passes the benchmark to `shared_group` at every group join and to `task_access.visible_to`
 for newer task versions, so a private benchmark's committed, approved groups are open to it.
 The campaign comparison keeps `shared_group_scope`, which opens a published benchmark's groups
 only. `reader_totals` totals that scope through `leaderboard_totals.scope_totals`, the
-per-family build `store_owner_totals` runs, labelled `creator = 'audience:ordinary'`.
+per-family build `store_owner_totals` runs, and its rows carry `creator = 'audience:ordinary'`.
 `reader_replacement` reads the owner's stored rows (`creator = ''`) for the same families, and
 `family_replacement` compares the two per `task_key`, over the families named and every family
 either side holds, on every column but `owner_kind`, `owner_id`, `creator` and

@@ -170,8 +170,8 @@ def shared_group_scope(benchmark_id: UUID) -> RoundScope:
 
 
 def reader_group_scope(benchmark_id: UUID) -> RoundScope:
-    """The rounds a reader holding the benchmark's grant or publication sees, read with
-    no account: its committed groups under its own read context (ADR-0056)."""
+    """The rounds the benchmark's ordinary readers see, built with no account from its
+    committed groups under its own read context (ADR-0056)."""
     return _group_round_scope(benchmark_id, None, granted=True)
 
 
@@ -179,7 +179,7 @@ def _group_round_scope(
     benchmark_id: UUID, principal: Principal | None, *, granted: bool = False
 ) -> RoundScope:
     """Select the benchmark's slots and roots under the chosen audience's access; a
-    *granted* audience reads groups as the benchmark's read share, not publication."""
+    *granted* audience also opens groups through the benchmark's grant."""
     shared_benchmark = benchmark_id if principal is None else None
     group_context = benchmark_id if granted else None
 

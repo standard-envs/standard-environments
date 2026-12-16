@@ -32,8 +32,8 @@ Row = Mapping[Any, Any]
 
 @dataclass(frozen=True)
 class Replacement:
-    """Every family compared, and each one whose readers' rows differ from the owner's
-    with those rows in full; an empty tuple replaces a family with no rows."""
+    """Every family compared, and the readers' full rows of each family where they
+    differ from the owner's; an empty tuple replaces a family with no rows."""
 
     compared: frozenset[str]
     families: Mapping[str, tuple[Row, ...]]
@@ -46,9 +46,9 @@ def _typed(value: Any) -> Any:
         return tuple(sorted((key, _typed(item)) for key, item in value.items()))
     if isinstance(value, list | tuple):
         return tuple(_typed(item) for item in value)
-    # Review (STA-878a local): no NaN reaches a totals row, so float `==` holds: ingest
-    # refuses a non-finite reward (`collect_reward_dimensions`), and the timeout and
-    # refusal backfills write only 0.
+    # Review (STA-878a local): float `==` holds because no NaN reaches a totals row.
+    # Ingest refuses a non-finite reward (`collect_reward_dimensions`), and the timeout
+    # and refusal backfills write only 0.
     return type(value).__name__, value
 
 
@@ -87,7 +87,7 @@ async def reader_totals(
     session: AsyncSession, benchmark_id: UUID, families: Collection[Family] | None
 ) -> list[Row]:
     """The benchmark's totals of *families* (every family when None) as its ordinary
-    readers read them: its grant or publication context, with no account."""
+    readers read them, in its grant or publication context with no account."""
     owner = ("benchmark", benchmark_id, ORDINARY_AUDIENCE)
     rows: list[Row] = []
     for totals in scope_totals(reader_group_scope(benchmark_id), owner, families):
