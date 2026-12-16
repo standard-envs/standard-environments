@@ -48,8 +48,8 @@ verified `(app)` layout.
   `BenchmarkSession` adopts the script's channel and, on that mark, blocks with "Your account changed in
   another tab." and Reload, as it does for the same message after mount. No fallback mint runs for the
   old document.
-- **Time.** The script and provider keep Zero's 10 s connect deadline for headers and JSON. An unclaimed
-  answer is erased 240 s after its request started. A token is renewed at the earlier of `expires_at`
+- **Time.** The script and provider apply Zero's 10 s connect deadline for headers and JSON. An unclaimed
+  answer is erased 240 s after its request started. The provider renews a token at the earlier of `expires_at`
   less 60 s and 240 s after its request started. These are one-shot timers, not polling.
 - **Lifecycle.** A prerendering document starts nothing until `prerenderingchange`. `pagehide` cancels
   an unclaimed mint and drops a claimed one still in flight; a persisted `pageshow` mints again.
