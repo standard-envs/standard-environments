@@ -104,6 +104,9 @@ export function zeroDatasetRoundsToPage(header: Header, { names, members, query 
     nearest_incomplete_round: progress,
     scores_updating: header.scoresUpdating,
     scores_stale: header.scoresStale,
+    // Review: definition mark insert/update queues the board (withdrawal migration:203-218),
+    // settlement unpublishes it (:360-385), and datasets.rounds filters published headers
+    // (queries.ts:762-770), so a marked board is not supplied to this mapper.
     building: false,
   });
 }
