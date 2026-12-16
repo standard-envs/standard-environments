@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import astuple, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -388,6 +388,7 @@ async def test_unresolved_owners_reaches_past_failure_and_foreign_route(monkeypa
     """An untransferred tail can supply the oldest local owner without consuming it."""
     from unittest.mock import AsyncMock
 
+    from sqlalchemy.exc import SQLAlchemyError
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from ge_api.services import human_review_requests as requests
@@ -404,13 +405,18 @@ async def test_unresolved_owners_reaches_past_failure_and_foreign_route(monkeypa
         )
         for n in [9, 6, 3]
     ]
+    batch[0].source_table = "run_group_tasks"
+    batch[0].reason = "owner_created"
+    batch[0].group_id, batch[0].task_id = H, TASK
+    batch[0].job_id = batch[0].new_deployment = None
+    batch[1].job_id = PEER_JOB
     session.scalars.return_value = batch
-    foreign = replace(_route(H, SHARED), job_id=JOB, deployment="elsewhere")
+    foreign = replace(_route(H, SHARED), deployment="elsewhere")
     local = _route(G, SHARED, prepared=True)
     monkeypatch.setattr(
         requests,
-        "_routes",
-        AsyncMock(side_effect=[RuntimeError(), [foreign], [local, local]]),
+        "_route_batch",
+        AsyncMock(side_effect=[SQLAlchemyError(), {6: [foreign], 3: [local, local]}]),
     )
     assert await requests.unresolved_owners(session, "worker") == {(G, TASK)}
     session.delete.assert_not_awaited()
@@ -457,3 +463,53 @@ async def test_transfer_reconciles_preexisting_recipients_after_pin_loss(monkeyp
     assignment, _, _ = str(repairs[0]).partition(" FROM ")
     assert assignment.startswith("UPDATE human_review_recipients SET ")
     assert "scope_key=" in assignment
+
+
+async def test_unresolved_owners_batches_capture_routes() -> None:
+    """Many pending finishes share one route query and savepoint."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.services.human_review_requests import unresolved_owners
+
+    session = AsyncMock(spec=AsyncSession)
+    session.scalars.return_value = [
+        HumanReviewRequest(
+            request_id=n,
+            source_table="job_submissions",
+            reason="job_finished",
+            job_id=uuid4(),
+            new_deployment="worker",
+            created_at=STAMP,
+        )
+        for n in range(1, 37)
+    ]
+    last = replace(_route(G, SHARED), job_id=session.scalars.return_value[-1].job_id)
+    session.execute.return_value = [(36, *astuple(last))]
+    assert await unresolved_owners(session, "worker") == {(G, TASK)}
+    session.execute.assert_awaited_once()
+    query = session.execute.await_args.args[0]
+    assert list(range(1, 37)) in query.compile().params.values()
+    session.begin_nested.assert_called_once()
+
+
+async def test_review_route_binds_scale_with_columns() -> None:
+    """A full 12k-task selection needs four owner binds across both membership arms."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.services.human_review_access import review_routes
+
+    session = AsyncMock(spec=AsyncSession)
+    session.execute.return_value = []
+    owners = [(G, TASK), (H, OTHER)]
+    await review_routes(session, owners)
+    (call,) = session.execute.await_args_list
+    bindings = list(
+        call.args[0]
+        .compile(compile_kwargs={"render_postcompile": True})
+        .params.values()
+    )
+    assert bindings.count([G, H]) == bindings.count([TASK, OTHER]) == 2

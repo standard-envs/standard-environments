@@ -30,6 +30,7 @@ from ge_api.services.human_review_access import (
     ReviewRoute,
     TaskFamily,
     lock_review_routes,
+    review_owner_filter,
     review_routes,
     scope_key,
     task_versions,
@@ -94,13 +95,14 @@ async def _backlog(
             sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         )
         raw = await unresolved_owners(session, deployment)
-        pair = sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id)
         query = (
             base.limit(None)
             .order_by(None)
             .where(
                 sa.or_(
-                    due, _delivered(deployed), sa.and_(deployed, pair.in_(sorted(raw)))
+                    due,
+                    _delivered(deployed),
+                    sa.and_(deployed, review_owner_filter(RunGroupTask, raw)),
                 )
             )
         )
@@ -219,9 +221,7 @@ async def _claim_reviews(
         if not identities:
             return [], False
         pick = pick.where(
-            sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(
-                [(row[0], row[1]) for row in identities]
-            )
+            review_owner_filter(RunGroupTask, [(row[0], row[1]) for row in identities])
         )
     async with sessions() as session:
         expand = False

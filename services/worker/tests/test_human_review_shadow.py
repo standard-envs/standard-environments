@@ -101,11 +101,10 @@ async def test_backlog_rechecks_locked_owner_after_failed_transfer(
     snapshot = claim.execute.await_args_list[1].args[0]
     assert "REPEATABLE READ READ ONLY" in str(snapshot)
     locked = claim.execute.await_args_list[3].args[0]
-    assert {chosen[:2], other[:2]} in [
-        set(value)
-        for value in locked.compile().params.values()
-        if isinstance(value, list)
+    groups, tasks = [
+        value for value in locked.compile().params.values() if isinstance(value, list)
     ]
+    assert set(zip(groups, tasks, strict=True)) == {chosen[:2], other[:2]}
     claim.commit.assert_awaited_once()
 
 

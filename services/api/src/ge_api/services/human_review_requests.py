@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from ge_api.db.tables import (
     HumanReviewCaptureState as State,
@@ -217,45 +219,22 @@ def _side(private: bool) -> sa.ColumnElement[str]:
     )
 
 
-def _affected(request: Request) -> sa.ColumnElement[bool]:
-    """Narrow structural events to the current and former comparisons they reach."""
-    old = request.payload or {}
-    family = sa.tuple_(Task.org, Task.name)
+def _route_key(request: Request) -> str:
+    """Group events by the join that finds their current and former routes."""
+    if request.source_table == "job_submissions" or request.reason in {
+        "execution_linked",
+        "group_job_linked",
+        "retry_evaluated",
+    }:
+        return "job"
     if request.source_table in {"human_review_collections", "tasks"}:
-        return family.in_(
-            [
-                (request.task_org, request.task_name),
-                (old.get("old_task_org"), old.get("old_task_name")),
-            ]
-        )
+        return "family"
     if request.source_table == "run_group_task_revisions":
-        benchmark = (
-            sa.select(RunGroup.custom_benchmark_id)
-            .where(RunGroup.group_id == request.group_id)
-            .correlate(None)
-            .scalar_subquery()
-        )
-        return RunGroup.custom_benchmark_id == benchmark
+        return "benchmark"
     if request.source_table == "run_groups":
-        benchmark_id = old.get("old_custom_benchmark_id", request.custom_benchmark_id)
-        submitter = old.get("old_submitted_by", request.submitted_by)
-        launch = old.get("old_launch_deployment", request.launch_deployment)
-        former = RunGroup.custom_benchmark_id == (
-            UUID(str(benchmark_id)) if benchmark_id else None
-        )
-        if not benchmark_id or old.get("old_owner_only", request.owner_only):
-            former = sa.and_(former, RunGroup.submitted_by == submitter)
-        if launch is not None:
-            former = sa.and_(former, launch_deployment() == launch)
-        return sa.or_(RunGroup.group_id == request.group_id, former)
+        return "group"
     if request.source_table == "run_group_attempt_current_executions":
-        return sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(
-            sa.select(RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.task_id).where(
-                RunGroupAttemptSlot.slot_id == request.slot_id
-            )
-        )
-    pair = sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id)
-    current = pair == (request.group_id, request.task_id)
+        return "slot"
     if request.reason in {
         "owner_removed",
         "owner_contract_changed",
@@ -264,15 +243,76 @@ def _affected(request: Request) -> sa.ColumnElement[bool]:
         "group_job_moved",
         "group_job_removed",
     }:
-        group_id = UUID(str(old.get("old_group_id", request.group_id)))
-        task_id = UUID(str(old.get("old_task_id", request.task_id)))
+        return "comparison"
+    return "owner"
+
+
+def _affected(key: str) -> sa.ColumnElement[bool]:
+    """Join requests to the same destinations for transfer and virtual selection."""
+    old = Request.payload
+    family = sa.tuple_(Task.org, Task.name)
+    if key == "job":
+        return JobSubmission.job_id == Request.job_id
+    if key == "family":
+        return sa.or_(
+            family == sa.tuple_(Request.task_org, Request.task_name),
+            family
+            == sa.tuple_(old["old_task_org"].astext, old["old_task_name"].astext),
+        )
+    if key == "benchmark":
+        pinned = aliased(RunGroup)
+        return sa.and_(
+            pinned.group_id == Request.group_id,
+            RunGroup.custom_benchmark_id == pinned.custom_benchmark_id,
+        )
+    if key == "group":
+
+        def previous(field: str, current: InstrumentedAttribute) -> sa.ColumnElement:
+            """Preserve an explicit JSON null when the former value was absent."""
+            return sa.case(
+                (old.has_key(field), sa.cast(old[field].astext, current.type)),
+                else_=current,
+            )
+
+        benchmark_id = previous("old_custom_benchmark_id", Request.custom_benchmark_id)
+        submitter = previous("old_submitted_by", Request.submitted_by)
+        launch = previous("old_launch_deployment", Request.launch_deployment)
+        former = sa.and_(
+            RunGroup.custom_benchmark_id.is_not_distinct_from(benchmark_id),
+            sa.or_(
+                sa.and_(
+                    benchmark_id.is_not(None),
+                    previous("old_owner_only", Request.owner_only).is_not(True),
+                ),
+                RunGroup.submitted_by == submitter,
+            ),
+            sa.or_(launch.is_(None), launch_deployment() == launch),
+        )
+        return sa.or_(RunGroup.group_id == Request.group_id, former)
+    pair = sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id)
+    if key == "slot":
+        return sa.and_(
+            RunGroupAttemptSlot.slot_id == Request.slot_id,
+            pair
+            == sa.tuple_(RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.task_id),
+        )
+    current = pair == sa.tuple_(Request.group_id, Request.task_id)
+    if key == "comparison":
+        group_id = sa.func.coalesce(
+            sa.cast(old["old_group_id"].astext, sa.Uuid), Request.group_id
+        )
+        task_id = sa.func.coalesce(
+            sa.cast(old["old_task_id"].astext, sa.Uuid), Request.task_id
+        )
         previous_key = (
-            sa.select(scope_key()).where(RunGroup.group_id == group_id).correlate(None)
+            sa.select(scope_key())
+            .where(RunGroup.group_id == group_id)
+            .correlate(Request)
         )
         previous_family = (
             sa.select(Task.org, Task.name)
             .where(Task.task_id == task_id)
-            .correlate(None)
+            .correlate(Request)
         )
         return sa.or_(
             current, sa.and_(scope_key().in_(previous_key), family.in_(previous_family))
@@ -280,17 +320,17 @@ def _affected(request: Request) -> sa.ColumnElement[bool]:
     return current
 
 
-async def _routes(session: AsyncSession, request: Request) -> list[Route]:
-    """Read the live job route, retained retries and every matching round together."""
-    by_job = request.source_table == "job_submissions" or request.reason in {
-        "execution_linked",
-        "group_job_linked",
-        "retry_evaluated",
-    }
-    members = group_job_membership(job_ids=[request.job_id] if by_job else None)
+async def _route_batch(
+    session: AsyncSession, route_key: str, ids: list[int]
+) -> dict[int, list[Route]]:
+    """Read all matching jobs and rounds once for requests sharing a join."""
+    selected = Request.request_id == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
+    jobs = sa.select(Request.job_id).where(selected) if route_key == "job" else None
+    members = group_job_membership(job_ids=jobs)
     key = scope_key()
     query = (
         sa.select(
+            Request.request_id,
             RunGroup.group_id,
             RunGroupTask.task_id,
             JobSubmission.job_id,
@@ -335,11 +375,20 @@ async def _routes(session: AsyncSession, request: Request) -> list[Route]:
                 Round.task_name == Task.name,
             ),
         )
-        .where(RunGroupTask.review_snapshot.is_not(None))
+        .where(
+            RunGroupTask.review_snapshot.is_not(None), selected, _affected(route_key)
+        )
     )
-    if not by_job:
-        query = query.where(_affected(request))
-    return [Route(*row) for row in await session.execute(query)]
+    routes: dict[int, list[Route]] = defaultdict(list)
+    for request_id, *row in await session.execute(query):
+        routes[request_id].append(Route(*row))
+    return routes
+
+
+async def _routes(session: AsyncSession, request: Request) -> list[Route]:
+    """Transfer one locked request using the same joins as the backlog."""
+    routes = await _route_batch(session, _route_key(request), [request.request_id])
+    return routes.get(request.request_id, [])
 
 
 async def _seed(session: AsyncSession, limit: int) -> None:
@@ -377,10 +426,11 @@ async def _seed(session: AsyncSession, limit: int) -> None:
     await session.flush()
 
 
-async def _resolve_request(session: AsyncSession, request: Request) -> list[Recipient]:
+async def _resolve_request(
+    session: AsyncSession, request: Request, routes: list[Route]
+) -> list[Recipient]:
     """Use the same committed inputs for both transfer and virtual selection."""
     mismatch = False
-    routes = await _routes(session, request)
     if request.reason == "seed_owner" and routes:
         route = routes[0]
         group = await session.get(RunGroup, route.group_id, populate_existing=True)
@@ -403,19 +453,53 @@ async def unresolved_owners(
 ) -> set[tuple[UUID, UUID]]:
     """Include the whole raw tail, even a locked request or late lower ID."""
     owners: set[tuple[UUID, UUID]] = set()
-    for request in await session.scalars(sa.select(Request)):
-        request_id = request.request_id
+    batches: dict[str, list[Request]] = defaultdict(list)
+    # Only virtual selection can collapse equivalent effects. Transfer still
+    # consumes each raw ID independently, including late lower IDs.
+    effects = sa.select(Request).distinct(
+        Request.source_table,
+        Request.reason,
+        Request.group_id,
+        Request.task_id,
+        Request.job_id,
+        Request.slot_id,
+        Request.collection_id,
+        Request.scope_key,
+        Request.task_org,
+        Request.task_name,
+        Request.custom_benchmark_id,
+        Request.submitted_by,
+        Request.launch_deployment,
+        Request.owner_only,
+        Request.payload,
+    )
+    for request in await session.scalars(effects):
+        batches[_route_key(request)].append(request)
+    for key, batch in batches.items():
         try:
             async with session.begin_nested():
-                work = await _resolve_request(session, request)
-        except Exception as exc:  # noqa: BLE001 -- leave this raw ID for the next event
-            logger.warning(
-                "review request %s unresolved (%s)", request_id, type(exc).__name__
-            )
+                routes = await _route_batch(session, key, [r.request_id for r in batch])
+        except sa.exc.SQLAlchemyError as exc:
+            logger.warning("review %s routes unresolved (%s)", key, type(exc).__name__)
             continue
-        owners.update(
-            (r.group_id, r.task_id) for r in work if r.deployment == deployment
-        )
+        for request in batch:
+            matched = routes.get(request.request_id, [])
+            try:
+                if request.reason == "seed_owner" and matched:
+                    async with session.begin_nested():
+                        work = await _resolve_request(session, request, matched)
+                else:
+                    work = resolve(request, matched)
+            except Exception as exc:  # noqa: BLE001 -- leave this ID for the next event
+                logger.warning(
+                    "review request %s unresolved (%s)",
+                    request.request_id,
+                    type(exc).__name__,
+                )
+                continue
+            owners.update(
+                (r.group_id, r.task_id) for r in work if r.deployment == deployment
+            )
     return owners
 
 
@@ -423,6 +507,8 @@ async def _repair_destinations(session: AsyncSession, request: Request) -> None:
     """Move existing work with its owner and retire only vanished destinations."""
     r = Recipient
     old = request.payload or {}
+    # asyncpg accepts the UUID strings produced by jsonb_build_object in
+    # both repair predicates, including a move with two former IDs.
     affected = sa.or_(
         r.group_id.in_([request.group_id, old.get("old_group_id")]),
         r.task_id == request.task_id if request.source_table == "tasks" else sa.false(),
@@ -469,7 +555,7 @@ async def _repair_destinations(session: AsyncSession, request: Request) -> None:
 
 async def _transfer(session: AsyncSession, request: Request) -> None:
     """Replace this exact raw ID with recipients, preserving independent older work."""
-    work = await _resolve_request(session, request)
+    work = await _resolve_request(session, request, await _routes(session, request))
     if request.reason in {
         "job_removed",
         "group_removed",

@@ -236,9 +236,13 @@ fails, the worker rolls back and uses the full selector alone.
 
 A backlog signal suppresses the initial claim. After one transfer batch or a failed
 try-lock, a read-only `REPEATABLE READ` transaction combines the full selection,
-delivered work and every remaining request's effects. It uses the transfer resolver
-without consuming any raw ID. Each resolution has its own savepoint. The snapshot
-ends before claiming or rendering. The worker locks distinct candidate owners under
+delivered work and every remaining request's effects. Virtual selection groups
+equivalent events and reads routes once per join key in separate savepoints.
+A failed query leaves that group pending. Seed inventory checks still have individual
+savepoints. The transfer resolver evaluates the results without consuming any raw ID.
+Only transfer acknowledges individual requests. Paired UUID arrays carry candidates
+through the snapshot and claim without one bind per ID. The snapshot ends before
+claiming or rendering. The worker locks distinct candidate owners under
 `READ COMMITTED`, ordered by last attempt or group creation, group ID and ordinal,
 using the existing `LIMIT 25 FOR UPDATE OF run_group_tasks SKIP LOCKED`. It rechecks
 identity, deployment and the snapshot's route evidence. Changed or locked owners
@@ -434,7 +438,11 @@ and 3.16 for the one-, five- and fifteen-minute loads on the shared host.
 | Read-only backlog snapshot within D | 13.096 | 12.088–15.763 |
 
 The extra work includes resolving the raw tail and reading routes. Cost increases
-with unresolved requests. This fixture measures one raw request.
+with distinct unresolved effects. This fixture measures one raw request before
+route batching. A separate fixture with 12 owners and 60 raw launch and finish
+events returned the same 11 local owners with 4 SELECTs and 3 savepoint pairs
+after batching, down from 61 SELECTs and 60 savepoint pairs. Memory still grows
+with the distinct requests, matching routes and eligible owners.
 
 ## Consequences
 

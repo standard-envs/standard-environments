@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import in_arrays, uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -638,6 +639,17 @@ async def _inventory(
 ReviewOwner = tuple[UUID, UUID]
 
 
+def review_owner_filter(
+    table: Any, owners: Collection[ReviewOwner]
+) -> sa.ColumnElement[bool]:
+    """Keep owner IDs paired without expanding the backlog into scalar binds."""
+    return in_arrays(
+        (table.group_id, table.task_id),
+        uuid_array(group for group, _ in owners),
+        uuid_array(task for _, task in owners),
+    )
+
+
 class ReviewRoute(NamedTuple):
     """One launch link or retained execution with its live job generation."""
 
@@ -683,7 +695,7 @@ async def review_routes(
                 *columns,
             )
             .join(JobSubmission, JobSubmission.job_id == link.job_id)
-            .where(sa.tuple_(link.group_id, link.task_id).in_(owners))
+            .where(review_owner_filter(link, owners))
         )
     rows = await session.execute(sa.union_all(*arms))
     return frozenset(
@@ -707,7 +719,7 @@ async def lock_review_routes(
     for link in MEMBERSHIP_TABLES:
         await session.execute(
             sa.select(link.job_id)
-            .where(sa.tuple_(link.group_id, link.task_id).in_(owners))
+            .where(review_owner_filter(link, owners))
             .order_by(*link.__table__.primary_key)
             .with_for_update(read=True, nowait=True)
         )
