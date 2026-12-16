@@ -13,7 +13,7 @@ import { afterCurrentQueryReads, useLiveEvents } from "@/lib/live-events";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { markFirstRows, useReportFallback, ViewShown, type FallbackReason } from "@/lib/page-reads";
 import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
-import { useRestHold, useZeroConnectionWait, useZeroNoClientReason, useZeroSlow } from "@/lib/zero-connection";
+import { ZERO_QUERY_TTL, useRestHold, useZeroConnectionWait, useZeroNoClientReason, useZeroSlow } from "@/lib/zero-connection";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
@@ -54,11 +54,11 @@ function pageScope(input: ZeroPageInput, userId: string) {
 /** The named query holding this page: the name a fallback reports it by, and the call that opens it on a client. */
 function pageRead(args: Selection) {
   type Client = NonNullable<ReturnType<typeof useZeroReadClient>>;
-  if ("datasetId" in args) return { name: "leaderboards.datasetPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.datasetPage(args), { ttl: 60 }) };
-  if (!("settingsId" in args)) return { name: "leaderboards.page", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.page(args), { ttl: 60 }) };
+  if ("datasetId" in args) return { name: "leaderboards.datasetPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.datasetPage(args), { ttl: ZERO_QUERY_TTL }) };
+  if (!("settingsId" in args)) return { name: "leaderboards.page", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.page(args), { ttl: ZERO_QUERY_TTL }) };
   const { settingsId } = args;
-  return args.owner === "benchmark" ? { name: "leaderboards.modelPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.modelPage({ settingsId }), { ttl: 60 }) }
-    : { name: "leaderboards.datasetModelPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.datasetModelPage({ settingsId }), { ttl: 60 }) };
+  return args.owner === "benchmark" ? { name: "leaderboards.modelPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.modelPage({ settingsId }), { ttl: ZERO_QUERY_TTL }) }
+    : { name: "leaderboards.datasetModelPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.datasetModelPage({ settingsId }), { ttl: ZERO_QUERY_TTL }) };
 }
 
 /** The replicated row when it is the page this read names, else undefined. */

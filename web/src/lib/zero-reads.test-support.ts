@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 
+import { ZERO_QUERY_TTL } from "./zero-connection";
 import type { useZeroRows } from "./zero-reads";
 
 /** What the fake replica and the fake identity report, and what a test reads back from them. */
@@ -64,7 +65,7 @@ export const connectTo = (name: string, reason?: string) => { sync.connection = 
 /** The opener a list read takes, so a module-level one keeps the hook's effect from restarting. */
 export type OpenRows = Parameters<typeof useZeroRows<{ jobId: string }>>[1];
 /** Open one id's view on the fake replica. */
-export const openRows: OpenRows = (zero, id) => zero.materialize({ id } as never, { ttl: 60 }) as ReturnType<OpenRows>;
+export const openRows: OpenRows = (zero, id) => zero.materialize({ id } as never, { ttl: ZERO_QUERY_TTL }) as ReturnType<OpenRows>;
 /** A row as it is. */
 export const pickRow = <Row,>(row: Row): Row => row;
 /** A stored run row with only the columns a cursor reads. */

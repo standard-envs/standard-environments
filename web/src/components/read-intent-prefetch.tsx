@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useIdentity } from "@/lib/identity";
+import { ZERO_QUERY_TTL } from "@/lib/zero-connection";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { preparedDisplayQuery } from "@/data/prepared-display";
 import { trialDetailQuery } from "@/data/trial-detail-query";
@@ -34,8 +35,8 @@ export function ReadIntentPrefetch() {
       }
       if (zero && !cleanups.has(`${kind}:${id}`)) {
         const preload = kind === "tasks"
-          ? zero.preload(zeroReadQueries.tasks.display({ taskId: id! }), { ttl: 60 })
-          : zero.preload(zeroReadQueries.trials.display({ trialId: id!, artifactPath: "agent/trajectory.json" }), { ttl: 60 });
+          ? zero.preload(zeroReadQueries.tasks.display({ taskId: id! }), { ttl: ZERO_QUERY_TTL })
+          : zero.preload(zeroReadQueries.trials.display({ trialId: id!, artifactPath: "agent/trajectory.json" }), { ttl: ZERO_QUERY_TTL });
         cleanups.set(`${kind}:${id}`, preload.cleanup);
         void preload.complete.catch(() => preload.cleanup());
         if (cleanups.size > 32) {

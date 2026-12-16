@@ -4,6 +4,7 @@ import type { Zero } from "@rocicorp/zero";
 
 import { queries } from "../../../services/zero/src/queries";
 import type { Schema } from "../../../services/zero/src/schema";
+import { ZERO_QUERY_TTL } from "./zero-connection";
 
 /** Minimal Zero materialized view interface shared by list and composed-snapshot hooks. */
 export type ZeroFileView = {
@@ -246,8 +247,8 @@ function createComposedFacetSnapshot<MainRow, MainState, Snapshot>(
   parseMain: (rows: MainRow[]) => MainState,
   buildSnapshot: (main: MainState, stamps: FacetStateStamps, viewerOnlyMemberCount: number) => Snapshot,
 ): SharedFacetSnapshot<Snapshot> {
-  const stateView = zero.materialize(queries.datasets.facetState({}), { ttl: 60 }) as ZeroFileView;
-  const viewerOnlyView = zero.materialize(queries.datasets.viewerOnlyFacetMemberCount({}), { ttl: 60 }) as ZeroFileView;
+  const stateView = zero.materialize(queries.datasets.facetState({}), { ttl: ZERO_QUERY_TTL }) as ZeroFileView;
+  const viewerOnlyView = zero.materialize(queries.datasets.viewerOnlyFacetMemberCount({}), { ttl: ZERO_QUERY_TTL }) as ZeroFileView;
   let mainState: MainState | undefined;
   let stamps: FacetStateStamps | undefined;
   let viewerOnlyMemberCount: number | undefined;
@@ -357,7 +358,7 @@ const sharedDatasetFacetCounts = new WeakMap<Zero<Schema>, Map<string, SharedFac
 export function openDatasetFacetsSnapshot(zero: Zero<Schema>): ZeroFileView {
   let shared = sharedDatasetFacets.get(zero);
   if (!shared || shared.destroyed) {
-    const mainView = zero.materialize(queries.datasets.facetSummaries({}), { ttl: 60 }) as ZeroFileView;
+    const mainView = zero.materialize(queries.datasets.facetSummaries({}), { ttl: ZERO_QUERY_TTL }) as ZeroFileView;
     shared = createComposedFacetSnapshot(
       zero,
       mainView,
@@ -389,7 +390,7 @@ export function openDatasetFacetCountsSnapshot(zero: Zero<Schema>, filterKey: st
   let shared = byKey.get(filterKey);
   if (!shared || shared.destroyed) {
     const [domainKey, capabilityKey] = JSON.parse(filterKey) as [string | null, string | null];
-    const mainView = zero.materialize(queries.datasets.facetCounts({ domainKey, capabilityKey }), { ttl: 60 }) as ZeroFileView;
+    const mainView = zero.materialize(queries.datasets.facetCounts({ domainKey, capabilityKey }), { ttl: ZERO_QUERY_TTL }) as ZeroFileView;
     shared = createComposedFacetSnapshot(
       zero,
       mainView,
@@ -428,7 +429,7 @@ export function openDatasetSearchWords(zero: Zero<Schema>, id: string): ZeroFile
   // Review finding (share a scan across words): a combined view needed matching chunk text to attribute words in Zero.
   // On 2026-12-11, its three-term zqlite result was 6.51 MB of JSON and the per-word publication views totaled 29.9 KB.
   const views = words.map(/** One stored word-set read per word. */ (word) =>
-    zero.materialize(queries.datasets.searchWord({ word }), { ttl: 60 }) as ZeroFileView);
+    zero.materialize(queries.datasets.searchWord({ word }), { ttl: ZERO_QUERY_TTL }) as ZeroFileView);
   const found = new Map<string, ReadonlySet<string> | undefined>(words.map(/** Unanswered until its view completes. */ (word) => [word, undefined]));
   const stops: Array<() => void> = [];
   let destroyed = false;
