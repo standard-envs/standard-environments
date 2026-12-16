@@ -774,7 +774,10 @@ GCP trust policy that lets a tick authenticate applies only from a Deploy, so ru
 now once after the merge that adds the tick: a tick that finds a migration pending before
 that fails at authentication, changes nothing, and the next tick (or that dispatch) ships
 it. Release now, for the principal and the orchestrators during an outage, is the
-dispatch below.
+dispatch below. Every Migrate run that reaches its job waits on its Actions page for the
+`database-migration-dev` reviewer's approval (davidbzyk), a dispatch included, and later Migrate
+runs queue behind it, since the `production-migrate` group has cancel-in-progress off
+(`migrate-database.yml`, lines 155-157).
 
 A published release still ships one chosen `main` commit at once. Not every merge has a
 built image: Build skips older commits a newer merge superseded,

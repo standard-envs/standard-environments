@@ -111,10 +111,12 @@ GitHub reads (like the `pending` job's deployment scan and the `migrate` job's d
 A newer migration on `main` refuses the run and
 is applied by a release that carries it. A release's Deploy waits on
 its migrate run. The `database-migration-dev` environment has a `main` branch policy and one
-required reviewer, davidbzyk (GitHub API, 2026-12-16). A migrate job that applies a migration
-waits for that review, and a release with no pending migration does not reach the job. Self-review
-is not prevented and admins can bypass the gate, so it adds a pause, not a second approver; the
-owner actor and workflow restrictions remain the authorization boundary.
+required reviewer, davidbzyk (GitHub API, 2026-12-16). The migrate job waits for that review
+whenever `pending` sets `migrate=true`: a migration changed since the last applied run, no applied
+run on record, or a newest migration run that did not succeed. A release with `migrate=false` does
+not reach the job. Self-review is not prevented and admins can bypass the gate, so it adds a
+pause, not a second approver; the owner actor and workflow restrictions remain the authorization
+boundary.
 
 Deploy reports an unfinished migration's state. An unpaused automatic Deploy
 skips its apply when the unfinished migration's commit is a strict descendant
@@ -274,7 +276,7 @@ migration authority.
 ## Running and verifying
 
 When a release carries a migration, the run appears under **Actions → Migrate
-database** after its **Release** run and, when it applies a migration, waits for the required reviewer's approval; `Deploy` releases once
+database** after its **Release** run and, when `pending` sets `migrate=true`, waits for the required reviewer's approval; `Deploy` releases once
 it succeeds. To run it by hand, open **Run workflow**, select `main`, inspect that
 commit's migrations, and dispatch it. The job summary records the ordered migration
 chain and must end with the repository head and `0 pending`; that last line is the whole
