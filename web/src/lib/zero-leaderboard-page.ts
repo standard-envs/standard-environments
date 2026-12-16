@@ -363,8 +363,8 @@ export function groupChangedAt(zeroUpdatedAt: number | undefined, restUpdatedAt:
   return zeroUpdatedAt ?? restUpdatedAt;
 }
 
-/** Read the exact comparison metadata keys after a completed page changes. */
-export function useRefreshComparisonMetadata(changedAt: number, summaryKey: QueryKey, settingsKey?: QueryKey): void {
+/** Read the exact comparison metadata keys after a completed page changes; a string signal also names its group. */
+export function useRefreshComparisonMetadata(changedAt: number | string, summaryKey: QueryKey, settingsKey?: QueryKey): void {
   const client = useQueryClient();
   const keys = JSON.stringify([summaryKey, settingsKey]);
   useEffect(/** Refresh only while this effect still owns the displayed scope. */ () => {

@@ -505,8 +505,15 @@ continues to supply its own update. Named historical pages keep their existing
 refresh path. Model groups summary and open editor settings also follow committed
 definition saves, including when no page exists yet. An empty custom Model setup also
 re-reads its summary on a member change. A subsequent page change refreshes the
-summary and open editor even when no definition notice was sent. Leaderboard and
-Analyze share the summary read. Events carry no data and REST still checks access.
+summary and open editor even when no definition notice was sent. With no group
+named, a Standard page's change also includes the stored row's group (2026-12-15,
+STA-970): a new first group stored at the same nonzero calculation time refreshes the
+summary instead of waiting for a later summary read. A row stored at time zero skips
+that refresh. A custom group save notifies only the owner and explicit grantees, so
+for any other viewer whose stored row stays the same, an edit to another group can
+stay unseen until a later summary read, such as on a live-stream resync, reconnect or
+remount. Leaderboard and Analyze share the summary read. Events carry no data and
+REST still checks access.
 
 After an explicit complete answer with no stored page, a visible cold first page
 can wait up to one second for its leaderboard subject before its first REST
