@@ -628,7 +628,9 @@ STA-107 deleted it.
 Pending keywords survive changes to domain, category, or task-search scope.
 Clear filters and browser navigation discard pending keyword edits.
 The screen persists controls in URL parameters, debounces keywords by 300 ms,
-and cancels obsolete requests. Query keys include identity and filters. The
+and cancels obsolete requests. Query keys include identity and filters. The URL, the
+query keys and REST's `q` drop only the word separators at the keyword's ends (NUL,
+U+0085, U+001C-U+001F and Python whitespace), so U+FEFF and letter case stay as typed (STA-938-B). The
 frontend does not walk the task corpus to derive filters. Every datasets page
 advertises `filtering_supported: true`; filtered reads require that capability
 on every page, so an older server that ignores query parameters produces a
@@ -1145,8 +1147,8 @@ parameterized `datasets.facetCounts`), non-task-search Library facets
 `datasets.facetSummaries`/`facetCounts`/`facetState`/`viewerOnlyFacetMemberCount`,
 and `datasets.get` over Zero with REST fallback. Multi-select taxonomy card filters
 (`domains.length > 1 || capabilities.length > 1`), non-benchmark viewer-visible canonical
-members (`viewerOnlyMemberCount > 0`), task-text searches (`q` with `search_tasks=true`,
-served by Tantivy REST), stale/unbuilt/version-skewed facet snapshots, and signed-out
+members (`viewerOnlyMemberCount > 0`), task-text searches (a `q` holding a word, with
+`search_tasks=true`, served by Tantivy REST), stale/unbuilt/version-skewed facet snapshots, and signed-out
 visitors read REST directly.
 
 The Benchmarks page sends no `search_tasks` (2026-12-09, STA-469). A signed-in keyword

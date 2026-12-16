@@ -77,6 +77,9 @@ that matched each task's text with `ILIKE` inside zero-cache took 3.4–6.5 s a 
    `8e0d251960a9` freezes that SQL function from the generated tables. Each word must appear
    there, or in a word set, as a literal case-sensitive substring. A query with no words adds
    no keyword filter and starts no task search. Zero does not publish the column.
+   The Library page lowers that same string with the generated `pinnedLower` and splits the
+   query with the generated `splitSearchWords`. `datasets.searchWord` lowers its argument the
+   same way (STA-938-B).
 
 Node 24.22.1 maps U+A7CE to U+A7CF. Python 3.13 keeps them distinct. With the decimal words
 0 through 18 and both characters, that gives 20 query pieces in Node and 21 in Python.

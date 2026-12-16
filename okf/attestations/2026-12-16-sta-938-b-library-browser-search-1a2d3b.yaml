@@ -1,0 +1,30 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-938-b-library-browser-search"
+  at: "2026-12-16T10:39:09.729199Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because catalog-search-index.md changed. Searched the note with grep -i -E for keyword, searchWord, splitSearchWords, search word, toLowerCase, lowercase, lower-case, trim, datasetFilterParams, filtersFromParams, classifyDatasetFilters, metadataMatches, U+FEFF, separator, STA-938, case-insensitive. Its hits, lines 110-112 (search_benchmarks passes q untrimmed, a q of blank characters or NUL counts as no q, metadata matches datasets.search_text) and 116 (grep_tasks patterns), describe the builder's REST search, which STA-938-B does not change; the rest of the note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-938-b-library-browser-search"
+  at: "2026-12-16T10:39:12.002586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched each note with grep -i -E for keyword, searchWord, splitSearchWords, search word, toLowerCase, lowercase, lower-case, trim, datasetFilterParams, filtersFromParams, classifyDatasetFilters, metadataMatches, U+FEFF, separator, STA-938, case-insensitive and found no hit, so neither discusses Library keyword lowering, splitting or trimming; the notes were not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-938-b-library-browser-search"
+  at: "2026-12-16T10:39:12.002586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched each note with grep -i -E for keyword, searchWord, splitSearchWords, search word, toLowerCase, lowercase, lower-case, trim, datasetFilterParams, filtersFromParams, classifyDatasetFilters, metadataMatches, U+FEFF, separator, STA-938, case-insensitive and found no hit, so neither discusses Library keyword lowering, splitting or trimming; the notes were not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-938-b-library-browser-search"
+  at: "2026-12-16T10:39:14.266316Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/dataset-client.ts and hooks.ts changed. Searched the note with grep -i -E for keyword, searchWord, splitSearchWords, search word, toLowerCase, lowercase, lower-case, trim, datasetFilterParams, filtersFromParams, classifyDatasetFilters, metadataMatches, U+FEFF, separator, STA-938, case-insensitive and found no hit, so it does not discuss Library keyword handling; the note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-938-b-library-browser-search"
+  at: "2026-12-16T10:39:16.534631Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/dataset-client.ts changed. Searched the note with grep -i -E for keyword, searchWord, splitSearchWords, search word, toLowerCase, lowercase, lower-case, trim, datasetFilterParams, filtersFromParams, classifyDatasetFilters, metadataMatches, U+FEFF, separator, STA-938, case-insensitive. Its two hits, line 285 (a selection-rail separator) and line 882 (lowercase sha256 digests), are unrelated to Library keywords; the rest of the note was not read."

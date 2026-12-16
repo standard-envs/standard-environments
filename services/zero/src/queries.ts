@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
-import {isSearchWord} from './search-words.ts';
+import {isSearchWord, pinnedLower} from './search-words.ts';
 
 const taskId = z.object({taskId: z.uuid()});
 /** One artifact of a trial, the agent's trajectory unless another path is named. */
@@ -766,7 +766,7 @@ export const queries = defineQueries({
     searchWord: defineQuery(searchWordArgs, /** Current publications whose stored word set holds *word* inside one of its tokens. */ ({args}) =>
       zql.canonicalDatasetPublications.where('isCurrent', true)
         .whereExists('searchChunks', /** A stored lowercase search chunk holding the word. */ chunks =>
-          chunks.where('words', 'LIKE', containing(args.word.toLowerCase())), {flip: false})),
+          chunks.where('words', 'LIKE', containing(pinnedLower(args.word))), {flip: false})),
   },
   customBenchmarks: {
     /** Published, live benchmarks with only the viewer's access metadata. */

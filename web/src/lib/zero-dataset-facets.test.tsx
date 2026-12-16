@@ -1,6 +1,8 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { splitSearchWords } from "@/data/dataset-facets-zero";
+
 import { ZERO_PENDING } from "./zero-connection";
 import { ZERO_SEARCH_WORDS, ZeroReadProvider, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetSearchWords } from "./zero-reads";
 import { resetSync, sync } from "./zero-reads.test-support";
@@ -351,6 +353,26 @@ it("reads a search past ZERO_SEARCH_WORDS words from REST, opening no word views
     expect(screen.getByTestId("words")).toHaveTextContent("off");
     view.rerender(<ZeroReadProvider><Probe n={ZERO_SEARCH_WORDS} /></ZeroReadProvider>);
     await waitFor(/** At the limit, every word opens its view. */ () => expect(sync.listeners).toHaveLength(ZERO_SEARCH_WORDS));
+  } finally {
+    view.unmount();
+  }
+});
+
+it("reads the decimal words 0-18 with both A7 forms from REST: Python 3.13 splits them into 21 words", /** The page's splitter keeps U+A7CE and U+A7CF apart, so the search passes `ZERO_SEARCH_WORDS` and opens no word view. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  const words = splitSearchWords(`${Array.from({ length: 19 }, /** One decimal word. */ (_, i) => i).join(" ")} \ua7ce \ua7cf`);
+  /** Render whether the read answered. */
+  function Probe() {
+    const matches = useZeroDatasetSearchWords(words, true);
+    return <span data-testid="words">{matches === undefined ? "off" : matches === ZERO_PENDING ? "pending" : "answered"}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  try {
+    await waitFor(/** The Zero client mounts. */ () => expect(sync.options).toHaveLength(1));
+    expect(words).toHaveLength(ZERO_SEARCH_WORDS + 1);
+    expect(sync.listeners).toHaveLength(0);
+    expect(screen.getByTestId("words")).toHaveTextContent("off");
   } finally {
     view.unmount();
   }
