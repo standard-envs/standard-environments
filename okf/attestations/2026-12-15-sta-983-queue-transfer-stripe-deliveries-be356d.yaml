@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read edited passages of okf/architectures/compute-usage-metering.md (lines 45-80, 155-175, 598-620) after rebasing onto 54dcdf4e8 (auto-merged cleanly) and re-chaining c4e8a91b2d70 onto de5987a61b42; remaining sections were not re-read."
   details: "STA-983 rebase onto 54dcdf4e8: verified covers list and transfer-to-Stripe outbox passages remain accurate after re-chaining migration c4e8a91b2d70 to parent de5987a61b42."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent1/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-16T20:10:41.482998Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md in full (lines 1-86) at 84e3f8bce after rebasing onto origin/main 17fb4dc07, which auto-merged main's new Decision 8 (STA-998/STA-984); checked Decision 2's Stripe outbox sentence against transfer_metering.py:220-242 and worker_wakes.py QUEUE_CHANNEL/STRIPE_USAGE_SUBJECT."
+  details: "STA-983 rebase onto 17fb4dc07: main's Decision 8 (Batch VM transfer evidence) and this PR's ADR-0047 related link and Decision 2 outbox sentence coexist unchanged; migration c4e8a91b2d70 re-chained onto 1024a7c3e9b1."
