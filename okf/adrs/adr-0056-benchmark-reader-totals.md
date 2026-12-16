@@ -119,6 +119,17 @@ record holds the parts later PRs build on.
      TRUNCATE appends an `everything` ask. The triggers are immediate, so ADR-0054's deferred
      lock order gains no pass. Updates moved to row triggers after statement triggers with a
      dynamic compare added 26 % to 325 % (median) to updates that changed nothing.
+   - *Two update triggers differ.* `score_refresh_queue` compares its whole row
+     (`OLD IS DISTINCT FROM NEW`), which is every column it has; a test pins that column set.
+     `trial_outcomes` also names its compared columns in `UPDATE OF`, so the projector's
+     projected_at-only write fires nothing. `UPDATE OF` misses a compared column that a BEFORE
+     trigger sets without the statement naming it. On 2026-12-16 an uncut
+     `git grep -n -i -E "BEFORE (INSERT|UPDATE|DELETE|TRUNCATE)" -- services/api/migrations`
+     gave 99 lines in 46 files, and none of those files mentions `trial_outcomes`; the nine
+     sites that take their table from a variable (eight of those lines and one spelled
+     `BEFORE {events}`) loop over lists without it. App code creates no BEFORE trigger on it,
+     and the scratch database at this revision has none. A BEFORE trigger later added to
+     `trial_outcomes` must set no compared column, or this trigger drops `UPDATE OF`.
    - *Routing.* The control worker's `reader_change_asks` consumer reads every visible ask
      `FOR UPDATE`. For each benchmark an ask can move it inserts `reader_change_debts
      (benchmark_id, ask_id, families)`, deletes exactly the ask ids it read (no watermark) and
