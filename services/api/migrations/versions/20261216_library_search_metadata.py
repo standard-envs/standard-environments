@@ -14,8 +14,8 @@ depends_on = None
 #: A frozen copy of `harbor.DATASET_SEARCH_TEXT`.
 SEARCH_TEXT = "search_lower_v1(name || ' ' || org || ' ' || coalesce(description, ''))"
 
-#: Frozen copies of `scripts/search-words.generated.json` (Python 3.13, Unicode 15.1.0):
-#: inclusive code point ranges, so a later regeneration cannot change this function.
+#: Frozen copies of `scripts/search-words.generated.json` (Python 3.13, Unicode 15.1.0),
+#: as inclusive code point ranges, so a later regeneration cannot change this function.
 LOWER = [
     [65,90,32], [192,214,32], [216,222,32], [256,256,1], [258,258,1], [260,260,1], [262,262,1], [264,264,1], [266,266,1], [268,268,1], [270,270,1], [272,272,1], [274,274,1], [276,276,1], [278,278,1], [280,280,1],
     [282,282,1], [284,284,1], [286,286,1], [288,288,1], [290,290,1], [292,292,1], [294,294,1], [296,296,1], [298,298,1], [300,300,1], [302,302,1], [306,306,1], [308,308,1], [310,310,1], [313,313,1], [315,315,1],
@@ -116,13 +116,13 @@ def _escape(point: int) -> str:
 
 
 def _class(rows: list[list[int]]) -> str:
-    """A bracket expression of *rows*, by code point whatever the collation."""
+    """A bracket expression of *rows*, matched by code point under any collation."""
     return "[" + "".join(f"{_escape(row[0])}-{_escape(row[1])}" for row in rows) + "]"
 
 
 def _function() -> str:
-    """Python's `str.lower`: ASCII by `translate`; otherwise final sigma from the
-    original text's context, then the expansion, then each one-to-one mapping."""
+    """The SQL form of Python's `str.lower`. ASCII input uses `translate`; other input
+    gets final sigma from the original text, then the expansion and one-to-one maps."""
     source = target = ""
     for first, last, delta in LOWER:
         source += "".join(map(chr, range(first, last + 1)))

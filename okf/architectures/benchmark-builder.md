@@ -107,8 +107,8 @@ id is the default seed.
 The builder reads `task_metadata_documents` (`okf/architectures/task-metadata-documents.md`). Its
 searches also read generated metadata, but only a field's value: every document has a `software` line,
 so matching line names would return them all for that word. `search_benchmarks` reads the same text
-through `search_metadata`, so a metadata-only match counts there too. It passes `q` untrimmed: one
-holding no word, only blank characters or NUL, counts as no `q`, and a benchmark's name,
+through `search_metadata`, so a metadata-only match counts there too. It passes `q` untrimmed.
+A `q` holding no word, only blank characters or NUL, counts as no `q`. A benchmark's name,
 organization and description match in their stored lowercase, `datasets.search_text` (STA-938).
 Benchmark counts do not apply
 admission, so one can exceed what a default `search_tasks` returns when a member fails admission. The

@@ -178,15 +178,16 @@ Run `uv run python scripts/generate_search_words.py` from the repository root to
 The TypeScript exports `pinnedLower`, `isSearchSeparator` for one character and `splitSearchWords`.
 Migration `20261216_library_search_metadata.py` (`8e0d251960a9`) copies the JSON numbers
 into its own `search_lower_v1(text)`, an immutable SQL function, so a later regeneration
-cannot change it; `test_library_search_metadata_migration.py` checks the copy. ASCII input
+cannot change it. `test_library_search_metadata_migration.py` checks the copy. ASCII input
 uses `translate` over A-Z. Other input first turns each final capital sigma, read from the
 original text, into U+03C2, then expands U+0130 and translates the 1,432 one-to-one mappings.
-Its classes are code point ranges, so the collation does not change them. On 2026-12-16 on
-PostgreSQL 18.7 it matched Python 3.13.12 on every non-NUL scalar alone and in four sigma
-contexts (5,560,315 strings) and on 300,016 mixed strings, under en_US.UTF-8 and C.
+Its classes are code point ranges, so the collation does not change them. On 2026-12-16,
+on PostgreSQL 18.7 under en_US.UTF-8 and C, it matched Python 3.13.12 on every non-NUL
+scalar alone and in four sigma contexts (5,560,315 strings). It also matched on 300,016
+mixed strings.
 A 600-character mixed description took 2.3 ms and 1 MiB of non-ASCII text 1.2-1.8 s.
-`datasets.search_text` holds it over name, organization and description for `GET /datasets`
-(`dataset_filters._metadata_holds`). Generating the files leaves the live readers, writers
+`datasets.search_text` stores this function's result for name, organization and description,
+which `GET /datasets` reads (`dataset_filters._metadata_holds`). Generating the files leaves the live readers, writers
 and stored chunks unchanged.
 
 All range endpoints are inclusive decimal Unicode code points. Each range table is sorted

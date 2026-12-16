@@ -556,7 +556,7 @@ classification is applied.
 
 `GET /datasets` accepts `q`, repeated `domain`, repeated `capability`, the
 deprecated `category` alias, and `search_tasks` (false by default for API callers).
-`q` is split by `split_words` and is not trimmed first; a `q` with no words, such as only
+`q` is split by `split_words` and is not trimmed first. A `q` with no words, such as only
 spaces, NUL or U+0085, adds no keyword filter and starts no task search (STA-938).
 Without task search, each word of a keyword search must be a literal substring of the
 benchmark's name, organization and description as `datasets.search_text` stores them,

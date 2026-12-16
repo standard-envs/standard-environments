@@ -37,7 +37,7 @@ def test_the_migration_freezes_the_generated_rule() -> None:
 
 
 def test_the_model_generates_the_column_the_migration_adds() -> None:
-    """The model's generated expression is the migration's frozen one, stored."""
+    """The model stores the column with the migration's frozen generated expression."""
     computed = Dataset.__table__.c.search_text.computed
     assert computed is not None
     assert computed.persisted
