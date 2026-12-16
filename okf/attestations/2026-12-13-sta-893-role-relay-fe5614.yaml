@@ -204,3 +204,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because task-format.json's role-relay blocks changed wording (verdict and push rules) without changing the guide format. Searched docs-authoring.md for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: no hits. The note was not re-read."
+- note: "okf/adrs/adr-0053-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T07:29:04.746569Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0053 in full (lines 1-74) after its round-6 edit, against role_relay.py's _verdict, _collect_script, _boundary_script and tick."
+  details: "Round 6: the verdict counts only as a JSON string or true/false; the collect ignores Git config the role wrote; a hub commit after the policy is emptied refuses pushes still in flight; a role that is its sandbox's root can outlive its phase, pushing only as itself."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T07:29:05.998125Z"
+  kind: reread
+  status: pass
+  method: "Read lines 5534-5567 (Sequential team roles) after the round-6 edit, against role_relay.py's _verdict, _collect_script, _boundary_script and tick. Other sections were not re-read."
+  details: "Sequential team roles: collect without role Git config, hub boundary commit, sandbox-root limit, verdict only a string or true/false."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T07:29:07.227926Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1340-1354 (item 4, Sequential roles) after the round-6 edit, against _collect_script and _boundary_script. Other sections were not re-read; GCP execution was not exercised."
+  details: "Item 4: the collect ignores role Git config, and a hub commit after it refuses a push still in flight."

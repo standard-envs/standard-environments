@@ -5551,15 +5551,22 @@ role's declared folders, from its launch until the runner collects them. Before
 that collect, the runner kills every process in the role's sandbox whose parent
 chain reaches the sandbox's PID 1, sparing PID 1, its own processes and any
 command in a live exec (whose chain ends outside the sandbox) and holding the
-harness's checkpoint lock meanwhile, so nothing the role started outlives its
-phase. The task's verifier mode and artifact
+harness's checkpoint lock meanwhile. The collect runs Git with no system or
+global config, copying only the hub headers from the seat's include file, so no
+Git setting the role wrote runs code. The runner then empties the push policy
+and commits on main from the hub; Git checks a push's old value of main as it
+lands, so that commit refuses any push the hook admitted before. A role that
+runs as root in its sandbox can change what later commands there run (a binary,
+`/etc/ld.so.preload`) and so leave a process running, which can push only as
+the same role during that role's later turns. The task's verifier mode and artifact
 declarations determine how Harbor runs the grader.
 
 On every lane that runs a team trial (local and `gcpbatch`), the checker
 verdict counts only from the top level of a complete JSON object that the
 current checker run wrote (the runner removes the file before each checker run,
-under the same symlink and mount refusals as the clears below; NaN, Infinity and
-numbers past double range count as invalid); anything else
+under the same symlink and mount refusals as the clears below), and only as a
+JSON string or `true`/`false` (NaN, Infinity, JSON nested too deeply to read and
+a number, null, array or object at the key all count as missing); anything else
 shows as `missing` in `metadata.role_relay.phases` and does not pass. Before
 each role, the runner refuses to clear a workdir or hide path that is a symlink,
 is reached through one, or overlaps a non-root sandbox mount or harness seat folder, and the trial

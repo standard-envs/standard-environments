@@ -16,6 +16,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+# Deep enough that json.loads raises RecursionError rather than ValueError.
+_DEEP = "[" * 200000 + "]" * 200000
+
 
 def _git(repo: Path, *args: str) -> str:
     """Run Git against a disposable repository."""
@@ -99,6 +102,7 @@ def role_relay(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         "agent": {
             "CLAUDE_MANAGED_DIR": "/etc/claude-code",
             "GIT_CREDENTIALS": "/credentials",
+            "GIT_INCLUDE": "/run/secrets/gitconfig",
             "HANDOFF": "/run/handoff",
             "LOGS": "/logs/agent",
             "SECRETS": "/run/secrets",
@@ -122,12 +126,20 @@ def role_relay(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
 
 
 @pytest.mark.parametrize(
-    "first_verdict",
-    ['{"verdict":"fail"}', '{"checks":[{"verdict":"pass"}],"verdict":"fail",'],
+    ("first_verdict", "first_result"),
+    [
+        ('{"verdict":"fail"}', "fail"),
+        ('{"checks":[{"verdict":"pass"}],"verdict":"fail",', "missing"),
+        ('{"verdict":' + _DEEP + "}", "missing"),
+    ],
 )
 @pytest.mark.parametrize("planner_times_out", [False, True])
 async def test_relay_isolates_prompts_and_retries(
-    role_relay: ModuleType, tmp_path: Path, planner_times_out: bool, first_verdict: str
+    role_relay: ModuleType,
+    tmp_path: Path,
+    planner_times_out: bool,
+    first_verdict: str,
+    first_result: str,
 ) -> None:
     """Start roles sequentially and stop after the checker passes a targeted fix."""
     folder = tmp_path / "team"
@@ -167,7 +179,8 @@ async def test_relay_isolates_prompts_and_retries(
     }.items():
         (folder / file).write_text(prompt)
     ok = SimpleNamespace(return_code=0, stdout="")
-    events: list[tuple[str, str]] = []
+    events: list[tuple[str, object]] = []
+    verdicts = iter([first_verdict, '{"verdict":"pass"}'])
 
     def seat_exec(command: str, *, service: str, **kwargs: object) -> object:
         """Record which kind of seat command ran where."""
@@ -178,19 +191,27 @@ async def test_relay_isolates_prompts_and_retries(
         events.append((kind, service))
         return ok
 
+    def hub_exec(command: str, **kwargs: object) -> object:
+        """Answer hub commands, recording each boundary commit on main."""
+        if "update-ref" in command:
+            events.append(("boundary", "hub"))
+        elif " show " in command:
+            return SimpleNamespace(return_code=0, stdout=next(verdicts))
+        elif command.endswith("rev-parse main"):
+            return SimpleNamespace(return_code=0, stdout="saved")
+        return ok
+
+    def upload(data: bytes, path: str) -> None:
+        """Record each push policy the runner writes."""
+        if path.endswith("role-prefixes.json"):
+            events.append(("policy", json.loads(data)))
+
     env = SimpleNamespace(
         environment_dir=tmp_path / "environment",
         team_git_url="http://hub/git/team.git",
-        hub=SimpleNamespace(upload_bytes=AsyncMock()),
+        hub=SimpleNamespace(upload_bytes=AsyncMock(side_effect=upload)),
         service_exec=AsyncMock(side_effect=seat_exec),
-        exec=AsyncMock(
-            side_effect=[
-                ok,
-                SimpleNamespace(return_code=0, stdout=first_verdict),
-                SimpleNamespace(return_code=0, stdout="saved"),
-                SimpleNamespace(return_code=0, stdout='{"verdict":"pass"}'),
-            ]
-        ),
+        exec=AsyncMock(side_effect=hub_exec),
     )
     team = SimpleNamespace(
         _env=env,
@@ -230,13 +251,13 @@ async def test_relay_isolates_prompts_and_retries(
     reaped = [("reap as root locked", "one")]
     if planner_times_out:
         reaped.insert(0, ("stop", "one"))
-    rounds = [("refresh", "two"), ("reap as root locked", "two"), ("collect", "two")]
-    rounds += [
-        ("refresh", "three"),
-        ("reap as root locked", "three"),
-        ("collect", "three"),
-    ]
-    assert events == [("refresh", "one"), *reaped, *rounds, *rounds]
+    rounds: list[tuple[str, object]] = []
+    for seat, prefix in (("two", "workspace/"), ("three", "submission/")):
+        rounds += [("refresh", seat), ("policy", {seat.upper(): [prefix]})]
+        rounds += [("reap as root locked", seat), ("collect", seat)]
+        rounds += [("policy", {}), ("boundary", "hub")]
+    first = [("refresh", "one"), ("policy", {"ONE": []})]
+    assert events == [*first, *reaped, *rounds, *rounds]
     refreshes = {
         call.kwargs["service"]: call.args[0]
         for call in env.service_exec.call_args_list
@@ -260,7 +281,7 @@ async def test_relay_isolates_prompts_and_retries(
         {},
     ]
     assert [phase["verdict"] for phase in relay.finished if "verdict" in phase] == [
-        "fail" if first_verdict.endswith("}") else "missing",
+        first_result,
         "pass",
     ]
     assert relay.finished[0]["timed_out"] is planner_times_out
@@ -300,14 +321,21 @@ def test_relay_rejects_a_plan_link_outside_team(
         ('{"passed":true,"score":NaN}', None),
         ('{"passed":Infinity}', None),
         ('{"passed":1e999}', None),
-        ('{"passed":true,"score":-1e999}', None),
+        ('{"passed":true,"score":-1e999}', "true"),
+        ('{"passed":1' + "0" * 308 + "}", None),
+        ('{"passed":1e-9999}', None),
+        ('{"passed":1}', None),
+        ('{"passed":0.5}', None),
+        ('{"passed":null}', None),
+        ('{"passed":true,"n":1' + "0" * 5000 + "}", "true"),
+        ('{"passed":true,"deep":' + _DEEP + "}", None),
         ('{"other":true}', None),
     ],
 )
 async def test_checker_normalizes_json_verdict(
     role_relay: ModuleType, raw: str, expected: str | None
 ) -> None:
-    """A JSON scalar uses its JSON spelling in comparisons with verdict.pass."""
+    """Only a JSON string or true/false counts; true/false use their JSON spelling."""
     relay = role_relay.RoleRelay()
     relay.plan = SimpleNamespace(
         verdict=role_relay.Verdict.model_validate(
@@ -532,6 +560,105 @@ def test_refresh_refuses_a_symlinked_verdict_parent(
     assert result.returncode != 0
     assert "through a symlink" in result.stderr
     assert (root / "elsewhere" / "result.json").read_text() == "kept\n"
+
+
+def test_boundary_refuses_a_push_admitted_before_it(
+    role_relay: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A push held in the real hook while the runner commits the boundary is refused."""
+    from ge_core.harbor import role_relay_git_hook
+
+    root = tmp_path.resolve()
+    bare, work, go = root / "team.git", root / "work", root / "go"
+    _git(root, "init", "--bare", "--initial-branch=main", str(bare))
+    _git(root, "clone", str(bare), str(work))
+    commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit"]
+    _git(work, *commit, "--allow-empty", "-m", "base")
+    _git(work, "push", "origin", "main")
+    base = _git(bare, "rev-parse", "main")
+    policy = bare / "role-prefixes.json"
+    policy.write_text(json.dumps({"build": ["workspace/"]}))
+    os.mkfifo(go)
+    upstream = bare / "hooks" / "pre-receive-upstream"
+    upstream.write_text(f"#!/bin/sh\ncat >/dev/null\necho held >&2\nread x < {go}\n")
+    upstream.chmod(0o755)
+    hook = bare / "hooks" / "pre-receive"
+    hook.write_text(
+        f'#!/bin/sh\nexec "{sys.executable}" "{role_relay_git_hook.__file__}" '
+        f'"{policy}" "{upstream}"\n'
+    )
+    hook.chmod(0o755)
+    (work / "workspace").mkdir()
+    (work / "workspace" / "late.txt").write_text("late\n")
+    _git(work, "add", "-A")
+    _git(work, *commit, "-m", "late")
+    push = subprocess.Popen(
+        ["git", "-C", str(work), "push", "origin", "main"],
+        env={**os.environ, "REMOTE_USER": "build"},
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert push.stderr
+        line = ""
+        while "held" not in line:
+            line = push.stderr.readline()
+            assert line, "the push ended before the hook held it"
+        monkeypatch.setattr(role_relay, "_HUB_GIT", f"git --git-dir={bare}")
+        subprocess.run(["sh", "-c", role_relay._boundary_script("build")], check=True)
+        go.write_text("go\n")
+        assert push.wait() != 0
+        assert "incorrect old value" in push.stderr.read()
+    finally:
+        if push.poll() is None:
+            push.kill()
+            push.wait()
+    assert _git(bare, "rev-parse", "main^") == base
+    assert _git(bare, "ls-tree", "main") == ""
+
+
+@pytest.mark.parametrize("scope", ["global", "system"])
+def test_collect_ignores_git_settings_the_role_wrote(
+    role_relay: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scope: str
+) -> None:
+    """A clean filter in a global or system Git config never runs during the collect."""
+    root = tmp_path.resolve()
+    bare, seed, team, home = (root / n for n in ("team.git", "seed", "team", "home"))
+    _git(root, "init", "--bare", "--initial-branch=main", str(bare))
+    _git(root, "init", "--initial-branch=main", str(seed))
+    _git(
+        seed,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "s",
+    )
+    _git(seed, "push", str(bare), "main")
+    marker = root / "filter-ran"
+    home.mkdir()
+    config = home / ".gitconfig" if scope == "global" else root / "system.gitconfig"
+    config.write_text(f'[filter "x"]\n\tclean = "touch {marker}; cat"\n')
+    (team / "workspace").mkdir(parents=True)
+    (team / "workspace" / ".gitattributes").write_text("* filter=x\n")
+    (team / "workspace" / "a.txt").write_text("a\n")
+    include = root / "gitconfig"
+    include.write_text('[http "http://hub/"]\n\textraHeader = X-Hub: value\n')
+    monkeypatch.setattr(role_relay, "GIT_INCLUDE", str(include), raising=False)
+    monkeypatch.setattr(role_relay, "GIT_CREDENTIALS", str(root / "credentials"))
+    collect = role_relay._collect_script(str(team), str(bare), ["workspace"], "build")
+    env = {"PATH": os.environ["PATH"], "HOME": str(home)}
+    if scope == "system":
+        env["GIT_CONFIG_SYSTEM"] = str(config)
+    result = subprocess.run(
+        ["sh", "-c", collect], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists()
+    assert _git(bare, "show", "main:workspace/a.txt") == "a"
 
 
 @pytest.mark.skipif(

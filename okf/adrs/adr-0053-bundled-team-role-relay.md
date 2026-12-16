@@ -24,11 +24,13 @@ The runner sends each role its own prompt, and the roles exchange plans and
 feedback on the existing team board. `team/` stays on the runner: a role's
 sandbox gets main, which the hub seeds from Harbor's `environment/` upload.
 
-The checker verdict counts only from the top level of a complete JSON object.
-A missing file, invalid or unfinished JSON or a missing key is recorded as
-missing and does not pass, so a fix round runs when one is left. NaN,
-Infinity and a number past double range, such as `1e999`, count as invalid
-JSON. Before each checker run the runner removes the verdict file from the
+The checker verdict counts only from the top level of a complete JSON object,
+and only as a JSON string or `true`/`false`. A missing file, invalid or
+unfinished JSON (NaN and Infinity included), JSON nested too deeply to read, a
+missing key, or a number, null, array or object at the key is recorded as
+missing and does not pass, so a fix round runs when one is left. Numbers
+elsewhere in the file are read without conversion, so their size never matters.
+Before each checker run the runner removes the verdict file from the
 checker's checkout, so only a verdict that run writes counts. That removal
 fails the step under the same symlink and mount check as the clears below.
 
@@ -48,12 +50,19 @@ When a role's CLI ends or is stopped, the runner first kills every process in
 its sandbox whose parent chain reaches the sandbox's PID 1. It spares PID 1, its
 own processes and any command in a live exec, whose chain ends outside the
 sandbox. The role's launch command has returned by then, and the cleanup holds
-the harness's checkpoint lock, so no checkpoint job is running there. No role process
-outlives its phase, so only the running role can change main, and after the
-final checker's folders are collected no identity can push. A role's pushed
-tree is data: the runner reads
-it through Git, and clears a path from it in a sandbox only after the symlink
-and mount check above.
+the harness's checkpoint lock, so no checkpoint job is running there. The
+collect runs Git with no system or global config and copies only the hub
+headers from the seat's include file, so no Git setting the role wrote runs
+code. The runner then empties the push policy and commits on main from the hub.
+Git checks a push's old value of main when the push lands, so that commit
+refuses any push the hook admitted before the policy was emptied. A role's
+pushes therefore reach main only during its own turn, and after the final
+checker's folders are collected no identity can push. A role that runs as root
+in its sandbox can change what later commands there run, such as a binary or
+`/etc/ld.so.preload`, so a process it starts can outlive its phase; that
+process can push only as the same role, during that role's later turns. A
+role's pushed tree is data: the runner reads it through Git, and clears a path
+from it in a sandbox only after the symlink and mount check above.
 Harbor exports that tree and runs the task's grader using its selected verifier
 mode. A separate verifier runs in a separate container on the team's Batch VM.
 

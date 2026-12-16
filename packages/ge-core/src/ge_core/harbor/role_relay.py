@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import json
-import math
 import posixpath
 import re
 import shlex
 import time
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from multi_agent_harness.harbor.agent import (
     CLAUDE_MANAGED_DIR,
     GIT_CREDENTIALS,
+    GIT_INCLUDE,
     HANDOFF,
     LOGS,
     SECRETS,
@@ -167,12 +168,9 @@ def _load_plan(root: Path, seats: list[str]) -> tuple[Plan, dict[str, str]]:
     return plan, prompts
 
 
-def _finite(number: str) -> float:
-    """Read a JSON number, refusing NaN, Infinity and any number past double range."""
-    value = float(number)
-    if not math.isfinite(value):
-        raise ValueError(f"not a finite JSON number: {number}")
-    return value
+def _not_json(constant: str) -> NoReturn:
+    """Refuse NaN and Infinity, which Python's parser accepts but JSON does not."""
+    raise ValueError(f"not JSON: {constant}")
 
 
 def _fence() -> str:
@@ -223,13 +221,21 @@ def _refresh_script(
 
 
 def _collect_script(workdir: str, url: str, folders: list[str], role: str) -> str:
-    """Commit declared folders from disk using a fresh Git index and push normally."""
+    """Commit declared folders from disk with a fresh index and no role Git config."""
     owned = shlex.join(folders)
     remote = shlex.quote(url)
+    helper = shlex.quote(f"store --file={GIT_CREDENTIALS}")
     return (
         f"set -e; cd {shlex.quote(workdir)}; new=$(mktemp -d); "
-        """trap 'find "$new" -delete' EXIT; export GIT_DIR=$new GIT_WORK_TREE=$PWD; """
-        f"git init -q; git fetch -q {remote} main; main=$(git rev-parse FETCH_HEAD); "
+        """trap 'find "$new" -delete' EXIT; export GIT_DIR=$new GIT_WORK_TREE=$PWD """
+        "GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=1 "
+        "GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'; "
+        f"git init -q; git config credential.helper {helper}; "
+        # The role can edit this file, so only its hub headers are copied, as values.
+        f"git config --file {shlex.quote(GIT_INCLUDE)} --get-regexp "
+        """'^http\\..*\\.extraheader$' | while read -r k v; do """
+        """git config --add "$k" "$v"; done; """
+        f"git fetch -q {remote} main; main=$(git rev-parse FETCH_HEAD); "
         f'git read-tree "$main"; git rm -rfq --cached --ignore-unmatch -- {owned}; '
         f'for d in {owned}; do [ -d "$d" ] || continue; '
         'find "./$d" -name .git -prune -exec rm -rf {} +; '
@@ -238,6 +244,17 @@ def _collect_script(workdir: str, url: str, folders: list[str], role: str) -> st
         'if [ "$t" != "$(git rev-parse "$main^{tree}")" ]; then '
         f'c=$(git {_COMMIT_AS} commit-tree "$t" -p "$main" -m {shlex.quote(role)}); '
         f'git push -q {remote} "$c:refs/heads/main"; fi'
+    )
+
+
+def _boundary_script(role: str) -> str:
+    """Move main past any push still in flight once a role's policy is emptied."""
+    message = shlex.quote(f"end of {role}")
+    return (
+        f"set -e; while :; do m=$({_HUB_GIT} rev-parse main); "
+        f'c=$({_HUB_GIT} {_COMMIT_AS} commit-tree "$m^{{tree}}" -p "$m" -m {message}); '
+        f'{_HUB_GIT} update-ref refs/heads/main "$c" "$m" && break; '
+        f'[ "$({_HUB_GIT} rev-parse main)" != "$m" ] || exit 1; done'
     )
 
 
@@ -335,6 +352,9 @@ class RoleRelay(Orchestration):
                 ),
             )
             await self._authorize(team, None)
+            # PR #3941 review: git checks a push's old main as it lands, so this commit
+            # refuses any push the hook admitted under the policy just emptied.
+            await self._hub(team, _boundary_script(role.name))
         result = {
             "role": role.name,
             "fix": fix,
@@ -437,20 +457,20 @@ class RoleRelay(Orchestration):
         )
 
     async def _verdict(self, team: TeamAgent) -> str | None:
-        """Read the checker's verdict from its committed result file."""
+        """Read the checker's verdict: a JSON string, or true/false spelled as JSON."""
         want = self.plan.verdict
         ref = shlex.quote(f"main:{want.file}")
         raw = await self._hub(team, f"{_HUB_GIT} show {ref} 2>/dev/null || true")
         try:
-            verdict = json.loads(raw, parse_constant=_finite, parse_float=_finite)
-        except ValueError:
+            verdict = json.loads(
+                raw, parse_constant=_not_json, parse_float=Decimal, parse_int=Decimal
+            )
+        except (ValueError, RecursionError):
             return None
         value = verdict.get(want.key) if isinstance(verdict, dict) else None
-        if isinstance(value, str):
-            return value
-        if isinstance(value, (bool, int, float)):
+        if isinstance(value, bool):
             return json.dumps(value)
-        return None
+        return value if isinstance(value, str) else None
 
     async def _hub(self, team: TeamAgent, command: str) -> str:
         """Execute a strategy command on the trusted trial hub."""
