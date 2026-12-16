@@ -695,13 +695,19 @@ it("persists an agent roster 403 received on an in-mount disconnect authority ke
     await waitFor(() => expect(first.result.current.error).toBe(forbidden));
     first.unmount();
 
-    // Remount with stale complete replica rows on the base key: refusal must survive.
+    // Remount with stale complete replica rows on the base key: refusal must survive with consistent error status and no extra reset sweep.
+    const removeSpy = vi.spyOn(client, "removeQueries");
     zero.verdicts.mockReturnValue(zeroVerdictMarker("alice", "stale-agent"));
     const second = renderHook(/** Remount roster after authority-key 403 refusal. */ () => useAgentRoster("alice"), { wrapper: Wrapper });
     try {
       expect(second.result.current.data).toBeUndefined();
       expect(second.result.current.error).toBe(forbidden);
+      expect(second.result.current.status).toBe("error");
+      expect(second.result.current.isError).toBe(true);
+      expect(second.result.current.isSuccess).toBe(false);
+      expect(second.result.current.isPending).toBe(false);
       await waitFor(() => expect(rosterQueue.calls).toHaveLength(2));
+      expect(removeSpy).not.toHaveBeenCalled();
       zero.verdicts.mockReturnValue(undefined);
       second.rerender();
       await act(async () => {

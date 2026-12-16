@@ -1154,7 +1154,7 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
       ? { scope, wasZero: false, revokedAt, generation: crypto.randomUUID() }
       : fromZero && !currentAuthority.wasZero ? { ...currentAuthority, wasZero: true } : currentAuthority;
   if (nextAuthority !== authority) setAuthority(nextAuthority);
-  const fallbackBoundary = useZeroFallbackBoundary(queryKey, enabled && fromZero, enabled && rest && !nextAuthority.generation);
+  const fallbackBoundary = useZeroFallbackBoundary(queryKey, enabled && fromZero, enabled && rows === undefined && !nextAuthority.generation);
   const effectiveRevokedAt = revokedAt !== undefined && fallbackBoundary !== undefined
     ? Math.max(revokedAt, fallbackBoundary)
     : revokedAt ?? fallbackBoundary;
@@ -1247,7 +1247,8 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
     isError: false, isPending: false, isLoading: false, isFetching: false, isFetched: true, fallbackEvents };
   if (refused) {
     const error = query.error ?? (gate.refusalError instanceof Error ? gate.refusalError : null);
-    return { ...query, data: undefined, error, isError: error !== null, fallbackEvents };
+    return { ...query, data: undefined, error, status: "error" as const, isSuccess: false,
+      isPending: false, isLoading: false, isError: true, fallbackEvents };
   }
   if (pending || gate.awaitingFreshRest) return { ...query, data: undefined, error: null, status: "pending" as const, isSuccess: false,
     isError: false, isPending: true, isLoading: true, fallbackEvents };
@@ -2865,18 +2866,6 @@ export interface Vault {
   actions: ActionEnvelope;
 }
 
-/**
- * Everything the settings surface needs, in module-contract shape.
- *
- * Its own hook rather than a branch inside `useWorkspace`: the vault has no
- * task and no trial, and threading a `taskId` of `""` through the workspace to
- * reach it would make every existing query fire for a page that wants none of
- * them.
- *
- * Actions deliberately do **not** swallow errors. They also bypass TanStack's
- * mutation cache because it retains variables, and credential drafts contain a
- * write-only secret.
- */
 /** Gate one Vault feed across Zero withdrawal, offline remount fallback, and persistent HTTP refusal. */
 function useVaultFeed<T>(
   queryKey: readonly unknown[],
@@ -2913,6 +2902,18 @@ function useVaultFeed<T>(
   return { data, error, isLoading, restEnabled };
 }
 
+/**
+ * Everything the settings surface needs, in module-contract shape.
+ *
+ * Its own hook rather than a branch inside `useWorkspace`: the vault has no
+ * task and no trial, and threading a `taskId` of `""` through the workspace to
+ * reach it would make every existing query fire for a page that wants none of
+ * them.
+ *
+ * Actions deliberately do **not** swallow errors. They also bypass TanStack's
+ * mutation cache because it retains variables, and credential drafts contain a
+ * write-only secret.
+ */
 export function useVault(
   devUserId: string,
   {

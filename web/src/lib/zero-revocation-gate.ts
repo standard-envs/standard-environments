@@ -114,7 +114,10 @@ function answersOf(client: QueryClient): Answers {
     if (event.type !== "updated") return;
     const { error } = event.query.state;
     if (accessFailure(error)) recordAnswer(answers, event.query, error);
-    else if (isRestSuccess(event)) recordAnswer(answers, event.query);
+    else if (isRestSuccess(event)) {
+      zeroAnsweredByClient.get(client)?.delete(event.query.queryHash);
+      recordAnswer(answers, event.query);
+    }
   });
   return answers;
 }
@@ -447,14 +450,16 @@ export function useZeroRevocationGate({
   };
 }
 
-/** Return a reset timestamp when a feed previously answered by Zero falls back offline, even across remounts. */
+/** Return a reset timestamp when a feed previously answered by Zero falls back offline with older cached REST data. */
 export function useZeroFallbackBoundary(queryKey: QueryKey, fromZero: boolean, fallbackActive: boolean): number | undefined {
   const queryClient = useQueryClient();
   const keyHash = hashKey(queryKey);
   useEffect(/** Track when Zero answers this key so a later offline fallback discards earlier REST cache. */ () => {
     if (fromZero) markZeroFeedAnswered(queryClient, keyHash);
   }, [queryClient, keyHash, fromZero]);
-  if (fromZero) return undefined;
-  if (!fallbackActive) return undefined;
-  return zeroFeedAnsweredAt(queryClient, keyHash);
+  if (fromZero || !fallbackActive) return undefined;
+  const answeredAt = zeroFeedAnsweredAt(queryClient, keyHash);
+  if (answeredAt === undefined) return undefined;
+  const cached = queryClient.getQueryCache().get(keyHash);
+  return cached?.state.data !== undefined ? answeredAt : undefined;
 }
