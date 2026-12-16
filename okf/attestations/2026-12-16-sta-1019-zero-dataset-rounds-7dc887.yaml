@@ -2,16 +2,16 @@
   by: "claude/sta-1019-zero-dataset-rounds"
   at: "2026-12-16T08:53:49.016872Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the Stored dataset rounds paragraph and the new STA-1019 lines against stored_dataset_rounds.py (_replace_rows, public_round, _tie_ranks) and stored_rounds.py. The rest of the note was not re-read."
-  details: "Added that rows store public_row, round_id, tie_rank and row_id, the header sets public_rows, rows are upserted by round key, and signed-in Zero reads them through datasets.rounds."
+  details: "Added that rows store public_row, round_id, tie_rank and row_id, the header sets public_rows, rows are upserted by round key, and signed-in Zero reads them through datasets.rounds.\nRetraction: Retracted: only part of the note was read, so the pass stamp overstated the reread."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/sta-1019-zero-dataset-rounds"
   at: "2026-12-16T08:53:51.303779Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the round computation paragraphs (RoundScope through the STA-135 stored-read sentence) against dataset_leaderboard.py. The diff adds complete_round_order and the live page and its join now order through it with the same five columns and directions; the note does not name the order. The rest of the note was not re-read."
-  details: "No text change needed."
+  details: "No text change needed.\nRetraction: Retracted: only part of the note was read, so the pass stamp overstated the reread."
 - note: "okf/architectures/campaigns.md"
   by: "claude/sta-1019-zero-dataset-rounds"
   at: "2026-12-16T08:53:53.593015Z"

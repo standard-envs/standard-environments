@@ -2021,7 +2021,9 @@ leaderboard GET routes read from `stored_dataset_rounds` / `stored_dataset_round
 `building: true` when unbuilt or definition-marked (affecting both REST routes and the
 Benchmarks Library view on every lane), and `dataset_leaderboard` stays for the completion
 panel action and parity tests; a live `dataset_leaderboard` call still sends four
-statements (one when a dataset has no members).
+statements (one when a dataset has no members). Since 2026-12-16 (STA-1019) the live page,
+the stored snapshot and the stored rows' `tie_rank` all order complete rounds through
+`complete_round_order` (score, then latest completion, digest, pool and number).
 
 Incomplete progress is separate and actionable: every viewer receives the same shared
 communal rounds built over public tasks (`public_task_clause()`), with `missing_tasks`
