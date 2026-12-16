@@ -16,12 +16,12 @@ import "../../styles/blog.css";
     <div class="prose">
       <h2>Install</h2>
       <p>Use Python 3.12 or newer. The <a href="https://pypi.org/project/standardenvs/">standardenvs</a> package installs the <code>se</code> command and its <code>ge</code> alias.</p>
-      <p>Install with <code>uv</code> as a standalone tool.</p>
+      <p>For account and gateway commands, install <code>se</code> as a standalone tool with <code>uv</code>.</p>
       <div class="codeBlock"><pre><code>uv tool install standardenvs==0.1.0</code></pre></div>
-      <p>Or use <code>pip</code> in an active virtual environment.</p>
+      <p>For <code>se task init</code>, use <code>pip</code> instead. Activate a virtual environment with Harbor 0.28.0 installed and run the following command there. The standalone <code>uv</code> tool uses a separate environment.</p>
       <div class="codeBlock"><pre><code>pip install standardenvs==0.1.0</code></pre></div>
       <p>Run <code>se --help</code> to check the installation.</p>
-      <p>For local Docker runs, install and start Docker and put <a href="https://harborframework.com/docs">Harbor</a> 0.28.0 on your PATH. <code>se task init</code> also needs Harbor in the same Python environment as <code>se</code>. Account and gateway commands work without Harbor or Docker.</p>
+      <p>For local Docker runs, install and start Docker and put <a href="https://harborframework.com/docs">Harbor</a> 0.28.0 on your PATH. Account and gateway commands work without Harbor or Docker.</p>
 
       <h2>Authenticate</h2>
       <p>Create a key in your Standard Environments account under <strong>Settings → API keys</strong>. Replace <code>&lt;your-platform-host&gt;</code> with your platform hostname, then paste the <code>ge-sk-</code> key at the prompt.</p>

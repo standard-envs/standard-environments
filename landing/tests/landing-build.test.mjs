@@ -41,6 +41,8 @@ test("the CLI reference is built and indexed as a public page", () => {
     "uv tool install standardenvs==0.1.0",
     "pip install standardenvs==0.1.0",
   ]);
+  assert.match(html, /<code>se --help<\/code>/);
+  assert.match(document.querySelector(".prose").textContent, /se task init.*pip.*Harbor 0\.28\.0/);
   assert.doesNotMatch(html, /first PyPI release is pending/);
   assert.match(html, /reference solution for a score of 1 only if the no-op earns a clean 0/);
   assert.doesNotMatch(html, /dev\.standardenvs\.com|github\.com\/davidbzyk\/general-environments/);
