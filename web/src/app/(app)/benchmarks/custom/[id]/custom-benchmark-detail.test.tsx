@@ -129,7 +129,7 @@ import {
   runGroupWith,
   serve,
 } from "./custom-benchmark-detail.test-support";
-import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import {
   page as modelPage, row as modelRow, saved as savedModel, settings as modelSettings, SETUP as MODEL_SETUP,
 } from "@/components/leaderboard-model-groups.test-support";
@@ -3291,4 +3291,45 @@ it("offers Update all from replicated Zero behindForks with 0 GET /behind-forks/
   await user.click(screen.getByRole("button", { name: "Benchmark actions" }));
   expect(await screen.findByRole("menuitem", { name: "Update all to latest version" })).toBeVisible();
   expect(fetchBehindSummary).not.toHaveBeenCalled();
+});
+
+it("does not refetch custom benchmark detail on initial SSE ready while served from Zero, yet still rechecks on change, resync and reconnect", /** Confirm Zero-answered detail skips initial ready catch-up while preserving change, resync and reconnect recovery. */ async () => {
+  synced.benchmark = zeroCustomBenchmark({
+    benchmarkId: BENCHMARK_ID,
+    ownerId: "someone-else",
+    name: "Shared Zero Detail",
+    description: "Loaded from Zero replica",
+  });
+  serve([member(1)]);
+  const fetchDetail = vi
+    .mocked(customBenchmarksApi.fetchCustomBenchmark)
+    .mockResolvedValue(customBenchmark({ ownerId: "someone-else", canEdit: false, name: "Shared Zero Detail" }));
+  fetchDetail.mockClear();
+  const subject = `comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`;
+  installFakeEventSource();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  render(
+    <LiveQueryProvider client={client}>
+      <CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="tasks" />
+    </LiveQueryProvider>,
+  );
+
+  expect(await screen.findByRole("heading", { name: "Shared Zero Detail" })).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+  await act(async () => { markReady(); });
+  expect(fetchDetail).not.toHaveBeenCalled();
+
+  await act(async () => { emitChange([subject]); });
+  await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(1));
+
+  await act(async () => { FakeSource.instances.at(-1)!.emit("resync"); });
+  await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(2));
+
+  await act(async () => {
+    const stream = FakeSource.instances.at(-1)!;
+    stream.onerror?.();
+    stream.emit("ready");
+  });
+  await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(3));
 });

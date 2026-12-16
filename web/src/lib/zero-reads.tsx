@@ -1090,7 +1090,7 @@ type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string,
   /** A list with an event-backed fallback must re-read after its replica disconnects. */ readonly fallbackOnDisconnect?: boolean;
   /** Held rows run the deadline too, for a read whose caller cannot show them as the asked id's answer. */ readonly heldExpires?: boolean } & (
   | { readonly emptyIsPending?: boolean; readonly emptyIsAnswer?: false }
-  | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true }
+  | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true | "initial" }
 );
 
 /** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer, up to the deadline (the id before's rows with `keepWhilePending`); undefined, so REST answers,
@@ -1399,17 +1399,22 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
       if (!active) return;
       const picked = [...(rows as Iterable<Row>)].map(pick);
       if (picked.length) { seen = true; markFirstRows(); }
-      const complete = resultType === "complete";
+      const incomplete = resultType === "incomplete";
+      const complete = resultType === "complete" || incomplete;
       setRead((previous) => {
         const shown = previous?.zero === zero && previous.id === id && !!previous.rows;
+        const wasNonEmpty = previous?.zero === zero && previous.id === id && (previous.rows?.length ?? 0) > 0;
         // A re-sync's partial answer keeps the rows already shown (Open questions Q1, 2026-11-06).
         if (!complete && shown) return previous;
         // With `keepWhilePending`, the id before's rows are kept until this id's first complete answer.
         // Review finding (#1932), shown invalid: holding follows the last id read, so a quick second Only mine change can show loading
         // where the first would hold; each path shows only the new submitter's rows or loading, never the other setting's.
         const held = heldRowsFor(previous, zero, id, keepWhilePending);
-        if (!emptyIsAnswer && (seen || shown) && !picked.length && complete) return { zero, id, epoch, complete, held, revokedAt: Date.now() };
-        return { zero, id, epoch, complete, held, rows: complete && (emptyIsAnswer || picked.length) ? picked : undefined };
+        if (incomplete) return { zero, id, epoch, complete, held, rows: undefined };
+        if (emptyIsAnswer !== true && (seen || (emptyIsAnswer === "initial" ? wasNonEmpty : shown)) && !picked.length && complete) {
+          return { zero, id, epoch, complete, held, revokedAt: Date.now() };
+        }
+        return { zero, id, epoch, complete, held, rows: complete && (Boolean(emptyIsAnswer) || picked.length) ? picked : undefined };
       });
     });
     return () => { active = false; view.destroy(); };
@@ -1573,21 +1578,25 @@ const openRunGroupList = (zero: Zero<Schema>, key: string): FileView => {
     addListener(listener) {
       let rowsSnap: { rows: ZeroRunGroupRow[]; complete: boolean } | undefined;
       let idsSnap: { ids: string[]; complete: boolean } | undefined;
-      /** Emit filtered rows with `"complete"` only when both views are complete and every listed id has a row. */
+      /** Emit filtered rows when complete, `[]` when empty, or `"incomplete"` when any listed id lacks a row. */
       const emit = () => {
         if (destroyed) return;
         if (!rowsSnap?.complete || !idsSnap?.complete) {
           listener([], "unknown");
           return;
         }
+        if (idsSnap.ids.length === 0) {
+          listener([], "complete");
+          return;
+        }
         const idSet = new Set(idsSnap.ids);
         const byId = new Set(rowsSnap.rows.map((row) => row.groupId));
-        const allPresent = idsSnap.ids.length > 0 && idsSnap.ids.every((groupId) => byId.has(groupId));
+        const allPresent = idsSnap.ids.every((groupId) => byId.has(groupId));
         // Reviewed 2026-11-28 (PR 2934): asymmetric updates between the two views fail safe:
-        // a new id without a row or a dropped row emits [] -> REST; a dropped id is filtered out
+        // a new id without a row or a dropped row emits "incomplete" -> REST; a dropped id is filtered out
         // by `idSet`; a new row before its id keeps the prior complete list until `idsView` fires
         // in the same synchronous `applyDiffs` poke (or next poke), never exposing unlisted rows.
-        listener(allPresent ? rowsSnap.rows.filter((row) => idSet.has(row.groupId)) : [], "complete");
+        listener(allPresent ? rowsSnap.rows.filter((row) => idSet.has(row.groupId)) : [], allPresent ? "complete" : "incomplete");
       };
       const stopRows = rowsView.addListener(/** Track `forSource` summary rows and readiness. */ (rows, resultType) => {
         rowsSnap = { rows: [...(rows as Iterable<ZeroRunGroupRow>)].map(pickRunGroupRow), complete: resultType === "complete" };
@@ -1611,11 +1620,9 @@ const openRunGroupList = (zero: Zero<Schema>, key: string): FileView => {
 const pickRunGroupRow = ({ groupId, summary }: ZeroRunGroupRow): ZeroRunGroupRow => ({ groupId, summary });
 
 /** Every stored group row of a source once both `forSource` and `idsForSource` are server-complete
- *  and every listed group id has a summary row; REST answers otherwise. */
+ *  and every listed group id has a summary row; an initial empty list is `[]`, and an incomplete one falls back to REST. */
 export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  // Reviewed 2026-11-28 (PR 2934): `emptyIsAnswer` stays off as on main so an empty source
-  // or incomplete summary list (emitted as [] complete) falls back to REST.
-  return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled, { read: "runGroups.forSource" });
+  return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled, { emptyIsAnswer: "initial", read: "runGroups.forSource" });
 }
 
 /** The replica view of the viewer's own group rows of one source, keyed by the source's kind and id. */

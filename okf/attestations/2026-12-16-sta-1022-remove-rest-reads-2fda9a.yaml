@@ -1,0 +1,56 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T04:35:30.363179Z"
+  kind: reread
+  status: pass
+  method: "Re-read campaigns.md lines 156-162 against campaign-board.tsx:183-190,216-243, campaigns.py:1118-1120,1716,1744,1843,1969,2014-2017,2131-2132, run_groups.py:1910-1911, and 20261202_campaign_viewers.py:17-43. Rest of note not re-read."
+  details: "STA-1022: explain why viewers=[] keeps the REST fallback (carried/adopted outside-score contributors and mid-launch claims rely on backfill)."
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T04:35:32.659062Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md lines 1049-1064 against web/src/lib/live-events.tsx:81,200-215 and custom-benchmark-detail.tsx:277-278,301-311. Rest of note not re-read."
+  details: "STA-1022: document catchUp=false without since for function callbacks such as Zero-backed custom-benchmark-detail."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T04:35:34.937295Z"
+  kind: reread
+  status: pass
+  method: "Re-read zero-display-sync.md lines 478-480 and 694-696 against custom-benchmark-detail.tsx:306-310 and zero-reads.tsx:1387-1441,1565-1619. Rest of note not re-read."
+  details: "STA-1022: document comparisonDefinition catchUp=false when fromZero and initial empty runGroups.idsForSource returning 0 groups without REST."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T04:35:37.252928Z"
+  kind: reread
+  status: pass
+  method: "Re-read custom-benchmarks.md lines 332-335 against zero-reads.tsx:1387-1441,1565-1619 and custom-benchmark-detail.tsx:277-278,306-310. Rest of note not re-read."
+  details: "STA-1022: distinguish initial complete empty runGroups.idsForSource (0 groups, 0 REST) from incomplete or post-rows empty fallback."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T04:35:39.635209Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/in-app-docs.md for ready, catchUp, readBefore, emptyIsAnswer, and runGroups (no hits); did not re-read the note."
+  details: "Dependency-only: live-events.md updated for catchUp=false on function callbacks without since."
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T04:36:28.598964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/analyze-board.md for runGroups.forSource, idsForSource, emptyIsAnswer, catchUp, readBefore, comparisonDefinition, and comparison_definition (no hits); did not re-read the note."
+  details: "Dependency-only: custom-benchmarks.md updated for initial empty runGroups.idsForSource."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T04:36:30.861261Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/benchmark-builder.md for runGroups.forSource, idsForSource, emptyIsAnswer, catchUp, readBefore, comparisonDefinition, and comparison_definition (no hits); did not re-read the note."
+  details: "Dependency-only: custom-benchmarks.md updated for initial empty runGroups.idsForSource."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agy/sta-1022-remove-rest-reads"
+  at: "2026-12-16T04:36:33.146265Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/research/randombench-hardening-2026-11/README.md for runGroups.forSource, idsForSource, emptyIsAnswer, catchUp, readBefore, comparisonDefinition, and comparison_definition (no hits); did not re-read the note."
+  details: "Dependency-only: custom-benchmarks.md updated for initial empty runGroups.idsForSource."

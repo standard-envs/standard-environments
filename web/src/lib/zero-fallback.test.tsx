@@ -128,12 +128,12 @@ it("has a case for every reason in the registry that this file or the leaderboar
   expect([...Object.keys(CASES), ...elsewhere].sort()).toEqual(Object.keys(registry.reasons).sort());
 });
 
-it("reports a list read's complete empty answer as no-row", async () => {
+it("reports an incomplete list read as no-row, while a complete empty list stays Zero", async () => {
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(2));
   act(() => {
     sync.listeners[0]([], "complete");
-    sync.listeners[1]([], "complete");
+    sync.listeners[1]([{ groupId: "g1" }], "complete");
   });
   await waitFor(() => expect(fallbacks()).toEqual(["runGroups.forSource: no-row"]));
 });

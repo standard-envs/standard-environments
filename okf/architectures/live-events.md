@@ -1052,7 +1052,8 @@ hears re-reads once; "hears" means the subjects the `ready` frame lists as kept,
 server refused on an earlier stream and accepts now re-reads too. When a subscription joins a stream that already hears its subject, it
 re-reads only if a frame for that subject arrived after its query's read began.
 A subscription can ask for no catch-up (`catchUp` false on `useLiveSubjects` or
-`LiveEvents.add`). A newly ready stream then re-reads it only for a subject an earlier `ready`
+`LiveEvents.add`, including function-callback subscriptions with no `since` such as a
+Zero-backed custom benchmark detail's grant listener). A newly ready stream then re-reads it only for a subject an earlier `ready`
 left out, or when its query's read began before it subscribed, as a cached read does when a panel
 reopens. Frames, a drop, `resync` and failed-read retries treat it like any other subscription.
 `RunGroupsTable` asks for this on an expanded row whose Zero row says nothing is running, so the

@@ -1,10 +1,11 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { Identity } from "@/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { installFakeEventSource } from "@/lib/live-events.test-support";
+import { installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { useLiveSubjects } from "@/lib/live-events";
 import { ZeroReadProvider } from "@/lib/zero-reads";
 import * as api from "./run-groups-client";
 import { useRunGroups } from "./run-groups-hooks";
@@ -107,9 +108,9 @@ function wrapper() {
   /** Provide query cache and live replica context. */
   return function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <QueryClientProvider client={client}>
+      <LiveQueryProvider client={client}>
         <ZeroReadProvider>{children}</ZeroReadProvider>
-      </QueryClientProvider>
+      </LiveQueryProvider>
     );
   };
 }
@@ -285,6 +286,27 @@ it("switches from REST fallback to Zero once a missing summary row arrives", /**
   await waitFor(/** Confirm the rendered row switched to Zero's summary. */ () => expect(view.result.current.data?.items.find(/** Match MISSING. */ (g) => g.groupId === MISSING)?.environment).toBe("docker"));
   expect(view.result.current.data?.items.map(/** Extract group ids. */ (g) => g.groupId)).toEqual([MISSING, SAFE]);
   expect(fetchSpy).toHaveBeenCalledTimes(1);
+  view.unmount();
+});
+
+it("treats an initial complete empty idsForSource as 0 groups with 0 REST calls, even after SSE ready", /** Verify empty Zero run-group list avoids REST and ready catch-up. */ async () => {
+  const fetchSpy = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+  const view = renderHook(/** Mount the run groups hook beside an active live stream. */ () => {
+    useLiveSubjects(["other:1"], ["other"]);
+    return useRunGroups("viewer", SOURCE, { limit: 50, offset: 0 });
+  }, { wrapper: wrapper() });
+
+  await waitFor(/** Wait for both views to open. */ () => expect(sync.views).toHaveLength(2));
+  act(/** Deliver complete empty views from Zero. */ () => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+  await waitFor(/** Let LiveEvents open its stream. */ () => expect(streamSubjects()).toContain("other:1"));
+  act(/** Deliver SSE ready on the open stream. */ () => { markReady(); });
+
+  await waitFor(/** Confirm Zero answered an empty page. */ () => expect(view.result.current.data).toEqual({ items: [], total: 0, limit: 50, offset: 0 }));
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(streamSubjects()).toEqual(["other:1"]);
   view.unmount();
 });
 
