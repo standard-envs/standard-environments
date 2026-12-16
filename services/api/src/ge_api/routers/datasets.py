@@ -172,7 +172,7 @@ def publication_filters(
             if value.strip()
         )
     )
-    return PublicationFilters(q.strip(), domains, capabilities, search_tasks)
+    return PublicationFilters(q, domains, capabilities, search_tasks)
 
 
 Filters = Annotated[PublicationFilters, Depends(publication_filters)]
