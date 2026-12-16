@@ -93,12 +93,13 @@ async function start(view: string, initial: Props) {
     throw new TypeError(`unplanned fetch: ${String(input)}`);
   }));
   window.history.pushState({}, "", `/benchmarks/custom/${initial.benchmarkId}?view=${view}`);
-  const restPages = { starts: [] as string[], aborts: [] as string[], waiting: [] as { offset: number; resolve: (page: customBenchmarksApi.CustomBenchmarkMemberPage) => void }[] };
+  const restPages = { starts: [] as string[], aborts: [] as string[], waiting: [] as { offset: number; limit: number; resolve: (page: customBenchmarksApi.CustomBenchmarkMemberPage) => void }[] };
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(/** Hold each REST page until a step answers it. */ (_id, asked, signal) => {
     const offset = asked?.offset ?? 0;
+    const limit = asked?.limit ?? 500; // the client's default page size, which the API's SELECT also caps
     restPages.starts.push(`offset${offset}@${now()}`);
     return new Promise((resolve, reject) => {
-      restPages.waiting.push({ offset, resolve });
+      restPages.waiting.push({ offset, limit, resolve });
       signal?.addEventListener("abort", /** Record the abort and end the page. */ () => { restPages.aborts.push(`offset${offset}@${now()}`); reject(signal.reason); });
     });
   });
@@ -153,11 +154,14 @@ async function start(view: string, initial: Props) {
       await act(/** The replica answers unknown. */ async () => { listener([], "unknown"); });
       await flush();
     },
-    /** Answer the waiting REST page 0 with every member of a *total*-member list. */
-    async resolveRest(total: number) {
-      const waiting = restPages.waiting.find(/** REST page 0. */ (entry) => entry.offset === 0);
-      expect(waiting, "REST page 0 is waiting").toBeDefined();
-      await act(/** REST answers. */ async () => { waiting!.resolve({ items: taskIds(total).map(/** The REST member at this place. */ (_, ordinal) => restMember(ordinal)), total, limit: 500, offset: 0 }); });
+    /** Answer the waiting REST page at *offset* of a *total*-member list with its next *count* members, never more than the page asked for. */
+    async resolveRest(total: number, offset = 0, count = total - offset) {
+      const index = restPages.waiting.findIndex(/** The REST page at this offset. */ (entry) => entry.offset === offset);
+      expect(index, `REST page at offset ${offset} is waiting`).toBeGreaterThanOrEqual(0);
+      const [waiting] = restPages.waiting.splice(index, 1);
+      expect(count, `REST page at offset ${offset} holds at most its limit`).toBeLessThanOrEqual(waiting.limit);
+      const items = Array.from({ length: count }, /** The REST member at this place. */ (_, place) => restMember(offset + place));
+      await act(/** REST answers. */ async () => { waiting.resolve({ items, total, limit: waiting.limit, offset }); });
       await flush();
     },
     /** Re-render with *props*, waiting for the window an enabled read opens. */
@@ -293,7 +297,7 @@ it("waits under 3 s more for a first page that comes just before the deadline", 
   expect(await run.finish()).toEqual(finished(2, ["offset0@5999"]));
 });
 
-it("keeps REST's late rows until the whole Zero list replaces them", /** First page at 200, REST at 3 200 answers at 3 300, the rest of Zero at 4 000. */ async () => {
+it("keeps REST's late rows until the whole Zero list replaces them", /** First page at 200, REST from 3 200 answers 500 rows at 3 300 and 101 at 3 400, the rest of Zero at 4 000. */ async () => {
   const run = await start("t6-late-rest-zero", { benchmarkId: A, enabled: true });
   await run.to(200);
   await run.window(A, 601, 0);
@@ -302,12 +306,16 @@ it("keeps REST's late rows until the whole Zero list replaces them", /** First p
   await run.to(3200);
   expect(run.state()).toMatchObject({ list: "rest", rest: ["offset0@3200"] });
   await run.to(3300);
-  await run.resolveRest(601);
-  expect(run.state()).toMatchObject({ list: "rest", rows: 601, fromZero: false, waiting: false });
+  await run.resolveRest(601, 0, 500);
+  expect(run.state()).toMatchObject({ list: "rest", rows: null, rest: ["offset0@3200", "offset500@3300"] });
+  await run.to(3400);
+  await run.resolveRest(601, 500, 101);
+  expect(run.state()).toMatchObject({ list: "rest", rows: 601, fromZero: false, waiting: false, rest: ["offset0@3200", "offset500@3300"] });
+  expect(run.ids()).toEqual(taskIds(601));
   await run.to(4000);
   await run.window(A, 601, 1);
   await run.window(A, 601, 2);
-  expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, waiting: false, rest: ["offset0@3200"] });
+  expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, waiting: false, rest: ["offset0@3200", "offset500@3300"] });
   expect(run.ids()).toEqual(taskIds(601));
   expect(await run.finish()).toEqual(finished(3));
 });
