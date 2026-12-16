@@ -1,0 +1,42 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-878b-reader-shadow-totals"
+  at: "2026-12-16T16:57:11.527215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched campaigns.md for analyze-board, leaderboard_task_totals, leaderboard totals, reader and audience: its one analyze-board citation (line 63) is 'Round completion on a Standard saved group', not the Leaderboard totals section this PR edits; lines 156 and 242 concern campaign_keys and the Zero audience check. The rest of the note was not read."
+  details: "analyze-board.md adds the STA-878b paragraph on stored reader totals and their manifest; nothing campaigns.md cites from it changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-878b-reader-shadow-totals"
+  at: "2026-12-16T16:57:13.941742Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (it adds the LeaderboardTotalsAudience import and export). Searched each note for tables/__init__, LeaderboardTotals, leaderboard_totals, leaderboard_task_totals and totals_audiences: compute-usage-metering.md, in-app-docs.md and task-qa.md name none; run-submission.md names tables/__init__ only at lines 330, 339 and 348 for the org, repo-import and repo-source exports. The notes were not otherwise read."
+  details: "One new table export; nothing these notes describe changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-878b-reader-shadow-totals"
+  at: "2026-12-16T16:57:13.941742Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (it adds the LeaderboardTotalsAudience import and export). Searched each note for tables/__init__, LeaderboardTotals, leaderboard_totals, leaderboard_task_totals and totals_audiences: compute-usage-metering.md, in-app-docs.md and task-qa.md name none; run-submission.md names tables/__init__ only at lines 330, 339 and 348 for the org, repo-import and repo-source exports. The notes were not otherwise read."
+  details: "One new table export; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-878b-reader-shadow-totals"
+  at: "2026-12-16T16:57:13.941742Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (it adds the LeaderboardTotalsAudience import and export). Searched each note for tables/__init__, LeaderboardTotals, leaderboard_totals, leaderboard_task_totals and totals_audiences: compute-usage-metering.md, in-app-docs.md and task-qa.md name none; run-submission.md names tables/__init__ only at lines 330, 339 and 348 for the org, repo-import and repo-source exports. The notes were not otherwise read."
+  details: "One new table export; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-878b-reader-shadow-totals"
+  at: "2026-12-16T16:57:13.941742Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/__init__.py changed (it adds the LeaderboardTotalsAudience import and export). Searched each note for tables/__init__, LeaderboardTotals, leaderboard_totals, leaderboard_task_totals and totals_audiences: compute-usage-metering.md, in-app-docs.md and task-qa.md name none; run-submission.md names tables/__init__ only at lines 330, 339 and 348 for the org, repo-import and repo-source exports. The notes were not otherwise read."
+  details: "One new table export; nothing these notes describe changed."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/sta-878b-reader-shadow-totals"
+  at: "2026-12-16T16:59:42.300208Z"
+  kind: reread
+  status: pass
+  method: "Whole reread: read all lines of the note in full, uncut; checked decisions 7-8 and the consequences against the migration's literal trigger SQL, benchmark_reader_totals (covered, reader_states, reader_writes, store_readers, _isolated, _uncovered, backfill_reader_totals), leaderboard_totals.store_task_totals, the score_projection start pass and benchmark_deletion's two windows; dry run 4 on scratch PostgreSQL 18 passed steps 1-10."
+  details: "Decisions 7-8 and consequences for STA-878b's reader rows, manifest, triggers, drain, failed-write recovery and deletion"
