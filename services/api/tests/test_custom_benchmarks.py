@@ -34,6 +34,7 @@ from ge_api.services import (
     campaign_cells,
     campaigns,
     comparison_verdicts,
+    human_review_access,
     score_projection,
 )
 from ge_api.services.analyze_rebuild import LISTING
@@ -622,7 +623,9 @@ async def test_an_archived_or_published_benchmark_refuses_its_owners_change(
     ended, closed = AsyncMock(), AsyncMock()
     monkeypatch.setattr(campaigns, "end_benchmark_campaigns", ended)
     monkeypatch.setattr(cb, "close_benchmark_pages", closed)
-    session = Session(scalar=[held], scalars=[[held.benchmark_id]])
+    # Archive reads the row twice: its unlocked Edit check, then its locked load.
+    reads = [held, held] if change == "archive" else [held]
+    session = Session(scalar=reads, scalars=[[held.benchmark_id]])
 
     with pytest.raises(CustomBenchmarkConflict, match=message):
         if change == "update":
@@ -648,7 +651,7 @@ async def test_archiving_a_published_benchmark_ends_its_campaigns_and_its_pages(
     ended, closed = AsyncMock(), AsyncMock()
     monkeypatch.setattr(campaigns, "end_benchmark_campaigns", ended)
     monkeypatch.setattr(cb, "close_benchmark_pages", closed)
-    session = Session(scalar=[held], scalars=[[held.benchmark_id, other]])
+    session = Session(scalar=[held, held], scalars=[[held.benchmark_id, other]])
     published = visibility == "public"
 
     archived = await cb.archive_custom_benchmark(session, ADMIN, held.benchmark_id)
@@ -666,6 +669,69 @@ async def test_archiving_a_published_benchmark_ends_its_campaigns_and_its_pages(
         if published
         else []
     )
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [{}, {"archived_at": LATER}, {"visibility": "public"}],
+    ids=["live", "archived", "published"],
+)
+async def test_archiving_takes_the_benchmark_review_key_before_its_row(
+    monkeypatch: pytest.MonkeyPatch,
+    member_locks: Any,
+    rebuilds: Mock,
+    columns: dict[str, Any],
+) -> None:
+    """Archive takes the benchmark's review key between an unlocked Edit check and its
+    locked Edit load: a writer holding it commits first or reads the flag (STA-900)."""
+    held = benchmark(**columns)
+    monkeypatch.setattr(campaigns, "end_benchmark_campaigns", AsyncMock())
+    monkeypatch.setattr(cb, "close_benchmark_pages", AsyncMock())
+    session = Session(scalar=[held, held], scalars=[[held.benchmark_id]])
+    trace = Mock()
+    for name, op in (
+        ("lock_benchmark_reviews", AsyncMock()),
+        ("scalar", AsyncMock(wraps=session.scalar)),
+        ("flush", AsyncMock(wraps=session.flush)),
+    ):
+        trace.attach_mock(op, name)
+        owner = human_review_access if name == "lock_benchmark_reviews" else session
+        monkeypatch.setattr(owner, name, op)
+    trace.attach_mock(member_locks.benchmark, "lock_benchmark_writes")
+
+    if columns:
+        with pytest.raises(CustomBenchmarkConflict):
+            await cb.archive_custom_benchmark(session, OWNER, held.benchmark_id)
+    else:
+        await cb.archive_custom_benchmark(session, OWNER, held.benchmark_id)
+
+    calls = [entry[0] for entry in trace.mock_calls]
+    assert calls[:3] == ["scalar", "lock_benchmark_reviews", "scalar"]
+    assert calls[3:] == ([] if columns else ["lock_benchmark_writes", "flush"])
+    trace.lock_benchmark_reviews.assert_awaited_once_with(session, held.benchmark_id)
+    check, load = (entry.args[0] for entry in trace.scalar.await_args_list)
+    assert check._for_update_arg is None
+    assert load._for_update_arg is not None
+
+
+async def test_archiving_refuses_a_caller_without_edit_access_before_the_review_key(
+    monkeypatch: pytest.MonkeyPatch, member_locks: Any
+) -> None:
+    """A caller whose unlocked Edit check finds no row is refused before the review key,
+    so a forbidden archive holds off no review writer (STA-900)."""
+    held = benchmark()
+    session = Session(scalar=[None])
+    reviews = AsyncMock()
+    monkeypatch.setattr(human_review_access, "lock_benchmark_reviews", reviews)
+    load = AsyncMock(wraps=cb.load_owned)
+    monkeypatch.setattr(cb, "load_owned", load)
+
+    with pytest.raises(CustomBenchmarkNotFound):
+        await cb.archive_custom_benchmark(session, OWNER, held.benchmark_id)
+
+    load.assert_awaited_once_with(session, OWNER, held.benchmark_id, edit=True)
+    reviews.assert_not_awaited()
+    member_locks.benchmark.assert_not_awaited()
 
 
 def test_each_family_keeps_its_highest_version_in_first_seen_order() -> None:

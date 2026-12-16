@@ -36,6 +36,7 @@ from ge_api.services.custom_benchmarks import (
     close_listing,
     publication_changed,
 )
+from ge_api.services.human_review_access import lock_benchmark_reviews
 from ge_api.services.lock_order import lock_owners
 from ge_api.services.owned_run_deletion import (
     TERMINAL_STATUSES,
@@ -128,15 +129,18 @@ async def _deletable(
     benchmark_id: UUID,
     *,
     for_no_key_update: bool = False,
+    lock: bool = True,
 ):
     """The locked, freshly read benchmark and its last activity, or not found for
-    anyone D1/D8 refuses."""
-    benchmark = await session.scalar(
+    anyone D1/D8 refuses; with *lock* false, only that refusal, locking nothing."""
+    query = (
         sa.select(CustomBenchmark)
         .where(CustomBenchmark.benchmark_id == benchmark_id)
-        .with_for_update(key_share=for_no_key_update)
         .execution_options(populate_existing=True)
     )
+    if lock:
+        query = query.with_for_update(key_share=for_no_key_update)
+    benchmark = await session.scalar(query)
     if benchmark is None:
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
     idle_since = await last_activity(session, benchmark)
@@ -144,8 +148,9 @@ async def _deletable(
         if is_published(benchmark) and benchmark.owner_id == principal.user_id:
             raise CustomBenchmarkConflict(PUBLISHED_LOCKED)
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
-    await _refuse_pinned_skills(session, benchmark_id)
-    await _refuse_pinned_reports(session, benchmark_id)
+    if lock:
+        await _refuse_pinned_skills(session, benchmark_id)
+        await _refuse_pinned_reports(session, benchmark_id)
     return benchmark, idle_since
 
 
@@ -288,6 +293,10 @@ async def delete_benchmark(
         held = await lock_job_identities(
             session, await preview_job_ids(session, preview_token, owner_id=previewer)
         )
+    # D1/D8 first, unlocked, so a refused caller takes no review key; the key is held
+    # until admission commits the start, so a review writer commits first (STA-900).
+    await _deletable(session, principal, benchmark_id, lock=False)
+    await lock_benchmark_reviews(session, benchmark_id)
     benchmark, _ = await _deletable(
         session, principal, benchmark_id, for_no_key_update=True
     )
@@ -333,6 +342,10 @@ async def delete_benchmark(
     # Re-locked and re-read: the runs went over many commits, so the benchmark may
     # have gone public or seen new activity since the check above.
     try:
+        # Admission's commit released the review key: taken again after the unlocked
+        # check and before the row, as at the start (STA-900).
+        await _deletable(session, principal, benchmark_id, lock=False)
+        await lock_benchmark_reviews(session, benchmark_id)
         benchmark, _ = await _deletable(session, principal, benchmark_id)
     except (CustomBenchmarkNotFound, CustomBenchmarkConflict):
         await session.rollback()

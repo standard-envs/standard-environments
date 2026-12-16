@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -38,6 +39,7 @@ from ge_api.services.human_review_contract import (
     WAITING_ARTIFACT_CODES as _WAITING_ARTIFACT_CODES,
 )
 from ge_api.services.job_deployment import launch_deployment
+from ge_api.services.lock_order import lock_keys
 from ge_api.services.run_groups import can_see_run_group
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.ports.identity import Principal
@@ -45,6 +47,8 @@ from ge_core.ports.runner import RunStatus
 
 PRESENTATION_POLICY = "ge-blind-html-v1"
 _TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
+_READ_ONLY = "this benchmark is read-only"
+_EDIT_REQUIRED = "benchmark Edit access is required to record your review"
 
 
 class HumanReviewNotFound(LookupError):
@@ -57,6 +61,13 @@ class HumanReviewConflict(ValueError):
 
 class HumanReviewReadOnly(PermissionError):
     """A View recipient may inspect but cannot record a personal outcome."""
+
+
+def _read_only(
+    archived_at: datetime | None, deletion_started_at: datetime | None
+) -> bool:
+    """An archived benchmark, or one whose deletion started, takes no review writes."""
+    return archived_at is not None or deletion_started_at is not None
 
 
 def _digest(value: Any) -> str:
@@ -107,13 +118,10 @@ async def _authorize(
         if found is None:
             raise HumanReviewNotFound("no human review benchmark")
         benchmark, can_write = found
-        if (
-            benchmark.archived_at is not None
-            or benchmark.deletion_started_at is not None
-        ):
+        if _read_only(benchmark.archived_at, benchmark.deletion_started_at):
             can_write = False
             if write:
-                raise HumanReviewReadOnly("this benchmark is read-only")
+                raise HumanReviewReadOnly(_READ_ONLY)
     task_query = (
         sa.select(Task)
         .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
@@ -136,9 +144,7 @@ async def _authorize(
     if len(visible) != len(tasks):
         raise HumanReviewNotFound("no human review task")
     if write and not can_write:
-        raise HumanReviewReadOnly(
-            "benchmark Edit access is required to record your review"
-        )
+        raise HumanReviewReadOnly(_EDIT_REQUIRED)
     return group, can_write
 
 
@@ -264,12 +270,82 @@ def _rounds_of(family: TaskFamily) -> sa.ColumnElement[bool]:
     )
 
 
-async def _lock_scope(session: AsyncSession, scope: _Scope, family: TaskFamily) -> None:
-    """Serialize preparation and opens of one task's comparison until commit."""
+def review_family_key(family: TaskFamily) -> str:
+    """The key every review writer of *family* holds shared and removing its versions
+    holds exclusive, so removal waits for, or holds off, its writers in every scope."""
+    return f"human-review-family:{json.dumps(list(family))}"
+
+
+async def lock_review_families(
+    session: AsyncSession, families: Iterable[TaskFamily]
+) -> None:
+    """Hold the review keys of *families* exclusively, sorted, before a deletion locks a
+    row its cascade reaches, so a writer waits here, not on rows the deletion needs."""
+    keys = sorted({review_family_key(family) for family in families})
+    await lock_keys(session, keys, extended=True)
+
+
+def review_benchmark_key(benchmark_id: UUID) -> str:
+    """The key review writers in any of the benchmark's scopes hold shared, and its
+    archive and both deletion transactions exclusive: one key for any task count."""
+    return f"human-review-benchmark:{benchmark_id}"
+
+
+async def lock_benchmark_reviews(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Hold the benchmark's review key exclusively before an archive or a deletion locks
+    its row: a writer in its scopes commits first, or waits here and reads the flag."""
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(
+                sa.func.hashtextextended(review_benchmark_key(benchmark_id), 0)
+            )
+        )
+    )
+
+
+async def _lock_scope(
+    session: AsyncSession, scope: _Scope, family: TaskFamily, principal: Principal
+) -> None:
+    """Serialize one task's comparison writes until commit, after sharing the family's
+    key, then the scope's benchmark key, and recheck that benchmark for *principal*."""
+    shared = [review_family_key(family)]
+    if scope.benchmark_id is not None:
+        shared.append(review_benchmark_key(scope.benchmark_id))
+    for key in shared:
+        await session.execute(
+            sa.select(
+                sa.func.pg_advisory_xact_lock_shared(sa.func.hashtextextended(key, 0))
+            )
+        )
     key = f"human-review:{scope.key}:{json.dumps(list(family))}"
     await session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(key, 0)))
     )
+    if scope.benchmark_id is not None:
+        await _recheck_benchmark_state(session, scope.benchmark_id, principal)
+
+
+async def _recheck_benchmark_state(
+    session: AsyncSession, benchmark_id: UUID, principal: Principal
+) -> None:
+    """After the keys, refuse as `_authorize` does if the benchmark is now read-only or
+    *principal* lost Edit, from fresh columns; a deleted row is left to later checks."""
+    row = (
+        await session.execute(
+            sa.select(
+                CustomBenchmark.archived_at,
+                CustomBenchmark.deletion_started_at,
+                benchmark_access(principal, edit=True),
+            ).where(CustomBenchmark.benchmark_id == benchmark_id)
+        )
+    ).first()
+    if row is None:
+        return
+    archived_at, deletion_started_at, can_edit = row
+    if _read_only(archived_at, deletion_started_at):
+        raise HumanReviewReadOnly(_READ_ONLY)
+    if not can_edit:
+        raise HumanReviewReadOnly(_EDIT_REQUIRED)
 
 
 async def _touch_review_events(

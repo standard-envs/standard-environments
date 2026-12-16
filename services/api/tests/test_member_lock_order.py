@@ -8,13 +8,14 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
 from score_drain_support import SyncSession
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import SETTLED_KEY
 from ge_api.services import canonical_task_counts, lock_order
@@ -630,6 +631,42 @@ async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
     ]
     held = dict(tasks=[removed, previous], families=[("o", "t")])
     assert seen[-1] == f"lock_task_writes {held}"
+
+
+@pytest.mark.asyncio
+async def test_version_locks_take_review_families_alone_after_identities(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A removal holds each removed family's review key alone after the identities and
+    before any row, so a review writer of the family waits for it or holds it off."""
+    from ge_api.services import task_deletion
+
+    seen: list[str] = []
+
+    async def identities(_session: object, pairs: Iterable[tuple[str, str]]) -> None:
+        """Record the identity step's place and families."""
+        seen.append(f"identities {sorted(set(pairs))}")
+
+    monkeypatch.setattr(task_deletion, "lock_task_identities", identities)
+    monkeypatch.setattr(
+        canonical_task_counts, "lock_task_writes", AsyncMock(return_value=[])
+    )
+    session = cast(AsyncSession, _session(seen))
+    versions = [
+        ("o", "t", UUID(int=5)),
+        ("o", "t", UUID(int=6)),
+        ("a", "b", UUID(int=7)),
+    ]
+    await task_deletion.lock_versions(session, versions)
+    assert [n for n, sql in enumerate(seen) if "human-review-family:" in sql] == [1]
+    assert seen[0] == "identities [('a', 'b'), ('o', 't')]"
+    assert "pg_advisory_xact_lock(hashtextextended(" in seen[1]
+    assert "_shared" not in seen[1]
+    assert re.findall(r"'(human-review-family:[^']*)'", seen[1]) == [
+        'human-review-family:["a", "b"]',
+        'human-review-family:["o", "t"]',
+    ]
+    assert "FROM custom_benchmarks" in seen[2] and _mode(seen[2]) == "UPDATE"
 
 
 @pytest.mark.asyncio

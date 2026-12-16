@@ -515,7 +515,7 @@ async def _record_preparation(
     """Serialize on the scope's task, then record unless its inventory moved."""
     await session.close()
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
-    await _lock_scope(session, scope, family)
+    await _lock_scope(session, scope, family, principal)
     latest = await _collection(session, scope, family)
     _, contract_task, _, identity = await _inventory(session, group, task_id)
     if identity != prepared.identity:
