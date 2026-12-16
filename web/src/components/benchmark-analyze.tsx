@@ -639,8 +639,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const roundsPage = datasetAnalyze ? datasetRounds.data : undefined;
   const roundsPending = datasetAnalyze && datasetRounds.isPending;
   const roundsError = datasetAnalyze ? datasetRounds.error : null;
-  const datasetCandidatesPending = !custom && (runList.isPending || roundsPending);
-  const datasetCandidatesIncomplete = datasetCandidatesPending || (!custom && (Boolean(runList.error) || Boolean(roundsError)));
+  const datasetCandidatesPending = datasetAnalyze && (runList.isPending || roundsPending);
+  const datasetCandidatesIncomplete = datasetCandidatesPending || (datasetAnalyze && (Boolean(runList.error) || Boolean(roundsError)));
   const datasetRows = useMemo(/** Compose current run groups and dataset rounds in descending date order without caching them together. */ () => {
     const roundRows = roundsPage === undefined ? undefined : roundCandidates(roundsPage);
     if (runList.data === undefined && roundRows === undefined) return undefined;
