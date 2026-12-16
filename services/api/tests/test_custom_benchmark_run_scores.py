@@ -741,9 +741,11 @@ async def test_omitted_graded_ids_are_read_from_the_eligible_trials(
     coverage: tuple[Coverage, dict[str, UUID]],
 ) -> None:
     """With no graded list the graded trials come from the eligible read."""
+    session: Any
     session, ids = coverage
+    scope: Any = SimpleNamespace()
 
-    found = await rs._stored_coverage(session, SimpleNamespace(), OWNER, uuid4())
+    found = await rs._stored_coverage(session, scope, OWNER, uuid4())
 
     assert found[0] == [ids["graded"]]
     assert found[3] == sorted([ids["graded"], ids["ungraded"]], key=str)
@@ -755,12 +757,14 @@ async def test_a_given_graded_list_is_kept_without_reading_the_eligible_trials(
     coverage: tuple[Coverage, dict[str, UUID]],
 ) -> None:
     """A caller's graded ids stand, and only the ungraded trials are read."""
+    session: Any
     session, ids = coverage
+    scope: Any = SimpleNamespace()
     given = [UUID(int=2), UUID(int=1)]
 
     found = await rs._stored_coverage(
         session,
-        SimpleNamespace(),
+        scope,
         OWNER,
         uuid4(),
         given,
@@ -873,7 +877,8 @@ async def test_shadow_writer_stores_omissions_aligned_revisions_and_notifies_sco
     assert headers[0].coverage_group_ids == [visible_group, hidden_group, empty_group]
     assert headers[0].coverage_group_revisions == [2, 4, 0]
     assert headers[0].coverage_omissions == {str(hidden_group): [str(trial_c)]}
-    assert headers[0].generation is None
+    assert "generation" not in sa.inspect(headers[0]).attrs.generation.history.added
+    assert not sa.inspect(headers[0]).attrs.generation.history.has_changes()
     assert any(
         "DELETE FROM stored_benchmark_rounds" in sql for sql in write_session.executed
     )

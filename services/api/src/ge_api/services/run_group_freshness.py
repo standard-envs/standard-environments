@@ -1,8 +1,5 @@
 """Per-run-group freshness counter registry, pass-3 settle DDL, and shadow capture.
-
-Tracks additions to the superset of qualifying outcomes per run group so stored rounds
-headers can certify coverage without rescanning all trials on unchanged reads.
-"""
+Tracks additions to qualifying outcomes per run group for stored rounds headers."""
 
 from __future__ import annotations
 
@@ -35,6 +32,7 @@ class FreshnessSource:
     projected_columns: tuple[str, ...]
     where_clause: str | None
     group_lookup_sql: str
+    extra_ctes_sql: str = ""
 
 
 def _membership_union_sql(root_cte: str) -> str:
@@ -59,6 +57,9 @@ def _build_freshness_sources() -> tuple[FreshnessSource, ...]:
             projected_columns=("root_agent_job_id", "trial_id"),
             where_clause=_QUALIFYING_PREDICATE,
             group_lookup_sql=_membership_union_sql("added_roots"),
+            extra_ctes_sql=(
+                " added_roots AS (SELECT DISTINCT root_agent_job_id FROM added),"
+            ),
         )
     ]
     for table in MEMBERSHIP_TABLES:
@@ -102,32 +103,18 @@ def _source_trigger_function_sql(source: FreshnessSource) -> str:
 
     def _enqueue(added_sql: str) -> str:
         """Queue distinct affected groups and a single pass-1 marker when nonempty."""
-        if source.table == TrialOutcome.__tablename__:
-            body = (
-                f"WITH added AS ({added_sql}),"
-                " added_roots AS (SELECT DISTINCT root_agent_job_id FROM added),"
-                f" groups AS ({source.group_lookup_sql}),"
-                " queued AS ("
-                "INSERT INTO run_group_revision_pending (txid, group_id)"
-                " SELECT pg_current_xact_id(), group_id FROM groups"
-                " ON CONFLICT DO NOTHING RETURNING group_id)"
-                " INSERT INTO run_group_revision_markers (txid, stage)"
-                " SELECT pg_current_xact_id(), 1 WHERE EXISTS (SELECT 1 FROM queued)"
-                " ON CONFLICT DO NOTHING;"
-            )
-        else:
-            body = (
-                f"WITH added AS ({added_sql}),"
-                f" groups AS ({source.group_lookup_sql}),"
-                " queued AS ("
-                "INSERT INTO run_group_revision_pending (txid, group_id)"
-                " SELECT pg_current_xact_id(), group_id FROM groups"
-                " ON CONFLICT DO NOTHING RETURNING group_id)"
-                " INSERT INTO run_group_revision_markers (txid, stage)"
-                " SELECT pg_current_xact_id(), 1 WHERE EXISTS (SELECT 1 FROM queued)"
-                " ON CONFLICT DO NOTHING;"
-            )
-        return body
+        return (
+            f"WITH added AS ({added_sql}),"
+            f"{source.extra_ctes_sql}"
+            f" groups AS ({source.group_lookup_sql}),"
+            " queued AS ("
+            "INSERT INTO run_group_revision_pending (txid, group_id)"
+            " SELECT pg_current_xact_id(), group_id FROM groups"
+            " ON CONFLICT DO NOTHING RETURNING group_id)"
+            " INSERT INTO run_group_revision_markers (txid, stage)"
+            " SELECT pg_current_xact_id(), 1 WHERE EXISTS (SELECT 1 FROM queued)"
+            " ON CONFLICT DO NOTHING;"
+        )
 
     return (
         f"CREATE OR REPLACE FUNCTION {source.function_name}() RETURNS trigger\n"

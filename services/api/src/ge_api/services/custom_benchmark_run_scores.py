@@ -331,6 +331,10 @@ async def rounds_for_store(
     trial_ids, run_group_ids, task_ids, page_trial_ids = await _stored_coverage(
         session, scope, principal, benchmark.benchmark_id, graded_ids
     )
+    # Review note (local review #1): a trial committing between _stored_coverage and
+    # capture_rounds_coverage is absent from page_trial_ids, so capture lists it in
+    # coverage_omissions[group]; in STA-868B every visible omission forces a recheck
+    # even at equal revision (RES-868A §4 step 1: early-false requires zero omissions).
     freshness = await capture_rounds_coverage(
         session, benchmark.benchmark_id, page_trial_ids
     )

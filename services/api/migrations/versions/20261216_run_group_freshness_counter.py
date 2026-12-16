@@ -1,8 +1,5 @@
-"""Add per-run-group freshness counter tables, pass-3 settle triggers, and
-`stored_benchmark_rounds` generation and private coverage columns (STA-868A, ADR-0058).
-
-Revision ID: 868a9c4e2d1f.
-"""
+"""Add per-run-group freshness tables, pass-3 settle triggers, and stored rounds
+generation/coverage columns (STA-868A, ADR-0058). Revision ID: 868a9c4e2d1f."""
 
 from __future__ import annotations
 
@@ -30,10 +27,8 @@ class _Xid8(UserDefinedType[int]):
         return "xid8"
 
 
-# Frozen literal copy of `ge_api.services.run_group_freshness.freshness_sql()` and
-# `freshness_downgrade_sql()`, held equal by
-# `test_migration_matches_freshness_registry_sql` in
-# `services/api/tests/test_run_group_freshness.py`.
+# Frozen copy of `run_group_freshness.freshness_sql()` / `freshness_downgrade_sql()`,
+# held equal by `test_migration_matches_freshness_registry_sql`.
 _UPGRADE_DDL: tuple[str, ...] = (
     """CREATE OR REPLACE FUNCTION settle_run_group_revisions() RETURNS trigger
 LANGUAGE plpgsql AS $$
