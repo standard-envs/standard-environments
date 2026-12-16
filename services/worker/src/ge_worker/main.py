@@ -704,6 +704,7 @@ async def serve(settings: WorkerSettings) -> None:
     )
     from ge_api.services.display_preparation import run_display_preparation
     from ge_api.services.invitation_expiry import invitation_expiries
+    from ge_api.services.reader_changes import reader_change_asks
     from ge_api.services.relay_lapses import relay_lapses
     from ge_api.services.run_group_summaries import run_group_summaries
     from ge_api.services.run_list_rows import run_list_rows
@@ -799,6 +800,11 @@ async def serve(settings: WorkerSettings) -> None:
             )
             page_keys = (
                 asyncio.create_task(page_key_asks(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            reader_changes = (
+                asyncio.create_task(reader_change_asks(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -1079,6 +1085,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("campaign follow", follows),
                     ("comparison ask", measures),
                     ("page key ask", page_keys),
+                    ("reader change ask", reader_changes),
                     ("behind fork ask", behind_forks),
                     ("campaign expiry", expiries),
                     ("credential display deadlines", credential_displays),

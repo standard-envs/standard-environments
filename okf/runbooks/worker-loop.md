@@ -590,6 +590,15 @@ keeps them for the next. Its start writes no ask,
 because the start commit above keys every stored page. A shared worker does not start it, and a
 consumer that exits stops the worker.
 
+It runs the reader change ask consumer (`reader_change_asks` in `services/reader_changes.py`,
+added 2026-12-16, STA-878c) the same way, subscribed to `queue:reader-changes`, which each
+capture trigger's ask sends. A pass reads every ask, inserts a debt row for each benchmark the
+ask can move, deletes exactly the asks it read and asks those benchmarks' rebuilds, in one
+commit, and a pass that fails keeps them for the next. Its start writes no ask: each waiting ask
+and debt is already a row, and the rebuild start pass (`ask_owed_rebuilds`) starts every
+benchmark that owes debt. A shared worker does not start it, and a consumer that exits stops the
+worker.
+
 The control worker also serves `queue:campaign-expiry` in the same `consumers` map.
 Its first pass, reconnect and committed notices read due campaign reservations and
 claim generations. It waits until the earliest remaining deadline or the next notice.

@@ -145,6 +145,9 @@ OWNER_ROWS = [
     ("leaderboard_task_totals.creator = %(creator_1)s", ""),
 ]
 F_G_H = ["org/f", "org/g", "org/h"]
+#: The groups and held families a stored answer depends on (STA-878c).
+READ_GROUPS = [UUID(int=77)]
+HELD = ["org/f", "org/held"]
 
 
 def _criteria(statement: Any) -> list[tuple[str, Any]]:
@@ -174,6 +177,11 @@ def _projection(monkeypatch) -> tuple[list[tuple], object]:
 
     monkeypatch.setattr(benchmark_reader_totals, "reader_group_scope", reader_scope)
     monkeypatch.setattr(benchmark_reader_totals, "scope_totals", totals)
+    monkeypatch.setattr(
+        benchmark_reader_totals,
+        "reader_dependencies",
+        AsyncMock(return_value=(READ_GROUPS, HELD)),
+    )
     return built, scope
 
 
@@ -281,6 +289,10 @@ def _manifest(
         "replaced_keys": sorted(replaced),
         "replaced_rows": [replaced[key] for key in sorted(replaced)],
         "writer_version": version,
+        "group_ids": READ_GROUPS,
+        "held_families": sorted(
+            {*HELD, *(sorted(replaced) if families is None else families)}
+        ),
     }
 
 
@@ -701,8 +713,10 @@ def test_the_migration_counts_owner_writes_and_drops_on_downgrade(monkeypatch):
     table = sa.Table(name, sa.MetaData(), *items)
     model = LeaderboardTotalsAudience.__table__
     assert name == model.name
+    # STA-878c's revision adds the dependency columns; its own test holds them.
+    later = {"group_ids", "held_families"}
     assert {c.name: (str(c.type), c.nullable) for c in table.c} == {
-        c.name: (str(c.type), c.nullable) for c in model.c
+        c.name: (str(c.type), c.nullable) for c in model.c if c.name not in later
     }
     assert [c.name for c in table.primary_key] == ["benchmark_id", "audience"]
     assert not table.foreign_keys

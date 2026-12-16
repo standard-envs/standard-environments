@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     JobSubmission,
     LeaderboardTaskTotals,
     LeaderboardTotalsAudience,
+    ReaderChangeDebt,
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
@@ -276,6 +277,14 @@ def _drop_audiences(benchmark_id: UUID) -> sa.Delete:
     )
 
 
+def _drop_debts(benchmark_id: UUID) -> sa.Delete:
+    """The delete of its readers' routed debt; a change this deletion commits is routed
+    after it and cleared by the readers' step, which builds nothing (STA-878c)."""
+    return sa.delete(ReaderChangeDebt).where(
+        ReaderChangeDebt.benchmark_id == benchmark_id
+    )
+
+
 async def delete_benchmark(
     session: AsyncSession,
     principal: Principal,
@@ -408,6 +417,7 @@ async def delete_benchmark(
         # An owner may be a benchmark or a dataset, so totals keep no foreign key.
         await session.execute(_drop_totals(benchmark_id))
         await session.execute(_drop_audiences(benchmark_id))
+        await session.execute(_drop_debts(benchmark_id))
         await session.delete(benchmark)
     await session.commit()
     if not remaining:
@@ -416,6 +426,7 @@ async def delete_benchmark(
         await lock_owners(session, [benchmark_id])
         await session.execute(_drop_totals(benchmark_id))
         await session.execute(_drop_audiences(benchmark_id))
+        await session.execute(_drop_debts(benchmark_id))
         await session.commit()
     return BenchmarkDeletionResult(
         deleted,

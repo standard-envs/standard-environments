@@ -3,17 +3,31 @@ by current state and the stored answer's dependencies, as debt acknowledged by e
 (STA-878c)."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from run_group_summary_support import _migration
 from sqlalchemy.dialects import postgresql
 
-from ge_api.services import reader_changes
-from ge_api.services.analyze_rebuild import RebuildPass
+from ge_api.db.base import Base
+from ge_api.db.tables import (
+    LeaderboardTotalsAudience,
+    ReaderChangeAsk,
+    ReaderChangeDebt,
+)
+from ge_api.services import analyze_stats, public_benchmarks, reader_changes
+from ge_api.services.analyze_rebuild import (
+    RebuildPass,
+    ask_owed_rebuilds,
+    set_rebuild_starter,
+)
+from ge_api.services.benchmark_reader_totals import READER_WRITER_VERSION, ReaderState
 from ge_api.services.reader_changes import drain_reader_asks, store_reader_debt
+from ge_api.services.run_group_membership import MEMBERSHIP_TABLES
 
 A, B, C = uuid4(), uuid4(), uuid4()
 G1, G2 = uuid4(), uuid4()
@@ -175,3 +189,207 @@ async def test_a_membership_move_dirties_both_ends(
     [(delete, _)] = done.statements(sa.Delete)
     assert _target(delete) == "reader_change_debts"
     assert sorted(map(str, _binds(delete).values())) == sorted([str(B), "[1]"])
+
+
+async def _routed(session: Recording) -> list[tuple[Any, ...]]:
+    """Drain *session*'s asks and return each debt written, sorted."""
+    assert await drain_reader_asks(_factory(session)) == (True, False)
+    [(_, debts)] = session.statements(sa.Insert)
+    return sorted(
+        (row["benchmark_id"], row["ask_id"], row["family_orgs"], row["family_names"])
+        for row in debts
+    )
+
+
+async def test_a_published_member_reaches_every_holder_of_its_family(
+    rebuilds: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Publishing C, or adding T to it, makes T public in every benchmark
+    (`public_member`): C owes a whole rebuild; B, holding T's family, a narrow one."""
+    t = ("org", "t")
+    monkeypatch.setattr(
+        reader_changes, "_holdings", AsyncMock(return_value={B: {t}, C: {t}})
+    )
+    session = Recording(
+        {
+            "reader_change_asks": [
+                _ask(5, benchmark_ids=[C], family_orgs=["org"], family_names=["t"])
+            ]
+        }
+    )
+
+    assert await _routed(session) == sorted(
+        [(B, 5, ["org"], ["t"]), (C, 5, None, None)]
+    )
+
+
+async def test_a_family_reaches_its_old_holder_through_the_stored_answer(
+    rebuilds: Mock,
+) -> None:
+    """The D2 case: B's only reader attempt in H is gone with its slot, so no current
+    holding names B; B's stored answer held H, so B still owes H."""
+    session = Recording(
+        {
+            "reader_change_asks": [_ask(7, family_orgs=["org"], family_names=["h"])],
+            "leaderboard_totals_audiences": [(B, [], ["org/h"]), (A, [], ["org/x"])],
+        }
+    )
+
+    assert await _routed(session) == [(B, 7, ["org"], ["h"])]
+
+
+async def test_a_returned_fork_reaches_its_parents_holder(
+    rebuilds: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fork's runs count under its parent, so the parent's holder owes both."""
+    fork, parent = ("org", "fork"), ("org", "parent")
+    monkeypatch.setattr(
+        reader_changes, "returned_parents", AsyncMock(return_value={fork: {parent}})
+    )
+    monkeypatch.setattr(
+        reader_changes, "_holdings", AsyncMock(return_value={B: {parent}})
+    )
+    session = Recording(
+        {"reader_change_asks": [_ask(8, family_orgs=["org"], family_names=["fork"])]}
+    )
+
+    assert await _routed(session) == [(B, 8, ["org", "org"], ["fork", "parent"])]
+
+
+async def test_a_failed_route_commits_no_debt_and_keeps_the_ask(rebuilds: Mock) -> None:
+    """The asks' delete failing rolls back the debt written before it in the same
+    transaction, and asks no rebuild."""
+
+    class Failing(Recording):
+        """Fails the asks' delete."""
+
+        async def execute(self, statement: Any, params: Any = None) -> Result:
+            """Raise on the delete."""
+            if isinstance(statement, sa.Delete):
+                raise RuntimeError("interrupted")
+            return await super().execute(statement, params)
+
+    session = Failing({"reader_change_asks": [_ask(9, benchmark_ids=[A])]})
+
+    with pytest.raises(RuntimeError):
+        await drain_reader_asks(_factory(session))
+
+    assert [event for event, _, _ in session.log][-1] == "rollback"
+    rebuilds.assert_not_called()
+
+
+async def test_the_reader_step_narrows_only_a_covered_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Debt naming families narrows the rebuild only while the stored answer covers
+    the owner's rows; a whole debt or an uncovered answer rebuilds whole."""
+    manifest = {
+        "writer_version": READER_WRITER_VERSION,
+        "base_generation": 3,
+        "replaced_keys": [],
+        "replaced_rows": [],
+    }
+    states = AsyncMock(return_value={B: ReaderState(manifest, 3, {}, False)})
+    monkeypatch.setattr(reader_changes, "reader_states", states)
+    h = [(1, ["org"], ["h"]), (2, ["org"], ["g"])]
+
+    assert await reader_changes._narrowed(Mock(), B, h) == {("org", "h"), ("org", "g")}
+    assert await reader_changes._narrowed(Mock(), B, [*h, (3, None, None)]) is None
+    states.return_value = {B: ReaderState(manifest, 4, {}, False)}
+    assert await reader_changes._narrowed(Mock(), B, h) is None
+
+
+async def test_a_start_pass_asks_each_benchmark_owing_debt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A benchmark whose debt outlived its workflow is started again at worker start,
+    with no board mark."""
+    monkeypatch.setattr(analyze_stats, "marked_owners", AsyncMock(return_value=set()))
+    monkeypatch.setattr(
+        public_benchmarks, "behind_listings", AsyncMock(return_value=set())
+    )
+    session = Mock(scalars=AsyncMock(return_value=[B]))
+    starter = AsyncMock()
+    set_rebuild_starter(starter)
+    try:
+        assert await ask_owed_rebuilds(_factory(session)) == 1
+    finally:
+        set_rebuild_starter(None)
+
+    starter.assert_awaited_once_with("benchmark", B, False)
+    [(statement,), _] = session.scalars.call_args
+    assert statement.get_final_froms()[0].name == "reader_change_debts"
+
+
+MIGRATION = (
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261216_reader_change_asks.py"
+)
+
+
+def test_the_migration_captures_each_source_and_drops_on_downgrade(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upgrading creates both tables as the models have them, with no FK, and the
+    manifest's columns; each source table and compared column exists, both membership
+    arms are captured, every source can be truncated; downgrade drops it all."""
+    migration = _migration(MIGRATION)
+    create, add, execute = Mock(), Mock(), Mock()
+    monkeypatch.setattr(migration.op, "create_table", create)
+    monkeypatch.setattr(migration.op, "add_column", add)
+    monkeypatch.setattr(migration.op, "execute", execute)
+
+    migration.upgrade()
+
+    for call, model in zip(
+        create.call_args_list, (ReaderChangeAsk, ReaderChangeDebt), strict=True
+    ):
+        name, *items = call.args
+        table = sa.Table(name, sa.MetaData(), *items)
+        assert name == model.__tablename__
+        assert {c.name: (str(c.type), c.nullable) for c in table.c} == {
+            c.name: (str(c.type), c.nullable) for c in model.__table__.c
+        }
+        assert not table.foreign_keys
+    manifest = LeaderboardTotalsAudience.__table__.c
+    assert [
+        (c.args[0], c.args[1].name, str(c.args[1].type)) for c in add.mock_calls
+    ] == [
+        ("leaderboard_totals_audiences", name, str(manifest[name].type))
+        for name in ("group_ids", "held_families")
+    ]
+    sources = {table for table, *_ in migration.SOURCES}
+    assert {table.__tablename__ for table in MEMBERSHIP_TABLES} <= sources
+    for table, events, columns, _ in migration.SOURCES:
+        model = Base.metadata.tables[table].c
+        compared = [name.strip() for name in columns.split(",") if name.strip()]
+        assert set(compared) <= set(model.keys()), table
+        assert set(events) <= {"I", "U", "D"}
+        # A queue row or an outcome that changed in any read column asks.
+        if table in ("score_refresh_queue", "trial_outcomes"):
+            assert set(compared) == set(model.keys()) - {"projected_at"}, table
+    created = [name for _, name, _ in migration.triggers()]
+    assert len(created) == len(set(created))
+    statements = [call.args[0] for call in execute.call_args_list]
+    assert statements[0] == migration.CAPTURE_SQL
+    assert statements[1:] == [sql for _, _, sql in migration.triggers()]
+    assert all(f"reader_change_{table}_truncate" in created for table in sources)
+
+    execute.reset_mock()
+    drop_table, drop_column = Mock(), Mock()
+    monkeypatch.setattr(migration.op, "drop_table", drop_table)
+    monkeypatch.setattr(migration.op, "drop_column", drop_column)
+    migration.downgrade()
+
+    dropped = " ".join(call.args[0] for call in execute.call_args_list)
+    for table, name, _ in migration.triggers():
+        assert f"DROP TRIGGER IF EXISTS {name} ON {table}" in dropped
+    assert "DROP FUNCTION IF EXISTS capture_reader_change()" in dropped
+    assert {c.args[1] for c in drop_column.call_args_list} == {
+        "group_ids",
+        "held_families",
+    }
+    assert {c.args[0] for c in drop_table.call_args_list} == {
+        "reader_change_asks",
+        "reader_change_debts",
+    }

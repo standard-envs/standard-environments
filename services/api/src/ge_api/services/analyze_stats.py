@@ -3013,7 +3013,12 @@ async def rebuild_benchmark(
     )
     with pass_lap("rounds"):
         stored = await _store_benchmark_rounds(sessions, benchmark_id)
-    return remarked | setups | stored
+    # The readers' answer owes a rebuild for each routed change, with a board or none.
+    from ge_api.services.reader_changes import store_reader_debt
+
+    with pass_lap("readers"):
+        readers = await store_reader_debt(sessions, benchmark_id)
+    return remarked | setups | stored | readers
 
 
 async def _refresh_dataset_group_saved(

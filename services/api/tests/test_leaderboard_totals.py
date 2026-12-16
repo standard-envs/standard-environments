@@ -367,10 +367,16 @@ async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatc
 
     owned = [{"owner_kind_1": "benchmark", "owner_id_1": BENCHMARK}]
     audiences = ("leaderboard_totals_audiences", {"benchmark_id_1": BENCHMARK})
+    debts = ("reader_change_debts", {"benchmark_id_1": BENCHMARK})
     assert totals(steps[previous + 1 : gone]) == owned
     window = steps[previous + 1 : gone]
-    # The totals delete's trigger writes the owner's generation row, which goes next.
-    assert dropped(window)[-2:] == [("leaderboard_task_totals", owned[0]), audiences]
+    # The totals delete's trigger writes the owner's generation row, which goes next,
+    # then the readers' routed debt (STA-878c).
+    assert dropped(window)[-3:] == [
+        ("leaderboard_task_totals", owned[0]),
+        audiences,
+        debts,
+    ]
     # Run groups lock before member rows, as `lock_versions` takes them.
     (groups,) = (
         at
@@ -389,10 +395,11 @@ async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatc
         "lock",
         "execute",
         "execute",
+        "execute",
         "commit",
     ]
     assert after[1] == ("lock", [BENCHMARK]) and totals(after) == owned
-    assert dropped(after) == [("leaderboard_task_totals", owned[0]), audiences]
+    assert dropped(after) == [("leaderboard_task_totals", owned[0]), audiences, debts]
 
 
 async def test_a_gone_owner_keeps_no_totals(monkeypatch):

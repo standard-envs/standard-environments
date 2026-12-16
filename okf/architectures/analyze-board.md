@@ -71,6 +71,9 @@ covers:
   - "services/api/tests/test_leaderboard_totals_stored_whole.py"
   - "services/api/src/ge_api/services/benchmark_reader_totals.py"
   - "services/api/tests/test_benchmark_reader_totals.py"
+  - "services/api/src/ge_api/services/reader_changes.py"
+  - "services/api/migrations/versions/20261216_reader_change_asks.py"
+  - "services/api/tests/test_reader_changes.py"
   - "services/api/tests/test_leaderboard_store_only.py"
   - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/src/ge_api/services/board_keys.py"
@@ -1324,7 +1327,39 @@ Since STA-878b (2026-12-16) the score drain and the start pass store those repla
 - **Deletion.** Deleting a benchmark deletes its audience rows right after its totals, both in
   the deletion transaction and in the post-commit re-drop.
 
-Nothing reads the reader rows yet.
+Since STA-878c (2026-12-16) a change the drain never sees still reaches the readers, as debt
+(`services/reader_changes.py`, ADR-0056 decision 9).
+
+- **Capture.** `capture_reader_change()` statement triggers on each table the readers' scope
+  reads append one `reader_change_asks` row per statement that changes a read column. The row
+  names the statement's benchmarks, run groups, task families and configuration digests, and
+  the trigger sends `queue:reader-changes`. A TRUNCATE appends an `everything` ask. A score
+  queue row's insert, dequeue or failure asks for its family, so the drain's own writes arrive
+  through the queue.
+- **Routing.** The control worker's `reader_change_asks` consumer reads every ask and inserts a
+  `reader_change_debts` row for each benchmark the ask can move. In the same commit it deletes
+  exactly the asks it read and asks those benchmarks' rebuilds. A group reaches its benchmark now
+  and every manifest whose `group_ids` hold it. A family reaches its holders (`_holdings`, with
+  the families a returned fork counts under) and every manifest whose `held_families` hold it. A
+  digest reaches each benchmark with totals in that configuration, and `everything` reaches every
+  benchmark. A family's debt names its families; any other debt is whole.
+- **The reader step.** `rebuild_benchmark` ends with `store_reader_debt`. Under the owner lock it
+  reads the benchmark's debt and rewrites the readers' answer, narrowed to the debts' families
+  when every debt names some and the answer is covered, otherwise whole. It then deletes exactly
+  the debt it read, in the same commit. A failure keeps the debt and fails the pass, which the
+  workflow reruns, and `ask_owed_rebuilds` starts every benchmark with debt at the start pass.
+- **Dependencies.** Each manifest stores `group_ids`, the benchmark's run groups, and
+  `held_families`, the families it holds by member or slot, the forks returned to them, and the
+  families its answer holds. A change whose old side no longer joins still reaches the answer
+  that read it. `READER_WRITER_VERSION` is 2, so a version-1 manifest is uncovered and the start
+  pass rewrites each one once.
+- **Freshness.** `reader_fresh(benchmark_id)` holds, in the reading statement's snapshot, only
+  when the answer is covered and has its dependencies, the benchmark owes no debt, no waiting ask
+  names it, one of its groups or families, any digest or everything, and no score queue row names
+  one of its families.
+- **Deletion.** Deleting a benchmark deletes its debt with its audience rows, at both points.
+
+Nothing reads the reader rows or `reader_fresh` yet (STA-879).
 
 ## Tool names, judges and sectors (2026-11-04)
 
