@@ -897,9 +897,8 @@ it("opens two roles on a card's whole key list with no listing read", async () =
   expect(roster.models).not.toHaveBeenCalled();
 });
 
-/** The one lookup that confirms a saved pick past the embedded page stays on: a model the
- *  catalog no longer has is still named, on the plugin page as on the launcher (STA-866). */
-it("still confirms a saved pick past the embedded page and names a delisted model", async () => {
+/** A saved model past the embedded page does not start a search until the user types. */
+it("searches only on demand for a saved plugin model past the embedded page", async () => {
   const openRouterKeyId = "0e6f4b52-1f9d-4a38-8c1e-7d2a9b5c3e14";
   const openRouterKey: Credential = { ...ANTHROPIC_KEY, id: openRouterKeyId, provider: "openrouter", label: "openrouter_main" };
   const aider: AgentRosterEntry = {
@@ -931,11 +930,18 @@ it("still confirms a saved pick past the embedded page and names a delisted mode
     </QueryClientProvider>,
   );
 
-  expect(await screen.findByText("no longer offered")).toBeInTheDocument();
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
+  const input = await screen.findByRole("combobox", { name: "aider model" });
+  expect(search).not.toHaveBeenCalled();
 
+  vi.useFakeTimers();
+  fireEvent.change(input, { target: { value: "acme" } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   expect(search).toHaveBeenCalledTimes(1);
-  expect(search).toHaveBeenCalledWith({ q: "acme/gone", limit: 1 });
+  expect(search).toHaveBeenCalledWith(
+    { q: "acme", freeOnly: false, limit: 20, offset: 0 },
+    expect.anything(),
+  );
+  vi.useRealTimers();
 });
 
 /** Alert triage saved on the anthropic key, switched onto a spare key whose own-key route is unread

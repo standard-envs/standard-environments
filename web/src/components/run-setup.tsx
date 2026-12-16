@@ -650,7 +650,7 @@ export function useTargetPick(
   const confirmedDelisted = useDelistedTargetConfirmation(
     devUserId,
     roster,
-    chosenTargets ?? NO_CHOSEN_TARGETS,
+    pluginPicks ? NO_CHOSEN_TARGETS : chosenTargets ?? NO_CHOSEN_TARGETS,
   );
   const selectedTargets = useMemo(
     () => resolveRunTargets(roster, chosenTargets, confirmedDelisted, vaultCredentials),
