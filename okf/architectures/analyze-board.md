@@ -1342,9 +1342,10 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
   `reader_change_debts` row for each benchmark the ask can move. In the same commit it deletes
   exactly the asks it read and asks those benchmarks' rebuilds. A group reaches its benchmark now
   and every manifest whose `group_ids` hold it. A family reaches its holders (`_holdings`, with
-  the families a returned fork counts under) and every manifest whose `held_families` hold it. A
-  digest reaches each benchmark with totals in that configuration, and `everything` reaches every
-  benchmark. A family's debt names its families; any other debt is whole.
+  the families a returned fork counts under and the forks returned to it, which every account
+  reads while it does) and every manifest whose `held_families` hold it. A digest reaches each
+  benchmark with totals in that configuration, and `everything` reaches every benchmark. A
+  family's debt names its families; any other debt is whole.
 - **The reader step.** `rebuild_benchmark` ends with `store_reader_debt`. Under the owner lock it
   reads the benchmark's debt and rewrites the readers' answer, narrowed to the debts' families
   when every debt names some and the answer is covered, otherwise whole. It then deletes exactly

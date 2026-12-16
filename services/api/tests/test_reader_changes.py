@@ -1,6 +1,5 @@
 """A committed change reaches each benchmark whose ordinary readers' answer it can move,
-by current state and the stored answer's dependencies, as debt acknowledged by exact id
-(STA-878c)."""
+by current state and stored dependencies, as debt settled by exact id (STA-878c)."""
 
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -122,6 +121,7 @@ def rebuilds(monkeypatch: pytest.MonkeyPatch) -> Mock:
     asked = Mock()
     monkeypatch.setattr(reader_changes, "request_rebuilds", asked)
     monkeypatch.setattr(reader_changes, "returned_parents", AsyncMock(return_value={}))
+    monkeypatch.setattr(reader_changes, "returned_forks", AsyncMock(return_value={}))
     monkeypatch.setattr(reader_changes, "_holdings", AsyncMock(return_value={}))
     return asked
 
@@ -256,6 +256,25 @@ async def test_a_returned_fork_reaches_its_parents_holder(
     assert await _routed(session) == [(B, 8, ["org", "org"], ["fork", "parent"])]
 
 
+async def test_a_parent_reaches_the_holder_of_its_returned_fork(
+    rebuilds: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A returned fork is public while its parent is (`returned_fork`), so a change to
+    the parent reaches a benchmark that holds only the fork."""
+    fork, parent = ("org", "fork"), ("org", "parent")
+    monkeypatch.setattr(
+        reader_changes, "returned_forks", AsyncMock(return_value={parent: {fork}})
+    )
+    monkeypatch.setattr(
+        reader_changes, "_holdings", AsyncMock(return_value={B: {fork}})
+    )
+    session = Recording(
+        {"reader_change_asks": [_ask(10, family_orgs=["org"], family_names=["parent"])]}
+    )
+
+    assert await _routed(session) == [(B, 10, ["org", "org"], ["fork", "parent"])]
+
+
 async def test_a_failed_route_commits_no_debt_and_keeps_the_ask(rebuilds: Mock) -> None:
     """The asks' delete failing rolls back the debt written before it in the same
     transaction, and asks no rebuild."""
@@ -342,9 +361,8 @@ MIGRATION = (
 def test_the_migration_captures_each_source_and_drops_on_downgrade(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Upgrading creates both tables as the models have them, with no FK, and the
-    manifest's columns; each source table and compared column exists, both membership
-    arms are captured, every source can be truncated; downgrade drops it all."""
+    """Upgrade creates both FK-free tables, the manifest's columns and every source's
+    capture on existing columns, truncate included; downgrade drops it all."""
     migration = _migration(MIGRATION)
     create, add, execute = Mock(), Mock(), Mock()
     monkeypatch.setattr(migration.op, "create_table", create)

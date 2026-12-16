@@ -1,6 +1,5 @@
-"""A benchmark's totals as its ordinary readers read them, the families where those
-differ from the owner's stored rows (STA-878a), and their stored manifest (STA-878b)
-with the dependencies a change is routed by (STA-878c)."""
+"""A benchmark's ordinary readers' totals, the families where they differ from the
+owner's (STA-878a), and their manifest with its routing inputs (STA-878b, 878c)."""
 
 import logging
 import time

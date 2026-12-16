@@ -26,7 +26,12 @@ from ge_api.db.tables import (
     ScoreRefreshQueue,
 )
 from ge_api.services.analyze_rebuild import RebuildPass, request_rebuilds
-from ge_api.services.analyze_stats import Family, _holdings, returned_parents
+from ge_api.services.analyze_stats import (
+    Family,
+    _holdings,
+    returned_forks,
+    returned_parents,
+)
 from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.benchmark_reader_totals import (
     ORDINARY_AUDIENCE,
@@ -313,8 +318,11 @@ async def route_asks(session: AsyncSession, asks: Sequence[Any]) -> dict[int, Ro
     so a change whose old side no longer joins still reaches the answer that read it."""
     groups = sorted({g for ask in asks for g in ask[2] or ()})
     changed = {f for ask in asks for f in _families(ask[3], ask[4])}
-    parents = await returned_parents(session, changed) if changed else {}
-    counted = changed | {p for found in parents.values() for p in found}
+    # A fork counts under its parent, and is public while its parent is.
+    related = await returned_parents(session, changed) if changed else {}
+    for parent, forks in (await returned_forks(session, changed)).items():
+        related.setdefault(parent, set()).update(forks)
+    counted = changed | {f for found in related.values() for f in found}
     keys = {family_key(*family): family for family in counted}
     group_owners: dict[UUID, set[UUID]] = {}
     if groups:
@@ -376,7 +384,7 @@ async def route_asks(session: AsyncSession, asks: Sequence[Any]) -> dict[int, Ro
         whole |= {b for d in ask_digests or () for b in digest_holders.get(d, ())}
         _reach(reached, every if everything else whole, None)
         for family in _families(orgs, names):
-            counts = {family, *parents.get(family, ())}
+            counts = {family, *related.get(family, ())}
             for under in counts:
                 _reach(reached, family_holders.get(under, ()), counts)
         routed[ask_id] = reached

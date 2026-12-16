@@ -3580,6 +3580,33 @@ async def returned_parents(
     return parents
 
 
+async def returned_forks(
+    session: AsyncSession, families: Iterable[Family]
+) -> dict[Family, set[Family]]:
+    """Each parent among *families*, mapped to the families of the forks returned to it,
+    which every account reads while it does (`task_access.returned_fork`)."""
+    changed = sorted(set(families))
+    if not changed:
+        return {}
+    pairs = await session.execute(
+        sa.select(
+            TaskRunReturn.parent_org, TaskRunReturn.parent_name, Task.org, Task.name
+        )
+        .join(Task, Task.task_id == TaskRunReturn.fork_task_id)
+        .where(
+            in_arrays(
+                (TaskRunReturn.parent_org, TaskRunReturn.parent_name),
+                text_array(org for org, _ in changed),
+                text_array(name for _, name in changed),
+            )
+        )
+    )
+    forks: dict[Family, set[Family]] = {}
+    for parent_org, parent_name, org, name in pairs:
+        forks.setdefault((parent_org, parent_name), set()).add((org, name))
+    return forks
+
+
 async def with_returned_parents(
     session: AsyncSession, families: Iterable[Family]
 ) -> set[Family]:
