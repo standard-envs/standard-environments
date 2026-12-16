@@ -178,17 +178,17 @@ record holds the parts later PRs build on.
 - STA-878c's migration (`0f5f56b23476`) creates 67 capture triggers on 19 tables, holding a SHARE
   ROW EXCLUSIVE lock on each until it commits, so it ships in a release of its own after 878b's.
   On scratch PostgreSQL 18 (2026-12-16, 172 trials over four benchmarks), creating one table's
-  triggers took 1.2 to 1.8 ms and the whole upgrade 2.65 s, alembic start-up included.
+  triggers took 0.6 to 1.8 ms and the whole upgrade 2.19 s, alembic start-up included.
 - The start pass rewrites every 878b manifest once. On that scratch database it stored all four
-  version-1 manifests in 263.9 ms after the upgrade, and in 190.5, 709.1 and 202.8 ms on three
+  version-1 manifests in 229.7 ms after the upgrade, and in 195.4, 194.9 and 199.5 ms on three
   later rewrites. Production's benchmark count and time were not measured (no production access).
 - The same scratch run executed `reader_fresh` on PostgreSQL: each of its 14 clauses, made false
   alone in a rolled-back transaction, turned it false, and three controls (an ask, a queue row and
   a debt for another benchmark) left it true. The run found that the replaced-key count, two
   subqueries deep, joined every manifest; `.correlate(manifest, expected)` fixed it.
-- On the same database, a routing pass over one family ask took a median of 7.5 ms, and the
-  reader step on a 20-task, four-configuration benchmark took 45.4 ms narrowed to one family and
-  57.4 ms whole (10 warm runs each).
+- On the same database, a routing pass over one family ask took a median of 6.2 ms, and the
+  reader step on a 20-task, four-configuration benchmark took 42.2 ms narrowed to one family and
+  57.2 ms whole (10 warm runs each).
 - A reader whose access differs from the ordinary class, such as an organization member, an
   operator or the submitter of owner-only runs, is not covered by the shared answer. They keep
   today's live read until personal answers exist (STA-882).
