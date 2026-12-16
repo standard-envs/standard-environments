@@ -194,11 +194,11 @@ record holds the parts later PRs build on.
   (10.3 %) to the drain's one-family totals lap (median 720.1 against 652.9 ms).
 - STA-878c's migration (`0f5f56b23476`) creates 67 capture triggers on 19 tables, holding a SHARE
   ROW EXCLUSIVE lock on each until it commits, so it ships in a release of its own, after the
-  releases of 878b's `2af575335cb5`, STA-1024-A's `1024a7c3e9b1` and STA-983's `c4e8a91b2d70`,
-  the revision it follows.
+  releases of 878b's `2af575335cb5`, STA-1024-A's `1024a7c3e9b1`, STA-983's `c4e8a91b2d70` and
+  STA-938-D's `3df9c1a670b2`, the revision it follows.
   On scratch PostgreSQL 18 (2026-12-16, 172 trials over four benchmarks), creating one table's
   function and triggers took 1.1 ms (`score_refresh_queue`) and 3.9 ms (`trial_outcomes`), and
-  the whole upgrade from `c4e8a91b2d70` 2.90 s, alembic start-up included.
+  the whole upgrade from `c4e8a91b2d70` (before STA-938-D) 2.90 s, alembic start-up included.
 - The start pass rewrites every 878b manifest once. On that scratch database it stored all four
   version-1 manifests in 231.8 ms after the upgrade, and in 213.5, 230.2 and 212.1 ms on three
   later rewrites. Production's benchmark count and time were not measured (no production access).

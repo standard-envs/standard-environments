@@ -8,7 +8,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import ARRAY
 
 revision: str = "0f5f56b23476"
-down_revision: str | Sequence[str] | None = "c4e8a91b2d70"
+down_revision: str | Sequence[str] | None = "3df9c1a670b2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
