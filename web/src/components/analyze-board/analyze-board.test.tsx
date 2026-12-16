@@ -998,7 +998,7 @@ it("shows 'No complete round yet.' only for known new empty statistics and never
   // Marked replica board alone (scores_updating=false, scores_stale=false) hides it.
   zero.parts = [
     { part: '["board"]', digest: "d1", content: emptyStats },
-    { part: '["stale"]', digest: "d2", content: { why: "score" } },
+    { part: '["stale"]', digest: "d2", content: { why: "definition" } },
   ];
   serve({ board: emptyStats, scores_updating: false, scores_stale: false, replicated: true });
   mount([]);
