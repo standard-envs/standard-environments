@@ -83,9 +83,12 @@ that matched each task's text with `ILIKE` inside zero-cache took 3.4–6.5 s a 
    A canonical benchmark's Tasks page matches a member's name and title the same way through
    `search_lower_v1`, which a row trigger stores in the member row (STA-938-C). The trigger
    replaces RES-938's plan to rewrite both writer functions: it covers every write path and
-   waits out writers compiled before it, so none stores the old `lower` afterwards. `GET /tasks`
-   keeps PostgreSQL `ILIKE` for non-benchmark tasks, because evaluating the function on each row
-   measured 14 to 17 times slower ([catalog search index](../architectures/catalog-search-index.md)).
+   waits out writers compiled before it, so none stores the old `lower` afterwards.
+   For non-benchmark tasks, `GET /tasks` matches each piece against `tasks.search_text`
+   (STA-938-D). A row trigger stores the same pinned name and title for every visibility,
+   so visibility changes need no refresh. Keeping the text on the task gives the planner
+   column statistics and preserves the single-table page scan. Computing it during search
+   made counts [14 to 17 times slower](../architectures/catalog-search-index.md#generated-word-rule).
 
 Node 24.22.1 maps U+A7CE to U+A7CF. Python 3.13 keeps them distinct. With the decimal words
 0 through 18 and both characters, that gives 20 query pieces in Node and 21 in Python.
@@ -107,3 +110,26 @@ the REST route above 20 pieces pending the comparison in STA-889.
 - A keyword search lists benchmarks and shows no count of matching tasks.
 - A search sees an edit after the next index build that edit starts.
 - Each build logs how many bytes of word sets it holds (`search word sets: N benchmarks, B bytes`).
+
+### Task list read and write costs
+
+On 2026-12-16, PostgreSQL 18.7 searched 350,010 synthetic tasks (350,003 non-benchmark,
+10,502 titles containing Σ). The first 25 paired updates took 0.900 ms on main and
+1.033 ms with the column (+14.78%) at one-minute loads of 1.68 to 2.49. The repeat
+started at 1.40 and ended at 2.22. It kept all 25 warm interleaved pairs per statement,
+including updates at load 2.215. Median SQL execution times in ms on that repeat
+compare `2f036f514` with `c7caadbad`. Counts and ordered first pages matched.
+
+| Viewer and query | Main count | Stored count | Main page | Stored page |
+|---|---:|---:|---:|---:|
+| Contributor, `parser` | 383.223 | 87.486 | 2.915 | 0.743 |
+| Contributor, `fix parser module` | 490.819 | 95.119 | 38.041 | 8.019 |
+| Admin, `parser` | 135.275 | 44.911 | 0.579 | 0.160 |
+| Admin, `fix parser module` | 175.618 | 47.500 | 7.492 | 1.563 |
+
+A one-row `SET summary = summary` took 0.868 ms on main and 0.887 ms with the column
+(+2.19%). The search trigger recorded zero calls. Median WAL grew from 2,194 to
+2,251 bytes and that row grew from 240 to 297 bytes. The task heap occupied
+89,096,192 bytes on main and 200,163,328 bytes after backfill. Plain `VACUUM` left
+both sizes unchanged. `pgstattuple` then found zero dead tuples in either heap and
+1,902,888 versus 90,186,476 bytes of reusable free space.

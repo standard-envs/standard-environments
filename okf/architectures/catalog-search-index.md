@@ -201,13 +201,27 @@ replays the revision after a failed backfill replaces both, keeping `CREATE TRIG
 `SHARE ROW EXCLUSIVE` lock, and resumes the backfill, which skips rows already fixed.
 `canonicalBenchmarks.tasks` and `taskCount` need each query piece as a literal case-sensitive
 substring of that string (STA-938-C). On 2026-12-16, on 350,000 synthetic rows, the function took 2.0 s against 0.11 s for `lower`, and
-the revision's backfill fixed 10,674 rows in 11.3 s. `GET /tasks` still matches a non-benchmark
-task's title and name with PostgreSQL `ILIKE`, which differs from this rule where PostgreSQL's
-`lower` differs from Python 3.13's: on PostgreSQL 18.7 with libc `en_US.UTF-8`, final sigma, İ
-and U+A7CE/U+A7CF (production's collation not checked). Evaluating `search_lower_v1` on each row
+the revision's backfill fixed 10,674 rows in 11.3 s.
+
+`GET /tasks` accepts a catalog index hit or a non-benchmark task containing every query piece
+in `tasks.search_text` (STA-938-D). Both the count and page still enforce viewer access and
+version filters. Each piece is a literal case-sensitive substring, including `%`, `_` and
+backslash. The old PostgreSQL `ILIKE` could disagree with Python 3.13 on final sigma, İ
+and U+A7CE/U+A7CF on PostgreSQL 18.7 with libc `en_US.UTF-8`.
+
+Migration `3df9c1a670b2` installs a BEFORE INSERT OR UPDATE OF name, title, search_text
+trigger that stores `search_lower_v1(concat_ws(' ', name, title))`. It commits the column
+and trigger before grouping existing task IDs by organization and UTC creation date.
+Each group updates only differing rows and commits independently. A restart replaces
+the trigger and resumes without rewriting matching rows. The column stays out of
+ordinary ORM reads, API responses and Zero. On a PostgreSQL 18.7 scratch copy the upgrade
+took 78.8 s for 350,010 synthetic tasks. The largest groups each updated 86,400 rows in
+14.3–23.6 s. Concurrent writes to those rows can wait for the group to commit.
+
+The earlier experiment evaluating `search_lower_v1` on each row during the read
 measured 14 to 17 times slower: the count statement's median of three warm runs, 2026-12-16,
 PostgreSQL 18.7, 350,003 synthetic non-benchmark tasks with 3 % non-ASCII titles that each hold
-Σ. A stored copy for tasks is STA-938-D.
+Σ. Production's collation and non-ASCII share were not checked.
 
 | Viewer, query | `ILIKE` (ms) | `search_lower_v1` (ms) |
 |---|---|---|
