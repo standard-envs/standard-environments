@@ -305,12 +305,16 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
     const unsubscribe = view.addListener((row, resultType) => {
       if (!active) return;
       const complete = resultType === "complete";
+      // Review findings (a cached row sets `hadRow`; the rule reaches reads that are not disconnect-aware), shown invalid: a cached row a complete
+      // empty answer then removes masks REST, as a list's `seen` does, and on every display read only a complete row ends a withdrawal (STA-890).
       // Only a complete row ends a withdrawal: a cached one may be the row the withdrawal took away.
       if (row) { hadRow = true; if (complete) revokedAt = undefined; if (complete || !fallbackOnDisconnect) markFirstRows(); }
       else if (hadRow && complete && revokedAt === undefined) revokedAt = Date.now();
       setSnapshot((previous) => {
         // A re-sync's partial answer keeps the row already shown, as list reads keep theirs.
         if (!row && !complete && previous?.zero === zero && previous.key === key && previous.row) return previous;
+        // Review finding (a view made after a reconnect reports `complete` from the last session's cache), shown invalid: Zero 1.12 clears its
+        // got-query trust on disconnect and restores it after the new socket's first poke (`zero.js`), so until then a new view gets `cached`.
         // An event-backed fallback takes only complete answers, so a row cached before a disconnect or by another client never shows (STA-890).
         if (!complete && fallbackOnDisconnect) return previous;
         return { zero, key, row, epoch: resync, scopeToListener, complete, providerRevokedAt, revokedAt: row && complete ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };

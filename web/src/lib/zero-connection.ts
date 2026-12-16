@@ -105,6 +105,8 @@ function recordConnectionState(zero: ConnectionSource, state: ZeroConnectionStat
   else if (!zeroWillAnswer(state)) failedClients.add(zero);
 }
 
+// Review finding (a state that is no failure marks the client failed), shown invalid: Zero 1.12's start states answer (`zeroWillAnswer`), its
+// hidden-tab disconnect waits `HIDDEN_TAB_DISCONNECT_MS`, and a mounted read marked these same states before this watch.
 /** Record each state of *zero* for its whole life, so a read that mounts after a failure no mounted read saw still answers from REST; returns the unsubscribe. */
 export function watchConnection(zero: ConnectionSource): () => void {
   recordConnectionState(zero, zero.connection.state.current);
