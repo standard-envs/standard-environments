@@ -1690,15 +1690,21 @@ the report assessed, a dataset board counting another owner's run by task includ
 and the mark appearing or clearing (not its time), also makes the page read the status again (a refresh can rewrite only the task list),
 because only the status carries the calculation time, the flags, the regrades and the
 judge pairing's id, and Export keys its trial read by that time; a dataset board has no
-score source version to prompt it. Otherwise, after a
-revocation, or when no replica will answer (none is coming, or a connect attempt failed), it
-reads the board over REST, again only when the status's `computed_at` moves. A replica that
-will answer is waited for with no fixed delay, however large the board (2026-11-07: a 3 s
-wait before then sent a 10.9 MB board to REST 8.9 s into a cold load). A first "complete" with
-no rows only means the board has not replicated yet (seen on a cold start), so the page keeps
-waiting (`useZeroBoardParts` treats that empty answer as pending). A later read that is refused (401, 403 or 404, as when the viewer signed out or
-lost access) replaces the board drawn with the refusal; any other
-failed read keeps the board and says the refresh failed. A refusal stays on screen while
+score source version to prompt it.
+
+For a built board with no live document, the page enables the REST document query if
+status says `replicated` is false or a required parts read yields to REST. The page reads
+the board's parts and any paired judge board's parts separately. Either read can yield
+immediately if the replica is unavailable or access is withdrawn. For each viewer and
+board ID, the shared reader starts a three-second timer (`ZERO_WAIT_DEADLINE_MS`) once
+when the read goes pending. An initial complete answer with no parts leaves the read
+pending without restarting the timer. If still pending at the deadline, the read yields
+to REST. Live parts can still arrive, and the assembled board takes precedence over REST
+data. On 2026-11-07 a cold load requested a 10.9 MB board over REST 8.9 s after it began.
+
+A late REST refusal (401, 403 or 404) replaces even a board already drawn from live parts
+and clears the copy the page kept. Other failures leave a drawn board in place, with a
+warning if a refetch failed. A refusal stays on screen while
 the board is asked again (a new revision, Refresh, a live frame or a remount): until that
 read answers, the status read (`useAnalyzeBoardStatus`) and the REST board read each return
 the board's last refusal (`holdRefusal`, through `scopeRefusal`) instead of a pending read, so

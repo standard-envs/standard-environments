@@ -288,9 +288,9 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     seen.current = { boardId, digest };
     if (landed || (last?.boardId === boardId && last.digest !== digest)) void refetchStatus();
   }, [boardId, digest, landed, refetchStatus]);
-  /** Whether a replica read gives REST the board: no replica will answer, or it took the board away. */
+  /** A parts read yields to REST when unavailable, revoked or still pending at its three-second deadline. */
   const restAnswers = (read: typeof parts) => read === undefined || (typeof read === "object" && !Array.isArray(read));
-  // A replica that will answer is waited for, however large the board (no fixed delay).
+  // Either the board or its judge pairing can trigger fallback. Late live parts still take precedence over REST data.
   const viaRest = !!ids && !ids.building && !live && (!ids.replicated || restAnswers(parts) || (!!ids.judge_board_id && restAnswers(judgeParts)));
   const restKey = [...board, revision ?? null, ids?.computed_at ?? null] as const;
   const rest = holdRefusal(queryClient, board, useQuery({
