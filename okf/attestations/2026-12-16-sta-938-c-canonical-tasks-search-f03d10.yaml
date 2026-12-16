@@ -1,0 +1,48 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:42.452397Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because catalog-search-index.md changed. Searched the note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search. Its hits, line 112 (benchmark metadata matches datasets.search_text) and 128 (grep_tasks uses the trigram index on task_metadata_documents.search_text), sit in lines 105-130, which I read: they describe the builder's REST benchmark search and greps, which STA-938-C does not change. The Tantivy writer change splits index tokens the builder's search_tasks reads, which the note does not describe at token level; the rest of the note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:44.704299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched each note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search and found no hit, so neither discusses canonical member search, its lowercase or its words; the notes were not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:44.704299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched each note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search and found no hit, so neither discusses canonical member search, its lowercase or its words; the notes were not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:55.292893Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/benchmarks.json changed (the Tasks tab row now states the search word rule). Searched the note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search. Its two hits, line 167 (an unrecognized schema keyword) and 316 (spaces or tabs in a CODEX_HOME line), are unrelated to the guide's search text; the rest of the note was not read."
+- note: "okf/adrs/adr-0028-task-archive-downloads.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:57.567872Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/tasks.py changed (GET /tasks matches a non-benchmark task's words in search_lower_v1 of its name and title). Searched each note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search. adr-0028 and task-bundle-downloads.md have no hit; security-threat-model.md line 166 (self-service key details) and 967 (grant email matched case-insensitively after trimming whitespace) and ui-lab-consoles.md line 193 (JSON whitespace on download) are unrelated to task keyword search; the notes were not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:57.567872Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/tasks.py changed (GET /tasks matches a non-benchmark task's words in search_lower_v1 of its name and title). Searched each note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search. adr-0028 and task-bundle-downloads.md have no hit; security-threat-model.md line 166 (self-service key details) and 967 (grant email matched case-insensitively after trimming whitespace) and ui-lab-consoles.md line 193 (JSON whitespace on download) are unrelated to task keyword search; the notes were not read."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:57.567872Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/tasks.py changed (GET /tasks matches a non-benchmark task's words in search_lower_v1 of its name and title). Searched each note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search. adr-0028 and task-bundle-downloads.md have no hit; security-threat-model.md line 166 (self-service key details) and 967 (grant email matched case-insensitively after trimming whitespace) and ui-lab-consoles.md line 193 (JSON whitespace on download) are unrelated to task keyword search; the notes were not read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:57.567872Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/tasks.py changed (GET /tasks matches a non-benchmark task's words in search_lower_v1 of its name and title). Searched each note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search. adr-0028 and task-bundle-downloads.md have no hit; security-threat-model.md line 166 (self-service key details) and 967 (grant email matched case-insensitively after trimming whitespace) and ui-lab-consoles.md line 193 (JSON whitespace on download) are unrelated to task keyword search; the notes were not read."
