@@ -115,8 +115,8 @@ def _source() -> RepoSource:
 
 
 async def test_ingest_refuses_a_source_removed_before_the_save(monkeypatch):
-    """A source deleted while its archive arrived saves no version and frees the
-    reservation, without waiting for the owner lock."""
+    """A source deleted while its archive arrived saves no version and keeps the
+    reservation charged, since the archive is already in CAS."""
     monkeypatch.setattr(harness_versions, "reserve", AsyncMock(return_value=None))
     session, calls = _saving_session(None)
     source = _source()
@@ -130,7 +130,7 @@ async def test_ingest_refuses_a_source_removed_before_the_save(monkeypatch):
             repository=Repository(1, "o/renamed", "trunk", False),
             revision="a" * 40,
         )
-    assert calls == ["lock repo_sources", "delete harness_reservations", "commit"]
+    assert calls == ["lock repo_sources", "commit"]
 
 
 async def test_ingest_locks_the_source_then_the_owner_and_renames_in_the_save(
@@ -168,6 +168,32 @@ async def test_ingest_locks_the_source_then_the_owner_and_renames_in_the_save(
     ]
     values = saved.compile(dialect=postgresql.dialect()).params
     assert values["upstream_url"] == "https://github.com/o/renamed"
+
+
+async def test_ingest_keeps_a_name_stored_after_the_import_read_it(monkeypatch):
+    """A newer name another read stored while the archive arrived is not overwritten
+    by the import's older one, and the version links to the newer name."""
+    monkeypatch.setattr(harness_versions, "reserve", AsyncMock(return_value=None))
+    locked = RepoSource(source_id=uuid4(), full_name="o/newer", default_branch="dev")
+    session, calls = _saving_session(locked)
+    await harness_versions.ingest(
+        session,
+        _storage(),
+        "alice",
+        {"se.toml": b'[harness]\nname="kept"\n'},
+        source=_source(),
+        repository=Repository(1, "o/renamed", "trunk", False),
+        revision="a" * 40,
+    )
+    assert (locked.full_name, locked.default_branch) == ("o/newer", "dev")
+    [saved] = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if getattr(call.args[0], "table", None) is not None
+        and call.args[0].table.name == HarnessVersion.__tablename__
+    ]
+    values = saved.compile(dialect=postgresql.dialect()).params
+    assert values["upstream_url"] == "https://github.com/o/newer"
 
 
 @pytest.mark.parametrize("connected", [True, False])

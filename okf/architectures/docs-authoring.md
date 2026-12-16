@@ -75,7 +75,7 @@ The `mcp-catalog` starter guide (titled `MCP`, `position` 3 right after `harness
 Since STA-892, the MCP guide describes opening files or downloading an archive while
 another source read is in progress. The Harnesses guide describes browsing in another
 tab while a repository import runs, and that disconnecting the repository before the
-import finishes saves nothing.
+import finishes saves nothing but still counts toward the storage limits.
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming

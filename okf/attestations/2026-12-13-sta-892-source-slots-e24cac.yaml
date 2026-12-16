@@ -96,3 +96,24 @@
   status: pass
   method: "Read the whole note after its last edit; checked the duplicate-import sentence against ingest's reserve early return calling _authorized_source and commit, and the declined-finding comment against SQLAlchemy 2.0.52 rendering key_share as FOR NO KEY UPDATE; other paragraphs not checked against code."
   details: "A duplicate import now writes the authorized name under the source lock in its own commit; a comment records why the FOR KEY SHARE review finding was declined."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T10:41:21.925940Z"
+  kind: reread
+  status: pass
+  method: "Read in full after round-2 edit; line 144 checked against _authorized_source and ingest's 404 path in harness_versions.py"
+  details: "Round 2 (PR 4069 r4944194397, r4944377851): the save keeps a name another read stored since the import read it, and a source disconnected mid-import keeps its reservation charged; checked by test_harness_version_ingest.py and the scratch-PostgreSQL smoke."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T10:41:23.124108Z"
+  kind: reread
+  status: pass
+  method: "Read in full after round-2 edit; line 50's save sentence checked against harness_versions.py ingest and _authorized_source"
+  details: "Round 2: the save writes the authorized name unless another read stored a newer one, and a disconnected import gets 404, saves nothing and keeps its storage charge; line 70's quota paragraph already says interrupted writes keep their charge."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T10:41:24.316670Z"
+  kind: reread
+  status: pass
+  method: "Read in full after round-2 edit; lines 75-78 checked against docs_seed/harnesses.json's li-2 text"
+  details: "Round 2: the Harnesses guide now says disconnecting the repository before the import finishes saves nothing but still counts toward the storage limits."
