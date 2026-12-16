@@ -5,3 +5,15 @@
   status: pass
   method: "Read the whole note (903 lines, sed 1,903) against the code. The new sentence matches zero-reads.tsx connect(), which calls zeroPackage.load() before await mint() and awaits it only in the first-creation branch. The rest of the note was not changed."
   details: "STA-463-IMPORT: the provider paragraph now says the first creation starts the @rocicorp/zero import alongside the token mint and constructs the client only after both resolve; a refresh only remints."
+- note: "okf/architectures/campaigns.md"
+  by: "grok/sta-463-import-overlap"
+  at: "2026-12-16T12:36:22.299564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for ZeroReadProvider, the token mint and the package import. campaigns.md links zero-display-sync for campaign keys; the research note names it as a related resource. Neither describes the provider's start order, which is the only sentence this edit added."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "grok/sta-463-import-overlap"
+  at: "2026-12-16T12:36:22.299564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for ZeroReadProvider, the token mint and the package import. campaigns.md links zero-display-sync for campaign keys; the research note names it as a related resource. Neither describes the provider's start order, which is the only sentence this edit added."
