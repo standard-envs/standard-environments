@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { hashKey, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 import { useIdentity } from "@/lib/identity";
 import { getSnapshot } from "@/lib/identity-store";
+import { adoptEarlyMintChannel, BENCHMARK_CHANNEL, cancelEarlyMint, earlyMintChanged, onAccountChange, viewerScope } from "@/lib/early-mint";
 import { accessFailure, isPurged } from "@/lib/benchmark-query";
 import { observeQueryCacheRefusals } from "@/lib/zero-revocation-gate";
 
@@ -67,10 +68,11 @@ function observeInvalidations(client: QueryClient, scope: string, channel?: Broa
 
 /** Discard benchmark results and tell other tabs before signing out. */
 export function clearBenchmarkSession(client: QueryClient) {
+  cancelEarlyMint();
   clearQueries(client);
   if (typeof BroadcastChannel === "undefined") return;
   try {
-    const channel = new BroadcastChannel("ge-benchmark-cache-v1");
+    const channel = new BroadcastChannel(BENCHMARK_CHANNEL);
     try { channel.postMessage({ scope: "", identity: true, purge: true }); }
     finally { channel.close(); }
   } catch { console.warn("Could not announce benchmark sign-out to other tabs."); }
@@ -79,7 +81,7 @@ export function clearBenchmarkSession(client: QueryClient) {
 /** Block old-account content and clear in-flight and cached benchmark reads. */
 export function BenchmarkSession({ children }: { children: ReactNode }) {
   const { identity, isDevelopment } = useIdentity();
-  const scope = JSON.stringify([identity.userId, identity.role, identity.canReview]);
+  const scope = viewerScope(identity);
   const client = useQueryClient();
   const previous = useRef(scope);
   const [blocked, setBlocked] = useState(false);
@@ -99,8 +101,9 @@ export function BenchmarkSession({ children }: { children: ReactNode }) {
   useEffect(() => {
     const local = getSnapshot();
     if (isDevelopment && (local.userId !== identity.userId || local.role !== identity.role || local.canReview !== identity.canReview)) return;
-    let channel: BroadcastChannel | undefined;
-    try { if (typeof BroadcastChannel !== "undefined") channel = new BroadcastChannel("ge-benchmark-cache-v1"); }
+    // The document's early mint hands over its open channel, so no announcement falls between two channels.
+    let channel: BroadcastChannel | undefined = adoptEarlyMintChannel();
+    try { if (!channel && typeof BroadcastChannel !== "undefined") channel = new BroadcastChannel(BENCHMARK_CHANNEL); }
     catch { console.warn("Benchmark cross-tab messaging is unavailable."); }
     const invalidations = observeInvalidations(client, scope, channel);
     observeQueryCacheRefusals(client);
@@ -130,6 +133,10 @@ export function BenchmarkSession({ children }: { children: ReactNode }) {
       channel?.postMessage({ scope, purge: true, missingQuery, missingBenchmark: missingPrefix });
     });
     if (previous.current !== scope) { clearQueries(client); previous.current = scope; setBlocked(false); setReadyScope(scope); }
+    /** Another account was announced before this mounted, or a mint named one: block as a message would. */
+    const accountChanged = () => { clearQueries(client); setBlocked(true); };
+    if (earlyMintChanged(scope)) accountChanged();
+    const stopAccountChange = onAccountChange(accountChanged);
     if (channel) {
       channel.onmessage = (event) => {
         if (event.data?.identity && event.data.scope !== scope) { clearQueries(client); setBlocked(true); }
@@ -141,7 +148,7 @@ export function BenchmarkSession({ children }: { children: ReactNode }) {
       };
       channel.postMessage({ scope, identity: true });
     }
-    return () => { unsubscribe(); invalidations.stop(); channel?.close(); };
+    return () => { unsubscribe(); stopAccountChange(); invalidations.stop(); channel?.close(); };
   }, [client, scope, isDevelopment, identity.userId, identity.role, identity.canReview]);
 
   return <SessionStatus.Provider value={blocked || readyScope !== scope ? "identity-changed" : "ready"}>{children}</SessionStatus.Provider>;

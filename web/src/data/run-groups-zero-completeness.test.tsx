@@ -12,6 +12,7 @@ import { isZeroRevoked, useZeroRunGroupList, ZeroReadProvider } from "@/lib/zero
 import * as api from "./run-groups-client";
 import { useRunGroups } from "./run-groups-hooks";
 import { useAnalyzeRunOwnership } from "./analyze-run-ownership";
+import { syncJwt } from "@/lib/zero-reads.test-support";
 
 const BENCHMARK = "5d0c1e2f-0000-4000-8000-00000000c0de";
 const SAFE = "5d0c1e2f-0000-4000-8000-000000000001";
@@ -130,7 +131,7 @@ beforeEach(() => {
   installFakeEventSource();
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => (
-    url === "/api/ge/sync/token" ? Response.json({ token: "sync-jwt" }) : new Response(null, { status: 204 })
+    url === "/api/ge/sync/token" ? Response.json({ token: syncJwt("sync-jwt", "viewer") }) : new Response(null, { status: 204 })
   )));
 });
 
@@ -441,7 +442,7 @@ function ownershipSummary(groupId: string, submittedBy: string = VIEWER.userId) 
 function stubOwnership(answer: () => Promise<Response> | Response) {
   const ownership = vi.fn(answer);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    if (url === "/api/ge/sync/token") return Response.json({ token: "sync-jwt" });
+    if (url === "/api/ge/sync/token") return Response.json({ token: syncJwt("sync-jwt", "viewer") });
     if (url === OWNED_PATH) return ownership();
     throw new Error("Unexpected fixture request");
   }));

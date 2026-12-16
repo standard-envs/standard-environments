@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { ZeroReadProvider, useZeroDatasetPipelineDefinitions, useZeroDatasetPipelineRuns } from "./zero-reads";
-import { connectTo, resetSync, sync } from "./zero-reads.test-support";
+import { connectTo, resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", /** Use the shared test identity. */ async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", /** Use the shared test schema. */ async () => (await import("./zero-reads.test-support")).schemaModule);
@@ -24,7 +24,7 @@ function Wrapper({ children }: { children: ReactNode }) { return <ZeroReadProvid
 /** Prepare an immediately authenticated replica. */
 function prepare() {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Mint a test sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Mint a test sync token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
 }
 /** A stable UUID for a synthetic pipeline row. */
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

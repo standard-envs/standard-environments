@@ -1,0 +1,63 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T14:13:21.269857Z"
+  kind: reread
+  status: unknown
+  method: "Read the passages that describe the app query cache (docs-rendering.md:88, workos-auth-foundation.md:294-304, run-outcome-classification.md:216-224 and 1736-1744) against web/src/lib/viewer-cache.tsx and its diff from 4858dac57; the rest of each note was not read."
+  details: "viewer-cache.tsx imports viewerScope from early-mint.ts in place of its private viewerCacheScope; the key is the same [userId, role, canReview] triple, so the cache behavior these passages describe is unchanged.\nRetraction: Retracted: only the query-cache passages were read, not each whole note."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T14:13:21.269857Z"
+  kind: reread
+  status: unknown
+  method: "Read the passages that describe the app query cache (docs-rendering.md:88, workos-auth-foundation.md:294-304, run-outcome-classification.md:216-224 and 1736-1744) against web/src/lib/viewer-cache.tsx and its diff from 4858dac57; the rest of each note was not read."
+  details: "viewer-cache.tsx imports viewerScope from early-mint.ts in place of its private viewerCacheScope; the key is the same [userId, role, canReview] triple, so the cache behavior these passages describe is unchanged.\nRetraction: Retracted: only the query-cache passages were read, not each whole note."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T14:13:21.269857Z"
+  kind: reread
+  status: unknown
+  method: "Read the passages that describe the app query cache (docs-rendering.md:88, workos-auth-foundation.md:294-304, run-outcome-classification.md:216-224 and 1736-1744) against web/src/lib/viewer-cache.tsx and its diff from 4858dac57; the rest of each note was not read."
+  details: "viewer-cache.tsx imports viewerScope from early-mint.ts in place of its private viewerCacheScope; the key is the same [userId, role, canReview] triple, so the cache behavior these passages describe is unchanged.\nRetraction: Retracted: only the query-cache passages were read, not each whole note."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T14:13:23.567550Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched both notes for sync/token, mint, ZeroReadProvider, zero-reads and zero-display-sync: campaigns.md links that note for triggers and audience checks (lines 156, 239), the research note only lists it; neither was read in full."
+  details: "zero-display-sync.md adds two paragraphs on the document-start token mint (ADR-0057); nothing these notes cite from it changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T14:13:23.567550Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched both notes for sync/token, mint, ZeroReadProvider, zero-reads and zero-display-sync: campaigns.md links that note for triggers and audience checks (lines 156, 239), the research note only lists it; neither was read in full."
+  details: "zero-display-sync.md adds two paragraphs on the document-start token mint (ADR-0057); nothing these notes cite from it changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T14:17:20.160308Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs-rendering.md changed. Searched for account, identity, cross-tab and docs-rendering and read lines 34-40 and 295-299 (editor recovery and server list on an identity change); the rest was not read."
+  details: "docs-rendering.md adds one sentence: an account change another tab announces before the shell mounts now blocks the shell too (ADR-0057); the passages read here are unchanged by it."
+- note: "okf/adrs/adr-0057-document-start-token-mint.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T14:41:47.754872Z"
+  kind: reread
+  status: pass
+  method: "Read all lines of okf/adrs/adr-0057-document-start-token-mint.md in full against web/src/app/(app)/layout.tsx:16,34-38 (dev branch renders no script; script under IdentityProvider), web/src/app/layout.tsx (no authenticatedIdentity, so the root renders before verification), web/next.config.ts and web/src/proxy.ts (no CSP or nonce), web/src/lib/early-mint.ts:38-80 (prerender/slot/BroadcastChannel skip, deadline timer and late-JSON check, 240 s expiry, slot reserved before fetch, onmessage set before fetch, changed = scope, pagehide), 115, zero-reads.tsx:138-179 (accept, malformed, dev skip, mint deadline, adopt pagehide/pageshow, legacy or 240 s answer gets one mint), 246, 257-269 (microtask take, prerenderingchange), benchmark-session.tsx:71,105,138,142, app-shell.tsx:29 (notice text) and routers/sync_reads.py:27-29. Two statements were corrected in this PR (the 240 s check runs when the provider reads the answer; the script never runs in a prerendering document). Not checkable against code: the Measurement section (from the 2026-12-16 experiment file) and the beforeInteractive queue claim (from the research verdict's reading of Next 16.4.6)."
+  details: "New ADR for STA-463-EARLYMINT; reread after its last edit."
+- note: "okf/adrs/adr-0057-document-start-token-mint.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T16:33:11.262875Z"
+  kind: reread
+  status: pass
+  method: "Read all 94 lines of the ADR in full after its round-2 edit. Checked line 39 against early-mint.ts:11-12 (SYNC_TOKEN_PATH = API_BASE_URL + /sync/token, API_BASE_URL /api/ge) and lines 42-50 against zero-reads.tsx accept (legacy answer held to tokenSubject(token) vs userId on hosted pages, undefined subject throws Invalid credential, mismatch announces and throws) and adopt (a legacy early answer gets one ordinary mint), and early-mint.ts tokenSubject. git diff 24dc41aab on web/src and services shows code changed only in those hunks, so the other statements rest on the 14:41 full check; the Measurement section is not checkable against code."
+  details: "Scope bullet adds the legacy-answer subject check (PR 4080 round 2)."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T16:46:38.891178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/app/(app)/harnesses/source-startup.test.tsx changed (its two mocked /sync/token answers now carry a JWT-shaped token naming the test viewer, alice). Searched the note for sync/token, token mint, mint, jwt, useZeroReadStarting and 'replica is still starting': only line 46 names the starting replica (useZeroReadStarting), the behavior that test drives; the rest of the note was not read."
+  details: "Test fixture only: the replica-start behavior the note describes is unchanged."

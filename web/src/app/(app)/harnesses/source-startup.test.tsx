@@ -10,6 +10,7 @@ import { ZeroReadProvider } from "@/lib/zero-reads";
 import { appears } from "@/test/events";
 import { holdRequests } from "@/test/held-requests";
 import { HarnessSource } from "./source";
+import { syncJwt } from "@/lib/zero-reads.test-support";
 
 // The real provider and catalog hook over a replica that answers the stored catalog rows it is given.
 const sync = vi.hoisted(/** The replica's connection state and stored rows. */ () => ({ rows: [] as unknown[] }));
@@ -55,7 +56,7 @@ async function finishLoad(server: ReturnType<typeof holdRequests>, container: HT
   await server.answer("/tree?view=default", Response.json(ADAPTER_TREE));
   await server.answer("/file?view=adapter", new Response('print("adapter")\n'));
   expect(container.querySelector("code.harness-code")).toBeNull();
-  await server.answer("/sync/token", Response.json({ token: "sync-jwt" }));
+  await server.answer("/sync/token", Response.json({ token: syncJwt("sync-jwt", "alice") }));
   await appears(/** The catalog arrives through the replica and confirms the adapter. */ () => container.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
   expect(container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")');
 }
@@ -120,7 +121,7 @@ it("reads the default for a bare page opened before the replica has started", /*
 it("reads a bare page opened on a started replica as before, with no default read", /** A connected soft visit is unchanged. */ async () => {
   const server = holdRequests();
   const app = openApp(null);
-  await server.answer("/sync/token", Response.json({ token: "sync-jwt" }));
+  await server.answer("/sync/token", Response.json({ token: syncJwt("sync-jwt", "alice") }));
   expect(await appears(() => screen.queryByText("started"))).toBeVisible();
   app.navigate(<HarnessSource name="claude-code" />);
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));

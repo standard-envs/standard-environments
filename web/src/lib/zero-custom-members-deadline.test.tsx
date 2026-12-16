@@ -10,7 +10,7 @@ import { createQueryClient } from "@/lib/query-client";
 import { ZeroReadProvider } from "@/lib/zero-reads";
 
 import type { ZeroCustomMember } from "./zero-custom-members";
-import { connectTo, resetSync, sync } from "./zero-reads.test-support";
+import { connectTo, resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", /** The fake viewer. */ async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", /** The fake schema. */ async () => (await import("./zero-reads.test-support")).schemaModule);
@@ -89,7 +89,7 @@ async function start(view: string, initial: Props) {
   const isToken = (url: string) => url.endsWith("/sync/token");
   vi.stubGlobal("fetch", vi.fn(/** Answer the replica token and refuse anything else. */ async (input: unknown) => {
     fetched.push(String(input));
-    if (isToken(String(input))) return Response.json({ token: "sync-jwt" });
+    if (isToken(String(input))) return Response.json({ token: syncJwt("sync-jwt") });
     throw new TypeError(`unplanned fetch: ${String(input)}`);
   }));
   window.history.pushState({}, "", `/benchmarks/custom/${initial.benchmarkId}?view=${view}`);

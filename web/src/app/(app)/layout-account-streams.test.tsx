@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountScopedShell } from "@/components/account-scoped-shell";
 import { IdentityProvider } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
+import { syncJwt } from "@/lib/zero-reads.test-support";
 
 const fake = vi.hoisted(/** Hold real provider transport fixtures. */ () => ({ zeroOpen: vi.fn(), zeroClose: vi.fn() }));
 vi.mock("@rocicorp/zero", /** Preserve schema helpers and replace only the network replica. */ async (original) => ({
@@ -53,7 +54,7 @@ beforeEach(/** Install controlled transport and cache fixtures. */ () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("Worker", /** Enable cache initialization. */ class {});
   vi.stubGlobal("BroadcastChannel", TestChannel); vi.stubGlobal("EventSource", TestEventSource);
-  vi.stubGlobal("fetch", vi.fn(/** Return a scoped Zero credential. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return a scoped Zero credential. */ async () => Response.json({ token: syncJwt("sync-jwt", "admin-a") })));
   Object.defineProperty(navigator, "locks", { configurable: true, value: {} });
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
 });

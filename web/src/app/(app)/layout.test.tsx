@@ -14,6 +14,10 @@ import { IdentityProvider } from "@/lib/identity";
 import { ViewerQueryClient } from "@/lib/viewer-cache";
 import { AccountRecoveryShell } from "@/components/app-shell";
 
+import { renderToStaticMarkup } from "react-dom/server";
+import { AccountScopedShell } from "@/components/account-scoped-shell";
+import { EARLY_MINT_SCRIPT } from "@/lib/early-mint";
+
 import AppLayout from "./layout";
 
 beforeEach(() => vi.stubEnv("GE_IDENTITY__BACKEND", "oidc"));
@@ -86,4 +90,41 @@ it("hands a session GE rejects to the unverified route instead of signing out du
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("untrusted detail", { status: 401 })));
   await expect(layoutFor("/tasks")).rejects.toThrow("redirect:/auth/unverified");
   expect(signOut).not.toHaveBeenCalled();
+});
+
+/** The verified layout's tree for a viewer whose GE principal is *principal*. */
+async function verifiedLayout(principal: object) {
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice", email: "alice@example.test" }, accessToken: "secret-access-token" } as never);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ role: "contributor", capabilities: [], display_name: "Alice", ...principal }))));
+  const layout = await layoutFor("/harnesses");
+  return (layout.props.children as ReactElement<{ children: unknown[] }>).props.children;
+}
+
+it("starts the token mint from one static script ahead of the shell, only for a verified viewer with Zero on", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const [script, shell] = await verifiedLayout({ user_id: "ge-alice", capabilities: ["can_review"] });
+  const element = script as ReactElement<{ "data-scope": string; dangerouslySetInnerHTML: { __html: string } }>;
+  expect(element.type).toBe("script");
+  expect(element.props["data-scope"]).toBe(JSON.stringify(["ge-alice", "contributor", true]));
+  expect(element.props.dangerouslySetInnerHTML.__html).toBe(EARLY_MINT_SCRIPT);
+  expect(EARLY_MINT_SCRIPT).not.toMatch(/ge-alice|secret-access-token|alice@example\.test/);
+  expect((shell as ReactElement).type).toBe(AccountScopedShell);
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");
+  const [disabled] = await verifiedLayout({ user_id: "ge-alice" });
+  expect(disabled).toBe(false);
+});
+
+it("keeps an opaque account id inert in the script's attribute", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const [script] = await verifiedLayout({ user_id: "</script><script>alert(1)</script>\"" });
+  const html = renderToStaticMarkup(script as ReactElement);
+  expect(html.match(/<script/g)).toHaveLength(1);
+  expect(html).toContain("&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;");
+});
+
+it("emits no early-mint script on the local identity branch", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "dev_header");
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const layout = await layoutFor("/harnesses");
+  expect(JSON.stringify(layout, (key, value) => (key === "_owner" || key === "_store" ? undefined : value))).not.toContain("__geEarlyMint");
 });

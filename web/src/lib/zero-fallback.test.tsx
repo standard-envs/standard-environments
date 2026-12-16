@@ -10,6 +10,7 @@ import { resetVisibility, showDocument } from "@/test/visibility";
 import type { Schema } from "../../../services/zero/src/schema";
 import type { DeadlineReason, LeaderboardReason } from "./zero-fallback.test-support";
 import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroJobs, useZeroReadClient, useZeroRunGroupList, useZeroTrialDisplay } from "./zero-reads";
+import { syncJwt } from "./zero-reads.test-support";
 
 const sync = vi.hoisted(() => ({ constructFails: false, options: [] as Record<string, unknown>[], listeners: [] as ((...args: unknown[]) => void)[], connection: "connected", connectionListeners: new Set<(state: { name: string }) => void>() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "alice" } }) }));
@@ -56,7 +57,7 @@ beforeEach(() => {
   window.history.pushState({}, "", `/case-${cases}`);
   startNavigation();
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  stubFetch(Response.json({ token: "sync-jwt" }));
+  stubFetch(Response.json({ token: syncJwt("sync-jwt", "alice") }));
 });
 
 afterEach(() => {
