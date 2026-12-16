@@ -403,7 +403,6 @@ async def test_a_join_naming_no_level_claims_at_the_default_its_campaign_ran_at(
         "adopt_scored": passed,
         "_claim_launch_bind": claim,
         "store_starter_may_end": passed,
-        "store_campaign_viewer": passed,
     }.items():
         monkeypatch.setattr(campaigns, name, seam)
     monkeypatch.setattr(score_projection, "project_before_locks", passed)
@@ -511,7 +510,6 @@ def starting(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         "_claim_launch_bind": claim,
         "recount_campaigns": stored,
         "store_starter_may_end": stored,
-        "store_campaign_viewer": stored,
     }.items():
         monkeypatch.setattr(campaigns, name, seam)
     monkeypatch.setattr(campaign_comparison, "mark_campaign_comparisons", stored)
@@ -748,7 +746,6 @@ async def test_join_recounts_restored_own_tiles_before_outside_adoption(
         "adopt_scored": adopt,
         "_claim_launch_bind": claim,
         "store_starter_may_end": stored,
-        "store_campaign_viewer": stored,
     }.items():
         monkeypatch.setattr(campaigns, name, seam)
     monkeypatch.setattr(score_projection, "project_before_locks", stored)
