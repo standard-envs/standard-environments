@@ -834,9 +834,9 @@ All four completion GETs accept `include_refusal=true`, which returns mapped ref
 HTTP 200 `{kind: "refused", detail}` with the same string or object detail the default
 409 carries. The web opts in and accepts the legacy 409 from older servers. Other
 errors, round-gap reads and campaign writes keep their status and body on every lane.
-Each completion GET logs `completion_outcome` and its stored-page, fold/live gap,
-`_source_job` and `_agent_credential` stage times on `api_request` (2026-12-16;
-`okf/architectures/gcp-control-plane.md`).
+Each completion GET that reaches `completion_preview` logs `completion_outcome` and its
+stored-page, fold/live gap, `_source_job` and `_agent_credential` stage times on
+`api_request` (2026-12-16; `okf/architectures/gcp-control-plane.md`).
 The successful response adds `harness_versions` and `harness_version`: an exact round (this route's
 Standard rows) lists its one source version, while a pooled model-group round lists every CLI
 version the group admits for the model, newest first, and `harness_version` is the planned one.
