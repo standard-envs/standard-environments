@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-878c-reader-change-asks"
+  at: "2026-12-16T19:55:53.226760Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through dependencies (analyze-board.md, live-events.md, db/tables/__init__.py). Searched each note with grep for reader_change, reader change, audience, leaderboard_totals_audiences, ReaderChange, reader_fresh, queue:reader, db/tables/__init__, analyze-board.md and live-events.md; every hit is a front-matter dependency or covers line, or an unrelated use of 'audience' (docs comments, campaign keys, graded counts). The note bodies were not read in full."
+  details: "STA-878c adds ReaderChangeAsk and ReaderChangeDebt to the db/tables exports, a reader-debt section to analyze-board.md and a reader change ask paragraph to live-events.md; none of these five notes describes those."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-878c-reader-change-asks"
+  at: "2026-12-16T19:55:53.226760Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through dependencies (analyze-board.md, live-events.md, db/tables/__init__.py). Searched each note with grep for reader_change, reader change, audience, leaderboard_totals_audiences, ReaderChange, reader_fresh, queue:reader, db/tables/__init__, analyze-board.md and live-events.md; every hit is a front-matter dependency or covers line, or an unrelated use of 'audience' (docs comments, campaign keys, graded counts). The note bodies were not read in full."
+  details: "STA-878c adds ReaderChangeAsk and ReaderChangeDebt to the db/tables exports, a reader-debt section to analyze-board.md and a reader change ask paragraph to live-events.md; none of these five notes describes those."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-878c-reader-change-asks"
+  at: "2026-12-16T19:55:53.226760Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through dependencies (analyze-board.md, live-events.md, db/tables/__init__.py). Searched each note with grep for reader_change, reader change, audience, leaderboard_totals_audiences, ReaderChange, reader_fresh, queue:reader, db/tables/__init__, analyze-board.md and live-events.md; every hit is a front-matter dependency or covers line, or an unrelated use of 'audience' (docs comments, campaign keys, graded counts). The note bodies were not read in full."
+  details: "STA-878c adds ReaderChangeAsk and ReaderChangeDebt to the db/tables exports, a reader-debt section to analyze-board.md and a reader change ask paragraph to live-events.md; none of these five notes describes those."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-878c-reader-change-asks"
+  at: "2026-12-16T19:55:53.226760Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through dependencies (analyze-board.md, live-events.md, db/tables/__init__.py). Searched each note with grep for reader_change, reader change, audience, leaderboard_totals_audiences, ReaderChange, reader_fresh, queue:reader, db/tables/__init__, analyze-board.md and live-events.md; every hit is a front-matter dependency or covers line, or an unrelated use of 'audience' (docs comments, campaign keys, graded counts). The note bodies were not read in full."
+  details: "STA-878c adds ReaderChangeAsk and ReaderChangeDebt to the db/tables exports, a reader-debt section to analyze-board.md and a reader change ask paragraph to live-events.md; none of these five notes describes those."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-878c-reader-change-asks"
+  at: "2026-12-16T19:55:53.226760Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through dependencies (analyze-board.md, live-events.md, db/tables/__init__.py). Searched each note with grep for reader_change, reader change, audience, leaderboard_totals_audiences, ReaderChange, reader_fresh, queue:reader, db/tables/__init__, analyze-board.md and live-events.md; every hit is a front-matter dependency or covers line, or an unrelated use of 'audience' (docs comments, campaign keys, graded counts). The note bodies were not read in full."
+  details: "STA-878c adds ReaderChangeAsk and ReaderChangeDebt to the db/tables exports, a reader-debt section to analyze-board.md and a reader change ask paragraph to live-events.md; none of these five notes describes those."
