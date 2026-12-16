@@ -10,6 +10,7 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from pydantic import ValidationError
 
+from ge_api.performance import record_completion_outcome
 from ge_api.schemas import (
     JobEnvSelectors,
     RoundAgentCredentialRead,
@@ -85,16 +86,48 @@ async def round_read[ResultT](
         ) from exc
 
 
+def _refusal_outcome(exc: BaseException) -> str:
+    """The fixed class label a completion preview logs for a refusal or error."""
+    if isinstance(exc, RoundReadRefusal):
+        if exc.__cause__ is None:
+            return f"refused_http_{exc.status_code}"
+        return _refusal_outcome(exc.__cause__)
+    if isinstance(exc, HTTPException):
+        if isinstance(exc.__cause__, TimeoutError):
+            return "refused_deadline"
+        if isinstance(exc.__cause__, RegradeEligibilityUnavailable):
+            return "refused_unavailable"
+        return f"refused_http_{exc.status_code}"
+    if isinstance(exc, RoundCompletionRefused):
+        return f"refused_{exc.reason}"
+    if isinstance(exc, BenchmarkRevisionNotFound):
+        return "refused_revision"
+    if isinstance(exc, TimeoutError):
+        return "refused_deadline"
+    if isinstance(exc, RegradeEligibilityUnavailable):
+        return "refused_unavailable"
+    return "refused_error"
+
+
 async def completion_preview(
     read: Callable[[], Awaitable[RoundCompletion]], *, include_refusal: bool
 ) -> RoundCompletionRead | RoundCompletionRefusalRead:
     """Return the normal plan or, when requested, a mapped refusal as a result."""
+    outcome = "cancelled"
     try:
-        return completion_read(await round_read(read))
+        result = completion_read(await round_read(read))
+        outcome = "ready"
+        return result
     except RoundReadRefusal as exc:
+        outcome = _refusal_outcome(exc)
         if not include_refusal:
             raise
         return RoundCompletionRefusalRead(kind="refused", detail=exc.detail)
+    except Exception as exc:
+        outcome = _refusal_outcome(exc)
+        raise
+    finally:
+        record_completion_outcome(outcome)
 
 
 def completion_read(completion: RoundCompletion) -> RoundCompletionRead:

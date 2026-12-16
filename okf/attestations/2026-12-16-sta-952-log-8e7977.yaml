@@ -1,0 +1,56 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent10/sta-952-log"
+  at: "2026-12-16T04:26:37.624779Z"
+  kind: reread
+  status: pass
+  method: "Read the new api_request paragraph against performance.py RequestTimings completion fields, measure_stage completion stage names, record_completion_outcome and middleware conditional payload (performance.py:119-174,638-651), and round_completion_http.py _refusal_outcome/completion_preview outcome recording (round_completion_http.py:97-156). Rest of note not re-read."
+  details: "Since 2026-12-16 completion preview GETs log completion_outcome and four completion stage ms fields on api_request when completion_preview ran; outcome is ready/cancelled/refused_<fixed class>; no ids, query values or secrets; other requests omit the keys."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent10/sta-952-log"
+  at: "2026-12-16T04:26:39.950569Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentence against round_completion.py _gap_page/_model_gap_page/_round_gap stored and gap measure_stage wrappers, _source_job/_agent_credential wrappers and routers/round_completion_http.py completion_preview; the rest of the note was not re-read."
+  details: "Complete this round sentence now says each completion GET logs completion_outcome and stored-page, fold/live gap, _source_job and _agent_credential stage times on api_request."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent10/sta-952-log"
+  at: "2026-12-16T04:26:42.258988Z"
+  kind: reread
+  status: pass
+  method: "Read the edited completion paragraph against round_completion.py stage measure_stage wrappers, refusal classes and routers/round_completion_http.py completion_preview; the rest of the note was not re-read."
+  details: "All four completion GETs now log completion_outcome and stored-page, fold/live gap, _source_job and _agent_credential stage times on api_request."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent10/sta-952-log"
+  at: "2026-12-16T04:27:46.598512Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because resource gcp-control-plane.md changed. Searched capacity-model.md for completion_outcome, the four completion stage fields and api_request: no hits. Did not reread the full note."
+  details: "gcp-control-plane.md now documents completion preview api_request outcome and stage fields; capacity-model.md only lists it as a resource."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent10/sta-952-log"
+  at: "2026-12-16T04:27:48.889159Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because listed source gcp-control-plane.md changed. Searched for completion_outcome, the four completion stage fields and api_request: no hits. Did not reread the full note."
+  details: "gcp-control-plane.md now documents completion preview api_request outcome and stage fields; compute-usage-metering.md states nothing about them."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent10/sta-952-log"
+  at: "2026-12-16T04:27:51.147377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because listed resource custom-benchmarks.md changed. Searched for completion_outcome, the four completion stage fields and api_request: no hits; did not reread the full note."
+  details: "custom-benchmarks.md completion paragraph gained a logging sentence; analyze-board.md's fold/live scoring claims are unchanged by this logging-only change."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent10/sta-952-log"
+  at: "2026-12-16T04:27:53.498032Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because listed resource custom-benchmarks.md changed. Searched for completion_outcome, the four completion stage fields and api_request: no hits. Did not reread the full note."
+  details: "custom-benchmarks.md added a completion preview logging sentence; benchmark-builder.md states nothing about completion logs."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent10/sta-952-log"
+  at: "2026-12-16T04:27:55.790847Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because listed resource custom-benchmarks.md changed. Searched for completion_outcome, the four completion stage fields and api_request: no hits. Did not reread the full note."
+  details: "custom-benchmarks.md added a completion preview logging sentence; this research note's evidence is unchanged by logging."

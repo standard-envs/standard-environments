@@ -1999,7 +1999,9 @@ read from `GET .../round-gap` only when the list opens, so a panel at rest makes
 `GET /custom-benchmarks/{id}/leaderboard/completion?configuration_id=&round_number=`
 (with the page's `group_id`/`partition_id`), or
 `GET /{custom-benchmarks|datasets}/{id}/leaderboard/model-groups/completion?model_group_id=&round_number=`
-(`kind` names a dataset audience). The Standard route finds the row and its round in the
+(`kind` names a dataset audience). Each completion GET logs `completion_outcome` and its
+stored-page, fold/live gap, `_source_job` and `_agent_credential` stage times on
+`api_request` (2026-12-16; `okf/architectures/gcp-control-plane.md`). The Standard route finds the row and its round in the
 saved group's stored page when that page is built and settled for the caller (2026-11-27,
 `private_round_gap`; "Round completion on a Standard saved group" in
 `okf/architectures/analyze-board.md`), and otherwise scores the view anew: the owner from

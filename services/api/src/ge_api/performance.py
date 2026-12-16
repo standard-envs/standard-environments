@@ -116,6 +116,11 @@ class RequestTimings:
     scrubber_ms: float = 0.0
     scrubber_secrets: int = 0
     bucket_ms: float = 0.0
+    completion_outcome: str | None = None
+    completion_stored_page_ms: float = 0.0
+    completion_gap_ms: float = 0.0
+    completion_source_job_ms: float = 0.0
+    completion_agent_credential_ms: float = 0.0
     user_id: str | None = None
     statements: dict[str, _StatementTally] = field(default_factory=dict)
     ledger_closed: bool = False
@@ -147,12 +152,27 @@ def count_scrubber_secret() -> None:
         timings.scrubber_secrets += 1
 
 
+def record_completion_outcome(outcome: str) -> None:
+    """Name this completion preview's outcome in the request's `api_request` line."""
+    timings = _timings.get()
+    if timings is not None:
+        timings.completion_outcome = outcome
+
+
 @contextmanager
 def measure_stage(
-    name: Literal["auth_ms", "scrubber_ms", "bucket_ms"],
+    name: Literal[
+        "auth_ms",
+        "scrubber_ms",
+        "bucket_ms",
+        "completion_stored_page_ms",
+        "completion_gap_ms",
+        "completion_source_job_ms",
+        "completion_agent_credential_ms",
+    ],
 ) -> Iterator[None]:
-    """Add a stage's wall time (authentication, a scrubber build, a bucket open or a
-    stored-tree manifest read) to the current request."""
+    """Add a stage's wall time (authentication, scrubber, bucket or completion stage)
+    to the current request."""
     timings = _timings.get()
     started = perf_counter()
     try:
@@ -615,6 +635,18 @@ class RequestTimingMiddleware:
                 "page": _label(scope, b"x-ge-page", PAGE_SHAPE),
                 "view": _label(scope, b"x-ge-view", VIEW_SHAPE),
             }
+            if timings.completion_outcome is not None:
+                payload["completion_outcome"] = timings.completion_outcome
+                payload["completion_stored_page_ms"] = round(
+                    timings.completion_stored_page_ms, 2
+                )
+                payload["completion_gap_ms"] = round(timings.completion_gap_ms, 2)
+                payload["completion_source_job_ms"] = round(
+                    timings.completion_source_job_ms, 2
+                )
+                payload["completion_agent_credential_ms"] = round(
+                    timings.completion_agent_credential_ms, 2
+                )
             rows = _close_ledger(timings)
             if rows:
                 payload["db_statements"] = rows
