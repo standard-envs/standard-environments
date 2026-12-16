@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountScopedShell } from "@/components/account-scoped-shell";
 import { IdentityProvider } from "@/lib/identity";
+import { viewerScope } from "@/lib/early-mint";
 import { AccountRecoveryShell } from "@/components/app-shell";
 
 const fake = vi.hoisted(/** Hold the fixture spies for the layout test. */ () => ({ zeroMount: vi.fn(), zeroClose: vi.fn(), liveMount: vi.fn(), liveClose: vi.fn(), listMovedTo: undefined as number | undefined }));
@@ -56,13 +57,26 @@ it("renders a neutral recovery shell without opening account-scoped reads", () =
 
 it("blocks with the reload notice when the document's mint heard another account before mount", () => {
   // What the early-mint script leaves after another tab announces a different account: a credential-free mark.
-  Object.assign(document, { __geEarlyMint: { take: () => "changed", cancel: vi.fn(), adopt: () => undefined, changed: true } });
+  Object.assign(document, { __geEarlyMint: { take: () => "changed", cancel: vi.fn(), adopt: () => undefined, changed: viewerScope({ userId: "admin-a", role: "admin", canReview: true }) } });
   try {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "admin-a", role: "admin", displayName: "Admin", canReview: true }}><AccountScopedShell><p>Private route content</p></AccountScopedShell></IdentityProvider></QueryClientProvider>);
     expect(screen.getByText("Your account changed in another tab.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Reload" })).toBeVisible();
     expect(screen.queryByText("Private route content")).not.toBeInTheDocument();
+  } finally {
+    delete (document as unknown as { __geEarlyMint?: unknown }).__geEarlyMint;
+  }
+});
+
+it("keeps showing a viewer the document's mark was not heard for", () => {
+  // The document was rendered for admin-a and heard another account; the tab now shows admin-b.
+  Object.assign(document, { __geEarlyMint: { take: () => "changed", cancel: vi.fn(), adopt: () => undefined, changed: viewerScope({ userId: "admin-a", role: "admin", canReview: true }) } });
+  try {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "admin-b", role: "admin", displayName: "Admin", canReview: true }}><AccountScopedShell><p>Private route content</p></AccountScopedShell></IdentityProvider></QueryClientProvider>);
+    expect(screen.getByText("Private route content")).toBeVisible();
+    expect(screen.queryByText("Your account changed in another tab.")).not.toBeInTheDocument();
   } finally {
     delete (document as unknown as { __geEarlyMint?: unknown }).__geEarlyMint;
   }

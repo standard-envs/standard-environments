@@ -85,16 +85,17 @@ it("takes the document's pending mint under Strict Mode: no second POST and no c
   expect(sync.queries.filter((query) => JSON.stringify(query).includes("viewer"))).toHaveLength(1);
 });
 
-it("renews at the server's expiry less its margin when that comes before 240 s", async () => {
+it("connects with the document's token, and renews 240 s after its request, when the page's clock runs ahead of the server's", async () => {
   const timers = vi.spyOn(globalThis, "setTimeout");
   runScript();
   await mount();
-  posts[0].resolve(answer({ expires_at: Math.floor(Date.now() / 1000) + 100 }));
+  // The server's clock is 330 s behind this page's, so its five-minute expiry already reads as past here.
+  posts[0].resolve(answer({ expires_at: Math.floor(Date.now() / 1000) - 30 }));
   await waitFor(() => expect(screen.getByTestId("client")).toHaveTextContent("mounted"));
-  const renewals = timers.mock.calls.map((call) => call[1]).filter((delay): delay is number => typeof delay === "number" && delay > 30_000 && delay < 240_000);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(sync.options[0]).toMatchObject({ auth: "early-jwt" });
+  const renewals = timers.mock.calls.map((call) => call[1]).filter((delay): delay is number => typeof delay === "number" && delay > 200_000 && delay <= 240_000);
   expect(renewals).toHaveLength(1);
-  expect(renewals[0]).toBeGreaterThan(38_000);
-  expect(renewals[0]).toBeLessThanOrEqual(40_000);
 });
 
 it.each([["user_id", "mallory"], ["role", "admin"], ["can_review", true]])("builds no client when the server's %s names another viewer, and tells the session", async (field, value) => {
@@ -133,10 +134,12 @@ it("replaces an answer from an API older than the scope fields with one ordinary
   expect(sync.options[0]).toMatchObject({ auth: "fresh-jwt" });
 });
 
-it("replaces an answer already inside its renewal margin with one ordinary mint", async () => {
+it("replaces an answer whose request started 240 s before the provider took it with one ordinary mint", async () => {
   runScript();
+  posts[0].resolve(answer());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + 240_000);
   await mount();
-  posts[0].resolve(answer({ expires_at: Math.floor(Date.now() / 1000) + 30 }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   posts[1].resolve(answer({ token: "fresh-jwt" }));
   await waitFor(() => expect(screen.getByTestId("client")).toHaveTextContent("mounted"));

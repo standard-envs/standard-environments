@@ -6,9 +6,8 @@ import { API_BASE_URL } from "./api-base";
 export const BENCHMARK_CHANNEL = "ge-benchmark-cache-v1";
 // Zero's own connect deadline (CONNECT_TIMEOUT_MS, 10 s), applied to the token mint that comes before the connect.
 export const TOKEN_DEADLINE_MS = 10_000;
-/** A token lives 300 s; it is renewed 240 s after its request started and at least 60 s before it expires. */
+/** A token lives 300 s; it is renewed 240 s after its request started, 60 s before it expires. */
 export const RENEW_AFTER_MS = 240_000;
-const RENEW_MARGIN_MS = 60_000;
 const SYNC_TOKEN_PATH = `${API_BASE_URL}/sync/token`;
 /** The window event that tells a mounted `BenchmarkSession` the server named another account. */
 const ACCOUNT_CHANGED_EVENT = "ge-account-changed";
@@ -22,12 +21,12 @@ export function viewerScope(identity: Pick<Identity, "userId" | "role" | "canRev
 export type EarlyAnswer = { ok: true; payload: unknown; jsonAt: number } | { ok: false };
 /** The document's mint, handed over once: when its request started, its answer, and how to abandon it. */
 export type EarlyHandoff = { startedAt: number; settled: Promise<EarlyAnswer>; abort: () => void };
-/** The document slot the script fills; `changed` is the credential-free mark of another account. */
+/** The document slot the script fills; `changed` is the credential-free mark: the viewer that heard of another account. */
 type EarlyMintSlot = {
   take(scope: string): EarlyHandoff | "changed" | undefined;
   cancel(): void;
   adopt(): BroadcastChannel | undefined;
-  changed?: boolean;
+  changed?: string;
 };
 
 /**
@@ -60,7 +59,7 @@ export const EARLY_MINT_SCRIPT = `(function (d, path, deadline, name, renewAfter
   }
   slot = d.__geEarlyMint = {
     take: function (viewer) {
-      if (state === "gone") return slot.changed ? "changed" : undefined;
+      if (state === "gone") return slot.changed === viewer ? "changed" : undefined;
       if (state === "taken") return undefined;
       if (viewer !== scope) { cancel(); return undefined; }
       var held = answer, was = state;
@@ -75,7 +74,7 @@ export const EARLY_MINT_SCRIPT = `(function (d, path, deadline, name, renewAfter
   channel.onmessage = function (event) {
     var data = event.data;
     if (!data || !data.identity || data.scope === scope) return;
-    slot.changed = true; cancel();
+    slot.changed = scope; cancel();
   };
   addEventListener("pagehide", hide);
   fetch(path, { method: "POST", cache: "no-store", credentials: "same-origin", signal: controller.signal })
@@ -85,13 +84,13 @@ export const EARLY_MINT_SCRIPT = `(function (d, path, deadline, name, renewAfter
 
 /** The slot on this document, if the script or a provider has written one. */
 const slotHolder = () => document as unknown as { __geEarlyMint?: EarlyMintSlot };
-/** What a provider leaves behind: a later script sees the slot taken and starts nothing. */
-const SPENT: EarlyMintSlot = { take: () => undefined, cancel: () => undefined, adopt: () => undefined };
+/** What a provider leaves behind, one per document: a later script sees the slot taken and starts nothing. */
+const spent = (): EarlyMintSlot => ({ take: () => undefined, cancel: () => undefined, adopt: () => undefined });
 
 /** Take this document's early mint for *scope* once; a take finding none leaves the slot spent too. */
 export function takeEarlyMint(scope: string): EarlyHandoff | "changed" | undefined {
   const holder = slotHolder();
-  if (!holder.__geEarlyMint) holder.__geEarlyMint = SPENT;
+  if (!holder.__geEarlyMint) holder.__geEarlyMint = spent();
   return holder.__geEarlyMint.take(scope);
 }
 
@@ -105,15 +104,15 @@ export function adoptEarlyMintChannel(): BroadcastChannel | undefined {
   return slotHolder().__geEarlyMint?.adopt();
 }
 
-/** Whether another account was announced, or named by the server, before this document's session took over. */
-export function earlyMintChanged(): boolean {
-  return !!slotHolder().__geEarlyMint?.changed;
+/** Whether *scope*'s page heard of another account, from another tab or the server, before its session took over. */
+export function earlyMintChanged(scope: string): boolean {
+  return slotHolder().__geEarlyMint?.changed === scope;
 }
 
-/** The server minted for another account: mark the document and tell a mounted session to block. */
-export function announceAccountChange(): void {
+/** The server minted for another account than *scope*: mark the document and tell a mounted session to block. */
+export function announceAccountChange(scope: string): void {
   const slot = slotHolder().__geEarlyMint;
-  if (slot) slot.changed = true;
+  if (slot) slot.changed = scope;
   window.dispatchEvent(new Event(ACCOUNT_CHANGED_EVENT));
 }
 
@@ -132,7 +131,8 @@ export function mintedScope(payload: object): string | "legacy" | "malformed" {
   return JSON.stringify([fields.user_id, fields.role, fields.can_review]);
 }
 
-/** Milliseconds until a token must be renewed, by the server's expiry and by time since its request started. */
-export function renewIn(expiresAt: number, startedAt: number): number {
-  return Math.min(expiresAt * 1000 - Date.now() - RENEW_MARGIN_MS, RENEW_AFTER_MS - (performance.now() - startedAt));
+/** Milliseconds until a token must be renewed, by the page's monotonic clock since its request started.
+ *  The server's `expires_at` is not compared with `Date.now()`: a page clock running ahead would fail every mint. */
+export function renewIn(startedAt: number): number {
+  return RENEW_AFTER_MS - (performance.now() - startedAt);
 }

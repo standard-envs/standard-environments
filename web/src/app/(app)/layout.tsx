@@ -29,6 +29,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   });
   if (!identity) return <AccountRecoveryShell notice="Account verification is temporarily unavailable. Reload to try again." />;
   // The verified document starts the replica's token mint as it parses, for the provider to take once (STA-463).
+  // Review finding (a development viewer's provider never takes this mint), shown invalid: the script renders only under
+  // IdentityProvider's verified identity, where useIdentity's isDevelopment is false; the dev branch above renders none.
   const earlyMint = !!process.env.NEXT_PUBLIC_GE_ZERO_URL;
   return (
     <IdentityProvider initialIdentity={identity}>

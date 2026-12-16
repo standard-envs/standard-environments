@@ -68,8 +68,8 @@ export const HIDDEN_TAB_DISCONNECT_MS = MAX_TIMEOUT_MS;
 
 /** The Zero package, loaded on its own so the first creation overlaps it with the mint. */
 export const zeroPackage = { load: (): Promise<typeof import("@rocicorp/zero")> => import("@rocicorp/zero") };
-/** A usable mint answer: its token, when its request started, its expiry, list generation and key prefix. */
-type Minted = { token: string; startedAt: number; expiresAt?: number; listGeneration?: number; keyPrefix?: string };
+/** A usable mint answer: its token, when its request started, its list generation and key prefix. */
+type Minted = { token: string; startedAt: number; listGeneration?: number; keyPrefix?: string };
 /** An overlay read beside REST: a pending replica changes nothing REST already shows. */
 const settled = <T,>(read: T | typeof ZERO_PENDING): T | undefined => (read === ZERO_PENDING ? undefined : read);
 /** The reason a revoked client sends a read to REST: only a read that names a resource has one to report. */
@@ -134,18 +134,14 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       skews += 1;
       refresh = setTimeout(() => void connect(), Math.min(30_000 * 2 ** (skews - 1), MAX_TIMEOUT_MS));
     };
-    /** A sync credential from the server-owned bridge, the list generation it was minted under and the deployment's key prefix; a mint still pending at the deadline fails like a refused one. */
-    /** A mint answer this viewer may use, with when to renew it; one naming another account blocks the page through the session. */
+    /** A mint answer this viewer may use; one naming another account blocks the page through the session. */
     const accept = (payload: unknown, startedAt: number, jsonAt?: number): Minted => {
       if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
       const minted = mintedScope(payload);
       if (minted === "malformed") throw new Error("Invalid metadata sync credential.");
-      if (minted !== "legacy" && minted !== scope) { announceAccountChange(); throw new Error("Metadata sync credential names another account."); }
-      const expiresAt = "expires_at" in payload && Number.isSafeInteger(payload.expires_at) ? payload.expires_at as number : undefined;
-      // A fresh answer already inside its renewal margin fails here, so the 30 s retry applies instead of a tight loop.
-      if (expiresAt !== undefined && renewIn(expiresAt, startedAt) <= 0) throw new Error("Metadata sync credential expires too soon.");
+      if (minted !== "legacy" && minted !== scope) { announceAccountChange(scope); throw new Error("Metadata sync credential names another account."); }
       markToken(jsonAt);
-      return { token: payload.token, startedAt, expiresAt, listGeneration: "permissions_generation" in payload && typeof payload.permissions_generation === "number" ? payload.permissions_generation : undefined,
+      return { token: payload.token, startedAt, listGeneration: "permissions_generation" in payload && typeof payload.permissions_generation === "number" ? payload.permissions_generation : undefined,
         keyPrefix: "api_key_prefix" in payload && typeof payload.api_key_prefix === "string" ? payload.api_key_prefix : undefined };
     };
     /** A sync credential from the server-owned bridge, the list generation it was minted under and the deployment's key prefix; a mint still pending at the deadline fails like a refused one. */
@@ -179,8 +175,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         const answer = await handoff.settled;
         if (!answer.ok) throw new Error("Metadata sync unavailable.");
         const payload = answer.payload && typeof answer.payload === "object" ? answer.payload : undefined;
-        const expiresAt = payload && "expires_at" in payload && Number.isSafeInteger(payload.expires_at) ? payload.expires_at as number : undefined;
-        if (payload && (mintedScope(payload) === "legacy" || (expiresAt !== undefined && renewIn(expiresAt, handoff.startedAt) <= 0))) return await mint();
+        if (payload && (mintedScope(payload) === "legacy" || renewIn(handoff.startedAt) <= 0)) return await mint();
         return accept(answer.payload, handoff.startedAt, answer.jsonAt);
       } finally {
         controller.signal.removeEventListener("abort", abandon);
@@ -246,9 +241,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         }
         if (!current()) return;
         if (zero && minted !== undefined && !unwatch) watch(zero);
-        // A client that ran the whole interval unskewed is healthy, so the next skew starts again at 30 s; an answer with no expiry keeps the 4 minutes.
-        const renewal = answer.expiresAt === undefined ? 4 * 60_000 : Math.max(0, renewIn(answer.expiresAt, answer.startedAt));
-        refresh = setTimeout(() => { skews = 0; void connect(); }, renewal);
+        // A client that ran the whole interval unskewed is healthy, so the next skew starts again at 30 s.
+        refresh = setTimeout(() => { skews = 0; void connect(); }, Math.max(0, renewIn(answer.startedAt)));
       } catch {
         if (!current()) return;
         setConnection({ generation, userId, revokedAt, failed: true, cause: failure, keyPrefix });

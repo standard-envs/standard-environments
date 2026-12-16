@@ -135,7 +135,7 @@ export function BenchmarkSession({ children }: { children: ReactNode }) {
     if (previous.current !== scope) { clearQueries(client); previous.current = scope; setBlocked(false); setReadyScope(scope); }
     /** Another account was announced before this mounted, or a mint named one: block as a message would. */
     const accountChanged = () => { clearQueries(client); setBlocked(true); };
-    if (earlyMintChanged()) accountChanged();
+    if (earlyMintChanged(scope)) accountChanged();
     const stopAccountChange = onAccountChange(accountChanged);
     if (channel) {
       channel.onmessage = (event) => {

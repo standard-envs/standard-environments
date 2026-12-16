@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EARLY_MINT_SCRIPT, adoptEarlyMintChannel, cancelEarlyMint, earlyMintChanged, takeEarlyMint, viewerScope } from "./early-mint";
+import { EARLY_MINT_SCRIPT, adoptEarlyMintChannel, announceAccountChange, cancelEarlyMint, earlyMintChanged, takeEarlyMint, viewerScope } from "./early-mint";
 
 const SCOPE = viewerScope({ userId: "user-a", role: "contributor", canReview: false });
 const OTHER = viewerScope({ userId: "user-b", role: "contributor", canReview: false });
@@ -79,7 +79,7 @@ describe("the document's early mint", () => {
     expect(calls[0].init.signal?.aborted).toBe(true);
     calls[0].resolve(Response.json(MINTED));
     await vi.advanceTimersByTimeAsync(0);
-    expect(earlyMintChanged()).toBe(true);
+    expect(earlyMintChanged(SCOPE)).toBe(true);
     expect(takeEarlyMint(SCOPE)).toBe("changed");
   });
 
@@ -98,7 +98,7 @@ describe("the document's early mint", () => {
     await announce({ scope: SCOPE, purge: true });
     await announce({ scope: OTHER, purge: true });
     expect(calls[0].init.signal?.aborted).toBe(false);
-    expect(earlyMintChanged()).toBe(false);
+    expect(earlyMintChanged(SCOPE)).toBe(false);
   });
 
   it("hands a settled answer over once, with the time its JSON completed", async () => {
@@ -193,6 +193,16 @@ describe("the document's early mint", () => {
     cancelEarlyMint();
     expect(calls[0].init.signal?.aborted).toBe(true);
     expect(takeEarlyMint(SCOPE)).toBeUndefined();
+  });
+
+  it("keeps a mark on the document it was made on, not on a later slot", () => {
+    heldFetch();
+    expect(takeEarlyMint(SCOPE)).toBeUndefined();
+    announceAccountChange(SCOPE);
+    expect(earlyMintChanged(SCOPE)).toBe(true);
+    delete (document as unknown as { __geEarlyMint?: unknown }).__geEarlyMint;
+    expect(takeEarlyMint(SCOPE)).toBeUndefined();
+    expect(earlyMintChanged(SCOPE)).toBe(false);
   });
 
   it("hands its open channel to the session once", () => {

@@ -41,16 +41,17 @@ verified `(app)` layout.
   only in the script's closure until that take.
 - **Scope.** `/sync/token` also answers `user_id`, `role` and `can_review` (the stored capability, not
   admin's implicit one). The provider refuses a token whose triple names another viewer, early or
-  ordinary, and refuses a partial triple. An early answer with no triple (an older API) or one already
-  inside its renewal margin gets one ordinary mint.
+  ordinary, and refuses a partial triple. An early answer with no triple (an older API), or one whose
+  request started 240 s or more before the take, gets one ordinary mint.
 - **Another account first.** The script listens on `ge-benchmark-cache-v1` from before it posts. A
-  different scope, sign-out's empty one included, aborts the mint and leaves a `changed` mark.
-  `BenchmarkSession` adopts the script's channel and, on that mark, blocks with "Your account changed in
+  different scope, sign-out's empty one included, aborts the mint and leaves a `changed` mark naming the
+  viewer the document was rendered for. `BenchmarkSession` adopts the script's channel and, on a mark
+  for its own viewer, blocks with "Your account changed in
   another tab." and Reload, as it does for the same message after mount. No fallback mint runs for the
   old document.
 - **Time.** The script and provider apply Zero's 10 s connect deadline for headers and JSON. An unclaimed
-  answer is erased 240 s after its request started. The provider renews a token at the earlier of `expires_at`
-  less 60 s and 240 s after its request started. These are one-shot timers, not polling.
+  answer is erased 240 s after its request started. The provider renews a token 240 s after its request
+  started, by the page's monotonic clock. These are one-shot timers, not polling.
 - **Lifecycle.** A prerendering document starts nothing until `prerenderingchange`. `pagehide` cancels
   an unclaimed mint and drops a claimed one still in flight; a persisted `pageshow` mints again.
   `clearBenchmarkSession` cancels the mint at any stage. The generation watch is unchanged.
@@ -62,6 +63,9 @@ verified `(app)` layout.
 - **Recover a different-scope message with a fallback mint.** Rejected on 2026-12-16: the page that
   heard another account would keep minting for its old shell. It blocks with the reload notice, as a
   mounted tab does.
+- **Renew at the earlier of `expires_at` less 60 s and 240 s after the request.** This was the research
+  verdict's rule. Review dropped it on 2026-12-16: it compares the server's `expires_at` with the page's
+  `Date.now()`, so a page clock about four minutes ahead of the server's would fail every mint.
 - **Mint during server render and put the token in the RSC payload.** Ruled out by the STA-463
   spec: no token in HTML, RSC, storage, the channel or logs.
 
