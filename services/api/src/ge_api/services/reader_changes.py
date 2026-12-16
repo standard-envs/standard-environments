@@ -37,11 +37,237 @@ from ge_api.services.benchmark_reader_totals import (
 )
 from ge_api.services.leaderboard_totals import WRITER_VERSION, family_key
 from ge_api.services.lock_order import lock_owners
+from ge_api.services.worker_wakes import QUEUE_CHANNEL
 
 logger = logging.getLogger(__name__)
 
-#: The worker wake each ask's capture sends (`capture_reader_change`).
+#: The worker wake each ask's capture sends (`capture_reader_change_<source>`).
 READER_CHANGE_SUBJECT = "queue:reader-changes"
+
+# Keys of `changed c`: the rows a statement wrote, or an update's old and new row.
+_GROUP_KEYS = (
+    "SELECT NULL::uuid, c.group_id, NULL::text, NULL::text, NULL::text FROM changed c"
+)
+_BENCHMARK_KEYS = (
+    "SELECT c.{column}, NULL::uuid, NULL::text, NULL::text, NULL::text FROM changed c"
+)
+_OWN_FAMILY_KEYS = (
+    "SELECT NULL::uuid, NULL::uuid, c.task_org, c.task_name, NULL::text FROM changed c"
+)
+#: Per source: its events (I, U, D; every source also gets T), the columns an update
+#: must change, and its rows' keys as (benchmark_id, group_id, org, name, digest).
+CAPTURE_SOURCES: tuple[tuple[str, str, str, str], ...] = (
+    # Every score queue write, its dequeue and its failure: the family it names.
+    (
+        "score_refresh_queue",
+        "IUD",
+        "queue_id, task_org, task_name, job_id, xact_id, queued_by_insert, drain_only,"
+        " queued_at, failed_at, last_error",
+        _OWN_FAMILY_KEYS,
+    ),
+    (
+        "run_groups",
+        "IUD",
+        "group_id, custom_benchmark_id, owner_only",
+        "SELECT c.custom_benchmark_id, c.group_id, NULL::text, NULL::text, NULL::text"
+        " FROM changed c",
+    ),
+    ("run_group_tasks", "IUD", "group_id, task_id, task_digest", _GROUP_KEYS),
+    (
+        "run_group_task_revisions",
+        "IUD",
+        "group_id, task_id, revision_digest",
+        _GROUP_KEYS,
+    ),
+    ("run_group_jobs", "IUD", "group_id, task_id, job_id", _GROUP_KEYS),
+    (
+        "run_group_attempt_executions",
+        "IUD",
+        "slot_id, group_id, task_id, job_id, attempt_number, predecessor_job_id,"
+        " replaces_trial_id",
+        _GROUP_KEYS,
+    ),
+    ("run_group_attempt_slots", "IUD", "slot_id, group_id, task_id", _GROUP_KEYS),
+    (
+        "run_group_attempt_current_executions",
+        "IUD",
+        "slot_id, attempt_number, job_id",
+        "SELECT NULL::uuid, s.group_id, NULL::text, NULL::text, NULL::text"
+        " FROM changed c JOIN run_group_attempt_slots s ON s.slot_id = c.slot_id",
+    ),
+    # A published benchmark's members are public in every benchmark (`public_member`).
+    (
+        "custom_benchmarks",
+        "IUD",
+        "benchmark_id, owner_id, visibility, archived_at, deletion_started_at,"
+        " leaderboard_task_ids, leaderboard_source_group_id,"
+        " leaderboard_ignore_task_versions",
+        "SELECT c.benchmark_id, NULL::uuid, t.org, t.name, NULL::text FROM changed c"
+        " LEFT JOIN custom_benchmark_tasks m ON m.benchmark_id = c.benchmark_id"
+        " LEFT JOIN tasks t ON t.task_id = m.task_id",
+    ),
+    (
+        "custom_benchmark_tasks",
+        "IUD",
+        "benchmark_id, ordinal, task_id, task_digest",
+        "SELECT c.benchmark_id, NULL::uuid, t.org, t.name, NULL::text FROM changed c"
+        " LEFT JOIN tasks t ON t.task_id = c.task_id",
+    ),
+    # The score queue watches every other column the readers' scope reads of a task.
+    (
+        "tasks",
+        "U",
+        "task_id, digest",
+        "SELECT NULL::uuid, NULL::uuid, c.org, c.name, NULL::text FROM changed c",
+    ),
+    (
+        "task_run_returns",
+        "U",
+        "fork_task_id, parent_task_id, parent_version, fork_digest",
+        "SELECT NULL::uuid, NULL::uuid, c.parent_org, c.parent_name, NULL::text"
+        " FROM changed c UNION ALL"
+        " SELECT NULL::uuid, NULL::uuid, t.org, t.name, NULL::text FROM changed c"
+        " JOIN tasks t ON t.task_id = c.fork_task_id",
+    ),
+    # The projector's own rewrites dequeue a score row; these catch the backfills.
+    (
+        "trial_outcomes",
+        "U",
+        "trial_id, job_id, task_id, task_org, task_name, task_version, task_digest,"
+        " root_trial_id, authoritative, eligible, outcome_class, no_answer,"
+        " score_reward, display_reward, evaluation_config_digest, contributor_user_id,"
+        " order_started_at, root_agent_job_id, root_finished_at, finished_at, cost_usd,"
+        " runtime_seconds, is_imported, attempt_count, retained_total_trajectories,"
+        " retained_observed_trajectories, retained_estimated_trajectories,"
+        " retained_estimated_cost_usd, retained_known_prompt_tokens,"
+        " retained_prompt_tokens_covered_trajectories, retained_known_cached_tokens,"
+        " retained_cached_tokens_covered_trajectories,"
+        " retained_known_completion_tokens,"
+        " retained_completion_tokens_covered_trajectories, retained_known_cost_usd,"
+        " retained_cost_usd_covered_trajectories, ungraded, usage,"
+        " retained_pricing_basis, retained_recorded_cost_scope,"
+        " retained_missing_trajectory_inventory, solved, failure_class, refusal",
+        _OWN_FAMILY_KEYS,
+    ),
+    (
+        "job_outcomes",
+        "U",
+        "job_id, task_org, task_name, eligible, best_display_reward, trial_count,"
+        " graded_count, solved",
+        _OWN_FAMILY_KEYS,
+    ),
+    # Page inputs of one benchmark: its retained membership and saved definitions.
+    (
+        "benchmark_membership_snapshots",
+        "IUD",
+        "benchmark_id, digest, members, comparison_source_group_ids,"
+        " independent_comparison",
+        _BENCHMARK_KEYS.format(column="benchmark_id"),
+    ),
+    (
+        "leaderboard_groups",
+        "IUD",
+        "custom_benchmark_id, group_id, kind, position, definition",
+        _BENCHMARK_KEYS.format(column="custom_benchmark_id"),
+    ),
+    (
+        "leaderboard_model_settings",
+        "IUD",
+        "custom_benchmark_id, kind, definition",
+        _BENCHMARK_KEYS.format(column="custom_benchmark_id"),
+    ),
+    (
+        "leaderboard_model_groups",
+        "IUD",
+        "settings_id, group_id, position, definition",
+        "SELECT s.custom_benchmark_id, NULL::uuid, NULL::text, NULL::text, NULL::text"
+        " FROM changed c JOIN leaderboard_model_settings s ON s.id = c.settings_id",
+    ),
+    (
+        "configuration_observed_efforts",
+        "IU",
+        "config_digest, efforts",
+        "SELECT NULL::uuid, NULL::uuid, NULL::text, NULL::text, c.config_digest"
+        " FROM changed c",
+    ),
+)
+
+
+def _capture_function(table: str, keys: str) -> str:
+    """The source's capture: a truncate asks for everything; an update's row or an
+    insert's or delete's rows ask by their keys, and an empty statement returns."""
+    ask = f"""keyed(benchmark_id, group_id, org, name, digest) AS MATERIALIZED ({keys}),
+        families AS (SELECT DISTINCT org, name FROM keyed WHERE org IS NOT NULL)
+        INSERT INTO reader_change_asks
+            (source, benchmark_ids, group_ids, family_orgs, family_names, digests)
+        SELECT TG_TABLE_NAME,
+            ARRAY(SELECT DISTINCT benchmark_id FROM keyed
+                WHERE benchmark_id IS NOT NULL ORDER BY 1),
+            ARRAY(SELECT DISTINCT group_id FROM keyed
+                WHERE group_id IS NOT NULL ORDER BY 1),
+            ARRAY(SELECT org FROM families ORDER BY org, name),
+            ARRAY(SELECT name FROM families ORDER BY org, name),
+            ARRAY(SELECT DISTINCT digest FROM keyed WHERE digest IS NOT NULL ORDER BY 1)
+        WHERE EXISTS (SELECT 1 FROM keyed WHERE benchmark_id IS NOT NULL
+            OR group_id IS NOT NULL OR org IS NOT NULL OR digest IS NOT NULL)"""
+    return f"""CREATE FUNCTION capture_reader_change_{table}() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'TRUNCATE' THEN
+        INSERT INTO reader_change_asks (source, everything)
+            VALUES (TG_TABLE_NAME, true);
+    ELSIF TG_OP = 'UPDATE' THEN
+        WITH changed AS (SELECT OLD.* UNION ALL SELECT NEW.*),
+        {ask};
+    ELSIF EXISTS (SELECT FROM reader_rows) THEN
+        WITH changed AS (SELECT * FROM reader_rows),
+        {ask};
+    END IF;
+    IF FOUND THEN
+        PERFORM pg_notify('{QUEUE_CHANNEL}', '{READER_CHANGE_SUBJECT}');
+    END IF;
+    RETURN NULL;
+END;
+$$"""
+
+
+def _capture_triggers(table: str, events: str, columns: str) -> list[str]:
+    """The source's triggers: an update per row whose *columns* moved, an insert or a
+    delete per statement over its rows, and a truncate."""
+    run = f"EXECUTE FUNCTION capture_reader_change_{table}()"
+    listed = [name.strip() for name in columns.split(",")]
+    old = ", ".join(f"OLD.{name}" for name in listed)
+    new = ", ".join(f"NEW.{name}" for name in listed)
+    made = []
+    for event, verb, rows in (
+        ("I", "INSERT", "REFERENCING NEW TABLE AS reader_rows FOR EACH STATEMENT"),
+        ("U", "UPDATE", f"FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))"),
+        ("D", "DELETE", "REFERENCING OLD TABLE AS reader_rows FOR EACH STATEMENT"),
+    ):
+        if event in events:
+            made.append(
+                f"CREATE TRIGGER reader_change_{table}_{verb.lower()}"
+                f" AFTER {verb} ON {table}\n    {rows}\n    {run}"
+            )
+    made.append(
+        f"CREATE TRIGGER reader_change_{table}_truncate AFTER TRUNCATE ON {table}\n"
+        f"    FOR EACH STATEMENT {run}"
+    )
+    return made
+
+
+def capture_sql() -> tuple[str, ...]:
+    """Every statement that installs the capture: each source's function, then its
+    triggers."""
+    return tuple(
+        statement
+        for table, events, columns, keys in CAPTURE_SOURCES
+        for statement in (
+            _capture_function(table, keys),
+            *_capture_triggers(table, events, columns),
+        )
+    )
+
 
 #: An ask as the router reads it, in this column order.
 ASK_COLUMNS = (

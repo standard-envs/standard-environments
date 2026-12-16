@@ -370,6 +370,10 @@ def test_the_migration_captures_each_source_and_drops_on_downgrade(
         ("leaderboard_totals_audiences", name, str(manifest[name].type))
         for name in ("group_ids", "held_families")
     ]
+    # Frozen copy of the registry, rendered exactly as the service renders it.
+    assert migration.SOURCES == reader_changes.CAPTURE_SOURCES
+    statements = [call.args[0] for call in execute.call_args_list]
+    assert statements == list(reader_changes.capture_sql())
     sources = {table for table, *_ in migration.SOURCES}
     assert {table.__tablename__ for table in MEMBERSHIP_TABLES} <= sources
     # The totals build reads no metric value, and the drain writes one per projection.
@@ -382,11 +386,8 @@ def test_the_migration_captures_each_source_and_drops_on_downgrade(
         # A queue row or an outcome that changed in any read column asks.
         if table in ("score_refresh_queue", "trial_outcomes"):
             assert set(compared) == read - {"projected_at"}, table
-    created = [name for _, name, _ in migration.triggers()]
+    created = [s.split()[2] for s in statements if s.startswith("CREATE TRIGGER")]
     assert len(created) == len(set(created))
-    statements = [call.args[0] for call in execute.call_args_list]
-    assert statements[0] == migration.CAPTURE_SQL
-    assert statements[1:] == [sql for _, _, sql in migration.triggers()]
     assert all(f"reader_change_{table}_truncate" in created for table in sources)
 
     execute.reset_mock()
@@ -395,10 +396,12 @@ def test_the_migration_captures_each_source_and_drops_on_downgrade(
     monkeypatch.setattr(migration.op, "drop_column", drop_column)
     migration.downgrade()
 
-    dropped = " ".join(call.args[0] for call in execute.call_args_list)
-    for table, name, _ in migration.triggers():
+    dropped = [call.args[0] for call in execute.call_args_list]
+    made = [s.split()[2:7:4] for s in statements if s.startswith("CREATE TRIGGER")]
+    for name, table in made:
         assert f"DROP TRIGGER IF EXISTS {name} ON {table}" in dropped
-    assert "DROP FUNCTION IF EXISTS capture_reader_change()" in dropped
+    for table in sources:
+        assert f"DROP FUNCTION IF EXISTS capture_reader_change_{table}()" in dropped
     assert {c.args[1] for c in drop_column.call_args_list} == {
         "group_ids",
         "held_families",
@@ -407,3 +410,39 @@ def test_the_migration_captures_each_source_and_drops_on_downgrade(
         "reader_change_asks",
         "reader_change_debts",
     }
+
+
+def test_capture_is_static_and_an_update_that_changes_nothing_calls_nothing() -> None:
+    """Each source runs its own function with no dynamic SQL; an update fires per row
+    only when a compared column moved, and an insert or delete with no rows returns."""
+    statements = reader_changes.capture_sql()
+    for table, events, columns, _ in reader_changes.CAPTURE_SOURCES:
+        function = f"capture_reader_change_{table}()"
+        (body,) = [s for s in statements if s.startswith(f"CREATE FUNCTION {function}")]
+        assert "EXECUTE" not in body, table
+        assert "ELSIF EXISTS (SELECT FROM reader_rows) THEN" in body, table
+        made = {
+            s.split()[2]: " ".join(s.split())
+            for s in statements
+            if s.startswith("CREATE TRIGGER") and f" ON {table}\n" in s
+        }
+        assert set(made) == {
+            f"reader_change_{table}_{verb}"
+            for verb in ("insert", "update", "delete", "truncate")
+            if verb[0].upper() in events + "T"
+        }, table
+        for name, trigger in made.items():
+            assert trigger.endswith(f"EXECUTE FUNCTION {function}"), name
+            assert "UPDATE OF" not in trigger, name
+        listed = [name.strip() for name in columns.split(",")]
+        if "U" in events:
+            update = made[f"reader_change_{table}_update"]
+            old = ", ".join(f"OLD.{name}" for name in listed)
+            new = ", ".join(f"NEW.{name}" for name in listed)
+            assert f"FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))" in update
+            assert "REFERENCING" not in update
+        for event, side in (("insert", "NEW"), ("delete", "OLD")):
+            if event[0].upper() in events:
+                trigger = made[f"reader_change_{table}_{event}"]
+                assert f"REFERENCING {side} TABLE AS reader_rows" in trigger
+                assert "FOR EACH STATEMENT" in trigger

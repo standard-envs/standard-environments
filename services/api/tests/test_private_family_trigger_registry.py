@@ -156,6 +156,9 @@ def _replay_trigger_chain() -> tuple[
             return
         if row := _ROW_TRIGGER_RE.fullmatch(sql):
             name, timing, event, table, level, func = row.groups()
+            # Only this chain's triggers: another feature's on the same event stays out.
+            if not name.startswith(("score_refresh_", "canonical_task_viewer_counts_")):
+                return
             triggers[(table, event)] = {
                 "name": name,
                 "timing": timing,

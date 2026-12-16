@@ -15,75 +15,21 @@ depends_on: str | Sequence[str] | None = None
 #: The wake each ask sends the worker's consumer, on the queue channel.
 WAKE = "pg_notify('ge_worker_queues', 'queue:reader-changes')"
 
-# Frozen here, not imported, so later edits elsewhere cannot change what this installs.
-# TG_ARGV[0] keys the changed rows; TG_ARGV[1] lists the compared columns ('' = any).
-CAPTURE_SQL = f"""
-CREATE OR REPLACE FUNCTION capture_reader_change()
-RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-DECLARE
-    rows_sql text;
-    differs boolean;
-    asked integer;
-BEGIN
-    IF TG_OP = 'TRUNCATE' THEN
-        INSERT INTO reader_change_asks (source, everything)
-            VALUES (TG_TABLE_NAME, true);
-        PERFORM {WAKE};
-        RETURN NULL;
-    END IF;
-    IF TG_OP = 'UPDATE' AND TG_ARGV[1] <> '' THEN
-        EXECUTE format(
-            'SELECT EXISTS((SELECT %1$s FROM reader_old'
-            ' EXCEPT SELECT %1$s FROM reader_new) UNION ALL'
-            ' (SELECT %1$s FROM reader_new EXCEPT SELECT %1$s FROM reader_old))',
-            TG_ARGV[1]) INTO differs;
-        IF NOT differs THEN
-            RETURN NULL;
-        END IF;
-    END IF;
-    rows_sql := CASE TG_OP
-        WHEN 'INSERT' THEN 'SELECT * FROM reader_new'
-        WHEN 'DELETE' THEN 'SELECT * FROM reader_old'
-        ELSE 'SELECT * FROM reader_old UNION ALL SELECT * FROM reader_new' END;
-    EXECUTE format($query$
-        WITH changed AS (%s),
-        keyed(benchmark_id, group_id, org, name, digest) AS MATERIALIZED (%s),
-        families AS (SELECT DISTINCT org, name FROM keyed WHERE org IS NOT NULL)
-        INSERT INTO reader_change_asks
-            (source, benchmark_ids, group_ids, family_orgs, family_names, digests)
-        SELECT %L,
-            ARRAY(SELECT DISTINCT benchmark_id FROM keyed
-                WHERE benchmark_id IS NOT NULL ORDER BY 1),
-            ARRAY(SELECT DISTINCT group_id FROM keyed
-                WHERE group_id IS NOT NULL ORDER BY 1),
-            ARRAY(SELECT org FROM families ORDER BY org, name),
-            ARRAY(SELECT name FROM families ORDER BY org, name),
-            ARRAY(SELECT DISTINCT digest FROM keyed WHERE digest IS NOT NULL ORDER BY 1)
-        WHERE EXISTS (SELECT 1 FROM keyed WHERE benchmark_id IS NOT NULL
-            OR group_id IS NOT NULL OR org IS NOT NULL OR digest IS NOT NULL)
-    $query$, rows_sql, TG_ARGV[0], TG_TABLE_NAME);
-    GET DIAGNOSTICS asked = ROW_COUNT;
-    IF asked > 0 THEN
-        PERFORM {WAKE};
-    END IF;
-    RETURN NULL;
-END;
-$$
-"""
+# Frozen copy of `reader_changes.CAPTURE_SOURCES` and `capture_sql()`, held by
+# `test_the_migration_captures_each_source_and_drops_on_downgrade`.
 
-#: Per source: its events (I, U, D; every source also gets T), the columns an UPDATE
-#: must change, and its rows' keys as (benchmark_id, group_id, org, name, digest).
-GROUP = (
+# Keys of `changed c`: the rows a statement wrote, or an update's old and new row.
+_GROUP_KEYS = (
     "SELECT NULL::uuid, c.group_id, NULL::text, NULL::text, NULL::text FROM changed c"
 )
-BENCHMARK = (
+_BENCHMARK_KEYS = (
     "SELECT c.{column}, NULL::uuid, NULL::text, NULL::text, NULL::text FROM changed c"
 )
-OWN_FAMILY = (
+_OWN_FAMILY_KEYS = (
     "SELECT NULL::uuid, NULL::uuid, c.task_org, c.task_name, NULL::text FROM changed c"
 )
+#: Per source: its events (I, U, D; every source also gets T), the columns an update
+#: must change, and its rows' keys as (benchmark_id, group_id, org, name, digest).
 SOURCES: tuple[tuple[str, str, str, str], ...] = (
     # Every score queue write, its dequeue and its failure: the family it names.
     (
@@ -91,7 +37,7 @@ SOURCES: tuple[tuple[str, str, str, str], ...] = (
         "IUD",
         "queue_id, task_org, task_name, job_id, xact_id, queued_by_insert, drain_only,"
         " queued_at, failed_at, last_error",
-        OWN_FAMILY,
+        _OWN_FAMILY_KEYS,
     ),
     (
         "run_groups",
@@ -100,17 +46,22 @@ SOURCES: tuple[tuple[str, str, str, str], ...] = (
         "SELECT c.custom_benchmark_id, c.group_id, NULL::text, NULL::text, NULL::text"
         " FROM changed c",
     ),
-    ("run_group_tasks", "IUD", "group_id, task_id, task_digest", GROUP),
-    ("run_group_task_revisions", "IUD", "group_id, task_id, revision_digest", GROUP),
-    ("run_group_jobs", "IUD", "group_id, task_id, job_id", GROUP),
+    ("run_group_tasks", "IUD", "group_id, task_id, task_digest", _GROUP_KEYS),
+    (
+        "run_group_task_revisions",
+        "IUD",
+        "group_id, task_id, revision_digest",
+        _GROUP_KEYS,
+    ),
+    ("run_group_jobs", "IUD", "group_id, task_id, job_id", _GROUP_KEYS),
     (
         "run_group_attempt_executions",
         "IUD",
         "slot_id, group_id, task_id, job_id, attempt_number, predecessor_job_id,"
         " replaces_trial_id",
-        GROUP,
+        _GROUP_KEYS,
     ),
-    ("run_group_attempt_slots", "IUD", "slot_id, group_id, task_id", GROUP),
+    ("run_group_attempt_slots", "IUD", "slot_id, group_id, task_id", _GROUP_KEYS),
     (
         "run_group_attempt_current_executions",
         "IUD",
@@ -170,14 +121,14 @@ SOURCES: tuple[tuple[str, str, str, str], ...] = (
         " retained_cost_usd_covered_trajectories, ungraded, usage,"
         " retained_pricing_basis, retained_recorded_cost_scope,"
         " retained_missing_trajectory_inventory, solved, failure_class, refusal",
-        OWN_FAMILY,
+        _OWN_FAMILY_KEYS,
     ),
     (
         "job_outcomes",
         "U",
         "job_id, task_org, task_name, eligible, best_display_reward, trial_count,"
         " graded_count, solved",
-        OWN_FAMILY,
+        _OWN_FAMILY_KEYS,
     ),
     # Page inputs of one benchmark: its retained membership and saved definitions.
     (
@@ -185,19 +136,19 @@ SOURCES: tuple[tuple[str, str, str, str], ...] = (
         "IUD",
         "benchmark_id, digest, members, comparison_source_group_ids,"
         " independent_comparison",
-        BENCHMARK.format(column="benchmark_id"),
+        _BENCHMARK_KEYS.format(column="benchmark_id"),
     ),
     (
         "leaderboard_groups",
         "IUD",
         "custom_benchmark_id, group_id, kind, position, definition",
-        BENCHMARK.format(column="custom_benchmark_id"),
+        _BENCHMARK_KEYS.format(column="custom_benchmark_id"),
     ),
     (
         "leaderboard_model_settings",
         "IUD",
         "custom_benchmark_id, kind, definition",
-        BENCHMARK.format(column="custom_benchmark_id"),
+        _BENCHMARK_KEYS.format(column="custom_benchmark_id"),
     ),
     (
         "leaderboard_model_groups",
@@ -215,55 +166,73 @@ SOURCES: tuple[tuple[str, str, str, str], ...] = (
     ),
 )
 
-#: Each event's trigger name suffix and its transition tables.
-EVENTS = {
-    "I": ("insert", "INSERT", "REFERENCING NEW TABLE AS reader_new"),
-    "U": (
-        "update",
-        "UPDATE",
-        "REFERENCING OLD TABLE AS reader_old NEW TABLE AS reader_new",
-    ),
-    "D": ("delete", "DELETE", "REFERENCING OLD TABLE AS reader_old"),
-}
+
+def _capture_function(table: str, keys: str) -> str:
+    """The source's capture: a truncate asks for everything; an update's row or an
+    insert's or delete's rows ask by their keys, and an empty statement returns."""
+    ask = f"""keyed(benchmark_id, group_id, org, name, digest) AS MATERIALIZED ({keys}),
+        families AS (SELECT DISTINCT org, name FROM keyed WHERE org IS NOT NULL)
+        INSERT INTO reader_change_asks
+            (source, benchmark_ids, group_ids, family_orgs, family_names, digests)
+        SELECT TG_TABLE_NAME,
+            ARRAY(SELECT DISTINCT benchmark_id FROM keyed
+                WHERE benchmark_id IS NOT NULL ORDER BY 1),
+            ARRAY(SELECT DISTINCT group_id FROM keyed
+                WHERE group_id IS NOT NULL ORDER BY 1),
+            ARRAY(SELECT org FROM families ORDER BY org, name),
+            ARRAY(SELECT name FROM families ORDER BY org, name),
+            ARRAY(SELECT DISTINCT digest FROM keyed WHERE digest IS NOT NULL ORDER BY 1)
+        WHERE EXISTS (SELECT 1 FROM keyed WHERE benchmark_id IS NOT NULL
+            OR group_id IS NOT NULL OR org IS NOT NULL OR digest IS NOT NULL)"""
+    return f"""CREATE FUNCTION capture_reader_change_{table}() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'TRUNCATE' THEN
+        INSERT INTO reader_change_asks (source, everything)
+            VALUES (TG_TABLE_NAME, true);
+    ELSIF TG_OP = 'UPDATE' THEN
+        WITH changed AS (SELECT OLD.* UNION ALL SELECT NEW.*),
+        {ask};
+    ELSIF EXISTS (SELECT FROM reader_rows) THEN
+        WITH changed AS (SELECT * FROM reader_rows),
+        {ask};
+    END IF;
+    IF FOUND THEN
+        PERFORM {WAKE};
+    END IF;
+    RETURN NULL;
+END;
+$$"""
 
 
-def _quoted(text: str) -> str:
-    """*text* as a SQL string literal for a trigger argument."""
-    return "'" + text.replace("'", "''") + "'"
-
-
-def triggers() -> list[tuple[str, str, str]]:
-    """Each capture trigger as (table, name, CREATE TRIGGER statement)."""
+def _capture_triggers(table: str, events: str, columns: str) -> list[str]:
+    """The source's triggers: an update per row whose *columns* moved, an insert or a
+    delete per statement over its rows, and a truncate."""
+    run = f"EXECUTE FUNCTION capture_reader_change_{table}()"
+    listed = [name.strip() for name in columns.split(",")]
+    old = ", ".join(f"OLD.{name}" for name in listed)
+    new = ", ".join(f"NEW.{name}" for name in listed)
     made = []
-    for table, events, columns, keys in SOURCES:
-        args = f"{_quoted(keys)}, {_quoted(columns)}"
-        for event in events:
-            suffix, verb, transition = EVENTS[event]
-            name = f"reader_change_{table}_{suffix}"
+    for event, verb, rows in (
+        ("I", "INSERT", "REFERENCING NEW TABLE AS reader_rows FOR EACH STATEMENT"),
+        ("U", "UPDATE", f"FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))"),
+        ("D", "DELETE", "REFERENCING OLD TABLE AS reader_rows FOR EACH STATEMENT"),
+    ):
+        if event in events:
             made.append(
-                (
-                    table,
-                    name,
-                    f"CREATE TRIGGER {name} AFTER {verb} ON {table} {transition}"
-                    " FOR EACH STATEMENT EXECUTE FUNCTION"
-                    f" capture_reader_change({args})",
-                )
+                f"CREATE TRIGGER reader_change_{table}_{verb.lower()}"
+                f" AFTER {verb} ON {table}\n    {rows}\n    {run}"
             )
-        name = f"reader_change_{table}_truncate"
-        made.append(
-            (
-                table,
-                name,
-                f"CREATE TRIGGER {name} AFTER TRUNCATE ON {table}"
-                " FOR EACH STATEMENT EXECUTE FUNCTION capture_reader_change()",
-            )
-        )
+    made.append(
+        f"CREATE TRIGGER reader_change_{table}_truncate AFTER TRUNCATE ON {table}\n"
+        f"    FOR EACH STATEMENT {run}"
+    )
     return made
 
 
 def upgrade() -> None:
-    """Create the asks and debts tables, the manifest's dependency columns, and one
-    capture trigger per source and event."""
+    """Create the asks and debts tables, the manifest's dependency columns, and each
+    source's capture function and triggers."""
     op.create_table(
         "reader_change_asks",
         sa.Column(
@@ -298,16 +267,20 @@ def upgrade() -> None:
     op.add_column(
         "leaderboard_totals_audiences", sa.Column("held_families", ARRAY(sa.Text()))
     )
-    op.execute(CAPTURE_SQL)
-    for _, _, statement in triggers():
-        op.execute(statement)
+    for table, events, columns, keys in SOURCES:
+        op.execute(_capture_function(table, keys))
+        for statement in _capture_triggers(table, events, columns):
+            op.execute(statement)
 
 
 def downgrade() -> None:
-    """Drop the capture triggers, their function, both tables and both columns."""
-    for table, name, _ in triggers():
-        op.execute(f"DROP TRIGGER IF EXISTS {name} ON {table}")
-    op.execute("DROP FUNCTION IF EXISTS capture_reader_change()")
+    """Drop the capture triggers, their functions, both tables and both columns."""
+    for table, *_ in SOURCES:
+        for verb in ("insert", "update", "delete", "truncate"):
+            op.execute(
+                f"DROP TRIGGER IF EXISTS reader_change_{table}_{verb} ON {table}"
+            )
+        op.execute(f"DROP FUNCTION IF EXISTS capture_reader_change_{table}()")
     op.drop_column("leaderboard_totals_audiences", "held_families")
     op.drop_column("leaderboard_totals_audiences", "group_ids")
     op.drop_table("reader_change_debts")
