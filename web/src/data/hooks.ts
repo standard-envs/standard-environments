@@ -898,7 +898,7 @@ export function useDatasetLeaderboard(
   const matchLeaderboardScope = (candidate: readonly unknown[]) =>
     candidate[0] === "datasets" && candidate[1] === devUserId && candidate[2] === datasetId && candidate[3] === "leaderboard";
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
-  const scopeRefused = useQueryScopeAccessRefused(leaderboardKey, matchLeaderboardScope, true);
+  const scopeRefused = useQueryScopeAccessRefused(leaderboardKey, matchLeaderboardScope);
 
   const zeroEnabled = enabled && Boolean(devUserId) && datasetId !== datasetApi.DERIVED_CORPUS_ID;
   const zeroHeaderRaw = useZeroDatasetRounds(datasetId, zeroEnabled);
@@ -971,7 +971,7 @@ export function useDatasetLeaderboard(
       return page;
     },
     enabled: restEnabled && !resetting,
-    staleTime: effectiveRevokedAt !== undefined || scopeRefused || completedCachedRefused || zeroHeader !== undefined ? 0 : 30_000,
+    staleTime: effectiveRevokedAt !== undefined || completedCachedRefused || zeroHeader !== undefined ? 0 : 30_000,
     structuralSharing: false,
     refetchOnWindowFocus: false,
   });
@@ -980,7 +980,7 @@ export function useDatasetLeaderboard(
   const progressPage = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
   const progressScopeRefused = useQueryScopeAccessRefused(progressPage);
   const progressKey = [...progressPage, query.heldRound ?? null];
-  const progressEnabled = restEnabled && !resetting && allCompleted && !!visibleCompleted && !visibleCompleted.building && !scopeRefused;
+  const progressEnabled = restEnabled && !resetting && allCompleted && !completedGate.maskCachedData && !!completed.data && !completed.data.building;
   const progress = useBenchmarkQuery<datasetApi.DatasetLeaderboardPage | null>({
     queryKey: progressKey,
     // Review finding (defer unheld read in test) shown invalid: `benchmarks-index.test.tsx`'s
