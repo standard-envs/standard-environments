@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     JobSubmission,
     LeaderboardTaskTotals,
+    LeaderboardTotalsAudience,
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
@@ -267,6 +268,14 @@ def _drop_totals(benchmark_id: UUID) -> sa.Delete:
     )
 
 
+def _drop_audiences(benchmark_id: UUID) -> sa.Delete:
+    """The delete of its audience rows, after the totals delete, whose trigger writes
+    the owner's generation row this removes (STA-878b)."""
+    return sa.delete(LeaderboardTotalsAudience).where(
+        LeaderboardTotalsAudience.benchmark_id == benchmark_id
+    )
+
+
 async def delete_benchmark(
     session: AsyncSession,
     principal: Principal,
@@ -398,6 +407,7 @@ async def delete_benchmark(
         )
         # An owner may be a benchmark or a dataset, so totals keep no foreign key.
         await session.execute(_drop_totals(benchmark_id))
+        await session.execute(_drop_audiences(benchmark_id))
         await session.delete(benchmark)
     await session.commit()
     if not remaining:
@@ -405,6 +415,7 @@ async def delete_benchmark(
         # past its lock they show, and a later drain's insert finds no run groups.
         await lock_owners(session, [benchmark_id])
         await session.execute(_drop_totals(benchmark_id))
+        await session.execute(_drop_audiences(benchmark_id))
         await session.commit()
     return BenchmarkDeletionResult(
         deleted,

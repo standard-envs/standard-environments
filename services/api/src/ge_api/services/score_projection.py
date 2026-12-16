@@ -2068,6 +2068,11 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 
     with startup_pass(_drain_line, "backfill_task_totals"):
         await backfill_task_totals(sessions)
+    # Each benchmark's readers' answer not covered is stored whole, after its owner.
+    from ge_api.services.benchmark_reader_totals import backfill_reader_totals
+
+    with startup_pass(_drain_line, "backfill_reader_totals"):
+        await backfill_reader_totals(sessions)
     return done
 
 

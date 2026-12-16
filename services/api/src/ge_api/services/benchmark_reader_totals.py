@@ -1,24 +1,38 @@
-"""A benchmark's totals as its ordinary readers read them, and the families where those
-differ from the owner's stored rows (STA-878a, ADR-0056); nothing stores them yet."""
+"""A benchmark's totals as its ordinary readers read them, the families where those
+differ from the owner's stored rows (STA-878a), and their stored manifest (STA-878b)."""
 
+import logging
+import time
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.base import text_array
-from ge_api.db.tables import LeaderboardTaskTotals
+from ge_api.db.base import text_array, uuid_array
+from ge_api.db.tables import (
+    CustomBenchmark,
+    LeaderboardTaskTotals,
+    LeaderboardTotalsAudience,
+)
+from ge_api.services import leaderboard_totals
 from ge_api.services.analyze_stats import Family
 from ge_api.services.leaderboard_groups import reader_group_scope
 from ge_api.services.leaderboard_totals import (
     TOTALS_COLUMNS,
+    WRITER_VERSION,
+    Owner,
     family_key,
     scope_totals,
 )
+from ge_api.services.lock_order import LockOrderError
+
+logger = logging.getLogger(__name__)
 
 #: The `creator` of a benchmark's ordinary readers' rows; user ids are creators only
 #: under `owner_kind = 'dataset'`, and the label grants no access (ADR-0056).
@@ -27,16 +41,20 @@ ORDINARY_AUDIENCE = "audience:ordinary"
 #: Columns saying where a row is stored and by which writer, not what it holds.
 STORAGE_COLUMNS = frozenset({"owner_kind", "owner_id", "creator", "writer_version"})
 
+#: The manifest version this code stamps; an answer stamped below it covers nothing.
+READER_WRITER_VERSION = 1
+
 Row = Mapping[Any, Any]
 
 
 @dataclass(frozen=True)
 class Replacement:
-    """Every family compared, and the readers' full rows of each family where they
-    differ from the owner's; an empty tuple replaces a family with no rows."""
+    """Every family compared, those either side holds rows of, and the readers' rows of
+    each family where they differ; an empty tuple replaces a family with no rows."""
 
     compared: frozenset[str]
     families: Mapping[str, tuple[Row, ...]]
+    held: frozenset[str] = frozenset()
 
 
 def _typed(value: Any) -> Any:
@@ -80,6 +98,9 @@ def family_replacement(
             for key, (owners, readers) in sorted(sides.items())
             if _held(owners) != _held(readers)
         },
+        held=frozenset(
+            key for key, (owners, readers) in sides.items() if owners or readers
+        ),
     )
 
 
@@ -114,3 +135,257 @@ async def reader_replacement(
     owners = list((await session.execute(base)).mappings())
     readers = await reader_totals(session, benchmark_id, families)
     return family_replacement(owners, readers, keys)
+
+
+@dataclass(frozen=True)
+class ReaderState:
+    """What `covered` judges of a benchmark's ordinary readers: their manifest, the
+    owner's generation, their rows per family, and whether an owner row is older."""
+
+    manifest: Row | None
+    owner_generation: int
+    rows: Mapping[str, int]
+    stale_owner: bool
+
+
+def covered(state: ReaderState) -> bool:
+    """Whether the stored answer covers the owner rows it stands on: stamped by this
+    writer on the owner's current generation, holding exactly the rows it expects."""
+    manifest = state.manifest
+    if manifest is None or state.stale_owner:
+        return False
+    if manifest["writer_version"] < READER_WRITER_VERSION:
+        return False
+    if manifest["base_generation"] != state.owner_generation:
+        return False
+    keys, rows = manifest["replaced_keys"], manifest["replaced_rows"]
+    if len(keys) != len(rows):
+        return False
+    expected = zip(keys, rows, strict=True)
+    return {key: count for key, count in expected if count} == dict(state.rows)
+
+
+async def reader_states(
+    session: AsyncSession, benchmark_ids: Iterable[UUID]
+) -> dict[UUID, ReaderState]:
+    """Each benchmark's `ReaderState`, from one read of the audience rows and one count
+    of its owner's and readers' totals rows per family."""
+    ids = sorted(set(benchmark_ids))
+    if not ids:
+        return {}
+    audiences, totals = LeaderboardTotalsAudience, LeaderboardTaskTotals
+    manifests: dict[UUID, Row] = {}
+    generations: dict[UUID, int] = {}
+    stamped = sa.select(*audiences.__table__.c).where(
+        audiences.benchmark_id == sa.any_(uuid_array(ids)),
+        audiences.audience.in_(["", ORDINARY_AUDIENCE]),
+    )
+    for row in (await session.execute(stamped)).mappings():
+        if row["audience"]:
+            manifests[row["benchmark_id"]] = dict(row)
+        else:
+            generations[row["benchmark_id"]] = row["generation"]
+    rows: dict[UUID, dict[str, int]] = {benchmark_id: {} for benchmark_id in ids}
+    stale: set[UUID] = set()
+    counted = (
+        sa.select(
+            totals.owner_id,
+            totals.creator,
+            totals.task_key,
+            sa.func.count().label("rows"),
+            sa.func.min(totals.writer_version).label("oldest"),
+        )
+        .where(
+            totals.owner_kind == "benchmark",
+            totals.owner_id == sa.any_(uuid_array(ids)),
+            totals.creator.in_(["", ORDINARY_AUDIENCE]),
+        )
+        .group_by(totals.owner_id, totals.creator, totals.task_key)
+    )
+    for row in (await session.execute(counted)).mappings():
+        if row["creator"]:
+            rows[row["owner_id"]][row["task_key"]] = row["rows"]
+        elif row["oldest"] < WRITER_VERSION:
+            stale.add(row["owner_id"])
+    return {
+        benchmark_id: ReaderState(
+            manifests.get(benchmark_id),
+            generations.get(benchmark_id, 0),
+            rows[benchmark_id],
+            stale_owner=benchmark_id in stale,
+        )
+        for benchmark_id in ids
+    }
+
+
+async def store_reader_totals(
+    session: AsyncSession, benchmark_id: UUID, families: Collection[Family] | None
+) -> None:
+    """Rewrite the ordinary readers' rows of *families* (every family when None) where
+    they differ from the owner's, and stamp their manifest on the owner's generation."""
+    totals, audiences = LeaderboardTaskTotals, LeaderboardTotalsAudience
+    mine = [
+        totals.owner_kind == "benchmark",
+        totals.owner_id == benchmark_id,
+        totals.creator == ORDINARY_AUDIENCE,
+    ]
+    if await session.get(CustomBenchmark, benchmark_id) is None:
+        await session.execute(sa.delete(totals).where(*mine))
+        await session.execute(
+            sa.delete(audiences).where(audiences.benchmark_id == benchmark_id)
+        )
+        return
+    stamps = {
+        row["audience"]: row
+        for row in (
+            await session.execute(
+                sa.select(*audiences.__table__.c).where(
+                    audiences.benchmark_id == benchmark_id,
+                    audiences.audience.in_(["", ORDINARY_AUDIENCE]),
+                )
+            )
+        ).mappings()
+    }
+    found = await reader_replacement(session, benchmark_id, families)
+    if families is not None:
+        mine.append(totals.task_key == sa.any_(text_array(sorted(found.compared))))
+    await session.execute(sa.delete(totals).where(*mine))
+    if rows := [
+        dict(row) for _, held in sorted(found.families.items()) for row in held
+    ]:
+        await session.execute(sa.insert(totals), rows)
+    old = stamps.get(ORDINARY_AUDIENCE)
+    kept: dict[str, int] = {}
+    inventory = set(found.held)
+    if old is not None and families is not None:
+        kept = dict(zip(old["replaced_keys"], old["replaced_rows"], strict=True))
+        inventory |= set(old["families"]) - found.compared
+    replaced = {key: rows for key, rows in kept.items() if key not in found.compared}
+    replaced |= {key: len(held) for key, held in found.families.items()}
+    values = {
+        "benchmark_id": benchmark_id,
+        "audience": ORDINARY_AUDIENCE,
+        "generation": (old["generation"] if old is not None else 0) + 1,
+        "base_generation": stamps[""]["generation"] if "" in stamps else 0,
+        "families": sorted(inventory),
+        "replaced_keys": sorted(replaced),
+        "replaced_rows": [replaced[key] for key in sorted(replaced)],
+        "writer_version": READER_WRITER_VERSION,
+    }
+    statement = pg_insert(audiences).values(values)
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=["benchmark_id", "audience"],
+            set_={
+                **{name: statement.excluded[name] for name in list(values)[2:]},
+                "updated_at": sa.func.now(),
+            },
+        )
+    )
+
+
+async def _isolated(
+    session: AsyncSession, label: str, work: Callable[[], Awaitable[Any]]
+) -> Any:
+    """*work*'s result from its own savepoint; a failure is logged and gives None, so
+    the drain's owner writes commit and the next drain or start pass repairs it."""
+    try:
+        async with session.begin_nested():
+            return await work()
+    except LockOrderError:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "leaderboard reader totals failed %s type=%s error=%s",
+            label,
+            type(exc).__name__,
+            exc,
+        )
+        return None
+
+
+async def states_before(
+    session: AsyncSession, benchmark_ids: Collection[UUID]
+) -> dict[UUID, ReaderState]:
+    """`reader_states` read before a drain's owner writes; one that fails leaves every
+    reader uncovered, so none is narrowed."""
+    if not benchmark_ids:
+        return {}
+    found = await _isolated(
+        session, "states", partial(reader_states, session, benchmark_ids)
+    )
+    return found or {}
+
+
+def reader_writes(
+    before: Mapping[UUID, ReaderState],
+    holders: Mapping[UUID, Collection[Family]],
+    rewritten: Mapping[UUID, bool],
+) -> dict[UUID, set[Family] | None]:
+    """Each holder's reader write: whole (None) when its owner was rewritten whole or it
+    was uncovered under a rewritten owner, else its families when it was covered."""
+    writes: dict[UUID, set[Family] | None] = {}
+    for benchmark_id, families in sorted(holders.items()):
+        state = before.get(benchmark_id)
+        if rewritten.get(benchmark_id):
+            writes[benchmark_id] = None
+        elif state is not None and covered(state):
+            writes[benchmark_id] = set(families)
+        elif benchmark_id in rewritten:
+            writes[benchmark_id] = None
+    return writes
+
+
+async def store_readers(
+    session: AsyncSession, writes: Mapping[UUID, Collection[Family] | None]
+) -> None:
+    """Run each benchmark's reader write in its own savepoint, so one that fails leaves
+    its manifest on the old owner generation, which covers nothing."""
+    for benchmark_id, families in sorted(writes.items()):
+        await _isolated(
+            session,
+            f"benchmark={benchmark_id}",
+            partial(store_reader_totals, session, benchmark_id, families),
+        )
+
+
+async def _store_reader_gap(session: AsyncSession, owner: Owner) -> bool:
+    """Under the caller's owner lock, store the readers' answer whole unless it is
+    covered; returns whether it was written."""
+    benchmark_id = owner[1]
+    if covered((await reader_states(session, [benchmark_id]))[benchmark_id]):
+        return False
+    await store_reader_totals(session, benchmark_id, None)
+    return True
+
+
+async def backfill_reader_totals(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Store whole each uncovered reader answer, of every benchmark and every one with
+    an audience row, each in its own commit under its owner lock."""
+    started = time.monotonic()
+    async with sessions() as session:
+        ids = {
+            *await session.scalars(sa.select(CustomBenchmark.benchmark_id)),
+            *await session.scalars(
+                sa.select(LeaderboardTotalsAudience.benchmark_id).distinct()
+            ),
+        }
+        states = await reader_states(session, ids)
+        pending: list[Owner] = [
+            ("benchmark", benchmark_id, ORDINARY_AUDIENCE)
+            for benchmark_id in sorted(ids)
+            if not covered(states[benchmark_id])
+        ]
+    done, failed = await leaderboard_totals._sync_pending(
+        sessions, pending, "reader_backfill", store=_store_reader_gap
+    )
+    logger.info(
+        "leaderboard reader totals backfill benchmarks=%d stored=%d ms=%d",
+        len(pending),
+        done,
+        (time.monotonic() - started) * 1000,
+    )
+    # A failure fails the pass once the rest are stored, so `project_queued` retries.
+    if failed is not None:
+        raise failed
+    return done

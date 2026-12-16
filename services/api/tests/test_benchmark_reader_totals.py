@@ -1,5 +1,5 @@
 """A benchmark's ordinary readers get its committed groups through its own read context,
-each differing family is replaced whole (STA-878a), and the drain stores it (STA-878b)."""
+each differing family is replaced whole (STA-878a), and the drain stores it (878b)."""
 
 import logging
 from contextlib import asynccontextmanager
@@ -402,10 +402,13 @@ async def test_an_interrupted_rewrite_cannot_cover_the_new_owner_rows(
             session, {BENCHMARK: None, other: {H}}
         )
 
-    assert [call.args[1:] for call in stored.await_args_list] == [
-        (BENCHMARK, None),
-        (other, {H}),
-    ][:: 1 if BENCHMARK < other else -1]
+    assert [call.args[1] for call in stored.await_args_list] == sorted(
+        [BENCHMARK, other]
+    )
+    assert {call.args[1]: call.args[2] for call in stored.await_args_list} == {
+        BENCHMARK: None,
+        other: {H},
+    }
     assert session.writes == []
     assert (
         f"leaderboard reader totals failed benchmark={BENCHMARK} "
@@ -473,7 +476,8 @@ async def test_a_narrowed_rewrite_merges_into_the_manifest(monkeypatch):
     assert inserted[2] == [session.reader[1]]
     manifest = _stamp(stamped[2])
     assert manifest["families"] == ["org/f", "org/g", "org/h"]
-    assert dict(zip(manifest["replaced_keys"], manifest["replaced_rows"])) == {
+    replaced = zip(manifest["replaced_keys"], manifest["replaced_rows"], strict=True)
+    assert dict(replaced) == {
         "org/g": 1,
         "org/h": 1,
     }
@@ -600,7 +604,11 @@ async def test_the_start_pass_stores_each_uncovered_benchmark_in_its_own_commit(
     ):
         await benchmark_reader_totals.backfill_reader_totals(sessions)
 
-    assert log == {"locked": [first, third, fourth], "commits": [2, 3], "stored": [third]}
+    assert log == {
+        "locked": [first, third, fourth],
+        "commits": [2, 3],
+        "stored": [third],
+    }
     assert (
         f"leaderboard totals reader_backfill failed kind=benchmark owner={first} "
         f"creator={ORDINARY_AUDIENCE} type=RuntimeError error=boom"
@@ -609,7 +617,7 @@ async def test_the_start_pass_stores_each_uncovered_benchmark_in_its_own_commit(
 
 def test_the_migration_counts_owner_writes_and_drops_on_downgrade(monkeypatch):
     """Upgrading creates the audience table as the model has it, with no FK, and the
-    triggers raising an owner's generation on each write path; downgrading drops them."""
+    triggers raising an owner's generation on each write path; downgrade drops them."""
     migration = _migration(AUDIENCE_MIGRATION)
     create, drop, execute = Mock(), Mock(), Mock()
     monkeypatch.setattr(migration.op, "create_table", create)
@@ -634,8 +642,9 @@ def test_the_migration_counts_owner_writes_and_drops_on_downgrade(monkeypatch):
         ("DELETE", "REFERENCING OLD TABLE AS old_rows"),
         ("UPDATE", "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows"),
     ):
+        trigger = f"trg_leaderboard_task_totals_owner_{event.lower()}"
         assert (
-            f"CREATE OR REPLACE TRIGGER trg_leaderboard_task_totals_owner_{event.lower()}"
+            f"CREATE OR REPLACE TRIGGER {trigger}"
             f" AFTER {event} ON leaderboard_task_totals {tables} FOR EACH STATEMENT"
             " EXECUTE FUNCTION raise_benchmark_owner_generation();"
         ) in sql

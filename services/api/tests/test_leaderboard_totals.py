@@ -21,6 +21,7 @@ from ge_api.services import (
     analyze_rebuild,
     analyze_stats,
     benchmark_deletion,
+    benchmark_reader_totals,
     campaign_cells,
     completed_rounds,
     leaderboard_totals,
@@ -268,8 +269,9 @@ async def test_a_rewritten_owner_folds():
 
 
 async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatch):
-    """With no foreign key on totals, the benchmark's commit removes its rows, and its
-    owner lock then waits out a drain that wrote some unseen, whose rows go after."""
+    """With no foreign key on totals, the benchmark's commit removes its rows and then
+    its audience rows, and its owner lock then waits out a drain that wrote some
+    unseen, whose rows go after, the audience rows last again."""
     benchmark = SimpleNamespace(
         benchmark_id=BENCHMARK,
         owner_id="owner",
@@ -356,9 +358,20 @@ async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatc
             == LeaderboardTaskTotals.__tablename__
         ]
 
+    def dropped(window):
+        """Each delete's table and params among *window*'s steps, in order."""
+        return [
+            (statement.table.name, statement.compile().params)
+            for kind, statement in window
+            if kind == "execute" and isinstance(statement, sa.Delete)
+        ]
+
     owned = [{"owner_kind_1": "benchmark", "owner_id_1": BENCHMARK}]
+    audiences = ("leaderboard_totals_audiences", {"benchmark_id_1": BENCHMARK})
     assert totals(steps[previous + 1 : gone]) == owned
     window = steps[previous + 1 : gone]
+    # The totals delete's trigger writes the owner's generation row, which goes next.
+    assert dropped(window)[-2:] == [("leaderboard_task_totals", owned[0]), audiences]
     # Run groups lock before member rows, as `lock_versions` takes them.
     (groups,) = (
         at
@@ -372,8 +385,15 @@ async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatc
     # invalid: the wait is Postgres's advisory lock (`lock_keys`), held to the drain's
     # commit, and Tests rule 9 bars a test building real rows for it; this test pins
     # only the order after the benchmark's commit: lock, delete again, commit.
-    assert [kind for kind, _ in after] == ["commit", "lock", "execute", "commit"]
+    assert [kind for kind, _ in after] == [
+        "commit",
+        "lock",
+        "execute",
+        "execute",
+        "commit",
+    ]
     assert after[1] == ("lock", [BENCHMARK]) and totals(after) == owned
+    assert dropped(after) == [("leaderboard_task_totals", owned[0]), audiences]
 
 
 async def test_a_gone_owner_keeps_no_totals(monkeypatch):
@@ -431,7 +451,62 @@ def _held(
     monkeypatch.setattr(
         leaderboard_totals, "stored_owners", AsyncMock(return_value=stored)
     )
+    monkeypatch.setattr(
+        benchmark_reader_totals, "states_before", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(benchmark_reader_totals, "store_readers", AsyncMock())
     return holdings, locked
+
+
+async def test_the_readers_are_judged_before_their_owners_move_and_written_after(
+    monkeypatch,
+):
+    """Every benchmark holder's readers are judged before any owner row moves, then
+    written after, told which owners were rewritten whole and which narrowed."""
+    rowless, sibling = uuid4(), (*SIBLING_OWNER, "")
+    _held(monkeypatch, {STORED}, benchmarks={rowless: {FAMILY}})
+    monkeypatch.setattr(
+        leaderboard_totals, "returned_parents", AsyncMock(return_value={})
+    )
+    order: list = []
+    before, writes = {BENCHMARK: object()}, {BENCHMARK: None}
+
+    async def judged(session: Any, holders: dict) -> dict:
+        """Record the readers judged before the owner writes."""
+        order.append("judged")
+        return before
+
+    async def stored(session: Any, owner: tuple, families: Any) -> None:
+        """Record an owner write."""
+        order.append(owner)
+
+    async def written(session: Any, wanted: dict) -> None:
+        """Record the readers written after the owner writes."""
+        order.append("written")
+
+    judge = AsyncMock(side_effect=judged)
+    plan = Mock(return_value=writes)
+    write = AsyncMock(side_effect=written)
+    monkeypatch.setattr(benchmark_reader_totals, "states_before", judge)
+    monkeypatch.setattr(benchmark_reader_totals, "reader_writes", plan)
+    monkeypatch.setattr(benchmark_reader_totals, "store_readers", write)
+    monkeypatch.setattr(
+        leaderboard_totals, "store_owner_totals", AsyncMock(side_effect=stored)
+    )
+    session = SimpleNamespace()
+
+    await leaderboard_totals.store_task_totals(
+        session, {OWNER: {FAMILY}, SIBLING_OWNER: {SIBLING}}, {FAMILY}
+    )
+
+    holders = {BENCHMARK: {FAMILY}, SIBLING_OWNER[1]: {SIBLING}, rowless: {FAMILY}}
+    assert order[0] == "judged" and order[-1] == "written"
+    assert sorted(order[1:-1], key=str) == sorted([STORED, sibling], key=str)
+    judge.assert_awaited_once_with(session, holders)
+    plan.assert_called_once_with(
+        before, holders, {BENCHMARK: False, SIBLING_OWNER[1]: True}
+    )
+    write.assert_awaited_once_with(session, writes)
 
 
 async def test_a_creators_own_run_rewrites_their_pool_with_no_board_marked(monkeypatch):
@@ -1037,6 +1112,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
     """A process's start pass stores whole every owner a drain has not, with the pass's
     own sessions, after its other backfills."""
     from ge_api.services import (
+        benchmark_reader_totals,
         canonical_task_counts,
         leaderboard_model_refresh,
         pass_timing,
@@ -1073,6 +1149,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
         ),
         leaderboard_model_refresh: ("backfill_model_setups",),
         leaderboard_totals: ("backfill_task_totals",),
+        benchmark_reader_totals: ("backfill_reader_totals",),
     }
     order: list[str] = []
     for module, names in steps.items():
@@ -1095,11 +1172,15 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
         sessions
     )
     leaderboard_totals.backfill_task_totals.assert_awaited_once_with(sessions)
+    benchmark_reader_totals.backfill_reader_totals.assert_awaited_once_with(sessions)
     others = {name for names in steps.values() for name in names} - {
-        "backfill_task_totals"
+        "backfill_task_totals",
+        "backfill_reader_totals",
     }
     assert order.index("queue_missing_ttft") < order.index("_project_families")
     assert order.index("backfill_task_totals") > max(map(order.index, others))
+    # A benchmark's readers are compared with its owner's rows, so they come after.
+    assert order[-2:] == ["backfill_task_totals", "backfill_reader_totals"]
     lines = [
         record.getMessage()
         for record in caplog.records
