@@ -23,10 +23,9 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupTask,
     Task,
-    TaskRunReturn,
 )
 from ge_api.services import leaderboard_totals
-from ge_api.services.analyze_stats import Family
+from ge_api.services.analyze_stats import Family, returned_pairs
 from ge_api.services.leaderboard_groups import reader_group_scope
 from ge_api.services.leaderboard_totals import (
     TOTALS_COLUMNS,
@@ -228,7 +227,7 @@ async def reader_dependencies(
     session: AsyncSession, benchmark_id: UUID
 ) -> tuple[list[UUID], list[str]]:
     """The benchmark's run groups and every family it holds by member or slot, with each
-    fork returned to one: a change's old side routes by them once its join is gone."""
+    family a fork return ties to one: a change routes by them once its join is gone."""
     groups = await session.scalars(
         sa.select(RunGroup.group_id).where(RunGroup.custom_benchmark_id == benchmark_id)
     )
@@ -240,20 +239,15 @@ async def reader_dependencies(
         .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
         .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
         .where(RunGroup.custom_benchmark_id == benchmark_id),
-    ).subquery("held")
-    forks = (
-        sa.select(Task.org, Task.name)
-        .join(TaskRunReturn, TaskRunReturn.fork_task_id == Task.task_id)
-        .join(
-            held,
-            sa.and_(
-                held.c.org == TaskRunReturn.parent_org,
-                held.c.name == TaskRunReturn.parent_name,
-            ),
-        )
+    ).cte("held")
+    pairs = returned_pairs(
+        lambda org, name: sa.tuple_(org, name).in_(sa.select(held.c.org, held.c.name))
     )
     families = await session.execute(
-        sa.union(sa.select(held.c.org, held.c.name), forks)
+        sa.union(
+            sa.select(held.c.org, held.c.name),
+            sa.select(pairs.c.related_org, pairs.c.related_name),
+        )
     )
     return sorted(set(groups)), sorted({family_key(*f) for f in families})
 

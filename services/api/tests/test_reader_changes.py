@@ -18,7 +18,12 @@ from ge_api.db.tables import (
     ReaderChangeAsk,
     ReaderChangeDebt,
 )
-from ge_api.services import analyze_stats, public_benchmarks, reader_changes
+from ge_api.services import (
+    analyze_stats,
+    benchmark_reader_totals,
+    public_benchmarks,
+    reader_changes,
+)
 from ge_api.services.analyze_rebuild import (
     RebuildPass,
     ask_owed_rebuilds,
@@ -120,8 +125,9 @@ def rebuilds(monkeypatch: pytest.MonkeyPatch) -> Mock:
     """The rebuild asks the router makes, in place of the post-commit start."""
     asked = Mock()
     monkeypatch.setattr(reader_changes, "request_rebuilds", asked)
-    monkeypatch.setattr(reader_changes, "returned_parents", AsyncMock(return_value={}))
-    monkeypatch.setattr(reader_changes, "returned_forks", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        reader_changes, "returned_relatives", AsyncMock(return_value={})
+    )
     monkeypatch.setattr(reader_changes, "_holdings", AsyncMock(return_value={}))
     return asked
 
@@ -244,7 +250,7 @@ async def test_a_returned_fork_reaches_its_parents_holder(
     """A fork's runs count under its parent, so the parent's holder owes both."""
     fork, parent = ("org", "fork"), ("org", "parent")
     monkeypatch.setattr(
-        reader_changes, "returned_parents", AsyncMock(return_value={fork: {parent}})
+        reader_changes, "returned_relatives", AsyncMock(return_value={fork: {parent}})
     )
     monkeypatch.setattr(
         reader_changes, "_holdings", AsyncMock(return_value={B: {parent}})
@@ -263,7 +269,7 @@ async def test_a_parent_reaches_the_holder_of_its_returned_fork(
     the parent reaches a benchmark that holds only the fork."""
     fork, parent = ("org", "fork"), ("org", "parent")
     monkeypatch.setattr(
-        reader_changes, "returned_forks", AsyncMock(return_value={parent: {fork}})
+        reader_changes, "returned_relatives", AsyncMock(return_value={parent: {fork}})
     )
     monkeypatch.setattr(
         reader_changes, "_holdings", AsyncMock(return_value={B: {fork}})
@@ -273,6 +279,36 @@ async def test_a_parent_reaches_the_holder_of_its_returned_fork(
     )
 
     assert await _routed(session) == [(B, 10, ["org", "org"], ["fork", "parent"])]
+
+
+async def test_a_held_family_depends_on_its_parents_and_its_forks() -> None:
+    """A fork is public while its parent is, so the stored dependencies tie a held
+    family both ways: matched on a fork they yield its parent, on a parent its forks."""
+    session = Mock(
+        scalars=AsyncMock(return_value=[]), execute=AsyncMock(return_value=[])
+    )
+
+    await benchmark_reader_totals.reader_dependencies(session, B)
+
+    sql = " ".join(
+        str(
+            session.execute.call_args.args[0].compile(dialect=postgresql.dialect())
+        ).split()
+    )
+    assert ") AS returned_pairs" in sql
+    end = sql.index(") AS returned_pairs")
+    pairs = sql[sql.rindex("FROM (", 0, end) + len("FROM (") : end]
+    tied = set()
+    for arm in pairs.removeprefix("SELECT ").split(" UNION SELECT "):
+        selected, _, kept = arm.partition(" WHERE ")
+        columns = [c.split(" AS ")[0] for c in selected.split(" FROM ")[0].split(", ")]
+        key, related = columns[0], columns[2]
+        # Each arm keeps the rows whose own key columns name a held family.
+        assert kept.startswith(f"({key}, ")
+        assert kept.endswith("IN (SELECT held.org, held.name FROM held)")
+        tied.add((key.split(".")[0], related.split(".")[0]))
+    # (table the held family matches, table its tied family comes from), both ways.
+    assert tied == {("tasks", "task_run_returns"), ("task_run_returns", "tasks")}
 
 
 async def test_a_failed_route_commits_no_debt_and_keeps_the_ask(rebuilds: Mock) -> None:

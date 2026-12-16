@@ -26,12 +26,7 @@ from ge_api.db.tables import (
     ScoreRefreshQueue,
 )
 from ge_api.services.analyze_rebuild import RebuildPass, request_rebuilds
-from ge_api.services.analyze_stats import (
-    Family,
-    _holdings,
-    returned_forks,
-    returned_parents,
-)
+from ge_api.services.analyze_stats import Family, _holdings, returned_relatives
 from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.benchmark_reader_totals import (
     ORDINARY_AUDIENCE,
@@ -119,6 +114,8 @@ CAPTURE_SOURCES: tuple[tuple[str, str, str, str], ...] = (
         " LEFT JOIN tasks t ON t.task_id = c.task_id",
     ),
     # The score queue watches every other column the readers' scope reads of a task.
+    # Review (PR 4096) shown invalid: `generated_origin` is one (20261205 rewatch); a
+    # flip on scratch queued its family and the queue's capture asked for it.
     (
         "tasks",
         "U",
@@ -318,10 +315,7 @@ async def route_asks(session: AsyncSession, asks: Sequence[Any]) -> dict[int, Ro
     so a change whose old side no longer joins still reaches the answer that read it."""
     groups = sorted({g for ask in asks for g in ask[2] or ()})
     changed = {f for ask in asks for f in _families(ask[3], ask[4])}
-    # A fork counts under its parent, and is public while its parent is.
-    related = await returned_parents(session, changed) if changed else {}
-    for parent, forks in (await returned_forks(session, changed)).items():
-        related.setdefault(parent, set()).update(forks)
+    related = await returned_relatives(session, changed)
     counted = changed | {f for found in related.values() for f in found}
     keys = {family_key(*family): family for family in counted}
     group_owners: dict[UUID, set[UUID]] = {}

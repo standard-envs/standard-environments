@@ -146,9 +146,12 @@ record holds the parts later PRs build on.
      `ask_owed_rebuilds` starts every benchmark with debt at the start pass. The step never waits
      for a pending or failed score row: that row's own dequeue, failure or retry asks again.
    - *Dependencies.* The manifest stores `group_ids` (the benchmark's run groups) and
-     `held_families` (families held by member or slot, the forks returned to them, and the
-     families its answer holds). `READER_WRITER_VERSION` is 2, so every 878b manifest reads as
-     uncovered and the start pass rewrites each one once.
+     `held_families` (families held by member or slot, every family a fork return ties to
+     one, both the forks returned to it and the parent of a held fork, and the families its
+     answer holds). `returned_pairs()` states that relation once, for routing and for these
+     dependencies, so `reader_fresh` also sees a change to a held fork's parent.
+     `READER_WRITER_VERSION` is 2, so every 878b manifest reads as uncovered and the start pass
+     rewrites each one once.
    - *Freshness.* `reader_fresh(benchmark_id)` is one SQL expression. It holds in the reading
      statement's snapshot only when the answer is covered as in decision 7 and has its
      dependencies, the benchmark owes no debt, no waiting ask names the benchmark, one of its
@@ -168,7 +171,7 @@ record holds the parts later PRs build on.
    |---|---|---|---|
    | `task_visible_to(None, B)`: `public_task()`, curated or listed and accepted | `tasks.visibility`, `state` | queue on `tasks` | family, held by B |
    | `public_task()`: `public_member()`, T in a published, live P, approved | P's `visibility`, `archived_at`, `deletion_started_at`; P's `custom_benchmark_tasks`; `tasks.generated_origin` | capture on `custom_benchmarks` and `custom_benchmark_tasks` (P and its members' families); queue on both and on `tasks` | family, held by B |
-   | `public_task()`: `returned_fork()` | `task_run_returns` fork and parent; parent `tasks.visibility` | capture and queue on `task_run_returns` (parent and fork); queue on `tasks` | parent's family, held by B with its forks; a parent's change reaches its forks' holders |
+   | `public_task()`: `returned_fork()` | `task_run_returns` fork and parent; parent `tasks.visibility` | capture and queue on `task_run_returns` (parent and fork); queue on `tasks` | parent's family, held by B with its forks; a held fork's parent is held too, so a parent's change reaches and unfreshens its forks' holders |
    | `task_visible_to(None, B)`: B's own approved member while B is unpublished | B's `custom_benchmark_tasks`; B's publication columns; `tasks.generated_origin` | capture on `custom_benchmark_tasks` and `custom_benchmarks`; queue on `tasks` | benchmark B |
    | newer task versions (`pinned_version_of`) | `tasks.org`, `name`, `version`, `digest` | capture on `tasks` (`digest`); queue on `tasks` | family |
    | `shared_group(None, g, B)`: the group's benchmark and its publication | `run_groups.custom_benchmark_id`; `custom_benchmarks` publication columns | capture on `run_groups` and `custom_benchmarks` | benchmark and group (old and new side) |

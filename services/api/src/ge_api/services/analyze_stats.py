@@ -3580,31 +3580,50 @@ async def returned_parents(
     return parents
 
 
-async def returned_forks(
-    session: AsyncSession, families: Iterable[Family]
-) -> dict[Family, set[Family]]:
-    """Each parent among *families*, mapped to the families of the forks returned to it,
-    which every account reads while it does (`task_access.returned_fork`)."""
-    changed = sorted(set(families))
-    if not changed:
-        return {}
-    pairs = await session.execute(
+def returned_pairs(keyed: Callable[[Any, Any], sa.ColumnElement[bool]]) -> sa.Subquery:
+    """Each family *keyed* picks and the families a fork return ties it to, both ways: a
+    fork counts under its parent and is public while the parent is (`returned_fork`)."""
+    to_parent = (
+        sa.select(
+            Task.org,
+            Task.name,
+            TaskRunReturn.parent_org.label("related_org"),
+            TaskRunReturn.parent_name.label("related_name"),
+        )
+        .join(TaskRunReturn, TaskRunReturn.fork_task_id == Task.task_id)
+        .where(keyed(Task.org, Task.name))
+    )
+    to_fork = (
         sa.select(
             TaskRunReturn.parent_org, TaskRunReturn.parent_name, Task.org, Task.name
         )
         .join(Task, Task.task_id == TaskRunReturn.fork_task_id)
-        .where(
-            in_arrays(
-                (TaskRunReturn.parent_org, TaskRunReturn.parent_name),
-                text_array(org for org, _ in changed),
-                text_array(name for _, name in changed),
+        .where(keyed(TaskRunReturn.parent_org, TaskRunReturn.parent_name))
+    )
+    return sa.union(to_parent, to_fork).subquery("returned_pairs")
+
+
+async def returned_relatives(
+    session: AsyncSession, families: Iterable[Family]
+) -> dict[Family, set[Family]]:
+    """Each of *families* a fork return ties to another, mapped to those families."""
+    changed = sorted(set(families))
+    if not changed:
+        return {}
+    orgs, names = [org for org, _ in changed], [name for _, name in changed]
+    rows = await session.execute(
+        sa.select(
+            returned_pairs(
+                lambda org, name: in_arrays(
+                    (org, name), text_array(orgs), text_array(names)
+                )
             )
         )
     )
-    forks: dict[Family, set[Family]] = {}
-    for parent_org, parent_name, org, name in pairs:
-        forks.setdefault((parent_org, parent_name), set()).add((org, name))
-    return forks
+    related: dict[Family, set[Family]] = {}
+    for org, name, related_org, related_name in rows:
+        related.setdefault((org, name), set()).add((related_org, related_name))
+    return related
 
 
 async def with_returned_parents(

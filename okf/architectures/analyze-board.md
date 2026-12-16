@@ -1352,9 +1352,11 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
   the debt it read, in the same commit. A failure keeps the debt and fails the pass, which the
   workflow reruns, and `ask_owed_rebuilds` starts every benchmark with debt at the start pass.
 - **Dependencies.** Each manifest stores `group_ids`, the benchmark's run groups, and
-  `held_families`, the families it holds by member or slot, the forks returned to them, and the
-  families its answer holds. A change whose old side no longer joins still reaches the answer
-  that read it. `READER_WRITER_VERSION` is 2, so a version-1 manifest is uncovered and the start
+  `held_families`, the families it holds by member or slot, every family a fork return ties to
+  one (the forks returned to it and a held fork's parent, both from
+  `analyze_stats.returned_pairs`), and the families its answer holds. A change whose old side no
+  longer joins still reaches the answer that read it, and `reader_fresh` sees a change to a held
+  fork's parent. `READER_WRITER_VERSION` is 2, so a version-1 manifest is uncovered and the start
   pass rewrites each one once.
 - **Freshness.** `reader_fresh(benchmark_id)` holds, in the reading statement's snapshot, only
   when the answer is covered and has its dependencies, the benchmark owes no debt, no waiting ask
